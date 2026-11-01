@@ -8,12 +8,13 @@ import { feed } from './feed.js';
 import type { Actions } from './rows.js';
 import { Icon } from './icons.js';
 import { RunLine } from './RunLine.js';
-import { runView, thinkingHeads, thinkingNow } from './runState.js';
+import { didNotStart, runView, thinkingHeads, thinkingNow } from './runState.js';
 import { TextTab } from './TextTab.js';
 import { mergeOutput, openQuestions, type Sess } from './state.js';
 import { OptionPicker } from './OptionPicker.js';
 import { TitleBar } from './TitleBar.js';
 import { problemOf } from './shell.js';
+import { shareName } from './ShareWorkflow.js';
 import type { Engines } from './ProviderBanner.js';
 import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pickerBlock, shownEffort, shownModel, usableProvider, usageOf } from './usage.js';
 
@@ -31,9 +32,12 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
   // the Playbook tab comes back to the view it was left on: Visual or Code
   const lastView = useRef<Exclude<Tab, 'chat'>>(restore?.tab && restore.tab !== 'chat' ? restore.tab : 'blocks');
   if (tab !== 'chat') lastView.current = tab;
-  const [dockOpen, setDockOpen] = useState(false); // the Blocks tab's run panel is open or closed
   // ponytail: Dismiss is in memory; a reload shows the last run's marks again.
   const [dismissed, setDismissed] = useState<string>();
+  const [starting, setStarting] = useState<{ seq: number }>(); // a Run was pressed and run_started has not come back; here, so the words outlive the Playbook tab
+  const [following, setFollowing] = useState(true); // the Playbook keeps the running block in view; a new Run follows again
+  const [dirty, setDirty] = useState(false);
+  const [asked, setAsked] = useState(0); // the run line on the Playbook tab asked to go to the question
   const [open, setOpen] = useState<Record<string, boolean>>({}); // the user's open / closed choice per knot, in memory
   const [reveal, setReveal] = useState<{ runId: string; id: string; n: number }>();
   const [focus, setFocus] = useState<{ key: string; n: number }>();
@@ -62,6 +66,22 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
   const f = useMemo(() => feed(rows, run, new Set(sess.open)), [rows, run, sess.open]);
   // only the head of a thinking burst draws; it says "thinking…" while it is the newest engine row of a busy session
   const thinking = useMemo(() => { const now = thinkingNow(sess.rows); return { heads: thinkingHeads(sess.rows), ...(busy && now ? { now: now.seq } : {}) }; }, [sess]);
+
+  useEffect(() => {
+    if (starting && sess.rows.some((r) => r.seq > starting.seq && r.type === 'run_started')) setStarting(undefined);
+  }, [sess.rows, starting]);
+  const refused = starting && didNotStart(sess.rows, starting.seq);
+  const startWords = refused ? refused === 'The run did not start.' ? refused : `The run did not start: ${refused}` : starting ? 'Starting the run…' : undefined;
+  // one Run for both tabs: the open playbook's file, hidden (not disabled) while a run or a chat turn is going or the buffer is unsaved
+  const file = restore?.workflow;
+  const runFile = file && !busy && !dirty && (!starting || refused) ? {
+    name: shareName(file),
+    go: () => {
+      setStarting({ seq: sess.lastSeq });
+      setFollowing(true);
+      return post(`${base}/run`, { path: file }).then(() => { if (tab === 'text') onTab('chat'); }).catch((e) => { setStarting(undefined); onError(e.message); });
+    },
+  } : undefined;
 
   const act: Actions = {
     answer: async (questionId, answer) => { await post(`${base}/answer`, { questionId, answer }); },
@@ -94,6 +114,16 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
     setFocus(undefined);
   }, [focus?.n, tab]);
 
+  // Go to the question from the Playbook tab: Chat opens and the question's first button takes the focus, once. Here for the same reason.
+  useEffect(() => {
+    if (!asked || tab !== 'chat') return;
+    const q = run.open[0]?.data as { id?: string } | undefined;
+    const el = q?.id === undefined ? undefined : log.current?.querySelector<HTMLElement>(`[data-qid="${CSS.escape(q.id)}"] button`);
+    el?.scrollIntoView({ block: 'nearest' });
+    el?.focus({ preventScroll: true });
+    setAsked(0);
+  }, [asked, tab]);
+
   useLayoutEffect(() => {
     const el = log.current;
     if (!el) return;
@@ -113,7 +143,7 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
 
   return (
     <main className="chat">
-      <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} compress={cb} onRename={onRename}
+      <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} run={runFile} compress={cb} onRename={onRename}
         onCompress={() => { post(`${base}/compress`).catch((e) => onError(e.message)); }}
         onClose={() => { if (window.confirm('Close this session?')) post(`${base}/close`).catch((e) => onError(e.message)); }} />
       {tab === 'chat' ? (
@@ -150,9 +180,12 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
             </>} />
         </>
       ) : (
-        restore === undefined ? <p className="hint">Loading…</p>
-          : <TextTab slot={slot} view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} run={run} act={act} restore={restore} onState={onState} onDirty={onDirty} onRun={() => onTab('chat')}
-            reveal={reveal} onRevealed={() => setReveal(undefined)} onChat={onChat} dockOpen={dockOpen} onDockOpen={setDockOpen} dismissed={dismissed} onDismiss={setDismissed} />
+        <>
+          <RunLine run={run} sess={sess} live onError={onError} onQuestion={() => { setAsked((n) => n + 1); onChat(); }} />
+          {restore === undefined ? <p className="hint">Loading…</p>
+            : <TextTab slot={slot} view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} run={run} act={act} restore={restore} onState={onState} onDirty={(d) => { setDirty(d); onDirty(d); }}
+              reveal={reveal} onRevealed={() => setReveal(undefined)} onChat={onChat} starting={startWords} following={following} setFollowing={setFollowing} dismissed={dismissed} onDismiss={(id) => { setStarting(undefined); setDismissed(id); }} />}
+        </>
       )}
     </main>
   );

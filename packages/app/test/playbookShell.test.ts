@@ -1,7 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setConds } from '../src/condKinds.js';
 import { registerView } from '../src/canvasKinds.js';
-import { lineStates, matchKinds, scopeGroups } from '../src/playbookShell.js';
+import { endedLine, lineStates, matchKinds, scopeGroups } from '../src/playbookShell.js';
+import { PHASE, type RunPhase, type RunView } from '../src/runState.js';
+
+describe('endedLine', () => {
+  const run = (phase: RunPhase, extra: object = {}) => ({ phase, runId: 'r1', turns: 0, cost: 0, current: [], endedAt: 'gate-2', ...extra }) as unknown as RunView;
+  it('an ended run says how it ended, from the phase words', () => {
+    for (const p of ['done', 'stopped', 'paused', 'failed'] as const) {
+      const r = run(p, { error: 'x' });
+      expect(endedLine(r, undefined, undefined)).toBe(PHASE[p].words(r));
+    }
+  });
+  it('a start in flight, or a refused start, wins over the last run', () => {
+    expect(endedLine(run('done'), 'Starting the run…', undefined)).toBe('Starting the run…');
+    expect(endedLine(run('none'), 'The run did not start.', undefined)).toBe('The run did not start.');
+  });
+  it('a dismissed run says nothing; a run that is going is the run line, not this', () => {
+    expect(endedLine(run('done'), undefined, 'r1')).toBeUndefined();
+    expect(endedLine(run('done'), undefined, 'r0')).toBeDefined();
+    expect(endedLine(run('running'), undefined, undefined)).toBeUndefined();
+    expect(endedLine(run('none'), undefined, undefined)).toBeUndefined();
+  });
+});
 
 describe('scopeGroups', () => {
   const w = (name: string, scope: 'project' | 'user') => ({ path: `${name}.md`, name, scope });

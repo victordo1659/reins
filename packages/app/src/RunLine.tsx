@@ -6,8 +6,9 @@ import type { Sess } from './state.js';
 
 const BUDGET = { turns: 'turn', minutes: 'time', usd: 'dollar', block: 'block' };
 
-/** The run line under the title bar: where the run is, what it has used, Stop. It shows while a run is live or any question is open. `live` makes the words a live region (one per surface). */
-export function RunLine({ run, sess, live }: { run: RunView; sess: Sess; live: boolean }): ReactNode {
+/** The run line under the title bar: where the run is, what it has used, Stop. It shows while a run is live or any question is open. `live` makes the words a live region (one per surface).
+ *  `onQuestion` (the Playbook tab) takes over Go to the question, `onError` takes a Stop error. */
+export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView; sess: Sess; live: boolean; onQuestion?: () => void; onError?: (message: string) => void }): ReactNode {
   const [now, setNow] = useState(Date.now);
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false); // one request at a time: a double click is one card
@@ -23,13 +24,13 @@ export function RunLine({ run, sess, live }: { run: RunView; sess: Sess; live: b
     if (sending) return;
     setSending(true);
     setError(undefined);
-    sendCard(sess.id, 'stop').catch((e: Error) => setError(e.message)).finally(() => setSending(false));
+    sendCard(sess.id, 'stop').catch((e: Error) => (onError ?? setError)(e.message)).finally(() => setSending(false));
   };
-  const goToQuestion = () => {
+  const goToQuestion = onQuestion ?? (() => {
     const el = document.querySelector<HTMLElement>(`.log [data-qid="${CSS.escape((run.open[0]!.data as { id: string }).id)}"] button`);
     el?.scrollIntoView({ block: 'nearest' });
     el?.focus({ preventScroll: true });
-  };
+  });
   const head = <b data-need={run.phase === 'waiting' || undefined}>{l.head}</b>;
   return (
     <section className="runline" aria-label="Run" data-need={l.asking || undefined}>

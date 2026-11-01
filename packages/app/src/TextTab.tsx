@@ -10,8 +10,7 @@ import { restoreFile, restoreStep, type CanvasView, type EditorState, type Layou
 import { headingColour, highlight, lineOffset } from './highlight.js';
 import { emptyHistory, push, redo, undo } from './history.js';
 import type { Sess } from './state.js';
-import { didNotStart, firstRowOf, PHASE, sameSteps, stepPos, type RunView } from './runState.js';
-import { RunDock } from './RunDock.js';
+import { firstRowOf, PHASE, sameSteps, type RunView } from './runState.js';
 import type { Actions } from './rows.js';
 import { BlockPanel, WorkflowPanel } from './BlockPanel.js';
 import { flatSteps } from './canvas.js';
@@ -19,7 +18,7 @@ import { KINDS } from './canvasKinds.js';
 import { Workspace, type EditOpts } from './Workspace.js';
 import { Palette } from './Palette.js';
 import { Pop } from './Pop.js';
-import { lineStates, scopeGroups } from './playbookShell.js';
+import { endedLine, lineStates, scopeGroups } from './playbookShell.js';
 import { ShareButton, shareName } from './ShareWorkflow.js';
 import type { Start } from './useDrag.js';
 import { ENDED, StatusCtx } from './StepChips.js';
@@ -41,12 +40,13 @@ const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElemen
 const template = (name: string) =>
   `---\nreins: 1\nname: ${name}\nbudget: { turns: 10, minutes: 30 }\nalways: []\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n`;
 
-export function TextTab({ slot, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, onRun, reveal, onRevealed, onChat, dockOpen, onDockOpen, dismissed, onDismiss }: {
+export function TextTab({ slot, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss }: {
   slot: HTMLElement | null; // the Playbooks sidebar: the list of playbooks is drawn into it
   view: Exclude<Tab, 'chat'>; onView: (t: Exclude<Tab, 'chat'>) => void;
-  sess: Sess; models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string }; run: RunView; act: Actions; restore?: EditorState; onState: (patch: Partial<EditorState>) => void; onDirty: (dirty: boolean) => void; onRun: () => void;
+  sess: Sess; models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string }; run: RunView; act: Actions; restore?: EditorState; onState: (patch: Partial<EditorState>) => void; onDirty: (dirty: boolean) => void;
   reveal?: { runId: string; id: string; n: number }; onRevealed: () => void; onChat: (step?: string) => void;
-  dockOpen: boolean; onDockOpen(o: boolean): void; dismissed?: string; onDismiss(runId?: string): void;
+  starting?: string; following: boolean; setFollowing(on: boolean): void; // Chat holds both: the words of a Run in flight or refused, and Follow, so neither is lost on a trip to Chat to answer
+  dismissed?: string; onDismiss(runId?: string): void;
 }) {
   const base = `/api/sessions/${sess.id}`;
   const [list, setList] = useState<Listed[]>([]);
@@ -70,11 +70,6 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
   }, [stepId, prev?.workflow, lay.loose]);
   const [name, setName] = useState('');
   const [msg, setMsg] = useState('');
-  const [starting, setStarting] = useState<{ seq: number }>();
-  const sessionBusy = sess.status === 'running' || sess.status === 'waiting';
-  useEffect(() => {
-    if (starting && sess.rows.some((r) => r.seq > starting.seq && r.type === 'run_started')) setStarting(undefined);
-  }, [sess.rows, starting]);
   const ta = useRef<HTMLTextAreaElement>(null);
   const pre = useRef<HTMLPreElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
@@ -270,11 +265,6 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
       setMsg(e instanceof ApiError && e.status === 409 ? 'A playbook with that name already exists.' : (e as Error).message);
     }
   };
-  const startRun = () => {
-    setFollowing(true);
-    if (view === 'blocks') { setStarting({ seq: sess.lastSeq }); onDockOpen(true); }
-    return post(`${base}/run`, { path: file }).then(() => { if (view === 'text') onRun(); }).catch((e) => { setStarting(undefined); setMsg(e.message); });
-  };
 
   const marks = useMemo(() => {
     const m = new Map<number, 'error' | 'warning'>();
@@ -288,17 +278,15 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
   const ours = prev?.name !== undefined && prev.name === run.workflow;
   const gone = run.runId !== undefined && run.runId === dismissed && PHASE[run.phase].ended; // a resumed run (same id) is not ended, so it comes back
   const showStatus = ours && match && !gone;
-  const showDock = starting !== undefined || (!gone && (ours || run.phase === 'busy' || (!prev?.workflow && (run.live || PHASE[run.phase].ended))));
-  // Follow: the canvas keeps the running block in view until the user moves the camera (onUserCam), or presses Follow again.
-  const [following, setFollowing] = useState(true);
+  // the toolbar's words: a start in flight or refused, or how the run of this file ended (a run that is going is the run line's)
+  const words = ours || !prev?.workflow ? endedLine(run, starting, dismissed) : starting;
+  // Follow: the canvas keeps the running block in view until the user moves the camera (onUserCam), or presses Follow again. 
   const userCam = useRef<() => void>(undefined);
   userCam.current = () => { if (following && showStatus && run.live) { setFollowing(false); setMsg(STOPPED); } };
   const onUserCam = useCallback(() => userCam.current?.(), []);
   const went = useMemo(() => (showStatus ? run.went : undefined), [run.runId, run.went.length, showStatus]);
   const endedPhase = run.phase in ENDED ? run.phase as keyof typeof ENDED : undefined;
   const ended = showStatus && run.endedAt && endedPhase ? { id: run.endedAt, phase: endedPhase } : undefined;
-  const refused = starting && didNotStart(sess.rows, starting.seq);
-  const startWords = refused ? refused === 'The run did not start.' ? refused : `The run did not start: ${refused}` : starting ? 'Starting the run…' : undefined;
   const now = showStatus && run.live ? [...run.current].reverse().find((id) => prev?.steps.some((s) => s.id === id)) : undefined;
   // The knot's "Blocks ↗" from Chat: consumed once, and only when the preview of the open buffer is here (it starts empty and arrives after a delay).
   // ponytail: for a step of a workflow that is not open, or of an earlier run, it only says so; it never opens the file.
@@ -346,11 +334,6 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
   const visual = view !== 'text';
   const sel = stepId && prev?.workflow ? flatSteps(prev.workflow.steps).find((s) => s.id === stepId) : undefined;
 
-  // The run panel's handle sits in the editor bar (Blocks only, as the dock did); its body floats over the canvas, so nothing moves when it opens.
-  const dock = view === 'blocks' && showDock ? <RunDock run={run} sess={sess} act={act} budget={prev?.workflow?.budget} surface="blocks"
-    pos={showStatus && prev?.workflow ? stepPos(prev.workflow, run.current) : undefined} match={!ours || match}
-    open={dockOpen} onOpen={onDockOpen} starting={startWords} following={following} onFollow={showStatus ? (on) => { setFollowing(on); if (on) setMsg((m) => (m === STOPPED ? '' : m)); } : undefined} onJump={() => onChat()} onDismiss={() => { setStarting(undefined); onDismiss(run.runId); }} /> : null;
-
   // The slot is checked before edit(): a declined rewrite confirm or a busy editor must not show this note.
   const cond = (t: string) => {
     if (!sel || !KINDS[sel.kind]?.line.includes('cond')) return setMsg('Select a wait until, repeat until or if block first.');
@@ -360,6 +343,15 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
   };
 
   const fileName = file === null ? '' : file.split(/[\\/]/).at(-1);
+  // clean: a short word in the toolbar; with problems: the list hangs under the toolbar (css)
+  const diagnostics = (
+    <ul className="diags" aria-label="Diagnostics">
+      {(prev?.diagnostics ?? []).map((d, i) => (
+        <li key={i}><button className={d.severity === 'error' ? 'bad' : 'warn'} onClick={() => jump(d.pos.line)}>line {d.pos.line}: {d.message}</button></li>
+      ))}
+      {prev && prev.diagnostics.length === 0 && <li className="ok">No problems.</li>}
+    </ul>
+  );
   const states = useMemo(() => (showStatus && prev?.workflow ? lineStates(flatSteps(prev.workflow.steps), run.steps) : new Map<number, string>()), [showStatus, prev?.workflow, run.steps]);
   const onTitle = (e: SyntheticEvent) => e.target instanceof Element && e.target.closest('.sx-hat > b') !== null;
   const pickTitle = () => { setSels(new Set()); setStepId(undefined); setTitleSel(true); };
@@ -389,13 +381,7 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
           {list.length === 0 && <p className="hint">No playbooks yet.</p>}
         </div>, slot)}
       <section className="editor">
-        {view === 'blocks' && !showDock && (sess.status === 'waiting' ? <p className="sx-dockline">The agent is waiting for you in Chat. <button onClick={() => onChat()}>Chat</button></p>
-          : run.live ? <p className="sx-dockline">A run of `{run.workflow}` is going. <button onClick={() => {
-            const entry = list.find((w) => w.name === run.workflow);
-            if (entry) void open(entry.path); else setMsg(`Open \`${run.workflow}\` from the list.`);
-          }}>Open it</button></p> : null)}
         <div className="ebar">
-          {file !== null && <><b className="sx-wfname" title={fileName}>{fileName}</b>{dirty && <span className="dirty" title="Unsaved changes" role="img" aria-label="unsaved changes"> ●</span>}</>}
           {file !== null && visual && prev?.workflow && (
             <Pop icon="plus" text="Add step" label="Add step" role="dialog">{(close) => <Palette onAdd={add} onCond={cond} press={press} close={close} />}</Pop>
           )}
@@ -403,15 +389,19 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
             <button role="tab" aria-selected={view === 'blocks'} onClick={() => onView('blocks')}>Visual</button>
             <button role="tab" aria-selected={view === 'text'} onClick={() => onView('text')}>Code</button>
           </div>
-          {dock}
+          {file !== null && <><b className="sx-wfname" title={fileName}>{fileName}</b>{dirty && <span className="dirty" title="Unsaved changes" role="img" aria-label="unsaved changes"> ●</span>}</>}
           <span className="grow" />
+          {words && <span className="sx-ended-words" role={run.live || run.open.length > 0 ? undefined : 'status'} title={words}>{words}</span>}
+          {ours && !match && !gone && run.stepsAtStart && <span className="t2" role="note">The file changed since this run started; marks are hidden.</span>}
+          {words && <>
+            {PHASE[run.phase].resumable && sess.status === 'idle' && run.runId && !starting && <button onClick={() => act.resume(run.runId!)}>Resume</button>}
+            <button onClick={() => { onDismiss(run.runId); }}>Dismiss</button>
+          </>}
           {file !== null && (
             <>
-              <button onClick={() => void save()} disabled={!dirty}>Save</button>
+              {diagnostics}
               <ShareButton name={shareName(file)} text={text} disabled={dirty} />
-              {view === 'text' && run.phase === 'waiting' && <><span role="status">Waiting for you. Answer in Blocks or Chat.</span><button onClick={() => onView('blocks')}>Blocks</button></>}
-              <button className="primary" onClick={() => void startRun()} disabled={dirty || sessionBusy}
-                title={dirty ? 'Save first: a run uses the saved file.' : sessionBusy ? 'A run or a chat turn is going. Stop it first.' : undefined}>Run</button>
+              <button onClick={() => void save()} disabled={!dirty}>Save</button>
             </>
           )}
         </div>
@@ -428,7 +418,8 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
                 <StatusCtx.Provider value={{ status: run.steps, show: showStatus, ended, ...(run.thinking !== undefined ? { thinking: run.thinking } : {}) }}>
                   <Workspace key={file} w={prev.workflow} steps={prev.steps} diags={prev.diagnostics} text={prev.for ?? text} sel={sels} primary={stepId}
                     rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} press={press} cam={canvas.current?.[file]?.cam} lay={lay}
-                    onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onLayout={setLayout} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} onMenu={() => onDockOpen(false)} follow={following ? now : undefined} followTick={run.thinking} went={went} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
+                    onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onLayout={setLayout} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
+                    onFollow={showStatus && run.live ? (on) => { setFollowing(on); if (on) setMsg((m) => (m === STOPPED ? '' : m)); } : undefined} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
                 </StatusCtx.Provider>
                 {sels.size > 1 ? (
                   <aside className="bpanel" aria-label="Selection panel">
@@ -457,12 +448,6 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
                   onChange={(e) => setText(e.target.value)} onKeyDown={onKey} onScroll={mirror} />
               </div>
             </div>}
-            <ul className="diags" aria-label="Diagnostics">
-              {(prev?.diagnostics ?? []).map((d, i) => (
-                <li key={i}><button className={d.severity === 'error' ? 'bad' : 'warn'} onClick={() => jump(d.pos.line)}>line {d.pos.line}: {d.message}</button></li>
-              ))}
-              {prev && prev.diagnostics.length === 0 && <li className="ok">No problems.</li>}
-            </ul>
           </>
         )}
         {msg && <div className="note" role="status">{msg}</div>}

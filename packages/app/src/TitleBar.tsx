@@ -8,8 +8,8 @@ const TABS: Array<[Tab, string]> = [['chat', 'Chat'], ['blocks', 'Playbook']];
 const project = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
 
 /** The session's title bar: where it is, its tabs, and More. `compress` is the words why it can't, if it can't. */
-export function TitleBar({ sess, tab, onTab, compress, onCompress, onRename, onClose }: {
-  sess: Sess; tab: Tab; onTab: (t: Tab) => void; compress: string | undefined; onCompress: () => void; onRename: () => void; onClose: () => void;
+export function TitleBar({ sess, tab, onTab, run, compress, onCompress, onRename, onClose }: {
+  sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void; onClose: () => void;
 }) {
   return (
     <header className="titlebar">
@@ -18,6 +18,7 @@ export function TitleBar({ sess, tab, onTab, compress, onCompress, onRename, onC
         {TABS.map(([t, words]) => <button key={t} role="tab" aria-selected={(tab === 'chat') === (t === 'chat')} onClick={() => onTab(t)}>{words}</button>)}
       </div>
       <span className="grow" />
+      {run && <button className="rlbtn" title="Run this playbook in this session" onClick={run.go}><Icon name="play" />Run {run.name}</button>}
       <Pop icon="dots" label="More">
         {(close) => (
           <>

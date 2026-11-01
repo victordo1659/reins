@@ -16,6 +16,8 @@ const PATHS = {
   fit: <path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" />,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></>,
   stop: <rect x="7" y="7" width="10" height="10" rx="2" />,
+  play: <path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke="none" />,
+  follow: <><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3" /></>,
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof PATHS;
