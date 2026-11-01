@@ -111,6 +111,7 @@ describe.skipIf(skip)('live run e2e', () => {
 
     // L0. Run from the Text tab: Chat comes up, the trust and gate questions, marks on the Text list, a reload, the second gate, the receipt
     await page.goto(srv.url);
+    await sessions();
     await rail.waitFor();
     await page.keyboard.press('ControlOrMeta+O');
     await rail.getByText(path.basename(folderA)).waitFor();

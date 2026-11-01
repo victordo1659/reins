@@ -68,6 +68,8 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
 
     // 1. the token is gone from the address bar
     await page.goto(srv.url);
+    await page.getByRole('main', { name: 'Agents' }).waitFor();   // no session in the address: the board
+    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
     await rail.waitFor();
     expect(page.url()).not.toContain('token');
     expect(page.url()).not.toContain(srv.token);

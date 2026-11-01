@@ -1,0 +1,119 @@
+import { useState, type CSSProperties } from 'react';
+import { answerQuestion } from './api.js';
+import { agentCounts, filterRows, summary, type AgentFilter, type AgentRow, type AgentState } from './agents.js';
+import { Icon } from './icons.js';
+import type { ParallelView } from './parallel.js';
+import { actionsFor } from './questions.js';
+import { folderName, openQuestions, type State } from './state.js';
+import { dollars } from './unknown.js';
+
+const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };
+const DOT: Record<AgentState, string> = { need: 'waiting', running: 'running', over: '' };
+const same = (a: AgentFilter, b: AgentFilter) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The sidebar of the Agents view: the one filter of the board. */
+export function AgentsSide({ rows, runs, filter, onFilter }: { rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; onFilter: (f: AgentFilter) => void }) {
+  const n = agentCounts(rows);
+  const top = rows.filter((r) => r.role !== 'sub');
+  const item = (f: AgentFilter, words: string, count: number, dot?: string) => (
+    <button key={JSON.stringify(f)} className="item" aria-current={same(filter, f) ? 'true' : undefined} onClick={() => onFilter(f)}>
+      {dot !== undefined && <span className={`st ${dot}`} aria-hidden="true" />}
+      <span className="ititle">{words}</span><span className="ago">{count}</span>
+    </button>
+  );
+  const projects = [...new Set(top.map((r) => r.project))];
+  return (
+    <aside className="rail" aria-label="Agents">
+      <div className="sidehead"><b>Agents</b></div>
+      <section className="group"><header><span>Show</span></header>
+        {item({ show: 'all' }, 'All agents', n.all)}
+        {item({ show: 'need' }, 'Needs you', n.need, 'waiting')}
+        {item({ show: 'running' }, 'Running', n.running, 'running')}
+        {item({ show: 'over' }, 'Done', n.over, '')}
+      </section>
+      {runs.length > 0 && <section className="group"><header><span>Parallel runs</span></header>{runs.map((r) => item({ group: r.id }, r.title, top.filter((t) => t.runGroup === r.id).length))}</section>}
+      {projects.length > 0 && <section className="group"><header><span>Projects</span></header>{projects.map((p) => item({ cwd: p }, folderName(p), top.filter((t) => t.project === p).length))}</section>}
+    </aside>
+  );
+}
+
+function Meter({ r }: { r: AgentRow }) {
+  const words = `${r.turns === undefined ? '' : `${r.turns} turn${r.turns === 1 ? '' : 's'} · `}${dollars(r.cost, 2, r.costUnknown)}${r.budgetUsd === undefined ? '' : ` of $${r.budgetUsd}`}`;
+  const used = r.budgetUsd ? r.cost / r.budgetUsd : undefined;
+  return (
+    <div className="agmeter">{words}
+      {used !== undefined && <div className="bar"><i className={used >= 0.8 ? 'warn' : ''} style={{ width: `${Math.min(100, Math.round(used * 100))}%` }} /></div>}
+    </div>
+  );
+}
+
+function Row({ r, st, busy, onOpen, onAnswer }: { r: AgentRow; st: State; busy: boolean; onOpen: () => void; onAnswer: (q: string, a: string) => void }) {
+  const q = r.actions.includes('answer') ? openQuestions(st.sessions[r.sessionId]!)[0] : undefined;
+  // the buttons that need no typing: Allow, Deny (empty reason), Approve
+  const quick = q ? actionsFor((q.data as { kind: string }).kind).filter((a) => a.build('') !== null).slice(0, 2) : [];
+  const past = r.steps.filter((s) => s.at === 'past').length;
+  return (
+    <div className={`ag ${r.state}`} data-state={r.state} onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) onOpen(); }}>
+      <span className={`st ${DOT[r.state]}`} role="img" aria-label={WORDS[r.state]} />
+      <div className="who">
+        <button className="agname" onClick={onOpen}>{r.name}</button>{r.role === 'sub' && <span className="agtag">subagent</span>}
+        <span>{[folderName(r.project), r.branch, r.playbook].filter(Boolean).join(' · ')}</span>
+      </div>
+      <div className="now">
+        {r.steps.length > 0 && (
+          <div className="agsteps" role="img" aria-label={`${past} of ${r.steps.length} steps done`}>
+            {r.steps.map((s, i) => <i key={i} data-at={s.at} style={{ '--c': `var(--${s.colour})` } as CSSProperties} />)}
+          </div>
+        )}
+        <div className={`agline${r.state === 'need' ? ' need' : ''}`} title={r.line}>{r.line}</div>
+      </div>
+      <Meter r={r} />
+      <div className="acts">
+        {q && quick.map((a, i) => (
+          <button key={a.label} className={i === 0 ? 'primary' : 'rlbtn'} disabled={busy} onClick={() => onAnswer((q.data as { id: string }).id, a.build('')!)}>{a.label}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The Agents board: the summary and one row per agent, a subagent nested under its session. */
+export function Agents({ st, rows, runs, filter, onOpen, onNew, onError }: {
+  st: State; rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; onOpen: (sessionId: string) => void; onNew: () => void; onError: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState<string>();
+  const sum = summary(st, Date.now());
+  const shown = filterRows(rows, filter);
+  let group: string | undefined;
+  return (
+    <main className="chat" aria-label="Agents">
+      <header className="titlebar">
+        <div className="crumb"><h2 className="s">Agents</h2></div>
+        <span className="grow" />
+        <button className="primary" onClick={onNew}><Icon name="plus" />New agent</button>
+      </header>
+      <div className="agboard"><div className="agwrap">
+        <div className="agsum">
+          <div className="need"><div className="n">{sum.need}</div><div className="l">Needs you</div></div>
+          <div className="runn"><div className="n">{sum.running}</div><div className="l">Running</div></div>
+          <div><div className="n">{sum.doneToday}</div><div className="l">Done today</div></div>
+          <div><div className="n">{dollars(sum.spentToday, 2)}</div><div className="l">Spent today</div></div>
+        </div>
+        {shown.length === 0 && <p className="hint">{rows.length ? 'Nothing here.' : 'No agents yet. New agent, or Ctrl+O'}</p>}
+        <div className="agents">
+          {shown.map((r) => {
+            const head = r.runGroup !== group && r.runGroup !== undefined ? runs.find((p) => p.id === r.runGroup)?.title : undefined;
+            group = r.runGroup;
+            return (
+              <div key={r.key} className={r.role === 'sub' ? 'agsub' : undefined}>
+                {head !== undefined && <div className="aggroup"><span>{head}</span><span className="t3">parallel</span></div>}
+                <Row r={r} st={st} busy={busy === r.key} onOpen={() => onOpen(r.sessionId)}
+                  onAnswer={(q, a) => { setBusy(r.key); answerQuestion(r.sessionId, q, a).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />
+              </div>
+            );
+          })}
+        </div>
+      </div></div>
+    </main>
+  );
+}

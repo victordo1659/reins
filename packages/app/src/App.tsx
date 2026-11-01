@@ -14,6 +14,8 @@ import { loadEditorState, makeSaver, type EditorState, type Tab } from './editor
 import type { Engines } from './ProviderBanner.js';
 import { Providers } from './Providers.js';
 import { Rail } from './Rail.js';
+import { Agents, AgentsSide } from './AgentBoard.js';
+import { agentRows, type AgentFilter } from './agents.js';
 import { Activity, type Side } from './Activity.js';
 import { StatusBar } from './StatusBar.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
@@ -41,7 +43,8 @@ export function App() {
   const [tab, setTab] = useState<Tab>('chat');
   const [notice, setNotice] = useState('');
   const [settings, setSettings] = useState(false);
-  const [side, setSide] = useState<Side>('sessions');
+  const [side, setSide] = useState<Side>(() => (fromHash() ? 'sessions' : 'agents')); // no session in the address: the board
+  const [agentFilter, setAgentFilter] = useState<AgentFilter>({ show: 'all' });
   const [slot, setSlot] = useState<HTMLElement | null>(null); // the Playbooks sidebar, where the open session's list is drawn
   const [renaming, setRenaming] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(() => readTheme(localStorage));
@@ -246,6 +249,7 @@ export function App() {
   if (firstRun) return <div className="app"><FirstRun cards={firstRun} pack={pack} onLeave={() => setFirstRun(undefined)} /></div>;
 
   const sess = selected ? st.sessions[selected] : undefined;
+  const board = side === 'agents' ? agentRows(st, parallel, {}) : [];   // branches come with the Changes batch
   // Chat goes with the Sessions list; the Playbook goes with the Playbooks list (the Playbook tab itself leaves the list alone)
   const toTab = (t: Tab) => {
     if (!sess || (t !== tab && t === 'chat' && !leave())) return;
@@ -257,10 +261,11 @@ export function App() {
   return (
     <div className="shell">
       <Activity side={settings ? undefined : side} settings={settings} theme={theme}
-        onSide={(s) => { setSettings(false); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); }}
+        needs={Object.values(st.sessions).some((s) => s.status === 'waiting' || s.open.length > 0)}
+        onSide={(s) => { if (s === 'agents') { if (!leave()) return; dirty.current = false; } setSettings(false); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); }}
         onSettings={() => { if (leave()) setSettings(true); }}
         onTheme={() => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); }} />
-      {side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a session first.</p>}</aside> : (
+      {side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter} /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a session first.</p>}</aside> : (
         <Rail
           state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => flash(e.message)); }}
@@ -285,7 +290,9 @@ export function App() {
           )}
         />
       )}
-      {settings ? <Providers onClose={() => setSettings(false)} /> : sess ? (
+      {settings ? <Providers onClose={() => setSettings(false)} /> : side === 'agents' ? (
+        <Agents st={st} rows={board} runs={parallel} filter={agentFilter} onOpen={select} onNew={() => void newSession()} onError={flash} />
+      ) : sess ? (
         <Chat
           key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
           onTab={toTab} slot={slot}

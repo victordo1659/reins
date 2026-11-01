@@ -1,0 +1,128 @@
+import type { LogRow } from '@reins/server/store.js';
+import { showText } from '../../core/src/display.js';
+import { viewOf } from './canvasKinds.js';
+import { liveLines } from './liveLog.js';
+import { groupedIds, type ParallelView } from './parallel.js';
+import { PHASE, runView, showStop, type RunView } from './runState.js';
+import { title, type Sess, type State } from './state.js';
+import { runRows } from './stepStatus.js';
+
+export type AgentState = 'need' | 'running' | 'over';
+export type AgentAction = 'answer' | 'halt' | 'changes' | 'open';
+export interface AgentRow {
+  key: string; role: 'session' | 'sub' | 'task'; sessionId: string; parent?: string; runGroup?: string;
+  name: string; project: string; branch?: string; playbook?: string; state: AgentState;
+  steps: Array<{ colour: string; at: 'todo' | 'past' | 'live' }>; line: string;
+  turns?: number; cost: number; costUnknown?: true; budgetUsd?: number; actions: AgentAction[];
+}
+
+const views = new WeakMap<Sess, RunView>();
+/** The run view of a session, worked out once per Sess object (a new row makes a new object). */
+export const runOf = (s: Sess): RunView => {
+  let v = views.get(s);
+  if (!v) views.set(s, (v = runView(s)));
+  return v;
+};
+
+type Data = Record<string, any>;
+const data = (r: LogRow) => (r.data ?? {}) as Data;
+const first = (t: unknown) => (typeof t === 'string' ? t.split('\n').find((l) => l.trim()) ?? '' : '');
+
+const stateOf = (s: Sess): AgentState => (s.open.length > 0 || s.status === 'waiting' ? 'need' : s.status === 'running' ? 'running' : 'over');
+const RANK: Record<AgentState, number> = { need: 0, running: 1, over: 2 };
+
+function stepsOf(v: RunView): AgentRow['steps'] {
+  const here = v.current.at(-1);
+  return (v.stepsAtStart ?? []).map((st) => ({
+    colour: viewOf(st.kind).colour,
+    at: st.id === here ? 'live' : ['done', 'failed', 'stuck'].includes(v.steps[st.id]?.state ?? '') ? 'past' : 'todo',
+  }));
+}
+
+function lineOf(s: Sess, v: RunView): string {
+  const q = v.open[0];
+  if (q) return showText(String(data(q).prompt ?? ''));
+  const step = v.current.at(-1);
+  const log = v.live && step ? liveLines(s.rows, v.stepOf, step, 1).at(-1)?.text : undefined;
+  return log ?? PHASE[v.phase].words(v).replace(/`/g, '');
+}
+
+// The subagents of the newest run, first started first. A restart of the same block (resumed) is the same row again.
+function subsOf(s: Sess, v: RunView, tail: Pick<AgentRow, 'runGroup'>): AgentRow[] {
+  const by = new Map<string, { title: string; result?: Data }>();
+  for (const r of runRows(s.rows).rows) {
+    const x = data(r);
+    if (typeof x.step !== 'string') continue;
+    if (r.type === 'subagent_started' && typeof x.title === 'string') by.set(x.step, { title: x.title });
+    else if (r.type === 'subagent_result') { const b = by.get(x.step); if (b) b.result = x; }
+  }
+  return [...by].map(([step, b]) => {
+    const spent = b.result ? [b.result] : s.rows.filter((r) => r.type === 'turn_ended' && v.stepOf.get(r.seq) === step).map(data);
+    const unknown = spent.some((x) => x.unknown === true || typeof x.cost !== 'number');
+    const kindOf = v.stepsAtStart?.find((st) => st.id === step)?.kind ?? '';
+    const at = !b.result && v.live;   // a run that ended leaves no subagent at work
+    return {
+      key: `${s.id}/${step}`, role: 'sub', sessionId: s.id, parent: s.id, ...tail, name: b.title, project: s.cwd,
+      state: at ? 'running' : 'over', steps: [{ colour: viewOf(kindOf).colour, at: at ? 'live' : 'past' }],
+      line: b.result ? showText(first(b.result.text)) || 'Handed back' : liveLines(s.rows, v.stepOf, step, 1).at(-1)?.text ?? '',
+      cost: spent.reduce((n, x) => n + (typeof x.cost === 'number' ? x.cost : 0), 0), ...(unknown ? { costUnknown: true as const } : {}), actions: [],
+    };
+  });
+}
+
+function rowOf(s: Sess, f: { role: 'session' | 'task'; name: string; runGroup?: string; branch?: string; playbook?: string }, branches: Record<string, string>): AgentRow[] {
+  const v = runOf(s);
+  const state = stateOf(s);
+  const branch = branches[s.id] ?? f.branch;
+  const playbook = v.workflow ?? f.playbook;
+  const tail = f.runGroup === undefined ? {} : { runGroup: f.runGroup };
+  const self: AgentRow = {
+    key: s.id, role: f.role, sessionId: s.id, ...tail, name: f.name, project: s.cwd,
+    ...(branch === undefined ? {} : { branch }), ...(playbook === undefined ? {} : { playbook }), state,
+    steps: stepsOf(v), line: lineOf(s, v), ...(v.runId ? { turns: v.turns } : {}), cost: s.cost, ...(s.costUnknown ? { costUnknown: true as const } : {}),
+    ...(v.budget?.usd === undefined ? {} : { budgetUsd: v.budget.usd }),
+    actions: state === 'need' ? ['answer'] : state === 'running' && showStop(v, s) ? ['halt'] : [],
+  };
+  return [self, ...subsOf(s, v, tail)];
+}
+
+/** One row per session, its subagents under it; a parallel run's tasks after the sessions, under their group. Needs you first, then running, then over; newest first. */
+export function agentRows(st: State, runs: ParallelView[], branches: Record<string, string>): AgentRow[] {
+  const grouped = groupedIds(runs);
+  const plain = Object.values(st.sessions).filter((s) => !grouped.has(s.id)).sort((a, b) => RANK[stateOf(a)] - RANK[stateOf(b)] || b.lastTs - a.lastTs);
+  const out = plain.flatMap((s) => rowOf(s, { role: 'session', name: title(s) }, branches));
+  for (const run of [...runs].sort((a, b) => b.createdAt - a.createdAt)) {
+    for (const t of run.tasks) {
+      const s = st.sessions[t.sessionId];
+      const job = run.job?.tasks.find((k) => k.name === t.name);
+      if (s) out.push(...rowOf(s, { role: 'task', name: t.name, runGroup: run.id, ...(job ? { branch: job.branch, playbook: job.playbook } : {}) }, branches));
+    }
+  }
+  return out;
+}
+
+/** Open questions, running sessions, runs finished and money spent since local midnight. */
+export function summary(st: State, now: number): { need: number; running: number; doneToday: number; spentToday: number } {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const t = { need: 0, running: 0, doneToday: 0, spentToday: 0 };
+  for (const s of Object.values(st.sessions)) {
+    t.need += s.open.length;
+    if (s.status === 'running') t.running++;
+    for (const r of s.rows) {
+      if (r.ts < midnight) continue;
+      if (r.type === 'run_finished') t.doneToday++;
+      else if (r.type === 'turn_ended' && typeof data(r).cost === 'number') t.spentToday += data(r).cost;
+    }
+  }
+  return t;
+}
+
+export type AgentFilter = { show: 'all' | AgentState } | { group: string } | { cwd: string };
+export const filterRows = (rows: AgentRow[], f: AgentFilter): AgentRow[] =>
+  'show' in f ? (f.show === 'all' ? rows : rows.filter((r) => r.state === f.show)) : 'group' in f ? rows.filter((r) => r.runGroup === f.group) : rows.filter((r) => r.project === f.cwd);
+
+/** The sidebar's numbers: agents, not their subagents. */
+export function agentCounts(rows: AgentRow[]): Record<'all' | AgentState, number> {
+  const top = rows.filter((r) => r.role !== 'sub');
+  return { all: top.length, need: top.filter((r) => r.state === 'need').length, running: top.filter((r) => r.state === 'running').length, over: top.filter((r) => r.state === 'over').length };
+}

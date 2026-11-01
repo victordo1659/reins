@@ -39,6 +39,7 @@ export const post = <T = unknown>(path: string, body: unknown = {}) => call<T>('
 export const put = <T = unknown>(path: string, body: unknown, init?: RequestInit) => call<T>('PUT', path, body, init);
 export const del = <T = unknown>(path: string) => call<T>('DELETE', path);
 export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });
+export const answerQuestion = (id: string, questionId: string, answer: string) => post(`/api/sessions/${id}/answer`, { questionId, answer });
 export const parallelRuns = () => get<{ runs: ParallelView[] }>('/api/parallel').then((r) => r.runs);
 export const stopAll = (id: string) => post<{ stopped: string[]; idle: string[] }>(`/api/parallel/${id}/stop`);
 export const resumeAll = (id: string) => post<{ results: unknown }>(`/api/parallel/${id}/resume`);
