@@ -252,7 +252,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     listApps: () => listRunning(children), wantApps: () => readSetting(o.store, 'jobs.limitApps').length > 0, caseless: process.platform === 'win32',
   });
   const queue = createJobQueue({ limits: () => readJobSettings(o.store), sample: () => machine.read() });
-  const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store) };
+  const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue) };
   // One job per repo (start, merge, clean). The key is claimed in the same tick as the busy check, so nothing awaits between the two.
   const jobs = new Map<string, Promise<void>>();
   const stopJobs = new AbortController();
@@ -426,8 +426,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         return a.ok ? { name: t.name, result: 'resumed' } : { name: t.name, result: 'refused', words: a.error };
       }
       const rid = s.status() === 'idle' ? detachedRuns(o.store.readLog(t.sessionId)).at(-1) : undefined;
-      if (!rid) return { name: t.name, result: 'nothing' };
-      const a = s.resume(rid);
+      const p = rid ? undefined : unstarted(run, t);
+      if (!rid && !p) return { name: t.name, result: 'nothing' };
+      const a = rid ? s.resume(rid) : s.runFile(p!);
       return a.ok ? { name: t.name, result: 'resumed' } : { name: t.name, result: 'refused', words: a.error };
     });
     return ok({ results });
@@ -533,6 +534,15 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const taskEnded = (sessionId: string) => {
     const s = sessions.get(sessionId);
     return !s || s.status() === 'closed' || (s.status() === 'idle' && detachedRuns(o.store.readLog(sessionId)).length === 0);
+  };
+
+  /** The playbook of a task that never started (a queued task that was stopped or killed leaves no resume question and no detached run), else undefined. */
+  const unstarted = (run: Run, t: Run['tasks'][number]): string | undefined => {
+    if (!run.job || !['running', 'failed', 'interrupted'].includes(run.phase ?? '')) return undefined;
+    if (sessions.get(t.sessionId)?.status() !== 'idle') return undefined;
+    const rows = o.store.readLog(t.sessionId);
+    if (detachedRuns(rows).length || rows.some((r) => ENDED.has(r.type))) return undefined;
+    return run.job.tasks.find((x) => x.name === t.name)?.playbook;
   };
 
   /** Out of the map means out of the rail, the replay and the API: a closed or idle session whose folder is gone and that no run lists. It can do nothing there. Its rows stay in the store. */
@@ -698,7 +708,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const pm = /^\/api\/parallel(?:\/([0-9a-f]+)\/([a-z]+))?$/.exec(p);
     if (pm) {
       if (!pm[1]) {
-        if (req.method === 'GET') return ok({ runs: o.store.listParallel().map((r) => ({ ...r, ended: r.tasks.every((t) => taskEnded(t.sessionId)) })) });
+        if (req.method === 'GET') return ok({ runs: o.store.listParallel().map((r) => ({ ...r, ended: r.tasks.every((t) => taskEnded(t.sessionId)), unstarted: r.tasks.flatMap((t) => (unstarted(r, t) ? [t.name] : [])) })) });
         if (req.method === 'POST') {
           const r = await parse(req);
           return 'fail' in r ? r.fail : createParallelRun(r.b);

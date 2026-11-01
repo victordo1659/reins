@@ -12,6 +12,7 @@ import { contextSize, contextWindow, detachedRuns, modelWithoutWindow, readSetti
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type SessionRow, type Store } from './store.js';
 import { KEY_IN_WORKFLOW, StreamRedactor, type Redactor } from './secrets.js';
 import { ProviderChanged } from './send.js';
+import { JobCancelled } from './job-queue.js';
 import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
@@ -66,7 +67,7 @@ export interface SessionDeps {
   /** The generation of the provider's validated manifest as installed NOW (`generationOf`): an engine opened for another one is dropped, so a changed price, path, header or body is used from the next reply. */
   generation?: (provider: string) => string | undefined;
   /** The session's parallel run, if any (M5): its writes stay in its folder, and no new model call starts once the run's USD cap is reached. approve: the run's auto-approve mode (M7); none = every question is a card. */
-  parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined };
+  parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined; hold?(sessionId: string, work: () => Promise<void>, signal: AbortSignal): Promise<void> };
 }
 /** A provider's consent question: the words, and what a yes records. */
 export interface Consent {
@@ -963,17 +964,26 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     closeQuestions('work started before it was answered', 'switch'); // after busy: closing it earlier would log an idle between waiting and running
     refresh();
   }
+  /** The queue's wait for a slot, while the work of a parallel task has not begun: Stop and close cancel it. */
+  let held: AbortController | undefined;
   function start(work: () => Promise<void>) {
-    worker = work()
+    const c = held = new AbortController();
+    const begun = () => { held = undefined; return work(); };
+    worker = (deps.parallel?.hold ? deps.parallel.hold(id, begun, c.signal) : begun())
       // A refused identity write is plain words (its text is never repeated); anything else keeps the old note.
-      .catch((e) => { log('note', { text: e instanceof KeyInIdentity ? KEY_IN_IDENTITY : `Internal error: ${msg(e)}` }); unsent(); })
+      .catch((e) => {
+        if (e instanceof JobCancelled) { log('note', { text: 'Stopped before it started.' }); unsent(); return; }
+        log('note', { text: e instanceof KeyInIdentity ? KEY_IN_IDENTITY : `Internal error: ${msg(e)}` }); unsent();
+      })
       .finally(() => {
+        held = undefined;
         busy = false;
         run = undefined;
         runId = undefined;
         closeQuestions('the work ended');
         refresh();
       });
+    if (held) log('note', { text: 'Waiting for a free slot.' });
   }
 
   const closingAck = () => conflict('The session is closing.');
@@ -1042,6 +1052,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       settle(sq[0], 'keep'); // the Composer shows Stop while the session waits
       return OK;
     }
+    if (kind === 'stop' && held) { held.abort(); return OK; } // queued for a slot: `route` only logs when there is no run
     const oldest = [...pending.values()][0];
     if (kind === 'stop' && oldest) {
       const k = oldest.q.kind;
@@ -1125,6 +1136,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function endSession() {
     closeQuestions('the session was closed', 'switch');
     if (busy) {
+      held?.abort();
       stopping = true;
       const stopped = run ? run.stop() : applyStop();
       closeQuestions('the session was closed');
