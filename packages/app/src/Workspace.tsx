@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type MouseEvent as MouseEv, type MutableRefObject, type PointerEvent } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type MouseEvent as MouseEv, type MutableRefObject, type PointerEvent } from 'react';
 import type { Diagnostic, Step, Workflow } from '@reins/core';
 import { BlocksPane } from './BlocksPane.js';
 import { Icon } from './icons.js';
@@ -10,6 +10,7 @@ import { KINDS } from './canvasKinds.js';
 import { flatSteps, marksOf, removeLinks, setLink, type WireKind } from './canvas.js';
 import { lanes, linksToDraw, taken } from './arrows.js';
 import { LinkLayer } from './LinkLayer.js';
+import { StatusCtx } from './StepChips.js';
 import { freshCond, standInCond } from './condKinds.js';
 import { LOOSE_MAX, type Layout } from './editorState.js';
 import { cx } from './generic.js';
@@ -153,7 +154,8 @@ export function Workspace({ density, w, steps, diags, text, sel, primary, rev, m
     if (!own0) return undefined;
     const el = own0.offsetParent === null ? foldHead(own0) ?? own0 : own0; // a block inside a fold: its folded row
     // The state chip hangs outside the block's box: bring it into view with the block, but only when both fit (the block itself always wins).
-    const vr = size(), c = camRef.current, own = el.getBoundingClientRect(), all = [el, ...el.querySelectorAll('.sstate')].map((e) => e.getBoundingClientRect());
+    const log = el.nextElementSibling?.matches('.sx-livelog') ? [el.nextElementSibling] : []; // the running block's log hangs under it: it comes into view too, with the same rule
+    const vr = size(), c = camRef.current, own = el.getBoundingClientRect(), all = [el, ...el.querySelectorAll('.sstate'), ...log].map((e) => e.getBoundingClientRect());
     const l = Math.min(...all.map((r) => r.left)), t = Math.min(...all.map((r) => r.top)), r = Math.max(...all.map((r) => r.right)), bt = Math.max(...all.map((r) => r.bottom));
     const b = r - l <= vr.width - 88 && bt - t <= vr.height - 88 ? new DOMRect(l, t, r - l, bt - t) : own, o = toWorld(c, { x: b.left - vr.left, y: b.top - vr.top });
     const next = revealCam(c, { ...o, w: b.width / c.zoom, h: b.height / c.zoom }, { w: vr.width, h: vr.height });
@@ -162,7 +164,8 @@ export function Workspace({ density, w, steps, diags, text, sel, primary, rev, m
   };
   useEffect(() => { if (reveal) bring(reveal.id)?.focus({ preventScroll: true }); }, [reveal?.n]);
   // The running block comes into view when it changes (or Follow comes back on, or its chip grows with the thinking count). Not a user move: onUserCam is not called.
-  useEffect(() => { if (follow !== undefined) bring(follow); }, [follow, followTick]);
+  const asking = useContext(StatusCtx).live?.asking; // its card hangs under the block: the view follows when it comes
+  useEffect(() => { if (follow !== undefined) bring(follow); }, [follow, followTick, asking]);
   const focusAfter = (k?: Key) => (ok: boolean) => { if (ok && k !== undefined) refocus.current = k; };
   // Every move is one edit; a link the move turned backward gets its max, and the note says which.
   const capNote = (capped: string[]) => `Added max 3 to ${capped.length === 1 ? '1 link that now points' : `${capped.length} links that now point`} back: ${capped.join(', ')}.`;
@@ -480,7 +483,7 @@ export function Workspace({ density, w, steps, diags, text, sel, primary, rev, m
     const v = view.current!;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const wheel = (e: WheelEvent) => {
-      if ((e.target as Element).closest('input, textarea, select, .sx-menu')) return;
+      if ((e.target as Element).closest('input, textarea, select, .sx-menu, .sx-livelog')) return;
       e.preventDefault();
       live.current.onUserCam?.();
       const r = v.getBoundingClientRect();

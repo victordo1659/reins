@@ -330,6 +330,29 @@ describe.skipIf(skip)('live run e2e', () => {
     await chip('plan', 'running').waitFor();
     await runline.getByRole('status').getByText('Waiting for you · tool question', { exact: false }).waitFor();
     expect(await runBtn().count()).toBe(0); // hidden while a run is going, not disabled
+    // B5. Held on a tool question, the running block is amber and its log holds the card; the effects are on the cue and stop under reduced motion
+    const cue = page.locator('.blk[data-id="plan"] > .sx-cue');
+    const onCanvas = (kind: string) => page.locator('.sx-livelog').getByRole('region', { name: `${kind} question` });
+    await onCanvas('tool').waitFor();
+    await cue.and(page.locator('.sx-cue-active.sx-cue-ask')).waitFor();
+    expect(await cue.locator('.sx-livebadge').innerText()).toBe('Needs you');
+    const moving = () => cue.evaluate((el: any) => el.getAnimations({ subtree: true }).length);
+    expect(await moving()).toBeGreaterThan(1);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    expect(await moving()).toBe(0);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // a press on the card is the card's: it does not stop Follow; a wheel over it does not zoom; the view never scrolls
+    const pin = page.getByRole('button', { name: 'Follow', exact: true });
+    if ((await pin.getAttribute('aria-pressed')) !== 'true') await pin.click();
+    const zoom = page.locator('.sx-zoom output');
+    const percent = await zoom.innerText();
+    await onCanvas('tool').getByRole('button').first().dispatchEvent('pointerdown');
+    expect(await pin.getAttribute('aria-pressed')).toBe('true');
+    const at = (await page.locator('.sx-livelog').boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.wheel(0, -300);
+    expect(await zoom.innerText()).toBe(percent);
+    expect(await page.locator('.sx-view').evaluate((el: any) => [el.scrollLeft, el.scrollTop])).toEqual([0, 0]);
     await tab('Text').click();
     await page.locator('.gutter .ln[data-state="active"], .gutter .ln[data-state="waiting"]').first().waitFor();
     await tab('Blocks').click();
@@ -362,17 +385,35 @@ describe.skipIf(skip)('live run e2e', () => {
     await runline.getByText('Waiting for you · gate question').waitFor();
     await chip('gate-1', 'waiting').waitFor();
     expect(await page.locator('.blk[data-id="gate-1"] > .sx-cue.sx-cue-waiting').count()).toBe(1); // the state cue, a child span of the block
+    // B5. The effects never reach measure: five samples over 2.5 s of a held run, the wires and the free column stay where they are
+    const sample = () => page.evaluate("JSON.stringify([[...document.querySelectorAll('.sx-links path[d]')].map((p) => p.getAttribute('d')), document.querySelector('.sx-script').style.getPropertyValue('--chip-over')])") as Promise<string>;
+    const first = await sample();
+    const badges = new Set<string>();
+    for (let i = 0; i < 5; i++) {
+      expect(await sample()).toBe(first);
+      badges.add(await page.locator('.blk[data-id="gate-1"] .sx-livebadge').innerText());
+      await page.waitForTimeout(500);
+    }
+    expect([...badges]).toEqual(['Needs you']); // a held question is not a clock; the clock itself is liveLog.test.ts
     // LB. One status and one Stop on screen: the gate card has its own Stop, so the run line shows none
     expect(await page.locator('main.chat [role="status"]').count()).toBe(1);
-    expect(await page.getByRole('button', { name: 'Stop', exact: true }).count()).toBe(0);
+    expect(await runline.getByRole('button', { name: 'Stop', exact: true }).count()).toBe(0);
+    expect(await page.getByRole('button', { name: 'Stop', exact: true }).count()).toBe(1); // the gate card on the canvas
+    expect(await onCanvas('gate').getByRole('button', { name: 'Stop', exact: true }).count()).toBe(1);
     await toQuestion();
     await card('gate').waitFor();
     expect(await page.getByRole('button', { name: 'Stop', exact: true }).count()).toBe(1);
     await card('gate').getByRole('button', { name: 'Approve', exact: true }).click();
     await tab('Blocks').click();
     await chip('gate-2', 'waiting').waitFor();
-    await toQuestion();
-    await card('gate').getByRole('button', { name: 'Approve', exact: true }).click();
+    // B5. Follow brings the block and its card into view; Approve on the canvas card answers the question there, and the view did not scroll
+    const follower = page.getByRole('button', { name: 'Follow', exact: true });
+    if ((await follower.getAttribute('aria-pressed')) !== 'true') await follower.click();
+    await expect.poll(() => onCanvas('gate').evaluate((el: any) => { const r = el.getBoundingClientRect(), v = el.ownerDocument.querySelector('.sx-view').getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom; })).toBe(true);
+    const zoomBar = await page.locator('.sx-zoom').boundingBox();
+    await onCanvas('gate').getByRole('button', { name: 'Approve', exact: true }).click();
+    expect((await page.locator('.sx-zoom').boundingBox())!.y).toBe(zoomBar!.y); // the Follow button goes with the run, so only the height of the bar's place is compared
+    expect(await page.locator('.sx-view').evaluate((el: any) => [el.scrollLeft, el.scrollTop])).toEqual([0, 0]);
     await page.locator('.statusbar [data-status="idle"]').waitFor();
     await tab('Blocks').click();
     await page.locator('.ebar [role="status"]').getByText('Done ·', { exact: false }).waitFor(); // ended words, in the toolbar
@@ -498,8 +539,8 @@ describe.skipIf(skip)('live run e2e', () => {
     }, { timeout: 30_000 }).toBe(true);
     await tab('Blocks').click();
     await chip('gate-1', 'waiting').waitFor();
-    // Follow off: the running block was not brought along. Follow on again brings it.
-    expect(await apart('gate-1')).toBe(true);
+    // Follow off: the running block was not brought along (the log under the running block came and went, so the blocks below it moved: it may stand partly in view). Follow on again brings it.
+    expect(await inside('gate-1')).toBe(false);
     await follow.click();
     expect(await follow.getAttribute('aria-pressed')).toBe('true');
     await expect.poll(() => inside('gate-1')).toBe(true);

@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { StatusCtx } from './StepChips.js';
 import { arrowPath, labelAt, labelW, placeLabels, type LinkArrow } from './arrows.js';
 import { cx } from './generic.js';
 import type { Pt, Rect } from './surface.js';
@@ -16,6 +18,8 @@ const ends = (f: Rect, t: Rect): [Pt, Pt] => { const x1 = f.x + f.w; return [{ x
 
 // `rects` and `band` are in world coordinates. `then` is the fall-through from a free block to the one under it.
 export function LinkLayer({ arrows: all, then: allThen, rects, lanes, selected, band, went }: { arrows: LinkArrow[]; then: Array<{ from: string; to: string }>; rects: Map<string, Rect>; lanes: Map<string, number>; selected?: string; band?: { a: Pt; b: Pt }; went?: Set<string> }) {
+  const { live } = useContext(StatusCtx);
+  const flows = (key: string, to: string) => went?.has(key) && live?.current.includes(to); // a taken wire carries flow while the run is on its target
   const apart = (a: { from: string; to: string }) => { const f = rects.get(a.from), t = rects.get(a.to); return !f || !t || !same(f, t); };
   const arrows = all.filter(apart), then = allThen.filter(apart);
   const colours = [...new Set(arrows.map(colour))];
@@ -35,14 +39,14 @@ export function LinkLayer({ arrows: all, then: allThen, rects, lanes, selected, 
         {then.map((t) => {
           const f = rects.get(t.from), r = rects.get(t.to);
           const key = `${t.from}>${t.to}`;
-          return f && r && <path key={key} className={cx('sx-then', went?.has(key) && 'sx-went')} d={arrowPath(f, r, 0)} markerEnd="url(#sx-ah-then)" />;
+          return f && r && <path key={key} className={cx('sx-then', went?.has(key) && 'sx-went', flows(key, t.to) && 'sx-flow')} d={arrowPath(f, r, 0)} markerEnd="url(#sx-ah-then)" />;
         })}
         {arrows.map((a) => {
           const f = rects.get(a.from), t = rects.get(a.to), key = `${a.from}/${a.index}`;
           if (!f || !t) return null;
           const d = arrowPath(f, t, lanes.get(key) ?? 0), c = colour(a);
           return (
-            <g key={key} className={cx(selected === key && 'sx-lsel', went?.has(key) && 'sx-went')} data-link={key} data-lk={a.kind} role="button" tabIndex={0} aria-label={`${a.kind} link from ${a.from} to ${a.to}${went?.has(key) ? ', taken by the run' : ''}`}>
+            <g key={key} className={cx(selected === key && 'sx-lsel', went?.has(key) && 'sx-went', flows(key, a.to) && 'sx-flow')} data-link={key} data-lk={a.kind} role="button" tabIndex={0} aria-label={`${a.kind} link from ${a.from} to ${a.to}${went?.has(key) ? ', taken by the run' : ''}`}>
               <path d={d} fill="none" style={{ stroke: paint(c) }} strokeWidth={1.5} strokeDasharray={a.mark === 'warning' ? '5 4' : WIRES[a.kind] ? undefined : '2 4'} markerEnd={`url(#${head(c)})`} />
               <path className="sx-hit" d={d} fill="none" stroke="transparent" strokeWidth={10} />
               {ends(f, t).map((e, i) => <circle key={i} className="sx-end" cx={e.x} cy={e.y} r={3.5} style={{ stroke: paint(c) }} />)}

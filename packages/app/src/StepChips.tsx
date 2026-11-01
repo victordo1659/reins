@@ -1,9 +1,17 @@
 import { createContext } from 'react';
+import type { LogRow } from '@reins/server/store.js';
+import type { Sess } from './state.js';
 import { thinkingWords } from './runState.js';
 import { STATE_WORDS, type StepInfo, type StepMap, type StepState } from './stepStatus.js';
 
+// What the running block's log draws: the rows of the live run, the open questions, the step they are about, and the two things a card on the canvas calls.
+export interface LiveCtx {
+  stepOf: Map<number, string>; open: LogRow[]; current: string[]; asking?: string; sess: Sess;
+  answer: (id: string, a: string) => Promise<void>; onChat: (step: string) => void;
+}
+
 // Status comes through a context, not props: a streamed row must not rebuild the blocks mid-drag.
-export const StatusCtx = createContext<{ status: StepMap; show: boolean; ended?: { id: string; phase: keyof typeof ENDED }; thinking?: number }>({ status: {}, show: false });
+export const StatusCtx = createContext<{ status: StepMap; show: boolean; ended?: { id: string; phase: keyof typeof ENDED }; thinking?: number; live?: LiveCtx }>({ status: {}, show: false });
 
 const STATE: Record<StepState, { text: string; words: string }> = {
   active: { text: STATE_WORDS.active, words: STATE_WORDS.active },

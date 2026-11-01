@@ -1,4 +1,4 @@
-import { useContext, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useContext, useMemo, type MouseEvent, type ReactNode } from 'react';
 import type { Cond, Diagnostic, Step, Workflow } from '@reins/core';
 import { showText } from '../../core/src/display.js';
 import { viewOf, wiresOf, type Token } from './canvasKinds.js';
@@ -19,6 +19,7 @@ import { cx } from './generic.js';
 import { ENDED, StatusCtx, StepChips } from './StepChips.js';
 import { foldCount, isFolded, liveInside, settingTags, type Density } from './fold.js';
 import { Icon, glyphOf } from './icons.js';
+import { LiveLog, RunBadge } from './LiveLogView.js';
 
 const NONE: ReadonlySet<string> = new Set();
 const LOOK = { code: 'code', str: 'pill', num: 'num', pill: 'pill' } as const satisfies Record<CondParam['look'], string>;
@@ -41,7 +42,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
 }) {
   const found = useMemo(() => (loose ? undefined : marksOf(w, diags, text)), [w, diags, text, !!loose]);
   const marks = found?.steps;
-  const { status, show: showAll, ended, thinking } = useContext(StatusCtx);
+  const { status, show: showAll, ended, thinking, live } = useContext(StatusCtx);
   const show = showAll && !loose;
   const dead = !!loose || undefined; // a loose block is read-only: its controls are inert, the block itself still takes clicks
   const za = (z: Zone) => (loose ? {} : zoneAttrs(z));
@@ -52,15 +53,23 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
   const name = (s: Step) => `${viewOf(s.kind).card?.label ?? showText(s.kind)} ${s.id}`;
   // The state cue is a child span, not a pseudo-element: ::before is the drop bar and ::after the notch. The ended mark is the same span.
   const stopped = (s: Step) => (show && ended?.id === s.id ? ended : undefined);
-  const cue = (s: Step) => {
+  // A container's live cue (the ring, the glow) sits on its head ('head'): run.current holds every parent, and the whole box is not the one at work. Its other cues stay on the box ('rest').
+  const cue = (s: Step, mode: 'leaf' | 'head' | 'rest' = 'leaf') => {
     const state = show ? status[s.id]?.state : undefined, end = stopped(s);
-    return (state || end) && <span className={cx('sx-cue', state && `sx-cue-${state}`, end && `sx-cue-ended-${end.phase}`)} aria-hidden />;
+    const lit = state === 'active' || state === 'waiting';
+    if (!(state || end) || (mode === 'head' ? !lit : mode === 'rest' && lit)) return null;
+    const asking = lit && live?.asking === s.id;
+    return (
+      <span className={cx('sx-cue', state && `sx-cue-${state}`, asking && 'sx-cue-ask', end && `sx-cue-ended-${end.phase}`)} aria-hidden>
+        {lit && mode === 'leaf' && density !== 'compact' && <RunBadge step={s.id} needs={state === 'waiting' || !!asking} />}
+      </span>
+    );
   };
   const blockProps = (s: Step, shape: string, free = false) => {
     const info = show ? status[s.id] : undefined;
     const mark = marks?.get(s.id);
     return {
-      className: cx('blk', shape, !loose && sel.has(stepKey(s.id)) && 'sx-sel', src?.has(s.id) && 'sx-dragsrc', !loose && linkOver === s.id && 'sx-linkover', info?.state && `sx-${info.state}`, mark && `mark-${mark}`),
+      className: cx('blk', shape, !loose && sel.has(stepKey(s.id)) && 'sx-sel', src?.has(s.id) && 'sx-dragsrc', !loose && linkOver === s.id && 'sx-linkover', info?.state && `sx-${info.state}`, info && live?.asking === s.id && 'sx-asking', mark && `mark-${mark}`),
       'data-id': loose ? undefined : s.id,
       'data-kind': s.kind,
       'data-colour': viewOf(s.kind).colour,
@@ -145,7 +154,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
     const twisty = !loose && density === 'compact' && view.group;
     // a loose block has no arrows, so it keeps all its link chips
     const wires = [...s.links.map((l, i) => ({ i, kind: l.kind as string, to: l.to })), ...(s.attrs.against ? [{ i: AGAINST, kind: 'against', to: s.attrs.against }] : [])];
-    const chips = wires.flatMap((l) => ((loose && l.i !== AGAINST) || missing?.has(`${s.id}/${l.i}`) ? [<span key={`l${l.i}`} className={cx('sx-mod sx-link', !loose && 'sx-missing')} data-lk={l.kind}>{l.kind} → {l.to}</span>] : []));
+    const chips = wires.flatMap((l) => ((loose && l.i !== AGAINST) || missing?.has(`${s.id}/${l.i}`) ? [<span key={`l${l.i}`} className={cx('sx-mod sx-link', !loose && 'sx-missing')} data-lk={l.kind}>{l.kind} â†’ {l.to}</span>] : []));
     return (
       <>
         <div className="sx-row">
@@ -192,18 +201,27 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
         const group = viewOf(s.kind).group;
         const bp = blockProps(s, group ? 'sx-c' : 'sx-blk', top);
         // a stack block is one target, halves from the whole block (chips and pills included)
+        // every item is one keyed Fragment, with or without a log, or a block would remount when it goes active and lose its draft
         if (!group) {
           const z = zone({ type: top ? 'free' : viewOf(s.kind).stops ? 'cap' : 'block', id: s.id });
-          return <div key={key} {...bp} {...z} className={cx(bp.className, z.className)}>{cue(s)}{head(s)}</div>;
+          const state = show ? status[s.id]?.state : undefined;
+          const logged = live && density !== 'compact' && (state === 'active' || state === 'waiting');
+          return (
+            <Fragment key={key}>
+              <div {...bp} {...z} className={cx(bp.className, z.className)}>{cue(s)}{head(s)}</div>
+              {logged && <LiveLog step={s.id} zone={zone({ type: top ? 'free' : 'foot', id: s.id })} />}
+            </Fragment>
+          );
         }
         // ponytail: a drop on a body's own area, even beside its last child, lands first in that body (mockup behaviour); the snap bar shows it
         // a folded head is a block: `chead`'s lower half means "into", and the hidden body has no bar to show
         const folded = !loose && isFolded(s.id, density, opened ?? NONE);
         const head_ = zone({ type: top ? 'free' : folded ? 'block' : 'chead', id: s.id }), kids = zone({ type: 'body', id: s.id, branch: 'kids' }), els = zone({ type: 'body', id: s.id, branch: 'else' }), foot = zone({ type: top ? 'free' : 'foot', id: s.id });
         return (
-          <div key={key} {...bp} data-fold={folded || undefined}>
-            {cue(s)}
-            <div {...head_} className={cx('sx-chead', head_.className)}>{head(s, folded)}</div>
+          <Fragment key={key}>
+          <div {...bp} data-fold={folded || undefined}>
+            {cue(s, 'rest')}
+            <div {...head_} className={cx('sx-chead', head_.className)}>{cue(s, 'head')}{head(s, folded)}</div>
             <div {...kids} className={cx('sx-cbody', kids.className)} data-body={`${s.id}/kids`}>{stack(s.kids ?? [], s.id, 'kids')}</div>
             {group === 'kids+else' && (
               <>
@@ -213,6 +231,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
             )}
             <div {...foot} className={cx('sx-cfoot', foot.className)} />
           </div>
+          </Fragment>
         );
       })}
     </div>
