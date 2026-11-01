@@ -172,6 +172,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     // a mouse drag from a card; the popover steps aside once the pointer has moved, so the target under it is reachable
     const dragCard = async (name: string, to: Locator) => {
       await openAdd();
+      await card(name).scrollIntoViewIfNeeded(); // the popover scrolls: a card below its edge is not under the pointer
       const a = (await card(name).boundingBox())!;
       await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
       await page.mouse.down();
@@ -681,6 +682,32 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await expect.poll(() => editor.inputValue(), { timeout: W }).toContain('## repeat\nid: repeat-2\nuntil: you approve\nmax: 3\n\n### say\n');
     expect(await editor.inputValue()).toContain('## if you approve\n\n### else\n\n### phase\n');
 
+    // 8d.11. the dot grid is 22 px and follows the zoom; Compact folds loops and ifs to a row, and Down steps over what is folded
+    await blocksTab.click();
+    const gridSize = () => page.evaluate(`getComputedStyle(document.querySelector('.sx-view')).backgroundSize`);
+    await expect.poll(gridSize, { timeout: W }).toBe('22px 22px');
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await expect.poll(gridSize, { timeout: W }).not.toBe('22px 22px');
+    await page.getByRole('button', { name: 'Reset zoom' }).click();
+    await expect.poll(gridSize, { timeout: W }).toBe('22px 22px');
+    const compact = page.getByRole('button', { name: 'Compact', exact: true });
+    await compact.click();
+    await expect.poll(() => compact.getAttribute('aria-pressed'), { timeout: W }).toBe('true');
+    await page.locator('.sx-c[data-fold]').first().waitFor();
+    const shown = () => page.evaluate(`[...document.querySelectorAll('.sx-view .blk[data-id]')].filter((e) => e.offsetParent !== null).map((e) => e.dataset.id)`) as Promise<string[]>;
+    const rows = await shown();
+    expect(await page.evaluate(`document.querySelector('.blk[data-id="say-1"]').offsetParent === null`)).toBe(true); // inside the folded repeat-2
+    const at = rows.indexOf('repeat-2');
+    expect(at).toBeGreaterThan(0);
+    await row(rows[at - 1]!).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => page.evaluate(`document.activeElement?.dataset.id`), { timeout: W }).toBe('repeat-2');
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => page.evaluate(`document.activeElement?.dataset.id`), { timeout: W }).toBe(rows[at + 1]);
+    await compact.click(); // neither pressed is the normal look again
+    await expect.poll(() => compact.getAttribute('aria-pressed'), { timeout: W }).toBe('false');
+    await page.locator('.sx-c[data-fold]').first().waitFor({ state: 'detached' });
+
     // 8e.e. the end step: a palette card exists; an `## end` typed in Text shows as a block of that kind, not as "does not parse"
     await blocksTab.click();
     await openAdd();
@@ -706,12 +733,12 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     const from = await empty();
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
-    await page.mouse.move(from.x + 80, from.y + 40, { steps: 8 });
+    await page.mouse.move(from.x + 80, from.y + 120, { steps: 8 }); // far enough down that the hat clears the diagnostics list that hangs under the toolbar
     await page.mouse.up();
     await holds(hatBox);
     const hat1 = await hatBox();
     expect(Math.abs(hat1.x - hat0.x - 80)).toBeLessThanOrEqual(2);
-    expect(Math.abs(hat1.y - hat0.y - 40)).toBeLessThanOrEqual(2);
+    expect(Math.abs(hat1.y - hat0.y - 120)).toBeLessThanOrEqual(2);
     // The pivot is the hat's title text. The middle of the whole hat is not stable: the hat holds the budget inputs, and over an input the wheel is left to the input (no zoom), so
     // where the middle falls depends on the font (it landed on an input on macOS).
     const nameBox = async () => (await page.locator('.sx-hat > b').first().boundingBox())!;

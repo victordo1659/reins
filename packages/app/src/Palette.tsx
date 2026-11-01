@@ -2,7 +2,7 @@ import { useState, type MutableRefObject, type PointerEvent } from 'react';
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
 import { COND_VIEWS } from './condKinds.js';
-import { Icon } from './icons.js';
+import { Icon, glyphOf } from './icons.js';
 import { matchKinds } from './playbookShell.js';
 import type { Src, Start } from './useDrag.js';
 
@@ -37,7 +37,7 @@ export function Palette({ onAdd, onCond, press, close = () => {} }: {
             <h4>{title}</h4>
             <div className="sx-pgrp">
               {here.map((k) => (
-                <button key={k} className="sx-card" data-kind={k} data-colour={KINDS[k]?.colour} data-icon={KINDS[k]?.icon} data-stops={KINDS[k]?.stops || undefined} data-untrusted={KINDS[k]?.trusted === false || undefined} title={KINDS[k]?.trusted === false ? "This block's code is not trusted yet, so it will not run." : undefined} onClick={() => onAdd(k)} {...drag({ kind: k })}><i />{KINDS[k]?.card?.label}</button>
+                <button key={k} className="sx-card" data-kind={k} data-colour={KINDS[k]?.colour} data-icon={KINDS[k]?.icon} data-stops={KINDS[k]?.stops || undefined} data-untrusted={KINDS[k]?.trusted === false || undefined} title={KINDS[k]?.trusted === false ? "This block's code is not trusted yet, so it will not run." : undefined} onClick={() => onAdd(k)} {...drag({ kind: k })}><i><Icon name={glyphOf(KINDS[k]!)} /></i>{KINDS[k]?.card?.label}</button>
               ))}
             </div>
           </div>

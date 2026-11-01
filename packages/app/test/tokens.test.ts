@@ -85,10 +85,8 @@ describe('contrast', () => {
 });
 
 describe('no colour outside the tokens', () => {
-  // B4 removes this: the block faces still carry their own whites and shades.
-  const face = /\.sx-(blk|c|chead|cmid|cfoot|cbody|hat|pill|code|hex|grip|mod|bold|hole|condcard|cardkind|before|after|end|into|hexover)\b/;
-  it('has no hex or rgb() in a rule that is not a token block or a block face', () => {
-    const bad = all.filter((r) => !isToken(r) && !face.test(r.sel) && /#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(r.body)).map((r) => r.sel);
+  it('has no hex or rgb() in a rule that is not a token block', () => {
+    const bad = all.filter((r) => !isToken(r) && /#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(r.body)).map((r) => r.sel);
     expect(bad).toEqual([]);
   });
   it('has no hard-coded dark shade left behind', () => {

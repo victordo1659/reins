@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
+import type { ServedView } from './canvasKinds.js';
 
-// The mockup's symbols, drawn in the currentColor stroke (`.ico` in app.css). Only the ones the shell uses; the kind icons come with the canvas.
+// The mockup's symbols, drawn in the currentColor stroke (`.ico` in app.css).
 const PATHS = {
   chat: <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A1.5 1.5 0 0 1 4 14.5z" />,
   book: <><rect x="4" y="4" width="7" height="7" rx="1.8" /><rect x="13" y="13" width="7" height="7" rx="1.8" /><path d="M7.5 11v2.5a2 2 0 0 0 2 2H13" /></>,
@@ -18,8 +19,21 @@ const PATHS = {
   stop: <rect x="7" y="7" width="10" height="10" rx="2" />,
   play: <path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke="none" />,
   follow: <><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3" /></>,
+  msg: <path d="M5 6h14M5 12h10M5 18h7" />,
+  term: <path d="m6 8 4 4-4 4M12 16h6" />,
+  hand: <><rect x="6" y="5" width="4" height="14" rx="1.2" /><rect x="14" y="5" width="4" height="14" rx="1.2" /></>,
+  cycle: <><path d="M17 4l3 3-3 3" /><path d="M20 7H9a5 5 0 0 0 0 10h1" /></>,
+  split: <path d="M6 4v6a4 4 0 0 0 4 4h8M14 10l4 4-4 4" />,
+  tick: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  disk: <><ellipse cx="12" cy="6" rx="7" ry="2.5" /><path d="M5 6v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6" /></>,
+  reins: <><path d="M5 19c2-8 5-13 7-13s5 5 7 13" /><path d="M8.5 13h7" /></>,
+  halt: <rect x="7" y="7" width="10" height="10" rx="2" />,
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof PATHS;
+
+// A kind's icon follows its colour and shape, never its name, so a mod's block gets one for free.
+const GLYPH: Record<ServedView['colour'], IconName> = { soft: 'msg', hard: 'term', gate: 'hand', loop: 'cycle', verify: 'tick', mem: 'disk', mine: 'reins', hand: 'halt' };
+export const glyphOf = (v: ServedView): IconName => (v.stops ? 'halt' : v.group === 'kids+else' ? 'split' : GLYPH[v.colour]);
 
 export const Icon = ({ name }: { name: IconName }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true">{PATHS[name]}</svg>;

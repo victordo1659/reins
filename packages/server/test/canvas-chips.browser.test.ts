@@ -45,6 +45,31 @@ on-fail: plan (max 2)
 ## end
 `;
 
+// Compact folds the loop to its head: the wires to `fix` end on that row. The verify is the only wire's source.
+const FOLDED = `---
+reins: 1
+name: chips
+budget: { turns: 40, minutes: 60 }
+always: []
+---
+
+## repeat
+until: \`npm test\` passes
+max: 5
+
+### phase fix
+> Fix it.
+
+## phase plan
+> Write a plan.
+
+## verify
+against: fix
+on-fail: fix (max 2)
+
+## end
+`;
+
 // every step ran and was charged: each block shows a chip with its cost
 const RAN = ['repeat-1', 'fix', 'plan', 'run-1', 'end-1', 'verify-1', 'end-2'];
 // the run's steps in file order, as the run logs them (the canvas shows the chips only when they match the file)
@@ -53,6 +78,8 @@ const STEPS = [['repeat-1', 'repeat'], ['fix', 'phase'], ['plan', 'phase'], ['ru
 
 type Box = { l: number; t: number; r: number; b: number };
 type Pt = { x: number; y: number };
+const inside = (p: Pt, b: Box, tol: number) => p.x > b.l + tol && p.x < b.r - tol && p.y > b.t + tol && p.y < b.b - tol;
+const within = (p: Pt, b: Box, tol: number) => p.x >= b.l - tol && p.x <= b.r + tol && p.y >= b.t - tol && p.y <= b.b + tol;
 
 describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
   let browser: Browser | undefined;
@@ -66,13 +93,13 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
   }, T);
 
   // `late`: the run is logged AFTER the canvas first painted, so the chips arrive as new text in a page already measured.
-  it.each([[false], [true]])('keeps each cost chip off the blocks beside it, and every arrow ends on its own target (chips arrive after first paint: %s)', async (late) => {
+  it.each([[false, false], [true, false], [false, true]])('keeps each cost chip off the blocks beside it, and every arrow ends on its own target (chips arrive after first paint: %s; Compact: %s)', async (late, compact) => {
     await browser?.close();
     await srv?.close();
     store?.close();
     const folder = tmpDir();
     fs.mkdirSync(path.join(folder, '.reins', 'workflows'), { recursive: true });
-    fs.writeFileSync(path.join(folder, '.reins', 'workflows', 'chips.reins.md'), WORKFLOW);
+    fs.writeFileSync(path.join(folder, '.reins', 'workflows', 'chips.reins.md'), compact ? FOLDED : WORKFLOW);
     store = openStore(':memory:');
     srv = await startServer({
       store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), // no catalog: a fresh home would show the first-run chooser instead of the app
@@ -91,7 +118,7 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
       }
       add('run_finished', {});
     };
-    if (!late) seed();
+    if (!late && !compact) seed();
 
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
@@ -109,6 +136,28 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^chips$/ }) }).click();
     await page.locator('.ebar b', { hasText: 'chips.reins.md' }).waitFor();
     await page.getByRole('tab', { name: 'Visual', exact: true }).click();
+    if (compact) {
+      await page.getByRole('button', { name: 'Compact', exact: true }).click();
+      const folded = page.locator('.sx-c[data-fold]');
+      await folded.waitFor();
+      expect(await page.evaluate(`document.querySelector('.blk[data-id="fix"]').offsetParent === null`)).toBe(true);
+      await page.waitForTimeout(500); // let the re-measure settle
+      const f = await page.evaluate(`(() => { const r = document.querySelector('.sx-c[data-fold]').getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; })()`) as Box;
+      const ends = await page.evaluate(`[...document.querySelectorAll('.sx-links g[data-link]')].map((g) => {
+        const p = g.querySelector('path:not(.sx-hit)'), at = p.getPointAtLength(p.getTotalLength()).matrixTransform(p.getScreenCTM());
+        return { label: g.getAttribute('aria-label'), x: at.x, y: at.y };
+      })`) as Array<{ label: string; x: number; y: number }>;
+      const onFold = ends.filter((e) => e.label.includes(' to fix'));
+      expect(onFold.length).toBe(2); // on-fail and against
+      for (const e of onFold) {
+        // on the border of the folded row (within 2 px), and not inside it
+        const p = { x: e.x, y: e.y };
+        expect(within(p, f, 2), e.label).toBe(true);
+        expect(inside(p, f, 2), e.label).toBe(false);
+      }
+      expect(errors).toEqual([]);
+      return;
+    }
     if (late) {
       await page.locator('.blk[data-id="plan"]').waitFor();
       expect(await page.locator('.sx-st .sstate').count()).toBe(0);
@@ -150,8 +199,6 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
       });
     })()`) as Array<{ label: string; x: number; y: number; over: string[] }>;
     const from = (label: string) => label.split(' link from ')[1]!.split(' to ')[0]!;
-    const inside = (p: Pt, b: Box, tol: number) => p.x > b.l + tol && p.x < b.r - tol && p.y > b.t + tol && p.y < b.b - tol;
-    const within = (p: Pt, b: Box, tol: number) => p.x >= b.l - tol && p.x <= b.r + tol && p.y >= b.t - tol && p.y <= b.b + tol;
     const wrong = tips.flatMap(({ label, x, y, over }) => {
       const p = { x, y }, to = label.split(' to ')[1]!.split(',')[0]!;
       const target = geo.blocks.find((b) => b.id === to);

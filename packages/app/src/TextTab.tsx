@@ -6,6 +6,7 @@ import { FULL, pruneLayout, removeLoose, STATE_MAX, stateBytes } from './arrange
 import { stepIds, stepKey, withoutNested, type Key } from './selection.js';
 import { freshCond } from './condKinds.js';
 import { ApiError, get, post, put } from './api.js';
+import type { Density } from './fold.js';
 import { restoreFile, restoreStep, type CanvasView, type EditorState, type Layout, type Tab } from './editorState.js';
 import { headingColour, highlight, lineOffset } from './highlight.js';
 import { emptyHistory, push, redo, undo } from './history.js';
@@ -57,6 +58,8 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
   const [stepId, setStepId] = useState<string | undefined>();
   const [lay, setLay] = useState<Layout>({});
   const [sels, setSels] = useState<Set<Key>>(new Set());
+  const [density, setDensity] = useState(restore?.density); // saved per project; neither Compact nor Expanded is the normal look
+  const dense = (d: Density) => { const n = density === d ? undefined : d; setDensity(n); onState({ density: n }); };
   const [titleSel, setTitleSel] = useState(false); // the stack's title is selected: its panel (task, budget, always) shows
   // the selection follows the primary step; a multi-selection survives edits, minus steps that no longer exist
   useEffect(() => {
@@ -389,6 +392,12 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
             <button role="tab" aria-selected={view === 'blocks'} onClick={() => onView('blocks')}>Visual</button>
             <button role="tab" aria-selected={view === 'text'} onClick={() => onView('text')}>Code</button>
           </div>
+          {visual && (
+            <div className="seg" role="group" aria-label="How much each step shows">
+              <button aria-pressed={density === 'compact'} onClick={() => dense('compact')}>Compact</button>
+              <button aria-pressed={density === 'full'} onClick={() => dense('full')}>Expanded</button>
+            </div>
+          )}
           {file !== null && <><b className="sx-wfname" title={fileName}>{fileName}</b>{dirty && <span className="dirty" title="Unsaved changes" role="img" aria-label="unsaved changes"> ●</span>}</>}
           <span className="grow" />
           {words && <span className="sx-ended-words" role={run.live || run.open.length > 0 ? undefined : 'status'} title={words}>{words}</span>}
@@ -416,7 +425,7 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
                   else if (e.key === 'Enter' && onTitle(e)) pickTitle();
                 }}>
                 <StatusCtx.Provider value={{ status: run.steps, show: showStatus, ended, ...(run.thinking !== undefined ? { thinking: run.thinking } : {}) }}>
-                  <Workspace key={file} w={prev.workflow} steps={prev.steps} diags={prev.diagnostics} text={prev.for ?? text} sel={sels} primary={stepId}
+                  <Workspace key={file} density={density} w={prev.workflow} steps={prev.steps} diags={prev.diagnostics} text={prev.for ?? text} sel={sels} primary={stepId}
                     rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} press={press} cam={canvas.current?.[file]?.cam} lay={lay}
                     onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onLayout={setLayout} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
                     onFollow={showStatus && run.live ? (on) => { setFollowing(on); if (on) setMsg((m) => (m === STOPPED ? '' : m)); } : undefined} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />

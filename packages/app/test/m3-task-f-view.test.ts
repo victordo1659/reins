@@ -36,7 +36,7 @@ describe('the fork in the served list', () => {
 
 describe('the face', () => {
   it('says fork and how many it runs at once', () => {
-    expect(face(step('fork', { links: next('a', 'b') }))).toContain('<b>fork</b><span>runs 2 at once</span>');
+    expect(face(step('fork', { links: next('a', 'b') }))).toContain('<span class="sx-k">fork</span><span>runs 2 at once</span>');
     expect(face(step('fork', { links: next('a', 'b', 'c') }))).toContain('runs 3 at once');
     expect(face(step('fork', { links: next('a') }))).toContain('runs 1 at once');
   });

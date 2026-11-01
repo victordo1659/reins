@@ -50,11 +50,11 @@ describe('the app builds its kinds from the served list', () => {
     const html = face(step('beep', { attrs: { times: '2' } }));
     expect(html).toContain('data-kind="beep"');
     expect(html).toContain('data-colour="soft"');
-    expect(html).toContain('<b>beep</b>');
+    expect(html).toContain('<span class="sx-k">beep</span>');
     expect(html).toContain('aria-label="Times of beep-1"');
     expect(html).toContain('aria-label="beep beep-1"');
     expect(html).not.toContain('unknown block');
-    expect(palette()).toMatch(/<button[^>]*data-kind="beep"[^>]*><i><\/i>beep<\/button>/);
+    expect(palette()).toMatch(/<button[^>]*data-kind="beep"[^>]*><i><svg[^]*?<\/svg><\/i>beep<\/button>/);
     expect(palette()).not.toContain('data-untrusted');
     const w = addStep(wf(step('say')), 'beep');
     expect(w.steps.map((s) => s.kind)).toEqual(['say', 'beep']);

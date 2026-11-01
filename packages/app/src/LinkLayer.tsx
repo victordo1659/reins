@@ -9,9 +9,15 @@ const colour = (a: LinkArrow) => (a.mark === 'error' ? BAD : a.mark === 'warning
 const text = (a: LinkArrow) => (a.kind === 'on-fail' ? 'on fail' : a.kind);
 const head = (c: string) => `sx-ah${c.slice(2)}`;
 const paint = (c: string) => `var(${c})`;
+// two ends on one row (both in one fold, or a child linked to its own folded parent): nothing to draw
+const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+// where the wire starts and ends, as arrowPath routes it: a curve meets the target's left edge, a bracket its right
+const ends = (f: Rect, t: Rect): [Pt, Pt] => { const x1 = f.x + f.w; return [{ x: x1, y: f.y + f.h / 2 }, { x: t.x - x1 > 40 ? t.x : t.x + t.w, y: t.y + t.h / 2 }]; };
 
 // `rects` and `band` are in world coordinates. `then` is the fall-through from a free block to the one under it.
-export function LinkLayer({ arrows, then, rects, lanes, selected, band, went }: { arrows: LinkArrow[]; then: Array<{ from: string; to: string }>; rects: Map<string, Rect>; lanes: Map<string, number>; selected?: string; band?: { a: Pt; b: Pt }; went?: Set<string> }) {
+export function LinkLayer({ arrows: all, then: allThen, rects, lanes, selected, band, went }: { arrows: LinkArrow[]; then: Array<{ from: string; to: string }>; rects: Map<string, Rect>; lanes: Map<string, number>; selected?: string; band?: { a: Pt; b: Pt }; went?: Set<string> }) {
+  const apart = (a: { from: string; to: string }) => { const f = rects.get(a.from), t = rects.get(a.to); return !f || !t || !same(f, t); };
+  const arrows = all.filter(apart), then = allThen.filter(apart);
   const colours = [...new Set(arrows.map(colour))];
   const spots = placeLabels(arrows.flatMap((a) => {
     const f = rects.get(a.from), t = rects.get(a.to);
@@ -39,6 +45,7 @@ export function LinkLayer({ arrows, then, rects, lanes, selected, band, went }: 
             <g key={key} className={cx(selected === key && 'sx-lsel', went?.has(key) && 'sx-went')} data-link={key} data-lk={a.kind} role="button" tabIndex={0} aria-label={`${a.kind} link from ${a.from} to ${a.to}${went?.has(key) ? ', taken by the run' : ''}`}>
               <path d={d} fill="none" style={{ stroke: paint(c) }} strokeWidth={1.5} strokeDasharray={a.mark === 'warning' ? '5 4' : WIRES[a.kind] ? undefined : '2 4'} markerEnd={`url(#${head(c)})`} />
               <path className="sx-hit" d={d} fill="none" stroke="transparent" strokeWidth={10} />
+              {ends(f, t).map((e, i) => <circle key={i} className="sx-end" cx={e.x} cy={e.y} r={3.5} style={{ stroke: paint(c) }} />)}
             </g>
           );
         })}
@@ -48,7 +55,7 @@ export function LinkLayer({ arrows, then, rects, lanes, selected, band, went }: 
           const key = `${a.from}/${a.index}`, p = spots.get(key);
           return p && (
             <g key={key}>
-              <rect className="sx-lback" x={p.x - 2} y={p.y - 9} width={labelW(text(a))} height={12} rx={2} />
+              <rect className="sx-lback" x={p.x - 5} y={p.y - 11} width={labelW(text(a)) + 6} height={15} rx={7.5} style={{ stroke: paint(colour(a)) }} />
               <text {...p} style={{ fill: paint(colour(a)) }}>{text(a)}</text>
             </g>
           );

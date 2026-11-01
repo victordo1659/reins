@@ -71,8 +71,9 @@ describe('colour', () => {
     if (!text.includes('[data-kind=')) {
       for (const c of new Set(Object.values(COLOUR))) expect(text, c).toContain(`[data-colour='${c}'] { --c: var(--${c}); }`);
       expect(text).toContain("[data-icon='round'].sx-card i { border-radius: 50%; }");
-      expect(text).toContain(".sx-blk[data-stops] { border-radius: 6px 6px 12px 12px; }");
-      expect(text).toContain(".sx-blk[data-stops]::after { content: none; }");
+      // the notches and the C shape are gone (B4): a block is a tile, a loop a rail
+      expect(text).not.toMatch(/\.sx-(blk|chead|cmid|cfoot)(\[[^\]]*\])?::after/);
+      expect(text).not.toMatch(/\.sx-cbody \{[^}]*border-left: 14px/);
     } else {
       expect(text).toContain("[data-kind='recall'].sx-card i, [data-kind='store'].sx-card i { border-radius: 50%; }");
       expect(text).toContain(".sx-blk[data-kind='end'] { border-radius: 6px 6px 12px 12px; }");

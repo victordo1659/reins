@@ -463,7 +463,8 @@ describe.skipIf(skip)('live run e2e', () => {
       await page.mouse.move(Math.max(5, s!.x + dx), Math.max(5, s!.y + dy), { steps: 6 });
       await page.mouse.up();
     };
-    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+    // blocks are 430 px wide now: a third step makes one wider than the view, and a block that does not fit cannot be `inside`
+    for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
     for (let i = 0; i < 6 && !(await apart('plan')); i++) await pan(-250, -150);
     expect(await apart('plan')).toBe(true);
     expect(await note(/Stopped following/).count()).toBe(0); // no run is going: moving the camera is not "stopping Follow"
