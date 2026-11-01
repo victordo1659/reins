@@ -1,4 +1,5 @@
 import type { CatalogModel } from './catalog.js';
+import type { JobSettings, Limit } from './job-limits.js';
 import type { LogRow, Store } from './store.js';
 
 /** What a price lookup needs of a provider: its measured table (USD per million tokens) and its cache-write multiple. */
@@ -9,6 +10,15 @@ export interface PriceTable {
   price?: { input: number; output?: number };
 }
 
+const isLimit = (v: unknown): v is Limit => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  const { pct, min, max } = o;
+  return Object.keys(o).length === 3 && [pct, min, max].every((n) => typeof n === 'number' && Number.isFinite(n))
+    && (pct as number) >= 0 && (pct as number) <= 100 && (min as number) >= 0 && (min as number) <= (max as number);
+};
+const isSlots = (v: unknown) => isLimit(v) && Number.isInteger(v.min) && Number.isInteger(v.max) && v.min >= 1;
+const noControl = (s: string) => [...s].every((c) => c.charCodeAt(0) > 31 && c.charCodeAt(0) !== 127);
 // ponytail: the estimate uses the provider file's measured price table, else catalog prices; both can go stale; a model with no price is refused.
 export const SETTINGS = {
   switchApprovalTokens: { default: 200_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) > 0 },
@@ -22,6 +32,22 @@ export const SETTINGS = {
   // Most model calls one reply of the API agent loop may make (after Hermes's iteration budget). Whole number, 1 or more.
   maxCallsPerTurn: { default: 200, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
   subagentApprovals: { default: 'ask' as 'ask' | 'deny', valid: (v: unknown) => v === 'ask' || v === 'deny' },
+  // Job queue limits (spec 4.2): each is clamp(pct of the machine, min, max). Cores for the CPU and slot limits, GB for ramFree.
+  'jobs.ceiling': { default: { pct: 50, min: 2, max: 16 }, valid: isSlots },
+  'jobs.cpuFree': { default: { pct: 10, min: 1, max: 4 }, valid: isLimit },
+  'jobs.ramFree': { default: { pct: 10, min: 1, max: 8 }, valid: isLimit },
+  'jobs.limited': { default: { pct: 10, min: 1, max: 2 }, valid: isSlots },
+  // Most tasks of one group that run at once. Names are whatever the maker of a job calls its group.
+  'jobs.groups': {
+    default: {} as Record<string, number>,
+    valid: (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v)
+      && Object.entries(v).every(([k, n]) => k !== '' && Number.isInteger(n) && (n as number) >= 1),
+  },
+  // Programs that, while running, lower the slots to jobs.limited. Empty is off: no limiting and no process list.
+  'jobs.limitApps': {
+    default: [] as string[],
+    valid: (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === 'string' && s !== '' && s.length <= 400 && noControl(s)),
+  },
 };
 
 export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: K): (typeof SETTINGS)[K]['default'] {
@@ -29,6 +55,14 @@ export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: 
   return SETTINGS[key].valid(v) ? (v as (typeof SETTINGS)[K]['default']) : SETTINGS[key].default;
 }
 
+export const readJobSettings = (store: Store): JobSettings => ({
+  ceiling: readSetting(store, 'jobs.ceiling'),
+  cpuFree: readSetting(store, 'jobs.cpuFree'),
+  ramFree: readSetting(store, 'jobs.ramFree'),
+  limited: readSetting(store, 'jobs.limited'),
+  limitApps: readSetting(store, 'jobs.limitApps'),
+  groups: readSetting(store, 'jobs.groups'),
+});
 const type = (r: LogRow) => (r.data as { type?: string } | null)?.type;
 
 /** The newest usage's tokens, unknown once any later engine row (other than usage) or a failed turn exists. A subagent's rows (they carry a `step`) are not the parent's. */

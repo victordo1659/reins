@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { CatalogModel } from '../src/catalog.js';
 import { providerViews, startMods } from '../src/engines.js';
-import { contextSize, contextWindow, detachedRuns, priceFor, stillOverAfterCompaction, readSetting, switchEstimate, switchCheck } from '../src/settings.js';
+import { SETTINGS, contextSize, contextWindow, detachedRuns, priceFor, stillOverAfterCompaction, readSetting, readJobSettings, switchEstimate, switchCheck } from '../src/settings.js';
 import { openStore, type LogRow } from '../src/store.js';
 
 let seq = 0;
@@ -237,6 +237,64 @@ describe('pickerLimit', () => {
     expect(readSetting(store, 'pickerLimit')).toBe(3);
     store.putSetting('pickerLimit', 0);
     expect(readSetting(store, 'pickerLimit')).toBe(8);
+    store.close();
+  });
+});
+
+describe('jobs settings', () => {
+  const ceiling = { pct: 50, min: 2, max: 16 };
+  it('read the spec defaults when nothing is stored', () => {
+    const store = openStore(':memory:');
+    expect(readJobSettings(store)).toEqual({
+      ceiling, cpuFree: { pct: 10, min: 1, max: 4 }, ramFree: { pct: 10, min: 1, max: 8 },
+      limited: { pct: 10, min: 1, max: 2 }, limitApps: [], groups: {},
+    });
+    store.close();
+  });
+  it('a good value reads back', () => {
+    const store = openStore(':memory:');
+    store.putSetting('jobs.ceiling', { pct: 25, min: 1, max: 8 });
+    store.putSetting('jobs.ramFree', { pct: 5, min: 0.5, max: 2.5 });
+    store.putSetting('jobs.limitApps', ['game.exe', 'editor']);
+    store.putSetting('jobs.groups', { heavy: 2, slow: 1 });
+    const s = readJobSettings(store);
+    expect(s.ceiling).toEqual({ pct: 25, min: 1, max: 8 });
+    expect(s.ramFree).toEqual({ pct: 5, min: 0.5, max: 2.5 });
+    expect(s.limitApps).toEqual(['game.exe', 'editor']);
+    expect(s.groups).toEqual({ heavy: 2, slow: 1 });
+    store.close();
+  });
+  it('each bad shape falls to the default', () => {
+    const store = openStore(':memory:');
+    const bad: [string, unknown][] = [
+      ['jobs.cpuFree', { pct: 10, min: 5, max: 4 }],
+      ['jobs.cpuFree', { pct: 101, min: 1, max: 4 }],
+      ['jobs.cpuFree', { pct: -1, min: 1, max: 4 }],
+      ['jobs.cpuFree', { pct: Number.NaN, min: 1, max: 4 }],
+      ['jobs.cpuFree', { pct: 10, min: -1, max: 4 }],
+      ['jobs.cpuFree', { pct: 10, min: 1 }],
+      ['jobs.cpuFree', { pct: '10', min: 1, max: 4 }],
+      ['jobs.cpuFree', { pct: 10, min: 1, max: 4, extra: 1 }],
+      ['jobs.cpuFree', 'x'],
+      ['jobs.ceiling', { pct: 50, min: 1.5, max: 16 }],
+      ['jobs.ceiling', { pct: 50, min: 2, max: 16.5 }],
+      ['jobs.ceiling', { pct: 50, min: 0, max: 16 }],
+      ['jobs.limited', { pct: 10, min: 0, max: 2 }],
+      ['jobs.limitApps', 'game.exe'],
+      ['jobs.limitApps', ['game.exe', '']],
+      ['jobs.limitApps', ['a\nb']],
+      ['jobs.limitApps', ['x'.repeat(401)]],
+      ['jobs.groups', { heavy: 0 }],
+      ['jobs.groups', { heavy: 1.5 }],
+      ['jobs.groups', { '': 1 }],
+      ['jobs.groups', []],
+    ];
+    for (const [k, v] of bad) {
+      store.putSetting(k, v);
+      const d = SETTINGS[k as keyof typeof SETTINGS].default;
+      expect(readJobSettings(store)[k.slice(5) as keyof ReturnType<typeof readJobSettings>], `${k} ${JSON.stringify(v)}`).toEqual(d);
+      store.putSetting(k, d);
+    }
     store.close();
   });
 });
