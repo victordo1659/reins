@@ -371,4 +371,98 @@ describe('job queue state and close', () => {
     await expect((q as JobQueue).add(a.job)).rejects.toBeInstanceOf(JobCancelled);
     expect(a.calls()).toBe(0);
   });
+
+  it('poke after close starts nothing', () => {
+    const { q } = rig({ slots: 1 });
+    q.close();
+    expect(() => q.poke()).not.toThrow();
+    expect(q.state().running).toEqual([]);
+  });
+});
+
+describe('job queue files, ready, ahead', () => {
+  it('overlapping files: the second waits until the first ends', async () => {
+    const { q } = rig();
+    const a = held('a', { files: ['src/**'] });
+    const b = held('b', { files: ['src/x.ts'] });
+    const pa = q.add(a.job);
+    void q.add(b.job);
+    expect(b.calls()).toBe(0);
+    a.go();
+    await pa;
+    expect(b.calls()).toBe(1);
+  });
+
+  it('disjoint files both run, and a job with no files runs beside one with', () => {
+    const { q } = rig();
+    const a = held('a', { files: ['src/**'] });
+    const b = held('b', { files: ['lib/**'] });
+    const c = held('c');
+    void q.add(a.job);
+    void q.add(b.job);
+    void q.add(c.job);
+    expect([a.calls(), b.calls(), c.calls()]).toEqual([1, 1, 1]);
+  });
+
+  it('a job blocked by files lets a later fitting job pass', () => {
+    const { q } = rig();
+    const a = held('a', { files: ['src/**'] });
+    const b = held('b', { files: ['src/x.ts'] });
+    const c = held('c', { files: ['lib/**'] });
+    void q.add(a.job);
+    void q.add(b.job);
+    void q.add(c.job);
+    expect([b.calls(), c.calls()]).toEqual([0, 1]);
+  });
+
+  it('ready false is skipped with no ask, and poke starts it once true', () => {
+    const { q, m } = rig();
+    busy(m);
+    let ok = false;
+    const a = held('a', { ready: () => ok });
+    void q.add(a.job);
+    expect(q.state().ask).toBeUndefined();
+    expect(a.calls()).toBe(0);
+    ok = true;
+    q.poke();
+    expect(q.state().ask?.words).toContain('Start a now?');
+  });
+
+  it('poke starts a job whose ready turned true', () => {
+    const { q } = rig();
+    let ok = false;
+    const a = held('a', { ready: () => ok });
+    void q.add(a.job);
+    expect(a.calls()).toBe(0);
+    ok = true;
+    q.poke();
+    expect(a.calls()).toBe(1);
+  });
+
+  it('an ahead job runs before three waiting ones', async () => {
+    const { q } = rig({ slots: 1 });
+    const a = held('a');
+    const pa = q.add(a.job);
+    const w = [held('w1'), held('w2'), held('w3')];
+    for (const x of w) void q.add(x.job);
+    expect(names(q.state().waiting)[0]).toBe('w1');
+    const ahead = held('ahead');
+    void q.add({ ...ahead.job, ahead: true });
+    expect(names(q.state().waiting)[0]).toBe('ahead');
+    a.go();
+    await pa;
+    expect(ahead.calls()).toBe(1);
+    expect(w[0].calls()).toBe(0);
+  });
+
+  it('an ahead job too heavy for the free slots waits and blocks the scan', () => {
+    const { q } = rig();
+    const a = held('a');
+    const big = held('big', { weight: 3, ahead: true });
+    const c = held('c');
+    void q.add(a.job);
+    void q.add(big.job);
+    void q.add(c.job);
+    expect([big.calls(), c.calls()]).toEqual([0, 0]);
+  });
 });
