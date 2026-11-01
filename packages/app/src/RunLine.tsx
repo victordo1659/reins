@@ -1,0 +1,52 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { sendCard } from './api.js';
+import { Icon } from './icons.js';
+import { runLineOf, showStop, thinkingWords, type RunView } from './runState.js';
+import type { Sess } from './state.js';
+
+const BUDGET = { turns: 'turn', minutes: 'time', usd: 'dollar', block: 'block' };
+
+/** The run line under the title bar: where the run is, what it has used, Stop. It shows while a run is live or any question is open. `live` makes the words a live region (one per surface). */
+export function RunLine({ run, sess, live }: { run: RunView; sess: Sess; live: boolean }): ReactNode {
+  const [now, setNow] = useState(Date.now);
+  const [error, setError] = useState<string>();
+  const [sending, setSending] = useState(false); // one request at a time: a double click is one card
+  useEffect(() => {
+    if (!run.live) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [run.live, run.runId]);
+  const l = runLineOf(run, now);
+  if (!l) return null;
+  const stop = () => {
+    if (sending) return;
+    setSending(true);
+    setError(undefined);
+    sendCard(sess.id, 'stop').catch((e: Error) => setError(e.message)).finally(() => setSending(false));
+  };
+  const goToQuestion = () => {
+    const el = document.querySelector<HTMLElement>(`.log [data-qid="${CSS.escape((run.open[0]!.data as { id: string }).id)}"] button`);
+    el?.scrollIntoView({ block: 'nearest' });
+    el?.focus({ preventScroll: true });
+  };
+  const head = <b data-need={run.phase === 'waiting' || undefined}>{l.head}</b>;
+  return (
+    <section className="runline" aria-label="Run" data-need={l.asking || undefined}>
+      <span className="pulse" aria-hidden="true" />
+      <span className="what">
+        {live ? <span role="status">{head}</span> : head}
+        {l.pos && <span className="t3">{l.pos}</span>}
+        {l.attempt && <span className="t2">{l.attempt}</span>}
+      </span>
+      <span className="grow" />
+      {error && <span className="bad" role="alert">{error}</span>}
+      {l.cue && <span className="t2" title={l.cue.text}>{l.cue.level === 'over' ? 'Over' : 'Near'}: {BUDGET[l.cue.key]} budget</span>}
+      {run.thinking !== undefined && <span className="t3 num">{thinkingWords(run.thinking)}</span>}
+      {run.live && <span className="t3 num">{l.tail}</span>}
+      {l.asking && <button className="rlbtn" onClick={goToQuestion}>Go to the question</button>}
+      {showStop(run, sess) && <button className="rlbtn stop" disabled={sending} onClick={stop}><Icon name="stop" />Stop</button>}
+      {l.progress !== undefined && <span className="prog" style={{ width: `${Math.round(l.progress * 100)}%` }} />}
+    </section>
+  );
+}

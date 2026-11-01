@@ -6,8 +6,9 @@ import type { EditorState, Tab } from './editorState.js';
 import { Feed } from './FeedView.js';
 import { feed } from './feed.js';
 import type { Actions } from './rows.js';
-import { RunDock, type Surface } from './RunDock.js';
-import { PHASE, runView, thinkingHeads, thinkingNow } from './runState.js';
+import { Icon } from './icons.js';
+import { RunLine } from './RunLine.js';
+import { runView, thinkingHeads, thinkingNow } from './runState.js';
 import { TextTab } from './TextTab.js';
 import { mergeOutput, openQuestions, type Sess } from './state.js';
 import { OptionPicker } from './OptionPicker.js';
@@ -27,7 +28,7 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
   const log = useRef<HTMLDivElement>(null);
   const [stick, setStick] = useState(true);
   const [fresh, setFresh] = useState(false);
-  const [dockOpen, setDockOpen] = useState<Record<Surface, boolean>>({ chat: false, blocks: false }); // the panel's body is open or closed per surface
+  const [dockOpen, setDockOpen] = useState(false); // the Blocks tab's run panel is open or closed
   // ponytail: Dismiss is in memory; a reload shows the last run's marks again.
   const [dismissed, setDismissed] = useState<string>();
   const [open, setOpen] = useState<Record<string, boolean>>({}); // the user's open / closed choice per knot, in memory
@@ -55,8 +56,6 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
     replied: hasReplied(sess.rows),
   });
   const run = useMemo(() => runView(sess), [sess]);
-  // the panel shows for a run that is live or just ended, not for a plain turn (busy) or a run the user dismissed
-  const chatPanel = run.phase !== 'none' && run.phase !== 'busy' && !(run.runId === dismissed && PHASE[run.phase].ended);
   const f = useMemo(() => feed(rows, run, new Set(sess.open)), [rows, run, sess.open]);
   // only the head of a thinking burst draws; it says "thinking…" while it is the newest engine row of a busy session
   const thinking = useMemo(() => { const now = thinkingNow(sess.rows); return { heads: thinkingHeads(sess.rows), ...(busy && now ? { now: now.seq } : {}) }; }, [sess]);
@@ -113,26 +112,11 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
     <main className="chat">
       <TitleBar sess={sess} tab={tab} onTab={onTab} compress={cb} onRename={onRename}
         onCompress={() => { post(`${base}/compress`).catch((e) => onError(e.message)); }}
-        onClose={() => { if (window.confirm('Close this session?')) post(`${base}/close`).catch((e) => onError(e.message)); }}>
-        <label className="sx-model">
-          Model
-          <OptionPicker label="Model" options={modelList} value={sess.engine ? `${sess.engine}:${shown}` : shown} disabled={block !== undefined} other={{ ...(sess.engine ? { own: sess.engine } : {}) }}
-            title={block ?? (usage ? `In use: ${usage.model}` : undefined)}
-            onChange={(v) => post(`${base}/settings`, { model: v }).catch((err) => onError(err.message))} />
-        </label>
-        <label className="sx-model">
-          Reasoning
-          <OptionPicker label="Reasoning" options={efforts} value={level} disabled={effortOff !== undefined || sess.missing !== undefined} title={sess.missing ?? effortOff}
-            onChange={(v) => post(`${base}/settings`, { effort: v }).catch((err) => onError(err.message))} />
-        </label>
-        <label className="switch">
-          <input type="checkbox" checked={sess.autoApprove} onChange={(e) => post(`${base}/settings`, { autoApprove: e.target.checked }).catch((e) => onError(e.message))} />
-          Auto-approve
-        </label>
-      </TitleBar>
+        onClose={() => { if (window.confirm('Close this session?')) post(`${base}/close`).catch((e) => onError(e.message)); }} />
       {tab === 'chat' ? (
         <>
-          <Feed f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(engines, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <RunLine run={run} sess={sess} live={false} />
+          <Feed runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(engines, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;
@@ -142,14 +126,30 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
             }} />
           {fresh && <button className="pill" onClick={() => { setStick(true); setFresh(false); log.current!.scrollTop = log.current!.scrollHeight; }}>Jump to live ↓</button>}
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
-          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} catalogue={catalogue} takeRefill={takeRefill}
-            bar={chatPanel && <RunDock run={run} sess={sess} act={act} surface="chat" match following={false}
-              open={dockOpen.chat} onOpen={(o) => setDockOpen((d) => ({ ...d, chat: o }))} onJump={() => onTab('blocks')} onDismiss={() => setDismissed(run.runId)} />} />
+          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} catalogue={catalogue} takeRefill={takeRefill} runLine={run.live || run.open.length > 0}
+            bar={<>
+              <span className="cchip pick">
+                <OptionPicker label="Model" options={modelList} value={sess.engine ? `${sess.engine}:${shown}` : shown} disabled={block !== undefined} other={{ ...(sess.engine ? { own: sess.engine } : {}) }}
+                  title={block ?? (usage ? `In use: ${usage.model}` : undefined)}
+                  onChange={(v) => post(`${base}/settings`, { model: v }).catch((err) => onError(err.message))} />
+                <Icon name="down" />
+              </span>
+              <span className="cchip pick">
+                <OptionPicker label="Reasoning" options={efforts} value={level} disabled={effortOff !== undefined || sess.missing !== undefined} title={sess.missing ?? effortOff}
+                  onChange={(v) => post(`${base}/settings`, { effort: v }).catch((err) => onError(err.message))} />
+                <Icon name="down" />
+              </span>
+              <label className="cchip sw" title="Run commands and edits without asking">
+                <input type="checkbox" role="switch" checked={sess.autoApprove} onChange={(e) => post(`${base}/settings`, { autoApprove: e.target.checked }).catch((e) => onError(e.message))} />
+                <span className="knob" aria-hidden="true" />
+                Auto-approve
+              </label>
+            </>} />
         </>
       ) : (
         restore === undefined ? <p className="hint">Loading…</p>
           : <TextTab view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} run={run} act={act} restore={restore} onState={onState} onDirty={onDirty} onRun={() => onTab('chat')}
-            reveal={reveal} onRevealed={() => setReveal(undefined)} onChat={onChat} dockOpen={dockOpen.blocks} onDockOpen={(o) => setDockOpen((d) => ({ ...d, blocks: o }))} dismissed={dismissed} onDismiss={setDismissed} />
+            reveal={reveal} onRevealed={() => setReveal(undefined)} onChat={onChat} dockOpen={dockOpen} onDockOpen={setDockOpen} dismissed={dismissed} onDismiss={setDismissed} />
       )}
     </main>
   );

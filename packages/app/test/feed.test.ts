@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
 import { initial, mergeOutput, reduceAll } from '../src/state.js';
 import { runView } from '../src/runState.js';
-import { feed, isOpen, knotLine, knotName, KNOT, ordinal, type Feed, type Knot, type Piece } from '../src/feed.js';
+import { feed, isOpen, knotLine, knotName, KNOT, ordinal, toolRuns, type Feed, type Knot, type Piece } from '../src/feed.js';
 import { STATE_WORDS } from '../src/stepStatus.js';
 import { hidden } from '../src/rows/hidden.js';
 
@@ -346,5 +346,26 @@ describe('feed: 500 rows', () => {
     const last = (f.pieces.filter((p) => p.type === 'turn').at(-1) as Extract<Piece, { type: 'turn' }>).knot.beads.at(-1)!;
     expect((last.data as { text: string }).text).toBe('LAST-500');
     expect(ms).toBeLessThan(2000);
+  });
+});
+
+describe('toolRuns', () => {
+  const tool = () => eng({ type: 'tool_call', tool: 'Read', input: {} });
+  const say = () => eng({ type: 'text', text: 'hi' });
+  const shape = (rows: LogRow[]) => toolRuns(rows).map((g) => ('tools' in g ? g.tools.length : 'row'));
+  it('two or more tool beads in a row are one group', () => {
+    reset();
+    expect(shape([tool(), tool(), tool()])).toEqual([3]);
+  });
+  it('one tool bead stays bare', () => {
+    reset();
+    expect(shape([tool()])).toEqual(['row']);
+    expect(shape([say(), tool(), say()])).toEqual(['row', 'row', 'row']);
+  });
+  it('text between tools splits the groups; order and rows are kept', () => {
+    reset();
+    const rows = [tool(), tool(), say(), tool(), say(), tool(), tool()];
+    expect(shape(rows)).toEqual([2, 'row', 'row', 'row', 2]);
+    expect(toolRuns(rows).flatMap((g) => ('tools' in g ? g.tools : [g.row]))).toEqual(rows);
   });
 });

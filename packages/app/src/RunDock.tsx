@@ -11,11 +11,10 @@ import { offersStop } from './questions.js';
 const CARD_STATE: Record<RunCard['state'], string> = { queued: 'queued', delivered: 'delivered', unsent: 'not sent' };
 const METER_WORDS = { turns: 'turns', minutes: 'minutes', usd: 'USD', block: 'block USD' };
 
-// One panel, two places: what each surface shows. Chat has no cards, steer box or meter: its log, Composer and header already have them.
-export type Surface = 'chat' | 'blocks';
+// One panel, one place now (the Blocks tab): Chat has the run line and the Composer.
+export type Surface = 'blocks';
 export const SURFACE: Record<Surface, { cards: boolean; steer: boolean; follow: boolean; autoOpen: boolean; meter: boolean; live: boolean; jump: string }> = {
   blocks: { cards: true, steer: true, follow: true, autoOpen: true, meter: true, live: true, jump: 'Chat' },
-  chat: { cards: false, steer: false, follow: false, autoOpen: false, meter: false, live: false, jump: 'Blocks' },
 };
 export function RunDock(p: {
   run: RunView; sess: Sess; act: Actions; budget?: Workflow['budget']; pos?: Pos;
@@ -72,13 +71,6 @@ export function RunDock(p: {
       .catch((e: Error) => setError(e.message))
       .finally(() => setSending(false));
   };
-  // Chat: the card is in the log. Close the body first (it floats over the Composer), then take the focus there.
-  const goToQuestion = () => {
-    onOpen(false);
-    const el = document.querySelector<HTMLElement>(`.log [data-qid="${CSS.escape(ids[0]!)}"] button`);
-    el?.scrollIntoView({ block: 'nearest' });
-    el?.focus({ preventScroll: true });
-  };
   return <section className="sx-dock" aria-label="Run">
     <div className="sx-dockline" data-waiting={run.open.length > 0 || undefined}>
       <span className="sx-dockstatus" title={status + count}>{s.live ? <span role="status">{status}</span> : status}{count}</span>
@@ -95,10 +87,6 @@ export function RunDock(p: {
         moveFocus.current = true;
         return act.answer(qid, answer).catch((e) => { moveFocus.current = false; throw e; });
       }} />)}
-      {!s.cards && run.open.length > 0 && <div className="btns">
-        <span>Answer it in the log.</span>
-        <button onClick={goToQuestion}>Go to the question</button>
-      </div>}
       {run.last && <p className="sx-latest" title={run.last.text}>{run.last.text}</p>}
       {s.steer && !phase.ended && <form className="sx-steer" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) send('steer'); }}>
         <textarea ref={steer} aria-label="Steer the agent" rows={1} value={draft} disabled={!working} placeholder="Steer the agent (sent as a card)…"

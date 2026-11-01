@@ -84,6 +84,17 @@ export function knotParts(k: Knot): { title: string; state: string; rest: string
   return { title: k.title, state: ` · ${state}`, rest: rest.map((r) => ` · ${r}`).join('') };
 }
 export const knotLine = (k: Knot): string => { const p = knotParts(k); return p.title + p.state + p.rest; };
+const isTool = (r: LogRow) => r.type === 'engine' && data(r).type === 'tool_call';
+/** Two or more tool beads in a row become one group (a fold in the feed); a lone one stays bare. Order and rows are kept. */
+export function toolRuns(beads: LogRow[]): Array<{ row: LogRow } | { tools: LogRow[] }> {
+  const out: Array<{ row: LogRow } | { tools: LogRow[] }> = [];
+  for (let i = 0; i < beads.length;) {
+    let j = i;
+    while (j < beads.length && isTool(beads[j]!)) j++;
+    if (j - i >= 2) { out.push({ tools: beads.slice(i, j) }); i = j; } else { out.push({ row: beads[i]! }); i++; }
+  }
+  return out;
+}
 /** The toggle's accessible name: it contains the visible text, and adds the id (when the title differs) and the run's age. */
 export function knotName(k: Knot, older: boolean): string {
   if (k.type === 'turn') return knotLine(k);

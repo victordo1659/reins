@@ -19,6 +19,17 @@ const view = (rows: LogRow[]) => runView(sess(rows));
 const ask = (id: string, kind: string, runId = 'r1') => row('question', { id, kind, prompt: 'p' }, runId);
 const reset = () => { seq = 0; };
 
+describe('the budget of a run', () => {
+  it('is read from run_started; a row without it, or with a wrong one, has none', () => {
+    reset();
+    const b = (budget: unknown) => view([row('run_started', { workflow: 'wf', budget })]).budget;
+    expect(b({ turns: 40, minutes: 30, usd: 4 })).toEqual({ turns: 40, minutes: 30, usd: 4 });
+    expect(b({ turns: 40, minutes: 30 })).toEqual({ turns: 40, minutes: 30 });
+    expect(b({ turns: '40', minutes: 30 })).toBeUndefined();
+    expect(b(undefined)).toBeUndefined();
+  });
+});
+
 describe('dock facts', () => {
   it('latest line includes say and turn failures', () => {
     reset();

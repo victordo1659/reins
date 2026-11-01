@@ -10,6 +10,9 @@ const PATHS = {
   plus: <path d="M12 5v14M5 12h14" />,
   dots: <><circle cx="6" cy="12" r=".6" /><circle cx="12" cy="12" r=".6" /><circle cx="18" cy="12" r=".6" /></>,
   chev: <path d="m9 6 6 6-6 6" />,
+  down: <path d="m7 10 5 5 5-5" />,
+  up: <path d="M12 19V6M6 11l6-6 6 6" />,
+  stop: <rect x="7" y="7" width="10" height="10" rx="2" />,
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof PATHS;

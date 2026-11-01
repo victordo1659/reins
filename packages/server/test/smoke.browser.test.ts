@@ -115,6 +115,8 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await tool.getByRole('button', { name: 'Deny' }).click();
     await page.getByText('answered: n no way').waitFor();
     const edit = page.locator('details.tool', { has: page.locator('summary b', { hasText: /^Edit$/ }) });
+    const fold = page.locator('details.toolrun', { has: edit }); // two tools in a row are one fold
+    if (await fold.count()) await fold.locator('> summary').click();
     await edit.locator('summary').click();
     await edit.locator('pre.result').getByText('The user said no: no way', { exact: false }).waitFor();
     await idle();

@@ -101,6 +101,31 @@ describe('a session whose provider is gone', () => {
   });
 });
 
+describe('the composer', () => {
+  const live = [
+    { sessionId: 's1', seq: 1, ts: 1000, type: 'run_started', runId: 'r1', data: { workflow: 'wf', steps: [{ id: 'plan', kind: 'phase', title: 'Plan' }] } },
+    { sessionId: 's1', seq: 2, ts: 2000, type: 'step_started', runId: 'r1', data: { step: 'plan', parents: [] } },
+  ];
+  const stops = (html: string) => html.match(/>Stop</g)?.length ?? 0;
+  it('holds the pickers and the auto-approve switch', () => {
+    const html = render(sess());
+    expect(seen.Model).toBeDefined();
+    expect(html).toMatch(/<label[^>]*class="cchip sw"[^>]*><input type="checkbox" role="switch"/);
+    expect(html).toContain('aria-label="Send"');
+  });
+  it('shows Stop when the session is busy and no run line shows', () => {
+    const html = render(sess({ status: 'running' }));
+    expect(stops(html)).toBe(1);
+    expect(html).not.toContain('class="runline"');
+  });
+  it('hides its Stop with a live run: the run line has the one Stop', () => {
+    const html = render(sess({ status: 'running', rows: live, lastSeq: 2 }));
+    expect(html).toContain('class="runline"');
+    expect(stops(html)).toBe(1);
+    expect(html).toContain('placeholder="Steer the run…"');
+  });
+});
+
 describe('the title bar', () => {
   it('holds the tabs and the pickers; the status, context and cost are in the status bar', () => {
     const html = render(sess());

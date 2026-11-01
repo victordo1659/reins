@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import type { Tab } from './editorState.js';
 import { Icon } from './icons.js';
 import { Pop } from './Pop.js';
@@ -7,9 +6,9 @@ import { title, type Sess } from './state.js';
 const TABS: Array<[Tab, string]> = [['chat', 'Chat'], ['blocks', 'Blocks'], ['text', 'Text']];
 const project = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
 
-/** The session's title bar: where it is, its tabs, its pickers (`children`, for one batch), and More. `compress` is the words why it can't, if it can't. */
-export function TitleBar({ sess, tab, onTab, compress, onCompress, onRename, onClose, children }: {
-  sess: Sess; tab: Tab; onTab: (t: Tab) => void; compress: string | undefined; onCompress: () => void; onRename: () => void; onClose: () => void; children: ReactNode;
+/** The session's title bar: where it is, its tabs, and More. `compress` is the words why it can't, if it can't. */
+export function TitleBar({ sess, tab, onTab, compress, onCompress, onRename, onClose }: {
+  sess: Sess; tab: Tab; onTab: (t: Tab) => void; compress: string | undefined; onCompress: () => void; onRename: () => void; onClose: () => void;
 }) {
   return (
     <header className="titlebar">
@@ -18,7 +17,6 @@ export function TitleBar({ sess, tab, onTab, compress, onCompress, onRename, onC
         {TABS.map(([t, words]) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => onTab(t)}>{words}</button>)}
       </div>
       <span className="grow" />
-      {children}
       <Pop icon="dots" label="More">
         {(close) => (
           <>

@@ -59,7 +59,8 @@ describe.skipIf(skip)('live run e2e', () => {
   }, T);
 
   it('watches a workflow run from every tab', async () => {
-    const fake = fakeSetup([P, B, P, B, H, B, P, B, H, B], 10, { cumulative: true, compact: COMPACT });
+    // the P after the first H is the plan turn of the run that LC2 starts again after its Stop
+    const fake = fakeSetup([P, B, P, B, H, P, B, P, B, H, B], 10, { cumulative: true, compact: COMPACT });
     const folderA = fake.dir;
     const folderB = tmpDir();
     fs.mkdirSync(path.join(folderA, '.reins', 'workflows'), { recursive: true });
@@ -114,21 +115,12 @@ describe.skipIf(skip)('live run e2e', () => {
     // L0+ctx. The first turn's parent context (2 + 15,244 + 15,299 + 5 = 30,550 of 1,000,000) is in the header
     await page.locator('.statusbar').getByText('Context 31k / 1M', { exact: true }).waitFor();
 
-    // LC. The run panel in Chat: the handle in the Composer bar says who is waited for (plain text, the feed keeps the one live region);
-    // its body has no card and no meter, and "Go to the question" closes it and focuses the card in the log
-    const chatDock = page.getByRole('region', { name: 'Run', exact: true });
-    await chatDock.locator('.sx-dockline[data-waiting] .sx-dockstatus', { hasText: 'Waiting for you · gate question' }).waitFor();
+    // LC. The run line in Chat: it says who is waited for (plain text, the feed keeps the one live region); "Go to the question" focuses the card in the log
+    const runline = page.locator('.runline');
+    await runline.getByText('Waiting for you · gate question').waitFor();
     expect(await page.locator('main.chat [role="status"]').count()).toBe(1);
-    await chatDock.getByRole('button', { name: 'Show the run', exact: true }).click();
-    await chatDock.locator('.sx-dockbody').waitFor();
-    expect(await chatDock.getByRole('region', { name: 'gate question' }).count()).toBe(0);
-    expect(await chatDock.locator('.sx-meter').count()).toBe(0);
-    await chatDock.getByRole('button', { name: 'Blocks', exact: true }).click();
-    await expect.poll(() => tab('Blocks').getAttribute('aria-selected')).toBe('true');
-    await tab('Chat').click();
-    await chatDock.locator('.sx-dockbody').waitFor();
-    await chatDock.getByRole('button', { name: 'Go to the question', exact: true }).click();
-    expect(await chatDock.locator('.sx-dockbody').count()).toBe(0);
+    expect(await page.locator('.sx-dock').count()).toBe(0);
+    await runline.getByRole('button', { name: 'Go to the question', exact: true }).click();
     await expect.poll(() => page.evaluate('!!(document.activeElement && document.activeElement.closest(".log [data-qid]"))'), { timeout: W }).toBe(true);
 
     await openLive();
@@ -282,10 +274,10 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect.poll(() => running.evaluate((el: any) => el.getAnimations({ subtree: true }).length)).toBe(0);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    // the thinking count is in the visible Now button, never in the live region (it changes at every burst)
+    // the thinking count is in the visible run line, never in the live region (it changes at every burst)
     add('engine', { type: 'thinking', tokens: 321 }, 'motion');
     await page.reload();
-    await log.locator('.sx-nowbar button', { hasText: 'thinking… ~321 tokens' }).waitFor();
+    await page.locator('.runline').getByText('thinking… ~321 tokens').waitFor();
     expect(await log.locator('.sx-nowbar [role="status"]').innerText()).toBe('Now: working · running');
 
     await rail.locator('.group', { has: page.locator('header', { hasText: path.basename(folderA) }) }).locator('button.item').click();
@@ -327,6 +319,18 @@ describe.skipIf(skip)('live run e2e', () => {
     await tab('Text').click();
     await page.locator('.receives li[aria-current="step"]').getByRole('button', { name: 'phase plan' }).waitFor();
     await tab('Blocks').click();
+    // LC2. Still held on the tool question: Stop on the run line is the stop card, and the run's card then asks Resume or Stop; its Stop ends the run.
+    // The run starts again; the fixture's hold is used up, so it goes straight to its gate.
+    await tab('Chat').click();
+    await runline.getByRole('button', { name: 'Stop', exact: true }).click();
+    const resumeQ = card('resume');
+    await resumeQ.waitFor();
+    await resumeQ.getByRole('button', { name: 'Stop', exact: true }).click();
+    await log.locator('.sx-hwords', { hasText: 'Stopped' }).waitFor();
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
+    expect(await runline.count()).toBe(0);
+    await tab('Blocks').click();
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
     // allow every tool question until the gate shows; a card that goes away between the look and the click is not an error
     await expect.poll(async () => {
       if (await dockCard('gate').isVisible()) return true;
@@ -606,6 +610,7 @@ describe.skipIf(skip)('live run e2e', () => {
     // LA. Switch the model while idle: the note, a reload keeps it, the next process resumes on it, its cost is its own share.
     // The estimate depends on list prices; this step tests the switch, not the limit.
     store!.putSetting('switchApprovalUsd', 100);
+    await tab('Chat').click(); // the pickers are in the composer
     const model = page.getByRole('combobox', { name: 'Model', exact: true });
     expect(await model.inputValue()).toBe('claude-code:claude-sonnet-5-5');
     expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.1', 'Other model...']);
@@ -693,9 +698,10 @@ describe.skipIf(skip)('live run e2e', () => {
     // LS-sub. A subagent block: it runs in a process of its own on its own model under Claude's spending cap, its result goes to the next
     // phase as a note quoted as data, and the run's receipt, the feed and the block's money say what it spent. The run ends by itself:
     // every wait is on the receipt row, never a timer. fake-claude's turn index is per process, so the subagent's process plays P (0.0640898).
+    await tab('Chat').click();
+    expect(await model.inputValue()).toBe('claude-code:claude-opus-5-5');
     await tab('Blocks').click();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^sub$/ }) }).click();
-    expect(await model.inputValue()).toBe('claude-code:claude-opus-5-5');
     const spawnsAtSub = fake.log().filter((e) => e.kind === 'args').length;
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await dockCard('trust').getByRole('button', { name: 'Trust', exact: true }).click();
