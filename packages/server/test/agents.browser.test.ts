@@ -227,7 +227,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     expect(await changes.locator('.dl.hunk').count()).toBe(1);
     await shot('7-changes');
     await changes.getByRole('navigation', { name: 'Changed files' }).locator('.file', { hasText: 'new.txt' }).click();
-    await changes.locator('.dl.add').first().waitFor();   // a new file reads as all-added lines
+    await changes.locator('.dl.add', { hasText: '+fresh' }).waitFor();   // a new file reads as all-added lines (wait for ITS diff: a.txt's lines stay until it lands)
     expect(await changes.locator('.dl.del').count()).toBe(0);
     await changes.getByRole('button', { name: 'Back' }).click();
     await board.waitFor();
