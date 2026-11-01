@@ -72,6 +72,27 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     expect(page.url()).not.toContain('token');
     expect(page.url()).not.toContain(srv.token);
 
+    // 1b. the vendored fonts load, and reduced motion turns every animation off
+    const fonts = await page.evaluate(`(async () => {
+      await Promise.all([document.fonts.load('13px Geist'), document.fonts.load('12px "Geist Mono"')]);
+      return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/"/g, ''));
+    })()`);
+    expect(fonts).toEqual(expect.arrayContaining(['Geist', 'Geist Mono']));
+    const spinning = () => page.evaluate(`(() => {
+      const el = document.createElement('div');
+      el.style.animation = 'sx-spin 1s linear infinite'; // CSSOM, not a style attribute: the CSP allows it
+      document.body.append(el);
+      const n = document.getAnimations().filter((a) => a.animationName === 'sx-spin').length;
+      el.remove();
+      return n;
+    })()`);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    expect(await spinning()).toBe(1);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    expect(await spinning()).toBe(0);
+    expect(await page.evaluate('document.getAnimations({ subtree: true }).length')).toBe(0);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+
     // 2. Ctrl+O creates a session
     await page.keyboard.press('ControlOrMeta+O');
     await rail.getByText(nameA).waitFor();

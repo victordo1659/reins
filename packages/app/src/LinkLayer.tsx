@@ -2,11 +2,13 @@ import { arrowPath, labelAt, labelW, placeLabels, type LinkArrow } from './arrow
 import { cx } from './generic.js';
 import type { Pt, Rect } from './surface.js';
 
-const WIRES: Record<string, string> = { next: '#a3a19b', 'on-fail': '#e05d5a', against: '#5aa9e6' };
-const OTHER = '#6f6e6b', BAD = '#e05d5a', WARN = '#cf9433';
+// Colours are token names, so a wire follows the theme.
+const WIRES: Record<string, string> = { next: '--t3', 'on-fail': '--bad', against: '--mem' };
+const OTHER = '--t3', BAD = '--bad', WARN = '--need';
 const colour = (a: LinkArrow) => (a.mark === 'error' ? BAD : a.mark === 'warning' ? WARN : WIRES[a.kind] ?? OTHER);
 const text = (a: LinkArrow) => (a.kind === 'on-fail' ? 'on fail' : a.kind);
-const head = (c: string) => `sx-ah${c.slice(1)}`;
+const head = (c: string) => `sx-ah${c.slice(2)}`;
+const paint = (c: string) => `var(${c})`;
 
 // `rects` and `band` are in world coordinates. `then` is the fall-through from a free block to the one under it.
 export function LinkLayer({ arrows, then, rects, lanes, selected, band, went }: { arrows: LinkArrow[]; then: Array<{ from: string; to: string }>; rects: Map<string, Rect>; lanes: Map<string, number>; selected?: string; band?: { a: Pt; b: Pt }; went?: Set<string> }) {
@@ -20,7 +22,7 @@ export function LinkLayer({ arrows, then, rects, lanes, selected, band, went }: 
       <defs>
         <marker id="sx-ah-then" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" className="sx-then-head" /></marker>
         {colours.map((c) => (
-          <marker key={c} id={head(c)} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill={c} /></marker>
+          <marker key={c} id={head(c)} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style={{ fill: paint(c) }} /></marker>
         ))}
       </defs>
       <g>
@@ -35,7 +37,7 @@ export function LinkLayer({ arrows, then, rects, lanes, selected, band, went }: 
           const d = arrowPath(f, t, lanes.get(key) ?? 0), c = colour(a);
           return (
             <g key={key} className={cx(selected === key && 'sx-lsel', went?.has(key) && 'sx-went')} data-link={key} data-lk={a.kind} role="button" tabIndex={0} aria-label={`${a.kind} link from ${a.from} to ${a.to}${went?.has(key) ? ', taken by the run' : ''}`}>
-              <path d={d} fill="none" stroke={c} strokeWidth={1.5} strokeDasharray={a.mark === 'warning' ? '5 4' : WIRES[a.kind] ? undefined : '2 4'} markerEnd={`url(#${head(c)})`} />
+              <path d={d} fill="none" style={{ stroke: paint(c) }} strokeWidth={1.5} strokeDasharray={a.mark === 'warning' ? '5 4' : WIRES[a.kind] ? undefined : '2 4'} markerEnd={`url(#${head(c)})`} />
               <path className="sx-hit" d={d} fill="none" stroke="transparent" strokeWidth={10} />
             </g>
           );
@@ -47,7 +49,7 @@ export function LinkLayer({ arrows, then, rects, lanes, selected, band, went }: 
           return p && (
             <g key={key}>
               <rect className="sx-lback" x={p.x - 2} y={p.y - 9} width={labelW(text(a))} height={12} rx={2} />
-              <text {...p} fill={colour(a)}>{text(a)}</text>
+              <text {...p} style={{ fill: paint(colour(a)) }}>{text(a)}</text>
             </g>
           );
         })}
