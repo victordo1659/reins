@@ -1,9 +1,10 @@
 import type { LogRow } from '@reins/server/store.js';
 import { showText } from '../../core/src/display.js';
 import { viewOf } from './canvasKinds.js';
-import { liveLines } from './liveLog.js';
+import { glyphOf, type IconName } from './icons.js';
+import { liveLines, type LogLine } from './liveLog.js';
 import { groupedIds, type ParallelView } from './parallel.js';
-import { PHASE, runView, showStop, type RunView } from './runState.js';
+import { PHASE, meter, runView, showStop, type MeterItem, type RunView } from './runState.js';
 import { title, type Sess, type State } from './state.js';
 import { runRows } from './stepStatus.js';
 
@@ -99,6 +100,17 @@ export function agentRows(st: State, runs: ParallelView[], branches: Record<stri
     }
   }
   return out;
+}
+
+export interface AgentPanel { steps: Array<{ title: string; colour: string; glyph: IconName; at: 'todo' | 'past' | 'live' }>; tail: LogLine[]; budget: MeterItem[] }
+
+/** What the detail panel draws of one session: its steps, the newest four log lines, and the budget against what the run has used. */
+export function panelOf(s: Sess, now: number): AgentPanel {
+  const v = runOf(s);
+  const here = v.current.at(-1);
+  const at = stepsOf(v);
+  const steps = (v.stepsAtStart ?? []).map((st, i) => ({ title: st.title ?? st.id, colour: at[i]!.colour, glyph: glyphOf(viewOf(st.kind)), at: at[i]!.at }));
+  return { steps, tail: v.live && here ? liveLines(s.rows, v.stepOf, here, 4) : [], budget: v.budget ? meter(v, v.budget, now) : [] };
 }
 
 /** Open questions, running sessions, runs finished and money spent since local midnight. */

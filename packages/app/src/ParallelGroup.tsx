@@ -1,0 +1,46 @@
+import type { ReactNode } from 'react';
+import { showText } from '../../core/src/display.js';
+import { PHASE_BADGE, countWords, groupControls, mergeWords, parallelGroups, type ParallelView } from './parallel.js';
+import type { Sess, State } from './state.js';
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+/** The parallel runs of the Agents sidebar: one block per run, its counts, cost, group controls and tasks. `item` draws one task's session. */
+export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, onCap, onMerge, onClean }: {
+  state: State; parallel: ParallelView[]; item: (s: Sess) => ReactNode;
+  onStopAll: (id: string) => void; onResumeAll: (id: string) => void; onCap: (id: string, usd: number | null) => void; onMerge: (id: string) => void; onClean: (id: string) => void;
+}) {
+  return (
+    <>
+      {parallelGroups(state, parallel).map((g) => {
+        const c = groupControls(g.run, g.sessions, g.counts, g.over);
+        const counts = countWords(g.counts);
+        return (
+          <section key={g.run.id} className="group parallel">
+            <header title={g.run.title}><span>{g.run.title}</span>{g.run.job && g.run.phase && <span className={`sstate ${PHASE_BADGE[g.run.phase]}`} role="img" aria-label={g.run.phase}>{g.run.phase}</span>}</header>
+            {g.run.approve === 'fence' && <p className="approve">auto-approve: fence</p>}
+            {g.run.job && g.run.job.words !== '' && <pre className="words">{showText(g.run.job.words, { lines: true })}</pre>}
+            {counts !== '' && <p className="counts">{counts}</p>}
+            <p className={g.over ? 'cost over' : 'cost'}>{`${g.costUnknown ? 'at least ' : ''}${usd(g.cost)}${g.cap !== undefined ? ` of ${usd(g.cap)}` : ''}`}</p>
+            {Object.values(c).some(Boolean) && (
+              <div className="actions">
+                {c.stop && <button onClick={() => { if (window.confirm(`Stop all ${g.sessions.length} tasks? Their worktrees are kept.`)) onStopAll(g.run.id); }}>Stop all</button>}
+                {c.resume && <button onClick={() => onResumeAll(g.run.id)}>Resume all</button>}
+                {c.merge && <button onClick={() => { if (window.confirm(mergeWords(g.run, g.sessions))) onMerge(g.run.id); }}>Merge</button>}
+                {c.clean && <button onClick={() => { if (window.confirm('Close the tasks and remove their worktrees and branches? Ignored files are deleted with them, except what reports names. A task not merged stays on disk.')) onClean(g.run.id); }}>Clean</button>}
+                {c.cap && (
+                  <label>Cap USD
+                    <input type="number" min="0" step="any" aria-label="Cap in USD" defaultValue={g.cap ?? ''} placeholder="no cap"
+                      onBlur={(e) => { const v = e.target.value.trim(); const n = Number(v); if (v === '' ? g.cap !== undefined : n > 0 && n !== g.cap) onCap(g.run.id, v === '' ? null : n); }} />
+                  </label>
+                )}
+              </div>
+            )}
+            {g.counts.waiting > 0 && <p className="why">Answer the card, or press Stop all.</p>}
+            <ul>{g.sessions.map(item)}</ul>
+          </section>
+        );
+      })}
+    </>
+  );
+}

@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
-import { Rail } from '../src/Rail.js';
+import { ParallelGroup } from '../src/ParallelGroup.js';
 import { PreviewLines } from '../src/ParallelStart.js';
 import { PHASE_BADGE, countWords, type ParallelPhase, type ParallelView } from '../src/parallel.js';
 import { dropSessions, type Sess, type State } from '../src/state.js';
@@ -10,7 +10,7 @@ const sess = (id: string, o: Partial<Sess> = {}): Sess => ({
   id, cwd: '/w', autoApprove: false, status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0,
   open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [], explicitTitle: `title-${id}`, ...o,
 });
-const props = { selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, onSettings: () => {}, pathBox: null };
+const props = { item: (s: Sess) => createElement('li', { key: s.id }, s.explicitTitle), onStopAll: () => {}, onResumeAll: () => {}, onCap: () => {}, onMerge: () => {}, onClean: () => {} };
 
 const job = (o: Record<string, unknown> = {}) => ({
   repo: '/r', branch: 'main', head: 'abc', folder: '/f', gate: 'npm test', tasks: [], words: '', merged: [], notMerged: [], gateResult: 'not run' as const, ...o,
@@ -21,12 +21,12 @@ const run = (phase: ParallelPhase, o: Partial<ParallelView> = {}): ParallelView 
 
 const ended = [sess('a'), sess('b', { status: 'closed' })];
 const render = (r: ParallelView, ss: Sess[]) =>
-  renderToStaticMarkup(createElement(Rail, { ...props, state: { sessions: Object.fromEntries(ss.map((s) => [s.id, s])) }, parallel: [r] }));
+  renderToStaticMarkup(createElement(ParallelGroup, { ...props, state: { sessions: Object.fromEntries(ss.map((s) => [s.id, s])) }, parallel: [r] }));
 
 type Shown = Array<'Stop all' | 'Resume all' | 'Merge' | 'Clean' | 'Cap USD'>;
 const probes: Array<[string, RegExp]> = [['Stop all', />Stop all</], ['Resume all', />Resume all</], ['Merge', />Merge</], ['Clean', />Clean</], ['Cap USD', /Cap USD/]];
 
-describe('Rail controls', () => {
+describe('ParallelGroup controls', () => {
   it.each([
     ['setup, no sessions', run('setup', { tasks: [] }), [], []],
     ['running, one running', run('running'), [sess('a', { status: 'running' }), sess('b', { status: 'closed' })], ['Stop all', 'Cap USD']],

@@ -3,7 +3,7 @@ import type { LogRow } from '@reins/server/store.js';
 import { initial, reduceAll, type State } from '../src/state.js';
 import { registerView } from '../src/canvasKinds.js';
 import type { ParallelView } from '../src/parallel.js';
-import { agentCounts, agentRows, filterRows, runOf, summary } from '../src/agents.js';
+import { agentCounts, agentRows, filterRows, panelOf, runOf, summary } from '../src/agents.js';
 
 let seq = 0;
 const NOON = new Date(2026, 10, 1, 12, 0, 0).getTime();
@@ -173,5 +173,24 @@ describe('runOf', () => {
     const s = state([created('a'), started('a')]).sessions.a!;
     expect(runOf(s)).toBe(runOf(s));
     expect(runOf({ ...s })).not.toBe(runOf(s));
+  });
+});
+
+describe('panelOf', () => {
+  it('lists the steps with their place, the last four log lines, and the budget meter', () => {
+    seq = 0;
+    const st = state([created('a'), plain('a', 'status', { status: 'running' }), started('a'), ss('a', 'plan'), row('a', 'turn_ended', { cost: 0.25 }), ss('a', 'gate-1'),
+      ...[1, 2, 3, 4, 5].map((n) => row('a', 'engine', { type: 'tool_call', tool: 'Bash', input: { command: `c${n}` } }))]);
+    const p = panelOf(st.sessions.a!, NOON);
+    expect(p.steps.map((s) => [s.title, s.at])).toEqual([['plan', 'past'], ['gate-1', 'live'], ['odd', 'todo']]);
+    expect(p.steps[1]!.colour).toBe('gate');
+    expect(p.tail.map((l) => l.text)).toEqual(['› Bash c2', '› Bash c3', '› Bash c4', '› Bash c5']);
+    expect(p.budget.map((m) => m.key)).toEqual(['turns', 'minutes', 'usd']);
+    expect(p.budget[0]!.text).toBe('1 / 40 turns');
+  });
+
+  it('no run: nothing to list', () => {
+    seq = 0;
+    expect(panelOf(state([created('a')]).sessions.a!, NOON)).toEqual({ steps: [], tail: [], budget: [] });
   });
 });

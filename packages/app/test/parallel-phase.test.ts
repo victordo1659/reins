@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
-import { Rail } from '../src/Rail.js';
+import { ParallelGroup } from '../src/ParallelGroup.js';
 import { ParallelStart, PreviewLines } from '../src/ParallelStart.js';
 import { busyPhase, canClean, canMerge, mergeWords, type ParallelPhase, type ParallelView } from '../src/parallel.js';
 import type { Sess, State } from '../src/state.js';
@@ -11,7 +11,7 @@ const sess = (id: string, o: Partial<Sess> = {}): Sess => ({
   id, cwd: '/w', autoApprove: false, status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0,
   open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [], explicitTitle: `title-${id}`, ...o,
 });
-const props = { selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, onSettings: () => {}, pathBox: null };
+const props = { item: (s: Sess) => createElement('li', { key: s.id }, s.explicitTitle), onStopAll: () => {}, onResumeAll: () => {}, onCap: () => {}, onMerge: () => {}, onClean: () => {} };
 const row = (type: string) => ({ type }) as unknown as LogRow;
 
 const job = (o: Record<string, unknown> = {}) => ({
@@ -102,21 +102,21 @@ describe('mergeWords', () => {
   });
 });
 
-describe('Rail phase and controls', () => {
+describe('ParallelGroup phase and controls', () => {
   const st = (): State => ({ sessions: { a: sess('a'), b: sess('b', { status: 'closed' }) } });
   it('a gating run shows the badge and no button at all', () => {
-    const html = renderToStaticMarkup(createElement(Rail, { ...props, state: st(), parallel: [run('gating')] }));
+    const html = renderToStaticMarkup(createElement(ParallelGroup, { ...props, state: st(), parallel: [run('gating')] }));
     expect(html).toContain('gating');
     expect(html).not.toContain('>Merge<');
     expect(html).not.toContain('>Clean<');
   });
   it('a failed run shows its words', () => {
-    const html = renderToStaticMarkup(createElement(Rail, { ...props, state: st(), parallel: [run('failed', { job: job({ words: 'gate broke' }) })] }));
+    const html = renderToStaticMarkup(createElement(ParallelGroup, { ...props, state: st(), parallel: [run('failed', { job: job({ words: 'gate broke' }) })] }));
     expect(html).toContain('gate broke');
   });
   it('a run with no job shows no Merge, no Clean and no phase line', () => {
     const plain: ParallelView = { id: 'p1', title: 'Big run', createdAt: 1, tasks: [{ name: 'a', sessionId: 'a' }] };
-    const html = renderToStaticMarkup(createElement(Rail, { ...props, state: st(), parallel: [plain] }));
+    const html = renderToStaticMarkup(createElement(ParallelGroup, { ...props, state: st(), parallel: [plain] }));
     expect(html).not.toContain('Merge');
     expect(html).not.toContain('Clean');
     expect(html).not.toContain('class="phase"');

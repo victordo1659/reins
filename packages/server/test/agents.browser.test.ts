@@ -1,4 +1,4 @@
-// B6a: the Agents board is the landing page. Rows, the summary, the sidebar filter, Allow from a row, the leave guard, reduced motion.
+// B6a and B6b: the Agents board is the landing page. Rows, the summary, the sidebar filter, Allow and Stop from a row, the detail panel, a parallel group, the leave guard, reduced motion.
 // Headless Chromium against a real server. Sessions are seeded in the log (no engine starts), as canvas-chips.browser.test does.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -29,7 +29,7 @@ always: []
 `;
 const STEPS = [{ id: 'plan', kind: 'phase' }, { id: 'rev', kind: 'verify' }, { id: 'end-1', kind: 'end' }];
 
-describe.skipIf(skip)('the Agents board (B6a)', () => {
+describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
   let browser: Browser | undefined;
   let srv: Server | undefined;
   let store: Store | undefined;
@@ -98,11 +98,16 @@ describe.skipIf(skip)('the Agents board (B6a)', () => {
       for (const theme of ['dark', 'light']) {
         if ((await page.locator('html').getAttribute('data-theme')) !== theme) await page.getByRole('button', { name: /^Use the (light|dark) theme$/ }).click();
         await page.waitForTimeout(400);   // the theme's colour transition
-        await page.screenshot({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../docs/plan/shots/ui', `b6a-${name}-${theme}.png`) });
+        await page.screenshot({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../docs/plan/shots/ui', `b${name}-${theme}.png`) });
       }
     };
     const answered: Array<Record<string, unknown>> = [];
     await page.route('**/api/sessions/*/answer', async (route) => { answered.push(route.request().postDataJSON()); await route.fulfill({ json: {} }); });
+
+    const cards: Array<Record<string, unknown>> = [];
+    await page.route('**/api/sessions/*/card', async (route) => { cards.push(route.request().postDataJSON()); await route.fulfill({ json: {} }); });
+    const steered: Array<Record<string, unknown>> = [];
+    await page.route('**/api/sessions/*/message', async (route) => { steered.push(route.request().postDataJSON()); await route.fulfill({ json: {} }); });
 
     // 1. no session in the address: the board, with the Agents button pressed and a dot for the question
     await page.goto(srv.url);
@@ -126,7 +131,7 @@ describe.skipIf(skip)('the Agents board (B6a)', () => {
     await board.locator('.aggroup', { hasText: 'Migrate 4 packages' }).waitFor();
     expect(await board.locator('.ag[data-state="need"]').count()).toBe(1);
 
-    await shot('agents');
+    await shot('6a-agents');
 
     // 3. the sidebar is the one filter
     const side = page.getByRole('complementary', { name: 'Agents' });
@@ -134,7 +139,7 @@ describe.skipIf(skip)('the Agents board (B6a)', () => {
     expect(await rows.count()).toBe(1);
     await side.getByRole('button', { name: /^Running/ }).click();
     expect(await rows.count()).toBe(2);   // the running session and its subagent
-    await shot('filter');
+    await shot('6a-filter');
     await side.getByRole('button', { name: /^Migrate 4 packages/ }).click();
     expect(await rows.count()).toBe(2);
     await side.getByRole('button', { name: new RegExp(`^${path.basename(other)}`) }).click();
@@ -148,18 +153,72 @@ describe.skipIf(skip)('the Agents board (B6a)', () => {
     expect(answered[0]).toEqual({ questionId: 'q1', answer: 'y' });
     expect(await page.getByRole('main', { name: 'Agents' }).count()).toBe(1);
 
-    // 5. reduced motion: nothing on the board moves
+    // 5. Stop on a running row sends the stop card and opens nothing; a subagent row has no Stop
+    const working = rows.filter({ has: page.getByRole('button', { name: 'Refactor the rail' }) });
+    await working.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect.poll(() => cards.length, { timeout: W }).toBe(1);
+    expect(cards[0]).toEqual({ kind: 'stop', text: '' });
+    expect(await sub.getByRole('button', { name: 'Stop' }).count()).toBe(0);
+    expect(await page.getByRole('complementary', { name: /^Agent: / }).count()).toBe(0);
+
+    // 6. a click on a row opens its panel: steps, live tail, budget, steer
+    await working.locator('.agline').click();
+    const panel = page.getByRole('complementary', { name: 'Agent: Refactor the rail' });
+    await panel.waitFor();
+    expect(await panel.locator('.slist li').count()).toBe(3);
+    expect(await panel.locator('.slist li[aria-current="step"]').innerText()).toContain('plan');
+    expect(await panel.locator('.tail').innerText()).toContain('› Edit Rail.tsx');
+    expect((await panel.locator('.agmeter').innerText()).replace(/\s+/g, ' ')).toMatch(/^0 \/ 40 turns · 0m \d\ds \/ 60m · \$0\.00 \/ \$3\.00$/);
+    await shot('6b-panel');
+    await panel.getByRole('textbox', { name: 'Steer the agent' }).fill('use BigInt');
+    await panel.getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => steered.length, { timeout: W }).toBe(1);
+    expect(steered[0]).toEqual({ text: 'use BigInt' });
+    expect(await panel.getByRole('button', { name: 'Stop' }).count()).toBe(0);   // Stop is on the row, once
+    // the question sits in the panel of the waiting row, and Allow there answers it
+    await asking.locator('.agline').click();
+    const askPanel = page.getByRole('complementary', { name: 'Agent: Uploads over 5 GB fail' });
+    await askPanel.getByRole('region', { name: /^tool question/ }).getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect.poll(() => answered.length, { timeout: W }).toBe(2);
+    expect(await askPanel.getByRole('button', { name: 'Stop', exact: true }).count()).toBe(0);   // a card offers Stop: one Stop on screen
+    await askPanel.getByRole('button', { name: 'Open the chat' }).focus();
+    await page.keyboard.press('Escape');
+    await askPanel.waitFor({ state: 'detached' });
+
+    // 7. the parallel group lives in the sidebar with its controls; its task opens a panel
+    const group = side.locator('.group.parallel', { hasText: 'Migrate 4 packages' });
+    await group.waitFor();
+    expect(await group.locator('li').count()).toBe(2);
+    await group.locator('li button').first().click();
+    const task = page.getByRole('complementary', { name: /^Agent: (core|app)$/ });
+    await task.waitFor();
+    await shot('6b-group');
+    await task.getByRole('button', { name: 'Open the chat' }).focus();
+    await page.keyboard.press('Escape');   // Escape closes the panel
+    await task.waitFor({ state: 'detached' });
+
+    // 8. Run in parallel opens the start form in a popover, aimed at the project filter
+    await side.getByRole('button', { name: 'Run in parallel' }).click();
+    const form = page.getByRole('dialog', { name: 'Run in parallel' });
+    await form.getByRole('textbox', { name: 'Tasks file' }).waitFor();
+    expect(await form.getByRole('button', { name: 'Parallel run' }).count()).toBe(0);
+    // not through shot(): its theme button closes the popover
+    if (process.env.SHOTS) await page.screenshot({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../docs/plan/shots/ui', `b6b-start-${await page.locator('html').getAttribute('data-theme')}.png`) });
+    await page.keyboard.press('Escape');
+    await form.waitFor({ state: 'detached' });
+
+    // 9. reduced motion: nothing on the board moves
     await page.emulateMedia({ reducedMotion: 'reduce' });
     expect(await page.evaluate('document.getAnimations({ subtree: true }).length')).toBe(0);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
-    // 6. a click on the row opens the session on Chat and the Sessions list comes back
-    await rows.filter({ has: page.getByRole('button', { name: 'Explain the fence' }) }).click();
-    await page.getByRole('textbox', { name: 'Message' }).waitFor();
+    // 10. a row's panel opens the session on Chat and the Sessions list comes back
+    await rows.filter({ has: page.getByRole('button', { name: 'Explain the fence' }) }).locator('.agmeter').click();   // this row has no line to click
+    await page.getByRole('complementary', { name: 'Agent: Explain the fence' }).getByRole('button', { name: 'Open the chat' }).click();    await page.getByRole('textbox', { name: 'Message' }).waitFor();
     await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
     expect(page.url()).toContain(`s=${calm}`);
 
-    // 7. unsaved Code text: the Agents button asks first; a dismissed question leaves the text where it was
+    // 11. unsaved Code text: the Agents button asks first; a dismissed question leaves the text where it was
     await page.getByRole('button', { name: 'Refactor the rail' }).click();
     await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^bug-fix$/ }) }).click();

@@ -28,12 +28,13 @@ export function PreviewLines({ repo, spec }: { repo: string; spec: RunSpec }) {
   );
 }
 
-export function ParallelStart({ cwd, onStarted, onError }: { cwd?: string; onStarted: () => void; onError: (m: string) => void }) {
-  const [open, setOpen] = useState(false);
+/** `inPop`: drawn inside a popover that is already open; leaving calls it, and there is no opener button. */
+export function ParallelStart({ cwd, onStarted, onError, inPop }: { cwd?: string; onStarted: () => void; onError: (m: string) => void; inPop?: () => void }) {
+  const [open, setOpen] = useState(!!inPop);
   const [file, setFile] = useState('');
   const [preview, setPreview] = useState<{ repo: string; spec: RunSpec } | undefined>();
   const [busy, setBusy] = useState(false);
-  const close = () => { setOpen(false); setPreview(undefined); setFile(''); };
+  const close = () => { if (inPop) return inPop(); setOpen(false); setPreview(undefined); setFile(''); };
   if (!open) return <button className="parallelopen" onClick={() => setOpen(true)}>Parallel run</button>;
   const read = () => {
     if (!cwd) return;
