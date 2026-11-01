@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { answerQuestion, sendCard } from './api.js';
 import { AgentPanel } from './AgentPanel.js';
+import { ChangesView } from './ChangesView.js';
 import { agentCounts, filterRows, summary, type AgentFilter, type AgentRow, type AgentState } from './agents.js';
 import { Icon } from './icons.js';
 import type { ParallelView } from './parallel.js';
@@ -49,7 +50,7 @@ function Meter({ r }: { r: AgentRow }) {
   );
 }
 
-function Row({ r, st, busy, open, onOpen, onAnswer, onStop }: { r: AgentRow; st: State; busy: boolean; open: boolean; onOpen: () => void; onAnswer: (q: string, a: string) => void; onStop: () => void }) {
+function Row({ r, st, busy, open, onOpen, onAnswer, onStop, onChanges }: { r: AgentRow; st: State; busy: boolean; open: boolean; onOpen: () => void; onAnswer: (q: string, a: string) => void; onStop: () => void; onChanges: () => void }) {
   const q = r.actions.includes('answer') ? openQuestions(st.sessions[r.sessionId]!)[0] : undefined;
   // the buttons that need no typing: Allow, Deny (empty reason), Approve
   const quick = q ? actionsFor((q.data as { kind: string }).kind).filter((a) => a.build('') !== null).slice(0, 2) : [];
@@ -74,7 +75,8 @@ function Row({ r, st, busy, open, onOpen, onAnswer, onStop }: { r: AgentRow; st:
         {q && quick.map((a, i) => (
           <button key={a.label} className={i === 0 ? 'primary' : 'rlbtn'} disabled={busy} onClick={() => onAnswer((q.data as { id: string }).id, a.build('')!)}>{a.label}</button>
         ))}
-        {r.actions.includes('halt') && <button className="rlbtn stop" aria-label="Stop" title="Stop" disabled={busy} onClick={onStop}><Icon name="stop" /></button>}
+        {r.actions.includes('changes') && <button className="rlbtn txt" aria-label={`Changes of ${r.name}`} onClick={onChanges}>Changes</button>}
+        {r.actions.includes('halt') &&<button className="rlbtn stop" aria-label="Stop" title="Stop" disabled={busy} onClick={onStop}><Icon name="stop" /></button>}
       </div>
     </div>
   );
@@ -85,10 +87,13 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
   st: State; rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; panel: string | null; onPanel: (key: string | null) => void; onChat: (sessionId: string) => void; onNew: () => void; onError: (message: string) => void;
 }) {
   const [busy, setBusy] = useState<string>();
+  const [diff, setDiff] = useState<{ key: string; file?: string }>();   // the Changes view of one row, in place of the board
   const sum = summary(st, Date.now());
   const shown = filterRows(rows, filter);
   const open = rows.find((r) => r.key === panel);
   const sess = open ? st.sessions[open.sessionId] : undefined;
+  const changed = diff && rows.find((r) => r.key === diff.key);
+  if (changed && st.sessions[changed.sessionId]) return <ChangesView row={changed} sess={st.sessions[changed.sessionId]!} {...(diff.file ? { file: diff.file } : {})} onBack={() => setDiff(undefined)} />;
   let group: string | undefined;
   return (
     <main className="chat" aria-label="Agents">
@@ -113,7 +118,7 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
             return (
               <div key={r.key} className={r.role === 'sub' ? 'agsub' : undefined}>
                 {head !== undefined && <div className="aggroup"><span>{head}</span><span className="t3">parallel</span></div>}
-                <Row r={r} st={st} busy={busy === r.key} open={r.key === panel} onOpen={() => onPanel(r.key === panel ? null : r.key)}
+                <Row r={r} st={st} busy={busy === r.key} open={r.key === panel} onOpen={() => onPanel(r.key === panel ? null : r.key)} onChanges={() => setDiff({ key: r.key })}
                   onAnswer={(q, a) => { setBusy(r.key); answerQuestion(r.sessionId, q, a).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }}
                   onStop={() => { setBusy(r.key); sendCard(r.sessionId, 'stop').catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />
               </div>
@@ -121,7 +126,7 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
           })}
         </div>
       </div></div>
-      {open && sess && <AgentPanel key={open.key} row={open} sess={sess} now={Date.now()} onChat={() => onChat(open.sessionId)} onClose={() => onPanel(null)} onError={onError} />}
+      {open && sess && <AgentPanel key={open.key} row={open} sess={sess} now={Date.now()} onChat={() => onChat(open.sessionId)} onChanges={(file) => setDiff({ key: open.key, file })} onClose={() => onPanel(null)} onError={onError} />}
       </div>
     </main>
   );

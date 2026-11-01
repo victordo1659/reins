@@ -1,3 +1,4 @@
+import type { Changes } from './changes.js';
 import type { ParallelView, RunSpec } from './parallel.js';
 
 const KEY = 'reins-token';
@@ -40,7 +41,10 @@ export const put = <T = unknown>(path: string, body: unknown, init?: RequestInit
 export const del = <T = unknown>(path: string) => call<T>('DELETE', path);
 export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });
 export const answerQuestion = (id: string, questionId: string, answer: string) => post(`/api/sessions/${id}/answer`, { questionId, answer });
-export const parallelRuns = () => get<{ runs: ParallelView[] }>('/api/parallel').then((r) => r.runs);
+export const readBranch = (id: string) => get<{ branch?: string }>(`/api/sessions/${id}/branch`).then((r) => r.branch);
+export const readChanges = (id: string) => get<Changes>(`/api/sessions/${id}/changes`);
+export const readDiff = (id: string, file: string) => get<{ diff: string; truncated?: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}`);
+export const parallelRuns =() => get<{ runs: ParallelView[] }>('/api/parallel').then((r) => r.runs);
 export const stopAll = (id: string) => post<{ stopped: string[]; idle: string[] }>(`/api/parallel/${id}/stop`);
 export const resumeAll = (id: string) => post<{ results: unknown }>(`/api/parallel/${id}/resume`);
 export const setCap = (id: string, usd: number | null) => post(`/api/parallel/${id}/cap`, { usd });

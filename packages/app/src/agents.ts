@@ -82,7 +82,8 @@ function rowOf(s: Sess, f: { role: 'session' | 'task'; name: string; runGroup?: 
     ...(branch === undefined ? {} : { branch }), ...(playbook === undefined ? {} : { playbook }), state,
     steps: stepsOf(v), line: lineOf(s, v), ...(v.runId ? { turns: v.turns } : {}), cost: s.cost, ...(s.costUnknown ? { costUnknown: true as const } : {}),
     ...(v.budget?.usd === undefined ? {} : { budgetUsd: v.budget.usd }),
-    actions: state === 'need' ? ['answer'] : state === 'running' && showStop(v, s) ? ['halt'] : [],
+    // Changes only where a branch is known: a folder with no git has nothing to show
+    actions: [...(state === 'need' ? ['answer' as const] : state === 'running' && showStop(v, s) ? ['halt' as const] : []), ...(branch === undefined ? [] : ['changes' as const])],
   };
   return [self, ...subsOf(s, v, tail)];
 }

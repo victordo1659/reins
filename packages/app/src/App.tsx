@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import type { TagEntry } from '@reins/server/tags.js';
-import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, resumeAll, setCap, stopAll, stream } from './api.js';
-import { busyPhase, type ParallelView } from './parallel.js';
+import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
+import { branchJobs, inPool } from './changes.js';
+import { busyPhase, groupedIds, type ParallelView } from './parallel.js';
 import { ParallelStart } from './ParallelStart.js';
 import { setCards, setKinds } from './canvasKinds.js';
 import { setConds } from './condKinds.js';
@@ -197,6 +198,18 @@ export function App() {
   useEffect(() => { if (ready) void refreshParallel(); }, [sessionCount]);
   const busy = parallel.some(busyPhase);
   useEffect(() => { if (!busy) return; const t = setInterval(() => void refreshParallel(), 3000); return () => clearInterval(t); }, [busy]);
+  // The branch of each folder on the board: one call per folder, four at a time, again when a session's status changes. A parallel task names its own.
+  const [folderBranch, setFolderBranch] = useState<Record<string, string>>({});
+  const branchKey = side === 'agents' ? `${Object.values(st.sessions).map((s) => `${s.id}:${s.status}`).join()}|${[...groupedIds(parallel)].join()}` : '';
+  useEffect(() => {
+    if (!branchKey) return;
+    let on = true;
+    void inPool(branchJobs(st, parallel).map(({ cwd, id }) => async () => {
+      const b = await readBranch(id);
+      if (on) setFolderBranch((m) => (m[cwd] === (b ?? '') ? m : { ...m, [cwd]: b ?? '' }));
+    }), 4);
+    return () => { on = false; };
+  }, [branchKey]);
   const groupAction = (act: () => Promise<unknown>) => act().catch((e) => flash((e as Error).message)).then(() => refreshParallel());
   const resumeAllFlash = (id: string) => groupAction(async () => {
     const r = await resumeAll(id);
@@ -258,7 +271,7 @@ export function App() {
   if (firstRun) return <div className="app"><FirstRun cards={firstRun} pack={pack} onLeave={() => setFirstRun(undefined)} /></div>;
 
   const sess = selected ? st.sessions[selected] : undefined;
-  const board = side === 'agents' ? agentRows(st, parallel, {}) : [];   // branches come with the Changes batch
+  const board = side === 'agents' ? agentRows(st, parallel, Object.fromEntries(Object.values(st.sessions).filter((s) => folderBranch[s.cwd]).map((s) => [s.id, folderBranch[s.cwd]!]))) : [];
   // Chat goes with the Sessions list; the Playbook goes with the Playbooks list (the Playbook tab itself leaves the list alone)
   const toTab = (t: Tab) => {
     if (!sess || (t !== tab && t === 'chat' && !leave())) return;

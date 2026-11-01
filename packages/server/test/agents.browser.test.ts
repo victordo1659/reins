@@ -1,6 +1,7 @@
 // B6a and B6b: the Agents board is the landing page. Rows, the summary, the sidebar filter, Allow and Stop from a row, the detail panel, a parallel group, the leave guard, reduced motion.
 // Headless Chromium against a real server. Sessions are seeded in the log (no engine starts), as canvas-chips.browser.test does.
 import { describe, it, expect, afterAll } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +44,14 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
   it('lands on the board, lists agents, filters, answers from a row, opens a session, keeps unsaved text', async () => {
     const reins = tmpDir();
     const other = tmpDir();
+    // `reins` is a repo with one changed and one new file; `other` is not a repo
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd: reins, windowsHide: true });
+    git('init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(reins, 'a.txt'), 'one\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'first');
+    fs.writeFileSync(path.join(reins, 'a.txt'), 'two\n');
+    fs.writeFileSync(path.join(reins, 'new.txt'), 'fresh\n');
     fs.mkdirSync(path.join(reins, '.reins', 'workflows'), { recursive: true });
     fs.writeFileSync(path.join(reins, '.reins', 'workflows', 'bug-fix.reins.md'), WORKFLOW);
     store = openStore(':memory:');
@@ -175,6 +184,30 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await expect.poll(() => steered.length, { timeout: W }).toBe(1);
     expect(steered[0]).toEqual({ text: 'use BigInt' });
     expect(await panel.getByRole('button', { name: 'Stop' }).count()).toBe(0);   // Stop is on the row, once
+
+    // 6b. Changes (B7): the branch is on the row, the panel lists the files, a click opens the diff in main, Back returns
+    expect(await working.locator('.who').innerText()).toContain('main');
+    expect(await rows.filter({ has: page.getByRole('button', { name: 'Explain the fence' }) }).getByRole('button', { name: /^Changes of/ }).count()).toBe(0);   // not a repo: nothing to show
+    await panel.locator('.file', { hasText: 'a.txt' }).waitFor();
+    expect((await panel.locator('.lab', { hasText: 'Changes' }).innerText()).replace(/\s+/g, ' ')).toBe('Changes · 3 files +1 −1');   // a.txt, new.txt, and the playbook file the test wrote
+    await shot('7-panel');
+    await panel.locator('.file', { hasText: 'a.txt' }).click();
+    const changes = page.getByRole('main', { name: 'Changes' });
+    await changes.waitFor();
+    expect(await changes.locator('.dl.del').innerText()).toBe('-one');
+    expect(await changes.locator('.dl.add').innerText()).toBe('+two');
+    expect(await changes.locator('.dl.hunk').count()).toBe(1);
+    await shot('7-changes');
+    await changes.getByRole('navigation', { name: 'Changed files' }).locator('.file', { hasText: 'new.txt' }).click();
+    await changes.getByText('New file.').waitFor();
+    await changes.getByRole('button', { name: 'Back' }).click();
+    await board.waitFor();
+    // from the row, and Escape goes back too
+    await working.getByRole('button', { name: 'Changes of Refactor the rail' }).click();
+    await changes.waitFor();
+    await page.keyboard.press('Escape');
+    await board.waitFor();
+    await panel.waitFor();   // the panel was open and still is
     // the question sits in the panel of the waiting row, and Allow there answers it
     await asking.locator('.agline').click();
     const askPanel = page.getByRole('complementary', { name: 'Agent: Uploads over 5 GB fail' });

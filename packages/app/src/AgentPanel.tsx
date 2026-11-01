@@ -1,12 +1,14 @@
 import { useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { answerQuestion, post } from './api.js';
 import { panelOf, type AgentRow } from './agents.js';
+import { ChangeFiles, ChangesHead, useChanges } from './ChangesView.js';
 import { Icon } from './icons.js';
 import { QuestionCard } from './QuestionCard.js';
 import { openQuestions, type Sess } from './state.js';
 
 /** The detail of one agent, beside the board: its question, steps, live tail, budget and a steer box. Escape closes it. */
-export function AgentPanel({ row, sess, now, onChat, onClose, onError }: { row: AgentRow; sess: Sess; now: number; onChat: () => void; onClose: () => void; onError: (message: string) => void }) {
+export function AgentPanel({ row, sess, now, onChat, onChanges, onClose, onError }: { row: AgentRow; sess: Sess; now: number; onChat: () => void; onChanges: (file: string) => void; onClose: () => void; onError: (message: string) => void }) {
+  const changes = useChanges(sess.id, sess.status);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false); // one request at a time: Enter twice is one message
   const p = panelOf(sess, now);
@@ -40,6 +42,7 @@ export function AgentPanel({ row, sess, now, onChat, onClose, onError }: { row: 
           </ul>
         </div>
       )}
+      {changes && changes.files.length > 0 && <div className="sect"><span className="lab"><ChangesHead c={changes} /></span><ChangeFiles c={changes} onOpen={onChanges} /></div>}
       {p.tail.length > 0 && <div className="sect"><span className="lab">Live</span><pre className="tail">{p.tail.map((l) => l.text).join('\n')}</pre></div>}
       {p.budget.length > 0 && <div className="sect"><span className="lab">Budget</span><div className="agmeter">{p.budget.map((m, i) => <span key={m.key} className={m.level === 'over' ? 'bad' : undefined}>{i > 0 && ' · '}{m.text}</span>)}</div></div>}
       {(row.state === 'running' || row.state === 'need') && (
