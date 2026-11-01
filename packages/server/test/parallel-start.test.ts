@@ -361,6 +361,28 @@ describe('the whole run', () => {
   });
 });
 
+describe('the job queue', () => {
+  it('a server close while a gate is queued leaves the phase as it was', async () => {
+    const w = await boot(turns());
+    w.store.putSetting('jobs.ceiling', { pct: 0, min: 1, max: 1 });
+    const R = repoWith(), R2 = repoWith();
+    const b = await started(w, R, spec({ gate: `${NODE} ok.mjs` }));
+    await finishAll(w, b);
+    touch(w, b, 0);
+    // The only slot is held by an install that never ends, so the gate of the first run has to wait.
+    const a = (await start(w, R2, spec({ install: `${NODE} sleep.mjs` }))).json.id as string;
+    await until(() => (row(w, a)?.job?.tasks.length ?? 0) === 2, 60_000);
+    expect((await merge(w, b)).status).toBe(200);
+    await until(phaseIs(w, b, 'gating', 'failed', 'done'), 60_000);
+    expect(row(w, b).phase).toBe('gating');
+    const t0 = Date.now();
+    await w.srv.close();
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(row(w, b).phase).toBe('gating');
+    expect(row(w, b).job!.gateResult).not.toBe('pass');
+  });
+});
+
 describe('restart', () => {
   it('a gate that was running reads interrupted, and merge and clean go on', async () => {
     const dir = tmpDir();

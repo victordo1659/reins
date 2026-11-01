@@ -6,6 +6,8 @@ import path from 'node:path';
 import { runCommand } from '../src/commands.js';
 import { addWorktrees, alreadyMerged, cleanRun, commitAll, installAll, mergeInOrder, mergeRun, preflight, repoOf } from '../src/parallel-run.js';
 import type { ParallelJob, ParallelJobTask, ParallelPatch, ParallelPhase, RunDeps } from '../src/parallel-run.js';
+import { createJobQueue, JobCancelled } from '../src/job-queue.js';
+import type { JobSettings, MachineSample } from '../src/job-limits.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -44,7 +46,24 @@ function repo() {
 type R = ReturnType<typeof repo>;
 
 function deps(saved: ParallelPatch[] = [], signal: AbortSignal = new AbortController().signal): RunDeps {
-  return { env: () => process.env, signal, save: (p) => saved.push(p) };
+  return { env: () => process.env, signal, save: (p) => saved.push(p), job: (j) => j.work() };
+}
+const ONE = { pct: 0, min: 1, max: 1 }, NONE = { pct: 0, min: 0, max: 0 };
+const one: JobSettings = { ceiling: ONE, limited: ONE, cpuFree: NONE, ramFree: NONE, limitApps: [], groups: {} };
+const idle: MachineSample = { cores: 64, ramGb: 256, freeGb: 256, busyCores: 0, apps: [], caseless: false };
+/** A real queue of one slot on an idle fake machine, and a `job` that records the names and how many ran at once. */
+function oneSlot(signal: AbortSignal = new AbortController().signal) {
+  const queue = createJobQueue({ limits: () => one, sample: () => idle, every: () => () => {} });
+  const seen = { names: [] as string[], live: 0, most: 0 };
+  const d: RunDeps = {
+    ...deps([], signal),
+    job: (j) => queue.add({ ...j, signal, work: async () => {
+      seen.names.push(j.name);
+      seen.most = Math.max(seen.most, ++seen.live);
+      try { return await j.work(); } finally { seen.live--; }
+    } }),
+  };
+  return { queue, seen, d };
 }
 const spec = (name: string, slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-')) => ({ name, slug, playbook: 'p.md' });
 const edit = (t: ParallelJobTask, from: string, to: string) => fs.writeFileSync(path.join(t.dir, 'f.js'), fs.readFileSync(path.join(t.dir, 'f.js'), 'utf8').replace(from, to));
@@ -172,6 +191,16 @@ describe('git half', () => {
     const err = await installAll(jobOf(R, 'r1', t, { install: cmd('nomark.mjs') }), deps()).catch((e: Error) => e);
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toMatch(/^task (one|two): install failed:\ninstall broke/);
+  });
+
+  it('installAll through a queue of one slot runs one install at a time, each as its own job', async () => {
+    const R = repo();
+    const t = await addWorktrees(R.repo, path.join(R.wt, 'r1'), 'r1', [spec('one'), spec('two'), spec('three')], [], deps());
+    const { seen, d } = oneSlot();
+    await installAll(jobOf(R, 'r1', t, { install: cmd('mark.mjs') }), d);
+    expect(seen.names).toEqual(['install one', 'install two', 'install three']);
+    expect(seen.most).toBe(1);
+    for (const x of t) expect(fs.existsSync(path.join(x.dir, 'marker'))).toBe(true);
   });
 });
 
@@ -327,12 +356,36 @@ describe('mergeRun', () => {
     expect(lineCount(path.join(R.base, 'gate.log'))).toBe(1);
   });
 
+  it('a gate and its retry are two jobs, merge check and merge check retry', async () => {
+    const { R, job } = await ready(['one', 'two']);
+    job.gate = cmd('bad.mjs', path.join(R.base, 'gate.log'));
+    const { seen, d } = oneSlot();
+    await mergeRun(job, ends(job), d);
+    expect(seen.names).toEqual(['merge check', 'merge check retry']);
+    expect(lineCount(path.join(R.base, 'gate.log'))).toBe(2);
+  });
+
+  it('a stop while the gate is queued rejects with JobCancelled and the phase stays gating', async () => {
+    const { job } = await ready(['one']);
+    job.gate = cmd('ok.mjs');
+    const ac = new AbortController();
+    const { queue, seen, d } = oneSlot(ac.signal);
+    let free!: () => void;
+    void queue.add({ name: 'holder', work: () => new Promise<void>((r) => { free = r; }) });
+    const saved: ParallelPatch[] = [];
+    const run = mergeRun(job, ends(job), { ...d, save: (p) => { saved.push(p); if (p.phase === 'gating') queueMicrotask(() => ac.abort()); } });
+    await expect(run).rejects.toBeInstanceOf(JobCancelled);
+    expect(seen.names).toEqual([]);
+    expect(phases(saved)).toEqual(['merging', 'gating']);
+    free();
+  });
+
   it('an abort during the gate ends it inside 15 s and nothing is saved after gating', async () => {
     const { job } = await ready(['one'], {});
     job.gate = cmd('sleep.mjs');
     const ac = new AbortController();
     const saved: ParallelPatch[] = [];
-    const d: RunDeps = { env: () => process.env, signal: ac.signal, save: (p) => { saved.push(p); if (p.phase === 'gating') setTimeout(() => ac.abort(), 500); } };
+    const d: RunDeps = { env: () => process.env, signal: ac.signal, save: (p) => { saved.push(p); if (p.phase === 'gating') setTimeout(() => ac.abort(), 500); }, job: (j) => j.work() };
     const t0 = Date.now();
     await mergeRun(job, ends(job), d);
     expect(Date.now() - t0).toBeLessThan(15_000);

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -16,13 +17,17 @@ import { servedKinds } from './mods/kinds-view.js';
 import type { Mods, SendWithKey } from './mods/types.js';
 import type { ProviderStatus } from './run-checks.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, usdOf, type RunSpec } from './parallel.js';
-import { addWorktrees, cleanRun, installAll, mergeRun, preflight, repoOf, type RunDeps } from './parallel-run.js';
+import { addWorktrees, cleanRun, installAll, mergeRun, preflight, repoOf, type GitDeps, type RunDeps } from './parallel-run.js';
+import { createJobQueue } from './job-queue.js';
+import { createSampler, realCpus } from './job-machine.js';
+import { listRunning } from './job-apps.js';
+import type { MachineSample } from './job-limits.js';
 import { ENDED, recover } from './recover.js';
 import { loadWorkflow } from './run-cli.js';
 import { kindVersions } from './drive.js';
 import { branchOf, changesOf, diffOf, newFileOf } from './git-changes.js';
 import { openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, priceFor, readSetting, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, priceFor, readJobSettings, readSetting, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -55,6 +60,8 @@ export interface ServerOptions {
   testTimeoutMs?: number;
   /** The user's home folder, which no session folder may be or hold. None: this machine's (a test moves it). */
   userHome?: string;
+  /** What the job queue reads of the machine (CPU, memory, running programs). None: the real one (a test passes a fake). */
+  machine?: { read(): MachineSample };
 }
 export interface Server { port: number; token: string; url: string; close(): Promise<void> }
 
@@ -240,11 +247,20 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   });
   // The one env of workflow commands and helpers, worked out at each start: it reads the providers and keys as they are THEN.
   const children = shellEnvFrom(mods, o.env ?? process.env, (t) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t));
+  const machine = o.machine ?? createSampler({
+    clock: Date.now, cpus: realCpus, freeBytes: os.freemem, totalBytes: os.totalmem,
+    listApps: () => listRunning(children), wantApps: () => readSetting(o.store, 'jobs.limitApps').length > 0, caseless: process.platform === 'win32',
+  });
+  const queue = createJobQueue({ limits: () => readJobSettings(o.store), sample: () => machine.read() });
   const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store) };
   // One job per repo (start, merge, clean). The key is claimed in the same tick as the busy check, so nothing awaits between the two.
   const jobs = new Map<string, Promise<void>>();
   const stopJobs = new AbortController();
-  const runDeps = (id: string): RunDeps => ({ env: children, signal: stopJobs.signal, save: (p) => o.store.patchParallel(id, p) });
+  // A fence run counts as auto-approve (plan D15): its installs and gates do not ask Start / Wait.
+  const runDeps = (id: string): RunDeps => ({
+    env: children, signal: stopJobs.signal, save: (p) => o.store.patchParallel(id, p),
+    job: (j) => queue.add({ ...j, signal: stopJobs.signal, auto: () => o.store.listParallel().find((x) => x.id === id)?.approve === 'fence' }),
+  });
   /** Claims the repo in this tick, or undefined when it is taken. The returned function releases it; `close()` waits for the promise. */
   const claim = (repo: string) => {
     const k = norm(repo);
@@ -420,7 +436,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   type Run = ReturnType<Store['listParallel']>[number];
   const canon = (p: string) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
   const inReins = (p: string) => norm(canon(p)) === norm(canon(o.dir)) || under(norm(canon(p)), norm(canon(o.dir)));
-  const noSave: RunDeps = { env: children, signal: stopJobs.signal, save: () => {} };
+  const noSave: GitDeps = { env: children, signal: stopJobs.signal };
 
   /** The repo `cwd` is in, for preview and start: the refusal, or the repo folder. */
   async function repoFor(cwd: unknown): Promise<{ reply: Reply } | { repo: string }> {
@@ -840,6 +856,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     server.closeAllConnections();
     await stopped;
     stopJobs.abort();
+    queue.close();
     await Promise.allSettled(jobs.values());
     await Promise.all([...sessions.values()].map((s) => s.shutdown()));
     ownMods?.dispose();

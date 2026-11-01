@@ -4,12 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { runCommand } from './commands.js';
+import type { Job } from './job-queue.js';
 import { under } from './session.js';
 
 import type { ParallelJob, ParallelJobTask, ParallelPatch } from './store.js';
 export type { ParallelJob, ParallelJobTask, ParallelPatch, ParallelPhase } from './store.js';
 
-export interface RunDeps { env: () => NodeJS.ProcessEnv; signal: AbortSignal; save(patch: ParallelPatch): void; timeoutMs?: number }
+export interface GitDeps { env: () => NodeJS.ProcessEnv; signal: AbortSignal }
+/** `job` is required, so no run path can start a command without the limiter. */
+export interface RunDeps extends GitDeps { save(patch: ParallelPatch): void; timeoutMs?: number; job<T>(j: Pick<Job<T>, 'name' | 'weight' | 'group' | 'work'>): Promise<T> }
 
 // ponytail: one timeout for install and gate; a field when a repo's gate passes an hour.
 const JOB_MS = 60 * 60_000;
@@ -20,18 +23,18 @@ const GIT_MS = 5 * 60_000;
 
 const execFileP = promisify(execFile);
 /** Async, never spawnSync: `git worktree add` on a big repo would stall every session's stream. */
-const git = async (cwd: string, args: string[], d: RunDeps, o: { noSignal?: true } = {}): Promise<string> =>
+const git = async (cwd: string, args: string[], d: GitDeps, o: { noSignal?: true } = {}): Promise<string> =>
   (await execFileP('git', args, { cwd, env: d.env(), windowsHide: true, encoding: 'utf8', timeout: GIT_MS, ...(o.noSignal ? {} : { signal: d.signal }) })).stdout.trim();
 
 const lines = (s: string) => s.split('\n').filter(Boolean);
 const last20 = (s: string) => s.trimEnd().split(/\r?\n/).slice(-20).join('\n');
 
-export async function repoOf(cwd: string, d: RunDeps): Promise<string> {
+export async function repoOf(cwd: string, d: GitDeps): Promise<string> {
   return path.resolve(await git(cwd, ['rev-parse', '--show-toplevel'], d)); // git prints forward slashes on Windows
 }
 
 /** Throws with the file list when the tree is not clean: a worktree starts from HEAD, so uncommitted edits would be invisible to it. */
-export async function preflight(repo: string, d: RunDeps): Promise<{ branch: string; head: string }> {
+export async function preflight(repo: string, d: GitDeps): Promise<{ branch: string; head: string }> {
   const dirty = await git(repo, ['status', '--porcelain'], d);
   if (dirty) throw new Error(`The working tree is not clean; commit or stash first:\n${dirty}`);
   return { branch: await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], d), head: await git(repo, ['rev-parse', 'HEAD'], d) };
@@ -97,7 +100,7 @@ export async function installAll(job: ParallelJob, d: RunDeps): Promise<void> {
   if (!cmd) return;
   // Every install settles before the first failure (in task order) is thrown: no install is left running under a Clean, and the words do not depend on timing.
   const done = await Promise.allSettled(job.tasks.map(async (t) => {
-    const r = await runCommand(cmd, { cwd: t.dir, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal });
+    const r = await d.job({ name: `install ${t.name}`, work: () => runCommand(cmd, { cwd: t.dir, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal }) });
     if (r.exitCode !== 0) throw new Error(`task ${t.name}: install failed:\n${last20(r.stdout)}`);
   }));
   const bad = done.find((x): x is PromiseRejectedResult => x.status === 'rejected');
@@ -137,12 +140,12 @@ export async function mergeRun(job: ParallelJob, ends: Record<string, string | u
     return;
   }
   d.save({ phase: 'gating', job: { merged, notMerged } });
-  const gate = (cmd: string) => runCommand(cmd, { cwd: job.repo, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal });
-  let g = await gate(job.gate);
+  const gate = (name: string, cmd: string) => d.job({ name, work: () => runCommand(cmd, { cwd: job.repo, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal }) });
+  let g = await gate('merge check', job.gate);
   if (d.signal.aborted) return; // no save: the phase stays, and the next start reads `interrupted`
   if (g.exitCode !== 0) {
     // A load flake passes alone: the retry is the user's own command, once.
-    g = await gate(job.gateRetry ?? job.gate);
+    g = await gate('merge check retry', job.gateRetry ?? job.gate);
     if (d.signal.aborted) return;
   }
   if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass' } });

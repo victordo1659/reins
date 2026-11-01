@@ -7,7 +7,7 @@ import type { EngineProbe } from '@reins/core';
 import type { Catalog } from '../src/catalog.js';
 import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import type { Question } from '../src/drive.js';
-import { startServer, type Server } from '../src/server.js';
+import { startServer, type Server, type ServerOptions } from '../src/server.js';
 import type { Redactor } from '../src/secrets.js';
 import { openStore, type LogRow, type Store } from '../src/store.js';
 import { FAKE_CLAUDE, fakeSetup, until, type FakeTurn } from './helpers.js';
@@ -118,7 +118,13 @@ export interface BootOptions {
   catalog?: Catalog;                              // the model catalog; none = the provider file's list only, no network
   redactor?: Redactor;                            // secrets to hide (secrets.test.ts); none = nothing is hidden
   env?: NodeJS.ProcessEnv;                        // the env workflow commands start from (secrets.test.ts); none = this process's
+  machine?: ServerOptions['machine'];             // what the job queue reads of the machine; none = idleMachine
 }
+
+/** An idle, large machine: a test through `boot` never reads the real one. */
+export const idleMachine: NonNullable<ServerOptions['machine']> = {
+  read: () => ({ cores: 64, ramGb: 256, freeGb: 256, busyCores: 0, apps: [], caseless: false }),
+};
 
 /** A server on a free port. Sessions run in `cwd` (the fake's temp folder), so the fake log sits beside them. */
 export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
@@ -135,6 +141,7 @@ export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
     ...(o.catalog ? { catalog: o.catalog } : {}),
     ...(o.redactor ? { redactor: o.redactor } : {}),
     ...(o.env ? { env: o.env } : {}),
+    machine: o.machine ?? idleMachine,
     makeEngine: ({ model, effort, onApprove, onLive }) =>
       claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
   });
