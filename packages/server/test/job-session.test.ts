@@ -172,12 +172,14 @@ describe('task sessions in the job queue', () => {
 });
 
 const slow = () => [0, 1, 2].map(() => ({ ...TURNS, delayMs: 400 }));
+// Turns that outlast the test: a sibling that finished would free its slot and let the third task in, a race on a slow runner.
+const long = () => [0, 1, 2].map(() => ({ ...TURNS, delayMs: 60_000 }));
 const trustOf = async (w: World, sid: string) => (await askedQuestion(w.store, sid, 'trust', 30_000)).id;
 const idle = (w: World, ...ids: string[]) => until(() => ids.every((s) => lastStatus(w, s) === 'idle'), 30_000);
 
 describe('task sessions in the job queue, long turns and the edges', () => {
   it('a stopped running task keeps its slot until it is stopped again', async () => {
-    const w = await boot(slow());
+    const w = await boot(long());
     const { a, b, c } = await three(w, repoWith());
     await w.answer(a, await trustOf(w, a), 'y');
     await w.answer(b, await trustOf(w, b), 'y');
@@ -188,6 +190,8 @@ describe('task sessions in the job queue, long turns and the edges', () => {
     expect(notes(w, c, STOPPED)).toEqual([]);
     expect((await w.card(a, '', 'stop')).status).toBe(200);
     await askedQuestion(w.store, c, 'trust', 30_000);
+    expect((await w.card(b, '', 'stop')).status).toBe(200);   // end b's long turn, or cleanup waits on it
+    await askedQuestion(w.store, b, 'resume', 30_000);
   });
 
   it('stop all, stop again, merge and clean leave the queued task as never ran', async () => {
