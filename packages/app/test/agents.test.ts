@@ -3,7 +3,7 @@ import type { LogRow } from '@reins/server/store.js';
 import { initial, reduceAll, type State } from '../src/state.js';
 import { registerView } from '../src/canvasKinds.js';
 import type { ParallelView } from '../src/parallel.js';
-import { agentCounts, agentRows, filterRows, panelOf, runOf, summary } from '../src/agents.js';
+import { agentCounts, agentRows, filterRows, panelOf, runOf, summary, whereOf } from '../src/agents.js';
 
 let seq = 0;
 const NOON = new Date(2026, 10, 1, 12, 0, 0).getTime();
@@ -126,6 +126,15 @@ describe('parallel tasks', () => {
     const rows = agentRows(st, [run], {});
     expect(rows.map((r) => [r.role, r.name, r.runGroup])).toEqual([['session', 's', undefined], ['task', 'core', 'p1'], ['task', 'app', 'p1']]);
     expect(rows[1]).toMatchObject({ branch: 'par/core', playbook: 'tdd', state: 'running', sessionId: 't1' });
+  });
+  it('a task says its state in a word, and its second line is the branch, not the folder name again', () => {
+    seq = 0;
+    const st = state([created('t1'), plain('t1', 'status', { status: 'running' }), created('t2'), created('s', '/work/reins')]);
+    const rows = agentRows(st, [run], {});
+    expect(rows.map((r) => r.word)).toEqual([undefined, 'running', 'queued']);
+    expect(rows.map(whereOf)).toEqual(['reins', 'par/core', 'par/app']);
+    const done = state([created('t1'), started('t1'), row('t1', 'run_finished', {}), plain('t1', 'status', { status: 'idle' })]);
+    expect(agentRows(done, [run], {})[0]!.word).toBe('done');
   });
   it('a task whose session is not loaded is left out', () => {
     seq = 0;

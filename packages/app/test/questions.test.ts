@@ -1,5 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { actionsFor, GENERIC, offersStop } from '../src/questions.js';
+import { actionsFor, GENERIC, offersStop, promptWords } from '../src/questions.js';
+
+describe('promptWords', () => {
+  it('a prompt that only lists the typed answers becomes a plain line from the first button', () => {
+    expect(promptWords('approve / changes <note> / stop', 'Approve')).toBe('Approve to continue');
+    expect(promptWords('y / n', 'Allow')).toBe('Allow to continue');
+  });
+  it('any other prompt is left as the run wrote it', () => {
+    expect(promptWords('Switch to Sonnet 5.5? yes / no', 'Switch')).toBe('Switch to Sonnet 5.5? yes / no');
+    expect(promptWords('Pick one', 'Send')).toBe('Pick one');
+  });
+});
 
 const pick = (kind: string, label: string) => actionsFor(kind).find((a) => a.label === label)!;
 const labels = (kind: string) => actionsFor(kind).map((a) => a.label);

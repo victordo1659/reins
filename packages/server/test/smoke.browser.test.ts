@@ -187,8 +187,10 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     const receipts = await page.getByRole('region', { name: /^Receipt for/ }).count();
     await playbooks();
     await textTab.click();
-    await page.getByRole('textbox', { name: 'Playbook name' }).fill('smoke');
-    await page.getByRole('button', { name: 'New playbook' }).click();
+    await page.getByRole('button', { name: 'New playbook' }).click();   // the row turns into an input
+    const pbName = page.getByRole('textbox', { name: 'Playbook name' });
+    await pbName.fill('smoke');
+    await pbName.press('Enter');
     const editor = page.getByRole('textbox', { name: 'Playbook text' });
     await editor.waitFor();
     const good = await editor.inputValue();

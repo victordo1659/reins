@@ -20,8 +20,8 @@ import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pick
 
 export type Provider = { id: string; label: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string }>; models: Array<{ id: string; label: string; window?: number }> };
 
-export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null }: {
-  slot?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; engines?: Engines; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
+export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null }: {
+  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; engines?: Engines; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
 }) {
@@ -183,7 +183,7 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
         <>
           <RunLine run={run} sess={sess} live onError={onError} onQuestion={() => { setAsked((n) => n + 1); onChat(); }} />
           {restore === undefined ? <p className="hint">Loading…</p>
-            : <TextTab slot={slot} view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} run={run} act={act} restore={restore} onState={onState} onDirty={(d) => { setDirty(d); onDirty(d); }}
+            : <TextTab slot={slot} problems={problems} view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} run={run} act={act} restore={restore} onState={onState} onDirty={(d) => { setDirty(d); onDirty(d); }}
               reveal={reveal} onRevealed={() => setReveal(undefined)} onChat={onChat} starting={startWords} following={following} setFollowing={setFollowing} dismissed={dismissed} onDismiss={(id) => { setStarting(undefined); setDismissed(id); }} />}
         </>
       )}

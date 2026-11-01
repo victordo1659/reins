@@ -5,6 +5,9 @@ import { ChangeFiles, ChangesHead, useChanges } from './ChangesView.js';
 import { Icon } from './icons.js';
 import { QuestionCard } from './QuestionCard.js';
 import { openQuestions, type Sess } from './state.js';
+import { dollars } from './unknown.js';
+
+const WORDS = { need: 'needs you', running: 'running', over: 'done' } as const;
 
 /** The detail of one agent, beside the board: its question, steps, live tail, budget and a steer box. Escape closes it. */
 export function AgentPanel({ row, sess, now, onChat, onChanges, onClose, onError }: { row: AgentRow; sess: Sess; now: number; onChat: () => void; onChanges: (file: string) => void; onClose: () => void; onError: (message: string) => void }) {
@@ -28,6 +31,14 @@ export function AgentPanel({ row, sess, now, onChat, onChanges, onClose, onError
         <span className="grow" />
         <button className="ibtn" aria-label="Open the chat" title="Open the chat" onClick={onChat}><Icon name="chat" /></button>
       </header>
+      {p.steps.length === 0 && p.tail.length === 0 && p.budget.length === 0 && (
+        <div className="sect facts">
+          <span className="agtag">{row.word ?? WORDS[row.state]}</span>
+          {row.branch && <span className="mono">{row.branch}</span>}
+          <span className="num">{dollars(row.cost, 2, row.costUnknown)}</span>
+          {row.line && <div className="agline" title={row.line}>{row.line}</div>}
+        </div>
+      )}
       {asks.length > 0 && <div className="sect">{asks.map((q) => <QuestionCard key={(q.data as { id: string }).id} row={q} sess={sess} answer={(id, a) => answerQuestion(sess.id, id, a).then(() => {})} />)}</div>}
       {p.steps.length > 0 && (
         <div className="sect"><span className="lab">{row.playbook ? `Playbook · ${row.playbook}` : 'Playbook'}</span>

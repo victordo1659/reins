@@ -65,7 +65,8 @@ describe('changes routes', () => {
     const gone = await w.api('GET', `/api/sessions/${id}/changes?file=b.txt`);
     expect(gone.json.diff).toContain('-bye');
     const fresh = await w.api('GET', `/api/sessions/${id}/changes?file=${encodeURIComponent('new file.txt')}`);
-    expect(fresh.json).toEqual({ diff: '' });
+    expect(fresh.json.diff).toContain('+hello');
+    expect(fresh.json.diff).toContain('@@ -0,0 +1 @@');
     expect((await w.api('GET', `/api/sessions/${id}/branch`)).json).toEqual({ branch: 'main' });
   }, T);
 

@@ -11,6 +11,11 @@ describe('the status bar', () => {
     expect(statusItems(undefined, false, {})).toEqual({ left: [], right: [] });
     expect(keys(statusItems(undefined, true, {}).right)).toEqual(['reconnecting']);
   });
+  it('the Agents view has no session: the board totals fill the left, so the bar is never blank', () => {
+    const { left } = statusItems(undefined, false, { totals: { need: 2, running: 1, spentToday: 0.5 } });
+    expect(left.map((i) => i.text)).toEqual(['2 need you', '1 running', '$0.50 today']);
+    expect(statusItems(undefined, false, { totals: { need: 0, running: 0, spentToday: 0 } }).left.map((i) => i.text)).toEqual(['Nothing needs you', 'None running', '$0.00 today']);
+  });
   it('left: the status word with its data-status, then the context, then the cost', () => {
     const { left } = statusItems(sess({ status: 'running' }), false, { context: { text: 'Context 31k / 1M', title: 'the window' } });
     expect(keys(left)).toEqual(['status', 'context', 'cost']);

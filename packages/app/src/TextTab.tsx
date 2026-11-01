@@ -21,6 +21,7 @@ import { Workspace, type EditOpts } from './Workspace.js';
 import { Palette } from './Palette.js';
 import { Pop } from './Pop.js';
 import { endedLine, lineStates, scopeGroups } from './playbookShell.js';
+import { Icon } from './icons.js';
 import { ShareButton, shareName } from './ShareWorkflow.js';
 import type { Start } from './useDrag.js';
 import { ENDED, StatusCtx } from './StepChips.js';
@@ -37,14 +38,14 @@ interface Preview {
 
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const WAIT = 'Still applying the last change. Try again.';
-const STOPPED = 'Stopped following the run. Press Follow to follow it again.';
 // the panel's Delete button goes away with the block, so the focus goes back to the workspace
 const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElement>('.sx-view')?.focus({ preventScroll: true }); };
 const template = (name: string) =>
   `---\nreins: 1\nname: ${name}\nbudget: { turns: 10, minutes: 30 }\nalways: []\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n`;
 
-export function TextTab({ slot, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss }: {
+export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss }: {
   slot: HTMLElement | null; // the Playbooks sidebar: the list of playbooks is drawn into it
+  problems?: HTMLElement | null; // the status bar's place for the problem count
   view: Exclude<Tab, 'chat'>; onView: (t: Exclude<Tab, 'chat'>) => void;
   sess: Sess; models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string }; run: RunView; act: Actions; restore?: EditorState; onState: (patch: Partial<EditorState>) => void; onDirty: (dirty: boolean) => void;
   reveal?: { runId: string; id: string; n: number }; onRevealed: () => void; onChat: (step?: string) => void;
@@ -74,6 +75,8 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
     });
   }, [stepId, prev?.workflow, lay.loose]);
   const [name, setName] = useState('');
+  const [naming, setNaming] = useState(false);   // the New playbook row is an input while a name is typed
+  const [probOpen, setProbOpen] = useState(false);   // the problems list hangs under the toolbar (always in Code)
   const [msg, setMsg] = useState('');
   const ta = useRef<HTMLTextAreaElement>(null);
   const pre = useRef<HTMLPreElement>(null);
@@ -265,6 +268,7 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
       if (!leave()) return;
       await put(`${base}/workflow`, { path: rel, text: template(name), create: true });
       setName('');
+      setNaming(false);
       await refresh();
       await open(rel, true);
     } catch (e) {
@@ -288,7 +292,7 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
   const words = ours || !prev?.workflow ? endedLine(run, starting, dismissed) : starting;
   // Follow: the canvas keeps the running block in view until the user moves the camera (onUserCam), or presses Follow again. 
   const userCam = useRef<() => void>(undefined);
-  userCam.current = () => { if (following && showStatus && run.live) { setFollowing(false); setMsg(STOPPED); } };
+  userCam.current = () => { if (following && showStatus && run.live) setFollowing(false); };   // the Follow button shows it
   const onUserCam = useCallback(() => userCam.current?.(), []);
   const went = useMemo(() => (showStatus ? run.went : undefined), [run.runId, run.went.length, showStatus]);
   const endedPhase = run.phase in ENDED ? run.phase as keyof typeof ENDED : undefined;
@@ -351,7 +355,7 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
   const fileName = file === null ? '' : file.split(/[\\/]/).at(-1);
   // clean: a short word in the toolbar; with problems: the list hangs under the toolbar (css)
   const diagnostics = (
-    <ul className="diags" aria-label="Diagnostics">
+    <ul className="diags" aria-label="Diagnostics" hidden={view !== 'text' && !probOpen}>
       {(prev?.diagnostics ?? []).map((d, i) => (
         <li key={i}><button className={d.severity === 'error' ? 'bad' : 'warn'} onClick={() => jump(d.pos.line)}>line {d.pos.line}: {d.message}</button></li>
       ))}
@@ -362,14 +366,21 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
   const onTitle = (e: SyntheticEvent) => e.target instanceof Element && e.target.closest('.sx-hat > b') !== null;
   const pickTitle = () => { setSels(new Set()); setStepId(undefined); setTitleSel(true); };
 
+  const problemCount = file !== null ? prev?.diagnostics.length ?? 0 : 0;
   return (
     <div className="texttab">
+      {problems && problemCount > 0 && createPortal(
+        <button className={`it ${prev!.diagnostics.some((d) => d.severity === 'error') ? 'bad' : 'warn'}`} aria-expanded={probOpen} title="Show the problems of this playbook" onClick={() => setProbOpen((o) => !o)}>
+          {problemCount} problem{problemCount === 1 ? '' : 's'}
+        </button>, problems)}
       {slot && createPortal(
         <div className="wflist">
-          <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
-            <input aria-label="Playbook name" placeholder="new-playbook-name" value={name} onChange={(e) => setName(e.target.value)} />
-            <button type="submit" disabled={!name}>New playbook</button>
-          </form>
+          {naming ? (
+            <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
+              <input aria-label="Playbook name" placeholder="name" autoFocus value={name} onChange={(e) => setName(e.target.value)}
+                onBlur={() => { if (!name) setNaming(false); }} onKeyDown={(e) => { if (e.key === 'Escape') { setName(''); setNaming(false); } }} />
+            </form>
+          ) : <button className="item" onClick={() => setNaming(true)}><Icon name="plus" />New playbook</button>}
           {scopeGroups(list).map((g) => (
             <section key={g.title} className="group">
               <header>{g.title}</header>
@@ -432,7 +443,7 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
                   <Workspace key={file} density={density} w={prev.workflow} steps={prev.steps} diags={prev.diagnostics} text={prev.for ?? text} sel={sels} primary={stepId}
                     rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} press={press} cam={canvas.current?.[file]?.cam} lay={lay}
                     onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onLayout={setLayout} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
-                    onFollow={showStatus && run.live ? (on) => { setFollowing(on); if (on) setMsg((m) => (m === STOPPED ? '' : m)); } : undefined} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
+                    onFollow={showStatus && run.live ? setFollowing : undefined} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
                 </StatusCtx.Provider>
                 {sels.size > 1 ? (
                   <aside className="bpanel" aria-label="Selection panel">

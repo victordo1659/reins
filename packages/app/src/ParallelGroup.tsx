@@ -5,9 +5,9 @@ import type { Sess, State } from './state.js';
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-/** The parallel runs of the Agents sidebar: one block per run, its counts, cost, group controls and tasks. `item` draws one task's session. */
+/** The panel of a parallel run, above its tasks on the Agents board: its counts, cost, group controls and cap. `item` (optional) lists the tasks' sessions under it. */
 export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, onCap, onMerge, onClean }: {
-  state: State; parallel: ParallelView[]; item: (s: Sess) => ReactNode;
+  state: State; parallel: ParallelView[]; item?: (s: Sess) => ReactNode;
   onStopAll: (id: string) => void; onResumeAll: (id: string) => void; onCap: (id: string, usd: number | null) => void; onMerge: (id: string) => void; onClean: (id: string) => void;
 }) {
   return (
@@ -37,7 +37,7 @@ export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, o
               </div>
             )}
             {g.counts.waiting > 0 && <p className="why">Answer the card, or press Stop all.</p>}
-            <ul>{g.sessions.map(item)}</ul>
+            {item && <ul>{g.sessions.map(item)}</ul>}
           </section>
         );
       })}

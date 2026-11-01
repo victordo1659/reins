@@ -46,7 +46,7 @@ export function ChangesView({ row, sess, file, onBack }: { row: AgentRow; sess: 
   const [pick, setPick] = useState(file);
   const [diff, setDiff] = useState<{ diff: string; truncated?: true }>();
   const cur = c?.files.find((f) => f.path === pick) ?? c?.files[0];
-  const text = cur && !cur.untracked && cur.add !== null; // a new file has no diff to fetch, a binary one has no lines
+  const text = cur && (cur.untracked || cur.add !== null); // a binary file has no lines; a new one reads as all added
   useEffect(() => {
     setDiff(undefined);
     if (!cur || !text) return;
@@ -71,7 +71,6 @@ export function ChangesView({ row, sess, file, onBack }: { row: AgentRow; sess: 
           {cur && (
             <section className="chdiff" aria-label={showText(cur.path)}>
               <div className="chpath mono">{showText(cur.path)}<span className="grow" /><Counts f={cur} /></div>
-              {cur.untracked && <p className="hint">New file.</p>}
               {cur.add === null && !cur.untracked && <p className="hint">Binary file.</p>}
               {text && diff && (diff.diff ? (
                 <pre className="diff">{diffLines(diff.diff).map((l, i) => <div key={i} className={`dl ${l.cls}`}>{l.text || ' '}</div>)}{diff.truncated && <div className="dl hunk">Diff cut short.</div>}</pre>

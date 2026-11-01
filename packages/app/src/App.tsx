@@ -19,7 +19,7 @@ import { Rail } from './Rail.js';
 import { Agents, AgentsSide } from './AgentBoard.js';
 import { ParallelGroup } from './ParallelGroup.js';
 import { Pop } from './Pop.js';
-import { agentRows, type AgentFilter } from './agents.js';
+import { agentRows, summary, type AgentFilter } from './agents.js';
 import { Activity, type Side } from './Activity.js';
 import { StatusBar } from './StatusBar.js';
 import { CommandBox } from './CommandBox.js';
@@ -54,6 +54,7 @@ export function App() {
   const [side, setSide] = useState<Side>(() => (fromHash() ? 'sessions' : 'agents')); // no session in the address: the board
   const [agentFilter, setAgentFilter] = useState<AgentFilter>({ show: 'all' });
   const [panel, setPanel] = useState<string | null>(null); // the row whose detail is open on the board
+  const [probSlot, setProbSlot] = useState<HTMLElement | null>(null); // the status bar's place for the open playbook's problem count
   const [slot, setSlot] = useState<HTMLElement | null>(null); // the Playbooks sidebar, where the open session's list is drawn
   const [renaming, setRenaming] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(() => readTheme(localStorage));
@@ -342,8 +343,7 @@ export function App() {
         onTheme={flip} />
       {side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
-        groups={<ParallelGroup state={st} parallel={parallel} item={(s) => <li key={s.id}><button className="item" aria-current={panel === s.id ? 'true' : undefined} onClick={() => setPanel(s.id)}><span className={`dot ${s.status}`} role="img" aria-label={s.status} /><span className="ititle">{sessionTitle(s)}</span></button></li>}
-          onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} />} /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a session first.</p>}</aside> : (
+      /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a session first.</p>}</aside> : (
         <Rail
           state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => flash(e.message)); }}
@@ -360,11 +360,13 @@ export function App() {
         />
       )}
       {settings ? <Providers onClose={() => setSettings(false)} /> : side === 'agents' ? (
-        <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => void newSession()} onError={flash} />
+        <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => void newSession()} onError={flash}
+          group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
+            onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : sess ? (
         <Chat
           key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
-          onTab={toTab} slot={slot}
+          onTab={toTab} slot={slot} problems={probSlot}
           restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
           onDirty={(d) => { dirty.current = d; }} onError={flash}
           takeRefill={(input) => {
@@ -376,7 +378,7 @@ export function App() {
       ) : (
         <main className="chat empty"><p className="hint">{Object.keys(st.sessions).length ? 'Select a session.' : 'No sessions yet. New session, or Ctrl+O'}</p></main>
       )}
-      <StatusBar sess={sess} providers={providers} engines={engines} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} />
+      <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} engines={engines} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} />
       {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
       {notice && <div className="toast" role="alert">{notice}</div>}
     </div>

@@ -154,7 +154,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
     const twisty = !loose && density === 'compact' && view.group;
     // a loose block has no arrows, so it keeps all its link chips
     const wires = [...s.links.map((l, i) => ({ i, kind: l.kind as string, to: l.to })), ...(s.attrs.against ? [{ i: AGAINST, kind: 'against', to: s.attrs.against }] : [])];
-    const chips = wires.flatMap((l) => ((loose && l.i !== AGAINST) || missing?.has(`${s.id}/${l.i}`) ? [<span key={`l${l.i}`} className={cx('sx-mod sx-link', !loose && 'sx-missing')} data-lk={l.kind}>{l.kind} â†’ {l.to}</span>] : []));
+    const chips = wires.flatMap((l) => ((loose && l.i !== AGAINST) || missing?.has(`${s.id}/${l.i}`) ? [<span key={`l${l.i}`} className={cx('sx-mod sx-link', !loose && 'sx-missing')} data-lk={l.kind}>{l.kind} → {l.to}</span>] : []));
     return (
       <>
         <div className="sx-row">
@@ -185,7 +185,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
           </div>
         )}
         <span className="sx-st">
-          {info && <StepChips i={info} thinking={info.state === 'active' && !viewOf(s.kind).group ? thinking : undefined} />}
+          {info && <StepChips i={info} badged={!view.group && !loose && density !== 'compact'}thinking={info.state === 'active' && !view.group ? thinking : undefined} />}
           {end && <span className={`sstate sx-ended ${end.phase}`} role="img" aria-label={ENDED[end.phase]}>{ENDED[end.phase]}</span>}
         </span>
       </>

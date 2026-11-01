@@ -227,7 +227,8 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     expect(await changes.locator('.dl.hunk').count()).toBe(1);
     await shot('7-changes');
     await changes.getByRole('navigation', { name: 'Changed files' }).locator('.file', { hasText: 'new.txt' }).click();
-    await changes.getByText('New file.').waitFor();
+    await changes.locator('.dl.add').first().waitFor();   // a new file reads as all-added lines
+    expect(await changes.locator('.dl.del').count()).toBe(0);
     await changes.getByRole('button', { name: 'Back' }).click();
     await board.waitFor();
     // from the row, and Escape goes back too
@@ -246,17 +247,23 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await page.keyboard.press('Escape');
     await askPanel.waitFor({ state: 'detached' });
 
-    // 7. the parallel group lives in the sidebar with its controls; its task opens a panel
-    const group = side.locator('.group.parallel', { hasText: 'Migrate 4 packages' });
+    // 7. the sidebar has one row for the parallel run; picking it puts the group's panel (counts, cost, cap) above its two tasks; a task opens a panel
+    const groupRow = side.getByRole('button', { name: /Migrate 4 packages/ });
+    await groupRow.waitFor();
+    expect(await side.locator('.group.parallel').count()).toBe(0);   // no second block in the sidebar
+    await groupRow.click();
+    const group = page.locator('.agwrap .group.parallel', { hasText: 'Migrate 4 packages' });
     await group.waitFor();
-    expect(await group.locator('li').count()).toBe(2);
-    await group.locator('li button').first().click();
+    await group.getByRole('spinbutton', { name: 'Cap in USD' }).waitFor();
+    expect(await page.locator('.agents .ag').count()).toBe(2);
+    await page.locator('.agents .ag .agname').first().click();
     const task = page.getByRole('complementary', { name: /^Agent: (core|app)$/ });
     await task.waitFor();
     await shot('6b-group');
     await task.getByRole('button', { name: 'Open the chat' }).focus();
     await page.keyboard.press('Escape');   // Escape closes the panel
     await task.waitFor({ state: 'detached' });
+    await side.getByRole('button', { name: /^All agents/ }).click();   // the filter back to all, for the rows below
 
     // 8. Run in parallel opens the start form in a popover, aimed at the project filter
     await side.getByRole('button', { name: 'Run in parallel' }).click();

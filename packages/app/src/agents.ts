@@ -5,7 +5,7 @@ import { glyphOf, type IconName } from './icons.js';
 import { liveLines, type LogLine } from './liveLog.js';
 import { groupedIds, type ParallelView } from './parallel.js';
 import { PHASE, meter, runView, showStop, type MeterItem, type RunView } from './runState.js';
-import { title, type Sess, type State } from './state.js';
+import { folderName, title, type Sess, type State } from './state.js';
 import { runRows } from './stepStatus.js';
 
 export type AgentState = 'need' | 'running' | 'over';
@@ -15,7 +15,11 @@ export interface AgentRow {
   name: string; project: string; branch?: string; playbook?: string; state: AgentState;
   steps: Array<{ colour: string; at: 'todo' | 'past' | 'live' }>; line: string;
   turns?: number; cost: number; costUnknown?: true; budgetUsd?: number; actions: AgentAction[];
+  word?: string;   // a parallel task's state in a word: queued, running, needs you, done
 }
+
+/** The second line of a row: where it works. A task is its own folder and branch, so the branch alone. */
+export const whereOf = (r: AgentRow): string => (r.role === 'task' ? [r.branch] : [folderName(r.project), r.branch, r.playbook]).filter(Boolean).join(' · ');
 
 const views = new WeakMap<Sess, RunView>();
 /** The run view of a session, worked out once per Sess object (a new row makes a new object). */
@@ -80,6 +84,7 @@ function rowOf(s: Sess, f: { role: 'session' | 'task'; name: string; runGroup?: 
   const self: AgentRow = {
     key: s.id, role: f.role, sessionId: s.id, ...tail, name: f.name, project: s.cwd,
     ...(branch === undefined ? {} : { branch }), ...(playbook === undefined ? {} : { playbook }), state,
+    ...(f.role === 'task' ? { word: state === 'need' ? 'needs you' : state === 'running' ? 'running' : v.runId ? 'done' : 'queued' } : {}),
     steps: stepsOf(v), line: lineOf(s, v), ...(v.runId ? { turns: v.turns } : {}), cost: s.cost, ...(s.costUnknown ? { costUnknown: true as const } : {}),
     ...(v.budget?.usd === undefined ? {} : { budgetUsd: v.budget.usd }),
     // Changes only where a branch is known: a folder with no git has nothing to show

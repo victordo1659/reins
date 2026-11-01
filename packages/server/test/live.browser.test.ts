@@ -522,7 +522,7 @@ describe.skipIf(skip)('live run e2e', () => {
     expect(await follow.getAttribute('aria-pressed')).toBe('true');
     await pan(80, 0);
     await expect.poll(() => follow.getAttribute('aria-pressed')).toBe('false');
-    await note(/^Stopped following the run\./).waitFor();
+    expect(await note(/Stopped following/).count()).toBe(0);   // the Follow button says it, no note
     // a reload starts following again (Follow is a page choice, not a stored one); a press in the view stops it once more
     await page.reload();
     await expect.poll(() => follow.getAttribute('aria-pressed')).toBe('true');
