@@ -6,6 +6,7 @@ import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, readB
 import { branchJobs, inPool } from './changes.js';
 import { busyPhase, groupedIds, type ParallelView } from './parallel.js';
 import { ParallelStart } from './ParallelStart.js';
+import { JobPrompt } from './JobPrompt.js';
 import { setCards, setKinds } from './canvasKinds.js';
 import { setConds } from './condKinds.js';
 import { setQuestions } from './questions.js';
@@ -381,6 +382,7 @@ export function App() {
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} engines={engines} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} />
       {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
       {notice && <div className="toast" role="alert">{notice}</div>}
+      <JobPrompt />
     </div>
   );
 }

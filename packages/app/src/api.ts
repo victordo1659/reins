@@ -1,3 +1,4 @@
+import type { JobState } from '@reins/server/job-queue.js';
 import type { Changes } from './changes.js';
 import type { ParallelView, RunSpec } from './parallel.js';
 
@@ -45,6 +46,8 @@ export const readBranch = (id: string) => get<{ branch?: string }>(`/api/session
 export const readChanges = (id: string) => get<Changes>(`/api/sessions/${id}/changes`);
 export const readDiff = (id: string, file: string) => get<{ diff: string; truncated?: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}`);
 export const parallelRuns =() => get<{ runs: ParallelView[] }>('/api/parallel').then((r) => r.runs);
+export const jobState = () => get<JobState>('/api/jobs');
+export const answerJob = (id: string, answer: 'start' | 'wait') => post('/api/jobs/answer', { id, answer });
 export const stopAll = (id: string) => post<{ stopped: string[]; idle: string[] }>(`/api/parallel/${id}/stop`);
 export const resumeAll = (id: string) => post<{ results: unknown }>(`/api/parallel/${id}/resume`);
 export const setCap = (id: string, usd: number | null) => post(`/api/parallel/${id}/cap`, { usd });
