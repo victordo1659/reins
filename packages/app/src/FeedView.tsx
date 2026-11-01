@@ -113,9 +113,9 @@ const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceP
 };
 
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
-export function Feed({ f, sess, run, act, thinking, open, onToggle, onBlock, logRef, onScroll }: {
+export function Feed({ f, sess, run, act, thinking, calm, open, onToggle, onBlock, logRef, onScroll }: {
   f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;
-  onBlock(runId: string, step: string): void;
+  onBlock(runId: string, step: string): void; calm?: string;
   logRef: RefObject<HTMLDivElement | null>; onScroll(e: UIEvent<HTMLDivElement>): void;
 }) {
   const seenSeq = useRef(sess.lastSeq);
@@ -137,7 +137,7 @@ export function Feed({ f, sess, run, act, thinking, open, onToggle, onBlock, log
   return (
     <div className="log sx-feed" ref={logRef} onScroll={onScroll} role="region" aria-label="Run log" tabIndex={0}>
       <div className="sx-nowbar"><span role="status">{now}</span>{f.now && <button onClick={jump}>{now}{count}<Elapsed since={f.now.start} /></button>}</div>
-      {f.pieces.length === 0 && <p className="hint sx-hint">Say something to start.</p>}
+      {f.pieces.length === 0 && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
       <ol className="sx-rein">
         {f.pieces.map((p) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c))}
       </ol>

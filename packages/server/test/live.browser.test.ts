@@ -112,7 +112,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await trust.getByRole('button', { name: 'Trust', exact: true }).click();
     await card('gate').waitFor();
     // L0+ctx. The first turn's parent context (2 + 15,244 + 15,299 + 5 = 30,550 of 1,000,000) is in the header
-    await page.locator('.chead').getByText('Context 31k / 1M', { exact: true }).waitFor();
+    await page.locator('.statusbar').getByText('Context 31k / 1M', { exact: true }).waitFor();
 
     // LC. The run panel in Chat: the handle in the Composer bar says who is waited for (plain text, the feed keeps the one live region);
     // its body has no card and no meter, and "Go to the question" closes it and focuses the card in the log
@@ -157,7 +157,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await tab('Chat').click();
     await card('gate').getByRole('button', { name: 'Approve' }).click();
     await page.getByRole('region', { name: 'Receipt for live' }).waitFor();
-    await page.locator('.chead .status.idle').waitFor();
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
 
     // L1. The Reins feed: a region of knots, collapsed when done; names are unique; Blocks ↗ and Show in Chat go both ways
     const log = page.getByRole('region', { name: 'Run log' });
@@ -257,7 +257,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.getByRole('textbox', { name: 'Message' }).fill('ping');
     await page.getByRole('textbox', { name: 'Message' }).press('Enter');
     await page.getByRole('button', { name: 'Jump to live ↓' }).waitFor();
-    await page.locator('.chead .status.idle').waitFor();
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
     await log.focus();
     await page.keyboard.press('End');
     await expect.poll(bottom).toBe(true);
@@ -310,7 +310,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await firstGate.locator('.sx-kbtn').click();
     expect(await firstGate.locator('.sx-new').count()).toBe(0);
     // L2. Run from Blocks stays here; held tool and gate questions use the same cards in the dock.
-    await page.locator('.chead .status.idle').waitFor();
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
     await tab('Blocks').click();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^live2$/ }) }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
@@ -456,7 +456,7 @@ describe.skipIf(skip)('live run e2e', () => {
     const pan = async (dx: number, dy: number) => {
       const s = await page.evaluate(`(() => {
         const v = document.querySelector('.sx-view'), r = v.getBoundingClientRect();
-        for (let y = r.top + 60; y < r.bottom - 60; y += 20) for (let x = r.right - 30; x > r.left + 30; x -= 20) if (document.elementFromPoint(x, y) === v) return { x, y };
+        for (let y = r.top + 60; y < r.bottom - 8; y += 20) for (let x = r.right - 30; x > r.left + 30; x -= 20) if (document.elementFromPoint(x, y) === v) return { x, y };
         return null;
       })()`) as { x: number; y: number } | null;
       expect(s).not.toBeNull();
@@ -649,12 +649,13 @@ describe.skipIf(skip)('live run e2e', () => {
     // LP. Compress: the button sends /compact on the switched model's process, the feed says how many tokens of conversation remain
     // (the fixture's post_tokens 4,795 through tokens()), the meter shows that figure as a lower bound, the cost rises; /compress does the same.
     const c1 = await costOf();
-    const head = page.locator('.chead');
-    await head.getByRole('button', { name: 'Compress', exact: true }).click();
+    const bar = page.locator('.statusbar');
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Compress context' }).click();
     const row = page.locator('.sx-compacted');
     await expect.poll(() => row.count()).toBe(1);
     expect(await row.innerText()).toBe('Compressed: 5k tokens of conversation remain; the next reply measures the full context.');
-    await head.getByText('Context ≥5k / 1M', { exact: true }).waitFor();
+    await bar.getByText('Context ≥5k / 1M', { exact: true }).waitFor();
     await expect.poll(costOf, { timeout: W }).toBeGreaterThan(c1);
     const entries = fake.log();
     expect(entries.filter((e) => e.kind === 'user').at(-1).text).toBe('/compact');
@@ -666,7 +667,7 @@ describe.skipIf(skip)('live run e2e', () => {
     // LM. A workflow's model block: the switch card inside the run says which block asked; Switch resumes the same session on that model;
     // the 0.01 slice is used up by the first reply (fake-claude plays the 0.0640898 turn), so the usd card asks; Stop ends with the per-model receipt.
     store!.putSetting('switchApprovalTokens', 1000);
-    await page.locator('.chead .status.idle').waitFor();
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
     await tab('Blocks').click();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^models$/ }) }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();

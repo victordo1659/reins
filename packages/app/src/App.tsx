@@ -11,9 +11,12 @@ import { Chat, type Provider } from './Chat.js';
 import { FirstRun } from './FirstRun.js';
 import { cardsOf, type ChooserEntry, type PackRow } from './firstRunCards.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
-import { ProviderBanner, type Engines } from './ProviderBanner.js';
+import type { Engines } from './ProviderBanner.js';
 import { Providers } from './Providers.js';
 import { Rail } from './Rail.js';
+import { Activity, type Side } from './Activity.js';
+import { StatusBar } from './StatusBar.js';
+import { applyTheme, readTheme, type Theme } from './theme.js';
 import { afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
 
 const loadedAt = Date.now();
@@ -38,6 +41,9 @@ export function App() {
   const [tab, setTab] = useState<Tab>('chat');
   const [notice, setNotice] = useState('');
   const [settings, setSettings] = useState(false);
+  const [side, setSide] = useState<Side>('sessions');
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [theme, setTheme] = useState<Theme>(() => readTheme(localStorage));
   const [pathBox, setPathBox] = useState(false);
   const [path, setPath] = useState('');
   const dirty = useRef(false);
@@ -240,15 +246,16 @@ export function App() {
   const sess = selected ? st.sessions[selected] : undefined;
 
   return (
-    <div className="app">
-      {reconnecting && <div className="banner warn" role="status">Reconnecting to the server…</div>}
-      <ProviderBanner engines={engines} engine={sess?.engine} />
-      {notice && <div className="banner bad" role="alert">{notice}</div>}
-      <div className="cols">
+    <div className="shell">
+      <Activity side={settings ? undefined : side} settings={settings} theme={theme}
+        onSide={(s) => { setSettings(false); setSide(s); }}
+        onSettings={() => { if (leave()) setSettings(true); }}
+        onTheme={() => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); }} />
+      {side === 'playbooks' ? <aside className="rail" aria-label="Playbooks"><div className="sidehead"><b>Playbooks</b></div></aside> : (
         <Rail
           state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => flash(e.message)); }}
-          onSettings={() => { if (leave()) setSettings(true); }}
+          renaming={renaming} onRenaming={setRenaming}
           parallel={parallel} onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)}
           onCap={(id, usd) => void groupAction(() => setCap(id, usd))}
           onMerge={(id) => void groupAction(() => mergeRun(id))}
@@ -268,22 +275,24 @@ export function App() {
             </form>
           )}
         />
-        {settings ? <Providers onClose={() => setSettings(false)} /> : sess ? (
-          <Chat
-            key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab}
-            onTab={(t) => { if (t === tab || t !== 'chat' || leave()) { setTab(t); if (t !== tab) onState(sess.cwd, { tab: t }); } }}
-            restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
-            onDirty={(d) => { dirty.current = d; }} onError={flash}
-            takeRefill={(input) => {
-              const r = takeRefill(stRef.current, sess.id, input);
-              if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));
-              return r.text;
-            }}
-          />
-        ) : (
-          <main className="chat empty"><p className="hint">{Object.keys(st.sessions).length ? 'Select a session.' : 'No sessions yet. New session, or Ctrl+O'}</p></main>
-        )}
-      </div>
+      )}
+      {settings ? <Providers onClose={() => setSettings(false)} /> : sess ? (
+        <Chat
+          key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
+          onTab={(t) => { if (t === tab || t !== 'chat' || leave()) { setTab(t); if (t !== tab) onState(sess.cwd, { tab: t }); } }}
+          restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
+          onDirty={(d) => { dirty.current = d; }} onError={flash}
+          takeRefill={(input) => {
+            const r = takeRefill(stRef.current, sess.id, input);
+            if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));
+            return r.text;
+          }}
+        />
+      ) : (
+        <main className="chat empty"><p className="hint">{Object.keys(st.sessions).length ? 'Select a session.' : 'No sessions yet. New session, or Ctrl+O'}</p></main>
+      )}
+      <StatusBar sess={sess} providers={providers} engines={engines} reconnecting={reconnecting} />
+      {notice && <div className="toast" role="alert">{notice}</div>}
     </div>
   );
 }

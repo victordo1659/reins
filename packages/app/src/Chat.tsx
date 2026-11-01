@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TagEntry } from '@reins/server/tags.js';
 import { post } from './api.js';
-import { dollars, UNKNOWN_TITLE } from './unknown.js';
 import { Composer } from './Composer.js';
 import type { EditorState, Tab } from './editorState.js';
 import { Feed } from './FeedView.js';
@@ -10,15 +9,17 @@ import type { Actions } from './rows.js';
 import { RunDock, type Surface } from './RunDock.js';
 import { PHASE, runView, thinkingHeads, thinkingNow } from './runState.js';
 import { TextTab } from './TextTab.js';
-import { mergeOutput, openQuestions, title, type Sess } from './state.js';
+import { mergeOutput, openQuestions, type Sess } from './state.js';
 import { OptionPicker } from './OptionPicker.js';
+import { TitleBar } from './TitleBar.js';
+import { problemOf } from './shell.js';
 import type { Engines } from './ProviderBanner.js';
-import { compressBlock, compressBusy, contextWords, effortBlock, hasReplied, modelGroups, pickerBlock, shownEffort, shownModel, usableProvider, usageOf, windowOf } from './usage.js';
+import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pickerBlock, shownEffort, shownModel, usableProvider, usageOf } from './usage.js';
 
 export type Provider = { id: string; label: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string }>; models: Array<{ id: string; label: string; window?: number }> };
 
-export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, restore, onState, onDirty, onError }: {
-  sess: Sess; catalogue: TagEntry[]; providers: Provider[]; engines?: Engines; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void;
+export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError }: {
+  sess: Sess; catalogue: TagEntry[]; providers: Provider[]; engines?: Engines; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
 }) {
@@ -41,8 +42,6 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
   const efforts = providers.find((p) => p.id === sess.engine)?.efforts ?? [];
   const level = shownEffort(sess, providers) ?? '';
   const sessionEffort = { id: level, label: `${efforts.find((e) => e.id === level)?.label ?? level} (session)` };
-  // The stream's window wins; the catalog's (from /api/state) only fills a gap.
-  const ctx = contextWords(usage, windowOf(providers, sess.engine, shown));
   const asking = openQuestions(sess).some((r) => (r.data as { kind?: string }).kind === 'switch');
   // every working provider's models, the session's first: `provider:model` here; the Blocks tab keeps the session's own models as plain ids
   const usable = (id: string) => usableProvider(id, sess.installed, engines);
@@ -112,12 +111,9 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
 
   return (
     <main className="chat">
-      <header className="chead">
-        <div>
-          <h2>{title(sess)}</h2>
-          <div className="faint" title={sess.cwd}>{sess.cwd}</div>
-        </div>
-        <span className={`status ${sess.status}`}><span className={`dot ${sess.status}`} /> {sess.status}</span>
+      <TitleBar sess={sess} tab={tab} onTab={onTab} compress={cb} onRename={onRename}
+        onCompress={() => { post(`${base}/compress`).catch((e) => onError(e.message)); }}
+        onClose={() => { if (window.confirm('Close this session?')) post(`${base}/close`).catch((e) => onError(e.message)); }}>
         <label className="sx-model">
           Model
           <OptionPicker label="Model" options={modelList} value={sess.engine ? `${sess.engine}:${shown}` : shown} disabled={block !== undefined} other={{ ...(sess.engine ? { own: sess.engine } : {}) }}
@@ -129,24 +125,14 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
           <OptionPicker label="Reasoning" options={efforts} value={level} disabled={effortOff !== undefined || sess.missing !== undefined} title={sess.missing ?? effortOff}
             onChange={(v) => post(`${base}/settings`, { effort: v }).catch((err) => onError(err.message))} />
         </label>
-        <span className="sx-ctx" title={ctx.title}>{ctx.text}</span>
-        <button className="sx-compress" disabled={cb !== undefined} title={cb ?? 'Summarise the conversation so far to free context. It costs one model call.'}
-          onClick={() => post(`${base}/compress`).catch((e) => onError(e.message))}>Compress</button>
-        <span className="faint" aria-label="Session cost" title={sess.costUnknown ? UNKNOWN_TITLE : undefined}>{dollars(sess.cost, 4, sess.costUnknown)}</span>
         <label className="switch">
           <input type="checkbox" checked={sess.autoApprove} onChange={(e) => post(`${base}/settings`, { autoApprove: e.target.checked }).catch((e) => onError(e.message))} />
           Auto-approve
         </label>
-        <button disabled={sess.status === 'closed'} onClick={() => { if (window.confirm('Close this session?')) post(`${base}/close`).catch((e) => onError(e.message)); }}>Close</button>
-      </header>
-      <div className="tabs" role="tablist">
-        {(['chat', 'blocks', 'text'] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => onTab(t)}>{{ chat: 'Chat', blocks: 'Blocks', text: 'Text' }[t]}</button>
-        ))}
-      </div>
+      </TitleBar>
       {tab === 'chat' ? (
         <>
-          <Feed f={f} sess={sess} run={run} act={act} thinking={thinking} open={open} logRef={log}
+          <Feed f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(engines, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;

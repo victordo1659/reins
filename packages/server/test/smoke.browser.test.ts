@@ -64,7 +64,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     const nameB = path.basename(folderB);
     const rail = page.getByRole('navigation', { name: 'Sessions' });
     const sendText = async (text: string) => { await box.fill(text); await box.press('Enter'); };
-    const idle = () => page.locator('.chead .status.idle').waitFor();
+    const idle = () => page.locator('.statusbar [data-status="idle"]').waitFor();
 
     // 1. the token is gone from the address bar
     await page.goto(srv.url);

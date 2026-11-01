@@ -16,6 +16,11 @@ describe('the provider banner', () => {
     expect(html('third')).toContain('third needs a login');
     expect(html('third')).not.toContain('first is broken');
   });
+  it('is an item of the status bar, not a banner above the app', () => {
+    expect(html('third')).toContain('class="it bad"');
+    expect(html('third')).toContain('role="alert"');
+    expect(html('third')).not.toContain('banner');
+  });
   it('is empty for a healthy provider even when another one has a problem', () => {
     expect(html('second')).toBe('');
   });

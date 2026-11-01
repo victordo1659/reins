@@ -22,7 +22,7 @@ const sess = (more: object = {}) => ({
   engine: 'alpha', model: 'a1', effort: 'low', installed: ['alpha', 'beta'], ...more,
 }) as any;
 const render = (s: any, extra: object = {}) => renderToStaticMarkup(createElement(Chat, {
-  sess: s, catalogue: [], providers, takeRefill: (i: string) => i, tab: 'chat', onTab: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,
+  sess: s, catalogue: [], providers, takeRefill: (i: string) => i, tab: 'chat', onTab: () => {}, onRename: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,
 }));
 
 beforeEach(() => { post.mockClear(); for (const k of Object.keys(seen)) delete seen[k]; });
@@ -85,10 +85,35 @@ describe('a session whose provider is gone', () => {
   it('is greyed in the rail, with the words as its title', () => {
     const s = sess({ missing: words, status: 'closed' });
     const html = renderToStaticMarkup(createElement(Rail, {
-      state: { sessions: { s1: { ...s, status: 'idle' }, s2: { ...sess({ id: 's2' }) } } }, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, onSettings: () => {}, pathBox: null,
+      state: { sessions: { s1: { ...s, status: 'idle' }, s2: { ...sess({ id: 's2' }) } } }, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, pathBox: null,
     }));
     expect(html).toContain('class="dim"');
     expect(html.match(/class="dim"/g)).toHaveLength(1);
     expect(html).toContain(`title="${words.replace('>', '&gt;')}"`);
+  });
+  it('shows the title box on the session App says is being renamed, and on no other', () => {
+    const state = { sessions: { s1: sess(), s2: sess({ id: 's2' }) } } as any;
+    const html = (renaming: string | null) => renderToStaticMarkup(createElement(Rail, {
+      state, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, pathBox: null, renaming, onRenaming: () => {},
+    }));
+    expect(html('s2').match(/aria-label="Session title"/g)).toHaveLength(1);
+    expect(html(null)).not.toContain('Session title');
+  });
+});
+
+describe('the title bar', () => {
+  it('holds the tabs and the pickers; the status, context and cost are in the status bar', () => {
+    const html = render(sess());
+    expect(html).toContain('class="titlebar"');
+    expect(html).not.toContain('chead');
+    expect(html).not.toContain('Session cost');
+    expect(html).not.toContain('Context');
+    expect(html).toContain('aria-label="More"');
+  });
+  it('shows one calm line, not "Say something to start", when the provider has a problem and the log is empty', () => {
+    const calm = render(sess(), { engines: [{ id: 'alpha', installed: false, loggedIn: false, problems: ['broken'] }] });
+    expect(calm).toContain('The provider is not ready');
+    expect(calm).not.toContain('Say something to start');
+    expect(render(sess())).toContain('Say something to start');
   });
 });

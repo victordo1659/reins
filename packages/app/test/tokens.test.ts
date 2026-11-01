@@ -62,7 +62,7 @@ describe('themes', () => {
     expect(dark.get('--ink')).not.toBe(dark.get('--t1')); // it is the mockup's, not a leftover alias
   });
   it('--brand is for the logo only', () => {
-    expect(all.filter((r) => !isToken(r) && r.body.includes('var(--brand)')).map((r) => r.sel)).toEqual([]);
+    expect(all.filter((r) => !isToken(r) && r.body.includes('var(--brand)')).map((r) => r.sel)).toEqual(['.logo']);
   });
 });
 
