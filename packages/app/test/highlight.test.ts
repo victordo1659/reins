@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { highlight, lineOffset } from '../src/highlight.js';
+import { registerView } from '../src/canvasKinds.js';
+import { headingColour, highlight, lineOffset } from '../src/highlight.js';
 
 describe('lineOffset', () => {
   it('is the index where a 1-based line starts, clamped to the start', () => {
@@ -40,5 +41,16 @@ describe('highlight', () => {
 
   it('leaves an empty line with no spans', () => {
     expect(highlight('\n')[0]!.spans).toEqual([]);
+  });
+});
+
+describe('headingColour', () => {
+  it('reads the first word after the hashes through the served view, and an unknown word has none', () => {
+    const off = registerView({ kind: 'zz-hc', fields: [], line: ['x'], colour: 'verify' } as never);
+    expect(headingColour('## zz-hc go')).toBe('verify');
+    expect(headingColour('###### zz-hc')).toBe('verify');
+    expect(headingColour('## nothing-known here')).toBeUndefined();
+    expect(headingColour('plain zz-hc')).toBeUndefined();
+    off();
   });
 });

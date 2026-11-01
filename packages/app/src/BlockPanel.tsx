@@ -138,7 +138,7 @@ export function BlockPanel({ step, all, cond, turn, rev, models, efforts, sessio
       {cond !== undefined && (
         <div className="bfield">Condition
           <code>{cond}</code>
-          <button onClick={onEditInText}>Edit in Text</button>
+          <button onClick={onEditInText}>Edit in Code</button>
         </div>
       )}
 
@@ -185,8 +185,8 @@ export function WorkflowPanel({ w, rev, onEdit }: { w: Workflow; rev: unknown; o
   );
 }
 
-// ponytail: the budget form edits through the model, so the file is reprinted as in Blocks (comments and custom order go,
-// after the existing confirm); a line edit of the front-matter would keep them in Text.
+// ponytail: the budget form edits through the model, so the file is reprinted as in Visual (comments and custom order go,
+// after the existing confirm); a line edit of the front-matter would keep them in Code.
 export function BudgetFields({ w, rev, onEdit }: { w: Workflow; rev: unknown; onEdit: (fn: (w: Workflow) => Workflow) => void }) {
   const b = w.budget;
   const [bad, setBad] = useState('');

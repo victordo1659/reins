@@ -5,7 +5,7 @@ const ctx = (c: Partial<MenuCtx> = {}): MenuCtx => ({ count: 1, topLevel: true, 
 const acts = (items: Item[]) => items.map((i) => (i === '-' ? '-' : i.act));
 
 describe('menus', () => {
-  it('a block gets the edit items, park and Edit in Text', () => {
+  it('a block gets the edit items, park and Edit in Code', () => {
     expect(acts(itemsFor('block', ctx()))).toEqual(['duplicate', 'copy', 'cut', 'delete', '-', 'park', 'detach', '-', 'editInText']);
   });
   it('Edit in Text is single only; several blocks keep the rest and the separators stay tidy', () => {
@@ -46,6 +46,11 @@ describe('menus', () => {
       expect(a.at(-1)).not.toBe('-');
       expect(a.join(',')).not.toContain('-,-');
     }
+  });
+it('the words say Code, never Text', () => {
+    const labels = Object.values(MENUS).flat().flatMap((i) => (i === '-' ? [] : [i.label]));
+    expect(labels).toContain('Edit in Code');
+    expect(labels.filter((l) => /\bText\b/.test(l))).toEqual([]);
   });
   it('a hint comes with the shortcut', () => {
     const del = itemsFor('block', ctx()).find((i) => i !== '-' && i.act === 'delete');

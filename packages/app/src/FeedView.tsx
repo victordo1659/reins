@@ -7,7 +7,7 @@ import { PHASE, thinkingWords, type RunView } from './runState.js';
 import { isFresh, type Sess } from './state.js';
 
 // ponytail: five cues only; ink-in, glow, clip-on, pop and tool icons were cut for v1 (review); history never animates (replay boundary and seq at mount). Open / closed choices live in Chat's memory; a collapsed knot renders no beads, so find-in-page does not see them.
-// Tab stops: one per knot toggle and per "Blocks ↗", plus every open bead's summary and card control (a long open turn has many). "Blocks ↗" works only from the newest run; whether the open buffer still matches is known only on arrival in Blocks (Chat has no buffer).
+// Tab stops: one per knot toggle and per "Playbook ↗", plus every open bead's summary and card control (a long open turn has many). "Playbook ↗" works only from the newest run; whether the open buffer still matches is known only on arrival in the Playbook (Chat has no buffer).
 type Run = Extract<Piece, { type: 'run' }>;
 export const EARLIER = 'An earlier run: only the newest run links to its blocks.';
 const id = (key: string) => `sx-${key.replace(/[^\w-]/g, '_')}`;
@@ -61,9 +61,9 @@ const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, 
           <span className="sx-ktitle">{p.title}</span><span className="sx-kstate">{p.state}</span><span className="sx-krest">{p.rest}</span>
           <span className="sx-chev" aria-hidden="true" />
         </button>
-        <button className="sx-kblk" aria-label={`Show ${title} in Blocks${newest ? '' : ' (earlier run)'}`} aria-disabled={!newest || undefined} aria-describedby={newest ? undefined : note}
+        <button className="sx-kblk" aria-label={`Show ${title} in Playbook${newest ? '' : ' (earlier run)'}`} aria-disabled={!newest || undefined} aria-describedby={newest ? undefined : note}
           title={newest ? undefined : EARLIER} onClick={() => { if (newest && k.runId !== undefined && k.step !== undefined) onBlock(k.runId, k.step); }}>
-          Blocks<span aria-hidden="true"> ↗</span>
+          Playbook<span aria-hidden="true"> ↗</span>
         </button>
       </div>
       {open && <ol className="sx-track" id={id(k.key)} ref={track}><Beads rows={k.beads} ctx={{ ...ctx, running: k.running }} working={k.running} /></ol>}

@@ -44,8 +44,8 @@ until: you approve
 until: you approve
 `;
 
-// the receives list in file order
-const ORDER = ['plan', 'run-1', 'gate-1', 'build', 'gate-2'];
+// the line of each step's heading in LIVE, 1-based: the Code view's gutter marks it with the step's state
+const LINE = { plan: 8, 'run-1': 11, 'gate-1': 13, build: 16, 'gate-2': 19 } as const;
 
 describe.skipIf(skip)('live run e2e', () => {
   let browser: Browser | undefined;
@@ -90,9 +90,16 @@ describe.skipIf(skip)('live run e2e', () => {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 
     const rail = page.getByRole('navigation', { name: 'Sessions' });
-    const tab = (name: string) => page.getByRole('tab', { name });
+    // The Playbook is one tab with Visual and Code inside it (Text is Code, Blocks is Visual); its list of playbooks is the sidebar's Playbooks view.
+    const playbooks = () => page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+    const sessions = () => page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    const pbView = (name: 'Visual' | 'Code') => ({
+      click: async () => { await page.getByRole('tab', { name: 'Playbook', exact: true }).click(); await page.getByRole('tab', { name, exact: true }).click(); },
+      getAttribute: (a: string) => page.getByRole('tab', { name, exact: true }).getAttribute(a),
+    });
+    const tab = (name: 'Chat' | 'Text' | 'Blocks') => (name === 'Chat' ? page.getByRole('tab', { name: 'Chat' }) : pbView(name === 'Text' ? 'Code' : 'Visual'));
     const card = (kind: string) => page.getByRole('region', { name: `${kind} question` });
-    const textChip = (id: string, state: string) => page.locator('.receives li').nth(ORDER.indexOf(id)).locator(`.sstate[aria-label^="${state}"]`).first();
+    const textChip = (id: keyof typeof LINE, state: string) => page.locator('.gutter .ln').nth(LINE[id] - 1).and(page.locator(`[data-state="${state}"]`));
     const openLive = async () => {
       await tab('Text').click();
       await page.locator('.ebar b', { hasText: 'live.reins.md' }).waitFor();
@@ -104,6 +111,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.keyboard.press('ControlOrMeta+O');
     await rail.getByText(path.basename(folderA)).waitFor();
     await tab('Text').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^live$/ }) }).click();
     await page.locator('.ebar b', { hasText: 'live.reins.md' }).waitFor();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
@@ -183,7 +191,7 @@ describe.skipIf(skip)('live run e2e', () => {
     const receipt = await log.getByRole('region', { name: 'Receipt for live' }).elementHandle();
     expect(await page.evaluate(([k, r]) => ((k as { compareDocumentPosition(o: unknown): number }).compareDocumentPosition(r) & 4) !== 0 /* DOCUMENT_POSITION_FOLLOWING */, [lastKnot, receipt])).toBe(true);
     // Blocks ↗: the Blocks tab selects the block and gives it the focus
-    await log.getByRole('button', { name: 'Show plan in Blocks' }).click();
+    await log.getByRole('button', { name: 'Show plan in Playbook' }).click();
     await expect.poll(() => tab('Blocks').getAttribute('aria-selected'), { timeout: W }).toBe('true');
     await page.locator('.blk[data-id="plan"][aria-current="true"]').waitFor();
     await expect.poll(() => page.evaluate('document.activeElement && document.activeElement.dataset.id'), { timeout: W }).toBe('plan');
@@ -304,6 +312,7 @@ describe.skipIf(skip)('live run e2e', () => {
     // L2. Run from Blocks stays here; held tool and gate questions use the same cards in the dock.
     await page.locator('.statusbar [data-status="idle"]').waitFor();
     await tab('Blocks').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^live2$/ }) }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await expect.poll(() => tab('Blocks').getAttribute('aria-selected')).toBe('true');
@@ -317,7 +326,7 @@ describe.skipIf(skip)('live run e2e', () => {
     expect(await page.getByRole('button', { name: 'Run', exact: true }).getAttribute('title')).toBe('A run or a chat turn is going. Stop it first.');
     expect(await page.getByRole('button', { name: 'Run', exact: true }).isDisabled()).toBe(true);
     await tab('Text').click();
-    await page.locator('.receives li[aria-current="step"]').getByRole('button', { name: 'phase plan' }).waitFor();
+    await page.locator('.gutter .ln[data-state="active"], .gutter .ln[data-state="waiting"]').first().waitFor();
     await tab('Blocks').click();
     // LC2. Still held on the tool question: Stop on the run line is the stop card, and the run's card then asks Resume or Stop; its Stop ends the run.
     // The run starts again; the fixture's hold is used up, so it goes straight to its gate.
@@ -396,6 +405,7 @@ describe.skipIf(skip)('live run e2e', () => {
 
     // L3. Steer from the dock, a save during a run says it applies next time, Stop and Dismiss in the dock.
     await tab('Blocks').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^live$/ }) }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await chip('gate-1', 'waiting').waitFor();
@@ -507,12 +517,13 @@ describe.skipIf(skip)('live run e2e', () => {
 
     // L5. Two sessions at once: B waits on a gate while A sits finished. Neither shows the other's run; the page title counts the waiting one.
     const sid = () => page.evaluate(`new URLSearchParams(location.hash.slice(1)).get('s')`) as Promise<string>;
-    const goA = () => rail.locator('.group', { has: page.locator('header', { hasText: path.basename(folderA) }) }).locator('button.item').click();
+    const goA = async () => { await sessions(); await rail.locator('.group', { has: page.locator('header', { hasText: path.basename(folderA) }) }).locator('button.item').click(); };
     const idA = await sid();
     await page.keyboard.press('ControlOrMeta+O');
     await expect.poll(sid).not.toBe(idA);
     const idB = await sid();
     await tab('Blocks').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^other$/ }) }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await dockCard('trust').getByRole('button', { name: 'Trust', exact: true }).click();
@@ -600,6 +611,7 @@ describe.skipIf(skip)('live run e2e', () => {
     expect(await dock.getByRole('status').innerText()).not.toContain('Stopped');
 
     // L7. A refused start says so in the dock, and Dismiss takes the words away with the run.
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^decl$/ }) }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await dockCard('trust').getByRole('button', { name: "Don't trust", exact: true }).click();
@@ -674,6 +686,7 @@ describe.skipIf(skip)('live run e2e', () => {
     store!.putSetting('switchApprovalTokens', 1000);
     await page.locator('.statusbar [data-status="idle"]').waitFor();
     await tab('Blocks').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^models$/ }) }).click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await dockCard('trust').getByRole('button', { name: 'Trust', exact: true }).click();
@@ -701,6 +714,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await tab('Chat').click();
     expect(await model.inputValue()).toBe('claude-code:claude-opus-5-5');
     await tab('Blocks').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^sub$/ }) }).click();
     const spawnsAtSub = fake.log().filter((e) => e.kind === 'args').length;
     await page.getByRole('button', { name: 'Run', exact: true }).click();

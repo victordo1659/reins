@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
+import { createPortal } from 'react-dom';
 import type { Diagnostic, StepKind, Workflow } from '@reins/core';
 import { addStep, deleteSteps, newId, setCond } from './blocks.js';
 import { FULL, pruneLayout, removeLoose, STATE_MAX, stateBytes } from './arrange.js';
@@ -6,20 +7,22 @@ import { stepIds, stepKey, withoutNested, type Key } from './selection.js';
 import { freshCond } from './condKinds.js';
 import { ApiError, get, post, put } from './api.js';
 import { restoreFile, restoreStep, type CanvasView, type EditorState, type Layout, type Tab } from './editorState.js';
-import { highlight, lineOffset } from './highlight.js';
+import { headingColour, highlight, lineOffset } from './highlight.js';
 import { emptyHistory, push, redo, undo } from './history.js';
 import type { Sess } from './state.js';
 import { didNotStart, firstRowOf, PHASE, sameSteps, stepPos, type RunView } from './runState.js';
 import { RunDock } from './RunDock.js';
 import type { Actions } from './rows.js';
-import { BlockPanel, BudgetFields, WorkflowPanel } from './BlockPanel.js';
+import { BlockPanel, WorkflowPanel } from './BlockPanel.js';
 import { flatSteps } from './canvas.js';
 import { KINDS } from './canvasKinds.js';
 import { Workspace, type EditOpts } from './Workspace.js';
 import { Palette } from './Palette.js';
+import { Pop } from './Pop.js';
+import { lineStates, scopeGroups } from './playbookShell.js';
 import { ShareButton, shareName } from './ShareWorkflow.js';
 import type { Start } from './useDrag.js';
-import { ENDED, StatusCtx, StepChips } from './StepChips.js';
+import { ENDED, StatusCtx } from './StepChips.js';
 import { EARLIER } from './FeedView.js';
 
 interface Listed { path: string; name: string; scope: 'project' | 'user'; diagnostics: Diagnostic[] }
@@ -38,7 +41,8 @@ const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElemen
 const template = (name: string) =>
   `---\nreins: 1\nname: ${name}\nbudget: { turns: 10, minutes: 30 }\nalways: []\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n`;
 
-export function TextTab({ view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, onRun, reveal, onRevealed, onChat, dockOpen, onDockOpen, dismissed, onDismiss }: {
+export function TextTab({ slot, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, onRun, reveal, onRevealed, onChat, dockOpen, onDockOpen, dismissed, onDismiss }: {
+  slot: HTMLElement | null; // the Playbooks sidebar: the list of playbooks is drawn into it
   view: Exclude<Tab, 'chat'>; onView: (t: Exclude<Tab, 'chat'>) => void;
   sess: Sess; models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string }; run: RunView; act: Actions; restore?: EditorState; onState: (patch: Partial<EditorState>) => void; onDirty: (dirty: boolean) => void; onRun: () => void;
   reveal?: { runId: string; id: string; n: number }; onRevealed: () => void; onChat: (step?: string) => void;
@@ -53,6 +57,7 @@ export function TextTab({ view, onView, sess, models, efforts, sessionModel, ses
   const [stepId, setStepId] = useState<string | undefined>();
   const [lay, setLay] = useState<Layout>({});
   const [sels, setSels] = useState<Set<Key>>(new Set());
+  const [titleSel, setTitleSel] = useState(false); // the stack's title is selected: its panel (task, budget, always) shows
   // the selection follows the primary step; a multi-selection survives edits, minus steps that no longer exist
   useEffect(() => {
     const ids = new Set(prev?.workflow ? flatSteps(prev.workflow.steps).map((s) => s.id) : []);
@@ -74,7 +79,7 @@ export function TextTab({ view, onView, sess, models, efforts, sessionModel, ses
   const pre = useRef<HTMLPreElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
   const dirty = file !== null && text !== saved;
-  // a step that no longer exists cannot stay the primary (deleted with its parent, or removed in Text)
+  // a step that no longer exists cannot stay the primary (deleted with its parent, or removed in Code)
   useEffect(() => {
     if (stepId && prev?.workflow && prev.for === text && !flatSteps(prev.workflow.steps).some((s) => s.id === stepId)) setStepId(undefined);
   }, [prev]);
@@ -171,7 +176,7 @@ export function TextTab({ view, onView, sess, models, efforts, sessionModel, ses
       if (file === null || !prev?.workflow) return false;
       if (busy.current || prev.for !== text) { setMsg(WAIT); return false; }
       if (prev.reformats && !confirmed.current.has(file)) {
-        if (!window.confirm('Editing with Blocks or the Budget form reformats this playbook file. Comments, unknown lines, frontmatter comments and unknown keys, and custom order are not kept. Continue?')) return false;
+        if (!window.confirm('Editing in Visual or with the Budget form reformats this playbook file. Comments, unknown lines, frontmatter comments and unknown keys, and custom order are not kept. Continue?')) return false;
         confirmed.current.add(file);
       }
       const next = fn(prev.workflow);
@@ -216,7 +221,7 @@ export function TextTab({ view, onView, sess, models, efforts, sessionModel, ses
     if (file === null) return false;
     if (busy.current) { setMsg(WAIT); return false; }
     const r = go(hist.current, text);
-    if (r === 'stale') { hist.current = emptyHistory(); setMsg('Undo history was cleared because the text was edited in the Text tab.'); }
+    if (r === 'stale') { hist.current = emptyHistory(); setMsg('Undo history was cleared because the text was edited in Code.'); }
     else if (r) { hist.current = r.h; setText(r.to.text); setLay(r.to.lay); if (r.to.prev) setPrev(r.to.prev as Preview); return true; }
     return false;
   };
@@ -349,56 +354,81 @@ export function TextTab({ view, onView, sess, models, efforts, sessionModel, ses
   // The slot is checked before edit(): a declined rewrite confirm or a busy editor must not show this note.
   const cond = (t: string) => {
     if (!sel || !KINDS[sel.kind]?.line.includes('cond')) return setMsg('Select a wait until, repeat until or if block first.');
-    if (sel.cond && 'a' in sel.cond) return setMsg('This condition has and / or / not: drop a card on one part of it, or edit it in Text.');
+    if (sel.cond && 'a' in sel.cond) return setMsg('This condition has and / or / not: drop a card on one part of it, or edit it in Code.');
     const fresh = freshCond(t);
     if (fresh) edit((w) => setCond(w, sel.id, [], fresh));
   };
 
+  const fileName = file === null ? '' : file.split(/[\\/]/).at(-1);
+  const states = useMemo(() => (showStatus && prev?.workflow ? lineStates(flatSteps(prev.workflow.steps), run.steps) : new Map<number, string>()), [showStatus, prev?.workflow, run.steps]);
+  const onTitle = (e: SyntheticEvent) => e.target instanceof Element && e.target.closest('.sx-hat > b') !== null;
+  const pickTitle = () => { setSels(new Set()); setStepId(undefined); setTitleSel(true); };
+
   return (
     <div className="texttab">
-      <aside className="wflist">
-        <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
-          <input aria-label="Playbook name" placeholder="new-playbook-name" value={name} onChange={(e) => setName(e.target.value)} />
-          <button type="submit" disabled={!name}>New playbook</button>
-        </form>
-        <ul>
-          {list.map((w) => (
-            <li key={w.path}>
-              <button aria-current={w.path === file ? 'true' : undefined} onClick={() => { if (w.path !== file) void open(w.path); }}>
-                <span className="sx-wfname" title={w.name}>{w.name}</span> <span className="faint">{w.scope}</span>{w.diagnostics.some((d) => d.severity === 'error') && <span className="bad"> ●</span>}
-              </button>
-            </li>
+      {slot && createPortal(
+        <div className="wflist">
+          <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
+            <input aria-label="Playbook name" placeholder="new-playbook-name" value={name} onChange={(e) => setName(e.target.value)} />
+            <button type="submit" disabled={!name}>New playbook</button>
+          </form>
+          {scopeGroups(list).map((g) => (
+            <section key={g.title} className="group">
+              <header>{g.title}</header>
+              <ul>
+                {g.items.map((w) => (
+                  <li key={w.path}>
+                    <button className="item" aria-current={w.path === file ? 'true' : undefined} onClick={() => { if (w.path !== file) void open(w.path); }}>
+                      <span className="sx-wfname" title={w.name}>{w.name}</span>{w.diagnostics.some((d) => d.severity === 'error') && <span className="bad"> ●</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-          {list.length === 0 && <li className="hint">No playbooks yet.</li>}
-        </ul>
-        {view === 'blocks' && prev?.workflow && <Palette onAdd={add} onCond={cond} press={press} />}
-      </aside>
+          {list.length === 0 && <p className="hint">No playbooks yet.</p>}
+        </div>, slot)}
       <section className="editor">
         {view === 'blocks' && !showDock && (sess.status === 'waiting' ? <p className="sx-dockline">The agent is waiting for you in Chat. <button onClick={() => onChat()}>Chat</button></p>
           : run.live ? <p className="sx-dockline">A run of `{run.workflow}` is going. <button onClick={() => {
             const entry = list.find((w) => w.name === run.workflow);
             if (entry) void open(entry.path); else setMsg(`Open \`${run.workflow}\` from the list.`);
           }}>Open it</button></p> : null)}
-        {file === null ? <>{dock && <div className="ebar">{dock}</div>}<p className="hint">Pick a playbook, or make a new one.</p></> : (
-          <>
-            <div className="ebar">
-              <b className="sx-wfname" title={file.split(/[\\/]/).at(-1)}>{file.split(/[\\/]/).at(-1)}</b>{dirty && <span className="dirty" title="Unsaved changes" role="img" aria-label="unsaved changes"> ●</span>}
-              {dock}
-              <span className="grow" />
+        <div className="ebar">
+          {file !== null && <><b className="sx-wfname" title={fileName}>{fileName}</b>{dirty && <span className="dirty" title="Unsaved changes" role="img" aria-label="unsaved changes"> ●</span>}</>}
+          {file !== null && visual && prev?.workflow && (
+            <Pop icon="plus" text="Add step" label="Add step" role="dialog">{(close) => <Palette onAdd={add} onCond={cond} press={press} close={close} />}</Pop>
+          )}
+          <div className="seg" role="tablist" aria-label="Playbook view">
+            <button role="tab" aria-selected={view === 'blocks'} onClick={() => onView('blocks')}>Visual</button>
+            <button role="tab" aria-selected={view === 'text'} onClick={() => onView('text')}>Code</button>
+          </div>
+          {dock}
+          <span className="grow" />
+          {file !== null && (
+            <>
               <button onClick={() => void save()} disabled={!dirty}>Save</button>
               <ShareButton name={shareName(file)} text={text} disabled={dirty} />
               {view === 'text' && run.phase === 'waiting' && <><span role="status">Waiting for you. Answer in Blocks or Chat.</span><button onClick={() => onView('blocks')}>Blocks</button></>}
               <button className="primary" onClick={() => void startRun()} disabled={dirty || sessionBusy}
                 title={dirty ? 'Save first: a run uses the saved file.' : sessionBusy ? 'A run or a chat turn is going. Stop it first.' : undefined}>Run</button>
-            </div>
-            {visual && prev && !prev.workflow && <p className="hint">This file does not parse. Fix it in the Text tab.</p>}
+            </>
+          )}
+        </div>
+        {file === null ? <p className="hint">Pick a playbook, or make a new one.</p> : (
+          <>
+            {visual && prev && !prev.workflow && <p className="hint">This file does not parse. Fix it in Code.</p>}
             {visual && prev?.workflow && (
               <div className="canvaswrap" tabIndex={-1}
-                onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveWithDraft(); } }}>
+                onClick={(e) => { if (onTitle(e)) pickTitle(); }}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveWithDraft(); }
+                  else if (e.key === 'Enter' && onTitle(e)) pickTitle();
+                }}>
                 <StatusCtx.Provider value={{ status: run.steps, show: showStatus, ended, ...(run.thinking !== undefined ? { thinking: run.thinking } : {}) }}>
                   <Workspace key={file} w={prev.workflow} steps={prev.steps} diags={prev.diagnostics} text={prev.for ?? text} sel={sels} primary={stepId}
                     rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} press={press} cam={canvas.current?.[file]?.cam} lay={lay}
-                    onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onLayout={setLayout} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} onMenu={() => onDockOpen(false)} follow={following ? now : undefined} followTick={run.thinking} went={went} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
+                    onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onLayout={setLayout} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} onMenu={() => onDockOpen(false)} follow={following ? now : undefined} followTick={run.thinking} went={went} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
                 </StatusCtx.Provider>
                 {sels.size > 1 ? (
                   <aside className="bpanel" aria-label="Selection panel">
@@ -408,18 +438,18 @@ export function TextTab({ view, onView, sess, models, efforts, sessionModel, ses
                 ) : sel ? <BlockPanel key={sel.id} step={sel} all={flatSteps(prev.workflow.steps)} cond={prev.steps.find((s) => s.id === sel.id)?.cond}
                   turn={prev.turn} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onShowInChat={ran(sel.id) ? () => onChat(sel.id) : undefined} onDelete={() => del([stepKey(sel.id)], toWorkspace)} onEditInText={() => { pendingLine.current = sel.pos?.line ?? 1; onView('text'); }} />
                   : [...sels].some((k) => k.startsWith('l:')) ? <aside className="bpanel" aria-label="Loose block"><p className="hint">Loose block: not part of the playbook, never runs. Drag it into the script to use it.</p></aside>
-                  : <WorkflowPanel w={prev.workflow} rev={prev} onEdit={edit} />}
+                  : titleSel ? <WorkflowPanel w={prev.workflow} rev={prev} onEdit={edit} /> : null}
               </div>
             )}
             {view === 'text' && <div className="ed">
               <div className="gutter" ref={gutter} aria-hidden>
-                {lines.map((l) => <div key={l.line} className={`ln ${marks.get(l.line) ?? ''}`}>{marks.has(l.line) ? '●' : l.line}</div>)}
+                {lines.map((l) => <div key={l.line} className={`ln ${marks.get(l.line) ?? ''}`} data-state={states.get(l.line)}>{marks.has(l.line) ? '●' : l.line}</div>)}
               </div>
               <div className="edbody">
                 <pre ref={pre} aria-hidden>
                   {lines.map((l) => (
-                    <div key={l.line} className={`ln ${marks.get(l.line) ? `wavy ${marks.get(l.line)}` : ''}`}>
-                      {l.spans.length === 0 ? ' ' : l.spans.map((s, i) => <span key={i} className={`hl-${s.cls}`}>{s.text}</span>)}
+                    <div key={l.line} className={`ln ${marks.get(l.line) ? `wavy ${marks.get(l.line)}` : ''}`} data-state={states.get(l.line)}>
+                      {l.spans.length === 0 ? ' ' : l.spans.map((s, i) => <span key={i} className={`hl-${s.cls}`} data-colour={s.cls === 'heading' ? headingColour(s.text) : undefined}>{s.text}</span>)}
                     </div>
                   ))}
                 </pre>
@@ -433,20 +463,6 @@ export function TextTab({ view, onView, sess, models, efforts, sessionModel, ses
               ))}
               {prev && prev.diagnostics.length === 0 && <li className="ok">No problems.</li>}
             </ul>
-            {view === 'text' && prev?.workflow && !prev.workflow.block && <BudgetFields w={prev.workflow} rev={prev} onEdit={edit} />}
-            {view === 'text' && <div className="receives">
-              <h3>What the agent receives</h3>
-              <ol>
-                {(prev?.steps ?? []).map((s) => (
-                  <li key={s.id} className={s.id === now ? 'sx-now-step' : undefined} aria-current={s.id === now ? 'step' : undefined} style={{ paddingLeft: s.depth * 14 }}>
-                    <button aria-pressed={s.id === stepId} onClick={() => setStepId(s.id)}>{s.kind}{s.title ? ` ${s.title}` : ''}</button>
-                    {/* ponytail: a playbook step gets no chip; its inlined steps run as step/id, which no listed id matches */}
-                    {showStatus && run.steps[s.id] && <StepChips i={run.steps[s.id]!} />}
-                  </li>
-                ))}
-              </ol>
-              {stepId && <pre className="turn">{prev?.turn ?? 'This step sends no turn.'}</pre>}
-            </div>}
           </>
         )}
         {msg && <div className="note" role="status">{msg}</div>}

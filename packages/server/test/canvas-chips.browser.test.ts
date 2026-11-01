@@ -105,10 +105,10 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${c.id}`)}`);
     await page.reload();
     await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
-    await page.getByRole('tab', { name: 'Text' }).click();
+    await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^chips$/ }) }).click();
     await page.locator('.ebar b', { hasText: 'chips.reins.md' }).waitFor();
-    await page.getByRole('tab', { name: 'Blocks' }).click();
+    await page.getByRole('tab', { name: 'Visual', exact: true }).click();
     if (late) {
       await page.locator('.blk[data-id="plan"]').waitFor();
       expect(await page.locator('.sx-st .sstate').count()).toBe(0);

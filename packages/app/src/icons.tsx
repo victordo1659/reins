@@ -12,6 +12,9 @@ const PATHS = {
   chev: <path d="m9 6 6 6-6 6" />,
   down: <path d="m7 10 5 5 5-5" />,
   up: <path d="M12 19V6M6 11l6-6 6 6" />,
+  minus: <path d="M6 12h12" />,
+  fit: <path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" />,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4-4" /></>,
   stop: <rect x="7" y="7" width="10" height="10" rx="2" />,
 } satisfies Record<string, ReactElement>;
 

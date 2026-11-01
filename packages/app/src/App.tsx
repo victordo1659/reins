@@ -42,6 +42,7 @@ export function App() {
   const [notice, setNotice] = useState('');
   const [settings, setSettings] = useState(false);
   const [side, setSide] = useState<Side>('sessions');
+  const [slot, setSlot] = useState<HTMLElement | null>(null); // the Playbooks sidebar, where the open session's list is drawn
   const [renaming, setRenaming] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(() => readTheme(localStorage));
   const [pathBox, setPathBox] = useState(false);
@@ -200,6 +201,7 @@ export function App() {
   const select = (id: string) => {
     if (id !== selected && !leave()) return;
     setSettings(false);
+    setSide('sessions');
     setSelected(id);
     setTab('chat');
     toHash(id);
@@ -244,14 +246,21 @@ export function App() {
   if (firstRun) return <div className="app"><FirstRun cards={firstRun} pack={pack} onLeave={() => setFirstRun(undefined)} /></div>;
 
   const sess = selected ? st.sessions[selected] : undefined;
+  // Chat goes with the Sessions list; the Playbook goes with the Playbooks list (the Playbook tab itself leaves the list alone)
+  const toTab = (t: Tab) => {
+    if (!sess || (t !== tab && t === 'chat' && !leave())) return;
+    if (t === 'chat') setSide('sessions');
+    setTab(t);
+    if (t !== tab) onState(sess.cwd, { tab: t });
+  };
 
   return (
     <div className="shell">
       <Activity side={settings ? undefined : side} settings={settings} theme={theme}
-        onSide={(s) => { setSettings(false); setSide(s); }}
+        onSide={(s) => { setSettings(false); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); }}
         onSettings={() => { if (leave()) setSettings(true); }}
         onTheme={() => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); }} />
-      {side === 'playbooks' ? <aside className="rail" aria-label="Playbooks"><div className="sidehead"><b>Playbooks</b></div></aside> : (
+      {side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a session first.</p>}</aside> : (
         <Rail
           state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => flash(e.message)); }}
@@ -279,7 +288,7 @@ export function App() {
       {settings ? <Providers onClose={() => setSettings(false)} /> : sess ? (
         <Chat
           key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
-          onTab={(t) => { if (t === tab || t !== 'chat' || leave()) { setTab(t); if (t !== tab) onState(sess.cwd, { tab: t }); } }}
+          onTab={toTab} slot={slot}
           restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
           onDirty={(d) => { dirty.current = d; }} onError={flash}
           takeRefill={(input) => {

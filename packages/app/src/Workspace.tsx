@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type MouseEvent as MouseEv, type MutableRefObject, type PointerEvent } from 'react';
 import type { Diagnostic, Step, Workflow } from '@reins/core';
 import { BlocksPane } from './BlocksPane.js';
+import { Icon } from './icons.js';
 import { ContextMenu } from './ContextMenu.js';
 import { itemsFor, type MenuCtx, type MenuTarget } from './menus.js';
 import { addLoose, attach, detachApart, ensureEnd, freedBy, FULL, HOME, moveItems, park, removeLoose, selfContained, splitAtEnd, unpark } from './arrange.js';
@@ -609,11 +610,10 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
       </div>
       <p id="sx-help" className="sx-sr">Up and Down move between blocks, Shift extends the selection. Alt with the arrows moves a block, or nudges a free or loose one. Arrows pan the view. Delete removes, Shift+F10 opens the menu.</p>
       <div className="sx-zoom" role="group" aria-label="Zoom">
-        <button aria-label="Zoom out" onClick={() => ACTS.zoomOut('')}>−</button>
-        <output aria-live="polite">{Math.round(cam.zoom * 100)}%</output>
-        <button aria-label="Zoom in" onClick={() => ACTS.zoomIn('')}>+</button>
-        <button aria-label="Fit view" onClick={() => ACTS.fit('')}>Fit</button>
-        <button aria-label="Reset zoom" onClick={() => ACTS.zoomReset('')}>1:1</button>
+        <button aria-label="Zoom out" onClick={() => ACTS.zoomOut('')}><Icon name="minus" /></button>
+        <button className="pct" aria-label="Reset zoom" onClick={() => ACTS.zoomReset('')}><output aria-live="polite">{Math.round(cam.zoom * 100)}%</output></button>
+        <button aria-label="Zoom in" onClick={() => ACTS.zoomIn('')}><Icon name="plus" /></button>
+        <button aria-label="Fit view" onClick={() => ACTS.fit('')}><Icon name="fit" /></button>
       </div>
       {menu && <ContextMenu items={itemsFor(menu.t, menuCtx(menu))} at={menu.at} onRun={(act) => ACTS[act](menu.t === 'block' || menu.t === 'link' ? menu.id : '')}
         onClose={(refocus) => { setMenu(undefined); if (refocus) (menu.opener.isConnected ? menu.opener : view.current)?.focus({ preventScroll: true }); }} />}

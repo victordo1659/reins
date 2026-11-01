@@ -216,7 +216,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
   return (
     <>
       <div className={cx('sx-script', condDrag && 'sx-drag-cond')} style={{ left: at.x, top: at.y }}>
-        <div {...hat} className={cx('sx-blk', 'sx-hat', hat.className)}><b>{w.name}</b>{w.task && <span className="sx-pill">{w.task}</span>}
+        <div {...hat} className={cx('sx-blk', 'sx-hat', hat.className)}><b tabIndex={0} role="button">{w.name}</b>{w.task && <span className="sx-pill">{w.task}</span>}
           {!w.block && <HatBudget w={w} rev={rev} onEdit={onEdit} over={diags.find((d) => d.severity === 'error' && BUDGET_OVER.test(d.message))?.message} />}
         </div>
         {stack(cap ? [...inStack, cap] : inStack, undefined, 'kids')}
