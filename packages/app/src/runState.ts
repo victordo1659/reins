@@ -6,6 +6,7 @@ import { openQuestions, type Sess } from './state.js';
 import { runRows, stepStatus, type StepMap } from './stepStatus.js';
 import { dollars } from './unknown.js';
 import { trackTitle } from './stepStatus.js';
+import { offersStop } from './questions.js';
 import { statusOf } from './viewEvents.js';
 
 // What the view of a step in the run says about its usage slice (see KindView.slice).
@@ -32,7 +33,8 @@ export interface RunView {
   slice?: { step: string; spent: number; usd: number };   // the open USD slice, from the newest run turn_ended
   sub?: { step: string; title: string; label?: string };   // the subagent at work: subagent_started, gone at its result or the run's end
   tracks?: Array<{ key: string; title: string; paused: boolean; ended: boolean }>;   // the tracks the run started, first started first; absent when none
-  usdLimit?: number;                 // the workflow's USD limit after allowances (the newest run_resumed with `usd` and no `step`)
+  budget?: Workflow['budget'];       // from the session's run_started row; an older run has none
+  usdLimit?: number;                // the workflow's USD limit after allowances (the newest run_resumed with `usd` and no `step`)
 }
 
 type Data = Record<string, any>;
@@ -102,6 +104,8 @@ const ENGINE: Record<string, Fold> = {
 const FOLD: Record<string, Fold> = {
   run_started: (r, x, v) => {
     v.startedAt ??= r.ts;
+    const b = x.budget;
+    if (b && typeof b.turns === 'number' && typeof b.minutes === 'number') v.budget = { turns: b.turns, minutes: b.minutes, ...(typeof b.usd === 'number' ? { usd: b.usd } : {}) };
     if (Array.isArray(x.steps)) {
       v.stepsAtStart = x.steps.filter((s: Data) => typeof s?.id === 'string' && typeof s.kind === 'string')
         .map((s: Data) => ({ id: s.id, kind: s.kind, ...(typeof s.title === 'string' ? { title: s.title } : {}) }));
@@ -285,6 +289,43 @@ export function meter(v: RunView, budget: Workflow['budget'], now: number): Mete
     return { key, text: text + (level === 'over' ? (key === 'block' && sliceOf(v, v.slice?.step) === 'own' && !v.open.some((r) => data(r).kind === 'usd') ? SUBAGENT_OVER : OVER[key]) : level === 'near' ? ' · near' : ''), level, enforced };
   });
 }
+
+export interface RunLineView {
+  head: string; pos?: string; attempt?: string; tail: string;
+  progress?: number;                 // 0 to 1, the step's place in the list
+  cue?: MeterItem;                   // the first budget item that is near or over
+  asking: boolean;
+}
+
+/** The run line's words, from one RunView. It shows while a run is live or any question is open; with no run it holds the status words only. */
+export function runLineOf(v: RunView, now: number): RunLineView | undefined {
+  const asking = v.open.length > 0;
+  if (!v.live && !asking) return undefined;
+  if (!v.live) return { head: PHASE.waiting.words(v).replace(/`/g, ''), tail: '', asking };
+  const { thinking: _t, sub: _s, ...still } = v;
+  const words = PHASE[v.phase].words(still).replace(/`/g, '');
+  const several = (v.tracks ?? []).filter((t) => !t.ended).length > 1;
+  const step = several ? undefined : v.current.at(-1);
+  const i = step === undefined ? -1 : (v.stepsAtStart ?? []).findIndex((s) => s.id === step);
+  const total = v.stepsAtStart?.length ?? 0;
+  const attempts = [...v.current].reverse().map((id) => v.steps[id]?.attempts).find((a) => a !== undefined);
+  const title = i < 0 ? undefined : v.stepsAtStart![i]!.title ?? step;
+  const usd = v.budget?.usd;
+  const cue = v.budget && v.phase === 'running' ? meter(v, v.budget, now).find((m) => m.level !== 'ok') : undefined;
+  return {
+    head: v.phase === 'waiting' || title === undefined ? words : title,
+    ...(i < 0 ? {} : { pos: `step ${i + 1} of ${total}`, progress: (i + 1) / total }),
+    ...(attempts === undefined ? {} : { attempt: `attempt ${attempts}` }),
+    tail: [`${v.turns} turn${v.turns === 1 ? '' : 's'}`, ...(v.startedAt === undefined ? [] : [clock(now - v.startedAt)]),
+      dollars(v.cost, 2, v.costUnknown) + (usd === undefined ? '' : ` of $${usd}`)].join(' · '),
+    ...(cue ? { cue } : {}),
+    asking,
+  };
+}
+
+// One Stop on screen: a card that offers Stop is it. There is no Pause: the stop card already asks Resume or Stop.
+export const showStop = (run: RunView, sess: Sess): boolean =>
+  (sess.status === 'running' || sess.status === 'waiting') && !run.open.some((r) => offersStop((r.data as { kind: string }).kind));
 
 export function didNotStart(rows: LogRow[], afterSeq: number): string | undefined {
   const after = rows.filter((r) => r.seq > afterSeq);

@@ -15,6 +15,11 @@ describe('cleanEditorState', () => {
   it('migrates a stored tab canvas to blocks', () => {
     expect(cleanEditorState({ tab: 'canvas' })).toEqual({ tab: 'blocks' });
   });
+  it('keeps density compact or full; neither is normal and junk is dropped', () => {
+    expect(cleanEditorState({ density: 'compact' })).toEqual({ density: 'compact' });
+    expect(cleanEditorState({ density: 'full' })).toEqual({ density: 'full' });
+    for (const density of ['normal', 'Compact', 5, null, {}]) expect(cleanEditorState({ density })).toEqual({});
+  });
   it('gives {} for arrays, null, strings and undefined', () => {
     for (const raw of [[], null, 'text', 3, undefined]) expect(cleanEditorState(raw)).toEqual({});
   });

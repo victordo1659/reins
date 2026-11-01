@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
-import { Rail } from '../src/Rail.js';
+import { ParallelGroup } from '../src/ParallelGroup.js';
 import type { ParallelView } from '../src/parallel.js';
 import { initial, reduceAll, type Sess, type State } from '../src/state.js';
 
@@ -12,12 +12,12 @@ const sess = (id: string, o: Partial<Sess> = {}): Sess => ({
 });
 const state: State = { sessions: { a: sess('a', { status: 'running' }) } };
 const run = (o: Partial<ParallelView> = {}): ParallelView[] => [{ id: 'p1', title: 'Big run', createdAt: 1, tasks: [{ name: 'a', sessionId: 'a' }], ...o }];
-const props = { state, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, onSettings: () => {}, pathBox: null };
+const props = { state, item: (s: Sess) => createElement('li', { key: s.id }, s.explicitTitle), onStopAll: () => {}, onResumeAll: () => {}, onCap: () => {}, onMerge: () => {}, onClean: () => {} };
 
 describe('auto-approve badge', () => {
   it('shows the line for a fence run and not otherwise', () => {
-    expect(renderToStaticMarkup(createElement(Rail, { ...props, parallel: run({ approve: 'fence' }) }))).toContain('auto-approve: fence');
-    expect(renderToStaticMarkup(createElement(Rail, { ...props, parallel: run() }))).not.toContain('auto-approve');
+    expect(renderToStaticMarkup(createElement(ParallelGroup, { ...props, parallel: run({ approve: 'fence' }) }))).toContain('auto-approve: fence');
+    expect(renderToStaticMarkup(createElement(ParallelGroup, { ...props, parallel: run() }))).not.toContain('auto-approve');
   });
 });
 

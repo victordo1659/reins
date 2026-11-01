@@ -292,6 +292,14 @@ describe('the engine session and its wrapper (3b.4)', () => {
     expect(engineRows.slice(-1)[0]!.runId).toBeUndefined();
   });
 
+  it('the run_started row of the log holds the budget',async () => {
+    const x = setup([{ reject: 'boom' }]);
+    x.s.message('go', [{ tag: 'gate' }]);
+    await x.s.idle();
+    const row = x.rows('run_started')[0]!;
+    expect(row.data).toMatchObject({ budget: { turns: expect.any(Number), minutes: expect.any(Number) } });
+  });
+
   it('a run turn that rejects detaches the run with the error, drops the engine, and logs no receipt', async () => {
     const x = setup([{ reject: 'boom' }]);
     x.s.message('go', [{ tag: 'gate' }]);

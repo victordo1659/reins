@@ -829,7 +829,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       onEvent: (ev) => {
         store.appendEvent(rid, ev);
         if (run) store.saveSnapshot(rid, withChose(run.snapshot()));
-        logRunEvent(ev, rid);
+        logRunEvent(ev.type === 'run_started' ? { ...ev, data: { ...ev.data, budget: wf.budget } } : ev, rid);
       },
     });
     chose = undefined;   // a resume's `make` puts the saved record back

@@ -44,8 +44,8 @@ until: you approve
 until: you approve
 `;
 
-// the receives list in file order
-const ORDER = ['plan', 'run-1', 'gate-1', 'build', 'gate-2'];
+// the line of each step's heading in LIVE, 1-based: the Code view's gutter marks it with the step's state
+const LINE = { plan: 8, 'run-1': 11, 'gate-1': 13, build: 16, 'gate-2': 19 } as const;
 
 describe.skipIf(skip)('live run e2e', () => {
   let browser: Browser | undefined;
@@ -59,7 +59,8 @@ describe.skipIf(skip)('live run e2e', () => {
   }, T);
 
   it('watches a workflow run from every tab', async () => {
-    const fake = fakeSetup([P, B, P, B, H, B, P, B, H, B], 10, { cumulative: true, compact: COMPACT });
+    // the P after the first H is the plan turn of the run that LC2 starts again after its Stop
+    const fake = fakeSetup([P, B, P, B, H, P, B, P, B, H, B], 10, { cumulative: true, compact: COMPACT });
     const folderA = fake.dir;
     const folderB = tmpDir();
     fs.mkdirSync(path.join(folderA, '.reins', 'workflows'), { recursive: true });
@@ -89,9 +90,20 @@ describe.skipIf(skip)('live run e2e', () => {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 
     const rail = page.getByRole('navigation', { name: 'Sessions' });
-    const tab = (name: string) => page.getByRole('tab', { name });
+    // The Playbook is one tab with Visual and Code inside it (Text is Code, Blocks is Visual); its list of playbooks is the sidebar's Playbooks view.
+    const playbooks = () => page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+    const sessions = () => page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    const pbView = (name: 'Visual' | 'Code') => ({
+      click: async () => { await page.getByRole('tab', { name: 'Playbook', exact: true }).click(); await page.getByRole('tab', { name, exact: true }).click(); },
+      getAttribute: (a: string) => page.getByRole('tab', { name, exact: true }).getAttribute(a),
+    });
+    const tab = (name: 'Chat' | 'Text' | 'Blocks') => (name === 'Chat' ? page.getByRole('tab', { name: 'Chat' }) : pbView(name === 'Text' ? 'Code' : 'Visual'));
     const card = (kind: string) => page.getByRole('region', { name: `${kind} question` });
-    const textChip = (id: string, state: string) => page.locator('.receives li').nth(ORDER.indexOf(id)).locator(`.sstate[aria-label^="${state}"]`).first();
+    // Run is in the title bar on both tabs ("Run live"); the run line (Chat and Playbook) sends you to the open question
+    const runBtn = (name?: string) => page.getByRole('button', name ? { name: `Run ${name}`, exact: true } : { name: /^Run\b/ }); // with a name: wait for the title bar to say that playbook
+    const runline = page.locator('.runline');
+    const toQuestion = async () => { await runline.getByRole('button', { name: 'Go to the question', exact: true }).click(); };
+    const textChip = (id: keyof typeof LINE, state: string) => page.locator('.gutter .ln').nth(LINE[id] - 1).and(page.locator(`[data-state="${state}"]`));
     const openLive = async () => {
       await tab('Text').click();
       await page.locator('.ebar b', { hasText: 'live.reins.md' }).waitFor();
@@ -99,36 +111,27 @@ describe.skipIf(skip)('live run e2e', () => {
 
     // L0. Run from the Text tab: Chat comes up, the trust and gate questions, marks on the Text list, a reload, the second gate, the receipt
     await page.goto(srv.url);
+    await sessions();
     await rail.waitFor();
     await page.keyboard.press('ControlOrMeta+O');
     await rail.getByText(path.basename(folderA)).waitFor();
     await tab('Text').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^live$/ }) }).click();
     await page.locator('.ebar b', { hasText: 'live.reins.md' }).waitFor();
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await runBtn().click();
     await page.locator('[role="tab"][aria-selected="true"]', { hasText: 'Chat' }).waitFor();
     const trust = card('trust');
     await trust.waitFor();
     await trust.getByRole('button', { name: 'Trust', exact: true }).click();
     await card('gate').waitFor();
     // L0+ctx. The first turn's parent context (2 + 15,244 + 15,299 + 5 = 30,550 of 1,000,000) is in the header
-    await page.locator('.chead').getByText('Context 31k / 1M', { exact: true }).waitFor();
+    await page.locator('.statusbar').getByText('Context 31k / 1M', { exact: true }).waitFor();
 
-    // LC. The run panel in Chat: the handle in the Composer bar says who is waited for (plain text, the feed keeps the one live region);
-    // its body has no card and no meter, and "Go to the question" closes it and focuses the card in the log
-    const chatDock = page.getByRole('region', { name: 'Run', exact: true });
-    await chatDock.locator('.sx-dockline[data-waiting] .sx-dockstatus', { hasText: 'Waiting for you · gate question' }).waitFor();
+    // LC. The run line in Chat: it says who is waited for (plain text, the feed keeps the one live region); "Go to the question" focuses the card in the log
+    await runline.getByText('Waiting for you · gate question').waitFor();
     expect(await page.locator('main.chat [role="status"]').count()).toBe(1);
-    await chatDock.getByRole('button', { name: 'Show the run', exact: true }).click();
-    await chatDock.locator('.sx-dockbody').waitFor();
-    expect(await chatDock.getByRole('region', { name: 'gate question' }).count()).toBe(0);
-    expect(await chatDock.locator('.sx-meter').count()).toBe(0);
-    await chatDock.getByRole('button', { name: 'Blocks', exact: true }).click();
-    await expect.poll(() => tab('Blocks').getAttribute('aria-selected')).toBe('true');
-    await tab('Chat').click();
-    await chatDock.locator('.sx-dockbody').waitFor();
-    await chatDock.getByRole('button', { name: 'Go to the question', exact: true }).click();
-    expect(await chatDock.locator('.sx-dockbody').count()).toBe(0);
+    await toQuestion();
     await expect.poll(() => page.evaluate('!!(document.activeElement && document.activeElement.closest(".log [data-qid]"))'), { timeout: W }).toBe(true);
 
     await openLive();
@@ -157,7 +160,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await tab('Chat').click();
     await card('gate').getByRole('button', { name: 'Approve' }).click();
     await page.getByRole('region', { name: 'Receipt for live' }).waitFor();
-    await page.locator('.chead .status.idle').waitFor();
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
 
     // L1. The Reins feed: a region of knots, collapsed when done; names are unique; Blocks ↗ and Show in Chat go both ways
     const log = page.getByRole('region', { name: 'Run log' });
@@ -191,7 +194,7 @@ describe.skipIf(skip)('live run e2e', () => {
     const receipt = await log.getByRole('region', { name: 'Receipt for live' }).elementHandle();
     expect(await page.evaluate(([k, r]) => ((k as { compareDocumentPosition(o: unknown): number }).compareDocumentPosition(r) & 4) !== 0 /* DOCUMENT_POSITION_FOLLOWING */, [lastKnot, receipt])).toBe(true);
     // Blocks ↗: the Blocks tab selects the block and gives it the focus
-    await log.getByRole('button', { name: 'Show plan in Blocks' }).click();
+    await log.getByRole('button', { name: 'Show plan in Playbook' }).click();
     await expect.poll(() => tab('Blocks').getAttribute('aria-selected'), { timeout: W }).toBe('true');
     await page.locator('.blk[data-id="plan"][aria-current="true"]').waitFor();
     await expect.poll(() => page.evaluate('document.activeElement && document.activeElement.dataset.id'), { timeout: W }).toBe('plan');
@@ -257,7 +260,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.getByRole('textbox', { name: 'Message' }).fill('ping');
     await page.getByRole('textbox', { name: 'Message' }).press('Enter');
     await page.getByRole('button', { name: 'Jump to live ↓' }).waitFor();
-    await page.locator('.chead .status.idle').waitFor();
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
     await log.focus();
     await page.keyboard.press('End');
     await expect.poll(bottom).toBe(true);
@@ -282,15 +285,15 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect.poll(() => running.evaluate((el: any) => el.getAnimations({ subtree: true }).length)).toBe(0);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    // the thinking count is in the visible Now button, never in the live region (it changes at every burst)
+    // the thinking count is in the visible run line, never in the live region (it changes at every burst)
     add('engine', { type: 'thinking', tokens: 321 }, 'motion');
     await page.reload();
-    await log.locator('.sx-nowbar button', { hasText: 'thinking… ~321 tokens' }).waitFor();
+    await page.locator('.runline').getByText('thinking… ~321 tokens').waitFor();
     expect(await log.locator('.sx-nowbar [role="status"]').innerText()).toBe('Now: working · running');
 
     await rail.locator('.group', { has: page.locator('header', { hasText: path.basename(folderA) }) }).locator('button.item').click();
     await openLive();
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await runBtn().click();
     const firstGate = log.locator('li.sx-knot', { has: page.getByRole('button', { name: /^Step wait until \(gate-1\)/ }) }).last();
     await firstGate.getByRole('region', { name: 'gate question' }).waitFor();
     expect(await log.locator('.sx-nowbar [role="status"]').innerText()).toBe('Now: wait until · waiting for you');
@@ -309,131 +312,168 @@ describe.skipIf(skip)('live run e2e', () => {
     await expect.poll(() => log.locator('.sx-nowbar [role="status"]').innerText()).toBe('');
     await firstGate.locator('.sx-kbtn').click();
     expect(await firstGate.locator('.sx-new').count()).toBe(0);
-    // L2. Run from Blocks stays here; held tool and gate questions use the same cards in the dock.
-    await page.locator('.chead .status.idle').waitFor();
+    // L2. Run from Visual stays here; the run line says a question is open, Go to the question opens Chat on the card. Held tool and gate questions are the Chat cards.
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
     await tab('Blocks').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^live2$/ }) }).click();
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await runBtn('live2').click();
     await expect.poll(() => tab('Blocks').getAttribute('aria-selected')).toBe('true');
-    const dock = page.getByRole('region', { name: 'Run', exact: true });
-    const dockCard = (kind: string) => dock.getByRole('region', { name: `${kind} question` });
     const chip = (id: string, state: string) => page.locator(`.blk[data-id="${id}"] .sstate[aria-label^="${state}"]`).first();
-    await dockCard('trust').getByRole('button', { name: 'Trust', exact: true }).click();
-    await dockCard('tool').waitFor();
-    await chip('plan', 'running').waitFor();
-    await dock.getByRole('status').getByText('Waiting for you · tool question', { exact: false }).waitFor();
-    expect(await page.getByRole('button', { name: 'Run', exact: true }).getAttribute('title')).toBe('A run or a chat turn is going. Stop it first.');
-    expect(await page.getByRole('button', { name: 'Run', exact: true }).isDisabled()).toBe(true);
-    await tab('Text').click();
-    await page.locator('.receives li[aria-current="step"]').getByRole('button', { name: 'phase plan' }).waitFor();
+    await runline.getByText('Waiting for you · trust question').waitFor();
+    // from Visual, the card has the focus (the Composer's focus on mount does not win)
+    await toQuestion();
+    await card('trust').waitFor();
+    await expect.poll(() => page.evaluate('!!document.activeElement?.closest(".log [data-qid]")'), { timeout: W }).toBe(true);
+    await card('trust').getByRole('button', { name: 'Trust', exact: true }).click();
+    await card('tool').waitFor();
     await tab('Blocks').click();
+    await chip('plan', 'running').waitFor();
+    await runline.getByRole('status').getByText('Waiting for you · tool question', { exact: false }).waitFor();
+    expect(await runBtn().count()).toBe(0); // hidden while a run is going, not disabled
+    // B5. Held on a tool question, the running block is amber and its log holds the card; the effects are on the cue and stop under reduced motion
+    const cue = page.locator('.blk[data-id="plan"] > .sx-cue');
+    const onCanvas = (kind: string) => page.locator('.sx-livelog').getByRole('region', { name: `${kind} question` });
+    await onCanvas('tool').waitFor();
+    await cue.and(page.locator('.sx-cue-active.sx-cue-ask')).waitFor();
+    expect(await cue.locator('.sx-livebadge').innerText()).toBe('Needs you');
+    const moving = () => cue.evaluate((el: any) => el.getAnimations({ subtree: true }).length);
+    expect(await moving()).toBeGreaterThan(1);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    expect(await moving()).toBe(0);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // a press on the card is the card's: it does not stop Follow; a wheel over it does not zoom; the view never scrolls
+    const pin = page.getByRole('button', { name: 'Follow', exact: true });
+    if ((await pin.getAttribute('aria-pressed')) !== 'true') await pin.click();
+    const zoom = page.locator('.sx-zoom output');
+    const percent = await zoom.innerText();
+    await onCanvas('tool').getByRole('button').first().dispatchEvent('pointerdown');
+    expect(await pin.getAttribute('aria-pressed')).toBe('true');
+    const at = (await page.locator('.sx-livelog').boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.wheel(0, -300);
+    expect(await zoom.innerText()).toBe(percent);
+    expect(await page.locator('.sx-view').evaluate((el: any) => [el.scrollLeft, el.scrollTop])).toEqual([0, 0]);
+    await tab('Text').click();
+    await page.locator('.gutter .ln[data-state="active"], .gutter .ln[data-state="waiting"]').first().waitFor();
+    await tab('Blocks').click();
+    // LC2. Still held on the tool question: Stop on the run line is the stop card, and the run's card then asks Resume or Stop; its Stop ends the run.
+    // The run starts again; the fixture's hold is used up, so it goes straight to its gate.
+    await tab('Chat').click();
+    await runline.getByRole('button', { name: 'Stop', exact: true }).click();
+    const resumeQ = card('resume');
+    await resumeQ.waitFor();
+    await resumeQ.getByRole('button', { name: 'Stop', exact: true }).click();
+    await log.locator('.sx-hwords', { hasText: 'Stopped' }).waitFor();
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
+    expect(await runline.count()).toBe(0);
+    await tab('Blocks').click();
+    await tab('Blocks').click();
+    await runBtn().click();
     // allow every tool question until the gate shows; a card that goes away between the look and the click is not an error
+    await runline.getByRole('button', { name: 'Go to the question', exact: true }).waitFor();
+    await toQuestion();
     await expect.poll(async () => {
-      if (await dockCard('gate').isVisible()) return true;
-      const allow = dockCard('tool').getByRole('button', { name: 'Allow', exact: true });
+      if (await card('gate').isVisible()) return true;
+      const allow = card('tool').getByRole('button', { name: 'Allow', exact: true });
       if (await allow.isVisible()) await allow.click({ timeout: 2000 }).catch(() => undefined);
       return false;
     }, { timeout: 30_000 }).toBe(true);
-    await dock.getByRole('status').getByText('Waiting for you', { exact: false }).waitFor();
     await tab('Text').click();
-    await page.locator('.ebar [role="status"]', { hasText: 'Waiting for you. Answer in Blocks or Chat.' }).waitFor();
-    await page.locator('.ebar').getByRole('button', { name: 'Blocks', exact: true }).click();
+    await runline.getByRole('status').getByText('Waiting for you', { exact: false }).waitFor(); // the Code tab has the run line too
+    await tab('Blocks').click();
     await page.reload();
-    await dockCard('gate').waitFor();
+    await runline.getByText('Waiting for you · gate question').waitFor();
     await chip('gate-1', 'waiting').waitFor();
     expect(await page.locator('.blk[data-id="gate-1"] > .sx-cue.sx-cue-waiting').count()).toBe(1); // the state cue, a child span of the block
-    // LB. The body floats: closing it leaves the canvas where it was; Escape closes it and focuses the toggle; one status, one Stop
-    await page.setViewportSize({ width: 900, height: 600 });
-    await dockCard('gate').waitFor();
-    const wrap = page.locator('.canvaswrap');
-    const box0 = (await wrap.boundingBox())!;
-    await dockCard('gate').getByRole('button', { name: 'Approve', exact: true }).focus();
-    await page.keyboard.press('Escape');
-    await dock.locator('.sx-dockbody').waitFor({ state: 'detached' });
-    expect(await page.evaluate('document.activeElement?.textContent')).toBe('Show the run');
-    const box1 = (await wrap.boundingBox())!;
-    expect(Math.abs(box1.y - box0.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(box1.height - box0.height)).toBeLessThanOrEqual(1);
-    expect(await dock.locator('.sx-dockline[data-waiting]').count()).toBe(1);
-    expect(await dock.locator('[role="status"]').count()).toBe(1);
-    await dock.getByRole('button', { name: 'Show the run', exact: true }).click();
-    await dockCard('gate').waitFor();
-    expect(await dock.getByRole('button', { name: 'Stop', exact: true }).count()).toBe(1);
-    await page.setViewportSize({ width: 1280, height: 720 });
-    // a canvas context menu closes the body (the menu lives in the isolated view and cannot rise above it): right-click a block the body does not cover
-    const free = await page.evaluate(`(() => {
-      const b = document.querySelector('.sx-dockbody').getBoundingClientRect();
-      const hit = [...document.querySelectorAll('.blk[data-id]')].find((e) => {
-        const r = e.getBoundingClientRect();
-        return r.width > 0 && (r.right < b.left || r.left > b.right || r.bottom < b.top || r.top > b.bottom);
-      });
-      return hit ? hit.dataset.id : undefined;
-    })()`);
-    expect(free).toBeTruthy();
-    await page.locator(`.blk[data-id="${free}"]`).click({ button: 'right' });
-    await dock.locator('.sx-dockbody').waitFor({ state: 'detached' });
-    await page.keyboard.press('Escape');
-    await dock.getByRole('button', { name: 'Show the run', exact: true }).click();
-    await dockCard('gate').waitFor();
-    await dockCard('gate').getByRole('button', { name: 'Approve', exact: true }).click();
-    await expect.poll(() => page.evaluate('!!document.activeElement?.closest(".sx-dock")')).toBe(true);
+    // B5. The effects never reach measure: five samples over 2.5 s of a held run, the wires and the free column stay where they are
+    const sample = () => page.evaluate("JSON.stringify([[...document.querySelectorAll('.sx-links path[d]')].map((p) => p.getAttribute('d')), document.querySelector('.sx-script').style.getPropertyValue('--chip-over')])") as Promise<string>;
+    const first = await sample();
+    const badges = new Set<string>();
+    for (let i = 0; i < 5; i++) {
+      expect(await sample()).toBe(first);
+      badges.add(await page.locator('.blk[data-id="gate-1"] .sx-livebadge').innerText());
+      await page.waitForTimeout(500);
+    }
+    expect([...badges]).toEqual(['Needs you']); // a held question is not a clock; the clock itself is liveLog.test.ts
+    // LB. One status and one Stop on screen: the gate card has its own Stop, so the run line shows none
+    expect(await page.locator('main.chat [role="status"]').count()).toBe(1);
+    expect(await runline.getByRole('button', { name: 'Stop', exact: true }).count()).toBe(0);
+    expect(await page.getByRole('button', { name: 'Stop', exact: true }).count()).toBe(1); // the gate card on the canvas
+    expect(await onCanvas('gate').getByRole('button', { name: 'Stop', exact: true }).count()).toBe(1);
+    await toQuestion();
+    await card('gate').waitFor();
+    expect(await page.getByRole('button', { name: 'Stop', exact: true }).count()).toBe(1);
+    await card('gate').getByRole('button', { name: 'Approve', exact: true }).click();
+    await tab('Blocks').click();
     await chip('gate-2', 'waiting').waitFor();
-    await dockCard('gate').getByRole('button', { name: 'Approve', exact: true }).click();
-    await dock.getByRole('status').getByText('Done ·', { exact: false }).waitFor();
+    // B5. Follow brings the block and its card into view; Approve on the canvas card answers the question there, and the view did not scroll
+    const follower = page.getByRole('button', { name: 'Follow', exact: true });
+    if ((await follower.getAttribute('aria-pressed')) !== 'true') await follower.click();
+    await expect.poll(() => onCanvas('gate').evaluate((el: any) => { const r = el.getBoundingClientRect(), v = el.ownerDocument.querySelector('.sx-view').getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom; })).toBe(true);
+    const zoomBar = await page.locator('.sx-zoom').boundingBox();
+    await onCanvas('gate').getByRole('button', { name: 'Approve', exact: true }).click();
+    expect((await page.locator('.sx-zoom').boundingBox())!.y).toBe(zoomBar!.y); // the Follow button goes with the run, so only the height of the bar's place is compared
+    expect(await page.locator('.sx-view').evaluate((el: any) => [el.scrollLeft, el.scrollTop])).toEqual([0, 0]);
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
+    await tab('Blocks').click();
+    await page.locator('.ebar [role="status"]').getByText('Done ·', { exact: false }).waitFor(); // ended words, in the toolbar
     await tab('Text').click();
     const editor = page.getByRole('textbox', { name: 'Playbook text' });
     await editor.fill(`${await editor.inputValue()} `);
     await tab('Blocks').click();
-    expect(await page.getByRole('button', { name: 'Run', exact: true }).getAttribute('title')).toBe('Save first: a run uses the saved file.');
+    expect(await runBtn().count()).toBe(0); // unsaved: Run is hidden, not disabled
     await tab('Text').click();
     await editor.press('ControlOrMeta+S');
     const note = (re: RegExp) => page.locator('.note[role="status"]', { hasText: re });
     await note(/^Saved\.$/).waitFor();
 
-    // L3. Steer from the dock, a save during a run says it applies next time, Stop and Dismiss in the dock.
+    // L3. Steer from the composer, a save during a run says it applies next time, Stop on the card, Dismiss in the toolbar.
     await tab('Blocks').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^live$/ }) }).click();
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await runBtn('live').click();
     await chip('gate-1', 'waiting').waitFor();
     await tab('Text').click();
     await editor.fill(`${await editor.inputValue()}\n`);
     await editor.press('ControlOrMeta+S');
     await note(/applies to the next run/).waitFor();
-    await tab('Blocks').click();
-    const steer = dock.getByRole('textbox', { name: 'Steer the agent' });
-    // a slow reply, and Enter twice: one card goes
+    // a slow reply, and Enter twice: one card goes (one steer path, the composer's)
     let posted = 0;
-    await page.route('**/api/sessions/*/card', async (r) => { posted++; await new Promise((ok) => setTimeout(ok, 500)); await r.continue(); });
-    await steer.fill('use pnpm');
-    await steer.press('Enter');
-    await steer.press('Enter');
-    await expect.poll(() => steer.inputValue()).toBe('');
-    expect(posted).toBe(1);
-    await page.unroute('**/api/sessions/*/card');
+    await page.route('**/api/sessions/*/message', async (r) => { posted++; await new Promise((ok) => setTimeout(ok, 500)); await r.continue(); });
     await tab('Chat').click();
+    const message = page.getByRole('textbox', { name: 'Message' });
+    await message.fill('use pnpm');
+    await message.press('Enter');
+    await message.press('Enter');
+    await expect.poll(() => message.inputValue()).toBe('');
+    expect(posted).toBe(1);
+    await page.unroute('**/api/sessions/*/message');
     await log.getByText('steer card use pnpm', { exact: false }).waitFor();
-    await page.getByRole('textbox', { name: 'Message' }).fill('End with PINEAPPLE.');
-    await page.getByRole('textbox', { name: 'Message' }).press('Enter');
+    await message.fill('End with PINEAPPLE.');
+    await message.press('Enter');
+    // the feed says where each card is: queued until the gate is answered, then delivered
+    const bead = (text: string) => log.locator('.sx-new', { hasText: `steer card ${text}` });
+    await bead('use pnpm').getByText('queued').waitFor();
+    await bead('End with PINEAPPLE.').getByText('queued').waitFor();
+    await card('gate').getByRole('button', { name: 'Approve', exact: true }).click();
     await tab('Blocks').click();
-    const sent = dock.getByRole('list', { name: 'Cards sent' }).getByRole('listitem');
-    await sent.filter({ hasText: 'use pnpm' }).getByText('queued').waitFor();
-    await sent.filter({ hasText: 'End with PINEAPPLE.' }).getByText('queued').waitFor();
-    await dockCard('gate').getByRole('button', { name: 'Approve', exact: true }).click();
     await chip('gate-2', 'waiting').waitFor();
-    await sent.filter({ hasText: 'use pnpm' }).getByText('delivered').waitFor();
-    await sent.filter({ hasText: 'End with PINEAPPLE.' }).getByText('delivered').waitFor();
-    await dockCard('gate').getByRole('button', { name: 'Stop', exact: true }).click(); // the gate card has its own Stop
-    await dock.getByRole('status').getByText('Stopped at `gate-2`', { exact: false }).waitFor();
+    await tab('Chat').click();
+    await bead('use pnpm').getByText('queued').waitFor({ state: 'detached' });
+    await bead('End with PINEAPPLE.').getByText('queued').waitFor({ state: 'detached' });
+    await card('gate').getByRole('button', { name: 'Stop', exact: true }).click(); // the gate card has its own Stop
+    await tab('Blocks').click();
+    await page.locator('.ebar [role="status"]').getByText('Stopped at `gate-2`', { exact: false }).waitFor();
     await expect.poll(() => page.locator('.blk[data-id="gate-2"] .sx-ended').innerText()).toBe('stopped here');
     expect(await page.locator('.blk[data-id="gate-2"] > .sx-cue.sx-cue-ended-stopped').count()).toBe(1);
-    await dock.getByRole('button', { name: 'Dismiss', exact: true }).click();
+    await page.locator('.ebar').getByRole('button', { name: 'Dismiss', exact: true }).click();
     expect(await page.locator('.blk .sstate').count()).toBe(0);
-    expect(await dock.count()).toBe(0);
+    expect(await page.locator('.ebar .sx-ended-words').count()).toBe(0);
     await tab('Chat').click();
-    expect(await dock.count()).toBe(0); // the Chat panel's handle is gone with the dismissed run
     await tab('Blocks').click();
     expect(await page.locator('.blk .sstate').count()).toBe(0);
-    expect(await dock.count()).toBe(0);
+    expect(await page.locator('.ebar .sx-ended-words').count()).toBe(0);
     // a dismissed run offers no Show in Chat: the block ran in it, but the file no longer shows that run
     await page.locator('.blk[data-id="plan"]').click({ button: 'right' });
     await page.getByRole('menu').waitFor();
@@ -456,7 +496,7 @@ describe.skipIf(skip)('live run e2e', () => {
     const pan = async (dx: number, dy: number) => {
       const s = await page.evaluate(`(() => {
         const v = document.querySelector('.sx-view'), r = v.getBoundingClientRect();
-        for (let y = r.top + 60; y < r.bottom - 60; y += 20) for (let x = r.right - 30; x > r.left + 30; x -= 20) if (document.elementFromPoint(x, y) === v) return { x, y };
+        for (let y = r.top + 60; y < r.bottom - 8; y += 20) for (let x = r.right - 30; x > r.left + 30; x -= 20) if (document.elementFromPoint(x, y) === v) return { x, y };
         return null;
       })()`) as { x: number; y: number } | null;
       expect(s).not.toBeNull();
@@ -465,64 +505,81 @@ describe.skipIf(skip)('live run e2e', () => {
       await page.mouse.move(Math.max(5, s!.x + dx), Math.max(5, s!.y + dy), { steps: 6 });
       await page.mouse.up();
     };
-    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+    // blocks are 430 px wide now: a third step makes one wider than the view, and a block that does not fit cannot be `inside`
+    for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
     for (let i = 0; i < 6 && !(await apart('plan')); i++) await pan(-250, -150);
     expect(await apart('plan')).toBe(true);
     expect(await note(/Stopped following/).count()).toBe(0); // no run is going: moving the camera is not "stopping Follow"
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await dockCard('tool').waitFor();
-    const follow = dock.getByRole('button', { name: 'Follow', exact: true });
+    await runBtn().click();
+    const follow = page.getByRole('button', { name: 'Follow', exact: true });
+    await follow.waitFor();
     await expect.poll(() => inside('plan')).toBe(true);
+    expect(await follow.getAttribute('aria-pressed')).toBe('true');
+    // pressing Follow while it is pressed turns it off: the press in the zoom bar is not a camera move that undoes the click
+    await follow.click();
+    expect(await follow.getAttribute('aria-pressed')).toBe('false');
+    await follow.click();
     expect(await follow.getAttribute('aria-pressed')).toBe('true');
     await pan(80, 0);
     await expect.poll(() => follow.getAttribute('aria-pressed')).toBe('false');
-    await note(/^Stopped following the run\./).waitFor();
+    expect(await note(/Stopped following/).count()).toBe(0);   // the Follow button says it, no note
     // a reload starts following again (Follow is a page choice, not a stored one); a press in the view stops it once more
     await page.reload();
-    await dockCard('tool').waitFor();
     await expect.poll(() => follow.getAttribute('aria-pressed')).toBe('true');
     await pan(80, 0);
     await expect.poll(() => follow.getAttribute('aria-pressed')).toBe('false');
     for (let i = 0; i < 8 && !(await apart('gate-1')); i++) await pan(-250, -250); // the next stop stands outside the view
     expect(await apart('gate-1')).toBe(true);
+    // answer on Chat until the gate shows; Follow stays a page choice, so it stays off
+    await toQuestion();
     await expect.poll(async () => {
-      if (await chip('gate-1', 'waiting').isVisible()) return true;
-      const allow = dockCard('tool').getByRole('button', { name: 'Allow', exact: true });
+      if (await card('gate').isVisible()) return true;
+      const allow = card('tool').getByRole('button', { name: 'Allow', exact: true });
       if (await allow.isVisible()) await allow.click({ timeout: 2000 }).catch(() => undefined);
       return false;
     }, { timeout: 30_000 }).toBe(true);
-    // Follow off: the running block was not brought along. Follow on again brings it.
-    expect(await apart('gate-1')).toBe(true);
+    await tab('Blocks').click();
+    await chip('gate-1', 'waiting').waitFor();
+    // Follow off: the running block was not brought along (the log under the running block came and went, so the blocks below it moved: it may stand partly in view). Follow on again brings it.
+    expect(await inside('gate-1')).toBe(false);
     await follow.click();
     expect(await follow.getAttribute('aria-pressed')).toBe('true');
     await expect.poll(() => inside('gate-1')).toBe(true);
-    await dockCard('gate').getByRole('button', { name: 'Approve', exact: true }).click();
+    await toQuestion();
+    await card('gate').getByRole('button', { name: 'Approve', exact: true }).click();
+    await tab('Blocks').click();
     await chip('gate-2', 'waiting').waitFor();
-    await dockCard('gate').getByRole('button', { name: 'Approve', exact: true }).click();
-    await dock.getByRole('status').getByText('Done ·', { exact: false }).waitFor();
+    await toQuestion();
+    await card('gate').getByRole('button', { name: 'Approve', exact: true }).click();
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
+    await tab('Blocks').click();
+    await page.locator('.ebar [role="status"]').getByText('Done ·', { exact: false }).waitFor();
 
     // L5. Two sessions at once: B waits on a gate while A sits finished. Neither shows the other's run; the page title counts the waiting one.
     const sid = () => page.evaluate(`new URLSearchParams(location.hash.slice(1)).get('s')`) as Promise<string>;
-    const goA = () => rail.locator('.group', { has: page.locator('header', { hasText: path.basename(folderA) }) }).locator('button.item').click();
+    const goA = async () => { await sessions(); await rail.locator('.group', { has: page.locator('header', { hasText: path.basename(folderA) }) }).locator('button.item').click(); };
     const idA = await sid();
     await page.keyboard.press('ControlOrMeta+O');
     await expect.poll(sid).not.toBe(idA);
     const idB = await sid();
     await tab('Blocks').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^other$/ }) }).click();
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await dockCard('trust').getByRole('button', { name: 'Trust', exact: true }).click();
-    await dockCard('gate').waitFor();
+    await runBtn('other').click();
+    await toQuestion();
+    await card('trust').getByRole('button', { name: 'Trust', exact: true }).click();
+    await card('gate').waitFor();
+    await tab('Blocks').click();
     await chip('gate-1', 'waiting').waitFor();
     await expect.poll(() => page.title()).toBe('(1) waiting · Reins');
     // A, finished: its own run, none of B's
     await goA();
     expect(await sid()).toBe(idA);
     await tab('Blocks').click();
-    await dock.getByRole('status').getByText('Done ·', { exact: false }).waitFor();
+    await page.locator('.ebar [role="status"]').getByText('Done ·', { exact: false }).waitFor();
     await chip('plan', 'done').waitFor();
-    await dock.getByRole('button', { name: 'Show the run' }).waitFor(); // B's dock was open: that choice stays with B
-    expect(await dockCard('gate').count()).toBe(0);
+    expect(await runline.count()).toBe(0); // B's question is B's: A shows no run line
+    expect(await card('gate').count()).toBe(0);
     expect(await page.locator('.blk[data-id="solo"]').count()).toBe(0);
     expect(await page.title()).toBe('(1) waiting · Reins'); // B's, seen from A
     await tab('Chat').click();
@@ -550,62 +607,47 @@ describe.skipIf(skip)('live run e2e', () => {
       for (const word of (await k.innerText()).toLowerCase().split(/[\s·]+/).filter((x) => /^[a-z]{3,}$/.test(x))) expect(name, `knot name "${name}" lacks "${word}"`).toContain(word);
     }
     await tab('Blocks').click();
-    await dockCard('gate').waitFor();
-    await dock.getByRole('status').getByText('Waiting for you', { exact: false }).waitFor();
-    expect(await dock.getByRole('status').innerText()).not.toContain('Done');
+    await runline.getByText('Waiting for you', { exact: false }).waitFor();
+    expect(await runline.getByRole('status').innerText()).not.toContain('Done');
     await chip('solo', 'done').waitFor();
     expect(await page.locator('.blk[data-id="plan"]').count()).toBe(0);
-    expect(await dock.locator('[aria-live], [role="alert"]').count()).toBe(0);
-    expect(await dock.locator('[role="status"]').count()).toBe(1);
+    expect(await page.locator('.runline [aria-live], .runline [role="alert"], .ebar [aria-live], .ebar [role="alert"]').count()).toBe(0);
+    expect(await page.locator('.runline [role="status"], .ebar [role="status"]').count()).toBe(1); // one live region on the surface
     // reload with B waiting: the title comes back from the replay
     await page.reload();
     await expect.poll(() => page.title()).toBe('(1) waiting · Reins');
     expect(await sid()).toBe(idB);
     if ((await tab('Blocks').getAttribute('aria-selected')) !== 'true') await tab('Blocks').click();
-    await dockCard('gate').waitFor();
-    // Escape in the steer box does not clear the canvas selection
-    const steerB = dock.getByRole('textbox', { name: 'Steer the agent' });
+    await runline.getByText('Waiting for you · gate question').waitFor();
     await page.locator('.blk[data-id="solo"]').click();
     await expect.poll(() => page.locator('.blk[data-id="solo"].sx-sel').count()).toBe(1);
-    await steerB.focus();
-    await steerB.press('Escape');
-    expect(await page.locator('.blk[data-id="solo"].sx-sel').count()).toBe(1);
-    // keyboard: from the canvas back to the dock's toggle (Shift+Tab), Enter toggles it, Tab reaches the steer box
-    const focused = (re: string) => page.evaluate(`!!document.activeElement && new RegExp(${JSON.stringify(re)}).test(document.activeElement.closest('.sx-dockline') ? document.activeElement.textContent : document.activeElement.getAttribute('aria-label') ?? '')`);
-    await page.locator('[aria-label="Workspace"]').focus();
-    let back = 0;
-    while (!(await focused('the run$')) && back++ < 8) await page.keyboard.press('Shift+Tab');
-    expect(back).toBeLessThanOrEqual(8);
-    const toggle = dock.getByRole('button', { name: /the run$/ });
-    const wasOpen = await toggle.getAttribute('aria-expanded');
-    await page.keyboard.press('Enter');
-    await expect.poll(() => toggle.getAttribute('aria-expanded')).not.toBe(wasOpen);
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await page.keyboard.press('Enter');
-    await expect.poll(() => toggle.getAttribute('aria-expanded')).toBe('true');
-    let fwd = 0;
-    while (!(await focused('^Steer the agent$')) && fwd++ < 6) await page.keyboard.press('Tab');
-    expect(await focused('^Steer the agent$')).toBe(true);
-    // Stop in B: B's title and dock change, A's do not
-    await dockCard('gate').getByRole('button', { name: 'Stop', exact: true }).click();
-    await dock.getByRole('status').getByText('Stopped at `gate-1`', { exact: false }).waitFor();
+    // Stop in B: B's title and words change, A's do not (the gate card has its own Stop)
+    await toQuestion();
+    await card('gate').getByRole('button', { name: 'Stop', exact: true }).click();
+    await tab('Blocks').click();
+    await page.locator('.ebar [role="status"]').getByText('Stopped at `gate-1`', { exact: false }).waitFor();
     await expect.poll(() => page.title()).toBe('Reins');
     await goA();
     expect(await sid()).toBe(idA);
     await tab('Blocks').click();
-    await dock.getByRole('status').getByText('Done ·', { exact: false }).waitFor();
-    expect(await dock.getByRole('status').innerText()).not.toContain('Stopped');
+    await page.locator('.ebar [role="status"]').getByText('Done ·', { exact: false }).waitFor();
+    expect(await page.locator('.ebar [role="status"]').innerText()).not.toContain('Stopped');
 
-    // L7. A refused start says so in the dock, and Dismiss takes the words away with the run.
+    // L7. A refused start says so in the toolbar (it outlives the trip to Chat to answer), and Dismiss takes the words away with the run.
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^decl$/ }) }).click();
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await dockCard('trust').getByRole('button', { name: "Don't trust", exact: true }).click();
-    await dock.getByRole('status').getByText('The run did not start: The playbook is not trusted, so it did not run.', { exact: false }).waitFor();
-    await dock.getByRole('button', { name: 'Dismiss', exact: true }).click();
-    expect(await dock.count()).toBe(0);
+    await runBtn('decl').click();
+    await toQuestion();
+    await card('trust').getByRole('button', { name: "Don't trust", exact: true }).click();
+    await tab('Blocks').click();
+    await page.locator('.ebar [role="status"]').getByText('The run did not start: The playbook is not trusted, so it did not run.', { exact: false }).waitFor();
+    await page.locator('.ebar').getByRole('button', { name: 'Dismiss', exact: true }).click();
+    expect(await page.locator('.ebar .sx-ended-words').count()).toBe(0);
 
     // LA. Switch the model while idle: the note, a reload keeps it, the next process resumes on it, its cost is its own share.
     // The estimate depends on list prices; this step tests the switch, not the limit.
     store!.putSetting('switchApprovalUsd', 100);
+    await tab('Chat').click(); // the pickers are in the composer
     const model = page.getByRole('combobox', { name: 'Model', exact: true });
     expect(await model.inputValue()).toBe('claude-code:claude-sonnet-5-5');
     expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.1', 'Other model...']);
@@ -649,12 +691,13 @@ describe.skipIf(skip)('live run e2e', () => {
     // LP. Compress: the button sends /compact on the switched model's process, the feed says how many tokens of conversation remain
     // (the fixture's post_tokens 4,795 through tokens()), the meter shows that figure as a lower bound, the cost rises; /compress does the same.
     const c1 = await costOf();
-    const head = page.locator('.chead');
-    await head.getByRole('button', { name: 'Compress', exact: true }).click();
+    const bar = page.locator('.statusbar');
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Compress context' }).click();
     const row = page.locator('.sx-compacted');
     await expect.poll(() => row.count()).toBe(1);
     expect(await row.innerText()).toBe('Compressed: 5k tokens of conversation remain; the next reply measures the full context.');
-    await head.getByText('Context ≥5k / 1M', { exact: true }).waitFor();
+    await bar.getByText('Context ≥5k / 1M', { exact: true }).waitFor();
     await expect.poll(costOf, { timeout: W }).toBeGreaterThan(c1);
     const entries = fake.log();
     expect(entries.filter((e) => e.kind === 'user').at(-1).text).toBe('/compact');
@@ -666,42 +709,47 @@ describe.skipIf(skip)('live run e2e', () => {
     // LM. A workflow's model block: the switch card inside the run says which block asked; Switch resumes the same session on that model;
     // the 0.01 slice is used up by the first reply (fake-claude plays the 0.0640898 turn), so the usd card asks; Stop ends with the per-model receipt.
     store!.putSetting('switchApprovalTokens', 1000);
-    await page.locator('.chead .status.idle').waitFor();
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
     await tab('Blocks').click();
+    await playbooks();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^models$/ }) }).click();
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await dockCard('trust').getByRole('button', { name: 'Trust', exact: true }).click();
-    const modelQ = dockCard('switch');
+    await runBtn('models').click();
+    await toQuestion();
+    await card('trust').getByRole('button', { name: 'Trust', exact: true }).click();
+    const modelQ = card('switch');
     await modelQ.waitFor();
     expect(await modelQ.locator('.qdetail').innerText()).toMatch(/Asked by the playbook's model block `model-1`\.$/);
-    await dock.getByRole('status').getByText('Waiting for you · switch question', { exact: false }).waitFor();
+    await runline.getByText('Waiting for you · switch question', { exact: false }).waitFor(); // on Chat the feed holds the live region
     const spawnsBefore = fake.log().filter((e) => e.kind === 'args').length;
     await modelQ.getByRole('button', { name: 'Switch', exact: true }).click();
-    const usdQ = dockCard('usd');
+    const usdQ = card('usd');
     await usdQ.waitFor();
-    await page.getByText('Over: block USD', { exact: false }).first().waitFor();
     expect(await usdQ.locator('.qdetail').innerText()).toMatch(/^Block `model-1` has used \$0\.0641 of its \$0\.01\./);
     const runSpawns = fake.log().filter((e) => e.kind === 'args');
     expect(runSpawns.length).toBeGreaterThan(spawnsBefore);
     expect(runSpawns.at(-1).args).toEqual(expect.arrayContaining(['--resume', '--model', 'claude-opus-5-5']));
     await usdQ.getByRole('button', { name: 'Stop', exact: true }).click();
-    const models = dock.locator('.sx-dockreceipt > div', { has: page.locator('dt', { hasText: /^models$/ }) }).locator('dd');
+    const receiptOf = (name: string) => page.getByRole('region', { name: `Receipt for ${name}` }).last();
+    const models = receiptOf('models').locator('div', { has: page.locator('dt', { hasText: /^models$/ }) }).locator('dd');
     await models.waitFor();
     expect(await models.innerText()).toBe('Opus 5.5 $0.0641 (1 turn)');
 
     // LS-sub. A subagent block: it runs in a process of its own on its own model under Claude's spending cap, its result goes to the next
     // phase as a note quoted as data, and the run's receipt, the feed and the block's money say what it spent. The run ends by itself:
     // every wait is on the receipt row, never a timer. fake-claude's turn index is per process, so the subagent's process plays P (0.0640898).
-    await tab('Blocks').click();
-    await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^sub$/ }) }).click();
+    await tab('Chat').click();
     expect(await model.inputValue()).toBe('claude-code:claude-opus-5-5');
+    await tab('Blocks').click();
+    await playbooks();
+    await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^sub$/ }) }).click();
     const spawnsAtSub = fake.log().filter((e) => e.kind === 'args').length;
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await dockCard('trust').getByRole('button', { name: 'Trust', exact: true }).click();
-    const subs = dock.locator('.sx-dockreceipt > div', { has: page.locator('dt', { hasText: /^subagents$/ }) }).locator('dd');
+    await runBtn('sub').click();
+    await toQuestion();
+    await card('trust').getByRole('button', { name: 'Trust', exact: true }).click();
+    const subs = receiptOf('sub').locator('div', { has: page.locator('dt', { hasText: /^subagents$/ }) }).locator('dd');
     await subs.waitFor();
     expect(await subs.innerText()).toBe('research $0.0641 (1 turn)');
-    const subModels = dock.locator('.sx-dockreceipt > div', { has: page.locator('dt', { hasText: /^models$/ }) }).locator('dd');
+    const subModels = receiptOf('sub').locator('div', { has: page.locator('dt', { hasText: /^models$/ }) }).locator('dd');
     expect(await subModels.innerText()).toContain('Haiku 5.5 $0.0641 (1 turn)');
     const subArgs = fake.log().filter((e) => e.kind === 'args').slice(spawnsAtSub).map((e) => e.args as string[]).filter((a) => a.includes('--max-budget-usd'));
     expect(subArgs).toHaveLength(1);

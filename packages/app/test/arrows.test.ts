@@ -91,7 +91,7 @@ describe('the against arrow', () => {
     expect(lanes([a], ['v', 'build']).get(`v/${AGAINST}`)).toBe(0);
     const html = renderToStaticMarkup(createElement(LinkLayer, { arrows: [a], then: [], rects: new Map([['v', { x: 0, y: 0, w: 100, h: 20 }], ['build', { x: 0, y: 60, w: 100, h: 20 }]]), lanes: new Map() }));
     expect(html).toContain('against link from v to build');
-    expect(html).toContain('#5aa9e6');
+    expect(html).toContain('var(--mem)');
     expect(html).toContain('>against</text>');
   });
 });

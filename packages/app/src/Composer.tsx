@@ -2,11 +2,13 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { Diagnostic } from '@reins/core';
 import type { TagEntry } from '@reins/server/tags.js';
 import { ApiError, get, post, sendCard } from './api.js';
+import { Icon } from './icons.js';
 import { chipsToTags, missingArg, pickerFor, takeTag, type Chip } from './tags.js';
 
 interface Listed { path: string; name: string; scope: string }
 
-export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar }: { id: string; cwd: string; busy: boolean; locked?: boolean; catalogue: TagEntry[]; takeRefill: (input: string) => string; bar?: ReactNode }) {
+/** Chips (model, reasoning, auto-approve) come in as `bar`. `runLine`: the run line shows, so it has the Stop and the words say the run. */
+export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, runLine }: { id: string; cwd: string; busy: boolean; locked?: boolean; catalogue: TagEntry[]; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean }) {
   const [text, setText] = useState('');
   const [chips, setChips] = useState<Chip[]>([]);
   const [caret, setCaret] = useState(0);
@@ -14,6 +16,7 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar }: 
   const [dismissed, setDismissed] = useState(false);
   const [notice, setNotice] = useState<{ error: string; diagnostics?: Diagnostic[] } | null>(null);
   const [runList, setRunList] = useState<Listed[] | null>(null);
+  const [sending, setSending] = useState(false); // one request at a time: Enter twice is one card
   const box = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -39,10 +42,13 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar }: 
     requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(r.caret, r.caret); });
   };
 
+  // text typed since the send stays
+  const sent = (body: string) => { setText((t) => (t.trim() === body ? '' : t)); };
   async function send() {
     const body = text.trim();
-    if (!body) return;
+    if (!body || sending) return;
     setNotice(null);
+    setSending(true);
     try {
       if (body === '/run') {
         const r = await get<{ workflows: Listed[] }>(`/api/workflows?cwd=${encodeURIComponent(cwd)}`);
@@ -59,16 +65,22 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar }: 
         if (missing) return flash(`#${missing} needs an argument`);
         await post(`/api/sessions/${id}/message`, { text: body, ...(chips.length ? { tags: chipsToTags(chips) } : {}) });
       }
-      setText('');
+      sent(body);
       setChips([]);
       setRunList(null);
     } catch (e) {
       fail(e);
+    } finally {
+      setSending(false);
     }
   }
 
-  const card = (kind: 'now' | 'stop') =>
-    sendCard(id, kind, kind === 'stop' ? '' : text.trim()).then(() => { if (kind === 'now') setText(''); }).catch(fail);
+  const card = (kind: 'now' | 'stop') => {
+    if (sending) return;
+    const body = kind === 'stop' ? '' : text.trim();
+    setSending(true);
+    sendCard(id, kind, body).then(() => { if (kind === 'now') sent(body); }).catch(fail).finally(() => setSending(false));
+  };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (picker) {
@@ -125,17 +137,18 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar }: 
       )}
       <textarea
         ref={box} id="chat-input" aria-label="Message" rows={2} value={text} disabled={locked}
-        placeholder={busy ? 'Steer the agent (sent as a card)…' : 'Message, #tag, or /run'}
+        placeholder={runLine ? 'Steer the run…' : busy ? 'Steer the agent…' : 'Message, #tag, or /run'}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(false); }}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onKeyDown={onKey}
       />
-      <div className="composer-bar">
+      <div className="cfoot">
         {bar}
-        <span className="hint">Enter sends · Shift+Enter is a new line</span>
-        {busy && <button disabled={!text.trim()} onClick={() => void card('now')}>Now</button>}
-        {busy && <button className="danger" onClick={() => void card('stop')}>Stop</button>}
-        <button className="primary" disabled={locked || !text.trim()} onClick={() => void send()}>Send</button>
+        <span className="grow" />
+        {busy && <span className="t3 cnote">Sent as a card</span>}
+        {busy && text.trim() && <button className="cchip" disabled={sending} onClick={() => void card('now')}>Now</button>}
+        {busy && !runLine && <button className="cchip stop" disabled={sending} onClick={() => void card('stop')}><Icon name="stop" />Stop</button>}
+        <button className="send" aria-label="Send" title="Send" disabled={locked || sending || !text.trim()} onClick={() => void send()}><Icon name="up" /></button>
       </div>
       {notice && (
         <div className="bad" role="alert">

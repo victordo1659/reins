@@ -1,24 +1,27 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TagEntry } from '@reins/server/tags.js';
 import { post } from './api.js';
-import { dollars, UNKNOWN_TITLE } from './unknown.js';
 import { Composer } from './Composer.js';
 import type { EditorState, Tab } from './editorState.js';
 import { Feed } from './FeedView.js';
 import { feed } from './feed.js';
 import type { Actions } from './rows.js';
-import { RunDock, type Surface } from './RunDock.js';
-import { PHASE, runView, thinkingHeads, thinkingNow } from './runState.js';
+import { Icon } from './icons.js';
+import { RunLine } from './RunLine.js';
+import { didNotStart, runView, thinkingHeads, thinkingNow } from './runState.js';
 import { TextTab } from './TextTab.js';
-import { mergeOutput, openQuestions, title, type Sess } from './state.js';
+import { mergeOutput, openQuestions, type Sess } from './state.js';
 import { OptionPicker } from './OptionPicker.js';
+import { TitleBar } from './TitleBar.js';
+import { problemOf } from './shell.js';
+import { shareName } from './ShareWorkflow.js';
 import type { Engines } from './ProviderBanner.js';
-import { compressBlock, compressBusy, contextWords, effortBlock, hasReplied, modelGroups, pickerBlock, shownEffort, shownModel, usableProvider, usageOf, windowOf } from './usage.js';
+import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pickerBlock, shownEffort, shownModel, usableProvider, usageOf } from './usage.js';
 
 export type Provider = { id: string; label: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string }>; models: Array<{ id: string; label: string; window?: number }> };
 
-export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, restore, onState, onDirty, onError }: {
-  sess: Sess; catalogue: TagEntry[]; providers: Provider[]; engines?: Engines; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void;
+export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null }: {
+  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; engines?: Engines; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
 }) {
@@ -26,9 +29,15 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
   const log = useRef<HTMLDivElement>(null);
   const [stick, setStick] = useState(true);
   const [fresh, setFresh] = useState(false);
-  const [dockOpen, setDockOpen] = useState<Record<Surface, boolean>>({ chat: false, blocks: false }); // the panel's body is open or closed per surface
+  // the Playbook tab comes back to the view it was left on: Visual or Code
+  const lastView = useRef<Exclude<Tab, 'chat'>>(restore?.tab && restore.tab !== 'chat' ? restore.tab : 'blocks');
+  if (tab !== 'chat') lastView.current = tab;
   // ponytail: Dismiss is in memory; a reload shows the last run's marks again.
   const [dismissed, setDismissed] = useState<string>();
+  const [starting, setStarting] = useState<{ seq: number }>(); // a Run was pressed and run_started has not come back; here, so the words outlive the Playbook tab
+  const [following, setFollowing] = useState(true); // the Playbook keeps the running block in view; a new Run follows again
+  const [dirty, setDirty] = useState(false);
+  const [asked, setAsked] = useState(0); // the run line on the Playbook tab asked to go to the question
   const [open, setOpen] = useState<Record<string, boolean>>({}); // the user's open / closed choice per knot, in memory
   const [reveal, setReveal] = useState<{ runId: string; id: string; n: number }>();
   const [focus, setFocus] = useState<{ key: string; n: number }>();
@@ -41,8 +50,6 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
   const efforts = providers.find((p) => p.id === sess.engine)?.efforts ?? [];
   const level = shownEffort(sess, providers) ?? '';
   const sessionEffort = { id: level, label: `${efforts.find((e) => e.id === level)?.label ?? level} (session)` };
-  // The stream's window wins; the catalog's (from /api/state) only fills a gap.
-  const ctx = contextWords(usage, windowOf(providers, sess.engine, shown));
   const asking = openQuestions(sess).some((r) => (r.data as { kind?: string }).kind === 'switch');
   // every working provider's models, the session's first: `provider:model` here; the Blocks tab keeps the session's own models as plain ids
   const usable = (id: string) => usableProvider(id, sess.installed, engines);
@@ -56,11 +63,25 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
     replied: hasReplied(sess.rows),
   });
   const run = useMemo(() => runView(sess), [sess]);
-  // the panel shows for a run that is live or just ended, not for a plain turn (busy) or a run the user dismissed
-  const chatPanel = run.phase !== 'none' && run.phase !== 'busy' && !(run.runId === dismissed && PHASE[run.phase].ended);
   const f = useMemo(() => feed(rows, run, new Set(sess.open)), [rows, run, sess.open]);
   // only the head of a thinking burst draws; it says "thinking…" while it is the newest engine row of a busy session
   const thinking = useMemo(() => { const now = thinkingNow(sess.rows); return { heads: thinkingHeads(sess.rows), ...(busy && now ? { now: now.seq } : {}) }; }, [sess]);
+
+  useEffect(() => {
+    if (starting && sess.rows.some((r) => r.seq > starting.seq && r.type === 'run_started')) setStarting(undefined);
+  }, [sess.rows, starting]);
+  const refused = starting && didNotStart(sess.rows, starting.seq);
+  const startWords = refused ? refused === 'The run did not start.' ? refused : `The run did not start: ${refused}` : starting ? 'Starting the run…' : undefined;
+  // one Run for both tabs: the open playbook's file, hidden (not disabled) while a run or a chat turn is going or the buffer is unsaved
+  const file = restore?.workflow;
+  const runFile = file && !busy && !dirty && (!starting || refused) ? {
+    name: shareName(file),
+    go: () => {
+      setStarting({ seq: sess.lastSeq });
+      setFollowing(true);
+      return post(`${base}/run`, { path: file }).then(() => { if (tab === 'text') onTab('chat'); }).catch((e) => { setStarting(undefined); onError(e.message); });
+    },
+  } : undefined;
 
   const act: Actions = {
     answer: async (questionId, answer) => { await post(`${base}/answer`, { questionId, answer }); },
@@ -93,6 +114,16 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
     setFocus(undefined);
   }, [focus?.n, tab]);
 
+  // Go to the question from the Playbook tab: Chat opens and the question's first button takes the focus, once. Here for the same reason.
+  useEffect(() => {
+    if (!asked || tab !== 'chat') return;
+    const q = run.open[0]?.data as { id?: string } | undefined;
+    const el = q?.id === undefined ? undefined : log.current?.querySelector<HTMLElement>(`[data-qid="${CSS.escape(q.id)}"] button`);
+    el?.scrollIntoView({ block: 'nearest' });
+    el?.focus({ preventScroll: true });
+    setAsked(0);
+  }, [asked, tab]);
+
   useLayoutEffect(() => {
     const el = log.current;
     if (!el) return;
@@ -112,41 +143,13 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
 
   return (
     <main className="chat">
-      <header className="chead">
-        <div>
-          <h2>{title(sess)}</h2>
-          <div className="faint" title={sess.cwd}>{sess.cwd}</div>
-        </div>
-        <span className={`status ${sess.status}`}><span className={`dot ${sess.status}`} /> {sess.status}</span>
-        <label className="sx-model">
-          Model
-          <OptionPicker label="Model" options={modelList} value={sess.engine ? `${sess.engine}:${shown}` : shown} disabled={block !== undefined} other={{ ...(sess.engine ? { own: sess.engine } : {}) }}
-            title={block ?? (usage ? `In use: ${usage.model}` : undefined)}
-            onChange={(v) => post(`${base}/settings`, { model: v }).catch((err) => onError(err.message))} />
-        </label>
-        <label className="sx-model">
-          Reasoning
-          <OptionPicker label="Reasoning" options={efforts} value={level} disabled={effortOff !== undefined || sess.missing !== undefined} title={sess.missing ?? effortOff}
-            onChange={(v) => post(`${base}/settings`, { effort: v }).catch((err) => onError(err.message))} />
-        </label>
-        <span className="sx-ctx" title={ctx.title}>{ctx.text}</span>
-        <button className="sx-compress" disabled={cb !== undefined} title={cb ?? 'Summarise the conversation so far to free context. It costs one model call.'}
-          onClick={() => post(`${base}/compress`).catch((e) => onError(e.message))}>Compress</button>
-        <span className="faint" aria-label="Session cost" title={sess.costUnknown ? UNKNOWN_TITLE : undefined}>{dollars(sess.cost, 4, sess.costUnknown)}</span>
-        <label className="switch">
-          <input type="checkbox" checked={sess.autoApprove} onChange={(e) => post(`${base}/settings`, { autoApprove: e.target.checked }).catch((e) => onError(e.message))} />
-          Auto-approve
-        </label>
-        <button disabled={sess.status === 'closed'} onClick={() => { if (window.confirm('Close this session?')) post(`${base}/close`).catch((e) => onError(e.message)); }}>Close</button>
-      </header>
-      <div className="tabs" role="tablist">
-        {(['chat', 'blocks', 'text'] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => onTab(t)}>{{ chat: 'Chat', blocks: 'Blocks', text: 'Text' }[t]}</button>
-        ))}
-      </div>
+      <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} run={runFile} compress={cb} onRename={onRename}
+        onCompress={() => { post(`${base}/compress`).catch((e) => onError(e.message)); }}
+        onClose={() => { if (window.confirm('Close this session?')) post(`${base}/close`).catch((e) => onError(e.message)); }} />
       {tab === 'chat' ? (
         <>
-          <Feed f={f} sess={sess} run={run} act={act} thinking={thinking} open={open} logRef={log}
+          <RunLine run={run} sess={sess} live={false} />
+          <Feed runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(engines, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;
@@ -156,14 +159,33 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
             }} />
           {fresh && <button className="pill" onClick={() => { setStick(true); setFresh(false); log.current!.scrollTop = log.current!.scrollHeight; }}>Jump to live ↓</button>}
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
-          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} catalogue={catalogue} takeRefill={takeRefill}
-            bar={chatPanel && <RunDock run={run} sess={sess} act={act} surface="chat" match following={false}
-              open={dockOpen.chat} onOpen={(o) => setDockOpen((d) => ({ ...d, chat: o }))} onJump={() => onTab('blocks')} onDismiss={() => setDismissed(run.runId)} />} />
+          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} catalogue={catalogue} takeRefill={takeRefill} runLine={run.live || run.open.length > 0}
+            bar={<>
+              <span className="cchip pick">
+                <OptionPicker label="Model" options={modelList} value={sess.engine ? `${sess.engine}:${shown}` : shown} disabled={block !== undefined} other={{ ...(sess.engine ? { own: sess.engine } : {}) }}
+                  title={block ?? (usage ? `In use: ${usage.model}` : undefined)}
+                  onChange={(v) => post(`${base}/settings`, { model: v }).catch((err) => onError(err.message))} />
+                <Icon name="down" />
+              </span>
+              <span className="cchip pick">
+                <OptionPicker label="Reasoning" options={efforts} value={level} disabled={effortOff !== undefined || sess.missing !== undefined} title={sess.missing ?? effortOff}
+                  onChange={(v) => post(`${base}/settings`, { effort: v }).catch((err) => onError(err.message))} />
+                <Icon name="down" />
+              </span>
+              <label className="cchip sw" title="Run commands and edits without asking">
+                <input type="checkbox" role="switch" checked={sess.autoApprove} onChange={(e) => post(`${base}/settings`, { autoApprove: e.target.checked }).catch((e) => onError(e.message))} />
+                <span className="knob" aria-hidden="true" />
+                Auto-approve
+              </label>
+            </>} />
         </>
       ) : (
-        restore === undefined ? <p className="hint">Loading…</p>
-          : <TextTab view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} run={run} act={act} restore={restore} onState={onState} onDirty={onDirty} onRun={() => onTab('chat')}
-            reveal={reveal} onRevealed={() => setReveal(undefined)} onChat={onChat} dockOpen={dockOpen.blocks} onDockOpen={(o) => setDockOpen((d) => ({ ...d, blocks: o }))} dismissed={dismissed} onDismiss={setDismissed} />
+        <>
+          <RunLine run={run} sess={sess} live onError={onError} onQuestion={() => { setAsked((n) => n + 1); onChat(); }} />
+          {restore === undefined ? <p className="hint">Loading…</p>
+            : <TextTab slot={slot} problems={problems} view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} run={run} act={act} restore={restore} onState={onState} onDirty={(d) => { setDirty(d); onDirty(d); }}
+              reveal={reveal} onRevealed={() => setReveal(undefined)} onChat={onChat} starting={startWords} following={following} setFollowing={setFollowing} dismissed={dismissed} onDismiss={(id) => { setStarting(undefined); setDismissed(id); }} />}
+        </>
       )}
     </main>
   );

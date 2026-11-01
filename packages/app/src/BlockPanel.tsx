@@ -66,11 +66,11 @@ const INPUTS: Record<Field['input'], (p: InputProps) => JSX.Element> = {
     );
   },
   mode: ({ label, value, commit }) => (
-    <label className="bfield">{label}
-      <select value={value} onChange={(e) => commit(e.target.value)}>
-        {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-      </select>
-    </label>
+    <div className="bfield">{label}
+      <span className="seg" role="group" aria-label={label}>
+        {MODES.map((m) => <button key={m.value} aria-pressed={m.value === value} onClick={() => commit(m.value)}>{m.label}</button>)}
+      </span>
+    </div>
   ),
   step: ({ label, value, ids, commit }) => (
     <label className="bfield">{label}
@@ -127,7 +127,6 @@ export function BlockPanel({ step, all, cond, turn, rev, models, efforts, sessio
   return (
     <aside className="bpanel" aria-label="Block panel">
       <h3>{step.kind} <span className="faint">{id}</span></h3>
-      <button className="danger" onClick={onDelete}>Delete</button>
       {onShowInChat && <button onClick={onShowInChat}>Show in Chat</button>}
 
       {k.fields.map((f) => (
@@ -138,7 +137,7 @@ export function BlockPanel({ step, all, cond, turn, rev, models, efforts, sessio
       {cond !== undefined && (
         <div className="bfield">Condition
           <code>{cond}</code>
-          <button onClick={onEditInText}>Edit in Text</button>
+          <button onClick={onEditInText}>Edit in Code</button>
         </div>
       )}
 
@@ -170,6 +169,8 @@ export function BlockPanel({ step, all, cond, turn, rev, models, efforts, sessio
         <h4>What the agent receives</h4>
         <pre className="turn">{turn ?? 'This step sends no turn.'}</pre>
       </section>
+
+      <button className="remove" onClick={onDelete}>Delete</button>
     </aside>
   );
 }
@@ -185,8 +186,8 @@ export function WorkflowPanel({ w, rev, onEdit }: { w: Workflow; rev: unknown; o
   );
 }
 
-// ponytail: the budget form edits through the model, so the file is reprinted as in Blocks (comments and custom order go,
-// after the existing confirm); a line edit of the front-matter would keep them in Text.
+// ponytail: the budget form edits through the model, so the file is reprinted as in Visual (comments and custom order go,
+// after the existing confirm); a line edit of the front-matter would keep them in Code.
 export function BudgetFields({ w, rev, onEdit }: { w: Workflow; rev: unknown; onEdit: (fn: (w: Workflow) => Workflow) => void }) {
   const b = w.budget;
   const [bad, setBad] = useState('');

@@ -20,6 +20,7 @@ import { addWorktrees, cleanRun, installAll, mergeRun, preflight, repoOf, type R
 import { ENDED, recover } from './recover.js';
 import { loadWorkflow } from './run-cli.js';
 import { kindVersions } from './drive.js';
+import { branchOf, changesOf, diffOf, newFileOf } from './git-changes.js';
 import { openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, priceFor, readSetting, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
@@ -169,7 +170,7 @@ async function parse(req: http.IncomingMessage): Promise<{ b: Body } | { fail: R
 }
 
 const TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
 };
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -722,6 +723,16 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         return ok({ rows: o.store.readLog(s.id,Number(after)) });
       }
       const cwd = s.info().cwd;
+      if (req.method === 'GET' && m[2] === 'branch') return ok({ branch: await branchOf(cwd, children()) });
+      if (req.method === 'GET' && m[2] === 'changes') {
+        const base = o.store.listParallel().find((x) => x.tasks.some((t) => t.sessionId === s.id))?.job?.head ?? 'HEAD';
+        const list = await changesOf(cwd, base, children());
+        const file = url.searchParams.get('file');
+        if (file === null) return ok(list);
+        const f = list.files.find((x) => x.path === file);
+        if (!f) return fail(400, 'file must be a path of the changed files.');
+        return ok(f.untracked ? await newFileOf(cwd, children(), file) : await diffOf(cwd, list.base, children(), file));
+      }
       if (req.method === 'GET' && m[2] === 'workflow') {
         const p = url.searchParams.get('path');
         return p ? readWorkflow(cwd, o.dir, p) : fail(400, 'path must be a non-empty string.');

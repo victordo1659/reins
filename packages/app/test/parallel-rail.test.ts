@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
+import { ParallelGroup } from '../src/ParallelGroup.js';
 import { Rail } from '../src/Rail.js';
 import type { ParallelView } from '../src/parallel.js';
 import type { Sess, State } from '../src/state.js';
@@ -14,10 +15,12 @@ const state: State = { sessions: {
   c: sess('c', { status: 'waiting', cost: 1.1 }), z: sess('z', { cwd: '/other' }),
 } };
 const parallel: ParallelView[] = [{ id: 'p1', title: 'Big run', capUsd: 5, createdAt: 1, tasks: ['a', 'b', 'c'].map((n) => ({ name: n, sessionId: n })) }];
+const group = { state, item: (s: Sess) => createElement('li', { key: s.id }, s.explicitTitle), onStopAll: () => {}, onResumeAll: () => {}, onCap: () => {}, onMerge: () => {}, onClean: () => {} };
 const props = { state, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, onSettings: () => {}, pathBox: null };
 
-describe('Rail parallel group', () => {
-  const html = renderToStaticMarkup(createElement(Rail, { ...props, parallel }));
+describe('ParallelGroup', () => {
+  const html = renderToStaticMarkup(createElement(ParallelGroup, { ...group, parallel }));
+  const rail = renderToStaticMarkup(createElement(Rail, { ...props, parallel }));
 
   it('shows counts, cost against the cap, and the over class', () => {
     expect(html).toContain('2 running · 1 waiting');
@@ -27,9 +30,10 @@ describe('Rail parallel group', () => {
   });
 
   it('keeps a grouped session out of its folder group', () => {
-    expect(html.split('title-a').length - 1).toBe(1);   // only in the parallel group
-    expect(html).not.toContain('title="/w"');            // no folder group for /w
-    expect(html).toContain('title-z');
+    expect(html.split('title-a').length - 1).toBe(1);   // in the parallel group
+    expect(rail).not.toContain('title-a');              // and not in the Sessions list
+    expect(rail).not.toContain('title="/w"');            // no folder group for /w
+    expect(rail).toContain('title-z');
   });
 
   it('has Stop all, Resume all and a labelled cap input', () => {

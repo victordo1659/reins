@@ -20,10 +20,10 @@ export const MENUS: Record<MenuTarget, Item[]> = {
     { label: 'Put back in the stack', act: 'attach', when: (c) => c.free },
     '-',
     { label: 'Show in Chat', act: 'showInChat', when: (c) => c.count === 1 && c.ran },
-    { label: 'Edit in Text', act: 'editInText', when: (c) => c.count === 1 },
+    { label: 'Edit in Code', act: 'editInText', when: (c) => c.count === 1 },
   ],
   loose: [...edit, { label: 'Put into script at the end', act: 'putEnd' }],
-  link: [{ label: 'Delete link', act: 'deleteLink', hint: 'Del' }, { label: 'Edit in Text', act: 'editInText' }],
+  link: [{ label: 'Delete link', act: 'deleteLink', hint: 'Del' }, { label: 'Edit in Code', act: 'editInText' }],
   surface: [
     { label: 'Paste', act: 'paste', hint: 'Ctrl+V', when: (c) => c.clip },
     { label: 'Select all', act: 'selectAll', hint: 'Ctrl+A' },

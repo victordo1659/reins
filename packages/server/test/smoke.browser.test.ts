@@ -4,7 +4,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Locator, type Page } from 'playwright';
 import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
@@ -64,13 +64,36 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     const nameB = path.basename(folderB);
     const rail = page.getByRole('navigation', { name: 'Sessions' });
     const sendText = async (text: string) => { await box.fill(text); await box.press('Enter'); };
-    const idle = () => page.locator('.chead .status.idle').waitFor();
+    const idle = () => page.locator('.statusbar [data-status="idle"]').waitFor();
 
     // 1. the token is gone from the address bar
     await page.goto(srv.url);
+    await page.getByRole('main', { name: 'Agents' }).waitFor();   // no session in the address: the board
+    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
     await rail.waitFor();
     expect(page.url()).not.toContain('token');
     expect(page.url()).not.toContain(srv.token);
+
+    // 1b. the vendored fonts load, and reduced motion turns every animation off
+    const fonts = await page.evaluate(`(async () => {
+      await Promise.all([document.fonts.load('13px Geist'), document.fonts.load('12px "Geist Mono"')]);
+      return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/"/g, ''));
+    })()`);
+    expect(fonts).toEqual(expect.arrayContaining(['Geist', 'Geist Mono']));
+    const spinning = () => page.evaluate(`(() => {
+      const el = document.createElement('div');
+      el.style.animation = 'sx-spin 1s linear infinite'; // CSSOM, not a style attribute: the CSP allows it
+      document.body.append(el);
+      const n = document.getAnimations().filter((a) => a.animationName === 'sx-spin').length;
+      el.remove();
+      return n;
+    })()`);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    expect(await spinning()).toBe(1);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    expect(await spinning()).toBe(0);
+    expect(await page.evaluate('document.getAnimations({ subtree: true }).length')).toBe(0);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
 
     // 2. Ctrl+O creates a session
     await page.keyboard.press('ControlOrMeta+O');
@@ -94,6 +117,8 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await tool.getByRole('button', { name: 'Deny' }).click();
     await page.getByText('answered: n no way').waitFor();
     const edit = page.locator('details.tool', { has: page.locator('summary b', { hasText: /^Edit$/ }) });
+    const fold = page.locator('details.toolrun', { has: edit }); // two tools in a row are one fold
+    if (await fold.count()) await fold.locator('> summary').click();
     await edit.locator('summary').click();
     await edit.locator('pre.result').getByText('The user said no: no way', { exact: false }).waitFor();
     await idle();
@@ -132,11 +157,40 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await log.getByText('what does upload.mjs do?').waitFor();
     expect(await log.getByText('hello from b').count()).toBe(0);
 
-    // 8. the Text tab: new workflow, an error shows on its line, fixed, saved, Run, Trust, the run finishes
+    // The Playbook is one tab with Visual and Code inside it; its list of playbooks is the sidebar's Playbooks view, and Add step is a popover.
+    const playbooks = () => page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+    const pbView = (name: 'Visual' | 'Code') => ({
+      click: async () => { await page.getByRole('tab', { name: 'Playbook', exact: true }).click(); await page.getByRole('tab', { name, exact: true }).click(); },
+      getAttribute: (a: string) => page.getByRole('tab', { name, exact: true }).getAttribute(a),
+    });
+    const blocksTab = pbView('Visual');
+    const textTab = pbView('Code');
+    const addStep = page.getByRole('button', { name: 'Add step' });
+    const palette = page.getByRole('region', { name: 'Palette' });
+    const card = (name: string) => palette.getByRole('button', { name, exact: true });
+    const openAdd = async () => { if (!(await palette.count())) await addStep.click(); };
+    const closeAdd = async () => { if (await palette.count()) await addStep.click(); };
+    const addPick = async (name: string) => { await openAdd(); await card(name).click(); await closeAdd(); };
+    // a mouse drag from a card; the popover steps aside once the pointer has moved, so the target under it is reachable
+    const dragCard = async (name: string, to: Locator) => {
+      await openAdd();
+      await card(name).scrollIntoViewIfNeeded(); // the popover scrolls: a card below its edge is not under the pointer
+      const a = (await card(name).boundingBox())!;
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(a.x + a.width / 2 + 14, a.y + a.height / 2 + 14, { steps: 3 });
+      const b = (await to.boundingBox())!;
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 10 });
+      await page.mouse.up();
+    };
+    // 8. the Code view: new workflow, an error shows on its line, fixed, saved, Run, Trust, the run finishes
     const receipts = await page.getByRole('region', { name: /^Receipt for/ }).count();
-    await page.getByRole('tab', { name: 'Text' }).click();
-    await page.getByRole('textbox', { name: 'Playbook name' }).fill('smoke');
-    await page.getByRole('button', { name: 'New playbook' }).click();
+    await playbooks();
+    await textTab.click();
+    await page.getByRole('button', { name: 'New playbook' }).click();   // the row turns into an input
+    const pbName = page.getByRole('textbox', { name: 'Playbook name' });
+    await pbName.fill('smoke');
+    await pbName.press('Enter');
     const editor = page.getByRole('textbox', { name: 'Playbook text' });
     await editor.waitFor();
     const good = await editor.inputValue();
@@ -151,7 +205,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await editor.fill(`${good}\n`);
     await editor.press('ControlOrMeta+S');
     await page.getByRole('status').getByText('Saved.').waitFor();
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await page.getByRole('button', { name: /^Run\b/ }).click(); // the title bar's "Run smoke"
     const trust = page.getByRole('region', { name: 'trust question' });
     await trust.waitFor();
     expect(await trust.locator('.qdetail').innerText()).toBe('npm test');
@@ -159,24 +213,19 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await expect.poll(() => page.getByRole('region', { name: /^Receipt for/ }).count(), { timeout: W }).toBeGreaterThan(receipts);
     await idle();
 
-    // 8b. Run switched to Chat; the Text tab comes back with the file open and every step's state shown, and a reload restores tab, file and step
-    const steps = page.locator('.receives li');
-    const states = page.locator('.receives .sstate[aria-label]');
-    await page.getByRole('tab', { name: 'Text' }).click();
+    // 8b. Run switched to Chat; the Code view comes back with the file open and every step's line marked done, and a reload restores tab and file
+    const states = page.locator('.gutter .ln[data-state]');
+    await textTab.click();
     await page.locator('.ebar b', { hasText: 'smoke.reins.md' }).waitFor();
-    await expect.poll(() => states.count(), { timeout: W }).toBe(await steps.count());
-    for (let i = 0; i < await states.count(); i++) expect(await states.nth(i).getAttribute('aria-label')).toMatch(/^done/);
-    await steps.nth(1).getByRole('button').click();
+    await expect.poll(() => states.count(), { timeout: W }).toBe(2);
+    for (let i = 0; i < await states.count(); i++) expect(await states.nth(i).getAttribute('data-state')).toBe('done');
     await page.reload();
     await rail.waitFor();
     await page.locator('.ebar b', { hasText: 'smoke.reins.md' }).waitFor();
-    expect(await page.getByRole('tab', { name: 'Text' }).getAttribute('aria-selected')).toBe('true');
-    await expect.poll(() => steps.nth(1).getByRole('button').getAttribute('aria-pressed'), { timeout: W }).toBe('true');
+    expect(await textTab.getAttribute('aria-selected')).toBe('true');
 
-    // 8c.0. the tabs are Chat, Blocks, Text; unsaved text survives Text <-> Blocks
-    expect(await page.getByRole('tab').allInnerTexts()).toEqual(['Chat', 'Blocks', 'Text']);
-    const blocksTab = page.getByRole('tab', { name: 'Blocks' });
-    const textTab = page.getByRole('tab', { name: 'Text' });
+    // 8c.0. the tabs are Chat and Playbook, with Visual and Code inside; unsaved text survives Code <-> Visual
+    expect(await page.getByRole('tab').allInnerTexts()).toEqual(['Chat', 'Playbook', 'Visual', 'Code']);
     const row = (id: string) => page.locator(`.blk[data-id="${id}"]`);
     // the first point on a 24 px grid where the pointer is over the bare surface: not a block, an arrow, the toolbar or a menu
     const empty = async (last = false) => {
@@ -251,10 +300,23 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await expect.poll(() => page.locator('.sx-hat').innerText(), { timeout: W }).toContain('smoke');
     await row('plan').locator('.sx-row').first().click();
     await panel.locator('h3', { hasText: 'plan' }).waitFor();
-    // a click on the bare surface clears the selection: the side column shows the Workflow panel with the Always box
+    // a click on the stack's title selects it: the side column shows the Playbook panel with the Always box, and a click on the bare surface closes it
+    await page.locator('.sx-hat > b').first().click();
+    await page.getByRole('complementary', { name: 'Playbook panel' }).getByRole('textbox', { name: 'Always' }).waitFor();
+    // the title is a button: Enter on it opens the same panel; a click on the bare surface closes it (nothing selected, no inspector)
     const bare = await empty();
     await page.mouse.click(bare.x, bare.y);
+    await page.getByRole('complementary', { name: 'Playbook panel' }).waitFor({ state: 'detached' });
+    await page.locator('.sx-hat > b').first().focus();
+    await page.keyboard.press('Enter');
     await page.getByRole('complementary', { name: 'Playbook panel' }).getByRole('textbox', { name: 'Always' }).waitFor();
+    // Add step: the search is first in the tab order, Escape closes the popover and gives the focus back to the button
+    await addStep.click();
+    expect(await page.evaluate('document.activeElement.getAttribute("aria-label")')).toBe('Find a step');
+    expect(await addStep.getAttribute('aria-expanded')).toBe('true');
+    await page.keyboard.press('Escape');
+    await palette.waitFor({ state: 'detached' });
+    expect(await page.evaluate('document.activeElement.textContent')).toContain('Add step');
 
     // the text the next steps compare against byte for byte
     await textTab.click();
@@ -273,10 +335,8 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await expect.poll(() => editor.inputValue(), { timeout: W }).toBe(tidy);
 
     // 8d.2. a palette card adds a step after the selection and selects it; the Delete key removes it, then the panel's Delete button, byte for byte
-    const palette = page.getByRole('region', { name: 'Palette' });
-    const card = (name: string) => palette.getByRole('button', { name, exact: true });
     await blocksTab.click();
-    await card('phase').click();
+    await addPick('phase');
     await row('phase-1').waitFor();
     await panel.locator('h3', { hasText: 'phase-1' }).waitFor();
     await row('phase-1').focus();
@@ -291,7 +351,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await textTab.click();
     await expect.poll(() => editor.inputValue(), { timeout: W }).toBe(tidy);
     await blocksTab.click();
-    await card('phase').click();
+    await addPick('phase');
     await row('phase-1').waitFor();
     await panel.locator('h3', { hasText: 'phase-1' }).waitFor();
     await panel.getByRole('button', { name: 'Delete', exact: true }).click();
@@ -304,9 +364,9 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await row('ship').focus();
     await page.keyboard.press('Enter');
     await panel.locator('h3', { hasText: 'ship' }).waitFor();
-    await card('repeat until').click();
+    await addPick('repeat until');
     await row('repeat-1').waitFor();
-    await card('phase').click();
+    await addPick('phase');
     await row('phase-1').waitFor();
     await row('phase-1').focus();
     await page.keyboard.press('Alt+ArrowRight');
@@ -331,8 +391,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     // retried inside the poll: a preview reply landing between fill and blur resets the draft; setAlways gives the same result every time
     await expect.poll(async () => {
       await blocksTab.click();
-      const spot = await empty(); // the Always box lives in the Workflow panel, shown when no block is selected
-      await page.mouse.click(spot.x, spot.y);
+      await page.locator('.sx-hat > b').first().click();
       await always.fill('Never: touch prod');
       await always.blur();
       await textTab.click();
@@ -347,27 +406,34 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     const u0 = await usd.inputValue();
     await expect.poll(async () => {
       await blocksTab.click();
-      const spot = await empty();
-      await page.mouse.click(spot.x, spot.y);
+      await page.locator('.sx-hat > b').first().click();
       await usd.fill('2.5');
       await usd.blur();
       await textTab.click();
       return editor.inputValue();
     }, { timeout: W }).toContain('usd: 2.50 }');
-    await expect.poll(() => budget.count(), { timeout: W }).toBe(1); // the Text view carries the same form
+    // the budget form is in the inspector now (the stack's title selected), so this part stays in Visual and reads the file in Code between steps
+    const openBudget = async () => { await blocksTab.click(); await page.locator('.sx-hat > b').first().click(); };
+    await openBudget();
+    await expect.poll(() => budget.count(), { timeout: W }).toBe(1);
     await usd.fill('abc');
     await usd.blur();
     await expect.poll(() => budget.getByRole('alert').textContent(), { timeout: W }).toBe('USD must be an amount above 0, like 2.50. Leave it empty for no USD limit.');
+    await textTab.click();
     expect(await editor.inputValue()).toContain('usd: 2.50 }');
+    await openBudget();
     const turns = budget.getByRole('spinbutton', { name: 'Turns' });
     await turns.fill('0');
     await turns.blur();
     await expect.poll(() => budget.getByRole('alert').textContent(), { timeout: W }).toBe('Turns must be a whole number, 1 or more.');
+    await textTab.click();
     expect(await editor.inputValue()).toContain('usd: 2.50 }');
     // back to what later steps expect (retried: a preview landing between fill and blur resets the draft)
     await expect.poll(async () => {
+      await openBudget();
       await usd.fill(u0);
       await usd.blur();
+      await textTab.click();
       return (await editor.inputValue()).includes('usd:');
     }, { timeout: W }).toBe(u0 !== '');
     await blocksTab.click();
@@ -377,7 +443,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await textTab.click();
     const beforeModel = await editor.inputValue();
     await blocksTab.click();
-    await card('switch model').click();
+    await addPick('switch model');
     await row('model-1').waitFor();
     await panel.locator('h3', { hasText: 'model-1' }).waitFor();
     const pick = panel.getByRole('combobox', { name: 'Model', exact: true });
@@ -436,7 +502,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await textTab.click();
     const beforeSub = await editor.inputValue();
     await blocksTab.click();
-    await card('subagent').click();
+    await addPick('subagent');
     await row('subagent-1').waitFor();
     await panel.locator('h3', { hasText: 'subagent-1' }).waitFor();
     const subPick = panel.getByRole('combobox', { name: 'Model', exact: true });
@@ -479,7 +545,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
 
     // 8d.5. a value typed in a pill on the block lands in the file
     await blocksTab.click();
-    await card('run command').click();
+    await addPick('run command');
     await row('run-1').waitFor();
     const cmd = page.getByRole('textbox', { name: 'Command of run-1' });
     // retried inside the poll: the palette add selects run-1 and its preview can land after the first fill (the pill holds its draft only while focused)
@@ -501,8 +567,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await cmd.blur();
     await expect.poll(async () => {
       await blocksTab.click();
-      const spot = await empty();
-      await page.mouse.click(spot.x, spot.y);
+      await page.locator('.sx-hat > b').first().click();
       await always.fill('Escape check');
       await always.blur();
       await textTab.click();
@@ -531,7 +596,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
 
     // 8d.6. a condition picked on a hexagon, a number typed in its pill, and a Conditions card clicked, all land in the file
     await blocksTab.click();
-    await card('repeat until').click();
+    await addPick('repeat until');
     await row('repeat-1').waitFor();
     // retried inside the poll: an edit made while another is in flight is dropped
     await expect.poll(async () => {
@@ -559,7 +624,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await expect.poll(async () => {
       await blocksTab.click();
       await row('repeat-1').locator('.sx-row').first().click();
-      await card('tests pass').click();
+      await addPick('tests pass');
       await textTab.click();
       return editor.inputValue();
     }, { timeout: W }).toContain('## repeat\nuntil: tests pass\nmax: 3\n');
@@ -584,24 +649,24 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
 
     // 8d.8. a condition card dragged onto a hexagon replaces that condition (a different card than the one already there, so the drop must change the file)
     await blocksTab.click();
-    await card('attempts > N').dragTo(page.locator('[data-hex="repeat-1/"]'));
+    await dragCard('attempts > N', page.locator('[data-hex="repeat-1/"]'));
     await textTab.click();
     await expect.poll(() => editor.inputValue(), { timeout: W }).toContain('## repeat\nuntil: attempts > 3\nmax: 3\n');
 
     // 8d.9. a step card dragged onto the hat goes first in the workflow
     await blocksTab.click();
-    await card('phase').dragTo(page.locator('.sx-hat'));
+    await dragCard('phase', page.locator('.sx-hat'));
     await textTab.click();
     await expect.poll(async () => (await editor.inputValue()).split('\n').find((l) => l.startsWith('## ')), { timeout: W }).toBe('## phase');
 
     // 8d.10. a palette card dropped into an empty repeat body, and into the else body that a fresh if does not have yet
     await blocksTab.click();
     await row('ship').locator('.sx-row').first().click();
-    await card('repeat until').click();
+    await addPick('repeat until');
     await row('repeat-2').waitFor();
-    await card('if / else').click();
+    await addPick('if / else');
     await row('if-1').waitFor();
-    await card('custom prompt').dragTo(page.locator('[data-body="repeat-2/kids"]'));
+    await dragCard('custom prompt', page.locator('[data-body="repeat-2/kids"]'));
     // one edit at a time: wait for the first drop to land before the second
     await expect.poll(() => row('repeat-2').locator('.blk[data-id="say-1"]').count(), { timeout: W }).toBe(1);
     // The else body sits below the workspace edge (its middle was outside the canvas, where a release cancels): fit the stack, then wait until the body is inside the canvas and holds still.
@@ -613,7 +678,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
       const b = await elseBody.boundingBox();
       return !!a && !!b && a.y === b.y && a.x === b.x && a.y + a.height / 2 < v.y + v.height - 40 && a.y > v.y;
     }, { timeout: W }).toBe(true);
-    await card('phase').dragTo(elseBody);
+    await dragCard('phase', elseBody);
     await expect.poll(() => row('if-1').locator('.blk[data-id="phase-2"]').count(), { timeout: W }).toBe(1);
     await page.getByRole('button', { name: 'Reset zoom' }).click();   // Fit zoomed out; the pan and zoom steps below start from 100%
     await expect.poll(() => zoomLabel.innerText(), { timeout: W }).toBe('100%');
@@ -621,9 +686,37 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await expect.poll(() => editor.inputValue(), { timeout: W }).toContain('## repeat\nid: repeat-2\nuntil: you approve\nmax: 3\n\n### say\n');
     expect(await editor.inputValue()).toContain('## if you approve\n\n### else\n\n### phase\n');
 
+    // 8d.11. the dot grid is 22 px and follows the zoom; Compact folds loops and ifs to a row, and Down steps over what is folded
+    await blocksTab.click();
+    const gridSize = () => page.evaluate(`getComputedStyle(document.querySelector('.sx-view')).backgroundSize`);
+    await expect.poll(gridSize, { timeout: W }).toBe('22px 22px');
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await expect.poll(gridSize, { timeout: W }).not.toBe('22px 22px');
+    await page.getByRole('button', { name: 'Reset zoom' }).click();
+    await expect.poll(gridSize, { timeout: W }).toBe('22px 22px');
+    const compact = page.getByRole('button', { name: 'Compact', exact: true });
+    await compact.click();
+    await expect.poll(() => compact.getAttribute('aria-pressed'), { timeout: W }).toBe('true');
+    await page.locator('.sx-c[data-fold]').first().waitFor();
+    const shown = () => page.evaluate(`[...document.querySelectorAll('.sx-view .blk[data-id]')].filter((e) => e.offsetParent !== null).map((e) => e.dataset.id)`) as Promise<string[]>;
+    const rows = await shown();
+    expect(await page.evaluate(`document.querySelector('.blk[data-id="say-1"]').offsetParent === null`)).toBe(true); // inside the folded repeat-2
+    const at = rows.indexOf('repeat-2');
+    expect(at).toBeGreaterThan(0);
+    await row(rows[at - 1]!).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => page.evaluate(`document.activeElement?.dataset.id`), { timeout: W }).toBe('repeat-2');
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => page.evaluate(`document.activeElement?.dataset.id`), { timeout: W }).toBe(rows[at + 1]);
+    await compact.click(); // neither pressed is the normal look again
+    await expect.poll(() => compact.getAttribute('aria-pressed'), { timeout: W }).toBe('false');
+    await page.locator('.sx-c[data-fold]').first().waitFor({ state: 'detached' });
+
     // 8e.e. the end step: a palette card exists; an `## end` typed in Text shows as a block of that kind, not as "does not parse"
     await blocksTab.click();
+    await openAdd();
     await card('end').waitFor({ timeout: W });
+    await closeAdd();
     await textTab.click();
     const beforeEnd = await editor.inputValue();
     await editor.fill(`${beforeEnd}\n## end\n`);
@@ -644,12 +737,12 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     const from = await empty();
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
-    await page.mouse.move(from.x + 80, from.y + 40, { steps: 8 });
+    await page.mouse.move(from.x + 80, from.y + 120, { steps: 8 }); // far enough down that the hat clears the diagnostics list that hangs under the toolbar
     await page.mouse.up();
     await holds(hatBox);
     const hat1 = await hatBox();
     expect(Math.abs(hat1.x - hat0.x - 80)).toBeLessThanOrEqual(2);
-    expect(Math.abs(hat1.y - hat0.y - 40)).toBeLessThanOrEqual(2);
+    expect(Math.abs(hat1.y - hat0.y - 120)).toBeLessThanOrEqual(2);
     // The pivot is the hat's title text. The middle of the whole hat is not stable: the hat holds the budget inputs, and over an input the wheel is left to the input (no zoom), so
     // where the middle falls depends on the font (it landed on an input on macOS).
     const nameBox = async () => (await page.locator('.sx-hat > b').first().boundingBox())!;
@@ -743,6 +836,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     // 8e.2a. a palette card dropped on bare surface is a loose block: not in the file; click it and Delete removes it
     await blocksTab.click();
     const looseBlocks = page.locator('.sx-loose');
+    await openAdd();
     const cardBox = (await card('phase').boundingBox())!;
     await drag({ x: cardBox.x + cardBox.width / 2, y: cardBox.y + cardBox.height / 2 }, await empty());
     await expect.poll(() => looseBlocks.count(), { timeout: W }).toBe(1);
@@ -854,7 +948,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     // 8e.5. draw a wire from the FORK's gray handle (a block above `ship`, so the wire goes forward and gets no max); delete it from its menu; draw it again; select the arrow and press Delete
     const centre = (b: { x: number; y: number; width: number; height: number }) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
     await row('build').locator('.sx-row').first().click();
-    await card('fork').click();
+    await addPick('fork');
     await row('fork-1').waitFor({ timeout: W });
     await textTab.click();
     const textWithFork = await editor.inputValue();
@@ -907,7 +1001,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     expect(await editor.inputValue()).toBe(textBeforeHat);
     await blocksTab.click();
     // 8e.5b. S-against: a verify block's blue handle, dragged onto a block, writes `against:`; select the arrow and press Delete: the line is gone
-    await card('verify against').click();
+    await addPick('verify against');
     await row('verify-1').waitFor();
     // The new block is the last one, low on the canvas, and the zoom buttons float at the foot of it: on a runner with a taller layout they sat over the block's handles (the press hit
     // "Zoom out"). Pan the script up while the wire is drawn, and back after, so the camera is where the later steps expect it.
@@ -978,7 +1072,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await page.keyboard.press('ControlOrMeta+V');
     await expect.poll(() => looseBlocks.count(), { timeout: W }).toBe(1);
     await row('build').locator('.sx-row').first().click();
-    await card('fork').click();
+    await addPick('fork');
     await row('fork-1').waitFor({ timeout: W });
     await textTab.click();
     const textWithFork2 = await editor.inputValue();
@@ -1074,8 +1168,10 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     expect(await looseBlocks.locator('input, select').evaluateAll((els) => els.every((e) => (e as unknown as { closest(s: string): unknown }).closest('[inert]') !== null))).toBe(true);
     await page.keyboard.press('Tab');
     expect(await page.evaluate(`!!document.activeElement.closest('.sx-loose') && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)`)).toBe(false);
-    const wb = (await workspace.boundingBox())!, lg2 = centre((await looseBlocks.locator('.sx-grip').first().boundingBox())!);
-    await drag(lg2, { x: wb.x + wb.width - 90, y: wb.y + wb.height - 90 });
+    await looseBlocks.locator('.sx-row').first().click();   // a selected block opens the inspector, which narrows the canvas: measure after it is there
+    await page.locator('aside[aria-label="Loose block"]').waitFor();
+    const lg2 = centre((await looseBlocks.locator('.sx-grip').first().boundingBox())!);
+    await drag(lg2, await empty(true));   // the last bare spot: where the script ends depends on the canvas size
     for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
     await page.getByRole('button', { name: 'Fit view' }).click();
     const inside = () => page.evaluate(`(() => {
@@ -1118,6 +1214,8 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     expect(await editor.inputValue()).toBe(text10);
     await blocksTab.click();
     await page.waitForTimeout(600);
+    await page.getByRole('button', { name: 'Fit view' }).click();   // the canvas is a different size than it was: bring the free block into view
+    await page.waitForTimeout(400);
     await row('plan').locator('.sx-row').first().click();
     await page.keyboard.press('ControlOrMeta+C');
     const spot10 = await empty(true);

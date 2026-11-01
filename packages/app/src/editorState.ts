@@ -2,6 +2,7 @@ import type { Cond, LinkKind, Step } from '@reins/core';
 import { get, put } from './api.js';
 import { CARD_KINDS, KINDS } from './canvasKinds.js';
 import { COND_VIEWS } from './condKinds.js';
+import type { Density } from './fold.js';
 import { ZOOM, type Cam, type Pt } from './surface.js';
 
 export type { Pt };
@@ -12,6 +13,7 @@ export type Tab = 'chat' | 'blocks' | 'text';
 const TABS: readonly Tab[] = ['chat', 'blocks', 'text'];
 export interface EditorState {
   workflow?: string; tab?: Tab; stepId?: string;
+  density?: Density; // neither is the normal look
   canvas?: Record<string /* absolute workflow path */, CanvasView>;
 }
 
@@ -88,6 +90,7 @@ export function cleanEditorState(raw: unknown, onDropped?: (n: number) => void):
   const tab = raw.tab === 'canvas' || raw.tab === 'map' ? 'blocks' : raw.tab;
   if (TABS.includes(tab as Tab)) out.tab = tab as Tab;
   if (typeof raw.stepId === 'string') out.stepId = raw.stepId;
+  if (raw.density === 'compact' || raw.density === 'full') out.density = raw.density;
   if (isObj(raw.canvas)) {
     out.canvas = {};
     for (const [path, entry] of Object.entries(raw.canvas)) if (isObj(entry)) out.canvas[path] = cleanCanvas(entry, onDropped);

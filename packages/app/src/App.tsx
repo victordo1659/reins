@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import type { StepKind } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import type { TagEntry } from '@reins/server/tags.js';
-import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, resumeAll, setCap, stopAll, stream } from './api.js';
-import { busyPhase, type ParallelView } from './parallel.js';
+import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
+import { branchJobs, inPool } from './changes.js';
+import { busyPhase, groupedIds, type ParallelView } from './parallel.js';
 import { ParallelStart } from './ParallelStart.js';
 import { setCards, setKinds } from './canvasKinds.js';
 import { setConds } from './condKinds.js';
@@ -11,10 +13,21 @@ import { Chat, type Provider } from './Chat.js';
 import { FirstRun } from './FirstRun.js';
 import { cardsOf, type ChooserEntry, type PackRow } from './firstRunCards.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
-import { ProviderBanner, type Engines } from './ProviderBanner.js';
+import type { Engines } from './ProviderBanner.js';
 import { Providers } from './Providers.js';
 import { Rail } from './Rail.js';
-import { afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
+import { Agents, AgentsSide } from './AgentBoard.js';
+import { ParallelGroup } from './ParallelGroup.js';
+import { Pop } from './Pop.js';
+import { agentRows, summary, type AgentFilter } from './agents.js';
+import { Activity, type Side } from './Activity.js';
+import { StatusBar } from './StatusBar.js';
+import { CommandBox } from './CommandBox.js';
+import { stepHook, type Cmd } from './commandBar.js';
+import { KINDS } from './canvasKinds.js';
+import { changes, NOTIFY_KEY, shouldNotify } from './notify.js';
+import { applyTheme, readTheme, type Theme } from './theme.js';
+import { title as sessionTitle, afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
 
 const loadedAt = Date.now();
 
@@ -38,6 +51,13 @@ export function App() {
   const [tab, setTab] = useState<Tab>('chat');
   const [notice, setNotice] = useState('');
   const [settings, setSettings] = useState(false);
+  const [side, setSide] = useState<Side>(() => (fromHash() ? 'sessions' : 'agents')); // no session in the address: the board
+  const [agentFilter, setAgentFilter] = useState<AgentFilter>({ show: 'all' });
+  const [panel, setPanel] = useState<string | null>(null); // the row whose detail is open on the board
+  const [probSlot, setProbSlot] = useState<HTMLElement | null>(null); // the status bar's place for the open playbook's problem count
+  const [slot, setSlot] = useState<HTMLElement | null>(null); // the Playbooks sidebar, where the open session's list is drawn
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [theme, setTheme] = useState<Theme>(() => readTheme(localStorage));
   const [pathBox, setPathBox] = useState(false);
   const [path, setPath] = useState('');
   const dirty = useRef(false);
@@ -68,7 +88,27 @@ export function App() {
     void readKinds().finally(() => setKindsReady(true));
   }, [token]);
 
-  const commit = (next: State) => { stRef.current = next; setSt(next); };
+  // Notifications: opt-in, asked for on the click only. Where the browser has none, or the page is not a secure context, the bell is not drawn.
+  const canNotify = typeof Notification !== 'undefined' && window.isSecureContext;
+  const [notifyOn, setNotifyOn] = useState(() => canNotify && localStorage.getItem(NOTIFY_KEY) === '1' && Notification.permission === 'granted');
+  const notifyRef = useRef(notifyOn);
+  notifyRef.current = notifyOn;
+  const selectRef = useRef<(id: string) => void>(() => {});   // the latest select, for a click on a notification
+  const tell = (prev: State, next: State) => {
+    if (!shouldNotify({ enabled: notifyRef.current, supported: canNotify, granted: canNotify && Notification.permission === 'granted', focused: document.hasFocus() })) return;
+    for (const n of changes(prev, next)) {
+      const note = new Notification(n.title, { body: n.body, tag: n.sessionId });
+      note.onclick = () => { window.focus(); selectRef.current(n.sessionId); note.close(); };
+    }
+  };
+  const commit = (next: State) => { tell(stRef.current, next); stRef.current = next; setSt(next); };
+  const toggleNotify = async () => {
+    if (notifyOn) { localStorage.setItem(NOTIFY_KEY, '0'); setNotifyOn(false); return; }
+    const ok = (Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission) === 'granted';
+    if (!ok) return flash('Notifications are blocked in this browser.');
+    localStorage.setItem(NOTIFY_KEY, '1');
+    setNotifyOn(true);
+  };
 
   useEffect(() => {
     if (!token) return;
@@ -184,16 +224,35 @@ export function App() {
   useEffect(() => { if (ready) void refreshParallel(); }, [sessionCount]);
   const busy = parallel.some(busyPhase);
   useEffect(() => { if (!busy) return; const t = setInterval(() => void refreshParallel(), 3000); return () => clearInterval(t); }, [busy]);
+  // The branch of each folder on the board: one call per folder, four at a time, again when a session's status changes. A parallel task names its own.
+  const [folderBranch, setFolderBranch] = useState<Record<string, string>>({});
+  const branchKey = side === 'agents' ? `${Object.values(st.sessions).map((s) => `${s.id}:${s.status}`).join()}|${[...groupedIds(parallel)].join()}` : '';
+  useEffect(() => {
+    if (!branchKey) return;
+    let on = true;
+    void inPool(branchJobs(st, parallel).map(({ cwd, id }) => async () => {
+      const b = await readBranch(id);
+      if (on) setFolderBranch((m) => (m[cwd] === (b ?? '') ? m : { ...m, [cwd]: b ?? '' }));
+    }), 4);
+    return () => { on = false; };
+  }, [branchKey]);
   const groupAction = (act: () => Promise<unknown>) => act().catch((e) => flash((e as Error).message)).then(() => refreshParallel());
   const resumeAllFlash = (id: string) => groupAction(async () => {
     const r = await resumeAll(id);
     const list = Array.isArray(r.results) ? (r.results as Array<{ name?: string; result?: string; words?: string }>) : [];
     if (list.length) flash(list.map((t) => `${t.name ?? '?'}: ${t.result ?? '?'}${t.words ? ` (${t.words})` : ''}`).join('; '));
   });
+  const cleanGroup = (id: string) => void groupAction(async () => {
+    const r = await cleanRun(id);
+    // A removed task's session is gone from the server too (loadSessions only adds).
+    if (r.forgotten) commit(dropSessions(stRef.current, (parallel.find((p) => p.id === id)?.tasks ?? []).filter((t) => r.removed.includes(t.name)).map((t) => t.sessionId)));
+    if (r.kept.length) flash(`Kept: ${r.kept.map((k) => `${k.name} (${k.why})`).join(', ')}.`);
+  });
   const leave = () => !dirty.current || window.confirm('Discard unsaved changes?');
   const select = (id: string) => {
     if (id !== selected && !leave()) return;
     setSettings(false);
+    setSide('sessions');
     setSelected(id);
     setTab('chat');
     toHash(id);
@@ -220,13 +279,27 @@ export function App() {
   // above the early returns: a token-less or loading page keeps the title of the last state, never a hook-order change
   const title = pageTitle(st);
   useEffect(() => { document.title = title; }, [title]);
+  selectRef.current = select;
   const newRef = useRef(newSession);
   newRef.current = newSession;
+  // Ctrl+K: the command bar. The playbooks of the open session are read when it opens.
+  const [bar, setBar] = useState<Array<{ path: string; name: string }> | null>(null);
+  const openBar = () => {
+    setBar((b) => b ?? []);
+    const open = view.current.selected ? stRef.current.sessions[view.current.selected] : undefined;
+    if (open) get<{ workflows: Array<{ path: string; name: string }> }>(`/api/workflows?cwd=${encodeURIComponent(open.cwd)}`).then((r) => setBar((b) => (b ? r.workflows : b))).catch(() => {});
+  };
+  const barRef = useRef(openBar);
+  barRef.current = openBar;
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         void newRef.current();
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        barRef.current();
       }
     };
     window.addEventListener('keydown', on);
@@ -238,27 +311,44 @@ export function App() {
   if (firstRun) return <div className="app"><FirstRun cards={firstRun} pack={pack} onLeave={() => setFirstRun(undefined)} /></div>;
 
   const sess = selected ? st.sessions[selected] : undefined;
+  const board = side === 'agents' ? agentRows(st, parallel, Object.fromEntries(Object.values(st.sessions).filter((s) => folderBranch[s.cwd]).map((s) => [s.id, folderBranch[s.cwd]!]))) : [];
+  // Chat goes with the Sessions list; the Playbook goes with the Playbooks list (the Playbook tab itself leaves the list alone)
+  const toTab = (t: Tab) => {
+    if (!sess || (t !== tab && t === 'chat' && !leave())) return;
+    if (t === 'chat') setSide('sessions');
+    setTab(t);
+    if (t !== tab) onState(sess.cwd, { tab: t });
+  };
+
+  const goSide = (s: Side) => { if (s === 'agents') { if (!leave()) return; dirty.current = false; } setSettings(false); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
+  // What the command bar offers. What does not apply is left out: a playbook needs an idle session, a step needs the Playbook open.
+  const commands = (): Cmd[] => {
+    const list = bar ?? [];
+    const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New session', hint: 'Ctrl O', run: () => void newSession() }];
+    for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Sessions', label: sessionTitle(s), hint: s.cwd.split(/[\\/]/).filter(Boolean).pop(), run: () => select(s.id) });
+    if (sess?.status === 'idle') for (const w of list) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => { post(`/api/sessions/${sess.id}/run`, { path: w.path }).catch((e) => flash(e.message)); } });
+    if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }
+    cmds.push({ id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: flip });
+    for (const [s, label] of [['sessions', 'Sessions'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });
+    return cmds;
+  };
 
   return (
-    <div className="app">
-      {reconnecting && <div className="banner warn" role="status">Reconnecting to the server…</div>}
-      <ProviderBanner engines={engines} engine={sess?.engine} />
-      {notice && <div className="banner bad" role="alert">{notice}</div>}
-      <div className="cols">
+    <div className="shell">
+      <Activity side={settings ? undefined : side} settings={settings} theme={theme}
+        needs={Object.values(st.sessions).some((s) => s.status === 'waiting' || s.open.length > 0)}
+        onSide={goSide}
+        onSettings={() => { if (leave()) setSettings(true); }}
+        onTheme={flip} />
+      {side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
+        start={<Pop icon="plus" label="Run in parallel" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
+      /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a session first.</p>}</aside> : (
         <Rail
-          state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)}
+          state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => flash(e.message)); }}
-          onSettings={() => { if (leave()) setSettings(true); }}
-          parallel={parallel} onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)}
-          onCap={(id, usd) => void groupAction(() => setCap(id, usd))}
-          onMerge={(id) => void groupAction(() => mergeRun(id))}
-          onClean={(id) => void groupAction(async () => {
-            const r = await cleanRun(id);
-            // A removed task's session is gone from the server too (loadSessions only adds).
-            if (r.forgotten) commit(dropSessions(stRef.current, (parallel.find((p) => p.id === id)?.tasks ?? []).filter((t) => r.removed.includes(t.name)).map((t) => t.sessionId)));
-            if (r.kept.length) flash(`Kept: ${r.kept.map((k) => `${k.name} (${k.why})`).join(', ')}.`);
-          })}
-          parallelStart={<ParallelStart cwd={cwd} onStarted={() => void refreshParallel()} onError={flash} />}
+          renaming={renaming} onRenaming={setRenaming}
+          parallel={parallel}
           pathBox={pathBox && (
             <form className="pathbox" onSubmit={(e) => { e.preventDefault(); void start(path.trim()).then(() => setPath('')); }}>
               <label>No folder picker here. Absolute folder path
@@ -268,22 +358,29 @@ export function App() {
             </form>
           )}
         />
-        {settings ? <Providers onClose={() => setSettings(false)} /> : sess ? (
-          <Chat
-            key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab}
-            onTab={(t) => { if (t === tab || t !== 'chat' || leave()) { setTab(t); if (t !== tab) onState(sess.cwd, { tab: t }); } }}
-            restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
-            onDirty={(d) => { dirty.current = d; }} onError={flash}
-            takeRefill={(input) => {
-              const r = takeRefill(stRef.current, sess.id, input);
-              if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));
-              return r.text;
-            }}
-          />
-        ) : (
-          <main className="chat empty"><p className="hint">{Object.keys(st.sessions).length ? 'Select a session.' : 'No sessions yet. New session, or Ctrl+O'}</p></main>
-        )}
-      </div>
+      )}
+      {settings ? <Providers onClose={() => setSettings(false)} /> : side === 'agents' ? (
+        <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => void newSession()} onError={flash}
+          group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
+            onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
+      ) : sess ? (
+        <Chat
+          key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
+          onTab={toTab} slot={slot} problems={probSlot}
+          restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
+          onDirty={(d) => { dirty.current = d; }} onError={flash}
+          takeRefill={(input) => {
+            const r = takeRefill(stRef.current, sess.id, input);
+            if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));
+            return r.text;
+          }}
+        />
+      ) : (
+        <main className="chat empty"><p className="hint">{Object.keys(st.sessions).length ? 'Select a session.' : 'No sessions yet. New session, or Ctrl+O'}</p></main>
+      )}
+      <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} engines={engines} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} />
+      {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
+      {notice && <div className="toast" role="alert">{notice}</div>}
     </div>
   );
 }

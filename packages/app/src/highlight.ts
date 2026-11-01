@@ -1,3 +1,5 @@
+import { KINDS } from './canvasKinds.js';
+
 export interface Span { cls: string; text: string }
 export interface HighlightedLine { line: number; spans: Span[] }
 
@@ -22,4 +24,10 @@ export function highlight(text: string): HighlightedLine[] {
     }
     return { line: i + 1, spans };
   });
+}
+
+/** The colour of a heading's block, read from the first word after the hashes through the served view. A word no view knows has none. */
+export function headingColour(raw: string): string | undefined {
+  const word = /^#{1,6}\s+(\S+)/.exec(raw)?.[1];
+  return word !== undefined && word in KINDS ? KINDS[word as keyof typeof KINDS].colour : undefined;
 }

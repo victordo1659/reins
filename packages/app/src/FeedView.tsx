@@ -1,13 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject, type UIEvent } from 'react';
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
-import { isOpen, KNOT, knotName, knotParts, type Feed as FeedData, type Knot, type Piece } from './feed.js';
+import { isOpen, KNOT, knotName, knotParts, toolRuns, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
 import { PHASE, thinkingWords, type RunView } from './runState.js';
 import { isFresh, type Sess } from './state.js';
 
 // ponytail: five cues only; ink-in, glow, clip-on, pop and tool icons were cut for v1 (review); history never animates (replay boundary and seq at mount). Open / closed choices live in Chat's memory; a collapsed knot renders no beads, so find-in-page does not see them.
-// Tab stops: one per knot toggle and per "Blocks ↗", plus every open bead's summary and card control (a long open turn has many). "Blocks ↗" works only from the newest run; whether the open buffer still matches is known only on arrival in Blocks (Chat has no buffer).
+// Tab stops: one per knot toggle and per "Playbook ↗", plus every open bead's summary and card control (a long open turn has many). "Playbook ↗" works only from the newest run; whether the open buffer still matches is known only on arrival in the Playbook (Chat has no buffer).
 type Run = Extract<Piece, { type: 'run' }>;
 export const EARLIER = 'An earlier run: only the newest run links to its blocks.';
 const id = (key: string) => `sx-${key.replace(/[^\w-]/g, '_')}`;
@@ -28,7 +28,9 @@ function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadC
   const text = last?.type === 'engine' && (last.data as { type: string }).type === 'text';
   // the live thinking head is itself the indicator ("thinking… ~N tokens"); a past head ("thought") is not
   const thinking = last !== undefined && ctx.thinking?.now === last.seq;
-  return <>{rows.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}
+  return <>{toolRuns(rows).map((g) => 'row' in g ? <Bead row={g.row} ctx={ctx} key={g.row.seq} />
+    : <li className="sx-bead" key={g.tools[0]!.seq}><details className="toolrun"><summary>Ran {g.tools.length} tools</summary>
+      <ol className="sx-toolrun">{g.tools.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}</ol></details></li>)}
     {working && !text && !thinking && <li className="sx-bead sx-working"><span className="sx-wave" aria-hidden="true">⌁</span> working…</li>}
   </>;
 }
@@ -59,9 +61,9 @@ const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, 
           <span className="sx-ktitle">{p.title}</span><span className="sx-kstate">{p.state}</span><span className="sx-krest">{p.rest}</span>
           <span className="sx-chev" aria-hidden="true" />
         </button>
-        <button className="sx-kblk" aria-label={`Show ${title} in Blocks${newest ? '' : ' (earlier run)'}`} aria-disabled={!newest || undefined} aria-describedby={newest ? undefined : note}
+        <button className="sx-kblk" aria-label={`Show ${title} in Playbook${newest ? '' : ' (earlier run)'}`} aria-disabled={!newest || undefined} aria-describedby={newest ? undefined : note}
           title={newest ? undefined : EARLIER} onClick={() => { if (newest && k.runId !== undefined && k.step !== undefined) onBlock(k.runId, k.step); }}>
-          Blocks<span aria-hidden="true"> ↗</span>
+          Playbook<span aria-hidden="true"> ↗</span>
         </button>
       </div>
       {open && <ol className="sx-track" id={id(k.key)} ref={track}><Beads rows={k.beads} ctx={{ ...ctx, running: k.running }} working={k.running} /></ol>}
@@ -113,9 +115,9 @@ const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceP
 };
 
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
-export function Feed({ f, sess, run, act, thinking, open, onToggle, onBlock, logRef, onScroll }: {
+export function Feed({ f, sess, run, act, thinking, calm, runLine, open, onToggle, onBlock, logRef, onScroll }: {
   f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;
-  onBlock(runId: string, step: string): void;
+  onBlock(runId: string, step: string): void; calm?: string; runLine?: boolean; // runLine: the run line shows, so the Now button hides (the status stays)
   logRef: RefObject<HTMLDivElement | null>; onScroll(e: UIEvent<HTMLDivElement>): void;
 }) {
   const seenSeq = useRef(sess.lastSeq);
@@ -136,8 +138,8 @@ export function Feed({ f, sess, run, act, thinking, open, onToggle, onBlock, log
   };
   return (
     <div className="log sx-feed" ref={logRef} onScroll={onScroll} role="region" aria-label="Run log" tabIndex={0}>
-      <div className="sx-nowbar"><span role="status">{now}</span>{f.now && <button onClick={jump}>{now}{count}<Elapsed since={f.now.start} /></button>}</div>
-      {f.pieces.length === 0 && <p className="hint sx-hint">Say something to start.</p>}
+      <div className="sx-nowbar"><span role="status">{now}</span>{f.now && !runLine && <button onClick={jump}>{now}{count}<Elapsed since={f.now.start} /></button>}</div>
+      {f.pieces.length === 0 && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
       <ol className="sx-rein">
         {f.pieces.map((p) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c))}
       </ol>

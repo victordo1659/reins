@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type MouseEvent as MouseEv, type MutableRefObject, type PointerEvent } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type MouseEvent as MouseEv, type MutableRefObject, type PointerEvent } from 'react';
 import type { Diagnostic, Step, Workflow } from '@reins/core';
 import { BlocksPane } from './BlocksPane.js';
+import { Icon } from './icons.js';
 import { ContextMenu } from './ContextMenu.js';
 import { itemsFor, type MenuCtx, type MenuTarget } from './menus.js';
 import { addLoose, attach, detachApart, ensureEnd, freedBy, FULL, HOME, moveItems, park, removeLoose, selfContained, splitAtEnd, unpark } from './arrange.js';
@@ -9,9 +10,11 @@ import { KINDS } from './canvasKinds.js';
 import { flatSteps, marksOf, removeLinks, setLink, type WireKind } from './canvas.js';
 import { lanes, linksToDraw, taken } from './arrows.js';
 import { LinkLayer } from './LinkLayer.js';
+import { StatusCtx } from './StepChips.js';
 import { freshCond, standInCond } from './condKinds.js';
 import { LOOSE_MAX, type Layout } from './editorState.js';
 import { cx } from './generic.js';
+import type { Density } from './fold.js';
 import { DRAG_PX, pickGesture, type Press } from './gesture.js';
 import { isTyping, matchKey, type ActName, type On } from './keys.js';
 import { allKeys, boxSelect, neighbour, nestedKeys, readingOrder, stepIds, stepKey, toggle, withoutNested, type Key } from './selection.js';
@@ -25,17 +28,24 @@ const parseLink = (k: string) => { const i = k.lastIndexOf('/'); return { from: 
 export type EditOpts = { lay?: (l: Layout) => Layout; then?: (applied: boolean) => void };
 const ARROW: Record<string, Pt> = { ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 } };
 const NUDGE = 20, PAN = 40;
-const gridPx = (z: number) => { let s = 18 * z; while (s < 12) s *= 2; return s; }; // dots never closer than 12 px
+const gridPx = (z: number) => { let s = 22 * z; while (s < 12) s *= 2; return s; }; // dots never closer than 12 px
 const NATIVE = 'input, textarea, select, option, button, .sx-menu, .sx-zoom';
+// The outermost folded container around a block: its head is where a hidden block shows.
+const foldHead = (el: HTMLElement) => {
+  let out: HTMLElement | undefined;
+  for (let a = el.parentElement?.closest<HTMLElement>('.sx-c[data-fold]'); a; a = a.parentElement?.closest<HTMLElement>('.sx-c[data-fold]')) out = a;
+  return out;
+};
 const onOf = (t: Element): Press['on'] => (t.closest(NATIVE) ? 'input' : t.closest('.sx-handle') ? 'handle' : t.closest('[data-link]') ? 'link' : t.closest('.sx-hat') ? 'hat' : t.closest('.sx-loose') ? 'loose' : t.closest('.blk') ? 'block' : 'empty');
 
 // ponytail: Follow pans without animation, only when the block leaves the view; any press in the view stops it.
-export function Workspace({ w, steps, diags, text, sel, primary, rev, models, efforts, sessionModel, sessionEffort, cam: saved, lay, press, reveal, ran, onShowInChat, follow, followTick, went, onUserCam, onMenu, onEdit, onSel, onDelete, onCam, onLayout, onUndo, onRedo, onNote, onEditInText }: {
+export function Workspace({ density, w, steps, diags, text, sel, primary, rev, models, efforts, sessionModel, sessionEffort, cam: saved, lay, press, reveal, ran, onShowInChat, follow, followTick, went, onUserCam, following, onFollow, onEdit, onSel, onDelete, onCam, onLayout, onUndo, onRedo, onNote, onEditInText }: {
+  density?: Density; // Compact folds the loops and ifs; Expanded shows the whole prompt; neither is the normal look
   w: Workflow; steps: Array<{ id: string; cond?: string }>; diags: Diagnostic[]; text: string; sel: Set<Key>; primary?: string; rev: unknown;
   models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string };
   cam?: Cam; lay: Layout; press: MutableRefObject<Start | undefined>;
   reveal?: { id: string; n: number }; ran?: (id: string) => boolean; onShowInChat?: (id: string) => void; // reveal: bring this block into view and focus it (Chat's "Blocks ↗")
-  follow?: string; followTick?: number; went?: Array<{ from: string; to: string }>; onUserCam?: () => void; onMenu?: () => void; // onMenu: a context menu opens (the run panel's body closes); follow: keep this block (the running one) in view; went: the steps the run started, in order; onUserCam: the user moved the camera
+  follow?: string; followTick?: number; went?: Array<{ from: string; to: string }>; onUserCam?: () => void; following?: boolean; onFollow?: (on: boolean) => void; // follow: keep this block (the running one) in view; onFollow: the Follow button, only while there is a run to follow; went: the steps the run started, in order; onUserCam: the user moved the camera
   onEdit: (fn: (w: Workflow) => Workflow, o?: EditOpts) => boolean; onSel: (keys: Set<Key>, primary?: string) => void; onDelete: (keys: Key[], then?: (applied: boolean) => void) => void; onCam: (c: Cam) => void;
   onLayout: (fn: (l: Layout) => Layout) => boolean; onUndo: () => boolean; onRedo: () => boolean; onNote: (s: string) => void; onEditInText: (line: number) => void;
 }) {
@@ -46,6 +56,8 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
   const [box, setBox] = useState<Rect>();
   const [band, setBand] = useState<{ a: Pt; b: Pt; to?: string }>(); // the link being drawn
   const [menu, setMenu] = useState<{ t: MenuTarget; id: string; at: Pt; opener: HTMLElement }>();
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set()); // the containers the user opened in Compact; a view state, never saved
+  const fold = (id: string) => setOpened((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; });
   const space = useRef(false);
   // What a gesture reads when it ends: the latest props, not the ones from the render that began it.
   const live = useRef<{ onEdit: typeof onEdit; onSel: typeof onSel; onCam: typeof onCam; onUserCam?: () => void; link: (from: string, kind: WireKind, key: string) => void; w: Workflow; sel: Set<Key> }>(undefined as never);
@@ -65,7 +77,7 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
       return { ...o, w: b.width / c.zoom, h: b.height / c.zoom };
     });
     const b = boundsOf(all);
-    if (b) { const f = fitBounds(b, { w: r.width, h: r.height - 44 }, 24); commit({ ...f, y: f.y + 44 }); } // the top strip is the zoom toolbar: no block ends under it
+    if (b) { const f = fitBounds(b, { w: r.width, h: r.height - 92 }, 24); commit({ ...f, y: f.y + 44 }); } // 44 px clear at the top (the diagnostics hang there) and 48 at the bottom (the zoom toolbar): no block ends under either
   };
   useLayoutEffect(() => { if (!saved) fit(); }, []);
 
@@ -82,8 +94,10 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
     const sw = q(s.getBoundingClientRect().width);
     for (const el of view.current!.querySelectorAll<HTMLElement>('.blk[data-id]')) {
       const c = el.closest<HTMLElement>('.sx-placed'), o = (c ?? s).getBoundingClientRect();
-      const b = el.getBoundingClientRect(), row = el.querySelector('.sx-row')?.getBoundingClientRect() ?? b;
-      const chips = [...el.querySelectorAll<HTMLElement>('.sx-st > .sstate')].filter((k) => k.closest('.blk[data-id]') === el);
+      // a block inside a folded container is hidden: its wires end on the head of the outermost folded one, and it has no chips of its own
+      const fh = el.offsetParent === null ? foldHead(el) : undefined;
+      const b = (fh ?? el).getBoundingClientRect(), row = fh ? b : el.querySelector('.sx-row')?.getBoundingClientRect() ?? b;
+      const chips = fh ? [] : [...el.querySelectorAll<HTMLElement>('.sx-st > .sstate')].filter((k) => k.closest('.blk[data-id]') === el);
       const cr = chips.length ? q(Math.max(...chips.map((k) => k.getBoundingClientRect().right)) - o.left) : undefined;
       if (cr !== undefined && !c && !el.closest('.sx-autofree')) over = Math.max(over, cr - sw);
       next.set(el.dataset.id!, { x: q(b.left - o.left), y: q(row.top - o.top), w: q(b.width), h: q(row.height), ...(c && { c: c.dataset.zid }), ...(cr !== undefined && { cr }) });
@@ -136,10 +150,12 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
   }, [w, lay]);
   // Chat's "Blocks ↗": the block comes into view (clear of the toolbar strip) and takes the focus directly; the refocus above runs only on [w, lay].
   const bring = (id: string) => {
-    const el = elOf(stepKey(id));
-    if (!el) return undefined;
+    const own0 = elOf(stepKey(id));
+    if (!own0) return undefined;
+    const el = own0.offsetParent === null ? foldHead(own0) ?? own0 : own0; // a block inside a fold: its folded row
     // The state chip hangs outside the block's box: bring it into view with the block, but only when both fit (the block itself always wins).
-    const vr = size(), c = camRef.current, own = el.getBoundingClientRect(), all = [el, ...el.querySelectorAll('.sstate')].map((e) => e.getBoundingClientRect());
+    const log = el.nextElementSibling?.matches('.sx-livelog') ? [el.nextElementSibling] : []; // the running block's log hangs under it: it comes into view too, with the same rule
+    const vr = size(), c = camRef.current, own = el.getBoundingClientRect(), all = [el, ...el.querySelectorAll('.sstate'), ...log].map((e) => e.getBoundingClientRect());
     const l = Math.min(...all.map((r) => r.left)), t = Math.min(...all.map((r) => r.top)), r = Math.max(...all.map((r) => r.right)), bt = Math.max(...all.map((r) => r.bottom));
     const b = r - l <= vr.width - 88 && bt - t <= vr.height - 88 ? new DOMRect(l, t, r - l, bt - t) : own, o = toWorld(c, { x: b.left - vr.left, y: b.top - vr.top });
     const next = revealCam(c, { ...o, w: b.width / c.zoom, h: b.height / c.zoom }, { w: vr.width, h: vr.height });
@@ -148,7 +164,8 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
   };
   useEffect(() => { if (reveal) bring(reveal.id)?.focus({ preventScroll: true }); }, [reveal?.n]);
   // The running block comes into view when it changes (or Follow comes back on, or its chip grows with the thinking count). Not a user move: onUserCam is not called.
-  useEffect(() => { if (follow !== undefined) bring(follow); }, [follow, followTick]);
+  const asking = useContext(StatusCtx).live?.asking; // its card hangs under the block: the view follows when it comes
+  useEffect(() => { if (follow !== undefined) bring(follow); }, [follow, followTick, asking]);
   const focusAfter = (k?: Key) => (ok: boolean) => { if (ok && k !== undefined) refocus.current = k; };
   // Every move is one edit; a link the move turned backward gets its max, and the note says which.
   const capNote = (capped: string[]) => `Added max 3 to ${capped.length === 1 ? '1 link that now points' : `${capped.length} links that now point`} back: ${capped.join(', ')}.`;
@@ -288,7 +305,6 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
     if (t === 'block' && !sel.has(stepKey(id))) one(id);
     if (t === 'loose' && !sel.has(`l:${id}`)) pickLoose(id, false);
     if (t === 'link') onSel(new Set([id]));
-    onMenu?.(); // the menu lives in the isolated view and cannot rise above a floating body
     setMenu({ t, id, at, opener });
   };
   const menuCtx = (m: { id: string }): MenuCtx => {
@@ -320,8 +336,14 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
   // the block acts get the focused block's id; the others ignore it
   // `ev` is the key press: the block that has the focus and the key itself (the arrows share an act)
   const walk = (cur: Key, by: number) => {
-    const order = readingOrder(w, lay.loose), i = order.indexOf(cur), k = order[Math.min(Math.max(i + by, 0), order.length - 1)];
-    return k === undefined || i < 0 ? undefined : k;
+    // a block inside a fold is not on the page: the walk steps over it
+    const order = readingOrder(w, lay.loose), i = order.indexOf(cur);
+    if (i < 0) return undefined;
+    for (let j = i + by; j >= 0 && j < order.length; j += by) {
+      const el = elOf(order[j]!);
+      if (!el || el.offsetParent !== null) return order[j];
+    }
+    return undefined;
   };
   const ACTS: Record<ActName, (id: string, ev?: { key: string; cur: Key }) => void> = {
     delete: (id, ev) => { const k = id !== '' ? stepKey(id) : ev?.cur.startsWith('l:') ? ev.cur : undefined; if (!k && !sel.size) return; remove(k && !sel.has(k) ? [k] : [...withoutNested(w, sel)]); },
@@ -445,7 +467,7 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
     const p = lay.free?.[s.id] ?? (movingFree.size ? base.current.get(s.id) : undefined);
     if (p) freeAt.set(s.id, movingFree.has(s.id) ? { x: p.x + (drag.d?.x ?? 0), y: p.y + (drag.d?.y ?? 0) } : p);
   }
-  useLayoutEffect(measure, [w, diags, text, lay.free, drag.keys]);
+  useLayoutEffect(measure, [w, diags, text, lay.free, drag.keys, density, opened]);
   press.current = drag.press;
   const hatMoving = !!drag.keys?.includes('hat');
   const scriptAt = { x: home.x + (hatMoving ? drag.d?.x ?? 0 : 0), y: home.y + (hatMoving ? drag.d?.y ?? 0 : 0) };
@@ -461,7 +483,7 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
     const v = view.current!;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const wheel = (e: WheelEvent) => {
-      if ((e.target as Element).closest('input, textarea, select, .sx-menu')) return;
+      if ((e.target as Element).closest('input, textarea, select, .sx-menu, .sx-livelog')) return;
       e.preventDefault();
       live.current.onUserCam?.();
       const r = v.getBoundingClientRect();
@@ -546,7 +568,7 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
   };
 
   const down = (e: PointerEvent<HTMLDivElement>) => {
-    user(); // any press in the view: a drag must never be panned under the pointer
+    if (!(e.target as Element).closest('.sx-zoom')) user(); // any press in the view: a drag must never be panned under the pointer; the zoom bar's own buttons say what they do (Follow would undo itself)
     const p: Press = { button: e.button, shift: e.shiftKey, space: space.current && !isTyping(document.activeElement?.tagName ?? ''), on: onOf(e.target as Element) };
     const g = pickGesture(p);
     if (g === 'pending') {
@@ -592,12 +614,12 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
   };
 
   return (
-    <div ref={view} className={cx('sx-view', sel.size > 1 && 'sx-multi', panning && 'sx-panning', drag.kind && 'sx-dragging', parking && 'sx-parking', drag.kind && drag.kind !== 'move' && !drag.ok && 'sx-nodrop')} role="region" aria-label="Workspace" aria-describedby="sx-help" tabIndex={0}
+    <div ref={view} data-d={density} className={cx('sx-view', sel.size > 1 && 'sx-multi', panning && 'sx-panning', drag.kind && 'sx-dragging', parking && 'sx-parking', drag.kind && drag.kind !== 'move' && !drag.ok && 'sx-nodrop')} role="region" aria-label="Workspace" aria-describedby="sx-help" tabIndex={0}
       style={{ backgroundPosition: `${cam.x}px ${cam.y}px`, backgroundSize: `${gridPx(cam.zoom)}px ${gridPx(cam.zoom)}px` }}
       onKeyDown={keydown} onContextMenu={contextmenu} onPointerDown={down} onPointerMove={(e) => { ptr.current = { x: e.clientX, y: e.clientY }; }} onPointerLeave={() => { ptr.current = undefined; }} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}>
       <div className="sx-world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})` }}>
         <BlocksPane w={w} steps={steps} diags={diags} text={text} sel={sel} primary={primary} rev={rev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} condDrag={drag.kind === 'cond'} src={drag.src} over={drag.over} linkOver={band?.to}
-          at={scriptAt} missing={gone} free={{ at: freeAt, moving: movingFree }} onEdit={onEdit} onSelect={pick} />
+          density={density} opened={opened} onFold={fold} at={scriptAt} missing={gone} free={{ at: freeAt, moving: movingFree }} onEdit={onEdit} onSelect={pick} />
         <LinkLayer arrows={arrows} then={then} rects={world} lanes={lane} selected={[...sel].find((k) => k.startsWith('k:'))?.slice(2)} band={band} went={wentKeys} />
         {(lay.loose ?? []).map((l) => {
           const k = `l:${l.key}`, d = drag.keys?.includes(k) ? drag.d : undefined;
@@ -609,11 +631,11 @@ export function Workspace({ w, steps, diags, text, sel, primary, rev, models, ef
       </div>
       <p id="sx-help" className="sx-sr">Up and Down move between blocks, Shift extends the selection. Alt with the arrows moves a block, or nudges a free or loose one. Arrows pan the view. Delete removes, Shift+F10 opens the menu.</p>
       <div className="sx-zoom" role="group" aria-label="Zoom">
-        <button aria-label="Zoom out" onClick={() => ACTS.zoomOut('')}>−</button>
-        <output aria-live="polite">{Math.round(cam.zoom * 100)}%</output>
-        <button aria-label="Zoom in" onClick={() => ACTS.zoomIn('')}>+</button>
-        <button aria-label="Fit view" onClick={() => ACTS.fit('')}>Fit</button>
-        <button aria-label="Reset zoom" onClick={() => ACTS.zoomReset('')}>1:1</button>
+        <button aria-label="Zoom out" onClick={() => ACTS.zoomOut('')}><Icon name="minus" /></button>
+        <button className="pct" aria-label="Reset zoom" onClick={() => ACTS.zoomReset('')}><output aria-live="polite">{Math.round(cam.zoom * 100)}%</output></button>
+        <button aria-label="Zoom in" onClick={() => ACTS.zoomIn('')}><Icon name="plus" /></button>
+        <button aria-label="Fit view" onClick={() => ACTS.fit('')}><Icon name="fit" /></button>
+        {onFollow && <button className="follow" aria-pressed={!!following} aria-label="Follow" title="Keep the running block in view" onClick={() => onFollow(!following)}><Icon name="follow" /></button>}
       </div>
       {menu && <ContextMenu items={itemsFor(menu.t, menuCtx(menu))} at={menu.at} onRun={(act) => ACTS[act](menu.t === 'block' || menu.t === 'link' ? menu.id : '')}
         onClose={(refocus) => { setMenu(undefined); if (refocus) (menu.opener.isConnected ? menu.opener : view.current)?.focus({ preventScroll: true }); }} />}

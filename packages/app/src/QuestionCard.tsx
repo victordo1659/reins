@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import type { Question } from '@reins/server/drive.js';
 import { ApiError } from './api.js';
-import { actionsFor, detailFor, type Action } from './questions.js';
+import { actionsFor, detailFor, promptWords, type Action } from './questions.js';
 import type { Sess } from './state.js';
 
 // The whole detail is shown (the box scrolls). The server wrote the question's text with control, direction and zero-width characters already
@@ -42,6 +42,7 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
   if (answered !== undefined) return <div className="row q-done">{who}{q.kind} · answered: <code>{answered}</code></div>;
   if (closed !== undefined) return <div className="row q-done">{who}{q.kind} · closed: {closed}</div>;
   const detail = detailOf(q);
+  const plain = promptWords(q.prompt, actionsFor(q.kind)[0]!.label);
   const send = (a: string) => {
     setBusy(true);
     answer(q.id, a).catch((e) => { setBusy(false); setErr(e instanceof ApiError && e.status === 409 ? 'already answered' : String(e.message ?? e)); });
@@ -49,7 +50,7 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
   return (
     <section className={`qcard ${q.kind}`} ref={ref} aria-label={`${q.kind} question${q.title ? `: ${q.title}` : ''}`} data-qid={q.id}>
       {q.title && <div className="qtitle">{q.title}</div>}
-      <div className="qprompt"><span className="kind">{q.kind}</span> {q.prompt}</div>
+      <div className="qprompt">{plain === q.prompt && <><span className="kind">{q.kind}</span>{' '}</>}{plain}</div>
       {detail !== null && <pre className="qdetail">{detail}</pre>}
       <div className="btns">{actionsFor(q.kind).map((a) => <ActionView key={a.label} a={a} send={send} disabled={busy} />)}</div>
       {err && <div className="bad" role="alert">{err}</div>}

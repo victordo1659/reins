@@ -1,12 +1,12 @@
-import { useContext, useMemo, useRef, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useContext, useMemo, type MouseEvent, type ReactNode } from 'react';
 import type { Cond, Diagnostic, Step, Workflow } from '@reins/core';
 import { showText } from '../../core/src/display.js';
 import { viewOf, wiresOf, type Token } from './canvasKinds.js';
 import { applyParam, COND_VIEWS, freshCond, type CondParam } from './condKinds.js';
 import { AGAINST, editStep, flatSteps, marksOf } from './canvas.js';
-import { commitBudget, setCond, type CondPath } from './blocks.js';
+import { setCond, type CondPath } from './blocks.js';
 import { fill } from './template.js';
-import { applyField, budgetCount, budgetPatch, BUDGET_OVER, fieldValue, MODES, type BudgetKey } from './panelEdit.js';
+import { applyField, budgetCount, BUDGET_OVER, fieldValue, MODES } from './panelEdit.js';
 import type { Pt } from './surface.js';
 import { stepKey, type Key } from './selection.js';
 import { chains, splitAtEnd } from './arrange.js';
@@ -17,7 +17,11 @@ import { OptionPicker } from './OptionPicker.js';
 import { Pill } from './Pill.js';
 import { cx } from './generic.js';
 import { ENDED, StatusCtx, StepChips } from './StepChips.js';
+import { foldCount, isFolded, liveInside, settingTags, type Density } from './fold.js';
+import { Icon, glyphOf } from './icons.js';
+import { LiveLog, RunBadge } from './LiveLogView.js';
 
+const NONE: ReadonlySet<string> = new Set();
 const LOOK = { code: 'code', str: 'pill', num: 'num', pill: 'pill' } as const satisfies Record<CondParam['look'], string>;
 
 const HANDLE_TITLE: Record<string, string> = {
@@ -26,8 +30,9 @@ const HANDLE_TITLE: Record<string, string> = {
   against: "Compares this block's work against the block you drag this to. Drag to a block to link.",
 };
 
-export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts, sessionModel, sessionEffort, condDrag, src, over, linkOver, at, missing, loose, free, onEdit, onSelect }: {
+export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts, sessionModel, sessionEffort, condDrag, src, over, linkOver, at, missing, loose, free, density, opened, onFold, onEdit, onSelect }: {
   w: Workflow; steps: Array<{ id: string; cond?: string }>; diags: Diagnostic[]; text: string; sel: Set<Key>; primary?: string; rev: unknown;
+  density?: Density; opened?: ReadonlySet<string>; onFold?: (id: string) => void; // Compact folds the containers not in `opened`; a loose block never folds
   models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: SessionModel; sessionEffort?: SessionModel;
   condDrag?: boolean; src?: Set<string>; over?: Over; linkOver?: string; at: Pt;
   missing?: Set<string>; // `from/index` of links whose target does not exist: the only links shown as chips (the others are arrows)
@@ -37,7 +42,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
 }) {
   const found = useMemo(() => (loose ? undefined : marksOf(w, diags, text)), [w, diags, text, !!loose]);
   const marks = found?.steps;
-  const { status, show: showAll, ended, thinking } = useContext(StatusCtx);
+  const { status, show: showAll, ended, thinking, live } = useContext(StatusCtx);
   const show = showAll && !loose;
   const dead = !!loose || undefined; // a loose block is read-only: its controls are inert, the block itself still takes clicks
   const za = (z: Zone) => (loose ? {} : zoneAttrs(z));
@@ -48,15 +53,23 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
   const name = (s: Step) => `${viewOf(s.kind).card?.label ?? showText(s.kind)} ${s.id}`;
   // The state cue is a child span, not a pseudo-element: ::before is the drop bar and ::after the notch. The ended mark is the same span.
   const stopped = (s: Step) => (show && ended?.id === s.id ? ended : undefined);
-  const cue = (s: Step) => {
+  // A container's live cue (the ring, the glow) sits on its head ('head'): run.current holds every parent, and the whole box is not the one at work. Its other cues stay on the box ('rest').
+  const cue = (s: Step, mode: 'leaf' | 'head' | 'rest' = 'leaf') => {
     const state = show ? status[s.id]?.state : undefined, end = stopped(s);
-    return (state || end) && <span className={cx('sx-cue', state && `sx-cue-${state}`, end && `sx-cue-ended-${end.phase}`)} aria-hidden />;
+    const lit = state === 'active' || state === 'waiting';
+    if (!(state || end) || (mode === 'head' ? !lit : mode === 'rest' && lit)) return null;
+    const asking = lit && live?.asking === s.id;
+    return (
+      <span className={cx('sx-cue', state && `sx-cue-${state}`, asking && 'sx-cue-ask', end && `sx-cue-ended-${end.phase}`)} aria-hidden>
+        {lit && mode === 'leaf' && density !== 'compact' && <RunBadge step={s.id} needs={state === 'waiting' || !!asking} />}
+      </span>
+    );
   };
   const blockProps = (s: Step, shape: string, free = false) => {
     const info = show ? status[s.id] : undefined;
     const mark = marks?.get(s.id);
     return {
-      className: cx('blk', shape, !loose && sel.has(stepKey(s.id)) && 'sx-sel', src?.has(s.id) && 'sx-dragsrc', !loose && linkOver === s.id && 'sx-linkover', info?.state && `sx-${info.state}`, mark && `mark-${mark}`),
+      className: cx('blk', shape, !loose && sel.has(stepKey(s.id)) && 'sx-sel', src?.has(s.id) && 'sx-dragsrc', !loose && linkOver === s.id && 'sx-linkover', info?.state && `sx-${info.state}`, info && live?.asking === s.id && 'sx-asking', mark && `mark-${mark}`),
       'data-id': loose ? undefined : s.id,
       'data-kind': s.kind,
       'data-colour': viewOf(s.kind).colour,
@@ -112,7 +125,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
     if (typeof t === 'string') return <b key={i}>{t}</b>;
     const f = viewOf(s.kind).fields.find((x) => x.key === t.field);
     const v = fieldValue(s, t.field);
-    if (f?.input === 'textarea') return v ? <span key={i} className="sx-faint">{v.split('\n')[0]}</span> : f.required ? <span key={i} className="sx-faint">no prompt yet</span> : null;
+    if (f?.input === 'textarea') return v ? <span key={i} className={cx('sx-faint sx-prompt', density === 'full' && !loose && 'sx-whole')}>{density === 'full' && !loose ? v : v.split('\n')[0]}</span> : f.required ? <span key={i} className="sx-faint">no prompt yet</span> : null;
     const label = `${f?.label} of ${s.id}`;
     const set = (nv: string) => onEdit((m) => editStep(m, s.id, (x) => applyField(x, t.field, nv)));
     if (f?.input === 'model' || f?.input === 'effort') {
@@ -132,8 +145,13 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
       commit={set} />;
   };
 
-  const head = (s: Step) => {
+  const head = (s: Step, folded = false) => {
     const info = show ? status[s.id] : undefined, end = stopped(s);
+    const view = viewOf(s.kind), label = view.card?.label ?? showText(s.kind);
+    // the kind name has its own place, so a line that opens with the same word does not say it twice (Compact hides the name: the word stays)
+    const line = view.line.filter((t, i) => !(density !== 'compact' && i === 0 && typeof t === 'string' && t.toLowerCase() === label.toLowerCase()));
+    const tags = density === 'full' && !loose ? settingTags(s, view) : [];
+    const twisty = !loose && density === 'compact' && view.group;
     // a loose block has no arrows, so it keeps all its link chips
     const wires = [...s.links.map((l, i) => ({ i, kind: l.kind as string, to: l.to })), ...(s.attrs.against ? [{ i: AGAINST, kind: 'against', to: s.attrs.against }] : [])];
     const chips = wires.flatMap((l) => ((loose && l.i !== AGAINST) || missing?.has(`${s.id}/${l.i}`) ? [<span key={`l${l.i}`} className={cx('sx-mod sx-link', !loose && 'sx-missing')} data-lk={l.kind}>{l.kind} → {l.to}</span>] : []));
@@ -141,16 +159,25 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
       <>
         <div className="sx-row">
           <span className="sx-grip" aria-hidden />
-          {viewOf(s.kind).line.map((t, i, all) => {
+          <span className="glyph" aria-hidden><Icon name={glyphOf(view)} /></span>
+          <span className="sx-k">{label}</span>
+          {line.map((t, i, all) => {
             const next = all[i + 1];
             if (typeof t === 'string' && next && typeof next === 'object') return null; // a word and its pill never separate: rendered together below
             const prev = all[i - 1];
             return typeof t === 'object' && typeof prev === 'string' ? <span key={i} className="sx-grp">{token(s, prev, i - 1)}{token(s, t, i)}</span> : token(s, t, i);
           })}
+          {folded && <span className="sx-count">{foldCount(s, view.group)}</span>}
+          {folded && show && liveInside(s, (id) => status[id]?.state === 'active') && <span className="sx-livedot" aria-hidden />}
+          {twisty && (
+            <button className="sx-tw" aria-expanded={!folded} aria-label={`${folded ? 'Open' : 'Fold'} ${name(s)}`}
+              onClick={(e) => { e.stopPropagation(); onFold?.(s.id); }}><Icon name="chev" /></button>
+          )}
           {!loose && wiresOf(s.kind).map((k, _, all) => (
             <span key={k} className={cx('sx-handle', all.length === 2 && 'sx-two', all.length > 2 && 'sx-three')} data-zid={s.id} data-lk={k} title={HANDLE_TITLE[k]} aria-hidden />
           ))}
         </div>
+        {tags.length > 0 && <div className="sx-tags">{tags.map((t) => <span key={t} className="sx-tag">{t}</span>)}</div>}
         {(s.cards.length > 0 || chips.length > 0) && (
           <div className="sx-mods">
             {s.cards.map((c, i) => <span key={`c${i}`} className="sx-mod"><span className="sx-cardkind">{c.kind}:</span> {c.text}</span>)}
@@ -158,7 +185,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
           </div>
         )}
         <span className="sx-st">
-          {info && <StepChips i={info} thinking={info.state === 'active' && !viewOf(s.kind).group ? thinking : undefined} />}
+          {info && <StepChips i={info} badged={!view.group && !loose && density !== 'compact'}thinking={info.state === 'active' && !view.group ? thinking : undefined} />}
           {end && <span className={`sstate sx-ended ${end.phase}`} role="img" aria-label={ENDED[end.phase]}>{ENDED[end.phase]}</span>}
         </span>
       </>
@@ -174,16 +201,27 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
         const group = viewOf(s.kind).group;
         const bp = blockProps(s, group ? 'sx-c' : 'sx-blk', top);
         // a stack block is one target, halves from the whole block (chips and pills included)
+        // every item is one keyed Fragment, with or without a log, or a block would remount when it goes active and lose its draft
         if (!group) {
           const z = zone({ type: top ? 'free' : viewOf(s.kind).stops ? 'cap' : 'block', id: s.id });
-          return <div key={key} {...bp} {...z} className={cx(bp.className, z.className)}>{cue(s)}{head(s)}</div>;
+          const state = show ? status[s.id]?.state : undefined;
+          const logged = live && density !== 'compact' && (state === 'active' || state === 'waiting');
+          return (
+            <Fragment key={key}>
+              <div {...bp} {...z} className={cx(bp.className, z.className)}>{cue(s)}{head(s)}</div>
+              {logged && <LiveLog step={s.id} zone={zone({ type: top ? 'free' : 'foot', id: s.id })} />}
+            </Fragment>
+          );
         }
         // ponytail: a drop on a body's own area, even beside its last child, lands first in that body (mockup behaviour); the snap bar shows it
-        const head_ = zone({ type: top ? 'free' : 'chead', id: s.id }), kids = zone({ type: 'body', id: s.id, branch: 'kids' }), els = zone({ type: 'body', id: s.id, branch: 'else' }), foot = zone({ type: top ? 'free' : 'foot', id: s.id });
+        // a folded head is a block: `chead`'s lower half means "into", and the hidden body has no bar to show
+        const folded = !loose && isFolded(s.id, density, opened ?? NONE);
+        const head_ = zone({ type: top ? 'free' : folded ? 'block' : 'chead', id: s.id }), kids = zone({ type: 'body', id: s.id, branch: 'kids' }), els = zone({ type: 'body', id: s.id, branch: 'else' }), foot = zone({ type: top ? 'free' : 'foot', id: s.id });
         return (
-          <div key={key} {...bp}>
-            {cue(s)}
-            <div {...head_} className={cx('sx-chead', head_.className)}>{head(s)}</div>
+          <Fragment key={key}>
+          <div {...bp} data-fold={folded || undefined}>
+            {cue(s, 'rest')}
+            <div {...head_} className={cx('sx-chead', head_.className)}>{cue(s, 'head')}{head(s, folded)}</div>
             <div {...kids} className={cx('sx-cbody', kids.className)} data-body={`${s.id}/kids`}>{stack(s.kids ?? [], s.id, 'kids')}</div>
             {group === 'kids+else' && (
               <>
@@ -193,6 +231,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
             )}
             <div {...foot} className={cx('sx-cfoot', foot.className)} />
           </div>
+          </Fragment>
         );
       })}
     </div>
@@ -207,6 +246,7 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
     );
   }
   const hat = zone({ type: 'hat' }), end = zone({ type: 'end' });
+  const overSum = diags.find((d) => d.severity === 'error' && BUDGET_OVER.test(d.message))?.message;
   const { stack: inStack, end: cap, tail } = splitAtEnd(w);
   const place = (s: Step) => free?.at.get(s.id);
   const freeBlock = (s: Step) => {
@@ -216,8 +256,9 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
   return (
     <>
       <div className={cx('sx-script', condDrag && 'sx-drag-cond')} style={{ left: at.x, top: at.y }}>
-        <div {...hat} className={cx('sx-blk', 'sx-hat', hat.className)}><b>{w.name}</b>{w.task && <span className="sx-pill">{w.task}</span>}
-          {!w.block && <HatBudget w={w} rev={rev} onEdit={onEdit} over={diags.find((d) => d.severity === 'error' && BUDGET_OVER.test(d.message))?.message} />}
+        <div {...hat} className={cx('sx-blk', 'sx-hat', hat.className)}><b tabIndex={0} role="button">{w.name}</b>{w.task && <span className="sx-faint">{w.task}</span>}
+          {!w.block && <span className="sx-faint">{budgetLine(w.budget)}</span>}
+          {!w.block && overSum && <div className="sx-bad">{overSum}</div>}
         </div>
         {stack(cap ? [...inStack, cap] : inStack, undefined, 'kids')}
         <div {...end} className={cx('sx-endstrip', end.className)} />
@@ -228,28 +269,5 @@ export function BlocksPane({ w, diags, text, sel, primary, rev, models, efforts,
   );
 }
 
-// The workflow's budget on the hat: the panel form's commit (commitBudget), a refusal as the pill's invalid state with its words.
-// `pending` keeps a value the pair rule refused (Turns before Minutes) so the other pill's commit can write both.
-function HatBudget({ w, rev, onEdit, over }: { w: Workflow; rev: unknown; onEdit: (fn: (w: Workflow) => Workflow) => boolean; over?: string }) {
-  const pending = useRef<Partial<Record<BudgetKey, string>>>({});
-  const b = w.budget;
-  const drafts = (key: BudgetKey, raw: string) => ({ turns: pending.current.turns ?? budgetCount(b.turns), minutes: pending.current.minutes ?? budgetCount(b.minutes), [key]: raw });
-  const pill = (key: BudgetKey, label: string, value: string, ph: string) => (
-    <Pill label={label} value={value} look="num" ph={ph} rev={rev}
-      why={(raw) => { const r = budgetPatch(key, raw, b, drafts(key, raw)); return 'error' in r ? r.error : undefined; }}
-      commit={(raw) => {
-        const r = commitBudget(w, key, raw, drafts(key, raw), onEdit);
-        if (typeof r === 'string') pending.current[key] = raw;
-        else pending.current = {};
-        return r === true;
-      }} />
-  );
-  return (
-    <>
-      {pill('turns', 'Turns of the playbook', budgetCount(b.turns), 'not set')}<b>turns</b>
-      {pill('minutes', 'Minutes of the playbook', budgetCount(b.minutes), 'not set')}<b>min</b>
-      <span className="sx-grp"><b>USD</b>{pill('usd', 'USD of the playbook', b.usd === undefined ? '' : usdText(b.usd), 'optional')}</span>
-      {over && <div className="sx-bad">{over}</div>}
-    </>
-  );
-}
+// The workflow's budget on the hat, as plain text: it is edited in the inspector (the title selected).
+const budgetLine = (b: Workflow['budget']) => [b.turns && `${budgetCount(b.turns)} turns`, b.minutes && `${budgetCount(b.minutes)} min`, b.usd !== undefined && `$${usdText(b.usd)}`].filter(Boolean).join(' \u00b7 ');
