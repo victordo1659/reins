@@ -2,6 +2,13 @@
   "approve": {
     "reason": "the answer word 'approve' to a gate question, and the permission decision values of the CLI hooks. Not the approve condition.",
     "files": {
+      "packages/app/src/parallel.ts": [
+        "id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: Array<{ name: string; sessionId: string }>;",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
+      ],
+      "packages/app/src/ParallelGroup.tsx": [
+        "{g.run.approve === 'fence' && <p className=\"approve\">auto-approve: fence</p>}"
+      ],
       "packages/server/src/drive.ts": [
         "| { t: 'approve' }",
         "if (/^(approve|a|y|yes)$/i.test(a)) return { t: 'approve' };",
@@ -18,19 +25,6 @@
         "name: 'approve',",
         "} else if (m.method === 'tools/call' && m.params?.name === 'approve') {"
       ],
-      "packages/server/src/questions/gate.ts": [
-        "{ label: 'Approve', primary: true, answer: 'approve' },"
-      ],
-      "packages/server/src/run-cli.ts": [
-        "if (o.yes && q.kind === 'gate') { say('  approved (--yes)'); return Promise.resolve('approve'); }"
-      ],
-      "packages/app/src/parallel.ts": [
-        "id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: Array<{ name: string; sessionId: string }>;",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
-      ],
-      "packages/app/src/Rail.tsx": [
-        "{g.run.approve === 'fence' && <p className=\"approve\">auto-approve: fence</p>}"
-      ],
       "packages/server/src/parallel.ts": [
         "approve: (id) => runOfSession(store, id)?.approve,",
         "export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string }> };",
@@ -38,13 +32,19 @@
         "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }",
         "...(o.approve !== undefined ? { approve: 'fence' as const } : {}),"
       ],
-      "packages/server/src/store.ts": [
-        "if (!(db.prepare('pragma table_info(parallel_runs)').all() as Array<{ name: string }>).some((c) => c.name === 'approve')) {",
-        "export interface ParallelRow { id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: ParallelTask[]; phase?: ParallelPhase; job?: ParallelJob }",
-        "id: r.id, title: r.title, ...(r.cap_usd != null ? { capUsd: r.cap_usd } : {}), ...(r.approve === 'fence' ? { approve: 'fence' as const } : {}), createdAt: r.created_at, tasks,"
+      "packages/server/src/questions/gate.ts": [
+        "{ label: 'Approve', primary: true, answer: 'approve' },"
+      ],
+      "packages/server/src/run-cli.ts": [
+        "if (o.yes && q.kind === 'gate') { say('  approved (--yes)'); return Promise.resolve('approve'); }"
       ],
       "packages/server/src/server.ts": [
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',"
+      ],
+      "packages/server/src/store.ts": [
+        "export interface ParallelRow { id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: ParallelTask[]; phase?: ParallelPhase; job?: ParallelJob }",
+        "id: r.id, title: r.title, ...(r.cap_usd != null ? { capUsd: r.cap_usd } : {}), ...(r.approve === 'fence' ? { approve: 'fence' as const } : {}), createdAt: r.created_at, tasks,",
+        "if (!(db.prepare('pragma table_info(parallel_runs)').all() as Array<{ name: string }>).some((c) => c.name === 'approve')) {"
       ]
     }
   },
@@ -67,6 +67,9 @@
     "files": {
       "packages/app/src/condKinds.ts": [
         "cmd: (v) => v !== '' && !v.includes('`'),"
+      ],
+      "packages/app/src/ParallelStart.tsx": [
+        "<Fragment key={key}><dt>{label}</dt><dd className={cmd ? 'cmd' : undefined}>{cmd ? <code>{showText(value)}</code> : showText(value)}</dd></Fragment>"
       ],
       "packages/core/src/cond.ts": [
         "runCommand(cmd: string): Promise<{ exitCode: number; stdout: string; stderr: string }>;",
@@ -94,20 +97,33 @@
       ],
       "packages/server/src/parallel-run.ts": [
         "const gate = (cmd: string) => runCommand(cmd, { cwd: job.repo, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal });"
-      ],
-      "packages/app/src/ParallelStart.tsx": [
-        "<Fragment key={key}><dt>{label}</dt><dd className={cmd ? 'cmd' : undefined}>{cmd ? <code>{showText(value)}</code> : showText(value)}</dd></Fragment>"
       ]
     }
   },
   "diff": {
     "reason": "`git diff` argument. Not the diff condition.",
     "files": {
-      "packages/server/src/drive.ts": [
-        "return git(cwd, ['diff', '--numstat', base], env).split('\\n').reduce((n, l) => {"
+      "packages/app/src/api.ts": [
+        "export const readDiff = (id: string, file: string) => get<{ diff: string; truncated?: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}`);"
+      ],
+      "packages/app/src/ChangesView.tsx": [
+        "const [diff, setDiff] = useState<{ diff: string; truncated?: true }>();",
+        "readDiff(sess.id, cur.path).then((r) => on && setDiff(r)).catch(() => on && setDiff({ diff: '' }));",
+        "<pre className=\"diff\">{diffLines(diff.diff).map((l, i) => <div key={i} className={`dl ${l.cls}`}>{l.text || ' '}</div>)}{diff.truncated && <div className=\"dl hunk\">Diff cut short.</div>}</pre>"
       ],
       "packages/server/src/approve-fence.ts": [
         "{ words: ['git', 'diff'], paths: true, flags: ['--stat'] },"
+      ],
+      "packages/server/src/drive.ts": [
+        "return git(cwd, ['diff', '--numstat', base], env).split('\\n').reduce((n, l) => {"
+      ],
+      "packages/server/src/git-changes.ts": [
+        "const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--relative'];",
+        "export async function diffOf(cwd: string, base: string, env: NodeJS.ProcessEnv, file: string, o: { maxBuffer?: number } = {}): Promise<{ diff: string; truncated?: true }> {",
+        "return { diff: r.out, ...(r.cut ? { truncated: true as const } : {}) };",
+        "export async function newFileOf(cwd: string, env: NodeJS.ProcessEnv, file: string, o: { maxBuffer?: number } = {}): Promise<{ diff: string; truncated?: true }> {",
+        "const r = await run(cwd, ['diff', '--no-index', '--no-ext-diff', '--no-textconv', '--', '/dev/null', file], env, o.maxBuffer ?? MAX);",
+        "return { diff: r.out, ...(r.cut ? { truncated: true as const } : {}) };"
       ],
       "packages/server/src/parallel-run.ts": [
         "const files = lines(await git(task.dir, ['diff', '--cached', '--name-only'], d));",
@@ -118,6 +134,17 @@
   "done": {
     "reason": "a status word: run, step or receipt state 'done', a `done?:` flag, an API stop reason. Not the done condition. Also the parallel task state 'done' in the rail.",
     "files": {
+      "packages/app/src/AgentBoard.tsx": [
+        "const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };",
+        "{runs.length > 0 && <section className=\"group\"><header><span>Parallel runs</span></header>{runs.map((r) => { const own = top.filter((t) => t.runGroup === r.id); return item({ group: r.id }, `${r.title} · ${own.filter((t) => t.word === 'done').length} of ${own.length} done`); })}</section>}"
+      ],
+      "packages/app/src/AgentPanel.tsx": [
+        "const WORDS = { need: 'needs you', running: 'running', over: 'done' } as const;"
+      ],
+      "packages/app/src/agents.ts": [
+        "at: st.id === here ? 'live' : ['done', 'failed', 'stuck'].includes(v.steps[st.id]?.state ?? '') ? 'past' : 'todo',",
+        "...(f.role === 'task' ? { word: state === 'need' ? 'needs you' : state === 'running' ? 'running' : v.runId ? 'done' : 'queued' } : {}),"
+      ],
       "packages/app/src/feed.ts": [
         "export type KnotState = 'running' | 'waiting' | 'done' | 'failed' | 'stuck' | 'stopped' | 'paused';",
         "type Ended = { state: 'done' | 'stopped' | 'paused' | 'failed'; why?: string; ts: number };",
@@ -134,6 +161,17 @@
         "changed(e.before, e.after) ? { done: [...h.done, e].slice(-cap), undone: [] } : h;",
         "return e.after.text !== text ? 'stale' : { h: { done: h.done.slice(0, -1), undone: [...h.undone, e] }, to: e.before };",
         "return e.before.text !== text ? 'stale' : { h: { done: [...h.done, e], undone: h.undone.slice(0, -1) }, to: e.after };"
+      ],
+      "packages/app/src/parallel.ts": [
+        "export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' | 'failed' | 'interrupted';",
+        "export type TaskState = 'running' | 'waiting' | 'paused' | 'done';",
+        "s.status === 'running' ? 'running' : s.status === 'waiting' ? 'waiting' : s.status === 'idle' && s.detached.length ? 'paused' : 'done';",
+        "export const PHASE_BADGE: Record<ParallelPhase, string> = { setup: 'active', running: '', merging: 'active', gating: 'active', done: 'done', failed: 'failed', interrupted: 'stopped' };",
+        "!!run.job && (run.phase === 'running' || run.phase === 'failed' || run.phase === 'interrupted') && run.tasks.length > 0 && sessions.every((s) => taskState(s) === 'done');",
+        "export const canClean = (run: ParallelView): boolean => !!run.job && (run.phase === 'done' || run.phase === 'failed' || run.phase === 'interrupted');",
+        "(['running', 'waiting', 'paused', 'done'] as const).filter((k) => c[k] > 0).map((k) => `${c[k]} ${k}`).join(' · ');",
+        "const never = sessions.filter((s) => taskState(s) === 'done' && !s.rows.some((r) => r.type === 'run_finished' || r.type === 'run_stopped')).length;",
+        "const counts: Record<TaskState, number> = { running: 0, waiting: 0, paused: 0, done: 0 };"
       ],
       "packages/app/src/runState.ts": [
         "export type RunPhase = 'none' | 'busy' | 'running' | 'waiting' | 'done' | 'stopped' | 'paused' | 'failed';",
@@ -190,34 +228,23 @@
       "packages/server/src/mods/openai-chat/index.ts": [
         "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}) };"
       ],
+      "packages/server/src/parallel-run.ts": [
+        "const ready: ParallelJobTask[] = [], notMerged: Array<{ name: string; why: string }> = [], done: string[] = [];",
+        "d.save({ phase: 'done', job: { merged, notMerged, gateResult: 'not run' } });",
+        "if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass' } });"
+      ],
       "packages/server/src/run-cli.ts": [
         "export function startRunCli(o: RunCliOptions): { done: Promise<RunCliResult>; sigint: () => void } {",
         "if (run && run.status !== 'stopped' && run.status !== 'done') void run.stop();",
         "return { runId, status: active.status, exitCode: active.status === 'done' ? 0 : 1, receipt: r };"
       ],
       "packages/server/src/server.ts": [
-        "if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);",
         "if (run.phase === 'done') return fail(409, 'This run is already merged.');",
-        "if (run.phase !== 'done' && run.phase !== 'failed' && run.phase !== 'interrupted') return fail(409, 'Clean needs a finished run. Merge first, or stop the tasks and merge.');"
+        "if (run.phase !== 'done' && run.phase !== 'failed' && run.phase !== 'interrupted') return fail(409, 'Clean needs a finished run. Merge first, or stop the tasks and merge.');",
+        "if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);"
       ],
       "packages/server/src/session.ts": [
         "if (r.status === 'done' && !stopping && all.length) return all.join('\\n\\n');"
-      ],
-      "packages/app/src/parallel.ts": [
-        "export type TaskState = 'running' | 'waiting' | 'paused' | 'done';",
-        "s.status === 'running' ? 'running' : s.status === 'waiting' ? 'waiting' : s.status === 'idle' && s.detached.length ? 'paused' : 'done';",
-        "const counts: Record<TaskState, number> = { running: 0, waiting: 0, paused: 0, done: 0 };",
-        "export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' | 'failed' | 'interrupted';",
-        "const never = sessions.filter((s) => taskState(s) === 'done' && !s.rows.some((r) => r.type === 'run_finished' || r.type === 'run_stopped')).length;",
-        "export const PHASE_BADGE: Record<ParallelPhase, string> = { setup: 'active', running: '', merging: 'active', gating: 'active', done: 'done', failed: 'failed', interrupted: 'stopped' };",
-        "!!run.job && (run.phase === 'running' || run.phase === 'failed' || run.phase === 'interrupted') && run.tasks.length > 0 && sessions.every((s) => taskState(s) === 'done');",
-        "export const canClean = (run: ParallelView): boolean => !!run.job && (run.phase === 'done' || run.phase === 'failed' || run.phase === 'interrupted');",
-        "(['running', 'waiting', 'paused', 'done'] as const).filter((k) => c[k] > 0).map((k) => `${c[k]} ${k}`).join(' · ');"
-      ],
-      "packages/server/src/parallel-run.ts": [
-        "const ready: ParallelJobTask[] = [], notMerged: Array<{ name: string; why: string }> = [], done: string[] = [];",
-        "d.save({ phase: 'done', job: { merged, notMerged, gateResult: 'not run' } });",
-        "if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass' } });"
       ],
       "packages/server/src/store.ts": [
         "export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' | 'failed' | 'interrupted';"
@@ -281,17 +308,24 @@
       "packages/server/src/mods/claude-code-cli/mcp.ts": [
         "res.on('end', () => {"
       ],
-      "packages/server/src/server.ts": [
-        "req.on('end', () => resolve(size > MAX_BODY ? { tooBig: true } : { text: Buffer.concat(chunks).toString('utf8') }));"
-      ],
       "packages/server/src/proc.ts": [
         "process.stdin.on('end', end).on('error', end).resume();"
+      ],
+      "packages/server/src/server.ts": [
+        "req.on('end', () => resolve(size > MAX_BODY ? { tooBig: true } : { text: Buffer.concat(chunks).toString('utf8') }));"
       ]
     }
   },
   "gate": {
     "reason": "the pause and question type `gate` core raises (PauseReason, Question.kind, awaiting(track,'gate')), the 'gate' palette colour and status rule key. A pause type, not a lookup of the gate block.",
     "files": {
+      "packages/app/src/icons.tsx": [
+        "const GLYPH: Record<ServedView['colour'], IconName> = { soft: 'msg', hard: 'term', gate: 'hand', loop: 'cycle', verify: 'tick', mem: 'disk', mine: 'reins', hand: 'halt' };"
+      ],
+      "packages/app/src/parallel.ts": [
+        "install?: string; gate?: string; gateRetry?: string; reports?: string;",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
+      ],
       "packages/app/src/stepStatus.ts": [
         "interface Cursor { track: string; step?: string; gate?: string; v2?: boolean }"
       ],
@@ -326,30 +360,25 @@
         "const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...title });",
         "const ans = parseAnswer('gate', a);"
       ],
+      "packages/server/src/parallel.ts": [
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }",
+        "for (const k of ['install', 'gate', 'gateRetry'] as const) if (o[k] !== undefined && !text(o[k])) return { error: `${k} must be a non-empty string.` };",
+        "...(o.gate !== undefined ? { gate: o.gate as string } : {}),"
+      ],
       "packages/server/src/questions/gate.ts": [
         "kind: 'gate',"
       ],
       "packages/server/src/run-cli.ts": [
         "if (o.yes && q.kind === 'gate') { say('  approved (--yes)'); return Promise.resolve('approve'); }"
       ],
+      "packages/server/src/server.ts": [
+        "...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.reports ? { reports: spec.reports } : {}),"
+      ],
       "packages/server/src/session.ts": [
         "const detaches = open.length > 0 && open.every((p) => ['gate', 'budget', 'resume', 'switch', 'usd'].includes(p.q.kind))"
       ],
-      "packages/server/src/parallel-run.ts": [],
-      "packages/server/src/parallel.ts": [
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }",
-        "for (const k of ['install', 'gate', 'gateRetry'] as const) if (o[k] !== undefined && !text(o[k])) return { error: `${k} must be a non-empty string.` };",
-        "...(o.gate !== undefined ? { gate: o.gate as string } : {}),"
-      ],
       "packages/server/src/store.ts": [
         "install?: string; gate?: string; gateRetry?: string; reports?: string;"
-      ],
-      "packages/app/src/parallel.ts": [
-        "install?: string; gate?: string; gateRetry?: string; reports?: string;",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
-      ],
-      "packages/server/src/server.ts": [
-        "...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.reports ? { reports: spec.reports } : {}),"
       ]
     }
   },
@@ -373,13 +402,26 @@
       "packages/app/src/Chat.tsx": [
         "onChange={(v) => post(`${base}/settings`, { model: v }).catch((err) => onError(err.message))} />"
       ],
+      "packages/app/src/parallel.ts": [
+        "tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
+      ],
       "packages/app/src/Providers.tsx": [
         "{provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}"
+      ],
+      "packages/app/src/shell.ts": [
+        "export interface StatusItem { key: 'status' | 'context' | 'cost' | 'reconnecting' | 'model' | 'totals'; text: string; title?: string; label?: string; status?: string }",
+        "export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> | undefined, reconnecting: boolean, extra: { context?: { text: string; title?: string }; model?: string; totals?: { need: number; running: number; spentToday: number } }): { left: StatusItem[]; right: StatusItem[] } {",
+        "...(sess && extra.model ? [{ key: 'model' as const, text: extra.model }] : []),"
       ],
       "packages/app/src/state.ts": [
         "explicitTitle?: string; firstMessage?: string; engine?: string; model?: string; effort?: string;",
         "export interface SessionView { id: string; cwd: string; title?: string; autoApprove: boolean; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string;",
         "...(v.engine ? { engine: v.engine } : {}), ...(v.model ? { model: v.model } : {}), ...(v.effort ? { effort: v.effort } : {}), ...providerFacts(v) };"
+      ],
+      "packages/app/src/StatusBar.tsx": [
+        "{right.filter((i) => i.key !== 'model').map(item)}",
+        "{right.filter((i) => i.key === 'model').map(item)}"
       ],
       "packages/app/src/stepStatus.ts": [
         "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string }"
@@ -472,6 +514,17 @@
       "packages/server/src/mods/types.ts": [
         "model?: string;"
       ],
+      "packages/server/src/parallel-run.ts": [
+        "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
+        "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }) });"
+      ],
+      "packages/server/src/parallel.ts": [
+        "function modelWords(name: string, model: unknown, effort: unknown): string | undefined {",
+        "export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string }> };",
+        "tasks.push({ name, dir, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}) });",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }",
+        "tasks.push({ name, slug: s, playbook: playbook as string, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}) });"
+      ],
       "packages/server/src/run-checks.ts": [
         "listed?(provider: string, model: string): boolean;",
         "export interface RunSession { provider: string; model?: string | undefined }",
@@ -495,11 +548,11 @@
         "id: r.id, cwd: r.cwd, engine: r.engine, model: r.model, effort: r.effort, title: r.title,",
         "for (const k of ['model', 'effort', 'title'] as const) if (b[k] !== undefined && !str(b[k])) return fail(400, `${k} must be a string.`);",
         "model: str(b.model) ? b.model : provider.defaultModel,",
+        "function refuseModels(tasks: Array<{ name: string; model?: string; effort?: string }>): { reply: Reply } | { picked: Map<string, { provider: string; model: string }> } {",
         "const picked = new Map<string, { provider: string; model: string }>();",
         "let p: { provider: string; model: string } | undefined;",
-        "const r = create({ cwd: fs.realpathSync.native(t.dir), title: `parallel: ${t.name}`, ...(p ? { engine: p.provider, model: p.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });",
-        "function refuseModels(tasks: Array<{ name: string; model?: string; effort?: string }>): { reply: Reply } | { picked: Map<string, { provider: string; model: string }> } {",
         "function makeSessions(tasks: Array<{ name: string; dir: string; effort?: string }>, picked: Map<string, { provider: string; model: string }>): Array<{ name: string; sessionId: string }> {",
+        "const r = create({ cwd: fs.realpathSync.native(t.dir), title: `parallel: ${t.name}`, ...(p ? { engine: p.provider, model: p.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });",
         "async function setupRun(id: string, repo: string, folder: string, spec: RunSpec, picked: Map<string, { provider: string; model: string }>) {"
       ],
       "packages/server/src/session.ts": [
@@ -527,38 +580,33 @@
       ],
       "packages/server/src/store.ts": [
         "id: string; cwd: string; engine: string; model?: string; effort?: string; title?: string;",
+        "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }",
         "...(r.model != null ? { model: r.model } : {}),",
         "const sessionColumns = { autoApprove: 'auto_approve', title: 'title', engine: 'engine', engineSessionId: 'engine_session_id', model: 'model', effort: 'effort' } as const;",
         "...(s.model !== undefined ? { model: r(s.model) } : {}),",
         "...(typeof patch.model === 'string' ? { model: r(patch.model) } : {}),",
         "createSession(s: { id: string; cwd: string; engine: string; model?: string; effort?: string; title?: string }): SessionRow {",
-        "updateSession(id: string, patch: { autoApprove?: boolean; title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {",
-        "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }"
+        "updateSession(id: string, patch: { autoApprove?: boolean; title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {"
       ],
       "packages/server/src/trust.ts": [
         "export interface ModelStep { step: string; switches: boolean; model?: string; reasoning?: string; usd?: string }",
         "out.push({ step: i.step, switches: NODES.get(i.kind)?.heading?.owns?.includes('model') === true, ...(model ? { model } : {}), ...(reasoning ? { reasoning } : {}), ...(usd !== undefined ? { usd } : {}) });"
-      ],
-      "packages/server/src/parallel.ts": [
-        "tasks.push({ name, dir, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}) });",
-        "export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string }> };",
-        "function modelWords(name: string, model: unknown, effort: unknown): string | undefined {",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }",
-        "tasks.push({ name, slug: s, playbook: playbook as string, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}) });"
-      ],
-      "packages/server/src/parallel-run.ts": [
-        "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
-        "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }) });"
-      ],
-      "packages/app/src/parallel.ts": [
-        "tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
       ]
     }
   },
   "now": {
     "reason": "the live-card word `now` (steer / now / stop): core's LiveCardKind and interrupt, the session's card route, the app's composer buttons; also `now` as a clock function (`opts.now`). Control vocabulary, not a lookup of the card mod.",
     "files": {
+      "packages/app/src/AgentBoard.tsx": [
+        "<div className=\"now\">"
+      ],
+      "packages/app/src/AgentPanel.tsx": [
+        "export function AgentPanel({ row, sess, now, onChat, onChanges, onClose, onError }: { row: AgentRow; sess: Sess; now: number; onChat: () => void; onChanges: (file: string) => void; onClose: () => void; onError: (message: string) => void }) {"
+      ],
+      "packages/app/src/agents.ts": [
+        "export function panelOf(s: Sess, now: number): AgentPanel {",
+        "export function summary(st: State, now: number): { need: number; running: number; doneToday: number; spentToday: number } {"
+      ],
       "packages/app/src/api.ts": [
         "export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
       ],
@@ -566,9 +614,9 @@
         "const thinking = useMemo(() => { const now = thinkingNow(sess.rows); return { heads: thinkingHeads(sess.rows), ...(busy && now ? { now: now.seq } : {}) }; }, [sess]);"
       ],
       "packages/app/src/Composer.tsx": [
-        "const card = (kind: 'now' | 'stop') =>",
-        "sendCard(id, kind, kind === 'stop' ? '' : text.trim()).then(() => { if (kind === 'now') setText(''); }).catch(fail);",
-        "{busy && <button disabled={!text.trim()} onClick={() => void card('now')}>Now</button>}"
+        "const card = (kind: 'now' | 'stop') => {",
+        "sendCard(id, kind, body).then(() => { if (kind === 'now') sent(body); }).catch(fail).finally(() => setSending(false));",
+        "{busy && text.trim() && <button className=\"cchip\" disabled={sending} onClick={() => void card('now')}>Now</button>}"
       ],
       "packages/app/src/feed.ts": [
         "export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState> }",
@@ -583,14 +631,11 @@
       "packages/app/src/rows.tsx": [
         "thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number;"
       ],
-      "packages/app/src/RunDock.tsx": [
-        "const send = (kind: 'steer' | 'now' | 'stop') => {",
-        "<button type=\"button\" disabled={!working || sending || !draft.trim()} title=\"Interrupt the agent and deliver this card now\" onClick={() => send('now')}>Now</button>"
-      ],
       "packages/app/src/runState.ts": [
         "export interface RunCard { text: string; kind: 'steer' | 'now'; state: 'queued' | 'delivered' | 'unsent' }",
         "if ((x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto') v.cards.push({ text: String(x.card ?? ''), kind: x.kind, state: 'queued' });",
-        "export function meter(v: RunView, budget: Workflow['budget'], now: number): MeterItem[] {"
+        "export function meter(v: RunView, budget: Workflow['budget'], now: number): MeterItem[] {",
+        "export function runLineOf(v: RunView, now: number): RunLineView | undefined {"
       ],
       "packages/core/src/cards/index.ts": [
         "delivery?: 'now' | 'stop';"
@@ -645,12 +690,18 @@
   "phase": {
     "reason": "RunPhase and the ended-phase of the app's run state (live / ended). Not the phase block.",
     "files": {
+      "packages/app/src/api.ts": [
+        "export const mergeRun = (id: string) => post<{ phase: 'merging' }>(`/api/parallel/${id}/merge`, {});"
+      ],
+      "packages/app/src/parallel.ts": [
+        "phase?: ParallelPhase;"
+      ],
       "packages/app/src/runState.ts": [
         "runId?: string; workflow?: string; live: boolean; phase: RunPhase;",
         "live, phase: 'none', steps: stepStatus(rows), current: [], went: [], open: openQuestions(s),"
       ],
       "packages/app/src/StepChips.tsx": [
-        "export const StatusCtx = createContext<{ status: StepMap; show: boolean; ended?: { id: string; phase: keyof typeof ENDED }; thinking?: number }>({ status: {}, show: false });"
+        "export const StatusCtx = createContext<{ status: StepMap; show: boolean; ended?: { id: string; phase: keyof typeof ENDED }; thinking?: number; live?: LiveCtx }>({ status: {}, show: false });"
       ],
       "packages/app/src/TextTab.tsx": [
         "const ended = showStatus && run.endedAt && endedPhase ? { id: run.endedAt, phase: endedPhase } : undefined;"
@@ -666,24 +717,17 @@
       "packages/server/src/recover.ts": [
         "store.patchParallel(r.id, { phase: 'interrupted', job: { words: `The server stopped during ${r.phase}.` } });"
       ],
-      "packages/server/src/store.ts": [
-        "export type ParallelPatch = { phase?: ParallelPhase; tasks?: ParallelTask[]; job?: Partial<ParallelJob> };",
-        "export interface ParallelRow { id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: ParallelTask[]; phase?: ParallelPhase; job?: ParallelJob }",
-        "...(r.phase != null ? { phase: r.phase } : {}), ...(job ? { job } : {}),",
-        "for (const col of ['phase', 'job']) {"
-      ],
-      "packages/app/src/api.ts": [
-        "export const mergeRun = (id: string) => post<{ phase: 'merging' }>(`/api/parallel/${id}/merge`, {});"
-      ],
-      "packages/app/src/parallel.ts": [
-        "phase?: ParallelPhase;"
-      ],
-      "packages/app/src/Rail.tsx": [],
       "packages/server/src/server.ts": [
         "runDeps(id).save({ phase: 'failed', job: { words: e instanceof Error ? e.message : String(e) } });",
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
         "d.save({ phase: 'running' });",
         "return ok({ phase: 'merging' });"
+      ],
+      "packages/server/src/store.ts": [
+        "export type ParallelPatch = { phase?: ParallelPhase; tasks?: ParallelTask[]; job?: Partial<ParallelJob> };",
+        "export interface ParallelRow { id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: ParallelTask[]; phase?: ParallelPhase; job?: ParallelJob }",
+        "...(r.phase != null ? { phase: r.phase } : {}), ...(job ? { job } : {}),",
+        "for (const col of ['phase', 'job']) {"
       ]
     }
   },
@@ -716,9 +760,20 @@
   "run": {
     "reason": "the word run: the feed piece type 'run', a `run:` thunk or tool field, the run command. Not the run block. Also a variable holding a parallel run record.",
     "files": {
+      "packages/app/src/App.tsx": [
+        "const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New session', hint: 'Ctrl O', run: () => void newSession() }];",
+        "for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Sessions', label: sessionTitle(s), hint: s.cwd.split(/[\\\\/]/).filter(Boolean).pop(), run: () => select(s.id) });",
+        "if (sess?.status === 'idle') for (const w of list) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => { post(`/api/sessions/${sess.id}/run`, { path: w.path }).catch((e) => flash(e.message)); } });",
+        "if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }",
+        "cmds.push({ id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: flip });",
+        "for (const [s, label] of [['sessions', 'Sessions'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });"
+      ],
       "packages/app/src/Chat.tsx": [
         "const strand = f.pieces.find((p) => p.type === 'run' && p.newest);",
         "const k = step === undefined || strand?.type !== 'run' ? undefined : strand.items.flatMap((i) => ('knot' in i ? [i.knot] : [])).filter((x) => x.step === step).at(-1);"
+      ],
+      "packages/app/src/commandBar.ts": [
+        "export interface Cmd { id: string; group: string; label: string; hint?: string; run: () => void }"
       ],
       "packages/app/src/feed.ts": [
         "| { type: 'run'; runId: string; workflow: string; newest: boolean; state: KnotState | 'live';",
@@ -732,11 +787,34 @@
         "run: (p, c) => <Strand key={p.runId} s={p} run={c.run} ctx={c.ctx} open={c.open} onToggle={c.onToggle} onBlock={c.onBlock} />,",
         "f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;"
       ],
-      "packages/app/src/RunDock.tsx": [
-        "run: RunView; sess: Sess; act: Actions; budget?: Workflow['budget']; pos?: Pos;"
+      "packages/app/src/parallel.ts": [
+        "export const busyPhase = (run: ParallelView): boolean => run.phase === 'setup' || run.phase === 'merging' || run.phase === 'gating';",
+        "export const canMerge = (run: ParallelView, sessions: Sess[]): boolean =>",
+        "export const canClean = (run: ParallelView): boolean => !!run.job && (run.phase === 'done' || run.phase === 'failed' || run.phase === 'interrupted');",
+        "export const groupControls = (run: ParallelView, sessions: Sess[], c: Record<TaskState, number>, over: boolean) => ({",
+        "export const mergeWords = (run: ParallelView, sessions: Sess[]): string => {"
+      ],
+      "packages/app/src/playbookShell.ts": [
+        "export function endedLine(run: RunView, starting: string | undefined, dismissed: string | undefined): string | undefined {"
+      ],
+      "packages/app/src/RunLine.tsx": [
+        "export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView; sess: Sess; live: boolean; onQuestion?: () => void; onError?: (message: string) => void }): ReactNode {"
+      ],
+      "packages/app/src/runState.ts": [
+        "export const showStop = (run: RunView, sess: Sess): boolean =>"
       ],
       "packages/app/src/TextTab.tsx": [
-        "sess: Sess; models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string }; run: RunView; act: Actions; restore?: EditorState; onState: (patch: Partial<EditorState>) => void; onDirty: (dirty: boolean) => void; onRun: () => void;"
+        "sess: Sess; models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string }; run: RunView; act: Actions; restore?: EditorState; onState: (patch: Partial<EditorState>) => void; onDirty: (dirty: boolean) => void;"
+      ],
+      "packages/app/src/TitleBar.tsx": [
+        "sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void; onClose: () => void;"
+      ],
+      "packages/server/src/approve-fence.ts": [
+        "{ words: ['node', 'node_modules/vitest/vitest.mjs', 'run'], paths: true, min: 1, flags: [] },",
+        "{ words: ['npm', 'run', 'typecheck'], paths: false, flags: [] },",
+        "{ words: ['npm', 'run', 'lint'], paths: false, flags: [] },",
+        "{ words: ['npm', 'run', 'selfcheck'], paths: false, flags: [] },",
+        "{ words: ['npx', 'vitest', 'run'], paths: true, min: 1, flags: [] },"
       ],
       "packages/server/src/cli.ts": [
         "if (cmd === 'run' && (pos[0] || typeof flags.resume === 'string')) {"
@@ -762,20 +840,6 @@
         "function resumeParallel(run: ReturnType<Store['listParallel']>[number]): Reply {",
         "function mergeRoute(run: Run): Reply {",
         "async function cleanRoute(run: Run): Promise<Reply> {"
-      ],
-      "packages/server/src/approve-fence.ts": [
-        "{ words: ['node', 'node_modules/vitest/vitest.mjs', 'run'], paths: true, min: 1, flags: [] },",
-        "{ words: ['npm', 'run', 'typecheck'], paths: false, flags: [] },",
-        "{ words: ['npm', 'run', 'lint'], paths: false, flags: [] },",
-        "{ words: ['npm', 'run', 'selfcheck'], paths: false, flags: [] },",
-        "{ words: ['npx', 'vitest', 'run'], paths: true, min: 1, flags: [] },"
-      ],
-      "packages/app/src/parallel.ts": [
-        "export const busyPhase = (run: ParallelView): boolean => run.phase === 'setup' || run.phase === 'merging' || run.phase === 'gating';",
-        "export const mergeWords = (run: ParallelView, sessions: Sess[]): string => {",
-        "export const canMerge = (run: ParallelView, sessions: Sess[]): boolean =>",
-        "export const canClean = (run: ParallelView): boolean => !!run.job && (run.phase === 'done' || run.phase === 'failed' || run.phase === 'interrupted');",
-        "export const groupControls = (run: ParallelView, sessions: Sess[], c: Record<TaskState, number>, over: boolean) => ({"
       ]
     }
   },
@@ -799,6 +863,9 @@
     "files": {
       "packages/app/src/feed.ts": [
         "const OPENS = new Set(['engine', 'say']);"
+      ],
+      "packages/app/src/liveLog.ts": [
+        "if (r.type === 'say') { const t = first(x.text); return t ? { kind: 'text', text: showText(t) } : undefined; }"
       ],
       "packages/app/src/rows/say.tsx": [
         "export const type = 'say';"
@@ -832,23 +899,31 @@
   "stop": {
     "reason": "the live-card and pause word `stop`: run.stop(), PauseReason 'stop', the stop button and /stop, the answer word of a question. Core's control vocabulary, not a lookup of the card mod. Also the parallel run's Stop all route and the stop card it sends.",
     "files": {
+      "packages/app/src/AgentBoard.tsx": [
+        "{r.actions.includes('halt') &&<button className=\"rlbtn stop\" aria-label=\"Stop\" title=\"Stop\" disabled={busy} onClick={onStop}><Icon name=\"stop\" /></button>}",
+        "onStop={() => { setBusy(r.key); sendCard(r.sessionId, 'stop').catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />"
+      ],
       "packages/app/src/api.ts": [
         "export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
       ],
       "packages/app/src/Composer.tsx": [
         "else if (body === '/stop') await sendCard(id, 'stop');",
-        "const card = (kind: 'now' | 'stop') =>",
-        "sendCard(id, kind, kind === 'stop' ? '' : text.trim()).then(() => { if (kind === 'now') setText(''); }).catch(fail);",
-        "{busy && <button className=\"danger\" onClick={() => void card('stop')}>Stop</button>}"
+        "const card = (kind: 'now' | 'stop') => {",
+        "const body = kind === 'stop' ? '' : text.trim();",
+        "{busy && !runLine && <button className=\"cchip stop\" disabled={sending} onClick={() => void card('stop')}><Icon name=\"stop\" />Stop</button>}"
+      ],
+      "packages/app/src/icons.tsx": [
+        "stop: <rect x=\"7\" y=\"7\" width=\"10\" height=\"10\" rx=\"2\" />,"
+      ],
+      "packages/app/src/parallel.ts": [
+        "stop: c.running + c.waiting > 0, resume: c.paused + c.waiting > 0, cap: !run.job || c.running + c.waiting + c.paused > 0 || over,"
       ],
       "packages/app/src/questions.ts": [
         "export const offersStop = (kind: string) => actionsFor(kind).some((a) => a.build('') === 'stop');"
       ],
-      "packages/app/src/RunDock.tsx": [
-        "const send = (kind: 'steer' | 'now' | 'stop') => {",
-        "const text = kind === 'stop' ? '' : draft.trim();",
-        ".then(() => { if (kind !== 'stop') setDraft((d) => (d.trim() === text ? '' : d)); }) // text typed since the send stays",
-        "{!run.open.some((r) => offersStop((r.data as { kind: string }).kind)) && <button type=\"button\" className=\"danger\" disabled={!working || sending} title=\"Stop the run\" onClick={() => send('stop')}>Stop</button>}"
+      "packages/app/src/RunLine.tsx": [
+        "sendCard(sess.id, 'stop').catch((e: Error) => (onError ?? setError)(e.message)).finally(() => setSending(false));",
+        "{showStop(run, sess) && <button className=\"rlbtn stop\" disabled={sending} onClick={stop}><Icon name=\"stop\" />Stop</button>}"
       ],
       "packages/core/src/cards/index.ts": [
         "delivery?: 'now' | 'stop';"
@@ -951,9 +1026,6 @@
         "if (kind === 'stop' && oldest) {",
         "if (k === 'tool' || k === 'judge') route(text, 'stop');",
         "settle(oldest.q.id, 'stop');"
-      ],
-      "packages/app/src/parallel.ts": [
-        "stop: c.running + c.waiting > 0, resume: c.paused + c.waiting > 0, cap: !run.job || c.running + c.waiting + c.paused > 0 || over,"
       ]
     }
   },
@@ -971,6 +1043,11 @@
       "packages/server/src/engines.ts": [
         "export function consentFrom(mods: Mods, store: Pick<Store, 'hasConsent' | 'grantConsent'>): NonNullable<SessionDeps['consent']> {"
       ],
+      "packages/server/src/parallel.ts": [
+        "export function runOfSession(store: Store, sessionId: string): ParallelRow | undefined {",
+        "export function capWords(store: Store, sessionId: string): string | undefined {",
+        "export function parallelSeam(store: Store): { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined } {"
+      ],
       "packages/server/src/recover.ts": [
         "export function recover(store: Store): void {"
       ],
@@ -980,8 +1057,8 @@
       "packages/server/src/server.ts": [
         "store: Store;",
         "interface Ctx { store: Store; describe: DescribeModel; describeEffort: DescribeEffort; installed: (provider: string) => boolean }",
-        "return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed });",
-        "const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store) };"
+        "const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store) };",
+        "return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed });"
       ],
       "packages/server/src/session.ts": [
         "store: Store; makeEngine: MakeEngine; dir: string; onRow?: (row: LogRow) => void; describeModel?: DescribeModel; describeEffort?: DescribeEffort;"
@@ -991,11 +1068,6 @@
       ],
       "packages/server/src/store.ts": [
         "export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJson' | 'has'>): Store {"
-      ],
-      "packages/server/src/parallel.ts": [
-        "export function runOfSession(store: Store, sessionId: string): ParallelRow | undefined {",
-        "export function capWords(store: Store, sessionId: string): string | undefined {",
-        "export function parallelSeam(store: Store): { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined } {"
       ]
     }
   },
@@ -1013,6 +1085,9 @@
   "verify": {
     "reason": "the palette colour name `verify` of a block view (KindView.colour). Not the verify block.",
     "files": {
+      "packages/app/src/icons.tsx": [
+        "const GLYPH: Record<ServedView['colour'], IconName> = { soft: 'msg', hard: 'term', gate: 'hand', loop: 'cycle', verify: 'tick', mem: 'disk', mine: 'reins', hand: 'halt' };"
+      ],
       "packages/core/src/nodes/fields.ts": [
         "kind: string; order: number; colour: 'soft' | 'hard' | 'gate' | 'loop' | 'verify' | 'hand' | 'mem' | 'mine';"
       ],
@@ -1024,6 +1099,15 @@
   "playbook": {
     "reason": "M8: the field of a parallel run task that holds the path of its playbook file (a data field of the run row and the tasks file), not a lookup of the playbook block kind",
     "files": {
+      "packages/app/src/agents.ts": [
+        "name: string; project: string; branch?: string; playbook?: string; state: AgentState;",
+        "function rowOf(s: Sess, f: { role: 'session' | 'task'; name: string; runGroup?: string; branch?: string; playbook?: string }, branches: Record<string, string>): AgentRow[] {",
+        "if (s) out.push(...rowOf(s, { role: 'task', name: t.name, runGroup: run.id, ...(job ? { branch: job.branch, playbook: job.playbook } : {}) }, branches));"
+      ],
+      "packages/app/src/parallel.ts": [
+        "tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
+      ],
       "packages/server/src/parallel-run.ts": [
         "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
         "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }) });"
@@ -1034,10 +1118,6 @@
       ],
       "packages/server/src/store.ts": [
         "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }"
-      ],
-      "packages/app/src/parallel.ts": [
-        "tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
       ]
     }
   }
