@@ -27,7 +27,7 @@ import { loadWorkflow } from './run-cli.js';
 import { kindVersions } from './drive.js';
 import { branchOf, changesOf, diffOf, newFileOf } from './git-changes.js';
 import { openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, priceFor, readJobSettings, readSetting, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, priceFor, readJobSettings, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -704,6 +704,23 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const r = await parse(req);
       if ('fail' in r) return r.fail;
       return p.endsWith('preview') ? previewRun(r.b) : startRun(r.b);
+    }
+    if (req.method === 'GET' && p === '/api/jobs') return ok(queue.state());
+    if (req.method === 'POST' && p === '/api/jobs/answer') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { id, answer } = r.b as { id?: unknown; answer?: unknown };
+      if (answer !== 'start' && answer !== 'wait') return fail(400, 'answer must be start or wait.');
+      return str(id) && queue.answer(id, answer) ? ok() : fail(404, 'No such question.');
+    }
+    if (req.method === 'PUT' && p === '/api/jobs/settings') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { key, value } = r.b as { key?: unknown; value?: unknown };
+      if (!str(key) || !key.startsWith('jobs.') || !Object.hasOwn(SETTINGS, key)) return fail(400, 'key must be a jobs setting.');
+      if (!SETTINGS[key as keyof typeof SETTINGS].valid(value)) return fail(400, `${key} does not take that value.`);
+      o.store.putSetting(key, value);
+      return ok();
     }
     const pm = /^\/api\/parallel(?:\/([0-9a-f]+)\/([a-z]+))?$/.exec(p);
     if (pm) {
