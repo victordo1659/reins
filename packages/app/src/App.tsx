@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { StepKind } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import type { TagEntry } from '@reins/server/tags.js';
 import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
@@ -21,6 +22,10 @@ import { Pop } from './Pop.js';
 import { agentRows, type AgentFilter } from './agents.js';
 import { Activity, type Side } from './Activity.js';
 import { StatusBar } from './StatusBar.js';
+import { CommandBox } from './CommandBox.js';
+import { stepHook, type Cmd } from './commandBar.js';
+import { KINDS } from './canvasKinds.js';
+import { changes, NOTIFY_KEY, shouldNotify } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
 import { title as sessionTitle, afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
 
@@ -82,7 +87,27 @@ export function App() {
     void readKinds().finally(() => setKindsReady(true));
   }, [token]);
 
-  const commit = (next: State) => { stRef.current = next; setSt(next); };
+  // Notifications: opt-in, asked for on the click only. Where the browser has none, or the page is not a secure context, the bell is not drawn.
+  const canNotify = typeof Notification !== 'undefined' && window.isSecureContext;
+  const [notifyOn, setNotifyOn] = useState(() => canNotify && localStorage.getItem(NOTIFY_KEY) === '1' && Notification.permission === 'granted');
+  const notifyRef = useRef(notifyOn);
+  notifyRef.current = notifyOn;
+  const selectRef = useRef<(id: string) => void>(() => {});   // the latest select, for a click on a notification
+  const tell = (prev: State, next: State) => {
+    if (!shouldNotify({ enabled: notifyRef.current, supported: canNotify, granted: canNotify && Notification.permission === 'granted', focused: document.hasFocus() })) return;
+    for (const n of changes(prev, next)) {
+      const note = new Notification(n.title, { body: n.body, tag: n.sessionId });
+      note.onclick = () => { window.focus(); selectRef.current(n.sessionId); note.close(); };
+    }
+  };
+  const commit = (next: State) => { tell(stRef.current, next); stRef.current = next; setSt(next); };
+  const toggleNotify = async () => {
+    if (notifyOn) { localStorage.setItem(NOTIFY_KEY, '0'); setNotifyOn(false); return; }
+    const ok = (Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission) === 'granted';
+    if (!ok) return flash('Notifications are blocked in this browser.');
+    localStorage.setItem(NOTIFY_KEY, '1');
+    setNotifyOn(true);
+  };
 
   useEffect(() => {
     if (!token) return;
@@ -253,13 +278,27 @@ export function App() {
   // above the early returns: a token-less or loading page keeps the title of the last state, never a hook-order change
   const title = pageTitle(st);
   useEffect(() => { document.title = title; }, [title]);
+  selectRef.current = select;
   const newRef = useRef(newSession);
   newRef.current = newSession;
+  // Ctrl+K: the command bar. The playbooks of the open session are read when it opens.
+  const [bar, setBar] = useState<Array<{ path: string; name: string }> | null>(null);
+  const openBar = () => {
+    setBar((b) => b ?? []);
+    const open = view.current.selected ? stRef.current.sessions[view.current.selected] : undefined;
+    if (open) get<{ workflows: Array<{ path: string; name: string }> }>(`/api/workflows?cwd=${encodeURIComponent(open.cwd)}`).then((r) => setBar((b) => (b ? r.workflows : b))).catch(() => {});
+  };
+  const barRef = useRef(openBar);
+  barRef.current = openBar;
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         void newRef.current();
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        barRef.current();
       }
     };
     window.addEventListener('keydown', on);
@@ -280,19 +319,33 @@ export function App() {
     if (t !== tab) onState(sess.cwd, { tab: t });
   };
 
+  const goSide = (s: Side) => { if (s === 'agents') { if (!leave()) return; dirty.current = false; } setSettings(false); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
+  // What the command bar offers. What does not apply is left out: a playbook needs an idle session, a step needs the Playbook open.
+  const commands = (): Cmd[] => {
+    const list = bar ?? [];
+    const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New session', hint: 'Ctrl O', run: () => void newSession() }];
+    for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Sessions', label: sessionTitle(s), hint: s.cwd.split(/[\\/]/).filter(Boolean).pop(), run: () => select(s.id) });
+    if (sess?.status === 'idle') for (const w of list) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => { post(`/api/sessions/${sess.id}/run`, { path: w.path }).catch((e) => flash(e.message)); } });
+    if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }
+    cmds.push({ id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: flip });
+    for (const [s, label] of [['sessions', 'Sessions'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });
+    return cmds;
+  };
+
   return (
     <div className="shell">
       <Activity side={settings ? undefined : side} settings={settings} theme={theme}
         needs={Object.values(st.sessions).some((s) => s.status === 'waiting' || s.open.length > 0)}
-        onSide={(s) => { if (s === 'agents') { if (!leave()) return; dirty.current = false; } setSettings(false); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); }}
+        onSide={goSide}
         onSettings={() => { if (leave()) setSettings(true); }}
-        onTheme={() => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); }} />
+        onTheme={flip} />
       {side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
         groups={<ParallelGroup state={st} parallel={parallel} item={(s) => <li key={s.id}><button className="item" aria-current={panel === s.id ? 'true' : undefined} onClick={() => setPanel(s.id)}><span className={`dot ${s.status}`} role="img" aria-label={s.status} /><span className="ititle">{sessionTitle(s)}</span></button></li>}
           onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} />} /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a session first.</p>}</aside> : (
         <Rail
-          state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)}
+          state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => flash(e.message)); }}
           renaming={renaming} onRenaming={setRenaming}
           parallel={parallel}
@@ -323,7 +376,8 @@ export function App() {
       ) : (
         <main className="chat empty"><p className="hint">{Object.keys(st.sessions).length ? 'Select a session.' : 'No sessions yet. New session, or Ctrl+O'}</p></main>
       )}
-      <StatusBar sess={sess} providers={providers} engines={engines} reconnecting={reconnecting} />
+      <StatusBar sess={sess} providers={providers} engines={engines} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} />
+      {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
       {notice && <div className="toast" role="alert">{notice}</div>}
     </div>
   );

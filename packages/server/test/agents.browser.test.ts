@@ -54,6 +54,8 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     fs.writeFileSync(path.join(reins, 'new.txt'), 'fresh\n');
     fs.mkdirSync(path.join(reins, '.reins', 'workflows'), { recursive: true });
     fs.writeFileSync(path.join(reins, '.reins', 'workflows', 'bug-fix.reins.md'), WORKFLOW);
+    fs.mkdirSync(path.join(other, '.reins', 'workflows'), { recursive: true });   // an idle session with a playbook, for Ctrl+K
+    fs.writeFileSync(path.join(other, '.reins', 'workflows', 'bug-fix.reins.md'), WORKFLOW);
     store = openStore(':memory:');
     srv = await startServer({
       store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
@@ -98,6 +100,21 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
     page.setDefaultTimeout(W);
+    // a Notification that records, and a way to say whether the window has the focus (headless always has it) and to make the stream reconnect
+    await page.addInitScript(`
+      window.__notes = [];
+      window.__focused = true;
+      document.hasFocus = () => window.__focused;
+      window.Notification = class {
+        static permission = 'default';
+        static async requestPermission() { window.Notification.permission = 'granted'; return 'granted'; }
+        constructor(title, o) { window.__notes.push({ title, ...o }); window.Notification.last = this; }
+        close() {}
+      };
+      const ES = window.EventSource;
+      window.__es = [];
+      window.EventSource = class extends ES { constructor(...a) { super(...a); window.__es.push(this); } };
+    `);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -109,6 +126,17 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
         await page.waitForTimeout(400);   // the theme's colour transition
         await page.screenshot({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../docs/plan/shots/ui', `b${name}-${theme}.png`) });
       }
+    };
+    // the same while a dialog is open: the theme button would close it, so the attribute is set directly and put back
+    const shotOpen = async (name: string) => {
+      if (!process.env.SHOTS) return;
+      const was = await page.locator('html').getAttribute('data-theme');
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate(`document.documentElement.dataset.theme = '${theme}'`);
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../docs/plan/shots/ui', `b${name}-${theme}.png`) });
+      }
+      await page.evaluate(`document.documentElement.dataset.theme = '${was ?? 'dark'}'`);
     };
     const answered: Array<Record<string, unknown>> = [];
     await page.route('**/api/sessions/*/answer', async (route) => { answered.push(route.request().postDataJSON()); await route.fulfill({ json: {} }); });
@@ -272,6 +300,96 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     page.once('dialog', (d) => void d.accept());
     await page.getByRole('button', { name: /^Agents/ }).first().click();
     await page.getByRole('main', { name: 'Agents' }).waitFor();
+
+    // 12. Ctrl+K (B8): works from the board and from a textarea, filters, moves with the arrows, Enter goes, Escape gives the focus back
+    const bar = page.getByRole('dialog', { name: 'Command bar' });
+    const find = bar.getByRole('combobox');
+    const options = bar.getByRole('option');
+    await page.keyboard.press('Control+k');
+    await find.waitFor();
+    expect(await page.evaluate("document.activeElement.getAttribute('role')")).toBe('combobox');
+    expect(await options.filter({ hasText: 'New session' }).count()).toBe(1);
+    expect(await options.filter({ hasText: 'Explain the fence' }).count()).toBe(1);
+    await shotOpen('8-ctrlk');
+    await page.keyboard.press('Escape');
+    await bar.waitFor({ state: 'detached' });
+    await page.keyboard.press('Control+k');
+    await find.fill('fence');
+    expect(await options.count()).toBe(1);
+    await shotOpen('8-ctrlk-query');
+    await page.keyboard.press('Escape');
+    await bar.waitFor({ state: 'detached' });
+    await page.keyboard.press('Control+k');
+    await find.fill('e');
+    expect(await options.nth(0).getAttribute('aria-selected')).toBe('true');
+    await page.keyboard.press('ArrowDown');
+    expect(await options.nth(1).getAttribute('aria-selected')).toBe('true');
+    expect(await find.getAttribute('aria-activedescendant')).toBe(await options.nth(1).getAttribute('id'));
+    await page.keyboard.press('ArrowUp');
+    expect(await options.nth(0).getAttribute('aria-selected')).toBe('true');
+    await find.fill('fence');
+    await page.keyboard.press('Enter');
+    await bar.waitFor({ state: 'detached' });
+    await page.getByRole('textbox', { name: 'Message' }).waitFor();
+    expect(page.url()).toContain(`s=${calm}`);
+    // inside the textarea, and Escape returns the focus to it
+    const message = page.getByRole('textbox', { name: 'Message' });
+    await message.focus();
+    await page.keyboard.press('Control+k');
+    await find.waitFor();
+    await page.keyboard.press('Escape');
+    await bar.waitFor({ state: 'detached' });
+    expect(await page.evaluate("document.activeElement.getAttribute('aria-label')")).toBe('Message');
+    // a session is open: its playbooks are offered, as Run
+    await page.keyboard.press('Control+k');
+    await options.filter({ hasText: 'Run bug-fix' }).waitFor();
+    await page.keyboard.press('Escape');
+    // the sidebar row opens it too
+    await shot('8-search-row');
+    await page.getByRole('navigation', { name: 'Sessions' }).getByRole('button', { name: /^Search/ }).click();
+    await find.waitFor();
+    await find.fill('theme');
+    const before = await page.locator('html').getAttribute('data-theme');
+    await page.keyboard.press('Enter');
+    await bar.waitFor({ state: 'detached' });
+    expect(await page.locator('html').getAttribute('data-theme')).not.toBe(before);
+    // the leave guard: Agents from the bar asks about unsaved text first
+    await page.keyboard.press('Control+k');
+    await find.fill('agents');
+    await page.keyboard.press('Enter');
+    await page.getByRole('main', { name: 'Agents' }).waitFor();
+
+    // 13. notifications (B8): opt-in from the status bar, asks only on the click, tells about a session that now waits, a click selects it
+    const bell = page.getByRole('contentinfo').getByRole('button', { name: 'Notifications' });
+    expect(await bell.getAttribute('aria-pressed')).toBe('false');
+    expect(await page.evaluate('window.__notes.length')).toBe(0);
+    expect(await page.evaluate('Notification.permission')).toBe('default');   // nothing asked yet
+    await bell.click();
+    await expect.poll(() => bell.getAttribute('aria-pressed'), { timeout: W }).toBe('true');
+    expect(await page.evaluate('localStorage.getItem("reins-notify")')).toBe('1');
+    await page.evaluate('window.__focused = true');
+    plain(calm, 'status', { status: 'waiting' });
+    await page.evaluate('window.__es.at(-1).dispatchEvent(new Event("error"))');
+    await page.waitForTimeout(2500);   // the reconnect and its replay
+    expect(await page.evaluate('window.__notes.length')).toBe(0);   // the window is focused: nothing shows
+    plain(calm, 'status', { status: 'idle' });
+    await page.evaluate('window.__es.at(-1).dispatchEvent(new Event("error"))');
+    await page.waitForTimeout(2500);
+    plain(calm, 'status', { status: 'waiting' });
+    await page.evaluate('window.__focused = false');
+    await page.evaluate('window.__es.at(-1).dispatchEvent(new Event("error"))');
+    await expect.poll(() => page.evaluate('window.__notes.length'), { timeout: W }).toBe(1);
+    expect(await page.evaluate('window.__notes[0].title')).toBe('Explain the fence');
+    expect(await page.evaluate('window.__notes[0].tag')).toBe(calm);
+    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await page.locator('.rail .item', { hasText: 'Refactor the rail' }).click();
+    await expect.poll(() => page.url(), { timeout: W }).toContain(`s=${works}`);
+    await page.evaluate('window.Notification.last.onclick()');
+    await expect.poll(() => page.url(), { timeout: W }).toContain(`s=${calm}`);
+    // off again
+    await bell.click();
+    expect(await bell.getAttribute('aria-pressed')).toBe('false');
+    expect(await page.evaluate('localStorage.getItem("reins-notify")')).toBe('0');
 
     expect(errors).toEqual([]);
   }, T);

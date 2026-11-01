@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { createPortal } from 'react-dom';
 import type { Diagnostic, StepKind, Workflow } from '@reins/core';
 import { addStep, deleteSteps, newId, setCond } from './blocks.js';
+import { stepHook } from './commandBar.js';
 import { FULL, pruneLayout, removeLoose, STATE_MAX, stateBytes } from './arrange.js';
 import { stepIds, stepKey, withoutNested, type Key } from './selection.js';
 import { freshCond } from './condKinds.js';
@@ -226,6 +227,7 @@ export function TextTab({ slot, view, onView, sess, models, efforts, sessionMode
   };
   // ponytail: a step is added as a sibling after the selection; into a container only by dragging
   const add = (kind: StepKind) => { if (prev?.workflow && edit((w) => addStep(w, kind, stepId))) setStepId(newId(prev.workflow, kind)); };
+  useEffect(() => { stepHook.add = add; return () => { delete stepHook.add; }; });   // Ctrl+K offers the steps while this is mounted
   // keys are 's:<id>' (in the file) and 'l:<key>' (parked); both go in one undo step
   const del = (keys: Key[], then?: (applied: boolean) => void) => {
     const ids = stepIds(keys), parked = keys.filter((k) => k.startsWith('l:')).map((k) => k.slice(2));

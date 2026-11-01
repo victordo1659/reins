@@ -32,8 +32,8 @@ function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming }: 
   );
 }
 
-export function Rail({ state, selected, onSelect, onNew, onPlus, onRename, renaming = null, onRenaming = () => {}, pathBox, parallel = [] }: {
-  state: State; selected: string | null; onSelect: (id: string) => void; onNew: () => void; onPlus: (cwd: string) => void;
+export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRename, renaming = null, onRenaming = () => {}, pathBox, parallel = [] }: {
+  state: State; selected: string | null; onSelect: (id: string) => void; onNew: () => void; onPlus: (cwd: string) => void; onSearch?: () => void;
   onRename: (id: string, title: string) => void; renaming?: string | null; onRenaming?: (id: string | null) => void; pathBox: ReactNode;
   parallel?: ParallelView[];
 }) {
@@ -42,6 +42,7 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onRename, renam
   return (
     <nav className="rail" aria-label="Sessions">
       <div className="sidehead"><b>Sessions</b><span className="grow" /><button className="ibtn" aria-label="New session" title="New session (Ctrl+O)" onClick={onNew}><Icon name="plus" /></button></div>
+      {onSearch && <button className="search" onClick={onSearch}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>}
       {pathBox}
       {waiting.length === 0 && groups.length === 0 && parallel.length === 0 && <p className="hint">No sessions yet. New session, or Ctrl+O</p>}
       {waiting.length > 0 && <ul className="waiting" aria-label="Waiting for you">{waiting.map(item)}</ul>}
