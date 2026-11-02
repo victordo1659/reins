@@ -16,8 +16,9 @@ import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js'
 import { servedKinds } from './mods/kinds-view.js';
 import type { Mods, SendWithKey } from './mods/types.js';
 import type { ProviderStatus } from './run-checks.js';
-import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, usdOf, type RunSpec } from './parallel.js';
-import { addWorktrees, cleanRun, installAll, mergeRun, preflight, repoOf, type GitDeps, type RunDeps } from './parallel-run.js';
+import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, usdOf, type RunSpec } from './parallel.js';
+import { createWave, isWave, settled, waitsOn, waveReport } from './parallel-wave.js';
+import { addWorktrees, cleanRun, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, type GitDeps, type RunDeps } from './parallel-run.js';
 import { createJobQueue } from './job-queue.js';
 import { createSampler, realCpus } from './job-machine.js';
 import { listRunning } from './job-apps.js';
@@ -252,7 +253,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     listApps: () => listRunning(children), wantApps: () => readSetting(o.store, 'jobs.limitApps').length > 0, caseless: process.platform === 'win32',
   });
   const queue = createJobQueue({ limits: () => readJobSettings(o.store), sample: () => machine.read() });
-  const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue) };
   // One job per repo (start, merge, clean). The key is claimed in the same tick as the busy check, so nothing awaits between the two.
   const jobs = new Map<string, Promise<void>>();
   const stopJobs = new AbortController();
@@ -276,7 +276,19 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       runDeps(id).save({ phase: 'failed', job: { words: e instanceof Error ? e.message : String(e) } });
     }).finally(release);
   }
+  // `taskEnded` and `unstarted` are declared below; the wave first calls them after boot. The lane takes only a task with an end row: an idle task with none never started, and Resume all brings it back (Merge calls it never ran).
+  const endOf = (sessionId: string) => o.store.readLog(sessionId).find((r) => ENDED.has(r.type))?.type;
+  const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));
+  const wave = createWave({ store: o.store, deps: runDeps, endOf, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
+  const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
+  subs.add((row) => {
+    if (row.type !== 'status' || (row.data as { status?: string }).status !== 'idle') return;
+    const r = runOfSession(o.store, row.sessionId);
+    if (r?.job?.runBranch) wave.kick(r.id);
+  });
   const busyWords = 'A job is already running in this repo.';
+  const CHECK_WORDS = 'A merge check is still running.';
   let engines: Array<{ id: string } & EngineProbe> = [];
   let host = '';
   let origin = '';
@@ -502,7 +514,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',
         job: {
           repo, branch: head.branch, head: head.head, folder,
-          ...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.reports ? { reports: spec.reports } : {}),
+          ...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.gateWeight ? { gateWeight: spec.gateWeight } : {}), ...(spec.reports ? { reports: spec.reports } : {}),
           tasks: [], words: '', merged: [], notMerged: [], gateResult: 'not run',
         },
       });
@@ -517,8 +529,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   /** The setup job: worktrees, install, one session per task, every playbook started. */
   async function setupRun(id: string, repo: string, folder: string, spec: RunSpec, picked: Map<string, { provider: string; model: string }>) {
     const d = runDeps(id);
-    const tasks = await addWorktrees(repo, folder, id, spec.tasks, spec.copy, d);
-    await installAll({ ...o.store.listParallel().find((x) => x.id === id)!.job!, tasks }, d);
+    const isRun = isWave(spec);
+    const made0 = await addWorktrees(repo, folder, id, isRun ? [...spec.tasks, RUN_BRANCH] : spec.tasks, spec.copy, d);
+    const tasks = isRun ? made0.slice(0, -1) : made0;
+    if (isRun) d.save({ job: { tasks, runBranch: made0.at(-1)! } });
+    // A wave task installs when it catches up; only the run branch installs now.
+    await installAll({ ...o.store.listParallel().find((x) => x.id === id)!.job!, tasks: isRun ? [made0.at(-1)!] : tasks }, d);
     if (d.signal.aborted) return;
     // The sessions are saved before any playbook starts, so the fence and the cap see the run from the first tool call.
     const made = makeSessions(tasks, picked);
@@ -566,14 +582,22 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (!taskEnded(t.sessionId)) return fail(409, `Task ${t.name} has not ended.`);
       ends[t.name] = o.store.readLog(t.sessionId).find((r) => ENDED.has(r.type))?.type;
     }
+    if (job.runBranch) {
+      if (jobs.has(norm(job.folder))) return fail(409, CHECK_WORDS);
+      if (run.tasks.some((t) => ends[t.name] === 'run_finished' && !settled(job, t.name))) {
+        wave.kick(run.id);
+        return fail(409, 'A finished task has not landed yet. Press Merge again in a moment.');
+      }
+    }
     const release = claim(job.repo)!; // nothing awaited since the busy check
-    startJob(run.id, release, () => mergeRun(job, ends, runDeps(run.id)));
+    startJob(run.id, release, () => (job.runBranch ? landRun({ ...job, words: waveReport(job, unstartedOf(run)) }, ends, runDeps(run.id)) : mergeRun(job, ends, runDeps(run.id))));
     return ok({ phase: 'merging' });
   }
 
   async function cleanRoute(run: Run): Promise<Reply> {
     const job = run.job;
     if (!job) return fail(409, 'This run was not started by Reins, so it has no merge or clean.');
+    if (job.runBranch && jobs.has(norm(job.folder))) return fail(409, CHECK_WORDS);
     const release = claim(job.repo);
     if (!release) return fail(409, busyWords);
     // Not through startJob: a throw here must not set `failed` on a `done` run.
@@ -725,7 +749,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const pm = /^\/api\/parallel(?:\/([0-9a-f]+)\/([a-z]+))?$/.exec(p);
     if (pm) {
       if (!pm[1]) {
-        if (req.method === 'GET') return ok({ runs: o.store.listParallel().map((r) => ({ ...r, ended: r.tasks.every((t) => taskEnded(t.sessionId)), unstarted: r.tasks.flatMap((t) => (unstarted(r, t) ? [t.name] : [])) })) });
+        if (req.method === 'GET') return ok({ runs: o.store.listParallel().map((r) => ({ ...r, ended: r.tasks.every((t) => taskEnded(t.sessionId)), unstarted: unstartedOf(r), waits: Object.fromEntries((r.job?.runBranch ? r.job.tasks : []).flatMap((t) => { const w = waitsOn(r, t.name, endOf); return w.length ? [[t.name, w]] : []; })) })) });
         if (req.method === 'POST') {
           const r = await parse(req);
           return 'fail' in r ? r.fail : createParallelRun(r.b);
@@ -902,6 +926,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     recover(o.store);
     for (const row of o.store.listSessions()) sessions.set(row.id, openSession(deps, row));
     dropGone();
+    for (const r of o.store.listParallel()) if (r.job?.runBranch) wave.kick(r.id); // a task that ended before the kill has no other trigger
     engines = await probeNow();
   } catch (e) {
     await close();

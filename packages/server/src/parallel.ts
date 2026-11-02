@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { globWords } from './job-files.js';
 import type { JobQueue } from './job-queue.js';
+import type { Wave } from './parallel-wave.js';
 import type { SessionDeps } from './session.js';
 import type { LogRow, ParallelRow, Store } from './store.js';
 
@@ -33,8 +34,8 @@ export function capWords(store: Store, sessionId: string): string | undefined {
   return `The parallel run "${run.title}" has spent $${spent.toFixed(2)} of its $${run.capUsd.toFixed(2)} cap, so no new model call starts. Raise the cap in the rail, then Resume.`;
 }
 
-/** `queue` is optional: tests that only read the fence build the seam from the store alone. Without it there is no `hold`. */
-export function parallelSeam(store: Store, queue?: JobQueue): NonNullable<SessionDeps['parallel']> {
+/** `queue` is optional: tests that only read the fence build the seam from the store alone. Without it there is no `hold`. `wave` is optional too: a run with no run branch never asks it. */
+export function parallelSeam(store: Store, queue?: JobQueue, wave?: Wave): NonNullable<SessionDeps['parallel']> {
   return {
     fenced: (id) => runOfSession(store, id) !== undefined,
     capWords: (id) => capWords(store, id),
@@ -44,7 +45,13 @@ export function parallelSeam(store: Store, queue?: JobQueue): NonNullable<Sessio
       hold: (id: string, work: () => Promise<void>, signal: AbortSignal) => {
         const run = runOfSession(store, id);
         if (!run) return work();
-        return queue.add({ name: run.tasks.find((t) => t.sessionId === id)?.name ?? id, signal, auto: () => run.approve === 'fence' || !!store.getSession(id)?.autoApprove, work });
+        const name = run.tasks.find((t) => t.sessionId === id)?.name ?? id;
+        const w = wave?.forTask(run, name, signal) ?? {};
+        return queue.add({
+          name, signal, auto: () => run.approve === 'fence' || !!store.getSession(id)?.autoApprove,
+          ...(w.files ? { files: w.files } : {}), ...(w.ready ? { ready: w.ready } : {}),
+          work: w.before ? async () => { await w.before!(); return work(); } : work,
+        });
       },
     } : {}),
   };
