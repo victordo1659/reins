@@ -114,6 +114,8 @@ describe('the planner turn and its slot', () => {
     await work(w, id, 'A', { 'bad.txt': 'bad' });
     const ask = jobsOf(w);
     await until(() => ask().running.some((j) => j.name === 'A planner'), 30_000);
+    // B's first turn must be over: a message sent while it still runs is a card in that turn, not a new turn that needs a slot (slow CI hit this).
+    await until(() => w.store.readLog(sid(w, id, 'B')).some((r) => r.type === 'run_finished') && lastStatus(w, sid(w, id, 'B')) === 'idle', 30_000);
     ceiling(w, 1);
     expect((await w.say(sid(w, id, 'B'), 'again')).status).toBe(200);
     await until(() => ask().waiting.some((j) => j.name === 'B'), 30_000);
