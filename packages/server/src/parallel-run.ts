@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { runCommand } from './commands.js';
+import { JobCancelled } from './job-queue.js';
 import type { Job } from './job-queue.js';
 import { under } from './session.js';
 
@@ -23,11 +24,11 @@ const GIT_MS = 5 * 60_000;
 
 const execFileP = promisify(execFile);
 /** Async, never spawnSync: `git worktree add` on a big repo would stall every session's stream. */
-const git = async (cwd: string, args: string[], d: GitDeps, o: { noSignal?: true } = {}): Promise<string> =>
+export const git = async (cwd: string, args: string[], d: GitDeps, o: { noSignal?: true } = {}): Promise<string> =>
   (await execFileP('git', args, { cwd, env: d.env(), windowsHide: true, encoding: 'utf8', timeout: GIT_MS, ...(o.noSignal ? {} : { signal: d.signal }) })).stdout.trim();
 
 const lines = (s: string) => s.split('\n').filter(Boolean);
-const last20 = (s: string) => s.trimEnd().split(/\r?\n/).slice(-20).join('\n');
+export const last20 = (s: string) => s.trimEnd().split(/\r?\n/).slice(-20).join('\n');
 
 export async function repoOf(cwd: string, d: GitDeps): Promise<string> {
   return path.resolve(await git(cwd, ['rev-parse', '--show-toplevel'], d)); // git prints forward slashes on Windows
@@ -90,7 +91,7 @@ export async function mergeInOrder(repo: string, tasks: ParallelJobTask[], d: Ru
       merged.push(t.name);
     } catch (e) {
       const files = lines(await git(repo, ['diff', '--name-only', '--diff-filter=U'], d, { noSignal: true }));
-      await git(repo, ['merge', '--abort'], d, { noSignal: true });
+      if (files.length) await git(repo, ['merge', '--abort'], d, { noSignal: true }); // no unmerged file: no merge started, and the abort would throw
       return { merged, conflict: { task: t.name, files, why: files.length ? '' : String((e as { stderr?: string }).stderr || (e as Error).message) } };
     }
   }
@@ -121,6 +122,55 @@ export async function checkIn(job: ParallelJob, cwd: string, name: string, d: Ru
     if (d.signal.aborted) return undefined;
   }
   return g;
+}
+
+/** A wave task's first step: the run branch tip, then the install on top of it. Returns `job.merged` read right after the merge, for `basedOn`. Throws `JobCancelled` when aborted. */
+export async function catchUp(read: () => ParallelJob, t: ParallelJobTask, signal: AbortSignal, d: RunDeps): Promise<string[]> {
+  const tip = read().runBranch!.branch;
+  try { await git(t.dir, ['merge', '--ff-only', '-q', tip], d, { noSignal: true }); } catch {
+    await git(t.dir, ['reset', '--hard', '-q', tip], d, { noSignal: true }); // a retry that diverged; the task never started
+  }
+  const based = read().merged;
+  if (signal.aborted) throw new JobCancelled();
+  const cmd = read().install;
+  if (cmd) {
+    const r = await runCommand(cmd, { cwd: t.dir, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal });
+    if (signal.aborted) throw new JobCancelled();
+    if (r.exitCode !== 0) throw new Error(`task ${t.name}: install failed:\n${last20(r.stdout)}`);
+  }
+  return based;
+}
+
+/** Drops a half merge of a kill and what the last check left in the run branch. */
+export async function tidyRun(job: ParallelJob, d: GitDeps): Promise<void> {
+  const dir = job.runBranch!.dir;
+  await git(dir, ['reset', '--hard', '-q', 'HEAD'], d, { noSignal: true });
+  await git(dir, ['clean', '-fdq'], d, { noSignal: true });
+}
+
+/** One step of the lane: merge a task into the run branch. `job` is a fresh read. 'stopped' leaves `checking` set. */
+export async function landTask(job: ParallelJob, t: ParallelJobTask, end: string | undefined, d: RunDeps): Promise<'kept out' | 'merged' | 'stopped'> {
+  const dir = job.runBranch!.dir;
+  const keep = (why: string) => d.save({ job: { notMerged: [...job.notMerged, { name: t.name, why }], checking: undefined } });
+  await tidyRun(job, d);
+  if (end !== 'run_finished') { keep(end ?? 'never ran'); return 'kept out'; }
+  await commitAll(t, d);
+  try { await git(dir, ['merge-base', '--is-ancestor', t.branch, 'HEAD'], d); keep('no changes'); return 'kept out'; } catch (e) {
+    if ((e as { code?: unknown }).code !== 1) throw e; // exit 1 is the answer "no"; anything else is a real failure
+  }
+  const before = await git(dir, ['rev-parse', 'HEAD'], d);
+  d.save({ job: { checking: { task: t.name, before } } }); // BEFORE the merge: a kill between the two is read back from `before`
+  const r = await mergeInOrder(dir, [t], d);
+  if (r.conflict) { keep(`conflict in ${r.conflict.files.join(', ') || r.conflict.why}`); return 'kept out'; }
+  if (!r.merged.length) return 'stopped';
+  d.save({ job: { merged: [...job.merged, t.name] } });
+  return 'merged';
+}
+
+/** Resets the run branch to before the merge. Not a revert: a later merge of the same branch must bring the whole branch again. */
+export async function undoTask(job: ParallelJob, t: ParallelJobTask, output: string, d: RunDeps): Promise<void> {
+  await git(job.runBranch!.dir, ['reset', '--hard', '-q', job.checking!.before], d, { noSignal: true });
+  d.save({ job: { merged: job.merged.filter((n) => n !== t.name), notMerged: [...job.notMerged, { name: t.name, why: 'check failed, undone' }], failures: { ...job.failures, [t.name]: output }, checking: undefined } });
 }
 
 /**
