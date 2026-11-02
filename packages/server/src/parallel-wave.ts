@@ -1,6 +1,6 @@
 // The wave: which task waits on what, the report words, and the merge lane that lands each finished task into the run branch and checks it.
 import { filesOverlap } from './job-files.js';
-import { tail } from './parallel-fix.js';
+import { fixWords, tail } from './parallel-fix.js';
 import { autoLand, catchUp, checkIn, git, landTask, last20, refreshTask, tidyRun, undoTask } from './parallel-run.js';
 import type { ParallelJob, ParallelJobTask, RunDeps } from './parallel-run.js';
 import type { RunSpec } from './parallel.js';
@@ -57,13 +57,67 @@ export interface Wave {
   forTask(run: ParallelRow, name: string, signal: AbortSignal): { files?: string[]; ready?: () => boolean; before?: () => Promise<void> };
 }
 
+export interface FixDeps {
+  limits(): { fixTries: number; redirects: number };
+  auto(run: ParallelRow, sessionId: string): boolean;
+  capWords(sessionId: string): string | undefined;
+  redact(text: string): string;
+  /** Refusal words, or undefined when sent. */
+  send(sessionId: string, text: string): string | undefined;
+  plan(run: ParallelRow, t: ParallelJobTask, text: string, planner: string | undefined): { sessionId: string } | { error: string };
+  reply(sessionId: string): string;
+  /** Idle, closed or gone; a detached run does not count. */
+  over(sessionId: string): boolean;
+  ask(sessionId: string, q: { prompt: string; detail: string; title: string }): Promise<string | null>;
+}
+
+const live = (job: ParallelJob, name: string) => !!job.fix?.[name]?.state;
+// ponytail: a flagged task that lands after a failed task can still bring its code, as S2.
+/** A task built on a task the loop still owns lands after it. */
+const heldBack = (job: ParallelJob, t: ParallelJobTask) => !!t.basedOn?.some((a) => a !== t.name && live(job, a));
+
 export function createWave(o: {
   store: Store; deps: (id: string) => RunDeps; endOf(sessionId: string): string | undefined; ended(sessionId: string): boolean;
   unstarted(run: ParallelRow): string[]; claim(key: string): (() => void) | undefined; spawn(id: string, release: () => void, work: () => Promise<void>): void; poke(): void;
+  fix?: FixDeps;
 }): Wave {
   const rowOf = (id: string) => o.store.listParallel().find((r) => r.id === id);
   const sessionOf = (run: ParallelRow, name: string) => run.tasks.find((t) => t.name === name)?.sessionId;
   const lanePhase = (p: string | undefined) => p === 'running' || p === 'failed' || p === 'interrupted';
+
+  /** The task is failed: its entry replaced, the loop's state cleared. Reads fresh. */
+  const failTask = (id: string, name: string, why: string, d: RunDeps) => {
+    const j = rowOf(id)!.job!;
+    const f = j.fix?.[name];
+    d.save({ job: { notMerged: [...j.notMerged.filter((x) => x.name !== name), { name, why }], ...(f ? { fix: { ...j.fix, [name]: { ...f, state: undefined } } } : {}) } });
+  };
+
+  /** The next step of the fix loop, derived from the store alone, or nothing. Every write happens in the move, inside the lane. */
+  const moveOf = (run: ParallelRow, d: RunDeps): { task: string; go(): Promise<void> } | undefined => {
+    const job = run.job!, id = run.id, fx = o.fix!;
+    const step = (task: string, go: () => Promise<void>) => ({ task, go });
+    for (const t of job.tasks) {
+      const sid = sessionOf(run, t.name);
+      const f = job.fix?.[t.name];
+      const out = job.notMerged.find((x) => x.name === t.name);
+      if (f?.state === 'fixing' && settled(job, t.name)) return step(t.name, async () => { d.save({ job: { fix: { ...job.fix, [t.name]: { ...f, state: undefined } } } }); });
+      if (!sid) continue;
+      if (out?.why === 'run_stopped' && !job.halted && o.ended(sid) && o.endOf(sid) === 'run_finished') return step(t.name, async () => { d.save({ job: { notMerged: job.notMerged.filter((x) => x.name !== t.name) } }); });
+      if (out?.why !== 'check failed, undone' || f?.state) continue;
+      if (job.halted || fx.capWords(sid)) continue;
+      const lim = f?.limit ?? { tries: fx.limits().fixTries, redirects: fx.limits().redirects };
+      if (lim.tries === 0 && lim.redirects === 0) continue;
+      if ((f?.tries ?? 0) < lim.tries) return step(t.name, async () => {
+        const tries = (f?.tries ?? 0) + 1;
+        d.save({ job: { fix: { ...job.fix, [t.name]: { ...f, tries, redirects: f?.redirects ?? 0, limit: lim, state: 'fixing' } }, notMerged: job.notMerged.filter((x) => x.name !== t.name) } });
+        const w = fx.send(sid, fx.redact(fixWords(tries, lim.tries, job.failures?.[t.name] ?? '')));
+        if (w) failTask(id, t.name, `failed: ${w}`, d);
+      });
+      if ((f?.redirects ?? 0) < lim.redirects) continue; // the redirect is the next task's
+      return step(t.name, async () => { failTask(id, t.name, 'failed', d); });
+    }
+    return undefined;
+  };
 
   /** Words are the report only while running: in `failed` they hold the reason. */
   const saveWords = (id: string, d: RunDeps) => {
@@ -78,6 +132,12 @@ export function createWave(o: {
       const run = rowOf(id);
       const job = run?.job;
       if (!run || !job?.runBranch || !lanePhase(run.phase) || d.signal.aborted) return;
+      const move = o.fix && run.phase === 'running' ? moveOf(run, d) : undefined;
+      if (move) {
+        try { await move.go(); } catch (e) { if (d.signal.aborted) return; failTask(id, move.task, `failed: ${String((e as Error).message).split('\n')[0]}`, d); }
+        o.poke(); saveWords(id, d);
+        continue;
+      }
       const dir = job.runBranch.dir;
       let name: string | undefined;
       try {
@@ -88,7 +148,7 @@ export function createWave(o: {
           if (tip === job.checking!.before) { d.save({ job: { merged: job.merged.filter((n) => n !== name), checking: undefined } }); continue; }
           if (!job.merged.includes(name)) d.save({ job: { merged: [...job.merged, name] } });
         } else {
-          const next = job.tasks.find((t) => { const sid = sessionOf(run, t.name); return sid !== undefined && o.ended(sid) && !settled(job, t.name); });
+          const next = job.tasks.find((t) => { const sid = sessionOf(run, t.name); return sid !== undefined && o.ended(sid) && !settled(job, t.name) && !heldBack(job, t); });
           if (!next) break;
           name = next.name;
           const r = await landTask(job, next, o.endOf(sessionOf(run, next.name)!), d);
