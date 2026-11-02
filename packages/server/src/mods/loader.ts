@@ -7,7 +7,7 @@ import { ABSENT_KINDS, NODES, checkMode, copyViewProblem, driftFound, globMatche
 import type { NodeType } from '@reins/core';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, show } from './kinds.js';
 import { Registry } from './registry.js';
-import type { Carried, LoadedMod, LoadOptions, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides } from './types.js';
+import type { Carried, LoadedMod, LoadOptions, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, Runner } from './types.js';
 
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RESERVED = /^(nul|con|prn|aux|com[1-9]|lpt[1-9])$/i;
@@ -356,7 +356,7 @@ function mayShadow(was: LoadedMod | undefined, id: string): May {
   return (what, name) => {
     const list = OWN_LIST.get(what);
     if (list) return own?.[list]?.includes(name) === true;
-    return what === 'protocol-impl' ? name === id : true;
+    return what === 'protocol-impl' || what === 'runner-impl' ? name === id : true;
   };
 }
 
@@ -483,6 +483,11 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
   const api: ModApi = Object.freeze({
     env,
     registerProtocol: live((p: Protocol) => registry.register('protocol-impl', p.id, p)),
+    registerRunner: live((r: Runner) => {
+      if (kindId !== 'runner') throw new Error(`\`registerRunner\` is for runner mods; this is a ${kindId} mod.`);
+      for (const k of ['failed', 'one', 'jobs'] as const) if (typeof r?.[k] !== 'function') throw new Error(`a runner needs \`${k}\`.`);
+      return registry.register('runner-impl', String(raw.id), Object.freeze({ ...r }));
+    }),
     ...doors,
     core: Object.freeze({ checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr }),
   });

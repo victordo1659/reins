@@ -107,6 +107,17 @@ export type Protocol =
       folderTrust?(cwd: string): FolderTrust | undefined;
     };
 
+/** What a runner mod registers. `failed` returns [] for "cannot tell", which keeps the whole-check retry. */
+export interface Runner {
+  failed(output: string): string[];
+  one(file: string): string;
+  jobs(files: string[]): Array<{ file: string; weight?: number; group?: string }>;
+  /** The failing tests of one file. None: `expectFail` entries by test never match. */
+  tests?(output: string, file: string): string[];
+  /** Group caps this runner proposes. The owner's `jobs.groups` wins. */
+  suggests?: Record<string, number>;
+}
+
 /**
  * What a code mod's default export (`activate(api)`) is given. It is built for one mod and limited to that mod's `provides`; every function
  * member throws once `activate` has settled. `core` is the curated helpers a block's own code needs later, so it stays callable.
@@ -120,6 +131,8 @@ export interface ModApi {
   registerCondition(c: CondType): () => void;
   /** Card mods: adds a card kind to core. */
   registerCard(c: CardType): () => void;
+  /** Runner mods: how a failed check is read and its files run alone. Kept under the mod's id. */
+  registerRunner(r: Runner): () => void;
   /** Exactly these three, frozen. It grows only by a reviewed edit; never `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. */
   core: { checkMode: typeof checkMode; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
 }

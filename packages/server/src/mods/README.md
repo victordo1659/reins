@@ -339,6 +339,23 @@ These are not stopped either:
 - the store, recall, session and turn functions that a block gets from the run. A block runs turns by design;
 - a mod that imports `@reins/core` itself.
 
+### Runner mods
+
+A runner mod tells Reins how to read a failed check and run its failing files alone. It is a code mod: `kind: "runner"`, `main`, no `provides`. It registers under its own id, and a run names it with `runner`.
+
+```js
+export default function activate(api) {
+  api.registerRunner({ failed, one, jobs, tests, suggests });
+}
+```
+
+- `failed(output)` returns the failing files. Return `[]` when you cannot tell: Reins then repeats the whole check, which is always safe.
+- `one(file)` returns the command that runs one file. It must fail on a file it cannot find, never pass.
+- `jobs(files)` returns `{ file, weight?, group? }` for each file, so the queue can cap a group.
+- `tests(output, file)` (optional) lists the failing tests of a file. `suggests` (optional) proposes group caps; the owner's `jobs.groups` wins.
+- A function that throws costs only the runner: that check falls back to the whole-check retry.
+- It runs your code with your rights, so trust works as for any code mod.
+
 ### A worked example: toy-beep
 
 This walks through `packages/server/test/fixtures/mods/toy-beep`, from install to a second home.
