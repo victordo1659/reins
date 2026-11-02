@@ -1,17 +1,20 @@
 import { slotsNow, type JobSettings, type MachineSample } from './job-limits.js';
+import { filesOverlap } from './job-files.js';
 
 export class JobCancelled extends Error {}
 
-export interface Job<T> { id?: string; name: string; weight?: number; group?: string; needs?: string[]; auto?: () => boolean; signal?: AbortSignal; work: () => Promise<T> }
+export interface Job<T> { id?: string; name: string; weight?: number; group?: string; needs?: string[]; files?: string[]; ready?: () => boolean; ahead?: boolean; auto?: () => boolean; signal?: AbortSignal; work: () => Promise<T> }
 export interface JobView { id: string; name: string; weight: number; group?: string }
 export interface JobState { slots: number; running: JobView[]; waiting: JobView[]; limiting?: string; busy?: { cpuPct: number; freeGb: number }; ask?: { id: string; words: string } }
-export interface JobQueue { add<T>(j: Job<T>): Promise<T>; answer(id: string, a: 'start' | 'wait'): boolean; state(): JobState; close(): void }
+export interface JobQueue { add<T>(j: Job<T>): Promise<T>; answer(id: string, a: 'start' | 'wait'): boolean; state(): JobState; poke(): void; close(): void }
 
 const TICK_MS = 5000;
 
 interface Entry {
   view: JobView;
   needs: string[];
+  files?: string[];
+  ready?: () => boolean;
   auto?: () => boolean;
   allowed: boolean;
   taken: number;
@@ -46,6 +49,8 @@ export function createJobQueue(o: { limits: () => JobSettings; sample: () => Mac
     let used = running.reduce((n, e) => n + e.taken, 0);
     for (const e of [...waiting]) {
       if (e.needs.some((n) => !finished.has(n))) continue;
+      if (e.ready && !e.ready()) continue;
+      if (e.files && running.some((r) => r.files && filesOverlap(e.files!, r.files))) continue;
       const cap = e.view.group === undefined ? undefined : limits.groups[e.view.group];
       if (cap !== undefined && running.filter((r) => r.view.group === e.view.group).length >= cap) continue;
       const taken = Math.min(e.view.weight, cur.slots);
@@ -87,6 +92,8 @@ export function createJobQueue(o: { limits: () => JobSettings; sample: () => Mac
         const entry: Entry = {
           view: { id, name: j.name, weight: j.weight ?? 1, ...(j.group === undefined ? {} : { group: j.group }) },
           needs,
+          files: j.files,
+          ready: j.ready,
           auto: j.auto,
           allowed: false,
           taken: 0,
@@ -111,7 +118,8 @@ export function createJobQueue(o: { limits: () => JobSettings; sample: () => Mac
           pump();
         }
         j.signal?.addEventListener('abort', onAbort);
-        waiting.push(entry);
+        if (j.ahead) waiting.unshift(entry);
+        else waiting.push(entry);
         pump();
       });
     },
@@ -138,6 +146,8 @@ export function createJobQueue(o: { limits: () => JobSettings; sample: () => Mac
         ...(ask ? { ask } : {}),
       };
     },
+
+    poke: pump,
 
     close() {
       if (closed) return;

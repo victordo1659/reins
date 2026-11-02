@@ -17,10 +17,11 @@ export interface SessionRow {
 export interface LogRow { sessionId: string; seq: number; ts: number; runId?: string; type: string; data: unknown }
 export interface ParallelTask { name: string; sessionId: string }
 export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' | 'failed' | 'interrupted';
-export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }
+export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }
 export interface ParallelJob {
   repo: string; branch: string; head: string; folder: string;
-  install?: string; gate?: string; gateRetry?: string; reports?: string;
+  install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string;
+  runBranch?: ParallelJobTask; checking?: { task: string; before: string }; failures?: Record<string, string>;
   tasks: ParallelJobTask[];
   words: string; merged: string[]; notMerged: Array<{ name: string; why: string }>;
   conflict?: { task: string; files: string[]; why: string }; gateResult: 'pass' | 'fail' | 'not run';

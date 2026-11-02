@@ -14,10 +14,15 @@ export function PreviewLines({ repo, spec }: { repo: string; spec: RunSpec }) {
       <p>{showText(spec.title)}</p>
       <dl>
         {row('Repo', repo)}
-        {spec.tasks.map((k) => row('Task', [k.name, k.model, k.effort].filter(Boolean).join('  '), false, k.slug))}
+        {spec.tasks.map((k) => [
+          row('Task', [k.name, k.model, k.effort].filter(Boolean).join('  '), false, k.slug),
+          row('Needs', k.needs?.join(', '), false, `needs ${k.slug}`),
+          row('Files', k.files?.join(', '), false, `files ${k.slug}`),
+        ])}
         {row('Install', spec.install, true)}
         {row('Gate', spec.gate, true)}
         {row('Retry', spec.gateRetry, true)}
+        {row('Check weight', spec.gateWeight?.toString())}
         {row('Reports', spec.reports)}
         {row('Copy', spec.copy.length ? spec.copy.join(', ') : undefined)}
         {row('Cap', spec.capUsd !== undefined ? usd(spec.capUsd) : undefined)}

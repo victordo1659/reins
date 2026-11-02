@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { showText } from '../../core/src/display.js';
-import { PHASE_BADGE, countWords, groupControls, mergeWords, parallelGroups, type ParallelView } from './parallel.js';
+import { PHASE_BADGE, countWords, groupControls, mergeWords, parallelGroups, waveLines, type ParallelView } from './parallel.js';
 import type { Sess, State } from './state.js';
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -21,6 +21,7 @@ export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, o
             {g.run.approve === 'fence' && <p className="approve">auto-approve: fence</p>}
             {g.run.job && g.run.job.words !== '' && <pre className="words">{showText(g.run.job.words, { lines: true })}</pre>}
             {counts !== '' && <p className="counts">{counts}</p>}
+            {waveLines(g.run).map((l) => <p key={l} className="counts">{showText(l)}</p>)}
             <p className={g.over ? 'cost over' : 'cost'}>{`${g.costUnknown ? 'at least ' : ''}${usd(g.cost)}${g.cap !== undefined ? ` of ${usd(g.cap)}` : ''}`}</p>
             {Object.values(c).some(Boolean) && (
               <div className="actions">

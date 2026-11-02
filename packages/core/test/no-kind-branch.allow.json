@@ -4,7 +4,7 @@
     "files": {
       "packages/app/src/parallel.ts": [
         "id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: Array<{ name: string; sessionId: string }>;",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/app/src/ParallelGroup.tsx": [
         "{g.run.approve === 'fence' && <p className=\"approve\">auto-approve: fence</p>}"
@@ -29,8 +29,8 @@
         "approve: (id) => runOfSession(store, id)?.approve,",
         "export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string }> };",
         "return { value: { title: o.title, repo: o.repo, ...(o.capUsd !== undefined ? { capUsd: o.capUsd } : {}), ...(o.approve !== undefined ? { approve: 'fence' as const } : {}), tasks } };",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }",
-        "...(o.approve !== undefined ? { approve: 'fence' as const } : {}),"
+        "...(o.approve !== undefined ? { approve: 'fence' as const } : {}),",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/server/src/questions/gate.ts": [
         "{ label: 'Approve', primary: true, answer: 'approve' },"
@@ -96,7 +96,7 @@
         "command = 'cmd';"
       ],
       "packages/server/src/parallel-run.ts": [
-        "const gate = (name: string, cmd: string) => d.job({ name, work: () => runCommand(cmd, { cwd: job.repo, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal }) });"
+        "const gate = (n: string, cmd: string) => d.job({ name: n, weight: job.gateWeight, ...extra, work: () => runCommand(cmd, { cwd, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal }) });"
       ]
     }
   },
@@ -231,7 +231,11 @@
       "packages/server/src/parallel-run.ts": [
         "const ready: ParallelJobTask[] = [], notMerged: Array<{ name: string; why: string }> = [], done: string[] = [];",
         "d.save({ phase: 'done', job: { merged, notMerged, gateResult: 'not run' } });",
-        "if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass' } });"
+        "if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass' } });",
+        "if (!job.merged.length) { d.save({ phase: 'done', job: { gateResult: 'not run' } }); return; }",
+        "if (!job.gate) { d.save({ phase: 'done', job: { gateResult: 'not run' } }); return; }",
+        "if (!moved && !job.checking) { d.save({ phase: 'done', job: { gateResult: 'pass' } }); return; } // the tip was checked in the run branch",
+        "if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass', checking: undefined } });"
       ],
       "packages/server/src/run-cli.ts": [
         "export function startRunCli(o: RunCliOptions): { done: Promise<RunCliResult>; sigint: () => void } {",
@@ -313,6 +317,9 @@
       ],
       "packages/server/src/server.ts": [
         "req.on('end', () => resolve(size > MAX_BODY ? { tooBig: true } : { text: Buffer.concat(chunks).toString('utf8') }));"
+      ],
+      "packages/server/src/parallel-run.ts": [
+        "export async function landTask(job: ParallelJob, t: ParallelJobTask, end: string | undefined, d: RunDeps): Promise<'kept out' | 'merged' | 'stopped'> {"
       ]
     }
   },
@@ -324,7 +331,7 @@
       ],
       "packages/app/src/parallel.ts": [
         "install?: string; gate?: string; gateRetry?: string; reports?: string;",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/app/src/stepStatus.ts": [
         "interface Cursor { track: string; step?: string; gate?: string; v2?: boolean }"
@@ -361,9 +368,9 @@
         "const ans = parseAnswer('gate', a);"
       ],
       "packages/server/src/parallel.ts": [
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }",
         "for (const k of ['install', 'gate', 'gateRetry'] as const) if (o[k] !== undefined && !text(o[k])) return { error: `${k} must be a non-empty string.` };",
-        "...(o.gate !== undefined ? { gate: o.gate as string } : {}),"
+        "...(o.gate !== undefined ? { gate: o.gate as string } : {}),",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/server/src/questions/gate.ts": [
         "kind: 'gate',"
@@ -371,14 +378,14 @@
       "packages/server/src/run-cli.ts": [
         "if (o.yes && q.kind === 'gate') { say('  approved (--yes)'); return Promise.resolve('approve'); }"
       ],
-      "packages/server/src/server.ts": [
-        "...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.reports ? { reports: spec.reports } : {}),"
-      ],
       "packages/server/src/session.ts": [
         "const detaches = open.length > 0 && open.every((p) => ['gate', 'budget', 'resume', 'switch', 'usd'].includes(p.q.kind))"
       ],
+      "packages/server/src/server.ts": [
+        "...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.gateWeight ? { gateWeight: spec.gateWeight } : {}), ...(spec.reports ? { reports: spec.reports } : {}),"
+      ],
       "packages/server/src/store.ts": [
-        "install?: string; gate?: string; gateRetry?: string; reports?: string;"
+        "install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string;"
       ]
     }
   },
@@ -404,7 +411,7 @@
       ],
       "packages/app/src/parallel.ts": [
         "tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/app/src/Providers.tsx": [
         "{provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}"
@@ -514,16 +521,12 @@
       "packages/server/src/mods/types.ts": [
         "model?: string;"
       ],
-      "packages/server/src/parallel-run.ts": [
-        "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
-        "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }) });"
-      ],
       "packages/server/src/parallel.ts": [
         "function modelWords(name: string, model: unknown, effort: unknown): string | undefined {",
         "export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string }> };",
         "tasks.push({ name, dir, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}) });",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }",
-        "tasks.push({ name, slug: s, playbook: playbook as string, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}) });"
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }",
+        "tasks.push({ name, slug: s, playbook: playbook as string, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });"
       ],
       "packages/server/src/run-checks.ts": [
         "listed?(provider: string, model: string): boolean;",
@@ -580,17 +583,21 @@
       ],
       "packages/server/src/store.ts": [
         "id: string; cwd: string; engine: string; model?: string; effort?: string; title?: string;",
-        "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }",
         "...(r.model != null ? { model: r.model } : {}),",
         "const sessionColumns = { autoApprove: 'auto_approve', title: 'title', engine: 'engine', engineSessionId: 'engine_session_id', model: 'model', effort: 'effort' } as const;",
         "...(s.model !== undefined ? { model: r(s.model) } : {}),",
         "...(typeof patch.model === 'string' ? { model: r(patch.model) } : {}),",
         "createSession(s: { id: string; cwd: string; engine: string; model?: string; effort?: string; title?: string }): SessionRow {",
-        "updateSession(id: string, patch: { autoApprove?: boolean; title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {"
+        "updateSession(id: string, patch: { autoApprove?: boolean; title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {",
+        "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }"
       ],
       "packages/server/src/trust.ts": [
         "export interface ModelStep { step: string; switches: boolean; model?: string; reasoning?: string; usd?: string }",
         "out.push({ step: i.step, switches: NODES.get(i.kind)?.heading?.owns?.includes('model') === true, ...(model ? { model } : {}), ...(reasoning ? { reasoning } : {}), ...(usd !== undefined ? { usd } : {}) });"
+      ],
+      "packages/server/src/parallel-run.ts": [
+        "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
+        "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });"
       ]
     }
   },
@@ -712,7 +719,16 @@
         "d.save({ phase: 'done', job: { merged, notMerged, gateResult: 'not run' } });",
         "d.save({ phase: 'gating', job: { merged, notMerged } });",
         "if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass' } });",
-        "else d.save({ phase: 'failed', job: { gateResult: 'fail', words: `The gate failed twice.\\n${last20(g.stdout)}` } });"
+        "else d.save({ phase: 'failed', job: { gateResult: 'fail', words: `The gate failed twice.\\n${last20(g.stdout)}` } });",
+        "d.save({ phase: 'merging', job: { conflict: undefined, notMerged, words: [job.words, ...late].filter(Boolean).join('\\n') } });",
+        "if (!job.merged.length) { d.save({ phase: 'done', job: { gateResult: 'not run' } }); return; }",
+        "d.save({ phase: 'failed', job: { conflict: r.conflict, gateResult: 'not run', words: `Conflict in ${r.conflict.task}: ${r.conflict.files.join(', ') || r.conflict.why}. The merge was aborted.` } });",
+        "if (!job.gate) { d.save({ phase: 'done', job: { gateResult: 'not run' } }); return; }",
+        "if (!moved && !job.checking) { d.save({ phase: 'done', job: { gateResult: 'pass' } }); return; } // the tip was checked in the run branch",
+        "d.save({ phase: 'gating' });",
+        "if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass', checking: undefined } });",
+        "else d.save({ phase: 'failed', job: { gateResult: 'fail', words: `The gate failed twice.\\n${last20(g.stdout)}` } });",
+        "try { await landRun(job, ends, d); return true; } catch { d.save({ phase: 'running' }); return false; }"
       ],
       "packages/server/src/recover.ts": [
         "store.patchParallel(r.id, { phase: 'interrupted', job: { words: `The server stopped during ${r.phase}.` } });"
@@ -788,11 +804,12 @@
         "f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;"
       ],
       "packages/app/src/parallel.ts": [
-        "export const busyPhase = (run: ParallelView): boolean => run.phase === 'setup' || run.phase === 'merging' || run.phase === 'gating';",
         "export const canMerge = (run: ParallelView, sessions: Sess[]): boolean =>",
         "export const canClean = (run: ParallelView): boolean => !!run.job && (run.phase === 'done' || run.phase === 'failed' || run.phase === 'interrupted');",
         "export const groupControls = (run: ParallelView, sessions: Sess[], c: Record<TaskState, number>, over: boolean) => ({",
-        "export const mergeWords = (run: ParallelView, sessions: Sess[]): string => {"
+        "export const mergeWords = (run: ParallelView, sessions: Sess[]): string => {",
+        "export const busyPhase = (run: ParallelView): boolean =>",
+        "export const waveLines = (run: ParallelView): string[] => {"
       ],
       "packages/app/src/playbookShell.ts": [
         "export function endedLine(run: RunView, starting: string | undefined, dismissed: string | undefined): string | undefined {"
@@ -840,7 +857,15 @@
         "function resumeParallel(run: ReturnType<Store['listParallel']>[number]): Reply {",
         "const unstarted = (run: Run, t: Run['tasks'][number]): string | undefined => {",
         "function mergeRoute(run: Run): Reply {",
-        "async function cleanRoute(run: Run): Promise<Reply> {"
+        "async function cleanRoute(run: Run): Promise<Reply> {",
+        "const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));"
+      ],
+      "packages/server/src/parallel-wave.ts": [
+        "export function waitsOn(run: ParallelRow, name: string, endOf: (sessionId: string) => string | undefined): string[] {",
+        "export const canAutoLand = (run: ParallelRow): boolean => {",
+        "forTask(run: ParallelRow, name: string, signal: AbortSignal): { files?: string[]; ready?: () => boolean; before?: () => Promise<void> };",
+        "unstarted(run: ParallelRow): string[]; claim(key: string): (() => void) | undefined; spawn(id: string, release: () => void, work: () => Promise<void>): void; poke(): void;",
+        "const sessionOf = (run: ParallelRow, name: string) => run.tasks.find((t) => t.name === name)?.sessionId;"
       ]
     }
   },
@@ -1048,7 +1073,7 @@
       "packages/server/src/parallel.ts": [
         "export function runOfSession(store: Store, sessionId: string): ParallelRow | undefined {",
         "export function capWords(store: Store, sessionId: string): string | undefined {",
-        "export function parallelSeam(store: Store, queue?: JobQueue): NonNullable<SessionDeps['parallel']> {"
+        "export function parallelSeam(store: Store, queue?: JobQueue, wave?: Wave): NonNullable<SessionDeps['parallel']> {"
       ],
       "packages/server/src/recover.ts": [
         "export function recover(store: Store): void {"
@@ -1059,8 +1084,9 @@
       "packages/server/src/server.ts": [
         "store: Store;",
         "interface Ctx { store: Store; describe: DescribeModel; describeEffort: DescribeEffort; installed: (provider: string) => boolean }",
-        "const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue) };",
-        "return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed });"
+        "return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed });",
+        "const wave = createWave({ store: o.store, deps: runDeps, endOf, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });",
+        "const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };"
       ],
       "packages/server/src/session.ts": [
         "store: Store; makeEngine: MakeEngine; dir: string; onRow?: (row: LogRow) => void; describeModel?: DescribeModel; describeEffort?: DescribeEffort;"
@@ -1071,6 +1097,9 @@
       ],
       "packages/server/src/store.ts": [
         "export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJson' | 'has'>): Store {"
+      ],
+      "packages/server/src/parallel-wave.ts": [
+        "store: Store; deps: (id: string) => RunDeps; endOf(sessionId: string): string | undefined; ended(sessionId: string): boolean;"
       ]
     }
   },
@@ -1109,18 +1138,19 @@
       ],
       "packages/app/src/parallel.ts": [
         "tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }"
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/server/src/parallel-run.ts": [
-        "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
-        "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }) });"
+        "export const RUN_BRANCH = { name: 'run branch', slug: '.run', playbook: '' };",
+        "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
+        "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });"
       ],
       "packages/server/src/parallel.ts": [
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }",
-        "tasks.push({ name, slug: s, playbook: playbook as string, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}) });"
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }",
+        "tasks.push({ name, slug: s, playbook: playbook as string, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });"
       ],
       "packages/server/src/store.ts": [
-        "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }"
+        "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }"
       ]
     }
   }

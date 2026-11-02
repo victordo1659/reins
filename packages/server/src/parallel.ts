@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { globWords } from './job-files.js';
 import type { JobQueue } from './job-queue.js';
+import type { Wave } from './parallel-wave.js';
 import type { SessionDeps } from './session.js';
 import type { LogRow, ParallelRow, Store } from './store.js';
 
@@ -32,8 +34,8 @@ export function capWords(store: Store, sessionId: string): string | undefined {
   return `The parallel run "${run.title}" has spent $${spent.toFixed(2)} of its $${run.capUsd.toFixed(2)} cap, so no new model call starts. Raise the cap in the rail, then Resume.`;
 }
 
-/** `queue` is optional: tests that only read the fence build the seam from the store alone. Without it there is no `hold`. */
-export function parallelSeam(store: Store, queue?: JobQueue): NonNullable<SessionDeps['parallel']> {
+/** `queue` is optional: tests that only read the fence build the seam from the store alone. Without it there is no `hold`. `wave` is optional too: a run with no run branch never asks it. */
+export function parallelSeam(store: Store, queue?: JobQueue, wave?: Wave): NonNullable<SessionDeps['parallel']> {
   return {
     fenced: (id) => runOfSession(store, id) !== undefined,
     capWords: (id) => capWords(store, id),
@@ -43,7 +45,13 @@ export function parallelSeam(store: Store, queue?: JobQueue): NonNullable<Sessio
       hold: (id: string, work: () => Promise<void>, signal: AbortSignal) => {
         const run = runOfSession(store, id);
         if (!run) return work();
-        return queue.add({ name: run.tasks.find((t) => t.sessionId === id)?.name ?? id, signal, auto: () => run.approve === 'fence' || !!store.getSession(id)?.autoApprove, work });
+        const name = run.tasks.find((t) => t.sessionId === id)?.name ?? id;
+        const w = wave?.forTask(run, name, signal) ?? {};
+        return queue.add({
+          name, signal, auto: () => run.approve === 'fence' || !!store.getSession(id)?.autoApprove,
+          ...(w.files ? { files: w.files } : {}), ...(w.ready ? { ready: w.ready } : {}),
+          work: w.before ? async () => { await w.before!(); return work(); } : work,
+        });
       },
     } : {}),
   };
@@ -89,7 +97,7 @@ export function checkBody(b: unknown): { value: ParallelBody } | { error: string
   return { value: { title: o.title, repo: o.repo, ...(o.capUsd !== undefined ? { capUsd: o.capUsd } : {}), ...(o.approve !== undefined ? { approve: 'fence' as const } : {}), tasks } };
 }
 
-export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }> }
+export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
 const inside = (p: unknown) => typeof p === 'string' && !!p && !/[\0:]/.test(p) && !path.isAbsolute(p) && !path.win32.isAbsolute(p) && !p.split(/[\\/]/).some((s) => /^[. ]+$/.test(s));
@@ -104,13 +112,15 @@ export function checkSpec(b: unknown): { value: RunSpec } | { error: string } {
   if (o.approve !== undefined && o.approve !== 'fence') return { error: 'approve must be "fence".' };
   for (const k of ['install', 'gate', 'gateRetry'] as const) if (o[k] !== undefined && !text(o[k])) return { error: `${k} must be a non-empty string.` };
   if (o.gateRetry !== undefined && o.gate === undefined) return { error: 'gateRetry needs gate.' };
+  if (o.gateWeight !== undefined && (typeof o.gateWeight !== 'number' || !Number.isInteger(o.gateWeight) || o.gateWeight < 1)) return { error: 'gateWeight must be a whole number of 1 or more.' };
+  if (o.gateWeight !== undefined && o.gate === undefined) return { error: 'gateWeight needs gate.' };
   if (o.reports !== undefined && !inside(o.reports)) return { error: 'reports must be a path inside the repo.' };
   if (o.copy !== undefined && (!Array.isArray(o.copy) || !o.copy.every(inside))) return { error: 'copy must be a list of paths inside the repo.' };
   if (!Array.isArray(o.tasks) || o.tasks.length === 0) return { error: 'tasks must be a non-empty array.' };
   const slugs = new Set<string>();
   const tasks: RunSpec['tasks'] = [];
   for (const t of o.tasks as unknown[]) {
-    const { name, playbook, model, effort } = (t && typeof t === 'object' ? t : {}) as Record<string, unknown>;
+    const { name, playbook, model, effort, needs, files } = (t && typeof t === 'object' ? t : {}) as Record<string, unknown>;
     if (typeof name !== 'string' || !name.trim()) return { error: 'each task needs a non-empty name.' };
     if (playbook === undefined || playbook === '') return { error: `Task "${name}" has no playbook.` };
     if (!inside(playbook)) return { error: `task ${name}: playbook must be a path inside the repo.` };
@@ -118,8 +128,37 @@ export function checkSpec(b: unknown): { value: RunSpec } | { error: string } {
     if (!s || slugs.has(s)) return { error: `Task name "${name}" is empty or repeats another once lower-cased.` };
     const bad = modelWords(name, model, effort);
     if (bad) return { error: bad };
+    if (needs !== undefined && (!Array.isArray(needs) || !needs.every(text))) return { error: `task ${name}: needs must be a list of task names.` };
+    if (files !== undefined && (!Array.isArray(files) || !files.every((f) => typeof f === 'string'))) return { error: `task ${name}: files must be a list of paths inside the repo.` };
+    for (const f of (files as string[] | undefined) ?? []) {
+      const w = globWords(f);
+      if (w) return { error: `task ${name}: ${w}` };
+    }
     slugs.add(s);
-    tasks.push({ name, slug: s, playbook: playbook as string, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}) });
+    tasks.push({ name, slug: s, playbook: playbook as string, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });
+  }
+  const names = new Set(tasks.map((t) => t.name));
+  for (const t of tasks) {
+    for (const n of t.needs ?? []) {
+      if (n === t.name) return { error: `Task "${t.name}" needs itself.` };
+      if (!names.has(n)) return { error: `Task "${t.name}" needs "${n}", which is not a task in this file.` };
+    }
+  }
+  const byName = new Map(tasks.map((t) => [t.name, t.needs ?? []]));
+  const seen = new Set<string>();
+  const loop = (n: string, trail: string[]): string[] | undefined => {
+    if (trail.includes(n)) return [...trail.slice(trail.indexOf(n)), n];
+    if (seen.has(n)) return undefined;
+    seen.add(n);
+    for (const m of byName.get(n)!) {
+      const hit = loop(m, [...trail, n]);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  for (const t of tasks) {
+    const hit = loop(t.name, []);
+    if (hit) return { error: `These tasks need each other: ${hit.join(', ')}.` };
   }
   return {
     value: {
@@ -129,6 +168,7 @@ export function checkSpec(b: unknown): { value: RunSpec } | { error: string } {
       ...(o.install !== undefined ? { install: o.install as string } : {}),
       ...(o.gate !== undefined ? { gate: o.gate as string } : {}),
       ...(o.gateRetry !== undefined ? { gateRetry: o.gateRetry as string } : {}),
+      ...(o.gateWeight !== undefined ? { gateWeight: o.gateWeight as number } : {}),
       ...(o.reports !== undefined ? { reports: o.reports as string } : {}),
       copy: (o.copy as string[] | undefined) ?? [],
       tasks,

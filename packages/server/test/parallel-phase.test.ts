@@ -179,3 +179,47 @@ describe('checkSpec (M8 T3)', () => {
     expect(r).toEqual({ value: { title: 'T', capUsd: 2, approve: 'fence', install: 'i', gate: 'g', gateRetry: 'r', reports: 'docs/plan', copy: ['a'], tasks: [{ name: 'A', slug: 'a', playbook: 'p', model: 'm', effort: 'e' }] } });
   });
 });
+
+describe('checkSpec: needs, files, gateWeight (S2 T3)', () => {
+  const two = (a: object, b: object = {}) => ({ tasks: [{ name: 'A', playbook: 'p', ...a }, { name: 'B', playbook: 'p', ...b }] });
+
+  it.each([
+    [{ ...two({}), gate: 'g', gateWeight: 1.5 }, 'gateWeight must be a whole number of 1 or more.'],
+    [{ ...two({}), gate: 'g', gateWeight: 0 }, 'gateWeight must be a whole number of 1 or more.'],
+    [{ ...two({}), gate: 'g', gateWeight: '2' }, 'gateWeight must be a whole number of 1 or more.'],
+    [{ ...two({}), gateWeight: 2 }, 'gateWeight needs gate.'],
+    [two({ needs: 'B' }), 'task A: needs must be a list of task names.'],
+    [two({ needs: [''] }), 'task A: needs must be a list of task names.'],
+    [two({ needs: [3] }), 'task A: needs must be a list of task names.'],
+    [two({ needs: ['A'] }), 'Task "A" needs itself.'],
+    [two({ needs: ['Z'] }), 'Task "A" needs "Z", which is not a task in this file.'],
+    [two({ files: 'a' }), 'task A: files must be a list of paths inside the repo.'],
+    [two({ files: [3] }), 'task A: files must be a list of paths inside the repo.'],
+    [two({ files: ['../x'] }), 'task A: "../x" must be a path inside the repo.'],
+    [two({ files: ['a[bc]'] }), 'task A: "a[bc]" uses a character that is not allowed: [ ] { } ( ) ! ,'],
+  ])('refuses %j with its words', (b, error) => {
+    expect(checkSpec(b)).toEqual({ error });
+  });
+
+  it('names a loop in path order, first name repeated last', () => {
+    const r = checkSpec({ tasks: [{ name: 'A', playbook: 'p', needs: ['B'] }, { name: 'B', playbook: 'p', needs: ['C'] }, { name: 'C', playbook: 'p', needs: ['A'] }] });
+    expect(r).toEqual({ error: 'These tasks need each other: A, B, C, A.' });
+  });
+
+  it('a forward need passes; needs [] and files [] are kept', () => {
+    const r = checkSpec({ gate: 'g', gateWeight: 2, tasks: [{ name: 'A', playbook: 'p', needs: ['B'], files: ['src/**'] }, { name: 'B', playbook: 'p', needs: [], files: [] }] });
+    expect(r).toEqual({
+      value: {
+        title: 'parallel run', gate: 'g', gateWeight: 2, copy: [],
+        tasks: [{ name: 'A', slug: 'a', playbook: 'p', needs: ['B'], files: ['src/**'] }, { name: 'B', slug: 'b', playbook: 'p', needs: [], files: [] }],
+      },
+    });
+  });
+
+  it('an old spec gets no new key', () => {
+    const r = checkSpec(two({}));
+    const v = 'value' in r ? r.value : ({} as never);
+    expect('gateWeight' in v).toBe(false);
+    for (const t of v.tasks) expect('needs' in t || 'files' in t).toBe(false);
+  });
+});
