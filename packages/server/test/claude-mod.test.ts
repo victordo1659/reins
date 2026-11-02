@@ -45,6 +45,7 @@ describe('the claude mods', () => {
       ['claude-code-cli', 'protocol', 'bundled', []],
       ['openai-chat', 'protocol', 'bundled', []],
       ['claude-code', 'provider', 'bundled', []],
+      ['vitest', 'runner', 'bundled', []],
     ]);
     expect(mods.registry.has('protocol-impl', 'claude-code-cli')).toBe(true);
     expect(mods.registry.has('provider', 'claude-code')).toBe(true);

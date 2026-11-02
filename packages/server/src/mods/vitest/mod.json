@@ -1,0 +1,9 @@
+{
+  "reins": 1,
+  "id": "vitest",
+  "kind": "runner",
+  "version": "1.0.0",
+  "label": "Vitest",
+  "description": "Reads a failed vitest run: which files failed, how to run one alone, and which files are heavy",
+  "main": "index.js"
+}
