@@ -14,10 +14,11 @@ import type { Redactor } from './secrets.js';
 import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
 import { servedKinds } from './mods/kinds-view.js';
-import type { Mods, SendWithKey } from './mods/types.js';
+import type { Mods, Runner, SendWithKey } from './mods/types.js';
 import type { ProviderStatus } from './run-checks.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, usdOf, type RunSpec } from './parallel.js';
-import { createWave, isWave, settled, waitsOn, waveReport } from './parallel-wave.js';
+import { lastEnd } from './parallel-fix.js';
+import { createWave, isWave, settled, waitsOn, waveReport, type FixDeps } from './parallel-wave.js';
 import { addWorktrees, cleanRun, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, type GitDeps, type RunDeps } from './parallel-run.js';
 import { createJobQueue } from './job-queue.js';
 import { createSampler, realCpus } from './job-machine.js';
@@ -252,14 +253,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     clock: Date.now, cpus: realCpus, freeBytes: os.freemem, totalBytes: os.totalmem,
     listApps: () => listRunning(children), wantApps: () => readSetting(o.store, 'jobs.limitApps').length > 0, caseless: process.platform === 'win32',
   });
-  const queue = createJobQueue({ limits: () => readJobSettings(o.store), sample: () => machine.read() });
+  // A runner's group caps fill `jobs.groups`; the owner's setting wins.
+  const suggested = (): Record<string, number> => Object.assign({}, ...mods.registry.ids('runner-impl').map((id) => mods.registry.get<Runner>('runner-impl', id)?.suggests));
+  const queue = createJobQueue({ limits: () => { const s = readJobSettings(o.store); return { ...s, groups: { ...suggested(), ...s.groups } }; }, sample: () => machine.read() });
   // One job per repo (start, merge, clean). The key is claimed in the same tick as the busy check, so nothing awaits between the two.
   const jobs = new Map<string, Promise<void>>();
   const stopJobs = new AbortController();
-  // A fence run counts as auto-approve (plan D15): its installs and gates do not ask Start / Wait.
+  // A fence run, or a run with any session on auto-approve, answers Start / Wait itself: its installs and gates do not ask (a lane job has no single owner session).
   const runDeps = (id: string): RunDeps => ({
     env: children, signal: stopJobs.signal, save: (p) => o.store.patchParallel(id, p),
-    job: (j) => queue.add({ ...j, signal: stopJobs.signal, auto: () => o.store.listParallel().find((x) => x.id === id)?.approve === 'fence' }),
+    job: (j) => queue.add({ ...j, signal: stopJobs.signal, auto: () => { const r = o.store.listParallel().find((x) => x.id === id); return r?.approve === 'fence' || !!r?.tasks.some((t) => o.store.getSession(t.sessionId)?.autoApprove); } }),
+    runner: (rid) => mods.registry.get<Runner>('runner-impl', rid),
   });
   /** Claims the repo in this tick, or undefined when it is taken. The returned function releases it; `close()` waits for the promise. */
   const claim = (repo: string) => {
@@ -277,9 +281,31 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }).finally(release);
   }
   // `taskEnded` and `unstarted` are declared below; the wave first calls them after boot. The lane takes only a task with an end row: an idle task with none never started, and Resume all brings it back (Merge calls it never ran).
-  const endOf = (sessionId: string) => o.store.readLog(sessionId).find((r) => ENDED.has(r.type))?.type;
+  const endOf = (sessionId: string) => lastEnd(o.store.readLog(sessionId));
   const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));
-  const wave = createWave({ store: o.store, deps: runDeps, endOf, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
+  const fix: FixDeps = {
+    limits: () => ({ fixTries: readSetting(o.store, 'jobs.fixTries'), redirects: readSetting(o.store, 'jobs.redirects') }),
+    auto: (run, sessionId) => run.approve === 'fence' || !!o.store.getSession(sessionId)?.autoApprove,
+    capWords: (sessionId) => capWords(o.store, sessionId),
+    redact: (s) => (o.redactor ? o.redactor.redact(s) : s),
+    send: (sessionId, text) => {
+      const s = sessions.get(sessionId);
+      if (!s) return 'The task session is gone.';
+      const a = s.message(text);
+      return a.ok ? undefined : a.error;
+    },
+    plan: (run, t, text, planner) => planOf(run, t, text, planner),
+    reply: (sessionId) => {
+      const rows = o.store.readLog(sessionId);
+      const from = rows.map((r) => r.type).lastIndexOf('message');
+      const after = rows.slice(from + 1);
+      if (!after.some((r) => r.type === 'run_finished')) return '';
+      return String((after.filter((r) => r.type === 'turn_ended').at(-1)?.data as { text?: unknown } | undefined)?.text ?? '');
+    },
+    over: (sessionId) => { const s = sessions.get(sessionId); return !s || s.status() === 'idle' || s.status() === 'closed'; },
+    ask: (sessionId, q) => sessions.get(sessionId)?.question({ kind: 'gate', ...q }) ?? Promise.resolve(null),
+  };
+  const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
   const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
@@ -421,6 +447,33 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return made;
   }
 
+  /** The run's planner for one task: made on the first call, a read-only turn on every call. A refusal comes back as words. */
+  function planOf(run: ReturnType<Store['listParallel']>[number], t: { name: string; dir: string; model?: string; effort?: string }, text: string, planner: string | undefined): { sessionId: string } | { error: string } {
+    const fresh = o.store.listParallel().find((x) => x.id === run.id) ?? run;
+    const task = fresh.tasks.find((x) => x.name === t.name);
+    let sessionId = planner;
+    if (!sessionId) {
+      const taken = (n: string) => fresh.tasks.some((x) => x.name === n) || !!fresh.job?.tasks.some((x) => x.name === n);
+      let name = `${t.name} planner`;
+      for (let n = 2; taken(name); n++) name = `${t.name} planner ${n}`;
+      const model = fresh.job?.plannerModel ?? t.model;
+      const effort = fresh.job?.plannerEffort ?? t.effort;
+      const refused = refuseModels([{ name, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }]);
+      if ('reply' in refused) return { error: String((refused.reply.body as { error?: string }).error ?? 'The planner cannot start.') };
+      try {
+        const made = makeSessions([{ name, dir: t.dir, ...(effort ? { effort } : {}) }], refused.picked);
+        o.store.patchParallel(run.id, { tasks: [...fresh.tasks, made[0]!] });
+        sessionId = made[0]!.sessionId;
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e) };
+      }
+    }
+    o.store.updateSession(sessionId, { autoApprove: fresh.approve === 'fence' || !!(task && o.store.getSession(task.sessionId)?.autoApprove) });
+    const s = sessions.get(sessionId);
+    const a = s?.message(text, [{ tag: 'read-only' }]);
+    return a?.ok ? { sessionId } : { error: a?.error ?? 'The planner session is gone.' };
+  }
+
   function resumeParallel(run: ReturnType<Store['listParallel']>[number]): Reply {
     if (!run.tasks.length) return ok({ results: [] });
     const words = capWords(o.store, run.tasks[0]!.sessionId);
@@ -443,6 +496,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const a = rid ? s.resume(rid) : s.runFile(p!);
       return a.ok ? { name: t.name, result: 'resumed' } : { name: t.name, result: 'refused', words: a.error };
     });
+    if (run.job?.runBranch) { o.store.patchParallel(run.id, { job: { halted: false } }); wave.kick(run.id); }
     return ok({ results });
   }
 
@@ -495,7 +549,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if ('error' in checked) return fail(400, checked.error);
     const spec = checked.value;
     if (!defaultProvider()) return fail(400, 'No provider is installed.');
-    const refused = refuseModels(spec.tasks);
+    if (spec.runner && !mods.registry.get('runner-impl', spec.runner)) return fail(400, `No runner "${spec.runner}" is installed.`);
+    const refused = refuseModels([...spec.tasks, ...(spec.plannerModel || spec.plannerEffort ? [{ name: 'planner', model: spec.plannerModel, effort: spec.plannerEffort }] : [])]);
     if ('reply' in refused) return refused.reply;
     if (o.redactor?.has(JSON.stringify(spec))) return fail(400, KEY_IN_IDENTITY);
     const release = claim(repo);
@@ -515,6 +570,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         job: {
           repo, branch: head.branch, head: head.head, folder,
           ...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.gateWeight ? { gateWeight: spec.gateWeight } : {}), ...(spec.reports ? { reports: spec.reports } : {}),
+          ...(spec.plannerModel ? { plannerModel: spec.plannerModel } : {}), ...(spec.plannerEffort ? { plannerEffort: spec.plannerEffort } : {}), ...(spec.runner ? { runner: spec.runner } : {}), ...(spec.expectFail ? { expectFail: spec.expectFail } : {}),
           tasks: [], words: '', merged: [], notMerged: [], gateResult: 'not run',
         },
       });
@@ -579,12 +635,14 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (!run.tasks.length) return fail(409, 'Setup did not finish. Clean it and start again.');
     const ends: Record<string, string | undefined> = {};
     for (const t of run.tasks) {
-      if (!taskEnded(t.sessionId)) return fail(409, `Task ${t.name} has not ended.`);
-      ends[t.name] = o.store.readLog(t.sessionId).find((r) => ENDED.has(r.type))?.type;
+      // A planner is no task: it blocks only while its turn runs or waits (a detached one reads as paused).
+      const st = sessions.get(t.sessionId)?.status();
+      if (job.tasks.some((x) => x.name === t.name) ? !taskEnded(t.sessionId) : st === 'running' || st === 'waiting') return fail(409, `Task ${t.name} has not ended.`);
+      ends[t.name] = endOf(t.sessionId);
     }
     if (job.runBranch) {
       if (jobs.has(norm(job.folder))) return fail(409, CHECK_WORDS);
-      if (run.tasks.some((t) => ends[t.name] === 'run_finished' && !settled(job, t.name))) {
+      if (job.tasks.some((t) => ends[t.name] === 'run_finished' && !settled(job, t.name))) {
         wave.kick(run.id);
         return fail(409, 'A finished task has not landed yet. Press Merge again in a moment.');
       }
@@ -760,6 +818,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (pm[2] === 'stop') {
           const stopped: string[] = [];
           const idle: string[] = [];
+          if (run.job?.runBranch) o.store.patchParallel(run.id, { job: { halted: true } }); // before the loop: a check still running ends after the stop
           for (const t of run.tasks) {
             const s = sessions.get(t.sessionId);
             if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);
