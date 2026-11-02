@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { runCommand } from './commands.js';
 import { JobCancelled } from './job-queue.js';
 import type { Job } from './job-queue.js';
+import type { Runner } from './mods/types.js';
 import { under } from './session.js';
 
 import type { ParallelJob, ParallelJobTask, ParallelPatch } from './store.js';
@@ -13,7 +14,8 @@ export type { ParallelJob, ParallelJobTask, ParallelPatch, ParallelPhase } from 
 
 export interface GitDeps { env: () => NodeJS.ProcessEnv; signal: AbortSignal }
 /** `job` is required, so no run path can start a command without the limiter. */
-export interface RunDeps extends GitDeps { save(patch: ParallelPatch): void; timeoutMs?: number; job<T>(j: Pick<Job<T>, 'name' | 'weight' | 'group' | 'ahead' | 'work'>): Promise<T> }
+export interface RunDeps extends GitDeps { save(patch: ParallelPatch): void; timeoutMs?: number; job<T>(j: Pick<Job<T>, 'name' | 'weight' | 'group' | 'ahead' | 'work'>): Promise<T>; runner?(id: string): Runner | undefined }
+export type CheckResult = Awaited<ReturnType<typeof runCommand>> & { flaky?: string[]; accepted?: Record<string, string> };
 
 // ponytail: one timeout for install and gate; a field when a repo's gate passes an hour.
 const JOB_MS = 60 * 60_000;
@@ -24,8 +26,8 @@ const GIT_MS = 5 * 60_000;
 
 const execFileP = promisify(execFile);
 /** Async, never spawnSync: `git worktree add` on a big repo would stall every session's stream. */
-export const git = async (cwd: string, args: string[], d: GitDeps, o: { noSignal?: true } = {}): Promise<string> =>
-  (await execFileP('git', args, { cwd, env: d.env(), windowsHide: true, encoding: 'utf8', timeout: GIT_MS, ...(o.noSignal ? {} : { signal: d.signal }) })).stdout.trim();
+export const git = async (cwd: string, args: string[], d: GitDeps, o: { noSignal?: true; maxBuffer?: number } = {}): Promise<string> =>
+  (await execFileP('git', args, { cwd, env: d.env(), windowsHide: true, encoding: 'utf8', timeout: GIT_MS, ...(o.maxBuffer ? { maxBuffer: o.maxBuffer } : {}), ...(o.noSignal ? {} : { signal: d.signal }) })).stdout.trim();
 
 const lines = (s: string) => s.split('\n').filter(Boolean);
 export const last20 = (s: string) => s.trimEnd().split(/\r?\n/).slice(-20).join('\n');
@@ -111,19 +113,60 @@ export async function installAll(job: ParallelJob, d: RunDeps): Promise<void> {
   if (bad) throw bad.reason;
 }
 
-/** The merge check, and its retry once. Undefined after an abort: save nothing, the phase stays. */
-export async function checkIn(job: ParallelJob, cwd: string, name: string, d: RunDeps, extra?: { ahead?: boolean }): Promise<Awaited<ReturnType<typeof runCommand>> | undefined> {
-  const gate = (n: string, cmd: string) => d.job({ name: n, weight: job.gateWeight, ...extra, work: () => runCommand(cmd, { cwd, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal }) });
-  let g = await gate(name, job.gate!);
-  if (d.signal.aborted) return undefined;
-  if (g.exitCode !== 0) {
-    // A load flake passes alone: the retry is the user's own command, once.
-    g = await gate(`${name} retry`, job.gateRetry ?? job.gate!);
-    if (d.signal.aborted) return undefined;
+// A file name from test output reaches a shell: no space, no leading dash, no `..`.
+const SAFE_FILE = /^(?!-)(?!.*\.\.)[\w./@+-]+$/;
+const KEEP = 256 * 1024;
+const slash = (s: string) => s.replace(/\\/g, '/');
+const sameFile = (a: string, b: string) => { a = slash(a); b = slash(b); return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`); };
+
+/** The failing files the owner accepted: file to reason. A `test` entry takes a file only when ALL its failing tests are listed. */
+function acceptedOf(list: ParallelJob['expectFail'], files: string[], testsOf: (f: string) => string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const f of files) {
+    const byFile = list?.find((e) => e.file && sameFile(e.file, f));
+    if (byFile) { out[f] = byFile.reason; continue; }
+    const names = testsOf(f);
+    const hits = names.map((n) => list?.find((e) => e.test === n));
+    if (names.length && hits.every(Boolean)) out[f] = hits[0]!.reason;
   }
-  return g;
+  return out;
 }
 
+/** The merge check. Red: the files that failed run alone when the runner proves the list whole, else the whole check once more. Undefined after an abort: save nothing, the phase stays. */
+export async function checkIn(job: ParallelJob, cwd: string, name: string, d: RunDeps, extra?: { ahead?: boolean }): Promise<CheckResult | undefined> {
+  let all = '';
+  const keep = (s: string) => { all += s; if (all.length > 2 * KEEP) all = all.slice(-KEEP); };
+  const gate = (n: string, cmd: string, onOutput?: (s: string) => void) => d.job({ name: n, weight: job.gateWeight, ...extra, work: () => runCommand(cmd, { cwd, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal, onOutput }) });
+  const g = await gate(name, job.gate!, keep);
+  if (d.signal.aborted) return undefined;
+  if (g.exitCode === 0) return g;
+  const r = job.runner ? d.runner?.(job.runner) : undefined;
+  let plan: Array<{ file: string; weight?: number; group?: string; cmd: string }> | undefined;
+  let accepted: Record<string, string> = {};
+  let rest: string[] = [];
+  // runCommand adds the timeout marker to the result only, so a timed out check never parses.
+  if (r && !g.stdout.includes('[Reins: timed out')) {
+    try {
+      const files = r.failed(all);
+      if (files.length && files.every((f) => SAFE_FILE.test(f))) {
+        accepted = acceptedOf(job.expectFail, files, (f) => r.tests?.(all, f) ?? []);
+        rest = files.filter((f) => !(f in accepted));
+        const planned = r.jobs(rest);
+        plan = rest.map((file) => { const p = planned.find((x) => x.file === file); return { file, weight: p?.weight, group: p?.group, cmd: r.one(file) }; });
+      }
+    } catch { plan = undefined; } // a mod's throw costs the runner, not the check
+  }
+  if (!plan) {
+    // A load flake passes alone: the retry is the user's own command, once.
+    const again = await gate(`${name} retry`, job.gateRetry ?? job.gate!);
+    return d.signal.aborted ? undefined : again;
+  }
+  const outs = await Promise.all(plan.map((j) => d.job({ name: `${name} alone ${j.file}`, weight: j.weight, group: j.group, ...extra, work: () => runCommand(j.cmd, { cwd, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal }) })));
+  if (d.signal.aborted) return undefined;
+  const hard = rest.filter((_, i) => outs[i]!.exitCode !== 0);
+  if (hard.length) return { exitCode: 1, stdout: hard.map((f) => `${f}:\n${outs[rest.indexOf(f)]!.stdout}`).join('\n'), stderr: '', flaky: rest.filter((f) => !hard.includes(f)), accepted };
+  return { ...g, exitCode: 0, flaky: rest, accepted };
+}
 /** A wave task's first step: the run branch tip, then the install on top of it. Returns `job.merged` read right after the merge, for `basedOn`. Throws `JobCancelled` when aborted. */
 export async function catchUp(read: () => ParallelJob, t: ParallelJobTask, signal: AbortSignal, d: RunDeps): Promise<string[]> {
   const tip = read().runBranch!.branch;
