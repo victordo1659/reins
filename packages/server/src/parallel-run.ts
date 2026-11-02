@@ -12,7 +12,7 @@ export type { ParallelJob, ParallelJobTask, ParallelPatch, ParallelPhase } from 
 
 export interface GitDeps { env: () => NodeJS.ProcessEnv; signal: AbortSignal }
 /** `job` is required, so no run path can start a command without the limiter. */
-export interface RunDeps extends GitDeps { save(patch: ParallelPatch): void; timeoutMs?: number; job<T>(j: Pick<Job<T>, 'name' | 'weight' | 'group' | 'work'>): Promise<T> }
+export interface RunDeps extends GitDeps { save(patch: ParallelPatch): void; timeoutMs?: number; job<T>(j: Pick<Job<T>, 'name' | 'weight' | 'group' | 'ahead' | 'work'>): Promise<T> }
 
 // ponytail: one timeout for install and gate; a field when a repo's gate passes an hour.
 const JOB_MS = 60 * 60_000;
@@ -40,14 +40,17 @@ export async function preflight(repo: string, d: GitDeps): Promise<{ branch: str
   return { branch: await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], d), head: await git(repo, ['rev-parse', 'HEAD'], d) };
 }
 
+/** The wave run's own branch, added last to the tasks of `addWorktrees`. Its slug holds a dot, which no task slug can. */
+export const RUN_BRANCH = { name: 'run branch', slug: '.run', playbook: '' };
+
 /** One worktree per task on a flat branch name (a/b next to a would collide) from HEAD, one at a time (git locks .git/worktrees). Each one is saved as soon as it exists. */
-export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {
+export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {
   const soFar: ParallelJobTask[] = [];
   const realRepo = fs.realpathSync.native(repo);
   for (const t of tasks) {
     const branch = `par-${id}-${t.slug}`, dir = path.join(folder, t.slug);
     await git(repo, ['worktree', 'add', '-b', branch, dir, 'HEAD'], d);
-    soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }) });
+    soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });
     d.save({ job: { tasks: [...soFar] } }); // a failure or a kill from here on leaves no worktree off the record
     for (const f of [...IGNORED_BUT_NEEDED, ...copy, t.playbook]) {
       const from = path.join(repo, f), to = path.join(dir, f);
@@ -107,6 +110,19 @@ export async function installAll(job: ParallelJob, d: RunDeps): Promise<void> {
   if (bad) throw bad.reason;
 }
 
+/** The merge check, and its retry once. Undefined after an abort: save nothing, the phase stays. */
+export async function checkIn(job: ParallelJob, cwd: string, name: string, d: RunDeps, extra?: { ahead?: boolean }): Promise<Awaited<ReturnType<typeof runCommand>> | undefined> {
+  const gate = (n: string, cmd: string) => d.job({ name: n, weight: job.gateWeight, ...extra, work: () => runCommand(cmd, { cwd, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal }) });
+  let g = await gate(name, job.gate!);
+  if (d.signal.aborted) return undefined;
+  if (g.exitCode !== 0) {
+    // A load flake passes alone: the retry is the user's own command, once.
+    g = await gate(`${name} retry`, job.gateRetry ?? job.gate!);
+    if (d.signal.aborted) return undefined;
+  }
+  return g;
+}
+
 /**
  * Commits every finished task, merges in order, stops on the first conflict, then runs the gate (and its retry once).
  * `ends` maps a task name to its end row type (`run_finished`, `run_stopped`) or undefined. Anything thrown goes up to the caller.
@@ -140,14 +156,8 @@ export async function mergeRun(job: ParallelJob, ends: Record<string, string | u
     return;
   }
   d.save({ phase: 'gating', job: { merged, notMerged } });
-  const gate = (name: string, cmd: string) => d.job({ name, work: () => runCommand(cmd, { cwd: job.repo, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal }) });
-  let g = await gate('merge check', job.gate);
-  if (d.signal.aborted) return; // no save: the phase stays, and the next start reads `interrupted`
-  if (g.exitCode !== 0) {
-    // A load flake passes alone: the retry is the user's own command, once.
-    g = await gate('merge check retry', job.gateRetry ?? job.gate);
-    if (d.signal.aborted) return;
-  }
+  const g = await checkIn(job, job.repo, 'merge check', d);
+  if (!g) return; // no save: the phase stays, and the next start reads `interrupted`
   if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass' } });
   else d.save({ phase: 'failed', job: { gateResult: 'fail', words: `The gate failed twice.\n${last20(g.stdout)}` } });
 }
@@ -159,10 +169,11 @@ export async function mergeRun(job: ParallelJob, ends: Record<string, string | u
 export async function cleanRun(job: ParallelJob, d: RunDeps): Promise<{ removed: string[]; kept: Array<{ name: string; why: string }>; unfinished: boolean }> {
   const removed: string[] = [], kept: Array<{ name: string; why: string }> = [];
   let unfinished = false;
-  for (const t of job.tasks) {
+  for (const t of [...job.tasks, ...(job.runBranch ? [job.runBranch] : [])]) {
     if (await git(job.repo, ['branch', '--merged', 'HEAD', '--list', t.branch], d) === '') { kept.push({ name: t.name, why: `${t.branch} is not merged; ${t.dir} stays` }); continue; }
     let dirty = '';
-    try { dirty = await git(t.dir, ['status', '--porcelain'], d); } catch { /* folder already gone: nothing to lose */ }
+    // The run branch holds check litter, so it is never dirty: its commits are all that matter.
+    if (t !== job.runBranch) try { dirty = await git(t.dir, ['status', '--porcelain'], d); } catch { /* folder already gone: nothing to lose */ }
     if (dirty) { kept.push({ name: t.name, why: `${t.dir} has uncommitted changes; commit or discard there, then clean again` }); unfinished = true; continue; }
     copyReports(job, t);
     try { await git(job.repo, ['worktree', 'remove', '--force', t.dir], d); } catch (e) {

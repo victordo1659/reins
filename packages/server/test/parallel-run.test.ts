@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runCommand } from '../src/commands.js';
-import { addWorktrees, alreadyMerged, cleanRun, commitAll, installAll, mergeInOrder, mergeRun, preflight, repoOf } from '../src/parallel-run.js';
+import { addWorktrees, alreadyMerged, cleanRun, commitAll, installAll, mergeInOrder, mergeRun, preflight, repoOf, RUN_BRANCH } from '../src/parallel-run.js';
 import type { ParallelJob, ParallelJobTask, ParallelPatch, ParallelPhase, RunDeps } from '../src/parallel-run.js';
 import { createJobQueue, JobCancelled } from '../src/job-queue.js';
 import type { JobSettings, MachineSample } from '../src/job-limits.js';
@@ -356,6 +356,16 @@ describe('mergeRun', () => {
     expect(lineCount(path.join(R.base, 'gate.log'))).toBe(1);
   });
 
+  it('gateWeight is the weight of the gate and of its retry; none leaves it undefined', async () => {
+    for (const w of [3, undefined]) {
+      const { job } = await ready(['one'], w === undefined ? {} : { gateWeight: w });
+      job.gate = cmd('bad.mjs');
+      const weights: Array<number | undefined> = [];
+      await mergeRun(job, ends(job), { ...deps(), job: (j) => { weights.push(j.weight); return j.work(); } });
+      expect(weights).toEqual([w, w]);
+    }
+  });
+
   it('a gate and its retry are two jobs, merge check and merge check retry', async () => {
     const { R, job } = await ready(['one', 'two']);
     job.gate = cmd('bad.mjs', path.join(R.base, 'gate.log'));
@@ -409,6 +419,39 @@ describe('cleanRun', () => {
     expect(fs.existsSync(path.join(R.wt, 'r1'))).toBe(true);
     const again = await cleanRun(jobOf(R, 'r1', [t[0]!]), deps()); // branch gone: git cannot list it as merged
     expect(again.removed).toEqual([]);
+  });
+
+  it('addWorktrees with RUN_BRANCH last makes par-<id>-.run in <folder>/.run, copies AGENTS.md and keeps needs and files', async () => {
+    const R = repo();
+    const folder = path.join(R.wt, 'r1');
+    const made = await addWorktrees(R.repo, folder, 'r1', [{ ...spec('one'), needs: ['x'], files: ['src/**'] }, RUN_BRANCH], [], deps());
+    expect(made[0]).toMatchObject({ name: 'one', needs: ['x'], files: ['src/**'] });
+    expect(made[1]).toMatchObject({ name: 'run branch', branch: 'par-r1-.run', dir: path.join(folder, '.run'), playbook: '' });
+    expect(fs.readFileSync(path.join(folder, '.run', 'AGENTS.md'), 'utf8')).toBe('rules');
+    expect(g(R.repo, 'branch', '--list', 'par-r1-.run')).not.toBe('');
+  });
+
+  it('cleanRun removes a run branch merged into HEAD, also with an untracked file in .run', async () => {
+    const R = repo();
+    const made = await addWorktrees(R.repo, path.join(R.wt, 'r1'), 'r1', [RUN_BRANCH], [], deps());
+    fs.writeFileSync(path.join(made[0]!.dir, 'litter.txt'), 'x');
+    const out = await cleanRun(jobOf(R, 'r1', [], { runBranch: made[0]! }), deps());
+    expect(out.removed).toEqual(['run branch']);
+    expect(out.unfinished).toBe(false);
+    expect(fs.existsSync(made[0]!.dir)).toBe(false);
+    expect(g(R.repo, 'branch', '--list', made[0]!.branch)).toBe('');
+  });
+
+  it('cleanRun keeps a run branch that is not merged: dir stays, not unfinished', async () => {
+    const R = repo();
+    const made = await addWorktrees(R.repo, path.join(R.wt, 'r1'), 'r1', [RUN_BRANCH], [], deps());
+    edit(made[0]!, 'function a() {\n  return 0;', 'function a() {\n  return 1;');
+    await commitAll(made[0]!, deps());
+    const out = await cleanRun(jobOf(R, 'r1', [], { runBranch: made[0]! }), deps());
+    expect(out.removed).toEqual([]);
+    expect(out.kept).toEqual([{ name: 'run branch', why: `${made[0]!.branch} is not merged; ${made[0]!.dir} stays` }]);
+    expect(out.unfinished).toBe(false);
+    expect(fs.existsSync(made[0]!.dir)).toBe(true);
   });
 
   it('removes the run folder when every task is gone', async () => {
