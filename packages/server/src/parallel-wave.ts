@@ -1,6 +1,7 @@
 // The wave: which task waits on what, the report words, and the merge lane that lands each finished task into the run branch and checks it.
 import { filesOverlap } from './job-files.js';
-import { autoLand, catchUp, checkIn, git, landTask, last20, tidyRun, undoTask } from './parallel-run.js';
+import { tail } from './parallel-fix.js';
+import { autoLand, catchUp, checkIn, git, landTask, last20, refreshTask, tidyRun, undoTask } from './parallel-run.js';
 import type { ParallelJob, ParallelJobTask, RunDeps } from './parallel-run.js';
 import type { RunSpec } from './parallel.js';
 import type { ParallelRow, Store } from './store.js';
@@ -29,9 +30,12 @@ export function waveReport(job: ParallelJob, unstarted: string[]): string {
   const out: string[] = [];
   const undone = job.notMerged.filter((x) => x.why === 'check failed, undone').map((x) => x.name);
   for (const x of job.notMerged) {
-    if (x.why === 'check failed, undone') out.push(`${x.name}: check failed, undone.${job.failures?.[x.name] ? `\n${job.failures[x.name]}` : ''}`);
+    if (x.why === 'check failed, undone') out.push(`${x.name}: check failed, undone.${job.failures?.[x.name] ? `\n${last20(job.failures[x.name]!)}` : ''}`);
     else if (x.why.startsWith('conflict in') || x.why.startsWith('merge failed:')) out.push(`${x.name}: ${x.why}.`);
+    else if (x.why.startsWith('failed')) out.push(`${x.name}: ${x.why}. Tasks that need it wait; the rest goes on.${job.failures?.[x.name] ? `\n${last20(job.failures[x.name]!)}` : ''}`);
   }
+  for (const [task, files] of Object.entries(job.flaky ?? {})) for (const f of files) out.push(`flaky: ${f} (${task})`);
+  for (const [file, reason] of Object.entries(job.accepted ?? {})) out.push(`accepted failure: ${file}: ${reason}`);
   for (const a of undone) for (const b of job.tasks) if (b.name !== a && b.basedOn?.includes(a)) out.push(`${b.name} started on ${a}, which was undone. ${b.name} kept running; its own check decides.`);
   for (const a of unstarted) out.push(`${a} did not start. Resume all tries it again.`);
   for (const c of job.tasks) {
@@ -95,8 +99,10 @@ export function createWave(o: {
         if (!job.gate) { d.save({ job: { checking: undefined } }); saveWords(id, d); o.poke(); continue; }
         const g = await checkIn(job, dir, `merge check ${name}`, d, { ahead: true });
         if (!g) return;
-        if (g.exitCode === 0) d.save({ job: { checking: undefined } });
-        else await undoTask(rowOf(id)!.job!, rowOf(id)!.job!.tasks.find((t) => t.name === name)!, last20(g.stdout), d);
+        const fresh = rowOf(id)!.job!;
+        if (g.exitCode === 0) {
+          d.save({ job: { checking: undefined, ...(g.flaky?.length ? { flaky: { ...fresh.flaky, [name]: g.flaky } } : {}), ...(g.accepted && Object.keys(g.accepted).length ? { accepted: { ...fresh.accepted, ...g.accepted } } : {}) } });
+        } else await undoTask(fresh, fresh.tasks.find((t) => t.name === name)!, tail(g.stdout), d);
         saveWords(id, d);
         o.poke();
       } catch (e) {
@@ -135,8 +141,11 @@ export function createWave(o: {
       const t = job?.tasks.find((x) => x.name === name);
       if (!job?.runBranch || !t || settled(job, name)) return {};
       const files = t.files ? { files: t.files } : {};
-      if (t.basedOn) return files;
       const id = run.id;
+      if (t.basedOn) {
+        if (job.fix?.[name]?.state !== 'fixing') return files;
+        return { ...files, before: () => refreshTask(() => rowOf(id)!.job!, t as ParallelJobTask, AbortSignal.any([signal, o.deps(id).signal]), o.deps(id)) };
+      }
       return {
         ...files,
         ready: () => { const row = rowOf(id); return !!row && waitsOn(row, name, o.endOf).length === 0; },

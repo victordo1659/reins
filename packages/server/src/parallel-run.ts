@@ -174,14 +174,28 @@ export async function catchUp(read: () => ParallelJob, t: ParallelJobTask, signa
     await git(t.dir, ['reset', '--hard', '-q', tip], d, { noSignal: true }); // a retry that diverged; the task never started
   }
   const based = read().merged;
+  await installIn(read, t, signal, d);
+  return based;
+}
+
+/** The abort check, then the install command in the task's folder. Throws `JobCancelled` when aborted. */
+async function installIn(read: () => ParallelJob, t: ParallelJobTask, signal: AbortSignal, d: RunDeps): Promise<void> {
   if (signal.aborted) throw new JobCancelled();
   const cmd = read().install;
-  if (cmd) {
-    const r = await runCommand(cmd, { cwd: t.dir, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal });
-    if (signal.aborted) throw new JobCancelled();
-    if (r.exitCode !== 0) throw new Error(`task ${t.name}: install failed:\n${last20(r.stdout)}`);
-  }
-  return based;
+  if (!cmd) return;
+  const r = await runCommand(cmd, { cwd: t.dir, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal });
+  if (signal.aborted) throw new JobCancelled();
+  if (r.exitCode !== 0) throw new Error(`task ${t.name}: install failed:\n${last20(r.stdout)}`);
+}
+
+/** Before a fix turn: the task's work committed, the last checked tip merged into its branch, the install. A conflict is left for the lane to report. Throws `JobCancelled` when aborted. */
+export async function refreshTask(read: () => ParallelJob, t: ParallelJobTask, signal: AbortSignal, d: RunDeps): Promise<void> {
+  await commitAll(t, d);
+  const job = read();
+  // The tip may be under check: its `before` is the last tip that was checked.
+  const ref = job.checking?.before ?? job.runBranch!.branch;
+  await mergeInOrder(t.dir, [{ ...job.runBranch!, branch: ref }], d);
+  await installIn(read, t, signal, d);
 }
 
 /** Drops a half merge of a kill and what the last check left in the run branch. */
