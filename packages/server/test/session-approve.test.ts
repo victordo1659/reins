@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ToolRequest } from '@reins/core';
-import { DENY_MCP } from '../src/approve-fence.js';
+import { DENY_MCP, DENY_OFF } from '../src/approve-fence.js';
 import type { Question } from '../src/drive.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { openStore } from '../src/store.js';
@@ -56,18 +56,13 @@ const put = (dir: string, name: string, text: string) => {
 const sh = (command: string) => ({ tool: 'Bash', input: { command }, approve: true });
 
 describe('the main engine', () => {
-  it('answers a safe shape y with by: fence, and leaves a git push a card', async () => {
+  it('answers a safe shape y with by: fence, and refuses a git push with the off-list words, never a card', async () => {
     const x = setup([{ tools: [sh('npm run lint'), sh('git push origin main')] }], { approve: 'fence' });
     x.s.message('go');
-    const q = await x.question('tool');
-    expect(q.detail).toContain('git push origin main');
-    const answers = x.data('answer');
-    expect(answers).toEqual([{ questionId: expect.any(String), answer: 'y', by: 'fence' }]);
-    expect(x.data('question').filter((d) => d.kind === 'tool')).toHaveLength(2);
-    expect(x.s.status()).toBe('waiting');
-    x.s.answer(q.id, 'n');
     await x.s.idle();
-    expect(x.t.decisions).toEqual([{ behavior: 'allow' }, { behavior: 'deny', message: 'The user said no.' }]);
+    expect(x.data('answer')).toEqual([{ questionId: expect.any(String), answer: 'y', by: 'fence' }, { questionId: expect.any(String), answer: DENY_OFF, by: 'fence' }]);
+    expect(x.open('tool')).toEqual([]);
+    expect(x.t.decisions).toEqual([{ behavior: 'allow' }, { behavior: 'deny', message: `The user said no: ${DENY_OFF.slice(2)}` }]);
   });
 
   it('denies an mcp call with the words and by: fence', async () => {
@@ -78,15 +73,14 @@ describe('the main engine', () => {
     expect(x.t.decisions).toEqual([{ behavior: 'deny', message: 'The user said no: MCP tools are off in this fenced parallel run; carry on with the plan and the code.' }]);
   });
 
-  it('a request with a reason stays a card', async () => {
+  it('a request with a reason (its real path is outside) is refused with the off-list words, not a card', async () => {
     const x = setup([{ hold: true }], { approve: 'fence' });
     x.s.message('go');
     await until(() => x.t.turns.length === 1);
     const asked = x.ask({ tool: 'Read', input: { file_path: path.join(x.cwd, 'a.ts') }, reason: 'outside the project (x)' });
-    const q = await x.question('tool');
-    expect(x.rows('answer')).toEqual([]);
-    x.s.answer(q.id, 'n');
     await expect(asked).resolves.toMatchObject({ behavior: 'deny' });
+    expect(x.data('answer')).toEqual([{ questionId: expect.any(String), answer: DENY_OFF, by: 'fence' }]);
+    expect(x.open('tool')).toEqual([]);
     x.t.release();
     await x.s.idle();
   });

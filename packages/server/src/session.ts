@@ -17,7 +17,7 @@ import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
-import { fenceAnswer, fenceTrusts } from './approve-fence.js';
+import { DENY_OFF, fenceAnswer, fenceTrusts } from './approve-fence.js';
 import type { FolderTrust } from './mods/types.js';
 import { parseModel } from './models.js';
 import { crossWords, missingProviderWords, noKeyWords, providerStatus, resolveSubagent, runChecks, type CheckEnv } from './run-checks.js';
@@ -282,9 +282,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     cancel: (why) => { if (runId !== undefined) for (const [qid, p] of [...pending]) if (p.rid === runId) settle(qid, null, why); },
   };
 
-  /** The io for one tool request: in a fenced run the rule table may answer it (M7); else the plain io, so the request is a card. */
+  /** The io for one tool request: in a fenced run the rule table answers it, and what is off the list is refused, never a card; else the plain io. */
   const toolIo = (r: ToolRequest): DriveIo => {
-    const a = deps.parallel?.approve?.(id) === 'fence' ? fenceAnswer(r, cwd, dir) : undefined;
+    const a = deps.parallel?.approve?.(id) === 'fence' ? fenceAnswer(r, cwd, dir) ?? DENY_OFF : undefined;
     return a === undefined ? io : { ...io, ask: (q) => ask(q, a) };
   };
 

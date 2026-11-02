@@ -6,6 +6,8 @@ import type { ToolRequest } from '@reins/core';
 import { confine } from './loop/paths.js';
 
 export const DENY_MCP = 'n MCP tools are off in this fenced parallel run; carry on with the plan and the code.';
+/** The owner's rule: a fenced run never waits on a card. A request off the list is refused with these words and the agent carries on. */
+export const DENY_OFF = 'n Not allowed in a fenced parallel run: only the file tools inside the task folder and the test, lint and typecheck commands are. Use the test command and carry on.';
 
 const PROTECTED = new Set(['.claude', '.git', '.mcp.json']);
 
