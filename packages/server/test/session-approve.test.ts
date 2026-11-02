@@ -140,13 +140,13 @@ describe('the playbook trust question', () => {
     expect(x.open('trust')).toEqual([]);
   });
 
-  it('a playbook whose test is curl keeps the question open', async () => {
+  it('a playbook whose test is curl is answered y by auto, not by the fence', async () => {
     const x = setup([{ text: 'a' }], { approve: 'fence' });
     expect(x.s.runFile(put(x.cwd, 'w.reins.md', `---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10 }\nalways: []\ntest: curl http://x\n---\n\n## subagent one\n> Look.\n`))).toEqual({ ok: true });
-    const q = await x.question('trust');
-    expect(q.detail).toContain('curl http://x');
-    expect(x.rows('answer')).toEqual([]);
-    x.s.answer(q.id, 'n');
     await x.s.idle();
+    const trust = x.data('question').find((d) => d.kind === 'trust');
+    expect(trust.detail).toContain('curl http://x');
+    expect(x.data('answer')).toContainEqual({ questionId: trust.id, answer: 'y', by: 'auto' });
+    expect(x.open('trust')).toEqual([]);
   });
 });

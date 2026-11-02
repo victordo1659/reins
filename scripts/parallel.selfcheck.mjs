@@ -21,11 +21,11 @@ const fake = [
   { seq: 1, ts: 0, type: 'session_created', data: { model: 'claude-sonnet-5-5' } },
   { seq: 2, ts: M, type: 'turn_ended', data: { cost: 0.25 } },
   { seq: 3, ts: 2 * M, type: 'turn_ended', data: { cost: 0.5 } },
-  arow(4, 'q1', 'fence'), arow(5, 'q2'),
-  { seq: 6, ts: 9 * M, type: 'run_finished', data: {} },
+  arow(4, 'q1', 'fence'), arow(5, 'q2'), arow(6, 'q3', 'auto'),
+  { seq: 7, ts: 9 * M, type: 'run_finished', data: {} },
 ];
 const line = taskLine('A', fake, true);
-for (const w of ['claude-sonnet-5-5', '$0.75', '9m', 'auto 1 other 1', ' merged']) assert.ok(line.includes(w), `task line has ${w}: ${line}`);
+for (const w of ['claude-sonnet-5-5', '$0.75', '9m', 'auto 2 other 1', ' merged']) assert.ok(line.includes(w), `task line has ${w}: ${line}`);
 const rep = reportLines({ tasks: [{ name: 'A' }] }, { A: fake }, undefined, 5 * M);
 assert.ok(rep.some((l) => l.includes('wall: -')), 'no startedAt: wall is -');
 assert.ok(rep.some((l) => /not a sandbox|executes code the agent wrote/.test(l)), 'the sandbox line is always printed');

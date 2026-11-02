@@ -97,12 +97,12 @@ async function boot(wire: WireId, o: Parameters<typeof rig>[1] = {}) {
   const x = {
     r, store, s, cwd, opens,
     subOpens: () => opens.filter((p) => !p.o.usdRoom),
-    /** Writes the workflow, starts it and answers its trust question. */
-    async go(body: string, usd?: number) {
+    /** Writes the workflow, starts it and answers its trust question (	rust false: auto-approve answers it). */
+    async go(body: string, usd?: number, trust = true) {
       const file = path.join(cwd, 'w.reins.md');
       fs.writeFileSync(file, FRONT(usd) + body);
       expect(s.runFile(file)).toEqual({ ok: true });
-      s.answer((await askedQuestion(store, 's1', 'trust')).id, 'y');
+      if (trust) s.answer((await askedQuestion(store, 's1', 'trust')).id, 'y');
     },
     ask: (kind: Parameters<typeof askedQuestion>[2]) => askedQuestion(store, 's1', kind),
     rows: (type: string) => store.readLog('s1').filter((q) => q.type === type),
@@ -376,7 +376,7 @@ describe.each(WIRES)('a stop card during the parent\'s shell (%s)', (wire) => {
     const a = x.put('a.txt', 'A-BODY');
     const c = x.put('c.txt', 'C-BODY');
     x.r.push(calls(call('a', 'Read', { file_path: a }), call('b', SHELL, { command: node(path.join(scripts, 'tree.js'), pids) }), call('c', 'Read', { file_path: c })), { text: 'REINS: done' });
-    await x.go(PHASE);
+    await x.go(PHASE, undefined, false);
     await until(() => fs.existsSync(pids) && fs.readFileSync(pids, 'utf8').includes(' '));
     const [own, child] = fs.readFileSync(pids, 'utf8').split(' ').map(Number) as [number, number];
     expect(alive(own) && alive(child)).toBe(true);

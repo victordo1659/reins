@@ -231,6 +231,16 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     for (const [qid, p] of [...pending]) if ((!kind || p.q.kind === kind) && (owner === undefined || (p.q.owner ?? '') === owner)) settle(qid, null, why);
   };
 
+  /** The owner's rule: what auto-approve or a fence answers. Tool is not here: its fence table and session rule stand. Consent, budget, usd, gate and judge are never answered. */
+  const autoAnswer = (q: Question): string | undefined => {
+    if (q.human || !(store.getSession(id)!.autoApprove || deps.parallel?.approve?.(id) === 'fence')) return undefined;
+    if (q.kind === 'trust') return 'y';
+    if (q.kind === 'switch') return 'switch';
+    if (q.kind !== 'resume') return undefined;
+    const used = store.readLog(id).filter((r) => r.type === 'answer' && r.runId === runId && (r.data as { by?: string; answer?: string }).by === 'auto' && (r.data as { answer?: string }).answer === 'resume').length;
+    return used < readSetting(store, 'autoResumes') ? 'resume' : 'stop';
+  };
+
   /** `auto`: the fence's answer (M7), logged with `by: 'fence'`; it comes before the session's own `autoApprove`. */
   const ask = (q: Question, auto?: string): Promise<string | null> => {
     if (stopping) return Promise.resolve(null);
@@ -247,6 +257,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (q.kind === 'tool' && store.getSession(id)!.autoApprove) {
       log('answer', { questionId: q.id, answer: 'y' }, runId);
       return Promise.resolve('y');
+    }
+    const a = autoAnswer(q);
+    if (a !== undefined) {
+      log('answer', { questionId: q.id, answer: a, by: 'auto' }, runId);
+      return Promise.resolve(a);
     }
     return new Promise((resolve) => {
       pending.set(q.id, { q, rid: runId, resolve });
@@ -456,8 +471,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** A `trust` question that must be answered yes; a no (or a stop) leaves a note and throws its words. */
-  async function mustSayYes(q: { detail: string; prompt: string; refused: string; stopped: string }) {
-    const a = await ask({ id: questionId(), kind: 'trust', detail: q.detail, prompt: q.prompt });
+  async function mustSayYes(q: { detail: string; prompt: string; refused: string; stopped: string }, human = false) {
+    const a = await ask({ id: questionId(), kind: 'trust', detail: q.detail, prompt: q.prompt, ...(human ? { human: true as const } : {}) });
     if (a === null || !/^(y|yes)$/i.test(a)) {
       const error = stopping ? q.stopped : q.refused;
       log('note', { text: error });
@@ -469,7 +484,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function askConsent(provider: string) {
     // The question is read again after every answer: a yes counts only for the address it showed, so a changed address asks about the new one.
     for (let c = deps.consent?.(provider); c; c = deps.consent?.(provider)) {
-      await mustSayYes(c);
+      await mustSayYes(c, true);
       if (c.grant() !== false) return;
     }
   }

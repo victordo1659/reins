@@ -158,7 +158,7 @@ export function taskLine(name, rows, merged) {
   const t = timing(rows);
   const state = t.type ?? (openQuestions(rows).length ? 'open card' : 'running');
   const answers = rows.filter((r) => r.type === 'answer');
-  const auto = answers.filter((r) => r.data?.by === 'fence').length;
+  const auto = answers.filter((r) => r.data?.by).length;
   const mins = rows.length ? `${Math.round(((t.end ?? rows.at(-1).ts) - t.start) / 60000)}m` : '-';
   return `${name}  ${rows.find((r) => r.type === 'session_created')?.data?.model ?? '-'}  ${mins}  ${money(costOf(rows))}  ${state}  ${merged ? 'merged' : 'not merged'}  auto ${auto} other ${answers.length - auto}`;
 }

@@ -20,11 +20,6 @@ const disposers: Array<() => void> = [];
 beforeAll(() => { disposers.push(register(split)); });
 afterAll(() => { for (const d of disposers.splice(0).reverse()) d(); });
 
-async function until(f: () => boolean) {
-  for (let i = 0; i < 1000 && !f(); i++) await new Promise((r) => setTimeout(r, 5));
-  expect(f(), 'the condition was not met in time').toBe(true);
-}
-
 const WORKFLOW = '---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10, usd: 5 }\nalways: []\n---\n\n## split\nnext: a\n\n## phase after\n> after\n\n## end\n\n## phase a\n> a\n\n## end\n';
 const OWN = { tool: 'Bash', input: { command: 'ls' }, approve: true };
 const CHILD = { tool: 'Bash', input: { command: 'pwd' }, approve: true, via: 'native child' };
@@ -42,13 +37,6 @@ describe('a native child task inside a track', () => {
     const file = path.join(cwd, 'w.reins.md');
     fs.writeFileSync(file, WORKFLOW);
     expect(s.runFile(file)).toEqual({ ok: true });
-    const trust = () => {
-      const l = store.readLog('s1');
-      return l.filter((r) => r.type === 'question').map((r) => r.data as { id: string; kind: string })
-        .find((q) => q.kind === 'trust' && !l.some((x) => (x.type === 'answer' || x.type === 'question_closed') && (x.data as { questionId: string }).questionId === q.id));
-    };
-    await until(() => trust() !== undefined);
-    s.answer(trust()!.id, 'y');
     await s.idle();
     expect(t.decisions.map((d) => d.behavior)).toEqual(['allow', 'deny', 'deny']);
     expect(t.decisions[1]).toEqual(t.decisions[2]);   // the track's child gets the main session's answer

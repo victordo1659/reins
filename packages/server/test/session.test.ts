@@ -1130,11 +1130,13 @@ describe('switch approval (B)', () => {
     expect(x.rows('question')).toHaveLength(1);
   });
 
-  it('Auto-approve never answers a switch', async () => {
+  it('Auto-approve answers a switch: applied, by auto, no waiting', async () => {
     const x = await big({ autoApprove: true });
     sw(x);
-    expect(x.s.status()).toBe('waiting');
-    expect(x.data('answer')).toEqual([]);
+    expect(x.s.status()).not.toBe('waiting');
+    expect(x.data('answer')).toEqual([{ questionId: expect.any(String), answer: 'switch', by: 'auto' }]);
+    await until(() => modelRows(x).length === 1);
+    expect(modelRows(x)).toEqual([{ model: 'model-b' }]);
   });
 
   it('closing the session closes it', async () => {
@@ -1434,15 +1436,14 @@ describe('model step in a run (C)', () => {
     expect(x.data('model_switched')).toEqual([{ step: 'model-1', model: 'model-b', how: 'same', label: 'B' }]);
   });
 
-  it('Auto-approve never answers it', async () => {
+  it('Auto-approve answers it: switched, by auto, the run goes on', async () => {
     const x = await ready({ autoApprove: true });
     lowLimit(x);
-    await go(x);
-    const q = await x.question('switch');
-    expect(x.s.status()).toBe('waiting');
-    expect(x.data('answer').filter((a) => a.questionId === q.id)).toEqual([]);
-    x.s.answer(q.id, 'keep');
+    expect(x.s.runFile(put(x.cwd, 'w.reins.md', WF))).toEqual({ ok: true });
     await x.s.idle();
+    expect(x.data('answer').filter((d) => d.by === 'auto').map((d) => d.answer)).toEqual(['y', 'switch']);
+    expect(modelRows(x)).toEqual([{ model: 'model-b' }]);
+    expect(x.rows('run_finished')).toHaveLength(1);
   });
 
   it('a model that is not in the provider list is 400 at run start with nothing logged; the session\'s own off-list model passes', async () => {
@@ -2028,6 +2029,7 @@ describe('subagent (D)', () => {
   /** Writes `text`, runs it and answers the file's trust question. */
   const go = async (x: X, text = WF) => {
     expect(x.s.runFile(put(x.cwd, 'w.reins.md', text))).toEqual({ ok: true });
+    if (x.store.getSession('s1')!.autoApprove) return; // auto-approve answers the trust question itself (S3 T13)
     const q = await x.question('trust');
     x.s.answer(q.id, 'y');
   };
