@@ -173,6 +173,12 @@ export async function undoTask(job: ParallelJob, t: ParallelJobTask, output: str
   d.save({ job: { merged: job.merged.filter((n) => n !== t.name), notMerged: [...job.notMerged, { name: t.name, why: 'check failed, undone' }], failures: { ...job.failures, [t.name]: output }, checking: undefined } });
 }
 
+/** Throws when the main folder is dirty or off its branch. Saves nothing. */
+async function checkMain(job: ParallelJob, d: RunDeps): Promise<void> {
+  const changed = await git(job.repo, ['status', '--porcelain'], d);
+  if (changed) throw new Error(`The main tree changed while merging:\n${changed}`);
+  if (await git(job.repo, ['rev-parse', '--abbrev-ref', 'HEAD'], d) !== job.branch) throw new Error(`The main folder is no longer on branch ${job.branch}.`);
+}
 /**
  * Commits every finished task, merges in order, stops on the first conflict, then runs the gate (and its retry once).
  * `ends` maps a task name to its end row type (`run_finished`, `run_stopped`) or undefined. Anything thrown goes up to the caller.
@@ -180,9 +186,7 @@ export async function undoTask(job: ParallelJob, t: ParallelJobTask, output: str
 export async function mergeRun(job: ParallelJob, ends: Record<string, string | undefined>, d: RunDeps): Promise<void> {
   d.save({ phase: 'merging', job: { words: '', conflict: undefined, gateResult: 'not run' } });
   // Once, whatever there is to merge: a rerun with nothing left must not gate someone's edits or another branch.
-  const changed = await git(job.repo, ['status', '--porcelain'], d);
-  if (changed) throw new Error(`The main tree changed while merging:\n${changed}`);
-  if (await git(job.repo, ['rev-parse', '--abbrev-ref', 'HEAD'], d) !== job.branch) throw new Error(`The main folder is no longer on branch ${job.branch}.`);
+  await checkMain(job, d);
 
   const ready: ParallelJobTask[] = [], notMerged: Array<{ name: string; why: string }> = [], done: string[] = [];
   for (const t of job.tasks) {
@@ -212,6 +216,46 @@ export async function mergeRun(job: ParallelJob, ends: Record<string, string | u
   else d.save({ phase: 'failed', job: { gateResult: 'fail', words: `The gate failed twice.\n${last20(g.stdout)}` } });
 }
 
+/** Merge (or auto-land) on a wave run: the run branch into the owner's branch. `job.words` is already the report. Anything thrown goes up to the caller. */
+export async function landRun(job: ParallelJob, ends: Record<string, string | undefined>, d: RunDeps): Promise<void> {
+  await checkMain(job, d); // first, so a refusal saves nothing
+  const late: string[] = [];
+  for (const n of job.merged) {
+    const t = job.tasks.find((x) => x.name === n);
+    if (!t) continue;
+    let dirty = '', inTip = true;
+    try { dirty = await git(t.dir, ['status', '--porcelain'], d); } catch { /* folder gone: nothing to lose */ }
+    try { await git(job.repo, ['merge-base', '--is-ancestor', t.branch, job.runBranch!.branch], d); } catch { inTip = false; }
+    if (dirty || !inTip) late.push(`${n} has edits after its merge. They did not land.`);
+  }
+  const notMerged = [...job.notMerged];
+  for (const t of job.tasks) if (!job.merged.includes(t.name) && !notMerged.some((x) => x.name === t.name)) notMerged.push({ name: t.name, why: ends[t.name] ?? 'never ran' });
+  d.save({ phase: 'merging', job: { conflict: undefined, notMerged, words: [job.words, ...late].filter(Boolean).join('\n') } });
+  if (!job.merged.length) { d.save({ phase: 'done', job: { gateResult: 'not run' } }); return; }
+  const moved = await git(job.repo, ['rev-parse', 'HEAD'], d) !== job.head;
+  const r = await mergeInOrder(job.repo, [job.runBranch!], d);
+  if (r.conflict) {
+    d.save({ phase: 'failed', job: { conflict: r.conflict, gateResult: 'not run', words: `Conflict in ${r.conflict.task}: ${r.conflict.files.join(', ') || r.conflict.why}. The merge was aborted.` } });
+    return;
+  }
+  if (d.signal.aborted) return;
+  if (!job.gate) { d.save({ phase: 'done', job: { gateResult: 'not run' } }); return; }
+  if (!moved && !job.checking) { d.save({ phase: 'done', job: { gateResult: 'pass' } }); return; } // the tip was checked in the run branch
+  d.save({ phase: 'gating' });
+  const g = await checkIn(job, job.repo, 'merge check', d);
+  if (!g) return;
+  if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass', checking: undefined } });
+  else d.save({ phase: 'failed', job: { gateResult: 'fail', words: `The gate failed twice.\n${last20(g.stdout)}` } });
+}
+
+/** The owner-folder half of the auto-land: main clean, on its branch, still at the start commit. False keeps the Merge press; a condition not holding saves nothing. */
+export async function autoLand(job: ParallelJob, ends: Record<string, string | undefined>, d: RunDeps): Promise<boolean> {
+  try {
+    await checkMain(job, d);
+    if (await git(job.repo, ['rev-parse', 'HEAD'], d) !== job.head) return false;
+  } catch { return false; }
+  try { await landRun(job, ends, d); return true; } catch { d.save({ phase: 'running' }); return false; }
+}
 /**
  * Removes the merged worktrees and their branches. The server has closed the sessions first.
  * A task not merged stays on disk (not unfinished); a dirty, busy or undeletable one stays and is unfinished, so Clean can run again.

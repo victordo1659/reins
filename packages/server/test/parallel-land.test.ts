@@ -3,7 +3,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { addWorktrees, catchUp, landTask, mergeInOrder, RUN_BRANCH, tidyRun, undoTask } from '../src/parallel-run.js';
+import { addWorktrees, autoLand, catchUp, landRun, landTask, mergeInOrder, RUN_BRANCH, tidyRun, undoTask } from '../src/parallel-run.js';
 import type { ParallelJob, ParallelJobTask, ParallelPatch, RunDeps } from '../src/parallel-run.js';
 import { JobCancelled } from '../src/job-queue.js';
 import { loopTmp } from './loop-harness.js';
@@ -33,6 +33,8 @@ function repo() {
   fs.writeFileSync(path.join(r, 'nomark.mjs'), 'process.exitCode = 3; console.log("install broke");');
   // Writes `started`, then lives until a file named `go` shows up.
   fs.writeFileSync(path.join(r, 'held.mjs'), 'import fs from "node:fs"; fs.writeFileSync("started", "x"); const i = setInterval(() => { if (fs.existsSync("go")) clearInterval(i); }, 50);');
+  // The merge check: logs a line to the file in argv[2], exits with argv[3].
+  fs.writeFileSync(path.join(r, 'gate.mjs'), 'import fs from "node:fs"; fs.appendFileSync(process.argv[2], "x"); process.exitCode = Number(process.argv[3]);');
   g(r, 'add', '-A'); g(r, 'commit', '-q', '-m', 'init');
   return { base, repo: r, wt, head: g(r, 'rev-parse', 'HEAD') };
 }
@@ -277,5 +279,168 @@ describe('undoTask', () => {
     expect(await landTask(fresh(w), w.t('A'), FIN, w.d)).toBe('merged');
     expect(has(w.run.dir, 'a1.txt')).toBe(true);
     expect(has(w.run.dir, 'a2.txt')).toBe(true);
+  });
+});
+
+/** Writes a file in each named task and lands it in the run branch. */
+async function landed(w: W, ...names: string[]) {
+  for (const n of names) { write(w.t(n).dir, `${n.toLowerCase()}.txt`); await landTask(fresh(w), w.t(n), FIN, w.d); }
+}
+const log = (w: W) => path.join(w.R.base, 'ran.log');
+const gateOf = (w: W, code: number) => { w.job.gate = `${NODE} gate.mjs "${log(w)}" ${code}`; };
+const gateRuns = (w: W) => (fs.existsSync(log(w)) ? fs.readFileSync(log(w), 'utf8').length : 0);
+const phases = (w: W) => w.saved.map((p) => p.phase).filter(Boolean);
+const ENDS = { A: FIN, B: FIN };
+
+describe('landRun', () => {
+  it('lands the run branch with the tip already checked: no gate run', async () => {
+    const w = await wave(['A', 'B']);
+    gateOf(w, 0);
+    await landed(w, 'A', 'B');
+    w.job.checking = undefined; // the lane's check passed
+    await landRun(fresh(w), ENDS, w.d);
+    expect(phases(w)).toEqual(['merging', 'done']);
+    expect(w.job.gateResult).toBe('pass');
+    expect(gateRuns(w)).toBe(0);
+    expect(has(w.R.repo, 'a.txt') && has(w.R.repo, 'b.txt')).toBe(true);
+  });
+
+  it('runs the gate in the repo when main moved', async () => {
+    const w = await wave(['A']);
+    gateOf(w, 0);
+    await landed(w, 'A');
+    commit(w.R.repo, 'm.txt');
+    await landRun(fresh(w), { A: FIN }, w.d);
+    expect(gateRuns(w)).toBe(1);
+    expect(phases(w).at(-1)).toBe('done');
+    expect(w.job.gateResult).toBe('pass');
+  });
+
+  it('fails when the gate is red twice and leaves the main branch where it is', async () => {
+    const w = await wave(['A']);
+    gateOf(w, 1);
+    await landed(w, 'A');
+    commit(w.R.repo, 'm.txt');
+    await landRun(fresh(w), { A: FIN }, w.d);
+    expect(phases(w).at(-1)).toBe('failed');
+    expect(w.job.gateResult).toBe('fail');
+    expect(gateRuns(w)).toBe(2);
+    expect(has(w.R.repo, 'a.txt')).toBe(true);
+  });
+
+  it('fails on a conflict with the moved main, naming the run branch, with a clean tree', async () => {
+    const w = await wave(['A']);
+    write(w.t('A').dir, 'f.js', fns.replace('return 0;', 'return 1;'));
+    await landTask(fresh(w), w.t('A'), FIN, w.d);
+    commit(w.R.repo, 'f.js', fns.replace('return 0;', 'return 2;'));
+    await landRun(fresh(w), { A: FIN }, w.d);
+    expect(phases(w).at(-1)).toBe('failed');
+    expect(w.job.conflict?.task).toBe('run branch');
+    expect(w.job.gateResult).toBe('not run');
+    expect(g(w.R.repo, 'status', '--porcelain')).toBe('');
+  });
+
+  it('is done with no merge when nothing was merged', async () => {
+    const w = await wave(['A']);
+    gateOf(w, 0);
+    const tip = head(w.R.repo);
+    await landRun(fresh(w), { A: FIN }, w.d);
+    expect(phases(w).at(-1)).toBe('done');
+    expect(w.job.gateResult).toBe('not run');
+    expect(head(w.R.repo)).toBe(tip);
+  });
+
+  it('throws the two mergeRun errors for a dirty main folder or another branch, saving nothing', async () => {
+    const w = await wave(['A']);
+    await landed(w, 'A');
+    const n = w.saved.length;
+    write(w.R.repo, 'dirty.txt');
+    await expect(landRun(fresh(w), { A: FIN }, w.d)).rejects.toThrow(/The main tree changed while merging/);
+    fs.rmSync(path.join(w.R.repo, 'dirty.txt'));
+    g(w.R.repo, 'checkout', '-q', '-b', 'other');
+    await expect(landRun(fresh(w), { A: FIN }, w.d)).rejects.toThrow(/no longer on branch main/);
+    expect(w.saved.length).toBe(n);
+  });
+
+  it('keeps out a task that never ended', async () => {
+    const w = await wave(['A', 'B']);
+    await landed(w, 'A');
+    await landRun(fresh(w), { A: FIN }, w.d);
+    expect(w.job.notMerged).toEqual([{ name: 'B', why: 'never ran' }]);
+  });
+
+  it('does not list a settled task twice', async () => {
+    const w = await wave(['A', 'B']);
+    await landed(w, 'A');
+    await landTask(fresh(w), w.t('B'), FIN, w.d);
+    await landRun(fresh(w), ENDS, w.d);
+    expect(w.job.notMerged).toEqual([{ name: 'B', why: 'no changes' }]);
+  });
+
+  it('runs the gate again on a second Merge after a red', async () => {
+    const w = await wave(['A']);
+    gateOf(w, 1);
+    await landed(w, 'A');
+    commit(w.R.repo, 'm.txt');
+    await landRun(fresh(w), { A: FIN }, w.d);
+    await landRun(fresh(w), { A: FIN }, w.d);
+    expect(gateRuns(w)).toBe(4);
+  });
+
+  it('checks the repo when a merge was under check, and clears checking on green', async () => {
+    const w = await wave(['A']);
+    gateOf(w, 0);
+    await landed(w, 'A');
+    expect(w.job.checking?.task).toBe('A');
+    await landRun(fresh(w), { A: FIN }, w.d);
+    expect(gateRuns(w)).toBe(1);
+    expect(w.job.checking).toBeUndefined();
+    expect(w.job.gateResult).toBe('pass');
+  });
+
+  it('clears a stale conflict from an earlier land', async () => {
+    const w = await wave(['A'], { conflict: { task: 'run branch', files: ['f.js'], why: '' } });
+    await landed(w, 'A');
+    await landRun(fresh(w), { A: FIN }, w.d);
+    expect(w.job.conflict).toBeUndefined();
+  });
+
+  it('says so when a merged task has an edit after its merge', async () => {
+    const w = await wave(['A']);
+    await landed(w, 'A');
+    write(w.t('A').dir, 'late.txt');
+    await landRun(fresh(w), { A: FIN }, w.d);
+    expect(w.job.words).toContain('A has edits after its merge. They did not land.');
+    expect(has(w.R.repo, 'late.txt')).toBe(false);
+  });
+});
+
+describe('autoLand', () => {
+  it('lands at once when main is at the start commit and clean: true, pass, no gate run', async () => {
+    const w = await wave(['A']);
+    gateOf(w, 0);
+    await landed(w, 'A');
+    w.job.checking = undefined;
+    expect(await autoLand(fresh(w), { A: FIN }, w.d)).toBe(true);
+    expect(phases(w).at(-1)).toBe('done');
+    expect(w.job.gateResult).toBe('pass');
+    expect(gateRuns(w)).toBe(0);
+  });
+
+  it('does nothing when main moved, is dirty, or is on another branch', async () => {
+    const w = await wave(['A']);
+    await landed(w, 'A');
+    const n = w.saved.length, tip = head(w.R.repo);
+    commit(w.R.repo, 'm.txt');
+    const moved = head(w.R.repo);
+    expect(await autoLand(fresh(w), { A: FIN }, w.d)).toBe(false);
+    write(w.R.repo, 'dirty.txt');
+    expect(await autoLand(fresh(w), { A: FIN }, w.d)).toBe(false);
+    fs.rmSync(path.join(w.R.repo, 'dirty.txt'));
+    g(w.R.repo, 'checkout', '-q', '-b', 'other');
+    expect(await autoLand(fresh(w), { A: FIN }, w.d)).toBe(false);
+    expect(w.saved.length).toBe(n);
+    expect(head(w.R.repo)).toBe(moved);
+    expect(moved).not.toBe(tip);
   });
 });
