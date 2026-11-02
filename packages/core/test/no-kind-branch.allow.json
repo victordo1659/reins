@@ -1004,7 +1004,8 @@
         "const f = this.awaiting(track, 'stop', 'agent-blocked');",
         "if (!sub && result.isError && t.interruptCard?.kind !== 'stop' && this.guardUsd(t, result)) {",
         "if (card.kind === 'stop') {",
-        "const written = this.status === 'paused' && this.pauseReason?.type === 'stop' && this.pauseReason.text === card.text;"
+        "const written = this.status === 'paused' && this.pauseReason?.type === 'stop' && this.pauseReason.text === card.text;",
+        "if (!sub && result.isError && t.interruptCard?.kind !== 'stop') {"
       ],
       "packages/server/src/cli.ts": [
         "stop?: Promise<void>;",

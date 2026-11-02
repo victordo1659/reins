@@ -198,12 +198,14 @@ describe('the guard in runTurn: an error reply while the USD limit is reached is
     expect(run.status).toBe('stopped');
   });
 
-  it('an error reply that is NOT over the USD limit is what it was before (F7 pin): the reply is the step output and the run goes on', async () => {
+  it('an error reply that is NOT over the USD limit is no step output: the run pauses with its words, not on the USD card', async () => {
     const eng = new FakeEngine([{ text: 'it broke', cost: 0.01, isError: true }, reply('REINS: done', 0.01)]);
     const run = new Run({ workflow: wf('## phase a\n> a\n\n## phase b\n> b'), engine: eng });
     await go(run);
-    expect(run.status).toBe('done');
-    expect(run.snapshot().turnOutputs.a).toBe('it broke');
+    expect(run.status).toBe('paused');
+    expect(run.pauseReason).toMatchObject({ type: 'stop', stepId: 'a' });
+    expect(run.pauseReason?.type === 'stop' && run.pauseReason.text).toContain('it broke');
+    expect(run.snapshot().turnOutputs.a).toBeUndefined();
     expect(named(run, 'budget_reached')).toEqual([]);
   });
 
@@ -211,8 +213,10 @@ describe('the guard in runTurn: an error reply while the USD limit is reached is
     const eng = new FakeEngine([{ text: 'it broke', cost: 5, isError: true }]);
     const run = new Run({ workflow: { ...wf('## phase a\n> a'), budget: { turns: 5, minutes: 5 } }, engine: eng });
     await go(run);
-    expect(run.status).toBe('done');
-    expect(run.snapshot().turnOutputs.a).toBe('it broke');
+    expect(run.status).toBe('paused');
+    expect(run.pauseReason).toMatchObject({ type: 'stop', stepId: 'a' });
+    expect(run.pauseReason?.type === 'stop' && run.pauseReason.text).toContain('it broke');
+    expect(run.snapshot().turnOutputs.a).toBeUndefined();
   });
 
   it('a reply that is not an error, over the limit, ends the step as before: the run pauses at the next step', async () => {
@@ -303,12 +307,14 @@ describe('budgetStop: the engine says it cannot hold the budget (fix round, revi
     expect(run.pauseReason).toMatchObject({ type: 'usd-budget-used', stepId: 'model-1', limit: 0.05, text: 'slice words' });
   });
 
-  it('an error that is NOT a budget stop, with nothing over, stays as before (the pin)', async () => {
+  it('an error that is NOT a budget stop, with nothing over, pauses with its words like any error reply', async () => {
     const eng = new FakeEngine([{ text: 'it broke', isError: true }, reply('REINS: done', 0.01)]);
     const run = new Run({ workflow: wf('## phase a\n> a\n\n## phase b\n> b', 5), engine: eng });
     await go(run);
-    expect(run.status).toBe('done');
-    expect(run.snapshot().turnOutputs.a).toBe('it broke');
+    expect(run.status).toBe('paused');
+    expect(run.pauseReason).toMatchObject({ type: 'stop', stepId: 'a' });
+    expect(run.pauseReason?.type === 'stop' && run.pauseReason.text).toContain('it broke');
+    expect(run.snapshot().turnOutputs.a).toBeUndefined();
   });
 
   it('a budget stop with a stop card typed: the stop card wins, as for a capped turn', async () => {

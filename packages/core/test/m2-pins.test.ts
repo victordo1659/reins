@@ -131,18 +131,19 @@ describe('Q4: stop() and close() with a subagent turn held', () => {
 });
 
 describe('Q5: a main-line reply with isError', () => {
-  it('is taken as a reply: it is the step output and the program goes on, with or without a USD budget', async () => {
+  it('is no step output: the run pauses with its words, with or without a USD budget, and Resume runs the step again', async () => {
     for (const budget of ['turns: 40, minutes: 60', 'turns: 40, minutes: 60, usd: 2']) {
-      const eng = new FakeEngine([{ text: 'oops', isError: true, cost: 0.01 }, done('b')]);
+      const eng = new FakeEngine([{ text: 'oops', isError: true, cost: 0.01 }, done('a'), done('b')]);
       const run = new Run({ workflow: wf('## phase a\n> a\n\n## phase b\n> b', budget), engine: eng });
       await run.step();
-      expect(run.status).toBe('running');
-      expect(run.pauseReason).toBeUndefined();
-      expect(run.snapshot().programCounter).toBe(1);
-      expect(run.snapshot().turnOutputs).toEqual({ a: 'oops' });
+      expect(run.status).toBe('paused');
+      expect(run.pauseReason).toMatchObject({ type: 'stop', stepId: 'a' });
+      expect(run.snapshot().programCounter).toBe(0);
+      expect(run.snapshot().turnOutputs).toEqual({});
+      run.resume();
       await drive(run);
       expect(run.status).toBe('done');
-      expect(eng.receivedTexts).toHaveLength(2);
+      expect(eng.receivedTexts).toHaveLength(3);
     }
   });
 });
