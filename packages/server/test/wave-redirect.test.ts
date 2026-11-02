@@ -338,7 +338,8 @@ describe('the busy machine', () => {
     m.set(63);
     await work(w, id, 'A', 'ok');
     let ask: unknown;
-    for (let i = 0; i < 200 && ask === undefined; i++) ask = await asks(w); // each GET is a round trip, not a timer
+    const end = Date.now() + 30_000; // bounded by time, not a count of GETs: a loaded machine reaches the check slower than 200 round trips
+    while (ask === undefined && Date.now() < end) ask = await asks(w);
     expect(ask).toBeDefined();
   });
 });
