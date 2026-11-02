@@ -26,7 +26,7 @@ import { StatusBar } from './StatusBar.js';
 import { CommandBox } from './CommandBox.js';
 import { stepHook, type Cmd } from './commandBar.js';
 import { KINDS } from './canvasKinds.js';
-import { changes, NOTIFY_KEY, shouldNotify } from './notify.js';
+import { changes, failedNotes, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
 import { title as sessionTitle, afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
 
@@ -95,14 +95,14 @@ export function App() {
   const notifyRef = useRef(notifyOn);
   notifyRef.current = notifyOn;
   const selectRef = useRef<(id: string) => void>(() => {});   // the latest select, for a click on a notification
-  const tell = (prev: State, next: State) => {
+  const tell = (notes: () => Note[]) => {
     if (!shouldNotify({ enabled: notifyRef.current, supported: canNotify, granted: canNotify && Notification.permission === 'granted', focused: document.hasFocus() })) return;
-    for (const n of changes(prev, next)) {
+    for (const n of notes()) {
       const note = new Notification(n.title, { body: n.body, tag: n.sessionId });
       note.onclick = () => { window.focus(); selectRef.current(n.sessionId); note.close(); };
     }
   };
-  const commit = (next: State) => { tell(stRef.current, next); stRef.current = next; setSt(next); };
+  const commit = (next: State) => { tell(() => changes(stRef.current, next)); stRef.current = next; setSt(next); };
   const toggleNotify = async () => {
     if (notifyOn) { localStorage.setItem(NOTIFY_KEY, '0'); setNotifyOn(false); return; }
     const ok = (Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission) === 'granted';
@@ -220,7 +220,8 @@ export function App() {
   const flash = (m: string) => { setNotice(m); setTimeout(() => setNotice(''), 4000); };
   // The parallel runs (spec 5B): read at connect, after each group action, and when the number of sessions changes. A failed read only flashes.
   const [parallel, setParallel] = useState<ParallelView[]>([]);
-  const refreshParallel = () => parallelRuns().then(setParallel).catch((e) => flash(`Could not read the parallel runs: ${(e as Error).message}`));
+  const parallelRef = useRef<ParallelView[]>([]);
+  const refreshParallel = () => parallelRuns().then((next) => { const prev = parallelRef.current; parallelRef.current = next; tell(() => failedNotes(prev, next)); setParallel(next); }).catch((e) => flash(`Could not read the parallel runs: ${(e as Error).message}`));
   const sessionCount = Object.keys(st.sessions).length;
   useEffect(() => { if (ready) void refreshParallel(); }, [sessionCount]);
   const busy = parallel.some(busyPhase);
