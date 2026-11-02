@@ -8,6 +8,8 @@ export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' 
 export interface ParallelView {
   id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: Array<{ name: string; sessionId: string }>;
   phase?: ParallelPhase;
+  /** Names of tasks that never started (D26); Resume all re-runs them. */
+  unstarted?: string[];
   job?: {
     repo: string; branch: string; head: string; folder: string;
     install?: string; gate?: string; gateRetry?: string; reports?: string;
@@ -34,7 +36,7 @@ export const canMerge = (run: ParallelView, sessions: Sess[]): boolean =>
   !!run.job && (run.phase === 'running' || run.phase === 'failed' || run.phase === 'interrupted') && run.tasks.length > 0 && sessions.every((s) => taskState(s) === 'done');
 export const canClean = (run: ParallelView): boolean => !!run.job && (run.phase === 'done' || run.phase === 'failed' || run.phase === 'interrupted');
 export const groupControls = (run: ParallelView, sessions: Sess[], c: Record<TaskState, number>, over: boolean) => ({
-  stop: c.running + c.waiting > 0, resume: c.paused + c.waiting > 0, cap: !run.job || c.running + c.waiting + c.paused > 0 || over,
+  stop: c.running + c.waiting > 0, resume: c.paused + c.waiting > 0 || !!run.unstarted?.length, cap: !run.job || c.running + c.waiting + c.paused > 0 || over,
   merge: canMerge(run, sessions), clean: canClean(run),
 });
 export const countWords = (c: Record<TaskState, number>): string =>

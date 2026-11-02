@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Parallel runs share one job queue: task sessions, installs and merge checks never run more than `jobs.ceiling` slots at once (default half the CPU cores, 2 to 16). Every machine-sized limit is a percentage clamped between a minimum and a maximum.
+- Programs listed in `jobs.limitApps` (set through `PUT /api/jobs/settings`) drop Reins to `jobs.limited` slots while they run. With none listed, Reins never checks running programs.
+- When CPU or RAM is short before a job starts, Reins asks Start or Wait; with auto-approve or a fenced run it starts the job anyway. Resume all now also starts tasks that never got a slot.
 - The rail shows a parallel run's phase as one badge, and only the buttons that apply to it. The tasks file preview is a short list that leaves out what the file does not set.
 - A closed or idle session whose folder is gone no longer shows in the rail, so Clean leaves no dead headings behind. Its log stays in the database. A worktree Clean keeps still shows.
 - A gate, install or workflow command no longer outlives a hard kill of the server: a small holder process ends its whole tree. After such a kill the run reads `interrupted`.

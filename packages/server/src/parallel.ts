@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { JobQueue } from './job-queue.js';
+import type { SessionDeps } from './session.js';
 import type { LogRow, ParallelRow, Store } from './store.js';
 
 /** The rail's own sum (app/src/state.ts): turn_ended costs; a turn without a number, or an unknown cost, makes the total "at least". */
@@ -30,11 +32,20 @@ export function capWords(store: Store, sessionId: string): string | undefined {
   return `The parallel run "${run.title}" has spent $${spent.toFixed(2)} of its $${run.capUsd.toFixed(2)} cap, so no new model call starts. Raise the cap in the rail, then Resume.`;
 }
 
-export function parallelSeam(store: Store): { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined } {
+/** `queue` is optional: tests that only read the fence build the seam from the store alone. Without it there is no `hold`. */
+export function parallelSeam(store: Store, queue?: JobQueue): NonNullable<SessionDeps['parallel']> {
   return {
     fenced: (id) => runOfSession(store, id) !== undefined,
     capWords: (id) => capWords(store, id),
     approve: (id) => runOfSession(store, id)?.approve,
+    ...(queue ? {
+      // Only a parallel task takes a slot; a plain session never waits (D13).
+      hold: (id: string, work: () => Promise<void>, signal: AbortSignal) => {
+        const run = runOfSession(store, id);
+        if (!run) return work();
+        return queue.add({ name: run.tasks.find((t) => t.sessionId === id)?.name ?? id, signal, auto: () => run.approve === 'fence' || !!store.getSession(id)?.autoApprove, work });
+      },
+    } : {}),
   };
 }
 
