@@ -25,6 +25,20 @@ describe('vitest runner: failed', () => {
     expect(r.failed(out)).toEqual(['a.test.ts']);
   });
 
+  // Copied from a real piped run (S3 probe P2, P4): the project is a bare word, not |name|.
+  it('piped output: the project as a bare word, one project and two', () => {
+    expect(r.failed(L(' FAIL   server  packages/server/test/zz-probe.test.ts > probe red', ' Test Files  1 failed (1)'))).toEqual(['packages/server/test/zz-probe.test.ts']);
+    const two = L(' FAIL   core  packages/core/test/zz-probe.test.ts > probe red core', ' FAIL   core-copy  packages/core/test/zz-probe.test.ts > probe red core', ' Test Files  2 failed (2)');
+    expect(r.failed(two)).toEqual(['packages/core/test/zz-probe.test.ts']);
+    expect(r.tests!(two, 'packages/core/test/zz-probe.test.ts')).toEqual(['probe red core', 'probe red core']);
+  });
+
+  it('piped output: a file that does not load is cannot tell, alone or beside a red test', () => {
+    const load = ' FAIL   server  packages/server/test/zz-syntax.test.ts [ packages/server/test/zz-syntax.test.ts ]';
+    expect(r.failed(L(load, ' Test Files  1 failed (1)'))).toEqual([]);
+    expect(r.failed(L(load, ' FAIL   server  packages/server/test/zz-probe.test.ts > probe red', ' Test Files  2 failed (2)'))).toEqual([]);
+  });
+
   it('colour codes around the line change nothing', () => {
     const out = L('\x1b[31m FAIL \x1b[39m a.test.ts > red', '\x1b[1m' + summary(1) + '\x1b[22m');
     expect(r.failed(out)).toEqual(['a.test.ts']);

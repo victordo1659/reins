@@ -2,7 +2,8 @@
 import type { ModApi, Runner } from '../types.js';
 
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
-const FAIL = /^\s*FAIL\s+(?:\|([^|]+)\|\s+)?(\S+)(?:\s+>\s+(.*?))?\s*$/;
+// The project shows as |name| on a terminal and as a bare word when piped (seen on vitest 3.2.7 through runCommand).
+const FAIL = /^\s*FAIL\s+(?:\|(?<pipe>[^|]+)\|\s+|(?<word>[\w-]+)\s+(?=\S))?(?<file>\S+)(?:\s+>\s+(?<test>.*?))?\s*$/;
 const FAILED = /^\s*FAILED\s+(\S+)\s*$/;
 
 const linesOf = (output: string) => output.replace(ANSI, '').split(/\r?\n/);
@@ -15,7 +16,7 @@ function failed(output: string): string[] {
   const named: string[] = [];
   for (const l of lines) {
     const f = FAIL.exec(l);
-    if (f) { pairs.add(`${f[1] ?? ''}|${f[2]}`); if (!files.includes(f[2]!)) files.push(f[2]!); continue; }
+    if (f) { const file = f.groups!.file!; pairs.add(`${f.groups!.pipe ?? f.groups!.word ?? ''}|${file}`); if (!files.includes(file)) files.push(file); continue; }
     const g = FAILED.exec(l);
     if (g) { if (!named.includes(g[1]!)) named.push(g[1]!); continue; }
     if (/^\s*FAIL/.test(l)) return [];
@@ -37,7 +38,7 @@ const runner: Runner = {
     const names: string[] = [];
     for (const l of linesOf(output)) {
       const f = FAIL.exec(l);
-      if (f && f[2] === file && f[3]) names.push(f[3]);
+      if (f && f.groups!.file === file && f.groups!.test) names.push(f.groups!.test);
     }
     return names;
   },
