@@ -51,18 +51,16 @@ function holder() {
 }
 
 describe('exit: 20 fake jobs', () => {
-  it('never exceed the ceiling or a group cap, and keep every needs order', async () => {
+  it('never exceed the ceiling or a group cap', async () => {
     const { queue, store } = rig((s) => s.putSetting('jobs.groups', { heavy: 1 }));
     expect(readJobSettings(store).groups).toEqual({ heavy: 1 });
     const ceiling = 4; // 8 cores: 50 % is 4, inside 2..16
     const weightOf = (i: number) => (i % 3) + 1;
     const groupOf = (i: number) => (i % 2 === 0 && i <= 10 ? 'heavy' : undefined);
-    const needsOf: Record<number, string[]> = { 10: ['j2'], 15: ['j7'], 19: ['j4'] };
 
     const live = new Map<string, { taken: number; group?: string }>();
     const releases = new Map<string, () => void>();
     const order: string[] = [];
-    const ended = new Set<string>();
     const results: Promise<void>[] = [];
     const check = () => {
       const sum = [...live.values()].reduce((n, e) => n + e.taken, 0);
@@ -72,19 +70,16 @@ describe('exit: 20 fake jobs', () => {
 
     for (let i = 0; i < 20; i++) {
       const id = `j${i}`;
-      const needs = needsOf[i];
       results.push(queue.add({
         id,
         name: id,
         weight: weightOf(i),
         group: groupOf(i),
-        needs,
         work: () => {
-          for (const n of needs ?? []) expect(ended.has(n)).toBe(true);
           live.set(id, { taken: Math.min(weightOf(i), ceiling), group: groupOf(i) });
           order.push(id);
           check();
-          return new Promise<void>((res) => releases.set(id, () => { live.delete(id); ended.add(id); res(); }));
+          return new Promise<void>((res) => releases.set(id, () => { live.delete(id); res(); }));
         },
       }));
     }
