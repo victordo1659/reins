@@ -1,9 +1,13 @@
 // The wave: which task waits on what, the report words, and the merge lane that lands each finished task into the run branch and checks it.
 import { filesOverlap } from './job-files.js';
-import { fixWords, tail } from './parallel-fix.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseAnswer } from './drive.js';
+import { directionWords, fixWords, parseDirection, plannerWords, tail } from './parallel-fix.js';
 import { autoLand, catchUp, checkIn, git, landTask, last20, refreshTask, tidyRun, undoTask } from './parallel-run.js';
 import type { ParallelJob, ParallelJobTask, RunDeps } from './parallel-run.js';
 import type { RunSpec } from './parallel.js';
+import { under } from './session.js';
 import type { ParallelRow, Store } from './store.js';
 
 export const isWave = (spec: RunSpec): boolean => spec.tasks.some((t) => t.needs !== undefined || t.files !== undefined);
@@ -53,7 +57,7 @@ export const canAutoLand = (run: ParallelRow): boolean => {
 };
 
 export interface Wave {
-  kick(runId: string): void;
+  kick(runId: string, retry?: boolean): void;
   forTask(run: ParallelRow, name: string, signal: AbortSignal): { files?: string[]; ready?: () => boolean; before?: () => Promise<void> };
 }
 
@@ -92,6 +96,48 @@ export function createWave(o: {
     d.save({ job: { notMerged: [...j.notMerged.filter((x) => x.name !== name), { name, why }], ...(f ? { fix: { ...j.fix, [name]: { ...f, state: undefined } } } : {}) } });
   };
 
+  // ponytail: a card lost to a restart or an owner chat is asked again at the next kick or Resume all, not at once.
+  const asking = new Set<string>();           // session ids with a card open
+  const answers = new Map<string, string>();  // card answers the lane has not taken
+  const again = new Set<string>();            // runs an answer could not kick: the lane held the claim
+
+  /** The planner is told the task, its playbook, its diff and the output. Reads fresh after the awaits: Stop all may have come. */
+  const startPlanner = async (run: ParallelRow, t: ParallelJobTask, lim: { tries: number; redirects: number }, d: RunDeps) => {
+    const id = run.id, fx = o.fix!, job = run.job!;
+    let playbook = '';
+    try {
+      const file = path.join(t.dir, t.playbook);
+      if (t.playbook && fs.existsSync(file) && under(fs.realpathSync.native(file), fs.realpathSync.native(t.dir))) playbook = fs.readFileSync(file, 'utf8');
+    } catch { /* a missing or unreadable playbook is no playbook */ }
+    const diff = await git(t.dir, ['diff', `${job.runBranch!.branch}...${t.branch}`], d, { maxBuffer: 16 * 1024 * 1024 });
+    const cur = rowOf(id)?.job;
+    if (!cur || cur.halted) return;
+    const f = cur.fix?.[t.name];
+    const redirect = (f?.redirects ?? 0) + 1;
+    const p = fx.plan(run, t, fx.redact(plannerWords({ task: t.name, playbook: tail(playbook), diff: tail(diff), output: cur.failures?.[t.name] ?? '', redirect, of: lim.redirects })), f?.planner);
+    if ('error' in p) { failTask(id, t.name, `failed: ${p.error}`, d); return; }
+    d.save({ job: { fix: { ...cur.fix, [t.name]: { tries: f?.tries ?? 0, ...f, redirects: redirect, limit: lim, state: 'planning', planner: p.sessionId } } } });
+  };
+
+  /** Back to the coder with a direction: fresh tries, the name out of notMerged, one tick. */
+  const sendDirection = (run: ParallelRow, t: ParallelJobTask, sid: string, text: string, d: RunDeps) => {
+    const job = run.job!, f = job.fix![t.name]!;
+    answers.delete(sid);
+    d.save({ job: { fix: { ...job.fix, [t.name]: { ...f, tries: 0, state: 'fixing', direction: text } }, notMerged: job.notMerged.filter((x) => x.name !== t.name) } });
+    const w = o.fix!.send(sid, o.fix!.redact(directionWords(text)));
+    if (w) failTask(run.id, t.name, `failed: ${w}`, d);
+  };
+
+  /** The card goes out and the lane goes on; the answer comes back through `answers` and a kick. Saves nothing. */
+  const askOwner = (run: ParallelRow, t: ParallelJobTask, sid: string) => {
+    const f = run.job!.fix![t.name]!;
+    asking.add(sid);
+    o.fix!.ask(sid, { prompt: `New direction for ${t.name}: approve, or write your own`, title: `Planner, direction ${f.redirects} of ${f.limit.redirects}`, detail: `${f.direction ?? ''}\n\nWhy: ${f.reason ?? ''}` }).then(
+      (x) => { asking.delete(sid); if (x === null) return; answers.set(sid, x); kick(run.id, true); },
+      () => { asking.delete(sid); },
+    );
+  };
+
   /** The next step of the fix loop, derived from the store alone, or nothing. Every write happens in the move, inside the lane. */
   const moveOf = (run: ParallelRow, d: RunDeps): { task: string; go(): Promise<void> } | undefined => {
     const job = run.job!, id = run.id, fx = o.fix!;
@@ -103,6 +149,24 @@ export function createWave(o: {
       if (f?.state === 'fixing' && settled(job, t.name)) return step(t.name, async () => { d.save({ job: { fix: { ...job.fix, [t.name]: { ...f, state: undefined } } } }); });
       if (!sid) continue;
       if (out?.why === 'run_stopped' && !job.halted && o.ended(sid) && o.endOf(sid) === 'run_finished') return step(t.name, async () => { d.save({ job: { notMerged: job.notMerged.filter((x) => x.name !== t.name) } }); });
+      if (f?.state === 'planning') {
+        if (!f.planner || !fx.over(f.planner)) continue;
+        const r = parseDirection(fx.reply(f.planner));
+        if (!r) return step(t.name, async () => { failTask(id, t.name, 'failed: the planner gave no direction', d); });
+        return step(t.name, async () => { d.save({ job: { fix: { ...job.fix, [t.name]: { ...f, state: 'asking', direction: r.direction, reason: r.reason } } } }); });
+      }
+      if (f?.state === 'asking') {
+        const x = answers.get(sid);
+        const p = x === undefined ? undefined : parseAnswer('gate', x);
+        if (p?.t === 'stop') return step(t.name, async () => { answers.delete(sid); failTask(id, t.name, 'failed: stopped by you', d); });
+        if (job.halted) continue;
+        if (fx.auto(run, sid)) return step(t.name, async () => { sendDirection(run, t, sid, f.direction ?? '', d); });
+        if (p?.t === 'approve') return step(t.name, async () => { sendDirection(run, t, sid, f.direction ?? '', d); });
+        if (p?.t === 'changes') return step(t.name, async () => { sendDirection(run, t, sid, p.note, d); });
+        if (p) answers.delete(sid); // not an answer: ask again
+        if (!asking.has(sid)) return step(t.name, async () => { askOwner(run, t, sid); });
+        continue;
+      }
       if (out?.why !== 'check failed, undone' || f?.state) continue;
       if (job.halted || fx.capWords(sid)) continue;
       const lim = f?.limit ?? { tries: fx.limits().fixTries, redirects: fx.limits().redirects };
@@ -113,7 +177,7 @@ export function createWave(o: {
         const w = fx.send(sid, fx.redact(fixWords(tries, lim.tries, job.failures?.[t.name] ?? '')));
         if (w) failTask(id, t.name, `failed: ${w}`, d);
       });
-      if ((f?.redirects ?? 0) < lim.redirects) continue; // the redirect is the next task's
+      if ((f?.redirects ?? 0) < lim.redirects) return step(t.name, () => startPlanner(run, t, lim, d));
       return step(t.name, async () => { failTask(id, t.name, 'failed', d); });
     }
     return undefined;
@@ -188,14 +252,17 @@ export function createWave(o: {
     } finally { release(); }
   }
 
+  /** `retry`: only the answer path sets it; a lane that held the claim kicks again after its release. */
+  function kick(id: string, retry = false): void {
+    const run = rowOf(id);
+    if (!run?.job?.runBranch || !lanePhase(run.phase)) return;
+    const release = o.claim(run.job.folder);
+    if (!release) { if (retry) again.add(id); return; } // the running lane re-reads after each step
+    o.spawn(id, () => { release(); if (again.delete(id)) kick(id, true); }, () => drain(id));
+  }
+
   return {
-    kick(id) {
-      const run = rowOf(id);
-      if (!run?.job?.runBranch || !lanePhase(run.phase)) return;
-      const release = o.claim(run.job.folder);
-      if (!release) return; // the running lane re-reads after each step
-      o.spawn(id, release, () => drain(id));
-    },
+    kick,
     forTask(run, name, signal) {
       const job = run.job;
       const t = job?.tasks.find((x) => x.name === name);
