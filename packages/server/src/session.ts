@@ -1062,9 +1062,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const gone = kind !== 'stop' ? providerGone() : undefined;
       if (gone) return gone;
       if (kind !== 'stop') return startPlain(text, true);
-      const sq = [...pending].find(([, p]) => p.q.kind === 'switch');
+      const sq = [...pending].find(([, p]) => p.q.kind === 'switch' || p.q.kind === 'gate');
       if (!sq) return conflict('Nothing is running, so there is nothing to stop.');
-      settle(sq[0], 'keep'); // the Composer shows Stop while the session waits
+      settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card
       return OK;
     }
     if (kind === 'stop' && held) { held.abort(); return OK; } // queued for a slot: `route` only logs when there is no run
@@ -1150,6 +1150,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // While it runs, message, card, /run and /resume are 409, so no turn can start between the stop and the engine closing.
   async function endSession() {
     closeQuestions('the session was closed', 'switch');
+    if (!busy) closeQuestions('the session was closed'); // an idle session's open gate must not outlive Clean
     if (busy) {
       held?.abort();
       stopping = true;
@@ -1195,6 +1196,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     info: () => store.getSession(id)!,
     status: () => status,
     message, card, answer, settings, compress, runFile, resume, close, shutdown,
+    /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
+    question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),
     /** Spec 9.4: `ok`, `missing` or `gone`, with the words, for the state the UI reads. */
     providerStatus: () => providerStatus(store.getSession(id)!.engine, checkEnv().installed),
     /** Why the session cannot move to `provider` now (spec 9.3), or undefined when it can; the session is not touched. */
