@@ -18,6 +18,7 @@ const isLimit = (v: unknown): v is Limit => {
     && (pct as number) >= 0 && (pct as number) <= 100 && (min as number) >= 0 && (min as number) <= (max as number);
 };
 const isSlots = (v: unknown) => isLimit(v) && Number.isInteger(v.min) && Number.isInteger(v.max) && v.min >= 1;
+const isCount = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10;
 const noControl = (s: string) => [...s].every((c) => c.charCodeAt(0) > 31 && c.charCodeAt(0) !== 127);
 // ponytail: the estimate uses the provider file's measured price table, else catalog prices; both can go stale; a model with no price is refused.
 export const SETTINGS = {
@@ -43,6 +44,11 @@ export const SETTINGS = {
     valid: (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v)
       && Object.entries(v).every(([k, n]) => k !== '' && Number.isInteger(n) && (n as number) >= 1),
   },
+  // Fix turns a failed task gets, then new directions from the run's planner. Whole numbers 0 to 10; both 0 is off.
+  'jobs.fixTries': { default: 2, valid: isCount },
+  'jobs.redirects': { default: 2, valid: isCount },
+  // Most times a run auto-answers a paused run with resume before it answers stop. Whole number 0 to 10.
+  autoResumes: { default: 3, valid: isCount },
   // Programs that, while running, lower the slots to jobs.limited. Empty is off: no limiting and no process list.
   'jobs.limitApps': {
     default: [] as string[],

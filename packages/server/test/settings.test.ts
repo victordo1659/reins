@@ -298,3 +298,29 @@ describe('jobs settings', () => {
     store.close();
   });
 });
+
+describe('fix and resume counts', () => {
+  const keys = ['jobs.fixTries', 'jobs.redirects', 'autoResumes'] as const;
+  const read = (store: ReturnType<typeof openStore>) => keys.map((k) => readSetting(store, k));
+  it('read 2, 2, 3 when nothing is stored', () => {
+    const store = openStore(':memory:');
+    expect(read(store)).toEqual([2, 2, 3]);
+    store.close();
+  });
+  it('0 and 10 read back', () => {
+    const store = openStore(':memory:');
+    for (const n of [0, 10]) {
+      for (const k of keys) store.putSetting(k, n);
+      expect(read(store)).toEqual([n, n, n]);
+    }
+    store.close();
+  });
+  it('each bad value reads as the default', () => {
+    const store = openStore(':memory:');
+    for (const v of [-1, 11, 1.5, '2', { pct: 1, min: 1, max: 1 }]) {
+      for (const k of keys) store.putSetting(k, v);
+      expect(read(store), JSON.stringify(v)).toEqual([2, 2, 3]);
+    }
+    store.close();
+  });
+});
