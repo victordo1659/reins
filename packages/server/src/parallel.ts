@@ -97,7 +97,7 @@ export function checkBody(b: unknown): { value: ParallelBody } | { error: string
   return { value: { title: o.title, repo: o.repo, ...(o.capUsd !== undefined ? { capUsd: o.capUsd } : {}), ...(o.approve !== undefined ? { approve: 'fence' as const } : {}), tasks } };
 }
 
-export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }
+export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
 const inside = (p: unknown) => typeof p === 'string' && !!p && !/[\0:]/.test(p) && !path.isAbsolute(p) && !path.win32.isAbsolute(p) && !p.split(/[\\/]/).some((s) => /^[. ]+$/.test(s));
@@ -116,6 +116,25 @@ export function checkSpec(b: unknown): { value: RunSpec } | { error: string } {
   if (o.gateWeight !== undefined && o.gate === undefined) return { error: 'gateWeight needs gate.' };
   if (o.reports !== undefined && !inside(o.reports)) return { error: 'reports must be a path inside the repo.' };
   if (o.copy !== undefined && (!Array.isArray(o.copy) || !o.copy.every(inside))) return { error: 'copy must be a list of paths inside the repo.' };
+  const pb = modelWords('planner', o.plannerModel, o.plannerEffort);
+  if (pb) return { error: pb };
+  if (o.runner !== undefined) {
+    if (typeof o.runner !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(o.runner)) return { error: 'runner must be a mod id.' };
+    if (o.gate === undefined) return { error: 'runner needs gate.' };
+    // ponytail: only the gate text is read; a chain inside npm test is not seen
+    if (/&&|\|\||;|\|/.test(o.gate as string)) return { error: 'runner needs a gate that is one command.' };
+  }
+  if (o.expectFail !== undefined) {
+    const list = o.expectFail;
+    if (!Array.isArray(list) || !list.every((e) => e && typeof e === 'object' && !Array.isArray(e))) return { error: 'expectFail must be a list of { file or test, reason }.' };
+    if (o.runner === undefined) return { error: 'expectFail needs runner.' };
+    for (const [i, e] of (list as Array<Record<string, unknown>>).entries()) {
+      const n = i + 1;
+      if (text(e.file) === text(e.test) || (e.file !== undefined && !text(e.file)) || (e.test !== undefined && !text(e.test))) return { error: `expectFail entry ${n}: give a file or a test.` };
+      if (e.file !== undefined && !inside(e.file)) return { error: `expectFail entry ${n}: file must be a path inside the repo.` };
+      if (!text(e.reason)) return { error: `expectFail entry ${n}: reason must say why this failure is accepted.` };
+    }
+  }
   if (!Array.isArray(o.tasks) || o.tasks.length === 0) return { error: 'tasks must be a non-empty array.' };
   const slugs = new Set<string>();
   const tasks: RunSpec['tasks'] = [];
@@ -170,6 +189,10 @@ export function checkSpec(b: unknown): { value: RunSpec } | { error: string } {
       ...(o.gateRetry !== undefined ? { gateRetry: o.gateRetry as string } : {}),
       ...(o.gateWeight !== undefined ? { gateWeight: o.gateWeight as number } : {}),
       ...(o.reports !== undefined ? { reports: o.reports as string } : {}),
+      ...(o.plannerModel !== undefined ? { plannerModel: o.plannerModel as string } : {}),
+      ...(o.plannerEffort !== undefined ? { plannerEffort: o.plannerEffort as string } : {}),
+      ...(o.runner !== undefined ? { runner: o.runner as string } : {}),
+      ...(o.expectFail !== undefined ? { expectFail: (o.expectFail as Array<Record<string, unknown>>).map((e) => ({ ...(e.file !== undefined ? { file: e.file as string } : {}), ...(e.test !== undefined ? { test: e.test as string } : {}), reason: e.reason as string })) } : {}),
       copy: (o.copy as string[] | undefined) ?? [],
       tasks,
     },

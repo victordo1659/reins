@@ -81,6 +81,8 @@ const tipLog = (w: World, id: string) => g(row(w, id).job!.runBranch!.dir, 'log'
 
 async function begin(w: World, R: R) {
   w.store.putSetting('jobs.ceiling', { pct: 0, min: 3, max: 3 });
+  w.store.putSetting('jobs.fixTries', 0);
+  w.store.putSetting('jobs.redirects', 0);
   const r = await w.api('POST', '/api/parallel/start', { body: { cwd: R.repo, spec: spec(R) } });
   expect(r.status).toBe(200);
   const id = r.json.id as string;

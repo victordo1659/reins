@@ -23,6 +23,9 @@ export function PreviewLines({ repo, spec }: { repo: string; spec: RunSpec }) {
         {row('Gate', spec.gate, true)}
         {row('Retry', spec.gateRetry, true)}
         {row('Check weight', spec.gateWeight?.toString())}
+        {row('Runner', spec.runner)}
+        {row('Planner', spec.plannerModel)}
+        {row('Accepted failures', spec.expectFail?.map((e) => `${e.file ?? e.test}: ${e.reason}`).join('; '))}
         {row('Reports', spec.reports)}
         {row('Copy', spec.copy.length ? spec.copy.join(', ') : undefined)}
         {row('Cap', spec.capUsd !== undefined ? usd(spec.capUsd) : undefined)}

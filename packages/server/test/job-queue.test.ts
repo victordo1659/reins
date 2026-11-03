@@ -135,39 +135,7 @@ describe('job queue slots', () => {
   });
 });
 
-describe('job queue needs, aborts, failures', () => {
-  it('needs waits, then starts when the need resolves', async () => {
-    const { q } = rig();
-    const a = held('a', { id: 'a' });
-    const b = held('b', { needs: ['a'] });
-    const pa = q.add(a.job);
-    void q.add(b.job);
-    expect(b.calls()).toBe(0);
-    a.go();
-    await pa;
-    expect(b.calls()).toBe(1);
-  });
-
-  it('a failed need stays waiting, and abort cancels it', async () => {
-    const { q } = rig();
-    const a = held('a', { id: 'a' });
-    const ac = new AbortController();
-    const b = held('b', { needs: ['a'], signal: ac.signal });
-    const pa = q.add(a.job);
-    const pb = q.add(b.job);
-    a.fail(new Error('boom'));
-    await expect(pa).rejects.toThrow('boom');
-    expect(b.calls()).toBe(0);
-    expect(names(q.state().waiting)).toEqual(['b']);
-    ac.abort();
-    await expect(pb).rejects.toBeInstanceOf(JobCancelled);
-  });
-
-  it('an unknown need makes add throw', () => {
-    const { q } = rig();
-    expect(() => q.add({ name: 'b', needs: ['nope'], work: async () => 1 })).toThrow();
-  });
-
+describe('job queue aborts, failures', () => {
   it('abort while waiting rejects, never calls work, empties the list', async () => {
     const { q } = rig({ slots: 1 });
     const a = held('a');

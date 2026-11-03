@@ -18,10 +18,13 @@ export interface LogRow { sessionId: string; seq: number; ts: number; runId?: st
 export interface ParallelTask { name: string; sessionId: string }
 export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' | 'failed' | 'interrupted';
 export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }
+export interface ParallelFix { tries: number; redirects: number; limit: { tries: number; redirects: number }; state?: 'fixing' | 'planning' | 'asking'; planner?: string; direction?: string; reason?: string }
 export interface ParallelJob {
   repo: string; branch: string; head: string; folder: string;
   install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string;
   runBranch?: ParallelJobTask; checking?: { task: string; before: string }; failures?: Record<string, string>;
+  plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>;
+  fix?: Record<string, ParallelFix>; flaky?: Record<string, string[]>; accepted?: Record<string, string>; halted?: boolean;
   tasks: ParallelJobTask[];
   words: string; merged: string[]; notMerged: Array<{ name: string; why: string }>;
   conflict?: { task: string; files: string[]; why: string }; gateResult: 'pass' | 'fail' | 'not run';

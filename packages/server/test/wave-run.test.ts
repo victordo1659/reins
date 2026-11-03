@@ -48,7 +48,11 @@ const spec = (R: R, tasks: T[], extra: Record<string, unknown> = {}) => ({ title
 const row = (w: World, id: string) => w.store.listParallel().find((r) => r.id === id)!;
 const phaseIs = (w: World, id: string, ...p: string[]) => () => p.includes(row(w, id)?.phase ?? '');
 const turns = () => [TURNS, TURNS, TURNS, TURNS];
-const ceiling = (w: World, n: number) => w.store.putSetting('jobs.ceiling', { pct: 0, min: n, max: n });
+const ceiling = (w: World, n: number) => {
+  w.store.putSetting('jobs.ceiling', { pct: 0, min: n, max: n });
+  w.store.putSetting('jobs.fixTries', 0);
+  w.store.putSetting('jobs.redirects', 0);
+};
 const notes = (w: World, sid: string, text: string) => w.rows(sid, 'note').filter((r) => (r.data as { text?: string }).text === text);
 const lastStatus = (w: World, sid: string) => (w.store.readLog(sid).filter((r) => r.type === 'status').at(-1)?.data as { status?: string } | undefined)?.status;
 const hasTrust = (w: World, sid: string) => openQuestions(w.store.readLog(sid)).some((q) => q.kind === 'trust');

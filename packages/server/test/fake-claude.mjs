@@ -214,7 +214,15 @@ for (;;) {
   if (m === null) break;
   interruptReq = undefined;
   // Opt-in (script.compact): Reins sends /compact as a user line; play the recorded compaction without using a scripted turn.
-  await playTurn(script.compact && m.message?.content === '/compact' ? { fixture: script.compact, turn: 1 } : script.turns[turnIndex++] ?? { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 });
+  let spec = script.compact && m.message?.content === '/compact' ? { fixture: script.compact, turn: 1 } : script.turns[turnIndex++] ?? { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
+  // Opt-in (script.when): the first rule whose `has` is in the user line writes its file in the cwd and overrides the reply text.
+  const rule = (script.when ?? []).find((w) => JSON.stringify(m?.message?.content ?? '').includes(w.has));
+  if (rule?.write) {
+    fs.mkdirSync(path.dirname(path.join(process.cwd(), rule.write.file)), { recursive: true });
+    fs.writeFileSync(path.join(process.cwd(), rule.write.file), rule.write.text);
+  }
+  if (rule?.text !== undefined) spec = { ...spec, text: rule.text };
+  await playTurn(spec);
 }
 mcp?.child.stdin.end();
 mcp?.child.kill();

@@ -3,7 +3,7 @@ import { filesOverlap } from './job-files.js';
 
 export class JobCancelled extends Error {}
 
-export interface Job<T> { id?: string; name: string; weight?: number; group?: string; needs?: string[]; files?: string[]; ready?: () => boolean; ahead?: boolean; auto?: () => boolean; signal?: AbortSignal; work: () => Promise<T> }
+export interface Job<T> { id?: string; name: string; weight?: number; group?: string; files?: string[]; ready?: () => boolean; ahead?: boolean; auto?: () => boolean; signal?: AbortSignal; work: () => Promise<T> }
 export interface JobView { id: string; name: string; weight: number; group?: string }
 export interface JobState { slots: number; running: JobView[]; waiting: JobView[]; limiting?: string; busy?: { cpuPct: number; freeGb: number }; ask?: { id: string; words: string } }
 export interface JobQueue { add<T>(j: Job<T>): Promise<T>; answer(id: string, a: 'start' | 'wait'): boolean; state(): JobState; poke(): void; close(): void }
@@ -12,7 +12,6 @@ const TICK_MS = 5000;
 
 interface Entry {
   view: JobView;
-  needs: string[];
   files?: string[];
   ready?: () => boolean;
   auto?: () => boolean;
@@ -31,9 +30,6 @@ const everyTimer = (ms: number, f: () => void): (() => void) => {
 export function createJobQueue(o: { limits: () => JobSettings; sample: () => MachineSample; every?: (ms: number, f: () => void) => () => void }): JobQueue {
   const waiting: Entry[] = [];
   const running: Entry[] = [];
-  // ponytail: one string per job for the server's life; prune when runs are forgotten if it matters
-  const finished = new Set<string>();
-  const known = new Set<string>();
   let ask: { id: string; words: string } | undefined;
   let waitAll = false;
   let closed = false;
@@ -48,7 +44,6 @@ export function createJobQueue(o: { limits: () => JobSettings; sample: () => Mac
     if (!cur.busy) { ask = undefined; waitAll = false; }
     let used = running.reduce((n, e) => n + e.taken, 0);
     for (const e of [...waiting]) {
-      if (e.needs.some((n) => !finished.has(n))) continue;
       if (e.ready && !e.ready()) continue;
       if (e.files && running.some((r) => r.files && filesOverlap(e.files!, r.files))) continue;
       const cap = e.view.group === undefined ? undefined : limits.groups[e.view.group];
@@ -82,16 +77,11 @@ export function createJobQueue(o: { limits: () => JobSettings; sample: () => Mac
   return {
     add<T>(j: Job<T>): Promise<T> {
       if (closed || j.signal?.aborted) return Promise.reject(new JobCancelled());
-      const needs = j.needs ?? [];
-      const missing = needs.find((n) => !known.has(n));
-      if (missing !== undefined) throw new Error(`Unknown job need: ${missing}`);
       const id = j.id ?? `job${++counter}`;
-      known.add(id);
       return new Promise<T>((resolve, reject) => {
         const leave = () => j.signal?.removeEventListener('abort', onAbort);
         const entry: Entry = {
           view: { id, name: j.name, weight: j.weight ?? 1, ...(j.group === undefined ? {} : { group: j.group }) },
-          needs,
           files: j.files,
           ready: j.ready,
           auto: j.auto,
@@ -104,7 +94,7 @@ export function createJobQueue(o: { limits: () => JobSettings; sample: () => Mac
             // Free the slot before the caller hears, so it sees the queue as the end left it.
             const ended = () => { running.splice(running.indexOf(entry), 1); pump(); };
             p.then(
-              (v) => { finished.add(id); ended(); resolve(v); },
+              (v) => { ended(); resolve(v); },
               (e) => { ended(); reject(e); },
             );
           },

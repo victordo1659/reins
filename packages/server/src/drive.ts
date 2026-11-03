@@ -15,7 +15,9 @@ export interface Question { id: string; kind: 'gate' | 'budget' | 'resume' | 'to
   /** Whose turn a tool question belongs to: a track's key or a subagent's step. Absent: the run's own line. The question is closed when THAT turn ends. */
   owner?: string;
   /** The prompt line is not the whole of what is asked (it was cut, or characters in it are shown as escapes): a terminal prints the whole detail under it. */
-  long?: true }
+  long?: true;
+  /** Never answered by auto-approve or a fence. */
+  human?: true }
 export interface DriveIo {
   ask(q: Question): Promise<string | null>; say(line: string): void; write(chunk: string): void;
   /** The run is over (stopped, done, or the driver is leaving): settles every question of this run that is still open with `null`, a tool question as a denial. Without it a Stop with a judge question open never lets the run close. */
@@ -170,7 +172,7 @@ async function onPause(run: Run, io: DriveIo, p: PauseReason): Promise<boolean> 
   }
   if (p.type === 'agent-blocked' || p.type === 'stop') {
     io.say(p.type === 'stop' ? (p.stepId ? `⏸ ${p.stepId}: ${p.text}` : `⏹ stopped by a card: ${p.text}`) : `⏸ the agent is blocked: ${p.reason}`);
-    const a = await io.ask({ id: questionId(), kind: 'resume', prompt: 'resume [note] / stop', ...title });
+    const a = await io.ask({ id: questionId(), kind: 'resume', prompt: 'resume [note] / stop', ...title, ...(p.type === 'stop' && !p.stepId ? { human: true as const } : {}) });
     if (a === null) return false;
     const ans = parseAnswer('resume', a);
     if (ans.t === 'resume') run.resume(p.track, ans.note || undefined);   // the run's own line queues the note as a steer card; a track carries it in its next turn

@@ -223,3 +223,55 @@ describe('checkSpec: needs, files, gateWeight (S2 T3)', () => {
     for (const t of v.tasks) expect('needs' in t || 'files' in t).toBe(false);
   });
 });
+
+describe('checkSpec: planner, runner, expectFail (S3 T3)', () => {
+  const base = { tasks: [{ name: 'A', playbook: 'p' }] };
+  const run = { ...base, gate: 'npm test', runner: 'vitest' };
+
+  it.each([
+    [{ ...base, plannerModel: '' }, 'task planner: model must be a string.'],
+    [{ ...base, plannerModel: 'a\nb' }, 'task planner: model must be a short name with no control characters.'],
+    [{ ...base, plannerEffort: 3 }, 'task planner: effort must be a string.'],
+    [{ ...run, runner: 'Bad Id' }, 'runner must be a mod id.'],
+    [{ ...run, runner: '-x' }, 'runner must be a mod id.'],
+    [{ ...base, runner: 'vitest' }, 'runner needs gate.'],
+    [{ ...run, gate: 'a && b' }, 'runner needs a gate that is one command.'],
+    [{ ...run, gate: 'a || b' }, 'runner needs a gate that is one command.'],
+    [{ ...run, gate: 'a; b' }, 'runner needs a gate that is one command.'],
+    [{ ...run, gate: 'a | b' }, 'runner needs a gate that is one command.'],
+    [{ ...run, expectFail: 'x' }, 'expectFail must be a list of { file or test, reason }.'],
+    [{ ...run, expectFail: ['x'] }, 'expectFail must be a list of { file or test, reason }.'],
+    [{ ...base, gate: 'g', expectFail: [{ file: 'a.ts', reason: 'r' }] }, 'expectFail needs runner.'],
+    [{ ...run, expectFail: [{ file: 'a.ts', test: 't', reason: 'r' }] }, 'expectFail entry 1: give a file or a test.'],
+    [{ ...run, expectFail: [{ reason: 'r' }] }, 'expectFail entry 1: give a file or a test.'],
+    [{ ...run, expectFail: [{ file: ' ', reason: 'r' }] }, 'expectFail entry 1: give a file or a test.'],
+    [{ ...run, expectFail: [{ test: '', reason: 'r' }] }, 'expectFail entry 1: give a file or a test.'],
+    [{ ...run, expectFail: [{ file: 'a.ts', reason: 'r' }, { file: '../x', reason: 'r' }] }, 'expectFail entry 2: file must be a path inside the repo.'],
+    [{ ...run, expectFail: [{ file: 'a.ts', reason: ' ' }] }, 'expectFail entry 1: reason must say why this failure is accepted.'],
+    [{ ...run, expectFail: [{ test: 't' }] }, 'expectFail entry 1: reason must say why this failure is accepted.'],
+  ])('refuses %j with its words', (b, error) => {
+    expect(checkSpec(b)).toEqual({ error });
+  });
+
+  it('passes both entry shapes and keeps the new keys', () => {
+    const r = checkSpec({ ...run, plannerModel: 'm', plannerEffort: 'high', expectFail: [{ file: 'a/b.ts', reason: 'known' }, { test: 'works', reason: 'later' }] });
+    expect(r).toEqual({
+      value: {
+        title: 'parallel run', gate: 'npm test', plannerModel: 'm', plannerEffort: 'high', runner: 'vitest',
+        expectFail: [{ file: 'a/b.ts', reason: 'known' }, { test: 'works', reason: 'later' }],
+        copy: [], tasks: [{ name: 'A', slug: 'a', playbook: 'p' }],
+      },
+    });
+  });
+
+  it('a gate with arguments passes with runner; a chain passes without it', () => {
+    expect('error' in checkSpec({ ...base, gate: 'node scripts/x.mjs --jobs 4', runner: 'vitest' })).toBe(false);
+    expect('error' in checkSpec({ ...base, gate: 'a && b' })).toBe(false);
+  });
+
+  it('an old spec has none of the new keys', () => {
+    const r = checkSpec(base);
+    const v = 'value' in r ? r.value : ({} as never);
+    for (const k of ['plannerModel', 'plannerEffort', 'runner', 'expectFail']) expect(k in v).toBe(false);
+  });
+});

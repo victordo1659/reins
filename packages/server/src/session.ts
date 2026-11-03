@@ -17,7 +17,7 @@ import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
-import { fenceAnswer, fenceTrusts } from './approve-fence.js';
+import { DENY_OFF, fenceAnswer, fenceTrusts } from './approve-fence.js';
 import type { FolderTrust } from './mods/types.js';
 import { parseModel } from './models.js';
 import { crossWords, missingProviderWords, noKeyWords, providerStatus, resolveSubagent, runChecks, type CheckEnv } from './run-checks.js';
@@ -231,6 +231,16 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     for (const [qid, p] of [...pending]) if ((!kind || p.q.kind === kind) && (owner === undefined || (p.q.owner ?? '') === owner)) settle(qid, null, why);
   };
 
+  /** The owner's rule: what auto-approve or a fence answers. Tool is not here: its fence table and session rule stand. Consent, budget, usd, gate and judge are never answered. */
+  const autoAnswer = (q: Question): string | undefined => {
+    if (q.human || !(store.getSession(id)!.autoApprove || deps.parallel?.approve?.(id) === 'fence')) return undefined;
+    if (q.kind === 'trust') return 'y';
+    if (q.kind === 'switch') return 'switch';
+    if (q.kind !== 'resume') return undefined;
+    const used = store.readLog(id).filter((r) => r.type === 'answer' && r.runId === runId && (r.data as { by?: string; answer?: string }).by === 'auto' && (r.data as { answer?: string }).answer === 'resume').length;
+    return used < readSetting(store, 'autoResumes') ? 'resume' : 'stop';
+  };
+
   /** `auto`: the fence's answer (M7), logged with `by: 'fence'`; it comes before the session's own `autoApprove`. */
   const ask = (q: Question, auto?: string): Promise<string | null> => {
     if (stopping) return Promise.resolve(null);
@@ -247,6 +257,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (q.kind === 'tool' && store.getSession(id)!.autoApprove) {
       log('answer', { questionId: q.id, answer: 'y' }, runId);
       return Promise.resolve('y');
+    }
+    const a = autoAnswer(q);
+    if (a !== undefined) {
+      log('answer', { questionId: q.id, answer: a, by: 'auto' }, runId);
+      return Promise.resolve(a);
     }
     return new Promise((resolve) => {
       pending.set(q.id, { q, rid: runId, resolve });
@@ -267,9 +282,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     cancel: (why) => { if (runId !== undefined) for (const [qid, p] of [...pending]) if (p.rid === runId) settle(qid, null, why); },
   };
 
-  /** The io for one tool request: in a fenced run the rule table may answer it (M7); else the plain io, so the request is a card. */
+  /** The io for one tool request: in a fenced run the rule table answers it, and what is off the list is refused, never a card; else the plain io. */
   const toolIo = (r: ToolRequest): DriveIo => {
-    const a = deps.parallel?.approve?.(id) === 'fence' ? fenceAnswer(r, cwd, dir) : undefined;
+    const a = deps.parallel?.approve?.(id) === 'fence' ? fenceAnswer(r, cwd, dir) ?? DENY_OFF : undefined;
     return a === undefined ? io : { ...io, ask: (q) => ask(q, a) };
   };
 
@@ -456,8 +471,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** A `trust` question that must be answered yes; a no (or a stop) leaves a note and throws its words. */
-  async function mustSayYes(q: { detail: string; prompt: string; refused: string; stopped: string }) {
-    const a = await ask({ id: questionId(), kind: 'trust', detail: q.detail, prompt: q.prompt });
+  async function mustSayYes(q: { detail: string; prompt: string; refused: string; stopped: string }, human = false) {
+    const a = await ask({ id: questionId(), kind: 'trust', detail: q.detail, prompt: q.prompt, ...(human ? { human: true as const } : {}) });
     if (a === null || !/^(y|yes)$/i.test(a)) {
       const error = stopping ? q.stopped : q.refused;
       log('note', { text: error });
@@ -469,7 +484,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function askConsent(provider: string) {
     // The question is read again after every answer: a yes counts only for the address it showed, so a changed address asks about the new one.
     for (let c = deps.consent?.(provider); c; c = deps.consent?.(provider)) {
-      await mustSayYes(c);
+      await mustSayYes(c, true);
       if (c.grant() !== false) return;
     }
   }
@@ -1047,9 +1062,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const gone = kind !== 'stop' ? providerGone() : undefined;
       if (gone) return gone;
       if (kind !== 'stop') return startPlain(text, true);
-      const sq = [...pending].find(([, p]) => p.q.kind === 'switch');
+      const sq = [...pending].find(([, p]) => p.q.kind === 'switch' || p.q.kind === 'gate');
       if (!sq) return conflict('Nothing is running, so there is nothing to stop.');
-      settle(sq[0], 'keep'); // the Composer shows Stop while the session waits
+      settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card
       return OK;
     }
     if (kind === 'stop' && held) { held.abort(); return OK; } // queued for a slot: `route` only logs when there is no run
@@ -1135,6 +1150,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // While it runs, message, card, /run and /resume are 409, so no turn can start between the stop and the engine closing.
   async function endSession() {
     closeQuestions('the session was closed', 'switch');
+    if (!busy) closeQuestions('the session was closed'); // an idle session's open gate must not outlive Clean
     if (busy) {
       held?.abort();
       stopping = true;
@@ -1180,6 +1196,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     info: () => store.getSession(id)!,
     status: () => status,
     message, card, answer, settings, compress, runFile, resume, close, shutdown,
+    /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
+    question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),
     /** Spec 9.4: `ok`, `missing` or `gone`, with the words, for the state the UI reads. */
     providerStatus: () => providerStatus(store.getSession(id)!.engine, checkEnv().installed),
     /** Why the session cannot move to `provider` now (spec 9.3), or undefined when it can; the session is not touched. */

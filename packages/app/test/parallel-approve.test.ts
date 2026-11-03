@@ -26,6 +26,7 @@ describe('answered card', () => {
   const answer = (extra: object) => reduceAll(initial(), [row(1, 'question', { id: 'q1' }), row(2, 'answer', { questionId: 'q1', answer: 'y', ...extra })], 0).sessions.s1!.answers.q1;
   it('marks an automatic answer', () => {
     expect(answer({ by: 'fence' })).toBe('y (auto: fence)');
+    expect(answer({ by: 'auto' })).toBe('y (auto)');
     expect(answer({})).toBe('y');
   });
 });

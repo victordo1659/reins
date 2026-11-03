@@ -1392,6 +1392,15 @@ export class Run {
         t.capped = true;
         return undefined;
       }
+      // Any other reply the engine ended as an error (not logged in, the provider failed) is no step output: the run pauses with the
+      // engine's own words, as a subagent's error reply does, and Resume runs the step again. A stop card typed meanwhile wins (below).
+      if (!sub && result.isError && t.interruptCard?.kind !== 'stop') {
+        const held = t.interruptCard;
+        t.interruptCard = undefined;
+        if (held) this.pendingCards.push(held.text);
+        this.pauseForStop(t, `the reply was an error${result.text ? ` (${result.text})` : ''}; Resume runs the step again`, stepId);
+        return undefined;
+      }
       const card = t.interruptCard;
       if (!card) return result;
       t.interruptCard = undefined;

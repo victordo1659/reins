@@ -7,6 +7,9 @@ import type { EngineProbe } from '@reins/core';
 import type { Catalog } from '../src/catalog.js';
 import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import type { Question } from '../src/drive.js';
+import { BUNDLED_MODS } from '../src/engines.js';
+import { loadMods } from '../src/mods/loader.js';
+import type { Mods } from '../src/mods/types.js';
 import { startServer, type Server, type ServerOptions } from '../src/server.js';
 import type { Redactor } from '../src/secrets.js';
 import { openStore, type LogRow, type Store } from '../src/store.js';
@@ -119,6 +122,23 @@ export interface BootOptions {
   redactor?: Redactor;                            // secrets to hide (secrets.test.ts); none = nothing is hidden
   env?: NodeJS.ProcessEnv;                        // the env workflow commands start from (secrets.test.ts); none = this process's
   machine?: ServerOptions['machine'];             // what the job queue reads of the machine; none = idleMachine
+  mods?: ServerOptions['mods'];                   // loaded mods (`toyRunnerMods`); none = the bundled ones, loaded by the server
+}
+
+const TOY_RUNNER = `export default function (api) { api.registerRunner({
+  failed: (out) => out.split('\\n').filter((l) => l.startsWith('TOY-FAIL ')).map((l) => l.slice(9).trim()),
+  one: (file) => 'node one.mjs ' + file,
+  jobs: (files) => files.map((file) => ({ file })),
+}); }\n`;
+
+/** The bundled mods plus a user mod `toy-runner`: `failed` reads `TOY-FAIL <file>` lines, `one` runs `node one.mjs <file>` in the toy repo. The caller disposes. */
+export async function toyRunnerMods(dir: string): Promise<Mods> {
+  const home = path.join(dir, 'toy-home');
+  const mod = path.join(home, 'mods', 'toy-runner');
+  fs.mkdirSync(mod, { recursive: true });
+  fs.writeFileSync(path.join(mod, 'mod.json'), JSON.stringify({ reins: 1, id: 'toy-runner', kind: 'runner', version: '1.0.0', label: 'Toy runner', main: 'index.js' }));
+  fs.writeFileSync(path.join(mod, 'index.js'), TOY_RUNNER);
+  return loadMods({ bundledDir: BUNDLED_MODS, userDir: path.join(home, 'mods'), home, disabled: new Set(), trusted: () => true, env: {} });
 }
 
 /** An idle, large machine: a test through `boot` never reads the real one. */
@@ -141,6 +161,7 @@ export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
     ...(o.catalog ? { catalog: o.catalog } : {}),
     ...(o.redactor ? { redactor: o.redactor } : {}),
     ...(o.env ? { env: o.env } : {}),
+    ...(o.mods ? { mods: o.mods } : {}),
     machine: o.machine ?? idleMachine,
     makeEngine: ({ model, effort, onApprove, onLive }) =>
       claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),

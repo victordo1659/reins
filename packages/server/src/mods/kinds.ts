@@ -356,6 +356,12 @@ registerKind({
   activate: recordWith('card-view'),
 });
 
+registerKind({
+  id: 'runner',
+  validate: (raw, { id }) => codeProblems(raw, id),
+  activate: record,
+});
+
 const BLOCK_KEYS = ['kinds', 'ops', 'attrs', 'events'];
 const MAX_TURN = 4 * 1024; // bytes
 const MAX_STATUS = 200;
