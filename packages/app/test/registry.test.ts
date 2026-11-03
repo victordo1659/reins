@@ -44,6 +44,8 @@ describe('row registry', () => {
     // the say line, the notes and the chips already tell these; a generic details row would repeat them as JSON
     for (const type of ['model_switched', 'budget_reached']) expect(hidden.has(type), type).toBe(true);
     expect(hidden.has('command_result')).toBe(true);
+    // the agent rows feed the cursor and the timings; a generic details row would only repeat them as JSON
+    for (const type of ['agent_started', 'agent_edit', 'queue_ended']) expect(hidden.has(type), type).toBe(true);
     expect(renderRow(row('command_result', { step: 'run-1', exitCode: 1 }), ctx)).toBeNull();
   });
 

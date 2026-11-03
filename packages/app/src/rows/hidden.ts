@@ -2,7 +2,7 @@ import type { LogRow } from '@reins/server/store.js';
 import { viewHidden, viewHides } from '../viewEvents.js';
 
 // The row types of the app and of core's own events that draw nothing. The events of a kind come from its served view (`view.hidden`).
-const BASE = ['status', 'settings', 'session_created', 'answer', 'question_closed', 'command_result', 'budget_reached'];
+const BASE = ['status', 'settings', 'session_created', 'answer', 'question_closed', 'command_result', 'budget_reached', 'agent_started', 'agent_edit', 'queue_ended'];
 /** Read live: `has` and iteration see the base list and every served view's `hidden`. */
 export const hidden: { has(type: string): boolean; [Symbol.iterator](): Iterator<string> } = {
   has: (type) => BASE.includes(type) || viewHides(type),

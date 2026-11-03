@@ -163,8 +163,8 @@ export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
     ...(o.env ? { env: o.env } : {}),
     ...(o.mods ? { mods: o.mods } : {}),
     machine: o.machine ?? idleMachine,
-    makeEngine: ({ model, effort, onApprove, onLive }) =>
-      claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
+    makeEngine: ({ model, effort, onApprove, onLive, beforeTool }) =>
+      claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(beforeTool ? { beforeTool } : {}), onApprove, onLive }),
   });
   undo.push(() => srv.close());
   const api = (method: 'GET' | 'POST' | 'PUT', url: string, r: ReqOptions = {}) => request(srv, method, url, r);
