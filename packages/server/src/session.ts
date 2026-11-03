@@ -8,7 +8,9 @@ import {
   type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
 import { askTool, driveRun, questionId, runOptions, type DriveIo, type Question } from './drive.js';
-import { contextSize, contextWindow, detachedRuns, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
+import { contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
+import { lookOf, slugOf, type AgentStyleData } from './agents.js';
+import { editOf } from './edits.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type SessionRow, type Store } from './store.js';
 import { KEY_IN_WORKFLOW, StreamRedactor, type Redactor } from './secrets.js';
 import { ProviderChanged } from './send.js';
@@ -40,6 +42,8 @@ export type MakeEngine = (o: {
   onLive: (e: EngineEvent) => void;
   /** The API agent loop's settings, read live (a getter); none = the defaults. */
   settings?: { maxCallsPerTurn: number };
+  /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
+  beforeTool?: (tool: string, input: unknown) => void;
 }) => Engine;
 /** The provider's view of a model, for a switch: whether its list has it, its label, and the cost estimate of switching to it at `used` tokens. */
 export type DescribeModel = (engine: string, model: string, used: number | undefined) =>
@@ -68,6 +72,8 @@ export interface SessionDeps {
   generation?: (provider: string) => string | undefined;
   /** The session's parallel run, if any (M5): its writes stay in its folder, and no new model call starts once the run's USD cap is reached. approve: the run's auto-approve mode (M7); none = every question is a card. */
   parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined; hold?(sessionId: string, work: () => Promise<void>, signal: AbortSignal): Promise<void> };
+  /** Agent identity (W1). `peers`: the session ids of the parallel run that holds `sessionId`, in task order, itself included; `[sessionId]` when none. None: no look, the provider id as the model, no peers. */
+  agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
 }
 /** A provider's consent question: the words, and what a yes records. */
 export interface Consent {
@@ -304,6 +310,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // A request from the CLI's own task child is a card titled with the task, under the subagent approvals setting.
       onApprove: (r) => (r.via !== undefined ? subagentApprove(`Task ${r.via.slice(0, 80).trim()}`, r) : askTool(toolIo(r), r)),
       onLive: (e) => log('engine', e, runId),
+      beforeTool: (tool, input) => onBeforeTool('', tool, input),
     }));
   };
 
@@ -344,6 +351,46 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   const describe: DescribeModel = deps.describeModel ?? ((_e, m) => ({ listed: false, label: m }));
+
+  /**
+   * The key of the agent `owner` ('' is the main line, else the step) on `modelId`: its `agent_started` row is logged the first time (W1 D3, D4).
+   * `n` and the colour follow start order over the scope: every peer session of a parallel run, else this session's rows of the same run.
+   */
+  function announce(owner: string, provider: string, modelId: string): string {
+    const step = owner === '' ? undefined : owner;
+    const started = (sid: string) => store.readLog(sid).filter((r) => r.type === 'agent_started');
+    const first = started(id).find((r) => r.runId === runId && (r.data as { step?: string }).step === step && (runId !== undefined || (r.data as { modelId?: string }).modelId === modelId));
+    if (first) return (first.data as { agent: string }).agent;
+    const peers = deps.agents?.peers(id) ?? [id];
+    // ponytail: a full readLog per peer per start; index the agent_started rows if a long parallel run makes this slow
+    const scope = peers.length > 1 ? peers.flatMap((sid) => started(sid)) : started(id).filter((r) => r.runId === runId);
+    const d = describe(provider, modelId, undefined);
+    const slug = slugOf(modelId, d.listed ? d.label : undefined);
+    const n = scope.filter((r) => (r.data as { slug?: string }).slug === slug).length + 1;
+    const agent = `${slug}-${n}`;
+    const style = deps.agents?.style();
+    const look = style ? lookOf(style, slug, n, scope.length + 1) : undefined;
+    log('agent_started', { agent, slug, name: look?.name ?? agent, provider, modelId, ...(step !== undefined ? { step } : {}), ...(look ? { colour: look.colour, cursor: look.cursor } : {}) }, runId);
+    return agent;
+  }
+  /** The main line's provider and model as announced: the session's model, else the provider's default, else the provider id. */
+  const mainLine = () => {
+    const cur = store.getSession(id)!;
+    return { provider: cur.engine, modelId: cur.model ?? deps.agents?.defaultModel(cur.engine) ?? cur.engine };
+  };
+  // ponytail: two tracks in one cwd can edit the same file, so a range read here can be stale by the time the other write lands; W2 confirms against tool_result.
+  /** A tool is about to run: an edit that passed the guard and was located is logged under its agent. Never throws into the engine. */
+  function onBeforeTool(owner: string, tool: string, input: unknown) {
+    try {
+      const e = editOf(cwd, dir, tool, input, editCap(store));
+      if (!e) return;
+      const agent = owner === ''
+        ? announce('', mainLine().provider, mainLine().modelId)
+        : (store.readLog(id).find((r) => r.type === 'agent_started' && r.runId === runId && (r.data as { step?: string }).step === owner)?.data as { agent?: string } | undefined)?.agent;
+      if (agent === undefined) return;
+      log('agent_edit', { agent, ...(owner === '' ? {} : { step: owner }), ...e }, runId);
+    } catch { /* an edit row is a record; it never blocks the tool */ }
+  }
   const limits = () => ({ tokens: readSetting(store, 'switchApprovalTokens'), usd: readSetting(store, 'switchApprovalUsd') });
 
   /**
@@ -569,12 +616,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       onApprove: (x) => (o.asks && x.via === undefined ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(o.asks && x.via !== undefined ? `Task ${x.via.slice(0, 80).trim()}` : title, x, o.step)),
       // usage, cost, compacted and hook measure or note the parent's context, so they stay out; the rest is kept under the step
       onLive: (ev) => { if (KEPT.has(ev.type)) log('engine', { ...ev, step: o.step }, runId); },
+      beforeTool: (tool, input) => onBeforeTool(o.step, tool, input),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process; any other engine keeps `maxUsd`.
     const live = o.usdRoom !== undefined && deps.providers?.facts(provider)?.conversation === 'reins';
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({ ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()) });
+    announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider);
     const session: EngineSession = {
       sessionId: s.sessionId,
       async turn(text) {
@@ -850,6 +899,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     });
     chose = undefined;   // a resume's `make` puts the saved record back
     const r = make(opts);
+    announce('', mainLine().provider, mainLine().modelId);
     run = r;
     for (const c of queue.splice(0)) r.queueCard(c, 'steer');
     const save = () => store.saveSnapshot(rid, withChose(r.snapshot()));
@@ -983,7 +1033,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let held: AbortController | undefined;
   function start(work: () => Promise<void>) {
     const c = held = new AbortController();
-    const begun = () => { held = undefined; return work(); };
+    let waited = false;
+    const begun = () => { held = undefined; if (waited) log('queue_ended', { queued: false }); return work(); };
     worker = (deps.parallel?.hold ? deps.parallel.hold(id, begun, c.signal) : begun())
       // A refused identity write is plain words (its text is never repeated); anything else keeps the old note.
       .catch((e) => {
@@ -998,7 +1049,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         closeQuestions('the work ended');
         refresh();
       });
-    if (held) log('note', { text: 'Waiting for a free slot.' });
+    if (held) { waited = true; log('note', { text: 'Waiting for a free slot.', queued: true }); }
   }
 
   const closingAck = () => conflict('The session is closing.');

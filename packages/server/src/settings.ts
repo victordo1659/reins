@@ -63,7 +63,7 @@ export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: 
   return SETTINGS[key].valid(v) ? (v as (typeof SETTINGS)[K]['default']) : SETTINGS[key].default;
 }
 
-export const editCap = (store: Store): number => Math.min(Math.max(readSetting(store, 'edits.maxBytes'), 65_536), 16_777_216);
+export const editCap = (db: Store): number => Math.min(Math.max(readSetting(db, 'edits.maxBytes'), 65_536), 16_777_216);
 
 export const readJobSettings = (store: Store): JobSettings => ({
   ceiling: readSetting(store, 'jobs.ceiling'),

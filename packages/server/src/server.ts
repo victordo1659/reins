@@ -18,6 +18,8 @@ import type { Mods, Runner, SendWithKey } from './mods/types.js';
 import type { ProviderStatus } from './run-checks.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, usdOf, type RunSpec } from './parallel.js';
 import { lastEnd } from './parallel-fix.js';
+import { activeStyle } from './agents.js';
+import { parallelTimings, sessionTimings } from './timings.js';
 import { createWave, isWave, settled, waitsOn, waveReport, type FixDeps } from './parallel-wave.js';
 import { addWorktrees, cleanRun, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, type GitDeps, type RunDeps } from './parallel-run.js';
 import { createJobQueue } from './job-queue.js';
@@ -306,7 +308,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     ask: (sessionId, q) => sessions.get(sessionId)?.question({ kind: 'gate', ...q }) ?? Promise.resolve(null),
   };
   const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
-  const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
     if (row.type !== 'status' || (row.data as { status?: string }).status !== 'idle') return;
@@ -812,6 +814,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
           const r = await parse(req);
           return 'fail' in r ? r.fail : createParallelRun(r.b);
         }
+      } else if (req.method === 'GET' && pm[2] === 'timings') {
+        const run = o.store.listParallel().find((x) => x.id === pm[1]);
+        if (!run) return fail(404, 'No such parallel run.');
+        const at = Date.now();
+        return ok(parallelTimings(run.tasks.map((t) => sessionTimings(o.store.readLog(t.sessionId), at)), at));
       } else if (req.method === 'POST') {
         const run = o.store.listParallel().find((x) => x.id === pm[1]);
         if (!run) return fail(404, 'No such parallel run.');
@@ -848,6 +855,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (!/^\d+$/.test(after)) return fail(400, 'after must be a sequence number.');
         return ok({ rows: o.store.readLog(s.id,Number(after)) });
       }
+      if (req.method === 'GET' && m[2] === 'timings') return ok(sessionTimings(o.store.readLog(s.id), Date.now()));
       const cwd = s.info().cwd;
       if (req.method === 'GET' && m[2] === 'branch') return ok({ branch: await branchOf(cwd, children()) });
       if (req.method === 'GET' && m[2] === 'changes') {
