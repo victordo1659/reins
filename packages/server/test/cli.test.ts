@@ -1,5 +1,5 @@
 // reins check / print / doctor (plan 15b 2.7), in-process.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -82,5 +82,18 @@ describe('reins', () => {
     const r = await cli(['run', path.join(EXAMPLES, 'upload-retry.reins.md'), '--provider', 'codex']);
     expect(r.code).toBe(1);
     expect(r.err).toContain('No provider `codex` is installed.');
+  });
+});
+
+describe('the entry guard', () => {
+  it('a first argument that is not a path (the desktop app gets a flag there) does not stop the import', async () => {
+    const was = process.argv[1];
+    process.argv[1] = '--smoke';
+    try {
+      vi.resetModules();
+      await expect(import('../src/cli.js')).resolves.toHaveProperty('main');
+    } finally {
+      process.argv[1] = was!;
+    }
   });
 });

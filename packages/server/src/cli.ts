@@ -233,7 +233,11 @@ async function dispatch(argv: string[], io: Io, c: { home: string; dir: string; 
   return 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+// argv[1] is not always a path (a packaged app gets its first flag there): a name that does not resolve is not this file.
+const isEntry = (): boolean => {
+  try { return !!process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return false; }
+};
+if (isEntry()) {
   main(process.argv.slice(2), { stdout: process.stdout, stderr: process.stderr, stdin: process.stdin, env: process.env, fetch: globalThis.fetch }).then(
     (code) => { process.exitCode = code; },
     (e) => { process.stderr.write(`reins: ${e?.message ?? e}\n`); process.exitCode = 1; }

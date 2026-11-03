@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Reins as a desktop app: a Windows installer, a macOS .dmg and a Linux AppImage and .deb, built on each release tag. Double click, own window and icon, no Node needed. It still uses your own `claude` login. Builds are not signed yet, so Windows SmartScreen and macOS Gatekeeper warn on first run. The `desktop/` folder holds the shell. `reins` in the terminal works as before.
 - Parallel runs share one job queue: task sessions, installs and merge checks never run more than `jobs.ceiling` slots at once (default half the CPU cores, 2 to 16). Every machine-sized limit is a percentage clamped between a minimum and a maximum.
 - Programs listed in `jobs.limitApps` (set through `PUT /api/jobs/settings`) drop Reins to `jobs.limited` slots while they run. With none listed, Reins never checks running programs.
 - When CPU or RAM is short before a job starts, Reins asks Start or Wait; with auto-approve or a fenced run it starts the job anyway. Resume all now also starts tasks that never got a slot.
