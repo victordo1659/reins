@@ -56,6 +56,8 @@ export interface EngineHost {
   key?(p: ProviderManifest): KeyStatus;
   /** The wire calls this for every chunk it receives (`parseSse`'s third argument): the loop's stall timer. The loop sets it per call. */
   heartbeat?: () => void;
+  /** Called just before a tool the agent asked for runs, with its raw input (CLI: when the PreToolUse guard allows; loop: right before the call runs). Never throws into the engine. None: nothing is called. */
+  beforeTool?: (tool: string, input: unknown) => void;
 }
 
 /** The question a protocol wants answered before it starts a process in a folder, and what to say when it is not. */

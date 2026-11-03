@@ -21,6 +21,7 @@ export default function activate(api: Pick<ModApi, 'env' | 'registerProtocol'>):
       home: host.home,
       ...(host.model ? { model: host.model } : {}), ...(host.effort ? { effort: host.effort } : {}),
       onApprove: host.onApprove, onLive: host.onLive,
+      ...(host.beforeTool ? { beforeTool: host.beforeTool } : {}),
     }),
     probe: (_p, host) => probeClaude(findClaude(host.env)?.path ?? '', host.helperEnv),
     folderTrust: (cwd): FolderTrust | undefined => {

@@ -26,6 +26,8 @@ export interface ClaudeConfig {
   onApprove: (req: ToolRequest) => Promise<Decision>;
   /** Every engine event as it happens, for live output. */
   onLive?: (ev: EngineEvent) => void;
+  /** Called when the PreToolUse guard allows a tool, before Claude runs it. */
+  beforeTool?: (tool: string, input: unknown) => void;
   /** How long an interrupt may take before the process tree is killed (plan: 10 s). */
   interruptTimeoutMs?: number;
 }
@@ -82,6 +84,7 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
       return (opts.onApprove ?? cfg.onApprove)(via === undefined ? r : { ...r, via });
     },
     onEvent: emit,
+    ...(cfg.beforeTool ? { beforeTool: cfg.beforeTool } : {}),
   });
 
   // Settings, MCP config and the trust note go in as files: inline JSON breaks on Windows quoting.

@@ -774,6 +774,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
                 }
                 r = fresh;
               }
+              try { h.beforeTool?.(asked[i]!.name, parsed.get(asked[i]!)!.input); } catch { /* the host's own problem */ }
               const out = await runIt(r);
               if (!out) break;
               settle(asked[i]!, out.text, out.isError === true);
