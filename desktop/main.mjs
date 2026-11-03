@@ -1,0 +1,51 @@
+// Reins desktop: one window around the reins-ai server. The server's own `main` already takes `open` and `stop`,
+// so this file only decides what "open the app" means (load it in a window) and when to stop (window closed).
+import { app, BrowserWindow, shell } from 'electron';
+import path from 'node:path';
+import { URL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { Readable, Writable } from 'node:stream';
+
+const smoke = process.argv.includes('--smoke');
+const here = import.meta.dirname;
+const sink = (log) => new Writable({ write(chunk, _enc, done) { if (log) console.error(String(chunk).trimEnd()); done(); } });
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let win;
+let stop = () => {};
+const stopped = new Promise((resolve) => { stop = resolve; });
+
+async function start() {
+  const { main } = await import(pathToFileURL(path.join(here, 'stage', 'server', 'dist', 'cli.js')).href);
+  win = new BrowserWindow({
+    width: 1360, height: 860, minWidth: 900, minHeight: 600, show: false,
+    backgroundColor: '#0f0f11', title: 'Reins', autoHideMenuBar: true,
+    icon: path.join(here, 'build', 'icon.png'),
+  });
+  win.once('ready-to-show', () => win.show());
+  // Links to other sites go to the user's browser; the window only ever shows the local server.
+  const external = (url) => /^https?:/.test(url) && shell.openExternal(url);
+  win.webContents.setWindowOpenHandler(({ url }) => { external(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (new URL(url).origin !== new URL(win.webContents.getURL() || url).origin) { e.preventDefault(); external(url); }
+  });
+  if (smoke) win.webContents.once('did-finish-load', async () => {
+    const ok = await win.webContents.executeJavaScript(
+      `new Promise((r) => { let n = 0; const t = setInterval(() => { if (document.querySelector('#root')?.children.length || ++n > 100) { clearInterval(t); r(n <= 100); } }, 200); })`);
+    console.log(ok ? 'SMOKE OK' : 'SMOKE FAIL: the UI did not render');
+    app.exit(ok ? 0 : 1);
+  });
+  win.on('closed', () => { win = undefined; stop(); });
+  const code = await main([], {
+    stdout: sink(false), stderr: sink(true), stdin: Readable.from([]), env: process.env, fetch: globalThis.fetch,
+    open: (url) => win?.loadURL(url), stop: stopped,
+  });
+  // 0 with the window still open = a Reins server was already running and we opened its address: stay until the window closes.
+  if (code !== 0) app.exit(code);
+  else if (!win) app.quit();
+}
+
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('window-all-closed', () => stop());
+app.whenReady().then(start).catch((e) => { console.error(e); app.exit(1); });

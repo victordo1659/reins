@@ -9,7 +9,9 @@ npm i -g reins-ai
 reins                  # starts the app and opens your browser
 ```
 
-Needs **Node 22.12+** and [Claude Code](https://claude.com/claude-code) installed and logged in. Run `reins doctor` to check.
+Or take the desktop app (Windows, macOS, Linux) from the [latest release](https://github.com/dat999zx/reins/releases/latest): no Node needed. It is not signed yet, so your OS warns on first run.
+
+The npm route needs **Node 22.12+** and [Claude Code](https://claude.com/claude-code) installed and logged in. Run `reins doctor` to check.
 
 ## A playbook
 
