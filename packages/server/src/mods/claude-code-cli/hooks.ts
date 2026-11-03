@@ -11,7 +11,7 @@ export interface HookServerOptions {
   nonce: string;
   onApprove: (req: ToolRequest) => Promise<Decision>;
   onEvent: (ev: EngineEvent) => void;
-  /** Called after the guard allows a PreToolUse, before the reply. A throw is ignored. */
+  /** Called after the guard allows a PreToolUse, before the reply. Asked and located; the tool may still be refused or fail, confirm with its tool_result. A throw is ignored. */
   beforeTool?: (tool: string, input: unknown) => void;
 }
 

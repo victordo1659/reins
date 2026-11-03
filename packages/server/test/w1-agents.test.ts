@@ -1,5 +1,5 @@
 // W1 T5: agent identity rows, edit rows and the queue marker, written by the session.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +11,8 @@ import { usePack } from './pack-helper.js';
 usePack(); // the built-in step kinds are the default pack's mods
 
 const tmps: string[] = [];
-const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-w1a-')); tmps.push(d); return d; };
+// realpath.native expands a Windows 8.3 temp name, so the "outside the folder" cases are not refused by the `~1` rule instead.
+const tmp = () => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-w1a-'))); tmps.push(d); return d; };
 afterEach(() => { for (const d of tmps.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 
 async function until(f: () => boolean) {
@@ -27,7 +28,7 @@ const STYLE = {
 const LISTED: Record<string, string> = { 'claude-sonnet-5-5': 'Sonnet 5.5', m1: 'm1', m2: 'm2' };
 const describeModel: NonNullable<SessionDeps['describeModel']> = (_e, m) => ({ listed: m in LISTED, label: LISTED[m] ?? m });
 
-interface Opt { script?: TestTurn[]; agents?: boolean; hold?: Pick<NonNullable<SessionDeps['parallel']>, 'fenced' | 'capWords' | 'hold'> }
+interface Opt { script?: TestTurn[]; agents?: boolean; peers?: (sid: string) => string[]; hold?: Pick<NonNullable<SessionDeps['parallel']>, 'fenced' | 'capWords' | 'hold'> }
 function rig(o: Opt = {}) {
   const store = openStore(':memory:');
   const t = testEngine(o.script ?? []);
@@ -38,7 +39,7 @@ function rig(o: Opt = {}) {
     const s = openSession({
       store, makeEngine: t.makeEngine, dir, describeModel,
       ...(o.hold ? { parallel: o.hold } : {}),
-      ...(o.agents === false ? {} : { agents: { style: () => STYLE, defaultModel: () => 'claude-sonnet-5-5', peers: (x: string) => peers[x] ?? [x] } }),
+      ...(o.agents === false ? {} : { agents: { style: () => STYLE, defaultModel: () => 'claude-sonnet-5-5', peers: o.peers ?? ((x: string) => peers[x] ?? [x]) } }),
     }, row, true);
     return { s, cwd, sid };
   };
@@ -166,11 +167,49 @@ describe('agent_edit rows (spec tests 3 and 4)', () => {
   });
 });
 
+describe('announce is a record (review blocking 1, B)', () => {
+  it('a throwing peers lookup still lets a run with subagents finish and closes their engine sessions', async () => {
+    const x = rig({ script: [{}, {}, {}, {}, {}, {}], peers: () => { throw new Error('peers down'); } });
+    const h = x.open('s1');
+    await runWf(x, h, SUB_WF);
+    expect(x.rows('s1', 'run_finished')).toHaveLength(1);
+    expect(x.rows('s1', 'agent_started')).toHaveLength(0);
+    expect(x.t.opens.length).toBeGreaterThanOrEqual(3);
+    expect(x.t.closes).toBeGreaterThanOrEqual(3);
+  });
+
+  const ED = (to: string) => ({ tools: [{ tool: 'Edit', input: { file_path: 'a.ts', old_string: 'one', new_string: to }, preTool: true }] });
+  it('a second edit of the same agent does not read the log again', async () => {
+    const x = rig({ script: [ED('two'), {}, ED('three')] });
+    const h = x.open('s1');
+    fs.writeFileSync(path.join(h.cwd, 'a.ts'), 'one\n');
+    h.s.message('go');
+    await h.s.idle();
+    expect(x.data('s1', 'agent_edit')).toHaveLength(1);
+    const spy = vi.spyOn(x.store, 'readLog');
+    const reads = async (text: string) => { spy.mockClear(); h.s.message(text); await h.s.idle(); return spy.mock.calls.length; };
+    const plain = await reads('no edit'); // what a turn reads for itself
+    expect(await reads('again')).toBe(plain);
+    expect(x.data('s1', 'agent_edit')).toHaveLength(2);
+  });
+
+  it('a switch of provider on the same model id gives a new key', async () => {
+    const x = rig({ script: [ED('two'), ED('three')] });
+    const h = x.open('s1', undefined, 'claude-sonnet-5-5');
+    fs.writeFileSync(path.join(h.cwd, 'a.ts'), 'one\n');
+    h.s.message('go');
+    await h.s.idle();
+    x.store.updateSession('s1', { engine: 'other' });
+    h.s.message('again');
+    await h.s.idle();
+    expect(x.data('s1', 'agent_started').map((d) => [d.agent, d.provider])).toEqual([['sonnet-5-5-1', 'claude-code'], ['sonnet-5-5-2', 'other']]);
+  });
+});
+
 describe('queue marker (B4)', () => {
   it('a waiting hold logs the note with queued: true, then queue_ended when the work begins', async () => {
-    let go: (() => Promise<void>) | undefined;
     let free!: () => void;
-    const hold = (_s: string, work: () => Promise<void>) => new Promise<void>((res, rej) => { free = () => work().then(res, rej); go = work; });
+    const hold = (_s: string, work: () => Promise<void>) => new Promise<void>((res, rej) => { free = () => work().then(res, rej); });
     const x = rig({ hold: { fenced: () => false, capWords: () => undefined, hold }, script: [{}] });
     const h = x.open('s1');
     h.s.message('go');
@@ -180,7 +219,6 @@ describe('queue marker (B4)', () => {
     await until(() => x.rows('s1', 'queue_ended').length === 1);
     await h.s.idle();
     expect(x.data('s1', 'queue_ended')).toEqual([{ queued: false }]);
-    void go;
   });
 
   it('a hold that starts at once logs neither', async () => {

@@ -22,7 +22,6 @@ const start = async () => {
 const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, any>;
 const bundled = read(path.join(BUNDLED_MODS, 'agent-style-default', 'mod.json')).style as AgentStyleData;
 const mine = (extra: Record<string, unknown> = {}) => ({ reins: 1, id: 'my-look', kind: 'agent-style', version: '1.0.0', label: 'Mine', style: { name: 'bot-{n}', palette: ['#112233', '#445566'], cursor: { shape: 'M0 0L5 5Z', label: '{name}' } }, ...extra });
-const problems = (style: unknown) => styleProblems(style);
 
 describe('the agent-style kind', () => {
   it('the bundled mod loads and gives the look', async () => {
@@ -102,9 +101,9 @@ describe('the agent-style kind', () => {
   });
 
   it('styleProblems names each fault on its own line', () => {
-    expect(problems(bundled)).toEqual([]);
-    const bad = (s: Record<string, unknown>) => problems({ ...bundled, ...s });
-    expect(problems(undefined)).toHaveLength(1);
+    expect(styleProblems(bundled)).toEqual([]);
+    const bad = (s: Record<string, unknown>) => styleProblems({ ...bundled, ...s });
+    expect(styleProblems(undefined)).toHaveLength(1);
     expect(bad({ palette: ['red'] })).toHaveLength(1);
     expect(bad({ palette: [] })).toHaveLength(1);
     expect(bad({ palette: Array.from({ length: 33 }, () => '#aabbcc') })).toHaveLength(1);

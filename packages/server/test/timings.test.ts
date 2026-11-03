@@ -47,6 +47,16 @@ describe('queue', () => {
     expect(t.runs[0]).toMatchObject({ queuedMs: 4990, workMs: 60_000 });
     expect(t).toMatchObject({ queuedMs: 4990, workMs: 61_010, settled: 66_000 });
   });
+  it('a clock that steps back never gives a negative wait', () => {
+    const t = sessionTimings([
+      status(0, 'running'),
+      row(100, 'note', { text: 'Waiting for a free slot.', queued: true }),
+      row(50, 'queue_ended', { queued: false }),
+      row(60, 'run_started', {}, 'r1'),
+      row(160, 'run_finished', {}, 'r1'),
+    ], 200);
+    expect(t.runs[0]!.queuedMs).toBe(0);
+  });
   it('an unpaired wait ends at the next idle status', () => {
     const t = sessionTimings([...base, status(900, 'idle')], 5000);
     expect(t.queuedMs).toBe(890);

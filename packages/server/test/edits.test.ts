@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +8,8 @@ import { openStore } from '../src/store.js';
 
 const dirs: string[] = [];
 const tmp = () => {
-  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-edits-')));
+  // native: expands a Windows 8.3 temp name, so the outside and home cases are not refused by the `~1` rule instead
+  const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-edits-')));
   dirs.push(d);
   return d;
 };
@@ -74,6 +75,21 @@ describe('editOf: Edit', () => {
     expect(one.from).toBeUndefined();
   });
 
+  it('replace_all multiplies added and removed by the match count', () => {
+    const r = rig();
+    r.put('src/a.ts', 'dup\nx\ndup\ny\ndup\n');
+    const all = { file_path: 'src/a.ts', old_string: 'dup', new_string: 'a\nb', replace_all: true };
+    expect(r.run('Edit', all)).toEqual({ file: 'src/a.ts', kind: 'edit', from: 1, to: 5, added: 6, removed: 3 });
+    expect(r.run('MultiEdit', { file_path: 'src/a.ts', edits: [{ old_string: 'dup', new_string: 'q', replace_all: true }] })).toMatchObject({ from: 1, to: 5, added: 3, removed: 3 });
+  });
+
+  it('an empty old_string on a missing file is a create; on an existing file it is not', () => {
+    const r = rig();
+    expect(r.run('Edit', { file_path: 'src/new.ts', old_string: '', new_string: 'a\nb\n' })).toEqual({ file: 'src/new.ts', kind: 'create', from: 1, to: 2, added: 2, removed: 0 });
+    r.put('src/old.ts', 'z\n');
+    expect(r.run('Edit', { file_path: 'src/old.ts', old_string: '', new_string: 'a\n' })!.kind).toBe('edit');
+  });
+
   it('gives no range over maxBytes or for a binary file', () => {
     const r = rig();
     r.put('src/big.ts', 'x'.repeat(100) + '\nneedle\n');
@@ -113,9 +129,13 @@ describe('editOf: MultiEdit, NotebookEdit, others', () => {
     expect(miss.from).toBeUndefined();
   });
 
-  it('NotebookEdit gives no range', () => {
+  it('NotebookEdit gives no range and does not read the notebook', () => {
     const r = rig();
     r.put('src/n.ipynb', '{}');
+    const read = vi.spyOn(fs, 'readSync');
+    expect(r.run('NotebookEdit', { notebook_path: 'src/n.ipynb', new_source: 'x' })).toEqual({ file: 'src/n.ipynb', kind: 'edit', added: 1 });
+    expect(read).not.toHaveBeenCalled();
+    read.mockRestore();
     const e = r.run('NotebookEdit', { notebook_path: 'src/n.ipynb', new_source: 'x' })!;
     expect(e.file).toBe('src/n.ipynb');
     expect(e.from).toBeUndefined();

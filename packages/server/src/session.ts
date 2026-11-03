@@ -352,15 +352,21 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   const describe: DescribeModel = deps.describeModel ?? ((_e, m) => ({ listed: false, label: m }));
 
+  // Keys already announced, so an edit does not read the whole log; after a restart the first miss reads it.
+  const announced = new Map<string, string>();
+  const remember = (key: string, agent: string) => { announced.set(key, agent); return agent; };
   /**
    * The key of the agent `owner` ('' is the main line, else the step) on `modelId`: its `agent_started` row is logged the first time (W1 D3, D4).
    * `n` and the colour follow start order over the scope: every peer session of a parallel run, else this session's rows of the same run.
    */
   function announce(owner: string, provider: string, modelId: string): string {
     const step = owner === '' ? undefined : owner;
+    const key = `${runId}|${step}|${modelId}|${provider}`;
+    const seen = announced.get(key);
+    if (seen !== undefined) return seen;
     const started = (sid: string) => store.readLog(sid).filter((r) => r.type === 'agent_started');
-    const first = started(id).find((r) => r.runId === runId && (r.data as { step?: string }).step === step && (runId !== undefined || (r.data as { modelId?: string }).modelId === modelId));
-    if (first) return (first.data as { agent: string }).agent;
+    const first = started(id).find((r) => r.runId === runId && (r.data as { step?: string }).step === step && (runId !== undefined || ((r.data as { modelId?: string }).modelId === modelId && (r.data as { provider?: string }).provider === provider)));
+    if (first) return remember(key, (first.data as { agent: string }).agent);
     const peers = deps.agents?.peers(id) ?? [id];
     // ponytail: a full readLog per peer per start; index the agent_started rows if a long parallel run makes this slow
     const scope = peers.length > 1 ? peers.flatMap((sid) => started(sid)) : started(id).filter((r) => r.runId === runId);
@@ -371,7 +377,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const style = deps.agents?.style();
     const look = style ? lookOf(style, slug, n, scope.length + 1) : undefined;
     log('agent_started', { agent, slug, name: look?.name ?? agent, provider, modelId, ...(step !== undefined ? { step } : {}), ...(look ? { colour: look.colour, cursor: look.cursor } : {}) }, runId);
-    return agent;
+    return remember(key, agent);
   }
   /** The main line's provider and model as announced: the session's model, else the provider's default, else the provider id. */
   const mainLine = () => {
@@ -384,8 +390,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     try {
       const e = editOf(cwd, dir, tool, input, editCap(store));
       if (!e) return;
+      const main = mainLine();
       const agent = owner === ''
-        ? announce('', mainLine().provider, mainLine().modelId)
+        ? announce('', main.provider, main.modelId)
         : (store.readLog(id).find((r) => r.type === 'agent_started' && r.runId === runId && (r.data as { step?: string }).step === owner)?.data as { agent?: string } | undefined)?.agent;
       if (agent === undefined) return;
       log('agent_edit', { agent, ...(owner === '' ? {} : { step: owner }), ...e }, runId);
@@ -623,7 +630,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const live = o.usdRoom !== undefined && deps.providers?.facts(provider)?.conversation === 'reins';
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({ ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()) });
-    announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider);
+    try { announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
     const session: EngineSession = {
       sessionId: s.sessionId,
       async turn(text) {
@@ -899,7 +906,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     });
     chose = undefined;   // a resume's `make` puts the saved record back
     const r = make(opts);
-    announce('', mainLine().provider, mainLine().modelId);
+    try { const main = mainLine(); announce('', main.provider, main.modelId); } catch { /* a record; it never blocks the run */ }
     run = r;
     for (const c of queue.splice(0)) r.queueCard(c, 'steer');
     const save = () => store.saveSnapshot(rid, withChose(r.snapshot()));

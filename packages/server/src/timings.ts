@@ -20,6 +20,12 @@ const dataOf = (r: LogRow): Data => (r.data && typeof r.data === 'object' ? (r.d
 const sum = (ivs: Iv[]) => ivs.reduce((n, [a, b]) => n + Math.max(0, b - a), 0);
 const span = (started: number, ended: number | undefined, at: number): Span => ({ started, ...(ended === undefined ? {} : { ended }), workMs: Math.max(0, (ended ?? at) - started) });
 
+/** The first row after index `i` that `ok` accepts, without copying the tail. */
+function findAfter(rows: LogRow[], i: number, ok: (r: LogRow) => boolean): LogRow | undefined {
+  for (let k = i + 1; k < rows.length; k++) if (ok(rows[k]!)) return rows[k];
+  return undefined;
+}
+
 /** The union of the intervals, so overlapping pauses count once. */
 function merge(ivs: Iv[]): Iv[] {
   const out: Iv[] = [];
@@ -36,7 +42,7 @@ function queuedIntervals(rows: LogRow[], at: number): Iv[] {
   const out: Iv[] = [];
   rows.forEach((r, i) => {
     if (r.type !== 'note' || dataOf(r).queued !== true) return;
-    const fin = rows.slice(i + 1).find((x) => x.type === 'queue_ended' || (x.type === 'status' && ['idle', 'closed'].includes(String(dataOf(x).status))));
+    const fin = findAfter(rows, i, (x) => x.type === 'queue_ended' || (x.type === 'status' && ['idle', 'closed'].includes(String(dataOf(x).status))));
     out.push([r.ts, fin?.ts ?? at]);
   });
   return out;
@@ -54,7 +60,7 @@ function runTiming(runId: string, rows: LogRow[], queued: Iv[], prevStart: numbe
   const pauses: Iv[] = [];
   rows.forEach((r, i) => {
     if (r.type === 'run_paused' && mainLine(r)) {
-      pauses.push([r.ts, rows.slice(i + 1).find((x) => x.type === 'run_resumed' && mainLine(x))?.ts ?? limit]);
+      pauses.push([r.ts, findAfter(rows, i, (x) => x.type === 'run_resumed' && mainLine(x))?.ts ?? limit]);
     } else if (r.type === 'run_detached') {
       pauses.push([r.ts, rows[i + 1]?.ts ?? limit]);
     }
@@ -69,9 +75,8 @@ function runTiming(runId: string, rows: LogRow[], queued: Iv[], prevStart: numbe
   rows.forEach((r, i) => {
     if (r.type !== 'step_started') return;
     const d = dataOf(r), step = String(d.step), track = d.track === undefined ? undefined : String(d.track);
-    const later = rows.slice(i + 1);
-    const next = later.find((x) => x.type === 'step_started' && dataOf(x).track === d.track && !((dataOf(x).parents as unknown[] | undefined) ?? []).includes(step));
-    const fin = next ?? (track === undefined ? undefined : later.find((x) => x.type === 'track_ended' && dataOf(x).track === d.track));
+    const next = findAfter(rows, i, (x) => x.type === 'step_started' && dataOf(x).track === d.track && !((dataOf(x).parents as unknown[] | undefined) ?? []).includes(step));
+    const fin = next ?? (track === undefined ? undefined : findAfter(rows, i, (x) => x.type === 'track_ended' && dataOf(x).track === d.track));
     steps.push({ step, ...(track === undefined ? {} : { track }), ...span(r.ts, fin?.ts ?? ended, at) });
   });
 
@@ -85,7 +90,7 @@ function runTiming(runId: string, rows: LogRow[], queued: Iv[], prevStart: numbe
     const endsStep = (x: LogRow) => (x.type === 'subagent_result' && dataOf(x).step === step) || (x.type === 'track_ended' && dataOf(x).track === step);
     const starts = rows.map((x, i) => [x, i] as const).filter(([x]) => startsStep(x));
     if (!starts.length) agents.push({ agent, step, ...span(r.ts, ended, at) });
-    for (const [x, i] of starts) agents.push({ agent, step, ...span(x.ts, rows.slice(i + 1).find(endsStep)?.ts ?? ended, at) });
+    for (const [x, i] of starts) agents.push({ agent, step, ...span(x.ts, findAfter(rows, i, endsStep)?.ts ?? ended, at) });
   }
 
   // D20: a group entry takes the tracks started while one of its members is still live.
@@ -114,7 +119,7 @@ function runTiming(runId: string, rows: LogRow[], queued: Iv[], prevStart: numbe
     };
   });
 
-  return { runId, ...span(started, ended, at), workMs: Math.max(0, limit - started - pausedMs), queuedMs: wait ? wait[1] - wait[0] : 0, pausedMs, steps, agents, groups };
+  return { runId, ...span(started, ended, at), workMs: Math.max(0, limit - started - pausedMs), queuedMs: wait ? Math.max(0, wait[1] - wait[0]) : 0, pausedMs, steps, agents, groups };
 }
 
 export function sessionTimings(rows: LogRow[], at: number): SessionTiming {
