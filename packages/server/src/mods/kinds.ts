@@ -1,4 +1,5 @@
 import { CARDS, COND_PARAM_KEYS, COND_PARAM_LOOKS, CONDS, dataBlock, hasHiddenChars, ROW_CLASSES, turnNames, viewShapeProblem } from '@reins/core';
+import { styleProblems } from '../agents.js';
 import { RESERVED_BODY } from '../loop/wire-util.js';
 import { questionRefusal } from '../questions/index.js';
 import { Registry } from './registry.js';
@@ -446,4 +447,11 @@ registerKind({
     }
     return () => { undoView(); undoMod(); };
   },
+});
+
+// How agents are named and drawn. Data only (no code): the style sits in the manifest; the registry holds the mod, activeStyle picks one.
+registerKind({
+  id: 'agent-style',
+  validate: (raw, { id }) => (raw.main !== undefined ? [`\`${id}\`: an agent-style mod is data only; it cannot have code (\`main\`).`] : styleProblems(raw.style).map((p) => `\`${id}\`: ${p}`)),
+  activate: record,
 });

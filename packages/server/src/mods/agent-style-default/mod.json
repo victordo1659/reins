@@ -1,0 +1,13 @@
+{
+  "reins": 1,
+  "id": "agent-style-default",
+  "kind": "agent-style",
+  "version": "1.0.0",
+  "label": "Agent look",
+  "description": "How agents are named and drawn: the model and a number, a colour from the palette, a pointer with the name",
+  "style": {
+    "name": "{slug}-{n}",
+    "palette": ["#5b8def", "#e0795a", "#4fb68a", "#c48ad8", "#d9b44a", "#4cb3c4", "#e46f9a", "#8f9bb0"],
+    "cursor": { "shape": "M3 2L3 19L8 14L12 22L15 21L11 13L18 13Z", "label": "{name}" }
+  }
+}
