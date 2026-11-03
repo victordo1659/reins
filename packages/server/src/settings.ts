@@ -49,6 +49,8 @@ export const SETTINGS = {
   'jobs.redirects': { default: 2, valid: isCount },
   // Most times a run auto-answers a paused run with resume before it answers stop. Whole number 0 to 10.
   autoResumes: { default: 3, valid: isCount },
+  // Largest file (bytes) the edit-range reader opens before an agent's edit; read through editCap, which clamps it.
+  'edits.maxBytes': { default: 2_097_152, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
   // Programs that, while running, lower the slots to jobs.limited. Empty is off: no limiting and no process list.
   'jobs.limitApps': {
     default: [] as string[],
@@ -60,6 +62,8 @@ export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: 
   const v = store.getSetting(key);
   return SETTINGS[key].valid(v) ? (v as (typeof SETTINGS)[K]['default']) : SETTINGS[key].default;
 }
+
+export const editCap = (store: Store): number => Math.min(Math.max(readSetting(store, 'edits.maxBytes'), 65_536), 16_777_216);
 
 export const readJobSettings = (store: Store): JobSettings => ({
   ceiling: readSetting(store, 'jobs.ceiling'),
