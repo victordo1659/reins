@@ -322,11 +322,8 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
         <Wires graph={g} rects={rects} {...(disc && start && { disc: { x: start.x + disc.x, y: start.y + disc.y } })} {...(sw !== undefined && { selected: sw })} went={taken} flows={flows} />
         {g.nodes.map((n) => {
           const p = at(n), k = keyOf(n.key), s = steps.get(n.key);
-          return (
-            <div key={n.key} style={{ position: 'absolute', left: p.x, top: p.y, width: NODE_W }}>
-              <NodeFace n={n} sel={!!k && sel.has(k)} {...(s && { step: s })} />
-            </div>
-          );
+          // NodeFace positions itself (div.cv-node, position: absolute): a wrapper that also offsets it put every node at twice its place
+          return <NodeFace key={n.key} n={{ ...n, x: p.x, y: p.y }} sel={!!k && sel.has(k)} {...(s && { step: s })} />;
         })}
       </div>
       <p id="sx-help" className="sx-sr">Up and Down move between nodes. Alt with Up and Down moves a node. Arrows pan the view. Delete removes, Shift+F10 opens the menu.</p>
