@@ -28,6 +28,15 @@ export type StatusRule = {
   attempts?: string; cursor?: true; gate?: true; opens?: true;
   label?: { model: string; name: string; when?: StatusWhen };
 };
+/** Where a kind sits on the canvas (W2). `family`: the family's default kind id; `menu` only on that default; the menu order is the view's `order`. `disc`: the node has the model disc and the diamond port. */
+export type NodeView = {
+  family: string;
+  menu?: { label: string; hint: string };
+  variant?: string;
+  ports?: { out?: string; yes?: string; no?: string; fail?: string; back?: string };
+  leavesLoop?: true;
+  disc?: true;
+};
 export type KindView = {
   kind: string; order: number; colour: 'soft' | 'hard' | 'gate' | 'loop' | 'verify' | 'hand' | 'mem' | 'mine';
   icon?: 'round'; // the palette card's mark is a circle
@@ -52,6 +61,7 @@ export type KindView = {
   status?: Partial<Record<RunEventType, StatusRule>>;
   // events of this kind that draw no row at all
   hidden?: RunEventType[];
+  node?: NodeView;
 };
 
 export const USD_ERROR = 'USD must be an amount above 0, like 2.50. Leave it empty for no USD limit.';

@@ -5091,6 +5091,12 @@
  "conds": [
   {
    "label": "you approve",
+   "menu": {
+    "label": "You approve",
+    "hint": "It pauses and shows you the result",
+    "top": true
+   },
+   "gateOnly": true,
    "fresh": {
     "t": "approve"
    },
@@ -5098,6 +5104,11 @@
   },
   {
    "label": "tests pass",
+   "menu": {
+    "label": "Tests pass",
+    "hint": "The playbook's test command",
+    "top": true
+   },
    "fresh": {
     "t": "tests"
    },
@@ -5105,6 +5116,11 @@
   },
   {
    "label": "command passes",
+   "menu": {
+    "label": "A command passes",
+    "hint": "Like your tests",
+    "top": true
+   },
    "fresh": {
     "t": "cmd",
     "cmd": "npm run lint"
@@ -5117,6 +5133,11 @@
   },
   {
    "label": "LLM says",
+   "menu": {
+    "label": "AI says yes",
+    "hint": "A second AI judges the result",
+    "top": true
+   },
    "fresh": {
     "t": "llm",
     "q": "the plan covers every requirement"
@@ -5148,6 +5169,11 @@
   },
   {
    "label": "diff > N lines",
+   "menu": {
+    "label": "Changes: more than N lines",
+    "hint": "Limits the size of a change",
+    "top": true
+   },
    "fresh": {
     "t": "diff",
     "n": 300
@@ -5160,6 +5186,11 @@
   },
   {
    "label": "touches files",
+   "menu": {
+    "label": "Changes: touches files",
+    "hint": "Limits the place of a change",
+    "top": true
+   },
    "fresh": {
     "t": "touches",
     "glob": "migrations/**"

@@ -1924,6 +1924,10 @@
   },
   {
    "kind": "subagent",
+   "node": {
+    "family": "phase",
+    "variant": "Another model"
+   },
    "order": 110,
    "colour": "mine",
    "slice": "own",

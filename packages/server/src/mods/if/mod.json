@@ -11,6 +11,7 @@
   "provides": { "kinds": ["if"], "ops": ["IF"] },
   "view": {
     "kind": "if",
+    "node": { "family": "gate", "ports": { "yes": "yes", "no": "not yet" } },
     "order": 60,
     "colour": "loop",
     "group": "kids+else",

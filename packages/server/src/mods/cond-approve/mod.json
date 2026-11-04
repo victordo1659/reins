@@ -10,6 +10,6 @@
   "pack": "default",
   "provides": { "conditions": ["approve"] },
   "view": {
-    "approve": { "label": "you approve", "fresh": { "t": "approve" } }
+    "approve": { "label": "you approve", "menu": { "label": "You approve", "hint": "It pauses and shows you the result", "top": true }, "gateOnly": true, "fresh": { "t": "approve" } }
   }
 }

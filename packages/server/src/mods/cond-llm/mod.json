@@ -10,6 +10,6 @@
   "pack": "default",
   "provides": { "conditions": ["llm"] },
   "view": {
-    "llm": { "label": "LLM says", "fresh": { "t": "llm", "q": "the plan covers every requirement" }, "param": { "key": "q", "look": "str" } }
+    "llm": { "label": "LLM says", "menu": { "label": "AI says yes", "hint": "A second AI judges the result", "top": true }, "fresh": { "t": "llm", "q": "the plan covers every requirement" }, "param": { "key": "q", "look": "str" } }
   }
 }

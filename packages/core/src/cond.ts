@@ -49,7 +49,7 @@ export const COND_PARAM_KEYS = ['cmd', 'q', 'n', 'glob'] as const;
 export const COND_PARAM_LOOKS = ['code', 'str', 'num', 'pill'] as const;
 export interface CondParam { key: (typeof COND_PARAM_KEYS)[number]; look: (typeof COND_PARAM_LOOKS)[number]; optional?: true }
 /** What the editor needs to offer an atom: its menu words, a new atom, and the box. Plain data; a mod gives it in its manifest, never in code. */
-export interface CondView { label: string; fresh: { t: string; [field: string]: string | number | boolean }; param?: CondParam }
+export interface CondView { label: string; fresh: { t: string; [field: string]: string | number | boolean }; param?: CondParam; menu?: { label: string; hint: string; top?: true }; gateOnly?: true }
 
 /** One condition atom. Core registers none: each is a mod (the default pack's are under packages/server/src/mods/cond-*), added with `registerCondition`. */
 export interface CondType<C extends { t: string } = any> {

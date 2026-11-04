@@ -10,6 +10,6 @@
   "pack": "default",
   "provides": { "conditions": ["cmd"] },
   "view": {
-    "cmd": { "label": "command passes", "fresh": { "t": "cmd", "cmd": "npm run lint" }, "param": { "key": "cmd", "look": "code" } }
+    "cmd": { "label": "command passes", "menu": { "label": "A command passes", "hint": "Like your tests", "top": true }, "fresh": { "t": "cmd", "cmd": "npm run lint" }, "param": { "key": "cmd", "look": "code" } }
   }
 }

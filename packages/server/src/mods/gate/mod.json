@@ -11,6 +11,7 @@
   "provides": { "kinds": ["gate"], "ops": ["GATE"], "events": ["gate_paused"] },
   "view": {
     "kind": "gate",
+    "node": { "family": "gate", "menu": { "label": "Check", "hint": "Go on only when something is true" }, "ports": { "yes": "yes", "no": "pauses for you" } },
     "order": 40,
     "colour": "gate",
     "fields": [],

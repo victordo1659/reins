@@ -1,4 +1,4 @@
-import { CARDS, COND_PARAM_KEYS, COND_PARAM_LOOKS, CONDS, dataBlock, hasHiddenChars, ROW_CLASSES, turnNames, viewShapeProblem } from '@reins/core';
+import { CARDS, COND_PARAM_KEYS, COND_PARAM_LOOKS, CONDS, dataBlock, hasHiddenChars, menuProblem, ROW_CLASSES, turnNames, viewShapeProblem } from '@reins/core';
 import { styleProblems } from '../agents.js';
 import { RESERVED_BODY } from '../loop/wire-util.js';
 import { questionRefusal } from '../questions/index.js';
@@ -303,8 +303,10 @@ const words = (v: unknown, n: number) => isStr(v) && v.length <= n;
 
 /** The editor data of a condition: `{ label, fresh, param? }`. `param.key` is one of the four fields the editor knows how to set. */
 const condEntry = (name: string, e: Record<string, unknown>): string | undefined => {
-  const extra = entryKeys(e, ['label', 'fresh', 'param']);
-  if (extra !== undefined) return `has \`${plain(extra)}\`, which is not part of a condition's view (label, fresh, param).`;
+  const extra = entryKeys(e, ['label', 'fresh', 'param', 'menu', 'gateOnly']);
+  if (extra !== undefined) return `has \`${plain(extra)}\`, which is not part of a condition's view (label, fresh, param, menu, gateOnly).`;
+  if (e.menu !== undefined) { const p = menuProblem(e.menu, 'has a `menu` that', true); if (p) return p; }
+  if (e.gateOnly !== undefined && e.gateOnly !== true) return 'has a `gateOnly` that is not true.';
   if (!words(e.label, MAX_WORDS)) return `needs a \`label\` of at most ${MAX_WORDS} characters.`;
   const f = e.fresh;
   if (!isObj(f) || f.t !== name || !Object.values(f).every((x) => typeof x === 'string' || typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x)))) {

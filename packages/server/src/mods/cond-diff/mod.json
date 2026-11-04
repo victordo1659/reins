@@ -10,6 +10,6 @@
   "pack": "default",
   "provides": { "conditions": ["diff"] },
   "view": {
-    "diff": { "label": "diff > N lines", "fresh": { "t": "diff", "n": 300 }, "param": { "key": "n", "look": "num" } }
+    "diff": { "label": "diff > N lines", "menu": { "label": "Changes: more than N lines", "hint": "Limits the size of a change", "top": true }, "fresh": { "t": "diff", "n": 300 }, "param": { "key": "n", "look": "num" } }
   }
 }

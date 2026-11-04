@@ -10,6 +10,6 @@
   "pack": "default",
   "provides": { "conditions": ["tests"] },
   "view": {
-    "tests": { "label": "tests pass", "fresh": { "t": "tests" } }
+    "tests": { "label": "tests pass", "menu": { "label": "Tests pass", "hint": "The playbook's test command", "top": true }, "fresh": { "t": "tests" } }
   }
 }

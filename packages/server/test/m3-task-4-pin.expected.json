@@ -2150,6 +2150,17 @@
  "views": [
   {
    "kind": "gate",
+   "node": {
+    "family": "gate",
+    "menu": {
+     "label": "Check",
+     "hint": "Go on only when something is true"
+    },
+    "ports": {
+     "yes": "yes",
+     "no": "pauses for you"
+    }
+   },
    "order": 40,
    "colour": "gate",
    "fields": [],
@@ -2177,6 +2188,13 @@
   },
   {
    "kind": "if",
+   "node": {
+    "family": "gate",
+    "ports": {
+     "yes": "yes",
+     "no": "not yet"
+    }
+   },
    "order": 60,
    "colour": "loop",
    "group": "kids+else",
