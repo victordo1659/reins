@@ -65,12 +65,11 @@ export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel:
       >
         <span className="cv-tile" aria-hidden><Icon name={start ? 'play' : glyphOf(view)} /></span>
         <span className="cv-txt">
-          <span className="cv-fam">{label}</span>
           {named && <b className="cv-title">{named}</b>}
-          {sub && <span className="cv-sub">{sub}</span>}
+          {!start && <span className="cv-sub"><b className="cv-fam">{label}</b>{sub && ` · ${sub}`}</span>}
           {n.never && <span className="cv-sub">never runs</span>}
         </span>
-        {start && <span className="cv-disc" title={model}>{model}</span>}
+        {start && <span className="cv-disc" title={model} data-l={model?.[0]}>{model}</span>}
         {view.node?.disc && <span className="cv-diamond" aria-hidden />}
         <span className="sx-st">
           {info && <StepChips i={info} badged={lit} />}

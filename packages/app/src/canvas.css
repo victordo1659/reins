@@ -8,12 +8,18 @@
   background: color-mix(in srgb, var(--c, var(--t2)) 16%, var(--raised)); }
 .cv-tile .ico { width: 20px; height: 20px; }
 .cv-txt { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
-.cv-fam { font-size: 11px; color: var(--t2); letter-spacing: .02em; }
-.cv-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cv-fam { font-weight: 600; color: var(--c, var(--t2)); }
+.cv-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; }
 .cv-sub { font-size: 11.5px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cv-start { width: 168px; --c: var(--t2); }
-.cv-disc { position: absolute; right: 12px; bottom: 8px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--t2); }
-.cv-diamond { position: absolute; left: 50%; top: -5px; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); background: var(--raised); box-shadow: 0 0 0 1px var(--line2); }
+.cv-start { --c: var(--brand); }
+/* the model disc: a round tile under Start; the wires leave from its diamond (DISC in Wires.tsx is the place of that diamond) */
+.cv-disc { position: absolute; left: 50%; top: 150px; width: 120px; margin-left: -60px; padding-top: 64px; text-align: center; white-space: nowrap; font-size: 11px; line-height: 1.3; color: var(--t2); }
+.cv-disc::before { content: attr(data-l); position: absolute; top: 0; left: 50%; display: grid; place-items: center; box-sizing: border-box; width: 56px; height: 56px; margin-left: -28px; border-radius: 50%; font-size: 20px; font-weight: 700; color: var(--mine); background: var(--raised);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--mine) 60%, var(--line2)); }
+.cv-disc::after { content: ''; position: absolute; top: -7px; left: 50%; box-sizing: border-box; width: 10px; height: 10px; margin-left: -5px; border-radius: 3px; transform: rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
+.cv-diamond { position: absolute; left: 50%; bottom: -5px; box-sizing: border-box; width: 10px; height: 10px; margin-left: -5px; border-radius: 3px; transform: rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
+.cv-wire[data-wk='disc'] { opacity: .35; }
+.cv-wire[data-wk='disc'].sx-on { opacity: 1; }
 .cv-face[data-never] { opacity: .55; }
 .cv-face .sx-st { position: absolute; right: 12px; top: 8px; display: flex; gap: 4px; font-size: 11px; }
 
@@ -22,14 +28,14 @@
 .cv-port:hover, .cv-port:focus-visible { box-shadow: 0 0 0 2px var(--t1); outline: none; }
 .cv-port[data-port='in'] { left: -6px; top: 34px; }
 .cv-port[data-port='out'] { right: -6px; top: 34px; }
-.cv-port[data-port='yes'] { right: -6px; top: 18px; }
-.cv-port[data-port='no'] { right: -6px; top: 50px; }
+.cv-port[data-port='yes'] { right: -6px; top: 23px; }
+.cv-port[data-port='no'] { right: -6px; top: 45px; }
 .cv-port[data-port='fail'] { left: 120px; bottom: -6px; box-shadow: 0 0 0 1.5px var(--bad); }
 .cv-plus { position: absolute; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; color: var(--t2); background: var(--pop); box-shadow: 0 0 0 1px var(--line2); opacity: 0; cursor: pointer; }
 .cv-plus .ico { width: 11px; height: 11px; }
 .cv-plus[data-port='out'] { right: -34px; top: 31px; }
-.cv-plus[data-port='yes'] { right: -34px; top: 15px; }
-.cv-plus[data-port='no'] { right: -34px; top: 47px; }
+.cv-plus[data-port='yes'] { right: -34px; top: 20px; }
+.cv-plus[data-port='no'] { right: -34px; top: 42px; }
 .cv-face:hover .cv-plus, .cv-face:focus-within .cv-plus, .cv-plus:focus-visible { opacity: 1; }
 .cv-plus:hover { color: var(--t1); }
 
@@ -44,6 +50,9 @@
 .cv-face[data-ended='stopped'], .cv-face[data-ended='failed'] { box-shadow: var(--hi), inset 4px 0 0 var(--bad), 0 0 0 1px var(--line2); }
 .cv-face[data-ended='paused'] { box-shadow: var(--hi), inset 4px 0 0 var(--need), 0 0 0 1px var(--line2); }
 .cv-node .sx-livelog { margin: -4px 6px 2px; }
+.cv-node .sx-livelog .act { flex: 1 1 100%; min-width: 0; }
+.cv-node .sx-livelog .act input { flex: 1 1 0; min-width: 0; }
+.cv-node .sx-livelog .act button { flex: none; }
 .cv-wire.sx-went { stroke: var(--run); }
 
 @media (prefers-reduced-motion: no-preference) {

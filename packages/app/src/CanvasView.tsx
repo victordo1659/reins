@@ -23,7 +23,16 @@ export const keyAct = (e: { key: string; ctrl: boolean; shift: boolean; alt: boo
   return act && ACTS.includes(act) ? act : undefined;
 };
 
-export type CanvasEdit = { lay?: (l: Layout) => Layout; then?: (applied: boolean) => void; structural?: true };
+// The camera a playbook opens with: 100 %, the first nodes at the left (Start left of centre), the first row in the upper half so what hangs under Start shows.
+// A graph that fits in the pane is centred instead (Fit's own camera). 44 px stay clear at the top and 48 at the bottom (the zoom toolbar).
+export function openCam(all: Rect, first: Rect[], view: { w: number; h: number }, pad = 32): Cam {
+  const f = fitBounds(all, { w: view.w, h: view.h - 92 }, 24);
+  if (f.zoom >= 1) return { ...f, y: f.y + 44 };
+  const a = boundsOf(first)!;
+  return { zoom: 1, x: Math.max(pad, (view.w - a.w) / 2) - a.x, y: view.h * 0.4 - (a.y + a.h / 2) };
+}
+
+export type CanvasEdit ={ lay?: (l: Layout) => Layout; then?: (applied: boolean) => void; structural?: true };
 const ARROW: Record<string, Pt> = { ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 } };
 const PAN = 40, DRAG_PX = 4;
 const gridPx = (z: number) => { let s = 22 * z; while (s < 12) s *= 2; return s; }; // dots never closer than 12 px
@@ -50,7 +59,6 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   const [panning, setPanning] = useState(false);
   const [menu, setMenu] = useState<{ t: MenuTarget; id: string; at: Pt; opener: HTMLElement }>();
   const [drag, setDrag] = useState<{ w: Workflow; at: ReadonlyMap<string, Pt> }>({ w, at: NONE }); // where the user dragged nodes; it holds until the model changes
-  const [disc, setDisc] = useState<Pt>();   // where the model disc sits on Start, from Start's corner
   const gesture = useRef<() => void>(undefined);
   useEffect(() => () => gesture.current?.(), []);
   const set = (c: Cam) => { camRef.current = c; setCam(c); };
@@ -74,16 +82,17 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     const r = size(), f = fitBounds(b, { w: r.width, h: r.height - 92 }, 24);
     commit({ ...f, y: f.y + 44 }); // 44 px clear at the top and 48 at the bottom (the zoom toolbar): no node ends under either
   };
-  useLayoutEffect(() => { if (!saved) fit(); }, []);
+  useLayoutEffect(() => {
+    if (saved || !view.current) return;
+    const b = boundsOf([...rects.values()]);
+    if (!b) return;
+    const r = size();
+    commit(openCam(b, order.slice(0, 4).map((k) => rects.get(k)!), { w: r.width, h: r.height }));
+  }, []);
   // A node is a tab stop of its own only for the arrow walk: the canvas is one tab stop.
   useLayoutEffect(() => {
     for (const el of view.current!.querySelectorAll<HTMLElement>(NODE)) if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
-    const d = view.current!.querySelector('.cv-disc'), s = view.current!.querySelector('.cv-start');
-    if (!d || !s) return;
-    const db = d.getBoundingClientRect(), sb = s.getBoundingClientRect(), z = camRef.current.zoom;
-    const p = { x: Math.round((db.left + db.width / 2 - sb.left) / z), y: Math.round((db.top + db.height / 2 - sb.top) / z) };
-    setDisc((o) => (o && o.x === p.x && o.y === p.y ? o : p));
-  }, [g, moved]);
+  }, [g]);
 
   const elOf = (id: string) => view.current!.querySelector<HTMLElement>(id === '' ? '.cv-start' : `.blk[data-id="${CSS.escape(id)}"]`);
   // The model changes asynchronously (edit -> server print -> new w); focus goes where an operation said, once the new nodes are on the page.
@@ -311,15 +320,15 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   const pairs = new Set((went ?? []).map((p) => `${p.from}>${p.to}`));
   const taken = new Set(g.wires.filter((x) => pairs.has(`${x.from}>${x.to}`)).map((x) => x.key));
   const flows = (x: GWire) => taken.has(x.key) && !!status.live?.current.includes(x.to);   // a taken wire carries flow while the run is on its target
-  const start = rects.get('');
-  const sw = [...sel].find((k) => k.startsWith('k:'))?.slice(2);
+  const lit = new Set(g.nodes.filter((n) => { const k = keyOf(n.key); return k !== undefined && sel.has(k); }).map((n) => n.key));
+  const sw =[...sel].find((k) => k.startsWith('k:'))?.slice(2);
 
   return (
     <div ref={view} className={cx('sx-view', panning && 'sx-panning')} role="region" aria-label="Workspace" aria-describedby="sx-help" tabIndex={0}
       style={{ backgroundPosition: `${cam.x}px ${cam.y}px`, backgroundSize: `${gridPx(cam.zoom)}px ${gridPx(cam.zoom)}px` }}
       onKeyDown={keydown} onContextMenu={contextmenu} onPointerDown={down} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}>
       <div className="sx-world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})` }}>
-        <Wires graph={g} rects={rects} {...(disc && start && { disc: { x: start.x + disc.x, y: start.y + disc.y } })} {...(sw !== undefined && { selected: sw })} went={taken} flows={flows} />
+        <Wires graph={g} rects={rects} lit={lit} {...(sw !== undefined && { selected: sw })} went={taken} flows={flows} />
         {g.nodes.map((n) => {
           const p = at(n), k = keyOf(n.key), s = steps.get(n.key);
           // NodeFace positions itself (div.cv-node, position: absolute): a wrapper that also offsets it put every node at twice its place
