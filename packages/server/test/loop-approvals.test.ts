@@ -133,7 +133,7 @@ describe('the shell asks (4.5 step 4)', () => {
     expect(approvals(res.events!)).toEqual([{ type: 'hook', event: 'approve', tool: SHELL, decision: 'deny', reason: NO }]);
     expect(ofType(res.events!, 'refusal')).toHaveLength(0);
     expect(ofType(res.events!, 'hook').filter((e) => e.event === 'pre-tool')).toHaveLength(0);
-    expect(ofType(res.events!, 'tool_result')).toEqual([{ type: 'tool_result', tool: SHELL, output: NO }]);
+    expect(ofType(res.events!, 'tool_result')).toEqual([expect.objectContaining({ type: 'tool_result', tool: SHELL, output: NO })]);
   });
 
   it('a no with no message uses the default words', async () => {
@@ -400,7 +400,7 @@ describe('interrupt', () => {
     expect(Date.now() - at).toBeLessThan(1000);
     expect(res.text).toBe('');
     expect(res.isError).toBeUndefined();
-    expect(res.events).toContainEqual({ type: 'tool_result', tool: SHELL, output: INTERRUPTED });
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: SHELL, output: INTERRUPTED }));
     expect(await until(() => !alive(own) && !alive(child), 5000)).toBe(true);
     r.push({ text: 'again' });
     expect((await s.turn('hi')).text).toBe('again');
@@ -430,8 +430,8 @@ describe('interrupt', () => {
     expect(pendingCards).not.toHaveBeenCalled();
     expect(queued).toEqual(['stays queued']);
     expect(res.text).toBe('');
-    expect(res.events).toContainEqual({ type: 'tool_result', tool: 'Write', output: INTERRUPTED });
-    expect(res.events).toContainEqual({ type: 'tool_result', tool: 'Read', output: INTERRUPTED });
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Write', output: INTERRUPTED }));
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Read', output: INTERRUPTED }));
     expect(approvals(res.events!)).toEqual([]);
     // The host closes a tool question when the turn ends (session.ts closeQuestions): its answer is then a deny. A yes that comes later is no better.
     answer({ behavior: 'allow' });
@@ -880,7 +880,7 @@ describe('an interrupt at the moment of the answer', () => {
     const res = await s.turn('go');
     await sleep(200);
     expect(res.text).toBe('');
-    expect(res.events).toContainEqual({ type: 'tool_result', tool, output: INTERRUPTED });
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool, output: INTERRUPTED }));
     if (tool === 'Edit') expect(fs.readFileSync(marker(), 'utf8')).toBe('one\n');
     else expect(fs.existsSync(marker())).toBe(false);
     r.host.onLive = (e) => void r.live.push(e);
@@ -1012,7 +1012,7 @@ describe.each(WIRES)('cards: a faulty host and many cards, on %s', (wireId) => {
     const { r, res } = await cardsOf(pending as () => unknown);
     expect(res.text).toBe('done');
     expect(toolResults(r.fake.requests[1]!.body)).toEqual([{ id: 'a', content: `File not found: ${MISSING}` }]);
-    expect(res.events).not.toContainEqual({ type: 'tool_result', tool: 'Read', output: INTERRUPTED });
+    expect(res.events).not.toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Read', output: INTERRUPTED }));
     expect(ofType(res.events!, 'hook').filter((e) => e.event === 'post-tool').map((e) => e.decision)).toEqual([decision]);
     expect(ofType(res.events!, 'card_delivered')).toHaveLength(delivered);
     expect(textsAfterTools(r.fake.requests[1]!.body)).toHaveLength(delivered);
