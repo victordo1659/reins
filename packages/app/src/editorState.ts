@@ -2,9 +2,9 @@ import type { Cond, LinkKind, Step } from '@reins/core';
 import { get, put } from './api.js';
 import { CARD_KINDS, KINDS } from './canvasKinds.js';
 import { COND_VIEWS } from './condKinds.js';
-import type { Density } from './fold.js';
 import { ZOOM, type Cam, type Pt } from './surface.js';
 
+export type Density = 'compact' | 'full';
 export type { Pt };
 export type Loose = { key: string; at: Pt; step: Step }; // one subtree parked on the surface; never in the file
 export type Layout = { script?: Pt; loose?: Loose[]; free?: Record<string, Pt> }; // free: saved places of the steps behind the end, by step id

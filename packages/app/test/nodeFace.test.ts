@@ -142,6 +142,18 @@ describe('unknown and empty', () => {
   function first(): GNode { return find(gUp, (x) => x.role === 'step' && x.key !== ''); }
 });
 
+describe('the editor mounts the canvas', () => {
+  const src = fs.readFileSync(new URL('../src/TextTab.tsx', import.meta.url), 'utf8');
+  it('TextTab imports neither Workspace nor Palette, and mounts Canvas with the session model disc', () => {
+    expect(src).not.toMatch(/from '\.\/(Workspace|Palette)\.js'/);
+    expect(src).toMatch(/from '\.\/CanvasView\.js'/);
+    expect(src).toContain('DiscCtx.Provider');
+  });
+  it('the deleted files are gone', () => {
+    for (const f of ['BlocksPane.tsx', 'LinkLayer.tsx', 'arrows.ts', 'Palette.tsx', 'useDrag.ts', 'gesture.ts', 'fold.ts', 'Workspace.tsx']) expect(fs.existsSync(new URL(`../src/${f}`, import.meta.url)), f).toBe(false);
+  });
+});
+
 describe('ported from the old block face', () => {
   it('the glyph follows the colour and the shape, never the kind name', () => {
     const node = find(gUp, (n) => n.role === 'step' && n.key !== '');

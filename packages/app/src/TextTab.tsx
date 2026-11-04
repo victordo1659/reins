@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Diagnostic, StepKind, Workflow } from '@reins/core';
-import { addStep, deleteSteps, newId, setCond } from './blocks.js';
+import { addStep, deleteSteps, newId } from './blocks.js';
 import { stepHook } from './commandBar.js';
 import { FULL, pruneLayout, removeLoose, STATE_MAX, stateBytes } from './arrange.js';
 import { stepIds, stepKey, withoutNested, type Key } from './selection.js';
-import { freshCond } from './condKinds.js';
 import { ApiError, get, post, put } from './api.js';
-import type { Density } from './fold.js';
 import { restoreFile, restoreStep, type CanvasView, type EditorState, type Layout, type Tab } from './editorState.js';
 import { headingColour, highlight, lineOffset } from './highlight.js';
 import { emptyHistory, push, redo, undo } from './history.js';
@@ -16,14 +14,11 @@ import { firstRowOf, PHASE, sameSteps, type RunView } from './runState.js';
 import type { Actions } from './rows.js';
 import { BlockPanel, WorkflowPanel } from './BlockPanel.js';
 import { flatSteps } from './canvas.js';
-import { KINDS } from './canvasKinds.js';
-import { Workspace, type EditOpts } from './Workspace.js';
-import { Palette } from './Palette.js';
-import { Pop } from './Pop.js';
+import { Canvas } from './CanvasView.js';
+import { DiscCtx } from './NodeFace.js';
 import { endedLine, lineStates, scopeGroups } from './playbookShell.js';
 import { Icon } from './icons.js';
 import { ShareButton, shareName } from './ShareWorkflow.js';
-import type { Start } from './useDrag.js';
 import { ENDED, StatusCtx } from './StepChips.js';
 import { asked } from './liveLog.js';
 import { EARLIER } from './FeedView.js';
@@ -35,6 +30,8 @@ interface Preview {
   workflow?: Workflow; reformats?: boolean; text?: string;
   for?: string; // the text this preview was made for
 }
+
+export type EditOpts = { lay?: (l: Layout) => Layout; then?: (applied: boolean) => void; structural?: true };
 
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const WAIT = 'Still applying the last change. Try again.';
@@ -61,8 +58,6 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   const [stepId, setStepId] = useState<string | undefined>();
   const [lay, setLay] = useState<Layout>({});
   const [sels, setSels] = useState<Set<Key>>(new Set());
-  const [density, setDensity] = useState(restore?.density); // saved per project; neither Compact nor Expanded is the normal look
-  const dense = (d: Density) => { const n = density === d ? undefined : d; setDensity(n); onState({ density: n }); };
   const [titleSel, setTitleSel] = useState(false); // the stack's title is selected: its panel (task, budget, always) shows
   // the selection follows the primary step; a multi-selection survives edits, minus steps that no longer exist
   useEffect(() => {
@@ -94,7 +89,6 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   // The stored per-workflow view. A ref, so two writes in one tick (a camera and a layout) never overwrite each other.
   const canvas = useRef(restore?.canvas);
   const hist = useRef(emptyHistory()); // lives here, so it is gone after a reload and after the Chat tab unmounts this
-  const press = useRef<Start | undefined>(undefined); // the workspace's drag engine, for the palette beside it
   const setView = (path: string, patch: Partial<CanvasView>) => {
     canvas.current = { ...canvas.current, [path]: { ...canvas.current?.[path], ...patch } };
     onState({ canvas: canvas.current });
@@ -344,14 +338,6 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   const visual = view !== 'text';
   const sel = stepId && prev?.workflow ? flatSteps(prev.workflow.steps).find((s) => s.id === stepId) : undefined;
 
-  // The slot is checked before edit(): a declined rewrite confirm or a busy editor must not show this note.
-  const cond = (t: string) => {
-    if (!sel || !KINDS[sel.kind]?.line.includes('cond')) return setMsg('Select a wait until, repeat until or if block first.');
-    if (sel.cond && 'a' in sel.cond) return setMsg('This condition has and / or / not: drop a card on one part of it, or edit it in Code.');
-    const fresh = freshCond(t);
-    if (fresh) edit((w) => setCond(w, sel.id, [], fresh));
-  };
-
   const fileName = file === null ? '' : file.split(/[\\/]/).at(-1);
   // clean: a short word in the toolbar; with problems: the list hangs under the toolbar (css)
   const diagnostics = (
@@ -363,7 +349,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     </ul>
   );
   const states = useMemo(() => (showStatus && prev?.workflow ? lineStates(flatSteps(prev.workflow.steps), run.steps) : new Map<number, string>()), [showStatus, prev?.workflow, run.steps]);
-  const onTitle = (e: SyntheticEvent) => e.target instanceof Element && e.target.closest('.sx-hat > b') !== null;
+  const onTitle = (e: SyntheticEvent) => e.target instanceof Element && e.target.closest('.cv-start') !== null;
   const pickTitle = () => { setSels(new Set()); setStepId(undefined); setTitleSel(true); };
 
   const problemCount = file !== null ? prev?.diagnostics.length ?? 0 : 0;
@@ -399,19 +385,10 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
         </div>, slot)}
       <section className="editor">
         <div className="ebar">
-          {file !== null && visual && prev?.workflow && (
-            <Pop icon="plus" text="Add step" label="Add step" role="dialog">{(close) => <Palette onAdd={add} onCond={cond} press={press} close={close} />}</Pop>
-          )}
           <div className="seg" role="tablist" aria-label="Playbook view">
             <button role="tab" aria-selected={view === 'blocks'} onClick={() => onView('blocks')}>Visual</button>
             <button role="tab" aria-selected={view === 'text'} onClick={() => onView('text')}>Code</button>
           </div>
-          {visual && (
-            <div className="seg" role="group" aria-label="How much each step shows">
-              <button aria-pressed={density === 'compact'} onClick={() => dense('compact')}>Compact</button>
-              <button aria-pressed={density === 'full'} onClick={() => dense('full')}>Expanded</button>
-            </div>
-          )}
           {file !== null && <><b className="sx-wfname" title={fileName}>{fileName}</b>{dirty && <span className="dirty" title="Unsaved changes" role="img" aria-label="unsaved changes"> ●</span>}</>}
           <span className="grow" />
           {words && <span className="sx-ended-words" role={run.live || run.open.length > 0 ? undefined : 'status'} title={words}>{words}</span>}
@@ -440,10 +417,11 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                 }}>
                 <StatusCtx.Provider value={{ status: run.steps, show: showStatus, ended, ...(run.thinking !== undefined ? { thinking: run.thinking } : {}),
                   ...(showStatus && run.live ? { live: { stepOf: run.stepOf, open: run.open, current: run.current, asking: asked(run.open, run.current), sess, answer: act.answer, onChat } } : {}) }}>
-                  <Workspace key={file} density={density} w={prev.workflow} steps={prev.steps} diags={prev.diagnostics} text={prev.for ?? text} sel={sels} primary={stepId}
-                    rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} press={press} cam={canvas.current?.[file]?.cam} lay={lay}
+                  <DiscCtx.Provider value={sessionModel?.label.replace(/ \(session\)$/, '')}>
+                  <Canvas key={file} w={prev.workflow} sel={sels} primary={stepId} cam={canvas.current?.[file]?.cam} lay={lay}
                     onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onLayout={setLayout} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
                     onFollow={showStatus && run.live ? setFollowing : undefined} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
+                  </DiscCtx.Provider>
                 </StatusCtx.Provider>
                 {sels.size > 1 ? (
                   <aside className="bpanel" aria-label="Selection panel">

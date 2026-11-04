@@ -1,4 +1,4 @@
-export type ActName = 'delete' | 'select' | 'moveUp' | 'moveDown' | 'nestIn' | 'nestOut' | 'undo' | 'redo' | 'escape' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'fit' | 'selectAll' | 'copy' | 'cut' | 'paste' | 'duplicate' | 'menu' | 'park' | 'detach' | 'attach' | 'putEnd' | 'editInText' | 'showInChat' | 'deleteLink' | 'focusPrev' | 'focusNext' | 'extendPrev' | 'extendNext' | 'nudge' | 'pan';
+export type ActName = 'delete' | 'select' | 'moveUp' | 'moveDown' | 'undo' | 'redo' | 'escape' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'fit' | 'duplicate' | 'menu' | 'park' | 'editInText' | 'showInChat' | 'deleteLink' | 'focusPrev' | 'focusNext' | 'pan';
 // 'positioned' is a free or loose block (it answers the block keys too); 'view' is the viewport itself
 export type On = 'block' | 'positioned' | 'link' | 'view' | 'any';
 type Row = { key: string; ctrl?: true; shift?: true; alt?: true; on: On; act: ActName };
@@ -17,20 +17,12 @@ export const KEYS: ReadonlyArray<Row> = [
   { key: ' ', on: 'block', act: 'select' },
   { key: 'ArrowUp', alt: true, on: 'block', act: 'moveUp' },
   { key: 'ArrowDown', alt: true, on: 'block', act: 'moveDown' },
-  { key: 'ArrowRight', alt: true, on: 'block', act: 'nestIn' },
-  { key: 'ArrowLeft', alt: true, on: 'block', act: 'nestOut' },
   { key: 'ArrowUp', on: 'block', act: 'focusPrev' },
   { key: 'ArrowDown', on: 'block', act: 'focusNext' },
-  { key: 'ArrowUp', shift: true, on: 'block', act: 'extendPrev' },
-  { key: 'ArrowDown', shift: true, on: 'block', act: 'extendNext' },
-  ...['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].flatMap((key): Row[] => [{ key, alt: true, on: 'positioned', act: 'nudge' }, { key, on: 'view', act: 'pan' }]),
+  ...['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].map((key): Row => ({ key, on: 'view', act: 'pan' })),
   { key: 'z', ctrl: true, on: 'any', act: 'undo' },
   { key: 'z', ctrl: true, shift: true, on: 'any', act: 'redo' },
   { key: 'y', ctrl: true, on: 'any', act: 'redo' },
-  { key: 'a', ctrl: true, on: 'any', act: 'selectAll' },
-  { key: 'c', ctrl: true, on: 'any', act: 'copy' },
-  { key: 'x', ctrl: true, on: 'any', act: 'cut' },
-  { key: 'v', ctrl: true, on: 'any', act: 'paste' },
   { key: 'd', ctrl: true, on: 'any', act: 'duplicate' },
   { key: 'Escape', on: 'any', act: 'escape' },
   { key: 'ContextMenu', on: 'any', act: 'menu' },

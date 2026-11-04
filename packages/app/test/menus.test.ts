@@ -3,37 +3,34 @@ import { itemsFor, MENUS, type Item, type MenuCtx } from '../src/menus.js';
 
 const ctx = (c: Partial<MenuCtx> = {}): MenuCtx => ({ count: 1, topLevel: true, free: false, isEnd: false, clip: false, ran: false, ...c });
 const acts = (items: Item[]) => items.map((i) => (i === '-' ? '-' : i.act));
+const GONE = ['copy', 'cut', 'paste', 'selectAll', 'detach', 'attach', 'putEnd'];
 
 describe('menus', () => {
-  it('a block gets the edit items, park and Edit in Code', () => {
-    expect(acts(itemsFor('block', ctx()))).toEqual(['duplicate', 'copy', 'cut', 'delete', '-', 'park', 'detach', '-', 'editInText']);
+  it('a block gets duplicate, delete, park and Edit in Code', () => {
+    expect(acts(itemsFor('block', ctx()))).toEqual(['duplicate', 'delete', '-', 'park', '-', 'editInText']);
   });
   it('Edit in Text is single only; several blocks keep the rest and the separators stay tidy', () => {
-    expect(acts(itemsFor('block', ctx({ count: 3 })))).toEqual(['duplicate', 'copy', 'cut', 'delete', '-', 'park']);
+    expect(acts(itemsFor('block', ctx({ count: 3 })))).toEqual(['duplicate', 'delete', '-', 'park']);
   });
-  it('a stack block can be detached; a free block put back; the end and nested ones neither', () => {
-    expect(acts(itemsFor('block', ctx()))).toContain('detach');
-    expect(acts(itemsFor('block', ctx()))).not.toContain('attach');
-    expect(acts(itemsFor('block', ctx({ free: true })))).toContain('attach');
-    expect(acts(itemsFor('block', ctx({ free: true })))).not.toContain('detach');
+  it('a free block cannot be parked', () => {
     expect(acts(itemsFor('block', ctx({ free: true })))).not.toContain('park');
-    for (const c of [ctx({ topLevel: false }), ctx({ isEnd: true }), ctx({ count: 2 })]) {
-      expect(acts(itemsFor('block', c))).not.toContain('detach');
-      expect(acts(itemsFor('block', c))).not.toContain('attach');
+  });
+  it('the items D27 removes are in no menu', () => {
+    for (const t of Object.keys(MENUS) as Array<keyof typeof MENUS>) for (const c of [ctx(), ctx({ free: true }), ctx({ clip: true })]) {
+      for (const a of acts(itemsFor(t, c))) expect(GONE).not.toContain(a);
     }
   });
-  it('a loose block can be put into the script, and cannot be parked', () => {
-    expect(acts(itemsFor('loose', ctx()))).toEqual(['duplicate', 'copy', 'cut', 'delete', '-', 'putEnd']);
+  it('a loose block can be duplicated and deleted', () => {
+    expect(acts(itemsFor('loose', ctx()))).toEqual(['duplicate', 'delete']);
   });
   it('a link can be deleted or opened in Text', () => {
     expect(acts(itemsFor('link', ctx()))).toEqual(['deleteLink', 'editInText']);
   });
-  it('the surface offers Paste only with a clipboard', () => {
-    expect(acts(itemsFor('surface', ctx()))).toEqual(['selectAll', '-', 'fit', 'zoomReset']);
-    expect(acts(itemsFor('surface', ctx({ clip: true })))).toEqual(['paste', 'selectAll', '-', 'fit', 'zoomReset']);
+  it('the surface offers Fit and Reset zoom', () => {
+    expect(acts(itemsFor('surface', ctx()))).toEqual(['fit', 'zoomReset']);
   });
   it('Show in Chat is offered for one block that ran, before Edit in Text, and is an ActName'  , () => {
-    expect(acts(itemsFor('block', ctx({ ran: true })))).toEqual(['duplicate', 'copy', 'cut', 'delete', '-', 'park', 'detach', '-', 'showInChat', 'editInText']);
+    expect(acts(itemsFor('block', ctx({ ran: true })))).toEqual(['duplicate', 'delete', '-', 'park', '-', 'showInChat', 'editInText']);
     expect(acts(itemsFor('block', ctx()))).not.toContain('showInChat');
     expect(acts(itemsFor('block', ctx({ ran: true, count: 2 })))).not.toContain('showInChat');
     const item = itemsFor('block', ctx({ ran: true })).find((i) => i !== '-' && i.act === 'showInChat');

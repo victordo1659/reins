@@ -202,9 +202,9 @@ describe('setLink on a fork', () => {
     expect(flatSteps(f.steps).find((s) => s.id === 'r')!.links.filter((l) => l.kind === 'on-fail').map((l) => l.to)).toEqual(['y']);
   });
   it('an old file with a `next:` line on a phase still draws its arrow, and removeLinks deletes it', async () => {
-    const { linksToDraw } = await import('../src/arrows.js');
+    const { graphOf } = await import('../src/graph.js');
     const w = parseWorkflow(`---\nreins: 1\nname: demo\nbudget: { turns: 10, minutes: 30 }\nalways: []\n---\n\n## phase a\nnext: b\n\n## phase b\n`).workflow!;
-    expect(linksToDraw(w, new Map()).arrows.map((a) => [a.from, a.kind, a.to])).toEqual([['a', 'next', 'b']]);
+    expect(graphOf(w).wires.filter((x) => x.link).map((a) => [a.from, a.link!.kind, a.to])).toEqual([['a', 'next', 'b']]);
     expect(nexts(removeLinks(w, [{ from: 'a', index: 0 }]), 'a')).toEqual([]);
   });
 });

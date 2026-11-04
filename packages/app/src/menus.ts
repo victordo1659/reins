@@ -6,8 +6,6 @@ export type Item = { label: string; act: ActName; hint?: string; when?: (c: Menu
 
 const edit: Item[] = [
   { label: 'Duplicate', act: 'duplicate', hint: 'Ctrl+D' },
-  { label: 'Copy', act: 'copy', hint: 'Ctrl+C' },
-  { label: 'Cut', act: 'cut', hint: 'Ctrl+X' },
   { label: 'Delete', act: 'delete', hint: 'Del' },
   '-',
 ];
@@ -16,18 +14,13 @@ export const MENUS: Record<MenuTarget, Item[]> = {
   block: [
     ...edit,
     { label: 'Park (leaves the playbook)', act: 'park', when: (c) => !c.free },
-    { label: 'Detach as free block', act: 'detach', when: (c) => c.count === 1 && c.topLevel && !c.free && !c.isEnd },
-    { label: 'Put back in the stack', act: 'attach', when: (c) => c.free },
     '-',
     { label: 'Show in Chat', act: 'showInChat', when: (c) => c.count === 1 && c.ran },
     { label: 'Edit in Code', act: 'editInText', when: (c) => c.count === 1 },
   ],
-  loose: [...edit, { label: 'Put into script at the end', act: 'putEnd' }],
+  loose: [...edit],
   link: [{ label: 'Delete link', act: 'deleteLink', hint: 'Del' }, { label: 'Edit in Code', act: 'editInText' }],
   surface: [
-    { label: 'Paste', act: 'paste', hint: 'Ctrl+V', when: (c) => c.clip },
-    { label: 'Select all', act: 'selectAll', hint: 'Ctrl+A' },
-    '-',
     { label: 'Fit view', act: 'fit', hint: 'Shift+1' },
     { label: 'Reset zoom', act: 'zoomReset', hint: 'Ctrl+0' },
   ],

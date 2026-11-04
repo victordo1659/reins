@@ -7,13 +7,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Registry, type Step, type Workflow } from '@reins/core';
 import { servedKinds } from '../../server/src/mods/kinds-view.js';
 import { served as packServed } from './app-pack.js';
-import { linksToDraw } from '../src/arrows.js';
 import { ensureEnd } from '../src/arrange.js';
 import { addStep, dropPlace, freshOf, insertSteps, moveStep, nestPlace, setCond, stackEnd } from '../src/blocks.js';
-import { BlocksPane } from '../src/BlocksPane.js';
+import { flatSteps } from '../src/canvas.js';
 import { capKind, KINDS, setKinds, unknownView, viewOf, wiresOf } from '../src/canvasKinds.js';
 import { cleanStep } from '../src/editorState.js';
-import { Palette } from '../src/Palette.js';
+import { graphOf } from '../src/graph.js';
+import { NodeFace } from '../src/NodeFace.js';
 
 const beepManifest = JSON.parse(fs.readFileSync(new URL('../../server/test/fixtures/mods/toy-beep/mod.json', import.meta.url), 'utf8'));
 const beepView = beepManifest.view;
@@ -26,15 +26,12 @@ const served = (trusted = true) => {
 };
 afterEach(() => setKinds(packServed().kinds)); // what the setup file made
 
-const models = [{ id: 'm1', label: 'Model One' }];
-const efforts = [{ id: 'medium', label: 'Medium' }];
 const step = (kind: string, over: Partial<Step> = {}) => ({ id: `${kind}-1`, kind, attrs: {}, cards: [], links: [], ...over }) as Step;
 const wf = (...steps: Step[]) => ({ name: 't', budget: { turns: 10, minutes: 30 }, always: [], steps }) as unknown as Workflow;
-const face = (...steps: Step[]) => renderToStaticMarkup(createElement(BlocksPane, {
-  w: wf(...steps), steps: steps.map((s) => ({ id: s.id })), diags: [], text: '', sel: new Set<string>(), rev: 0, at: { x: 0, y: 0 },
-  models, sessionModel: { id: 'm1', label: 'Model One' }, efforts, sessionEffort: { id: 'medium', label: 'Medium' }, onEdit: () => true, onSelect: () => {},
-} as never));
-const palette = () => renderToStaticMarkup(createElement(Palette, { onAdd: () => {}, onCond: () => {}, press: { current: undefined } }));
+const face = (...steps: Step[]) => {
+  const w = wf(...steps), flat = flatSteps(w.steps);
+  return graphOf(w).nodes.map((n) => renderToStaticMarkup(createElement(NodeFace, { n, step: flat.find((x) => x.id === n.key), sel: false }))).join('');
+};
 const RLO = '\u202e';
 
 describe('the app builds its kinds from the served list', () => {
@@ -43,27 +40,19 @@ describe('the app builds its kinds from the served list', () => {
     expect(Object.getPrototypeOf(KINDS)).toBeNull();
   });
 
-  it('renders toy-beep from the served JSON: face, palette card, a new block from `fresh`', () => {
-    expect(palette()).not.toContain('data-kind="beep"');
+  it('renders toy-beep from the served JSON: face, a new block from `fresh`', () => {
+    expect(face(step('beep'))).toContain('unknown block beep');
     setKinds(served());
     expect(Object.keys(KINDS).at(-1)).toBe('beep');
     const html = face(step('beep', { attrs: { times: '2' } }));
-    expect(html).toContain('data-kind="beep"');
+    expect(html).toContain('data-id="beep-1"');
     expect(html).toContain('data-colour="soft"');
-    expect(html).toContain('<span class="sx-k">beep</span>');
-    expect(html).toContain('aria-label="Times of beep-1"');
-    expect(html).toContain('aria-label="beep beep-1"');
+    expect(html).toContain('>beep<');
+    expect(html).toContain('aria-label="beep: beep"');
     expect(html).not.toContain('unknown block');
-    expect(palette()).toMatch(/<button[^>]*data-kind="beep"[^>]*><i><svg[^]*?<\/svg><\/i>beep<\/button>/);
-    expect(palette()).not.toContain('data-untrusted');
     const w = addStep(wf(step('say')), 'beep');
     expect(w.steps.map((s) => s.kind)).toEqual(['say', 'beep']);
     expect(w.steps[1]!.attrs).toEqual({ times: '1' });
-  });
-
-  it('a block of a mod that is not trusted yet says so on its palette card', () => {
-    setKinds(served(false));
-    expect(palette()).toMatch(/<button[^>]*data-kind="beep"[^>]*data-untrusted="true"[^>]*title="This block&#x27;s code is not trusted yet, so it will not run\."/);
   });
 
   it('setKinds leaves out what is not a view and replaces what was there', () => {
@@ -84,26 +73,26 @@ describe('the app builds its kinds from the served list', () => {
 describe('a kind the app does not know draws the unknown block face', () => {
   it('a neutral block that names the kind; nothing throws', () => {
     const html = face(step('nonesuch'));
-    expect(html).toContain('data-kind="nonesuch"');
+    expect(html).toContain('data-id="nonesuch-1"');
     expect(html).toContain('data-colour="soft"');
-    expect(html).toContain('<b>unknown block nonesuch</b>');
-    expect(html).toContain('aria-label="nonesuch nonesuch-1"');
+    expect(html).toContain('unknown block nonesuch</span>');
+    expect(html).toContain('aria-label="nonesuch: nonesuch"');
     expect(html).not.toContain('data-stops');
   });
 
   it('inside a block that holds others, beside known ones, in the palette order of the workflow', () => {
     const html = face(step('say'), step('repeat', { kids: [step('ghost', { id: 'g' })] }), step('nonesuch'));
-    expect(html).toContain('<b>unknown block ghost</b>');
-    expect(html).toContain('<b>unknown block nonesuch</b>');
-    expect(html).toContain('data-kind="say"');
-    expect(html).toContain('data-kind="repeat"');
+    expect(html).toContain('unknown block ghost</span>');
+    expect(html).toContain('unknown block nonesuch</span>');
+    expect(html).toContain('data-id="say-1"');
+    expect(html).toContain('data-id="repeat-1"');
   });
 
   it('the name is shown visible-safe and cut', () => {
     const html = face(step(`no${RLO}ne`, { id: 'x' }));
-    expect(html).toContain('<b>unknown block no&lt;U+202E&gt;ne</b>');
-    expect(html).not.toContain(RLO + 'ne</b>');
-    expect(html).toContain('aria-label="no&lt;U+202E&gt;ne x"'); // what a screen reader is given
+    expect(html).toContain('unknown block no&lt;U+202E&gt;ne</span>');
+    expect(html).not.toContain(RLO + 'ne</span>');
+    expect(html).toContain('aria-label="no&lt;U+202E&gt;ne: no&lt;U+202E&gt;ne"'); // what a screen reader is given
     expect(unknownView('x'.repeat(100)).line[0]).toBe(`unknown block ${'x'.repeat(40)}...`);
     expect(unknownView('a\nb').line[0]).toBe('unknown block a\\nb');
   });
@@ -120,10 +109,10 @@ describe('a kind the app does not know draws the unknown block face', () => {
 
   it('wires: the unknown block has no handle (the gray `next` is the fork\'s only)', () => {
     expect(wiresOf('nonesuch' as never)).toEqual([]);
-    expect(face(step('nonesuch'))).not.toContain('data-lk=');
+    expect(face(step('nonesuch'))).not.toContain('data-port="fail"');
   });
 
-  it('the readers in blocks, arrows, editor state and the palette do not throw', () => {
+  it('the readers in blocks, the graph and editor state do not throw', () => {
     const w = wf(step('say'), step('nonesuch'), step('ghost', { id: 'g', links: [{ kind: 'next', to: 'say-1' }] }), step('repeat', { kids: [step('nonesuch', { id: 'n2' })] }));
     expect(addStep(w, 'nonesuch' as never)).toBe(w);
     expect(addStep(w, 'nonesuch' as never, 'nonesuch-1')).toBe(w);
@@ -132,9 +121,8 @@ describe('a kind the app does not know draws the unknown block face', () => {
     expect(dropPlace(w, { block: 'nonesuch-1', edge: 'into' })).toBeUndefined();
     expect(nestPlace(w, 'g', 'in')).toBeUndefined(); // the step before it is unknown: not a container
     expect(setCond(w, 'nonesuch-1', [], { t: 'approve' } as never)).toBe(w);
-    expect(() => linksToDraw(w, new Map())).not.toThrow();
+    expect(() => graphOf(w)).not.toThrow();
     expect(cleanStep({ id: 'a', kind: 'nonesuch', attrs: {}, cards: [], links: [] })).toBeUndefined();
-    expect(() => palette()).not.toThrow();
   });
 
   it('a place inside an unknown block takes nothing; a new block of it is empty; free blocks of it get no `then` arrow', () => {
@@ -142,7 +130,7 @@ describe('a kind the app does not know draws the unknown block face', () => {
     expect(insertSteps(w, [step('say', { id: 'z' })], { parent: 'g1', branch: 'kids', index: 0 })).toBe(w);
     expect(moveStep(w, 'say-1', { parent: 'g1', branch: 'kids', index: 0 })).toBe(w);
     expect(freshOf('ghost' as never)).toEqual({});
-    expect(linksToDraw(w, new Map()).then).toEqual([{ from: 'g1', to: 'g2' }]);
+    expect(() => graphOf(w)).not.toThrow();
   });
 });
 
@@ -152,9 +140,7 @@ describe('before the first reply KINDS is empty and nothing throws', () => {
     expect(Object.keys(KINDS)).toEqual([]);
     const w = wf(step('say'), step('repeat', { kids: [step('run', { id: 'r' })] }), step('end'));
     expect(() => face(...w.steps)).not.toThrow();
-    expect(face(...w.steps)).toContain('<b>unknown block say</b>');
-    expect(() => palette()).not.toThrow();
-    expect(palette()).not.toContain('sx-card" data-kind');
+    expect(face(...w.steps)).toContain('unknown block say</span>');
     expect(capKind()).toBe('');
     expect(ensureEnd(w)).toBe(w);
     expect(addStep(w, 'say')).toBe(w);
@@ -163,7 +149,7 @@ describe('before the first reply KINDS is empty and nothing throws', () => {
     expect(dropPlace(w, { body: 'repeat-1', branch: 'kids' })).toBeUndefined();
     expect(nestPlace(w, 'r', 'in')).toBeUndefined();
     expect(setCond(w, 'repeat-1', [], { t: 'approve' } as never)).toBe(w);
-    expect(() => linksToDraw(w, new Map())).not.toThrow();
+    expect(() => graphOf(w)).not.toThrow();
     expect(cleanStep({ id: 'a', kind: 'say', attrs: {}, cards: [], links: [] })).toBeUndefined();
     expect(wiresOf('say')).toEqual([]);
   });

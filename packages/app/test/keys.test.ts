@@ -16,6 +16,10 @@ describe('keys', () => {
     const ids = KEYS.map((r) => [r.key.toLowerCase(), !!r.ctrl, !!r.shift, !!r.alt, r.on].join('|'));
     expect(new Set(ids).size).toBe(ids.length);
   });
+  it('the acts D27 removes have no row', () => {
+    const gone = ['copy', 'cut', 'paste', 'selectAll', 'extendPrev', 'extendNext', 'nudge', 'nestIn', 'nestOut', 'detach', 'attach', 'putEnd'];
+    expect(KEYS.filter((r) => gone.includes(r.act))).toEqual([]);
+  });
   it('undo and redo', () => {
     expect(matchKey(ev('z', { ctrl: true }), 'any')).toBe('undo');
     expect(matchKey(ev('Z', { ctrl: true, shift: true }), 'any')).toBe('redo');
@@ -26,7 +30,7 @@ describe('keys', () => {
     expect(matchKey(ev('Backspace'), 'block')).toBe('delete');
     expect(matchKey(ev('Delete'), 'any')).toBeUndefined();
   });
-  it('Delete and Backspace on the viewport delete the selection (Select all and a box leave the focus there)', () => {
+  it('Delete and Backspace on the viewport delete the selection', () => {
     expect(matchKey(ev('Delete'), 'view')).toBe('delete');
     expect(matchKey(ev('Backspace'), 'view')).toBe('delete');
   });
@@ -36,24 +40,21 @@ describe('keys', () => {
     expect(matchKey(ev('ContextMenu'), 'link')).toBe('menu');
     expect(matchKey(ev('Enter'), 'link')).toBeUndefined();
   });
-  it('Alt+arrows move and nest a block', () => {
+  it('Alt+Up and Alt+Down move a block; Alt+Left and Alt+Right mean nothing', () => {
     expect(matchKey(ev('ArrowUp', { alt: true }), 'block')).toBe('moveUp');
     expect(matchKey(ev('ArrowDown', { alt: true }), 'block')).toBe('moveDown');
-    expect(matchKey(ev('ArrowRight', { alt: true }), 'block')).toBe('nestIn');
-    expect(matchKey(ev('ArrowLeft', { alt: true }), 'block')).toBe('nestOut');
+    expect(matchKey(ev('ArrowRight', { alt: true }), 'block')).toBeUndefined();
+    expect(matchKey(ev('ArrowLeft', { alt: true }), 'block')).toBeUndefined();
     expect(matchKey(ev('ArrowUp'), 'block')).toBe('focusPrev');
   });
-  it('Ctrl+A selects all, from the viewport or a block', () => {
-    expect(matchKey(ev('a', { ctrl: true }), 'any')).toBe('selectAll');
-    expect(matchKey(ev('A', { ctrl: true }), 'block')).toBe('selectAll');
-    expect(matchKey(ev('a'), 'any')).toBeUndefined();
-  });
-  it('copy, cut, paste and duplicate are Ctrl rows on the viewport or a block', () => {
-    for (const [key, act] of [['c', 'copy'], ['x', 'cut'], ['v', 'paste'], ['d', 'duplicate']] as const) {
-      expect(matchKey(ev(key, { ctrl: true }), 'any')).toBe(act);
-      expect(matchKey(ev(key.toUpperCase(), { ctrl: true }), 'block')).toBe(act);
-      expect(matchKey(ev(key), 'any')).toBeUndefined();
+  it('Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V are free; Ctrl+D duplicates', () => {
+    for (const key of ['a', 'c', 'x', 'v']) {
+      expect(matchKey(ev(key, { ctrl: true }), 'any')).toBeUndefined();
+      expect(matchKey(ev(key.toUpperCase(), { ctrl: true }), 'block')).toBeUndefined();
     }
+    expect(matchKey(ev('d', { ctrl: true }), 'any')).toBe('duplicate');
+    expect(matchKey(ev('D', { ctrl: true }), 'block')).toBe('duplicate');
+    expect(matchKey(ev('d'), 'any')).toBeUndefined();
   });
   it('the ContextMenu key and Shift+F10 open the menu, from the viewport or a block', () => {
     for (const on of ['any', 'block'] as const) {
@@ -62,30 +63,26 @@ describe('keys', () => {
     }
     expect(matchKey(ev('F10'), 'any')).toBeUndefined();
   });
-  it('Up / Down move the focus between blocks, Shift extends the selection; the viewport pans with the arrows', () => {
+  it('Up / Down move the focus between blocks, Shift does not extend; the viewport pans with the arrows', () => {
     for (const on of ['block', 'positioned'] as const) {
       expect(matchKey(ev('ArrowUp'), on)).toBe('focusPrev');
       expect(matchKey(ev('ArrowDown'), on)).toBe('focusNext');
-      expect(matchKey(ev('ArrowUp', { shift: true }), on)).toBe('extendPrev');
-      expect(matchKey(ev('ArrowDown', { shift: true }), on)).toBe('extendNext');
+      expect(matchKey(ev('ArrowUp', { shift: true }), on)).toBeUndefined();
+      expect(matchKey(ev('ArrowDown', { shift: true }), on)).toBeUndefined();
     }
     for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
       expect(matchKey(ev(key), 'view')).toBe('pan');
       expect(matchKey(ev(key), 'any')).toBeUndefined();
-      expect(matchKey(ev(key, { alt: true }), 'positioned')).toBe('nudge');
+      expect(matchKey(ev(key, { alt: true }), 'view')).toBeUndefined();
     }
     expect(matchKey(ev('ArrowLeft'), 'block')).toBeUndefined();
-  });
-  it('Alt+arrows never mean both: a free or loose block nudges, a stack block moves, the viewport does nothing', () => {
-    expect(matchKey(ev('ArrowUp', { alt: true }), 'positioned')).toBe('nudge');
-    expect(matchKey(ev('ArrowUp', { alt: true }), 'block')).toBe('moveUp');
-    expect(matchKey(ev('ArrowRight', { alt: true }), 'block')).toBe('nestIn');
-    expect(matchKey(ev('ArrowUp', { alt: true }), 'view')).toBeUndefined();
   });
   it('a free or loose block still answers the block keys', () => {
     expect(matchKey(ev('Delete'), 'positioned')).toBe('delete');
     expect(matchKey(ev('Enter'), 'positioned')).toBe('select');
     expect(matchKey(ev('Enter'), 'view')).toBeUndefined();
+    expect(matchKey(ev('ArrowUp', { alt: true }), 'positioned')).toBe('moveUp');
+    expect(matchKey(ev('ArrowUp', { alt: true }), 'view')).toBeUndefined();
   });
   it('an extra modifier does not match', () => {
     expect(matchKey(ev('z', { ctrl: true, alt: true }), 'any')).toBeUndefined();

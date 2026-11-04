@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseWorkflow, printWorkflow, type Step } from '@reins/core';
-import { addLoose, attach, chains, detach, detachApart, ensureEnd, freedBy, HOME, moveItems, nextKey, park, pruneLayout, removeLoose, selfContained, splitAtEnd, stateBytes, unpark } from '../src/arrange.js';
+import { addLoose, attach, chains, detach, detachApart, ensureEnd, freedBy, nextKey, park, pruneLayout, removeLoose, selfContained, splitAtEnd, stateBytes, unpark } from '../src/arrange.js';
 import { flatSteps } from '../src/canvas.js';
 import { LOOSE_MAX, type Layout } from '../src/editorState.js';
 
@@ -8,6 +8,7 @@ const HEAD = '---\nreins: 1\nname: demo\nbudget: { turns: 10, minutes: 30 }\nalw
 const steps = parseWorkflow(`${HEAD}## phase plan\nnext: build\n\n## repeat\nid: r\nuntil: tests pass\nmax: 3\n\n### phase a\nnext: plan\n\n### phase b\n\n## verify\nid: v\nagainst: plan\n`).workflow!.steps;
 const [plan, repeat, verify] = steps as [Step, Step, Step];
 const mk = (id: string): Step => ({ id, kind: 'phase', attrs: {}, cards: [], links: [] });
+const HOME = { x: 40, y: 40 };
 
 describe('addLoose / removeLoose / nextKey', () => {
   it('adds steps at points with unique keys, in order', () => {
@@ -40,26 +41,8 @@ describe('addLoose / removeLoose / nextKey', () => {
   it('never mutates its input', () => {
     const lay: Layout = { loose: [{ key: 'l1', at: { x: 1, y: 1 }, step: mk('a') }] };
     const snap = JSON.stringify(lay);
-    addLoose(lay, [mk('b')], [HOME]); removeLoose(lay, ['l1']); moveItems(lay, ['l:l1'], { x: 5, y: 5 });
+    addLoose(lay, [mk('b')], [HOME]); removeLoose(lay, ['l1']);
     expect(JSON.stringify(lay)).toBe(snap);
-  });
-});
-
-describe('moveItems', () => {
-  const lay: Layout = { script: { x: 10, y: 10 }, loose: [{ key: 'l1', at: { x: 1, y: 1 }, step: mk('a') }, { key: 'l2', at: { x: 2, y: 2 }, step: mk('b') }] };
-  it('moves the hat from its place, or from HOME when it has none', () => {
-    expect(moveItems(lay, ['hat'], { x: 5, y: -5 }).script).toEqual({ x: 15, y: 5 });
-    expect(moveItems({}, ['hat'], { x: 5, y: 5 }).script).toEqual({ x: HOME.x + 5, y: HOME.y + 5 });
-  });
-  it('moves only the named loose blocks', () => {
-    const m = moveItems(lay, ['l:l2'], { x: 3, y: 4 });
-    expect(m.loose!.map((l) => l.at)).toEqual([{ x: 1, y: 1 }, { x: 5, y: 6 }]);
-    expect(m.script).toEqual({ x: 10, y: 10 });
-  });
-  it('moves the hat and loose blocks together', () => {
-    const m = moveItems(lay, ['hat', 'l:l1'], { x: 1, y: 1 });
-    expect(m.script).toEqual({ x: 11, y: 11 });
-    expect(m.loose![0]!.at).toEqual({ x: 2, y: 2 });
   });
 });
 
@@ -246,12 +229,6 @@ describe('free blocks: the steps after the first top-level end', () => {
     expect(pruneLayout(ok, withEnd)).toBe(ok);
     expect(pruneLayout({ free: { gone: { x: 1, y: 1 } } }, withEnd)).toEqual({});
     expect(pruneLayout({}, withEnd)).toEqual({});
-  });
-  it('moveItems moves free positions by their s: key and leaves the others', () => {
-    const lay: Layout = { free: { a: { x: 1, y: 2 }, b: { x: 10, y: 20 } } };
-    expect(moveItems(lay, ['s:a'], { x: 5, y: 5 }).free).toEqual({ a: { x: 6, y: 7 }, b: { x: 10, y: 20 } });
-    expect(lay.free!.a).toEqual({ x: 1, y: 2 });
-    expect(moveItems({}, ['s:a'], { x: 5, y: 5 })).toEqual({});
   });
 });
 

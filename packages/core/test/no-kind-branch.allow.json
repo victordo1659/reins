@@ -201,9 +201,6 @@
         "if (cur.gate && m[cur.gate]) m[cur.gate]!.state = 'done';",
         "run_finished: (m) => retag(m, 'active', 'done'),"
       ],
-      "packages/app/src/Workspace.tsx": [
-        "const track = (move: (m: globalThis.PointerEvent) => void, done: (m: globalThis.PointerEvent) => void, onStop: () => void, esc: boolean) => {"
-      ],
       "packages/core/src/nodes/fields.ts": [
         "export type StatusState = 'active' | 'done' | 'waiting' | 'stuck' | 'failed';"
       ],
@@ -289,20 +286,11 @@
       "packages/app/src/blocks.ts": [
         "export type Hit = { block: string; edge: 'before' | 'after' | 'into' | 'else' } | { top: 'start' | 'end' } | { body: string; branch: 'kids' | 'else' };"
       ],
-      "packages/app/src/BlocksPane.tsx": [
-        "const hat = zone({ type: 'hat' }), end = zone({ type: 'end' });",
-        "const { stack: inStack, end: cap, tail } = splitAtEnd(w);"
-      ],
       "packages/app/src/feed.ts": [
         "start: number; end?: number;       // row ts (display only; order is by seq)",
         "end: LogRow[] };                                  // the receipt",
         "const piece: Run = { type: 'run', runId: row.runId!, workflow: '', newest: false, state: 'live', items: [], end: [] };",
         "Object.assign(k, { state, end: ts }, why !== undefined ? { why } : {});"
-      ],
-      "packages/app/src/gesture.ts": [
-        "export type Zone = { type: 'block' | 'cap' | 'chead' | 'body' | 'mid' | 'foot' | 'hat' | 'end' | 'hex' | 'loose' | 'free' | 'surface'; id?: string; branch?: 'kids' | 'else'; path?: string };",
-        "case 'end': return { hit: { top: 'end' } };",
-        "case 'end': return { el: z, cls: 'sx-end' };"
       ],
       "packages/app/src/tags.ts": [
         "export interface Picker { start: number; end: number; matches: TagEntry[] }",
@@ -311,9 +299,6 @@
       ],
       "packages/app/src/TextTab.tsx": [
         "el.setRangeText('  ', el.selectionStart, el.selectionEnd, 'end');"
-      ],
-      "packages/app/src/Workspace.tsx": [
-        "putEnd: () => { const keys = [...sel].filter((k) => k.startsWith('l:')); if (keys.length) unparkTo(keys, { top: 'end' }); },"
       ],
       "packages/core/src/viewShape.ts": [
         "if (v.stops !== undefined && (v.stops !== true || !packed)) return '`view.stops` is only for a block of the default pack (its `end`); no other block can end the playbook.';"
@@ -420,9 +405,6 @@
     "files": {
       "packages/app/src/BlockPanel.tsx": [
         "model: picker,"
-      ],
-      "packages/app/src/BlocksPane.tsx": [
-        "if (f?.input === 'model' || f?.input === 'effort') {"
       ],
       "packages/app/src/Chat.tsx": [
         "onChange={(v) => post(`${base}/settings`, { model: v }).catch((err) => onError(err.message))} />"

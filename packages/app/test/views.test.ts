@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { NODES, type Step, type Workflow } from '@reins/core';
-import { BlocksPane } from '../src/BlocksPane.js';
+import { NODES, type Step } from '@reins/core';
 import { KINDS, registerView } from '../src/canvasKinds.js';
+import type { GNode } from '../src/graph.js';
+import { NodeFace } from '../src/NodeFace.js';
 import { applyField } from '../src/panelEdit.js';
 import { renderRow, rowTypes } from '../src/rows.js';
 import { initial, reduce } from '../src/state.js';
@@ -88,16 +89,15 @@ describe('colour', () => {
 });
 
 describe('the block element', () => {
-  const face = (...steps: Step[]) => renderToStaticMarkup(createElement(BlocksPane, {
-    w: { name: 't', budget: { turns: 10, minutes: 30 }, always: [], steps } as unknown as Workflow, steps: steps.map((s) => ({ id: s.id })), diags: [], text: '',
-    sel: new Set<string>(), rev: 0, at: { x: 0, y: 0 }, models: [], sessionModel: { id: 'm', label: 'M' }, efforts: [], sessionEffort: { id: 'e', label: 'E' },
-    onEdit: () => true, onSelect: () => {},
-  } as never));
-  const of = (kind: string) => face({ id: `${kind}-1`, kind, attrs: {}, cards: [], links: [] } as unknown as Step);
-  it('(e) end has data-stops, phase has no data-stops attribute at all', () => {
+  // a lone `end` has no node in the graph (it closes the stack), so the node is made by hand
+  const of = (kind: string) => {
+    const step = { id: `${kind}-1`, kind, attrs: {}, cards: [], links: [] } as unknown as Step;
+    const n: GNode = { key: step.id, role: 'step', kind, family: kind, col: 1, row: 0, x: 0, y: 0, ports: ['in'] };
+    return renderToStaticMarkup(createElement(NodeFace, { n, step, sel: false }));
+  };  it('(e) end has data-stops, phase has no data-stops attribute at all', () => {
     expect(of('end')).toContain('data-stops="true"');
     expect(of('phase')).not.toContain('data-stops');
-    expect(of('end')).toContain('data-kind="end"');
+    expect(of('end')).toContain('data-id="end-1"');
     expect(of('end')).toContain('data-colour="hand"');
   });
 });

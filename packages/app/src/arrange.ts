@@ -2,9 +2,8 @@ import type { Step, Workflow } from '@reins/core';
 import { addStepAt, capBackward, deleteSteps, dropSteps, insertSteps, stackEnd, takeSteps, withFreshIds, type Hit, type Place } from './blocks.js';
 import { capKind, viewOf } from './canvasKinds.js';
 import { flatSteps } from './canvas.js';
-import { LOOSE_MAX, type Layout, type Loose, type Pt } from './editorState.js';
+import { LOOSE_MAX, type Layout, type Pt } from './editorState.js';
 
-export const HOME: Pt = { x: 40, y: 40 };
 export const FULL = 'The parking area is full: delete some loose blocks first.';
 export const STATE_MAX = 60000; // the server refuses 64 KB of editor state
 
@@ -118,15 +117,6 @@ export function pruneLayout(lay: Layout, w: Workflow): Layout {
   if (keep.length === Object.keys(lay.free ?? {}).length) return lay;
   const { free: _, ...rest } = lay;
   return keep.length ? { ...rest, free: Object.fromEntries(keep) } : rest;
-}
-
-// keys: 'hat', 'l:<key>' and 's:<stepId>' (a free block with a saved place); the hat moves from its place or HOME.
-export function moveItems(lay: Layout, keys: string[], d: Pt): Layout {
-  const out: Layout = { ...lay };
-  if (lay.free) out.free = Object.fromEntries(Object.entries(lay.free).map(([id, p]) => [id, keys.includes(`s:${id}`) ? { x: p.x + d.x, y: p.y + d.y } : p]));
-  if (keys.includes('hat')) { const p = lay.script ?? HOME; out.script = { x: p.x + d.x, y: p.y + d.y }; }
-  if (lay.loose) out.loose = lay.loose.map((l): Loose => (keys.includes(`l:${l.key}`) ? { ...l, at: { x: l.at.x + d.x, y: l.at.y + d.y } } : l));
-  return out;
 }
 
 // Copies that stand alone: links and `against` that leave the copy are cut, positions are dropped.
