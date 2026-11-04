@@ -7,7 +7,7 @@ import { KINDS } from '../src/canvasKinds.js';
 import { fill } from '../src/template.js';
 
 const HEAD_FRESH: Record<string, unknown> = {
-  phase: {}, say: {}, run: { attrs: { cmd: 'npm test' } }, gate: { cond: { t: 'approve' } }, repeat: { attrs: { max: '3' }, cond: { t: 'approve' } },
+  phase: {}, say: {}, run: { attrs: { cmd: 'npm test' } }, gate: { cond: { t: 'approve' } }, repeat: { attrs: { max: '3' }, cond: { t: 'tests' } },
   if: { cond: { t: 'approve' } }, verify: {}, recall: {}, store: {}, model: {}, subagent: {}, end: {}, fork: {}, playbook: {},   // fork and playbook: pack blocks added in M3 (Tasks 9 and 10), not ones of HEAD's
 };
 
