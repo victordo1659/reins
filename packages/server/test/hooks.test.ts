@@ -97,6 +97,15 @@ describe('hook endpoint', () => {
     expect(events).toEqual([expect.objectContaining({ type: 'hook', event: 'PreToolUse', decision: 'allow' })]);
   });
 
+  it('PreToolUse: beforeTool gets the tool_use_id as the call id', async () => {
+    const calls: Array<[string, unknown, string | undefined]> = [];
+    srv = await startHookServer({ cwd: 'D:\\coding\\reins-scratch', policy: () => ({ mode: 'write', guards: [], allowShell: true }), pendingCards: () => [], nonce: 'n',
+      onApprove: async () => ({ behavior: 'allow' }), onEvent: () => {}, beforeTool: (t, i, id) => { calls.push([t, i, id]); } });
+    const file_path = 'D:\\coding\\reins-scratch\\src\\upload.mjs';
+    await post(srv.hookUrl, { ...preEdit(file_path), tool_use_id: 'tu1' });
+    expect(calls).toEqual([['Edit', { file_path }, 'tu1']]);
+  });
+
   it('PreToolUse reads the policy live, per call', async () => {
     let p: Policy = { mode: 'read-only', guards: [], allowShell: true };
     const events: EngineEvent[] = [];

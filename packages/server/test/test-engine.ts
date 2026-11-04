@@ -12,7 +12,7 @@ export const claudeFolderTrust: NonNullable<Protocol['folderTrust']> = (() => {
 
 export interface TestTurn {
   text?: string;                                                          // the result text (default 'ok')
-  tools?: Array<{ tool: string; input?: unknown; approve?: boolean; hold?: boolean; via?: string; result?: unknown; preTool?: boolean }>;   // result: a tool_result event follows the call; preTool: the engine's beforeTool is called first
+  tools?: Array<{ tool: string; input?: unknown; approve?: boolean; hold?: boolean; via?: string; result?: unknown; preTool?: boolean; id?: string }>;   // result: a tool_result event follows the call; preTool: the engine's beforeTool is called first; id: the call id on beforeTool, the call and the result
   thinking?: string;                                                      // a thinking event with this text, before the tools
   liveCost?: number;                                                      // a live cost event with this figure, after the usage
   hold?: boolean;                                                         // wait at the end of the turn
@@ -86,9 +86,9 @@ export function testEngine(script: TestTurn[] = []) {
             if (tool.hold) await wait();
             if (interrupted) break;
             const input = tool.input ?? {};
-            if (tool.preTool) beforeTool?.(tool.tool, input);
-            emit({ type: 'tool_call', tool: tool.tool, input });
-            if ('result' in tool) emit({ type: 'tool_result', tool: tool.tool, output: tool.result });
+            if (tool.preTool) beforeTool?.(tool.tool, input, tool.id);
+            emit({ type: 'tool_call', tool: tool.tool, input, ...(tool.id !== undefined ? { id: tool.id } : {}) });
+            if ('result' in tool) emit({ type: 'tool_result', tool: tool.tool, output: tool.result, ...(tool.id !== undefined ? { id: tool.id } : {}) });
             for (const card of opts.pendingCards?.() ?? []) emit({ type: 'card_delivered', card, channel: 'mid-turn' });
             if (tool.approve) {
               const d = await onApprove({ tool: tool.tool, input, ...(tool.via !== undefined ? { via: tool.via } : {}) });
