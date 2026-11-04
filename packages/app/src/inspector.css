@@ -1,0 +1,5 @@
+/* The Inspector (Inspector.tsx) sits in the .bpanel frame of app.css; only what that frame lacks is here. Tokens only. */
+.insp .insp-more { display: grid; gap: 6px; }
+.insp .insp-more summary { cursor: pointer; color: var(--t2); }
+.insp .insp-more summary:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; }
+.insp .insp-more .bfield code { color: var(--t1); }
