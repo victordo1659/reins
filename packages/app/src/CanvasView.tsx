@@ -3,15 +3,18 @@ import type { Step, Workflow } from '@reins/core';
 import { Icon } from './icons.js';
 import { ContextMenu } from './ContextMenu.js';
 import { NodeFace } from './NodeFace.js';
-import { Wires } from './Wires.js';
+import { AddMenu } from './AddMenu.js';
+import { Wires, anchor } from './Wires.js';
 import { itemsFor, type MenuCtx, type MenuTarget } from './menus.js';
 import { addLoose, freedBy, park, splitAtEnd } from './arrange.js';
 import { capBackward, duplicateSteps, moveStep, placeOf, stackEnd, type Place } from './blocks.js';
+import { addAfter, together, wireTo } from './canvasEdit.js';
 import { flatSteps, removeLinks } from './canvas.js';
+import { viewOf } from './canvasKinds.js';
 import { StatusCtx } from './StepChips.js';
 import type { Layout } from './editorState.js';
 import { cx } from './generic.js';
-import { NODE_H, NODE_W, graphOf, type GNode, type GWire } from './graph.js';
+import { NODE_H, NODE_W, graphOf, type GNode, type GWire, type PortName } from './graph.js';
 import { isTyping, matchKey, type ActName, type On } from './keys.js';
 import { neighbour, readingOrder, stepIds, stepKey, type Key } from './selection.js';
 import { boundsOf, fitBounds, reveal as revealCam, toWorld, ZOOM, zoomAt, type Cam, type Pt, type Rect } from './surface.js';
@@ -33,6 +36,47 @@ export function openCam(all: Rect, first: Rect[], view: { w: number; h: number }
 }
 
 export type CanvasEdit ={ lay?: (l: Layout) => Layout; then?: (applied: boolean) => void; structural?: true };
+// Every gesture of the canvas changes the shape of the playbook, so every edit it sends is structural (plan D14).
+export const structural = (o: CanvasEdit = {}): CanvasEdit => ({ ...o, structural: true });
+
+// The place Alt+Up (-1) and Alt+Down (+1) ask moveStep for; none at the end of the list or for a loose block. Down counts one extra: the index is a gap, taken before the step leaves it.
+export function stepPlace(w: Workflow, id: string, by: -1 | 1, tail: ReadonlySet<string>): Place | undefined {
+  const p = placeOf(w, id);
+  if (!p || id.startsWith('l:')) return undefined;
+  if (by < 0) return p.index > (tail.has(id) ? stackEnd(w) + 1 : 0) ? { ...p, index: p.index - 1 } : undefined;
+  const list = p.parent === undefined ? w.steps : flatSteps(w.steps).find((s) => s.id === p.parent)?.[p.branch];
+  return p.index === (list?.length ?? 0) - 1 || (p.parent === undefined && p.index === stackEnd(w) - 1) ? undefined : { ...p, index: p.index + 2 };
+}
+
+// "Connect to...": the steps `wireTo` takes a wire to from this port, and no other (a wire that would change nothing is left out too).
+export function connectTargets(w: Workflow, from: { key: string; port: PortName }): Array<{ id: string; label: string }> {
+  return flatSteps(w.steps).flatMap((s) => {
+    const r = wireTo(w, from, s.id);
+    return 'refused' in r || r.w === w ? [] : [{ id: s.id, label: s.title || viewOf(s.kind).card?.label || s.id }];
+  });
+}
+
+type Pop =
+  | { t: 'add'; key: string; port: PortName; at: Pt; opener: HTMLElement }
+  | { t: 'connect'; key: string; port: PortName; at: Pt; opener: HTMLElement; items: Array<{ id: string; label: string }> }
+  | { t: 'offer'; key: string; a: string; b: string; at: Pt; opener: HTMLElement };
+
+// A short list of choices under a port (the targets of "Connect to...", the offer to run two steps side by side). ponytail: no flip at the pane's edge, use ContextMenu's layout effect if it ever clips.
+function Choices({ label, items, at, onPick, onClose }: { label: string; items: Array<{ id: string; label: string }>; at: Pt; onPick: (id: string) => void; onClose: (refocus: boolean) => void }) {
+  const el = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { el.current?.querySelector('button')?.focus(); }, []);
+  const key = (e: KeyEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const b = [...el.current!.querySelectorAll('button')], i = b.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'Escape') { e.preventDefault(); onClose(true); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); b[(i + (e.key === 'ArrowDown' ? 1 : b.length - 1)) % b.length]?.focus(); }
+  };
+  return (
+    <div ref={el} className="sx-menu" role="menu" aria-label={label} style={{ left: at.x, top: at.y }} onKeyDown={key} onPointerDown={(e) => e.stopPropagation()}>
+      {items.map((it) => <button key={it.id} role="menuitem" onClick={() => { onClose(false); onPick(it.id); }}>{it.label}</button>)}
+    </div>
+  );
+}
 const ARROW: Record<string, Pt> = { ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 } };
 const PAN = 40, DRAG_PX = 4;
 const gridPx = (z: number) => { let s = 22 * z; while (s < 12) s *= 2; return s; }; // dots never closer than 12 px
@@ -59,8 +103,12 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   const [panning, setPanning] = useState(false);
   const [menu, setMenu] = useState<{ t: MenuTarget; id: string; at: Pt; opener: HTMLElement }>();
   const [drag, setDrag] = useState<{ w: Workflow; at: ReadonlyMap<string, Pt> }>({ w, at: NONE }); // where the user dragged nodes; it holds until the model changes
+  const [pop, setPop] = useState<Pop>();
+  const [band, setBand] = useState<{ a: Pt; b: Pt }>();   // the rubber band of a port drag, in world coordinates
+  const pressed = useRef<Pt>({ x: 0, y: 0 });             // where the last press landed: a port's drag starts there
   const gesture = useRef<() => void>(undefined);
   useEffect(() => () => gesture.current?.(), []);
+  const edit = (fn: (m: Workflow) => Workflow, o?: CanvasEdit) => onEdit(fn, structural(o));
   const set = (c: Cam) => { camRef.current = c; setCam(c); };
   const commit = (c: Cam) => { set(c); onCam(c); };
   const user = () => onUserCam?.();   // only where the user moves the camera; never in fit / zoom / commit (fit runs on mount)
@@ -127,7 +175,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   const move = (id: string, to: Place) => {
     let capped: string[] = [];
     const free = freeNote([id]);
-    onEdit((m) => { const d = moveStep(m, id, to); if (d === m) return m; const r = capBackward(d); capped = r.capped; return r.w; }, {
+    edit((m) => { const d = moveStep(m, id, to); if (d === m) return m; const r = capBackward(d); capped = r.capped; return r.w; }, {
       then: (ok) => {
         focusAfter(id)(ok);
         const said = `${capped.length ? capNote(capped) : ''}${ok ? free : ''}`.trim();
@@ -142,12 +190,55 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     onDelete(keys, (ok) => { focusAfter(next === undefined ? 'view' : next.startsWith('s:') ? next.slice(2) : next)(ok); if (ok && free) onNote(free.trim()); });
   };
   const one = (id?: string) => onSel(new Set(id === undefined ? [] : [stepKey(id)]), id);
-  const last = (id: string) => {
-    const p = placeOf(w, id);
-    const list = p && (p.parent === undefined ? w.steps : flatSteps(w.steps).find((s) => s.id === p.parent)?.[p.branch]);
-    return !p || p.index === (list?.length ?? 0) - 1 || (p.parent === undefined && p.index === stackEnd(w) - 1);
-  };
   const walk = (cur: string, by: number) => order[order.indexOf(cur) + by];
+
+  // Ports. Each gesture ends in one pure edit of canvasEdit.ts; a refusal changes nothing and its words go to the note.
+  const add = (at: { key: string; port: PortName }, family: string) => {
+    const r = addAfter(w, at, family);
+    if ('refused' in r) return onNote(r.refused);
+    edit(() => r.w, { then: (ok) => { if (ok) { onSel(new Set([stepKey(r.id)]), r.id); refocus.current = r.id; } } });
+  };
+  const connect = (from: { key: string; port: PortName }, to: string, opener: HTMLElement) => {
+    const r = wireTo(w, from, to);
+    if ('refused' in r) {
+      onNote(r.refused);
+      // the offer names the step the port already goes on to
+      const a = r.offer && steps.get(from.key)?.links.find((l) => l.kind === 'next')?.to, vr = size(), b = opener.getBoundingClientRect();
+      if (a) setPop({ t: 'offer', key: from.key, a, b: to, at: { x: b.left - vr.left, y: b.bottom - vr.top }, opener });
+      return;
+    }
+    if (r.w !== w) edit(() => r.w, { then: focusAfter(from.key) });
+  };
+  const side = (p: { key: string; a: string; b: string }) => {
+    const r = together(w, p.key, p.a, p.b);
+    if ('refused' in r) return onNote(r.refused);
+    edit(() => r.w, { then: focusAfter(p.key) });
+  };
+  const rubber = (n: GNode, port: PortName, opener: HTMLElement) => {
+    const f = rects.get(n.key), vr = size();
+    if (!f) return;
+    const a = anchor(f, port), pt = (c: Pt) => toWorld(camRef.current, { x: c.x - vr.left, y: c.y - vr.top });
+    let last = pressed.current, went = false;
+    setBand({ a, b: pt(last) });
+    track((m) => { last = { x: m.clientX, y: m.clientY }; went = went || Math.hypot(last.x - pressed.current.x, last.y - pressed.current.y) >= DRAG_PX; setBand({ a, b: pt(last) }); },
+      () => {
+        const id = went ? document.elementFromPoint(last.x, last.y)?.closest<HTMLElement>(NODE) : null;
+        if (id && idOf(id) !== '') connect({ key: n.key, port }, idOf(id), opener);
+      },
+      () => setBand(undefined));
+  };
+  const onPort = (n: GNode) => (port: PortName, how: 'plus' | 'drag' | 'key') => {
+    if (port === 'in') return;
+    const from = { key: n.key, port }, vr = size();
+    const el = elOf(n.key)?.querySelector<HTMLElement>(`.${how === 'plus' ? 'cv-plus' : 'cv-port'}[data-port="${port}"]`) ?? view.current!;
+    if (how === 'drag') return rubber(n, port, el);
+    const b = el.getBoundingClientRect(), at = { x: b.left - vr.left, y: b.bottom - vr.top };
+    if (how === 'plus') return setPop({ t: 'add', ...from, at, opener: el });
+    const items = connectTargets(w, from);
+    if (items.length) setPop({ t: 'connect', ...from, at, opener: el, items });
+    else onNote('Nothing can be connected from here.');
+  };
+  const closePop = (back: boolean) => { const o = pop?.opener; setPop(undefined); if (back) (o?.isConnected ? o : view.current)?.focus({ preventScroll: true }); };
 
   // One place decides what a point or an element is: the context menu and the Shift+F10 key both come here.
   const openMenu = (t: MenuTarget, id: string, p: Pt, opener: HTMLElement) => {
@@ -186,8 +277,8 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
       if (d) { user(); commit({ ...c, x: c.x - d.x * PAN, y: c.y - d.y * PAN }); }
     },
     select: (id) => { const k = keyOf(id); if (k) onSel(new Set([k]), id.startsWith('l:') ? undefined : id); },
-    moveUp: (id) => { const p = placeOf(w, id); if (p && !id.startsWith('l:') && p.index > (tail.has(id) ? stackEnd(w) + 1 : 0)) move(id, { ...p, index: p.index - 1 }); },
-    moveDown: (id) => { const p = placeOf(w, id); if (p && !id.startsWith('l:') && !last(id)) move(id, { ...p, index: p.index + 2 }); },
+    moveUp: (id) => { const to = stepPlace(w, id, -1, tail); if (to) move(id, to); },
+    moveDown: (id) => { const to = stepPlace(w, id, 1, tail); if (to) move(id, to); },
     undo: () => { if (onUndo()) refocus.current = 'primary'; },
     redo: () => { if (onRedo()) refocus.current = 'primary'; },
     escape: () => {
@@ -202,11 +293,11 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     duplicate: (id) => {
       if (id === '' || id.startsWith('l:')) return;
       let made: string[] = [];
-      onEdit((m) => { const r = duplicateSteps(m, [id]); made = r.ids; return r.w; }, { then: (ok) => { if (ok && made[0] !== undefined) { onSel(new Set(made.map(stepKey)), made.at(-1)); refocus.current = made[0]; } } });
+      edit((m) => { const r = duplicateSteps(m, [id]); made = r.ids; return r.w; }, { then: (ok) => { if (ok && made[0] !== undefined) { onSel(new Set(made.map(stepKey)), made.at(-1)); refocus.current = made[0]; } } });
     },
     deleteLink: (id) => {
       const keys = id.startsWith('k:') ? [id] : [...sel].filter((k) => k.startsWith('k:'));
-      if (keys.length) onEdit((m) => removeLinks(m, keys.map(parseLink)), { then: (ok) => { if (ok) { one(); view.current?.focus({ preventScroll: true }); } } });
+      if (keys.length) edit((m) => removeLinks(m, keys.map(parseLink)), { then: (ok) => { if (ok) { one(); view.current?.focus({ preventScroll: true }); } } });
     },
     menu: (id) => {
       const vr = view.current!.getBoundingClientRect();
@@ -220,7 +311,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
       if (r.w === w || !n) return;
       const free = freeNote([id]);
       let keys: string[] = [];
-      onEdit(() => r.w, {
+      edit(() => r.w, {
         lay: (l) => { const a = addLoose(l, r.steps, r.steps.map(() => at(n))); keys = a.keys; return a.lay; },
         then: (ok) => {
           if (!ok) return;
@@ -326,13 +417,13 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   return (
     <div ref={view} className={cx('sx-view', panning && 'sx-panning')} role="region" aria-label="Workspace" aria-describedby="sx-help" tabIndex={0}
       style={{ backgroundPosition: `${cam.x}px ${cam.y}px`, backgroundSize: `${gridPx(cam.zoom)}px ${gridPx(cam.zoom)}px` }}
-      onKeyDown={keydown} onContextMenu={contextmenu} onPointerDown={down} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}>
+      onKeyDown={keydown} onContextMenu={contextmenu} onPointerDownCapture={(e) => { pressed.current = { x: e.clientX, y: e.clientY }; }} onPointerDown={down} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}>
       <div className="sx-world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})` }}>
-        <Wires graph={g} rects={rects} lit={lit} {...(sw !== undefined && { selected: sw })} went={taken} flows={flows} />
+        <Wires graph={g} rects={rects} lit={lit} {...(sw !== undefined && { selected: sw })} went={taken} flows={flows} {...(band && { band })} />
         {g.nodes.map((n) => {
           const p = at(n), k = keyOf(n.key), s = steps.get(n.key);
           // NodeFace positions itself (div.cv-node, position: absolute): a wrapper that also offsets it put every node at twice its place
-          return <NodeFace key={n.key} n={{ ...n, x: p.x, y: p.y }} sel={!!k && sel.has(k)} {...(s && { step: s })} />;
+          return <NodeFace key={n.key} n={{ ...n, x: p.x, y: p.y }} sel={!!k && sel.has(k)} {...(s && { step: s })} onPort={onPort(n)} />;
         })}
       </div>
       <p id="sx-help" className="sx-sr">Up and Down move between nodes. Alt with Up and Down moves a node. Arrows pan the view. Delete removes, Shift+F10 opens the menu.</p>
@@ -343,6 +434,9 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
         <button aria-label="Fit view" onClick={() => act.fit!('')}><Icon name="fit" /></button>
         {onFollow && <button className="follow" aria-pressed={!!following} aria-label="Follow" title="Keep the running node in view" onClick={() => onFollow(!following)}><Icon name="follow" /></button>}
       </div>
+      {pop?.t === 'add' && <AddMenu at={pop.at} onPick={(family) => { closePop(false); add(pop, family); }} onClose={() => closePop(true)} />}
+      {pop?.t === 'connect' && <Choices label="Connect to" items={pop.items} at={pop.at} onPick={(id) => connect(pop, id, pop.opener)} onClose={closePop} />}
+      {pop?.t === 'offer' && <Choices label="Run side by side" items={[{ id: 'together', label: 'Run both side by side' }]} at={pop.at} onPick={() => side(pop)} onClose={closePop} />}
       {menu && <ContextMenu items={itemsFor(menu.t, menuCtx(menu))} at={menu.at} onRun={(a) => act[a]?.(menu.t === 'surface' ? '' : menu.id)}
         onClose={(back) => { setMenu(undefined); if (back) (menu.opener.isConnected ? menu.opener : view.current)?.focus({ preventScroll: true }); }} />}
     </div>

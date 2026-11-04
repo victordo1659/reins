@@ -3,15 +3,20 @@ import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseWorkflow, type Workflow } from '@reins/core';
-import { ACTS, Canvas, keyAct } from '../src/CanvasView.js';
+import { ACTS, Canvas, connectTargets, keyAct, stepPlace, structural } from '../src/CanvasView.js';
+import { moveStep } from '../src/blocks.js';
+import { wireTo } from '../src/canvasEdit.js';
+import { flatSteps } from '../src/canvas.js';
 import { graphOf } from '../src/graph.js';
 import { KEYS } from '../src/keys.js';
+import { portActs } from '../src/NodeFace.js';
 
-const load = (name: string): Workflow => {
-  const p = parseWorkflow(fs.readFileSync(new URL(`../../../examples/${name}.reins.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+const parse = (path: URL): Workflow => {
+  const p = parseWorkflow(fs.readFileSync(path, 'utf8').replace(/\r\n/g, '\n'));
   expect(p.workflow).toBeDefined();
   return p.workflow!;
 };
+const load = (name: string): Workflow => parse(new URL(`../../../examples/${name}.reins.md`, import.meta.url));
 const no = () => false;
 const render = (w: Workflow) => renderToStaticMarkup(createElement(Canvas, {
   w, lay: {}, sel: new Set<string>(), onEdit: no, onSel: () => {}, onDelete: () => {}, onCam: () => {}, onLayout: no, onUndo: no, onRedo: no, onNote: () => {}, onEditInText: () => {},
@@ -45,6 +50,59 @@ describe('the canvas', () => {
     expect(html).toContain('<div class="sx-zoom" role="group" aria-label="Zoom">');
     expect(html).toContain('<output aria-live="polite">100%</output>');
     expect(tags(html, /aria-live=/g)).toHaveLength(1);
+  });
+});
+
+describe('ports and gestures', () => {
+  const ev = { key: 'Enter', stopPropagation: () => {}, preventDefault: () => {} };
+
+  it('the + of a port calls onPort(port, "plus"); a press on the port is a drag, Enter or Space a key route', () => {
+    const calls: string[] = [];
+    const a = portActs((port, how) => calls.push(`${port}:${how}`), 'out');
+    a.plus(ev);
+    a.drag(ev);
+    a.key(ev);
+    a.key({ ...ev, key: ' ' });
+    a.key({ ...ev, key: 'a' });
+    expect(calls).toEqual(['out:plus', 'out:drag', 'out:key', 'out:key']);
+    expect(() => portActs(undefined, 'yes').plus(ev)).not.toThrow();
+  });
+
+  it('"Connect to..." lists exactly the targets wireTo accepts', () => {
+    let listed = 0, refused = 0;
+    for (const w of [load('upload-retry'), parse(new URL('../../server/test/fixtures/flow.reins.md', import.meta.url))]) {
+      const ids = flatSteps(w.steps).map((s) => s.id);
+      for (const n of graphOf(w).nodes) for (const port of n.ports) {
+        if (n.key === '' || port === 'in') continue;
+        const got = connectTargets(w, { key: n.key, port }).map((t) => t.id);
+        for (const id of ids) {
+          const r = wireTo(w, { key: n.key, port }, id);
+          const ok = !('refused' in r) && r.w !== w;
+          expect(got.includes(id), `${n.key}/${port} -> ${id}`).toBe(ok);
+          if (ok) listed++; else if ('refused' in r) refused++;
+        }
+      }
+    }
+    expect(listed).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(0);
+  });
+
+  it('Alt+Up and Alt+Down ask moveStep for the place above and below', () => {
+    const w = load('upload-retry'), ids = w.steps.map((s) => s.id), mid = ids[1]!, none = new Set<string>();
+    const up = moveStep(w, mid, stepPlace(w, mid, -1, none)!).steps.map((s) => s.id);
+    expect(up.slice(0, 2)).toEqual([mid, ids[0]]);
+    const down = moveStep(w, mid, stepPlace(w, mid, 1, none)!).steps.map((s) => s.id);
+    expect(down.slice(1, 3)).toEqual([ids[2], mid]);
+    expect(stepPlace(w, ids[0]!, -1, none)).toBeUndefined();
+    expect(stepPlace(w, 'l:x', 1, none)).toBeUndefined();
+  });
+
+  it('every gesture passes { structural: true }', () => {
+    const then = () => {};
+    expect(structural()).toEqual({ structural: true });
+    expect(structural({ then })).toEqual({ then, structural: true });
+    const src = fs.readFileSync(new URL('../src/CanvasView.tsx', import.meta.url), 'utf8');
+    expect(src.match(/\bonEdit\(/g), 'only the wrapper calls onEdit').toHaveLength(1);
   });
 });
 

@@ -1,4 +1,4 @@
-import { createContext, useContext, type KeyboardEvent, type PointerEvent } from 'react';
+import { createContext, useContext } from 'react';
 import type { Step } from '@reins/core';
 import { showText } from '../../core/src/display.js';
 import { KINDS, viewOf } from './canvasKinds.js';
@@ -15,6 +15,20 @@ export const DiscCtx = createContext<string | undefined>(undefined);
 
 const PORT_WORDS: Record<PortName, string> = { in: 'Comes in', out: 'Goes on', yes: 'Yes', no: 'No', fail: 'If it fails' };
 const NO_ZONE = {};
+
+type PortHow = 'plus' | 'drag' | 'key';
+type Ev = { key?: string; stopPropagation(): void; preventDefault(): void };
+// What a press on a port, its + or a key on it tells the canvas. A press is the canvas's to follow (`drag`), so none of them reaches the canvas as a click on the node.
+export const portActs = (onPort: ((port: PortName, how: PortHow) => void) | undefined, port: PortName) => ({
+  plus: (e: Ev) => { e.stopPropagation(); onPort?.(port, 'plus'); },
+  drag: (e: Ev) => { e.stopPropagation(); onPort?.(port, 'drag'); },
+  key: (e: Ev) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    e.stopPropagation();
+    onPort?.(port, 'key');
+  },
+});
 
 // One node of the canvas: the face of a step (or Start) with its ports. Where it stands is `n.x`, `n.y`; what a gesture on a port does is the canvas's (`onPort`).
 export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel: boolean; onPort?: (port: PortName, how: 'plus' | 'drag' | 'key') => void }) {
@@ -39,13 +53,6 @@ export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel:
   const named = start ? 'Start' : title;
 
   const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
-  const key = (port: PortName) => (e: KeyboardEvent) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    e.preventDefault();
-    stop(e);
-    onPort?.(port, 'key');
-  };
-  const drag = (port: PortName) => (e: PointerEvent) => { stop(e); onPort?.(port, 'drag'); };
 
   return (
     <div className="cv-node" style={{ left: n.x, top: n.y }}>
@@ -78,11 +85,11 @@ export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel:
         {lit && <RunBadge step={n.key} needs={info?.state === 'waiting' || asking} />}
         {n.ports.map((port) => (
           <button key={port} type="button" className="cv-port" data-port={port} tabIndex={-1} aria-label={`${(view.node?.ports as Record<string, string | undefined> | undefined)?.[port] ?? PORT_WORDS[port]} of ${named ?? label}`}
-            onPointerDown={drag(port)} onClick={stop} onKeyDown={key(port)} />
+            onPointerDown={portActs(onPort, port).drag} onClick={stop} onKeyDown={portActs(onPort, port).key} />
         ))}
         {n.ports.filter((port) => port !== 'in' && port !== 'fail').map((port) => (
           <button key={`+${port}`} type="button" className="cv-plus" data-port={port} tabIndex={-1} aria-label={`Add a step after ${PORT_WORDS[port].toLowerCase()} of ${named ?? label}`}
-            onPointerDown={stop} onClick={(e) => { stop(e); onPort?.(port, 'plus'); }}><Icon name="plus" /></button>
+            onPointerDown={stop} onClick={portActs(onPort, port).plus}><Icon name="plus" /></button>
         ))}
       </div>
       {lit && <LiveLog step={n.key} zone={NO_ZONE} />}
