@@ -196,9 +196,10 @@ describe.skipIf(skip)('live run e2e', () => {
     // Blocks ↗: the Blocks tab selects the block and gives it the focus
     await log.getByRole('button', { name: 'Show plan in Playbook' }).click();
     await expect.poll(() => tab('Blocks').getAttribute('aria-selected'), { timeout: W }).toBe('true');
-    await page.locator('.blk[data-id="plan"][aria-current="true"]').waitFor();
+    await page.locator('.blk[data-id="plan"].sx-sel').waitFor(); // aria-current is only for the running node; the reveal selects the node
     await expect.poll(() => page.evaluate('document.activeElement && document.activeElement.dataset.id'), { timeout: W }).toBe('plan');
     // Show in Chat: the block's menu opens that step's knot and focuses its toggle
+    await page.getByRole('button', { name: 'Fit view' }).click(); // the nodes lie side by side now: the whole graph into the view
     await page.locator('.blk[data-id="build"]').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Show in Chat' }).click();
     await expect.poll(() => tab('Chat').getAttribute('aria-selected'), { timeout: W }).toBe('true');
@@ -332,10 +333,10 @@ describe.skipIf(skip)('live run e2e', () => {
     await runline.getByRole('status').getByText('Waiting for you · tool question', { exact: false }).waitFor();
     expect(await runBtn().count()).toBe(0); // hidden while a run is going, not disabled
     // B5. Held on a tool question, the running block is amber and its log holds the card; the effects are on the cue and stop under reduced motion
-    const cue = page.locator('.blk[data-id="plan"] > .sx-cue');
+    const cue = page.locator('.blk[data-id="plan"]');
     const onCanvas = (kind: string) => page.locator('.sx-livelog').getByRole('region', { name: `${kind} question` });
     await onCanvas('tool').waitFor();
-    await cue.and(page.locator('.sx-cue-active.sx-cue-ask')).waitFor();
+    await cue.and(page.locator('[data-state="active"]')).waitFor();
     expect(await cue.locator('.sx-livebadge').innerText()).toBe('Needs you');
     const moving = () => cue.evaluate((el: any) => el.getAnimations({ subtree: true }).length);
     expect(await moving()).toBeGreaterThan(1);
@@ -385,9 +386,9 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.reload();
     await runline.getByText('Waiting for you · gate question').waitFor();
     await chip('gate-1', 'waiting').waitFor();
-    expect(await page.locator('.blk[data-id="gate-1"] > .sx-cue.sx-cue-waiting').count()).toBe(1); // the state cue, a child span of the block
-    // B5. The effects never reach measure: five samples over 2.5 s of a held run, the wires and the free column stay where they are
-    const sample = () => page.evaluate("JSON.stringify([[...document.querySelectorAll('.sx-links path[d]')].map((p) => p.getAttribute('d')), document.querySelector('.sx-script').style.getPropertyValue('--chip-over')])") as Promise<string>;
+    expect(await page.locator('.blk[data-id="gate-1"][data-state="waiting"]').count()).toBe(1); // the state, on the node itself
+    // B5. The effects never reach measure: five samples over 2.5 s of a held run, the wires stay where they are
+    const sample = () => page.evaluate("JSON.stringify([...document.querySelectorAll('path.cv-wire')].map((p) => p.getAttribute('d')))") as Promise<string>;
     const first = await sample();
     const badges = new Set<string>();
     for (let i = 0; i < 5; i++) {
@@ -465,8 +466,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await card('gate').getByRole('button', { name: 'Stop', exact: true }).click(); // the gate card has its own Stop
     await tab('Blocks').click();
     await page.locator('.ebar [role="status"]').getByText('Stopped at `gate-2`', { exact: false }).waitFor();
-    await expect.poll(() => page.locator('.blk[data-id="gate-2"] .sx-ended').innerText()).toBe('stopped here');
-    expect(await page.locator('.blk[data-id="gate-2"] > .sx-cue.sx-cue-ended-stopped').count()).toBe(1);
+    await expect.poll(() => page.locator('.blk[data-id="gate-2"][data-ended="stopped"]').count()).toBe(1);
     await page.locator('.ebar').getByRole('button', { name: 'Dismiss', exact: true }).click();
     expect(await page.locator('.blk .sstate').count()).toBe(0);
     expect(await page.locator('.ebar .sx-ended-words').count()).toBe(0);
