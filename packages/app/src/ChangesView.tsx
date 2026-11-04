@@ -4,6 +4,7 @@ import { readChanges, readDiff } from './api.js';
 import { diffLines, type Changes, type FileChange } from './changes.js';
 import type { AgentRow } from './agents.js';
 import type { Sess } from './state.js';
+import { FileViewer } from './FileViewer.js';
 
 const plural = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
 
@@ -46,6 +47,7 @@ export function ChangesView({ row, sess, file, onBack }: { row: AgentRow; sess: 
   const [pick, setPick] = useState(file);
   const [diff, setDiff] = useState<{ diff: string; truncated?: true }>();
   const cur = c?.files.find((f) => f.path === pick) ?? c?.files[0];
+  const [live, setLive] = useState<string>();
   const text = cur && (cur.untracked || cur.add !== null); // a binary file has no lines; a new one reads as all added
   useEffect(() => {
     setDiff(undefined);
@@ -70,7 +72,8 @@ export function ChangesView({ row, sess, file, onBack }: { row: AgentRow; sess: 
           </nav>
           {cur && (
             <section className="chdiff" aria-label={showText(cur.path)}>
-              <div className="chpath mono">{showText(cur.path)}<span className="grow" /><Counts f={cur} /></div>
+              <div className="chpath mono">{showText(cur.path)}<span className="grow" /><Counts f={cur} /><button onClick={() => setLive(live === cur.path ? undefined : cur.path)} aria-pressed={live === cur.path}>Show with cursors</button></div>
+              {live === cur.path && <FileViewer sess={sess} file={cur.path} />}
               {cur.add === null && !cur.untracked && <p className="hint">Binary file.</p>}
               {text && diff && (diff.diff ? (
                 <pre className="diff">{diffLines(diff.diff).map((l, i) => <div key={i} className={`dl ${l.cls}`}>{l.text || ' '}</div>)}{diff.truncated && <div className="dl hunk">Diff cut short.</div>}</pre>
