@@ -1,0 +1,167 @@
+// W2 A7: screenshots of the canvas next to the mockup v4, for the orchestrator to look at. Off unless REINS_SHOTS=1.
+// Saves spike/tmp/w2-shots/w2a1/<state>-app.png and <state>-mockup.png (1280x800). No engine starts: runs are seeded in the log.
+import { describe, it, expect, afterAll } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium, type Browser, type Page } from 'playwright';
+import { startServer, type Server } from '../src/server.js';
+import { openStore, type Store } from '../src/store.js';
+import { PROBE, tmpDir, cleanup } from './http-helpers.js';
+
+const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const OUT = path.join(ROOT, 'spike', 'tmp', 'w2-shots', 'w2a1');
+const MOCKUP = pathToFileURL(path.join(ROOT, 'docs', 'plan', 'blocks-remake-mockup-v4.html')).href;
+const skip = process.env.REINS_SHOTS !== '1' || !fs.existsSync(path.join(APP, 'index.html'));
+const T = 180_000;
+const W = 15_000;
+const VIEW = { width: 1280, height: 800 };
+
+const START_ONLY = `---
+reins: 1
+name: start-only
+task: "an empty playbook"
+budget: { turns: 10, minutes: 10 }
+always: []
+---
+`;
+
+// the step ids and kinds of examples/bug-fix.reins.md, in file order (the canvas shows run state only when they match the file)
+const BUG_STEPS = [['reproduce', 'phase'], ['gate-1', 'gate'], ['repeat-1', 'repeat'], ['fix', 'phase'], ['run-1', 'run'], ['if-1', 'if'], ['gate-2', 'gate'], ['say-1', 'say']]
+  .map(([id, kind]) => ({ id, kind }));
+
+// state, playbook file (under the repo), the mockup's example
+const PAIRS: Array<[string, string, string]> = [
+  ['01-start-only', '', 'Blank'],
+  ['02-bug-fix', 'examples/bug-fix.reins.md', 'Fix a bug'],
+  ['03-fork', 'packages/server/test/fixtures/flow.reins.md', 'Research and write'],
+  ['04-loop-back', 'examples/upload-retry.reins.md', 'Fix a bug'],
+];
+
+const nameOf = (text: string) => /^name:\s*(\S+)/m.exec(text)![1]!;
+
+describe.skipIf(skip)('W2a1 shots', () => {
+  let browser: Browser | undefined;
+  let srv: Server | undefined;
+  let store: Store | undefined;
+  afterAll(async () => {
+    await browser?.close();
+    await srv?.close();
+    store?.close();
+    await cleanup();
+  }, T);
+
+  it('saves the app and the mockup for six states', async () => {
+    fs.mkdirSync(OUT, { recursive: true });
+    const folder = tmpDir();
+    const wf = path.join(folder, '.reins', 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+    const names = new Map<string, string>();
+    for (const [state, file] of PAIRS) {
+      const text = file ? fs.readFileSync(path.join(ROOT, ...file.split('/')), 'utf8') : START_ONLY;
+      names.set(state, nameOf(text));
+      fs.writeFileSync(path.join(wf, `${nameOf(text)}.reins.md`), text);
+    }
+    store = openStore(':memory:');
+    srv = await startServer({
+      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
+      probe: async () => PROBE,
+      makeEngine: () => { throw new Error('this test starts no run'); },
+    });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    expect(made.ok).toBe(true);
+    const c = await made.json() as { id: string };
+    const add = (type: string, data: unknown, runId: string) => store!.appendLog(c.id, { type, data, runId });
+
+    browser = await chromium.launch();
+    const page: Page = await (await browser.newContext({ viewport: VIEW })).newPage();
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(srv.url);
+    await page.evaluate(`location.hash = ${JSON.stringify(`s=${c.id}`)}`);
+    await page.reload();
+    const open = async (name: string) => {
+      const rail = page.getByRole('button', { name: 'Playbooks', exact: true });
+      const list = page.locator('.wflist');
+      await rail.or(list).first().waitFor();
+      if (!(await list.isVisible())) await rail.click();
+      await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: new RegExp(`^${name}$`) }) }).click();
+      await page.locator('.ebar b', { hasText: `${name}.reins.md` }).waitFor();
+      await page.getByRole('tab', { name: 'Visual', exact: true }).click();
+      await page.locator('.sx-world .cv-start').waitFor();
+      await page.waitForTimeout(900); // the pop-in, then Fit
+    };
+    const shoot = (state: string) => page.screenshot({ path: path.join(OUT, `${state}-app.png`) });
+
+    for (const [state] of PAIRS) {
+      await open(names.get(state)!);
+      await shoot(state);
+      if (state === '02-bug-fix') {   // a node selected: its model wire is at full strength
+        await page.locator('.sx-world .blk[data-id="reproduce"]').click();
+        await page.waitForTimeout(300);
+        await shoot('02-selected');
+        await page.keyboard.press('Escape');
+      }
+    }
+
+    // 05: the first three steps are over and `fix` is running
+    const bug = nameOf(fs.readFileSync(path.join(ROOT, 'examples', 'bug-fix.reins.md'), 'utf8'));
+    add('run_started', { workflow: bug, steps: BUG_STEPS }, 'run-a');
+    for (const step of ['reproduce', 'gate-1', 'repeat-1']) { add('step_started', { step, parents: [] }, 'run-a'); add('turn_ended', { step, cost: 0.0123, model: 'claude-haiku-5-5' }, 'run-a'); }
+    add('step_started', { step: 'fix', parents: [] }, 'run-a');
+    await page.reload();
+    await open(bug);
+    await shoot('05-running');
+
+    // 06: a new run waits at its first gate
+    add('run_started', { workflow: bug, steps: BUG_STEPS }, 'run-b');
+    add('step_started', { step: 'reproduce', parents: [] }, 'run-b');
+    add('turn_ended', { step: 'reproduce', cost: 0.0123, model: 'claude-haiku-5-5' }, 'run-b');
+    add('step_started', { step: 'gate-1', parents: [] }, 'run-b');
+    add('gate_paused', { step: 'gate-1' }, 'run-b');
+    add('question', { id: 'q-gate', kind: 'gate', prompt: 'Keep the reproduction?' }, 'run-b');
+    await page.reload();
+    await open(bug);
+    await shoot('06-gate');
+
+    // 07 and 08: Fit on two playbooks (the routing of the long wires; the open camera is the other shots)
+    await page.getByRole('button', { name: 'Fit view' }).click();
+    await page.waitForTimeout(400);
+    await shoot('07-fit-bug-fix');
+    // the same playbook at 100 %, panned to its right end, where the long wires are
+    await page.getByRole('button', { name: 'Reset zoom' }).click();
+    await page.locator('.sx-view').focus();
+    for (let i = 0; i < 26; i++) await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(300);
+    await shoot('07-right-end-bug-fix');
+    await open(nameOf(fs.readFileSync(path.join(ROOT, 'examples', 'upload-retry.reins.md'), 'utf8')));
+    await page.getByRole('button', { name: 'Fit view' }).click();
+    await page.waitForTimeout(400);
+    await shoot('08-fit-upload-retry');
+
+    // the mockup, same viewport; 05 and 06 are the mockup's own run in the same example
+    const mock = await (await browser.newContext({ viewport: VIEW })).newPage();
+    for (const [state, , example] of PAIRS) {
+      await mock.goto(`${MOCKUP}#${encodeURIComponent(example)}`);
+      await mock.reload();
+      await mock.waitForTimeout(900);
+      await mock.screenshot({ path: path.join(OUT, `${state}-mockup.png`) });
+    }
+    await mock.goto(`${MOCKUP}#${encodeURIComponent('Fix a bug')}`);
+    await mock.reload();
+    await mock.waitForTimeout(600);
+    await mock.locator('#run').click();
+    await mock.waitForTimeout(1800);
+    await mock.screenshot({ path: path.join(OUT, '05-running-mockup.png') });
+    await mock.waitForTimeout(4000);
+    await mock.screenshot({ path: path.join(OUT, '06-gate-mockup.png') });
+
+    expect(errors).toEqual([]);
+    for (const s of ['01-start-only', '02-bug-fix', '03-fork', '04-loop-back', '05-running', '06-gate']) {
+      for (const k of ['app', 'mockup']) expect(fs.existsSync(path.join(OUT, `${s}-${k}.png`))).toBe(true);
+    }
+  }, T);
+});
