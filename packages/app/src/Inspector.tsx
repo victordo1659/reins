@@ -5,6 +5,7 @@ import { setAlways, setCond, type CondPath } from './blocks.js';
 import { editStep, removeLinks } from './canvas.js';
 import { applyField, applyLinkMax } from './panelEdit.js';
 import { applyParam, COND_VIEWS, freshCond, type CondParam } from './condKinds.js';
+import { notYetOf, setNotYet, type NotYet } from './checkKind.js';
 import { familyOf, members, menuEntries } from './families.js';
 import { BudgetFields, PanelField, useDraft, useLine, type SessionModel } from './BlockPanel.js';
 import { OptionPicker } from './OptionPicker.js';
@@ -12,7 +13,7 @@ import { Pill } from './Pill.js';
 import type { PickOption } from './usage.js';
 import './inspector.css';
 
-type Edit = (fn: (w: Workflow) => Workflow) => boolean | void;
+type Edit = (fn: (w: Workflow) => Workflow, o?: { structural?: true }) => boolean | void;
 const LOOK = { code: 'code', str: 'pill', num: 'num', pill: 'pill' } as const satisfies Record<CondParam['look'], string>;
 
 /** The members of a kind's family that tell who does it (they carry a `variant`), in served order. */
@@ -31,6 +32,23 @@ export function withKind(w: Workflow, id: string, kind: string): Workflow {
 export function withCond(w: Workflow, id: string, path: CondPath, t: string): Workflow {
   const n = freshCond(t);
   return n ? setCond(w, id, path, n) : w;
+}
+
+const NOT_YET: Array<{ to: NotYet; label: string }> = [{ to: 'again', label: 'Try again' }, { to: 'path', label: 'Take another path' }, { to: 'pause', label: 'Pause for me' }];
+
+/** The "Not yet" choices of a Check: a `gateOnly` condition offers only a pause. */
+export const notYetChoices = (s: Step) => (s.cond && COND_VIEWS[s.cond.t]?.gateOnly ? NOT_YET.filter((c) => c.to === 'pause') : NOT_YET);
+
+/** Change what a Check does when it is not yet true: a structural edit; the note of `setNotYet`, or its refusal, goes to `onNote`. */
+export function notYetEdit(onEdit: Edit, onNote: ((m: string) => void) | undefined, id: string, to: NotYet): void {
+  let said = '';
+  onEdit((m) => {
+    const r = setNotYet(m, id, to);
+    if ('refused' in r) { said = r.refused; return m; }
+    said = r.note;
+    return r.w;
+  }, { structural: true });
+  if (said) onNote?.(said);
 }
 
 // One node of a condition (a combined one holds two): its kind as a select, its value as a pill.
@@ -86,7 +104,7 @@ function CardRow({ kind, text, rev, commit, remove }: { kind: string; text: stri
 type Props = {
   w: Workflow; rev: unknown; models: PickOption[]; efforts: PickOption[]; sessionModel?: SessionModel; sessionEffort?: SessionModel;
   step?: Step; all?: Step[]; cond?: string; turn?: string;
-  onEdit: Edit; onModel?: (id: string) => void; onEditInText: () => void; onShowInChat?: () => void; onDelete: () => void;
+  onEdit: Edit; onNote?: (m: string) => void; onModel?: (id: string) => void; onEditInText: () => void; onShowInChat?: () => void; onDelete?: () => void;
 };
 
 /** The side panel of the canvas: Start when no `step` is given, else that step. */
@@ -117,7 +135,7 @@ function StartPart({ w, rev, models, sessionModel, onEdit, onModel, onEditInText
   );
 }
 
-function StepPart({ step, all = [], cond, turn, rev, models, efforts, sessionModel, sessionEffort, onEdit, onEditInText, onShowInChat, onDelete }: Props & { step: Step }) {
+function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, sessionModel, sessionEffort, onEdit, onNote, onEditInText, onShowInChat, onDelete }: Props & { step: Step }) {
   const k = viewOf(step.kind);
   const id = step.id;
   const others = all.filter((s) => s.id !== id).map((s) => s.id);
@@ -134,7 +152,7 @@ function StepPart({ step, all = [], cond, turn, rev, models, efforts, sessionMod
 
       {who.length > 1 && who.some((c) => c.kind === step.kind) && (
         <label className="bfield">Who does it
-          <select aria-label="Who does it" value={step.kind} onChange={(e) => onEdit((m) => withKind(m, id, e.target.value))}>
+          <select aria-label="Who does it" value={step.kind} onChange={(e) => onEdit((m) => withKind(m, id, e.target.value), { structural: true })}>
             {who.map((c) => <option key={c.kind} value={c.kind}>{c.label}</option>)}
           </select>
         </label>
@@ -152,6 +170,17 @@ function StepPart({ step, all = [], cond, turn, rev, models, efforts, sessionMod
           <button onClick={onEditInText}>Edit in Text</button>
         </div>
       )}
+
+      {(() => {
+        const cur = notYetOf(w, id);
+        return cur && (
+          <label className="bfield">Not yet:
+            <select aria-label="Not yet" value={cur} onChange={(e) => notYetEdit(onEdit, onNote, id, e.target.value as NotYet)}>
+              {notYetChoices(step).map((c) => <option key={c.to} value={c.to}>{c.label}</option>)}
+            </select>
+          </label>
+        );
+      })()}
 
       {k.cards && card && cardKind && (
         <section aria-label={card.section}>
@@ -183,7 +212,7 @@ function StepPart({ step, all = [], cond, turn, rev, models, efforts, sessionMod
         <pre className="turn">{turn ?? 'This step sends no turn.'}</pre>
       </details>
 
-      <button className="remove" onClick={onDelete}>Delete</button>
+      {onDelete && <button className="remove" onClick={onDelete}>Delete</button>}
     </>
   );
 }

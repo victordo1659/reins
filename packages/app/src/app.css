@@ -362,11 +362,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .ebar .pop { left: 0; right: auto; width: 290px; }
 .pop .q { display: flex; gap: 8px; align-items: center; height: 34px; padding: 0 8px; margin: -6px -6px 4px; border-bottom: 1px solid var(--line); color: var(--t2); }
 .pop .q input { flex: 1; min-width: 0; border: 0; background: none; color: var(--t1); font: inherit; }
-.sx-card { display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: 5px; background: var(--raised); border: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
-.sx-card:hover { border-color: var(--c); }
-.sx-card i { width: 14px; height: 14px; border-radius: 4px; display: grid; place-items: center; background: var(--c); color: var(--on-c); flex: none; }
-.sx-card i .ico { width: 9px; height: 9px; stroke-width: 2.2; }
-[data-icon='round'].sx-card i { border-radius: 50%; }
 .sx-script { position: absolute; width: max-content; display: flex; flex-direction: column; align-items: flex-start; cursor: default; }
 .sx-free { cursor: grab; }
 .sx-free.sx-placed { position: absolute; width: max-content; }

@@ -12,7 +12,8 @@ import { emptyHistory, push, redo, undo } from './history.js';
 import type { Sess } from './state.js';
 import { firstRowOf, PHASE, sameSteps, type RunView } from './runState.js';
 import type { Actions } from './rows.js';
-import { BlockPanel, WorkflowPanel } from './BlockPanel.js';
+import { Inspector } from './Inspector.js';
+import { blocked, newErrors, newWarnings } from './safety.js';
 import { flatSteps } from './canvas.js';
 import { Canvas } from './CanvasView.js';
 import { DiscCtx } from './NodeFace.js';
@@ -40,7 +41,7 @@ const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElemen
 const template = (name: string) =>
   `---\nreins: 1\nname: ${name}\nbudget: { turns: 10, minutes: 30 }\nalways: []\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n`;
 
-export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss }: {
+export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss, onModel }: {
   slot: HTMLElement | null; // the Playbooks sidebar: the list of playbooks is drawn into it
   problems?: HTMLElement | null; // the status bar's place for the problem count
   view: Exclude<Tab, 'chat'>; onView: (t: Exclude<Tab, 'chat'>) => void;
@@ -48,6 +49,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   reveal?: { runId: string; id: string; n: number }; onRevealed: () => void; onChat: (step?: string) => void;
   starting?: string; following: boolean; setFollowing(on: boolean): void; // Chat holds both: the words of a Run in flight or refused, and Follow, so neither is lost on a trip to Chat to answer
   dismissed?: string; onDismiss(runId?: string): void;
+  onModel?: (id: string) => void; // the session's model switch, shown on Start's panel when Chat gives it
 }) {
   const base = `/api/sessions/${sess.id}`;
   const [list, setList] = useState<Listed[]>([]);
@@ -172,6 +174,8 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     const sent = (() => {
       if (file === null || !prev?.workflow) return false;
       if (busy.current || prev.for !== text) { setMsg(WAIT); return false; }
+      const stop = o?.structural ? blocked(prev.diagnostics) : undefined; // a file that already has an error takes no structural edit
+      if (stop) { setMsg(stop); return false; }
       if (prev.reformats && !confirmed.current.has(file)) {
         if (!window.confirm('Editing in Visual or with the Budget form reformats this playbook file. Comments, unknown lines, frontmatter comments and unknown keys, and custom order are not kept. Continue?')) return false;
         confirmed.current.add(file);
@@ -180,10 +184,15 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
       if (next === prev.workflow) return false; // a no-op edit sends nothing
       if (o?.lay && tooBig(o.lay(lay))) { setMsg(FULL); return false; }
       busy.current = true;
-      const at = { file, text, lay, prev };
+      if (o?.structural) setMsg('');
+      const at ={ file, text, lay, prev };
       post<Preview>(`${base}/preview`, { path: file, workflow: next, ...(stepId ? { stepId } : {}) })
         .then((r) => {
           if (fileRef.current !== at.file || textRef.current !== at.text || r.text === undefined) { saveAfter.current = false; return o?.then?.(false); }
+          if (o?.structural) { // only a new error refuses; a new warning applies and its words go in the note
+            const bad = newErrors(at.prev.diagnostics, r.diagnostics);
+            if (bad.length) { saveAfter.current = false; setMsg(`Not applied: ${bad[0]}`); return o.then?.(false); }
+          }
           const laid = o?.lay ? o.lay(layRef.current) : layRef.current;
           const after = r.workflow ? pruneLayout(laid, r.workflow) : laid; // the place of a step that is no longer free goes
           hist.current = push(hist.current, { before: { text: at.text, lay: at.lay, prev: at.prev }, after: { text: r.text, lay: after, prev: { ...r, for: r.text } } });
@@ -191,6 +200,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
           setText(r.text);
           setPrev({ ...r, for: r.text });
           setLay(after);
+          if (o?.structural) { const warned = newWarnings(at.prev.diagnostics, r.diagnostics); if (warned.length) setMsg((m) => [m, ...warned].filter(Boolean).join(' ')); }
           o?.then?.(true);
           if (saveAfter.current) { saveAfter.current = false; void save(r.text); }
         })
@@ -428,10 +438,10 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                     <h3>{sels.size} blocks selected</h3>
                     <button className="danger" onClick={() => del([...withoutNested(prev.workflow!, sels)], toWorkspace)}>Delete</button>
                   </aside>
-                ) : sel ? <BlockPanel key={sel.id} step={sel} all={flatSteps(prev.workflow.steps)} cond={prev.steps.find((s) => s.id === sel.id)?.cond}
+                ) : sel ? <Inspector key={sel.id} w={prev.workflow} onNote={setMsg} step={sel} all={flatSteps(prev.workflow.steps)} cond={prev.steps.find((s) => s.id === sel.id)?.cond}
                   turn={prev.turn} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onShowInChat={ran(sel.id) ? () => onChat(sel.id) : undefined} onDelete={() => del([stepKey(sel.id)], toWorkspace)} onEditInText={() => { pendingLine.current = sel.pos?.line ?? 1; onView('text'); }} />
                   : [...sels].some((k) => k.startsWith('l:')) ? <aside className="bpanel" aria-label="Loose block"><p className="hint">Loose block: not part of the playbook, never runs. Drag it into the script to use it.</p></aside>
-                  : titleSel ? <WorkflowPanel w={prev.workflow} rev={prev} onEdit={edit} /> : null}
+                  : titleSel ? <Inspector w={prev.workflow} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onNote={setMsg} onModel={onModel} onEditInText={() => { pendingLine.current = 1; onView('text'); }} /> : null}
               </div>
             )}
             {view === 'text' && <div className="ed">

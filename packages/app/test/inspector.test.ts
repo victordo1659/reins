@@ -6,9 +6,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { parseWorkflow, type Step, type Workflow } from '@reins/core';
 import { flatSteps } from '../src/canvas.js';
 import { setKinds, viewOf } from '../src/canvasKinds.js';
-import { COND_VIEWS } from '../src/condKinds.js';
+import { COND_VIEWS, setConds } from '../src/condKinds.js';
 import { members } from '../src/families.js';
-import { Inspector, whoChoices, withCond, withKind } from '../src/Inspector.js';
+import { setNotYet } from '../src/checkKind.js';
+import { Inspector, notYetEdit, whoChoices, withCond, withKind } from '../src/Inspector.js';
 import { served } from './app-pack.js';
 
 const read = (name: string): Workflow => {
@@ -25,7 +26,7 @@ const base = { w: upload, rev: 0, models: [{ id: 'm1', label: 'Model One' }], ef
 const start = (w: Workflow = upload, over: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(Inspector, { ...base, w, ...over }));
 const of = (step: Step, over: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(Inspector, { ...base, step, all: steps, ...over }));
 
-afterEach(() => setKinds(served().kinds));
+afterEach(() => { setKinds(served().kinds); setConds(served().conds); });
 
 describe('Start', () => {
   const html = start(upload, { sessionModel: { id: 'm1', label: 'Model One (session)' }, onModel: () => {} });
@@ -98,6 +99,47 @@ describe('an Ask', () => {
     expect(s.kind).toBe(other.kind);
     expect(s.title).toBe(ask.title);
     expect(withKind(upload, ask.id, 'nope-kind')).toBe(upload);
+  });
+});
+
+describe('Not yet', () => {
+  const gateT = Object.keys(COND_VIEWS).find((t) => COND_VIEWS[t]!.gateOnly)!;
+  const options = (html: string) => [...html.split('aria-label="Not yet"')[1]!.split('</select>')[0]!.matchAll(/<option value="(\w+)"/g)].map((m) => m[1]);
+  it('shows three options on a Check', () => {
+    const html = of(check);
+    expect(html).toContain('Not yet:');
+    expect(options(html)).toEqual(['again', 'path', 'pause']);
+    expect(html).toMatch(/<option value="again" selected/);
+  });
+  it('shows only "Pause for me" on a gateOnly condition', () => {
+    const w = withCond((setNotYet(upload, check.id, 'pause') as { w: Workflow }).w, check.id, [], gateT);
+    const step = flatSteps(w.steps).find((s) => s.id === check.id)!;
+    const html = renderToStaticMarkup(createElement(Inspector, { ...base, w, step, all: flatSteps(w.steps) }));
+    expect(options(html)).toEqual(['pause']);
+    expect(html).toContain('Pause for me');
+  });
+  it('is not on a step that is not a Check', () => {
+    expect(of(ask)).not.toContain('Not yet');
+  });
+  it('a choice is a structural edit and says the note of setNotYet', () => {
+    const seen: Array<{ w: Workflow; opts: unknown }> = [];
+    const notes: string[] = [];
+    const to = 'pause';
+    const want = setNotYet(upload, check.id, to);
+    notYetEdit((fn, opts) => { seen.push({ w: fn(upload), opts }); return true; }, (m) => notes.push(m), check.id, to);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.opts).toEqual({ structural: true });
+    expect(seen[0]!.w).toEqual((want as { w: Workflow }).w);
+    expect(notes).toEqual([(want as { note: string }).note]);
+  });
+  it('a refusal says its words and changes nothing', () => {
+    const w = withCond((setNotYet(upload, check.id, 'pause') as { w: Workflow }).w, check.id, [], gateT);
+    const notes: string[] = [];
+    let out: Workflow | undefined;
+    notYetEdit((fn) => { out = fn(w); }, (m) => notes.push(m), check.id, 'again');
+    expect(out).toBe(w);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).not.toBe('');
   });
 });
 
