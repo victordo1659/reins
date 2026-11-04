@@ -53,7 +53,9 @@ function runTiming(runId: string, rows: LogRow[], queued: Iv[], prevStart: numbe
   const started = first.ts;
   const endRow = rows.find((r) => r.type === 'run_finished' || r.type === 'run_stopped');
   const ended = endRow?.ts;
-  const limit = ended ?? at;
+  // A run cut off by a restart (last row a detach) stops growing at that row.
+  const lastRow = rows.at(-1);
+  const limit = ended ?? (lastRow?.type === 'run_detached' ? lastRow.ts : at);
   const mainLine = (r: LogRow) => dataOf(r).track === undefined;
 
   // D18: main-line pauses and detaches, clipped to the run, counted once.
@@ -77,7 +79,7 @@ function runTiming(runId: string, rows: LogRow[], queued: Iv[], prevStart: numbe
     const d = dataOf(r), step = String(d.step), track = d.track === undefined ? undefined : String(d.track);
     const next = findAfter(rows, i, (x) => x.type === 'step_started' && dataOf(x).track === d.track && !((dataOf(x).parents as unknown[] | undefined) ?? []).includes(step));
     const fin = next ?? (track === undefined ? undefined : findAfter(rows, i, (x) => x.type === 'track_ended' && dataOf(x).track === d.track));
-    steps.push({ step, ...(track === undefined ? {} : { track }), ...span(r.ts, fin?.ts ?? ended, at) });
+    steps.push({ step, ...(track === undefined ? {} : { track }), ...span(r.ts, fin?.ts ?? ended, limit) });
   });
 
   // D20: the main line lasts the run; a helper has a span per start of its step, else one from its own row.
@@ -85,12 +87,12 @@ function runTiming(runId: string, rows: LogRow[], queued: Iv[], prevStart: numbe
   for (const r of rows) {
     if (r.type !== 'agent_started') continue;
     const d = dataOf(r), agent = String(d.agent), step = d.step === undefined ? undefined : String(d.step);
-    if (step === undefined) { agents.push({ agent, ...span(r.ts, ended, at) }); continue; }
+    if (step === undefined) { agents.push({ agent, ...span(r.ts, ended, limit) }); continue; }
     const startsStep = (x: LogRow) => (x.type === 'subagent_started' && dataOf(x).step === step) || (x.type === 'track_started' && dataOf(x).track === step);
     const endsStep = (x: LogRow) => (x.type === 'subagent_result' && dataOf(x).step === step) || (x.type === 'track_ended' && dataOf(x).track === step);
     const starts = rows.map((x, i) => [x, i] as const).filter(([x]) => startsStep(x));
-    if (!starts.length) agents.push({ agent, step, ...span(r.ts, ended, at) });
-    for (const [x, i] of starts) agents.push({ agent, step, ...span(x.ts, findAfter(rows, i, endsStep)?.ts ?? ended, at) });
+    if (!starts.length) agents.push({ agent, step, ...span(r.ts, ended, limit) });
+    for (const [x, i] of starts) agents.push({ agent, step, ...span(x.ts, findAfter(rows, i, endsStep)?.ts ?? ended, limit) });
   }
 
   // D20: a group entry takes the tracks started while one of its members is still live.
@@ -114,12 +116,12 @@ function runTiming(runId: string, rows: LogRow[], queued: Iv[], prevStart: numbe
     return {
       group: e.group, members: e.members.map((m) => m.track), started: gStart,
       ...(gEnd === undefined ? {} : { ended: gEnd }),
-      wallMs: Math.max(0, (gEnd ?? at) - gStart),
-      workMs: e.members.reduce((n, m) => n + span(m.started, m.ended ?? ended, at).workMs, 0),
+      wallMs: Math.max(0, (gEnd ?? limit) - gStart),
+      workMs: e.members.reduce((n, m) => n + span(m.started, m.ended ?? ended, limit).workMs, 0),
     };
   });
 
-  return { runId, ...span(started, ended, at), workMs: Math.max(0, limit - started - pausedMs), queuedMs: wait ? Math.max(0, wait[1] - wait[0]) : 0, pausedMs, steps, agents, groups };
+  return { runId, ...span(started, ended, limit), workMs: Math.max(0, limit - started - pausedMs), queuedMs: wait ? Math.max(0, wait[1] - wait[0]) : 0, pausedMs, steps, agents, groups };
 }
 
 export function sessionTimings(rows: LogRow[], at: number): SessionTiming {
@@ -129,7 +131,8 @@ export function sessionTimings(rows: LogRow[], at: number): SessionTiming {
   const last = statuses.at(-1);
   const lastWord = last ? String(dataOf(last).status) : undefined;
   const ended = lastWord === 'closed' ? last!.ts : undefined;
-  const settled = lastWord === 'idle' || lastWord === 'closed' ? last!.ts : undefined;
+  // A parallel task session logs no status row: it settles at its last row.
+  const settled = lastWord === 'idle' || lastWord === 'closed' ? last!.ts : last ? undefined : rows.at(-1)?.ts;
 
   const working: Iv[] = [];
   let from: number | undefined;

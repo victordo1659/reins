@@ -80,6 +80,10 @@ describe('parallelTimings', () => {
   it('has no end while one session has not settled', () => {
     expect(parallelTimings([one('a', 0, 10), one('b', 0, undefined)], 500).ended).toBeUndefined();
   });
+  it('a parallel task session with no status row settles at its last row', () => {
+    const t = sessionTimings([row(0, 'run_started', {}, 'r1'), row(7000, 'run_finished', {}, 'r1')], 99_000);
+    expect(t.settled).toBe(7000);
+  });
   it('a plain fix turn with no run still settles', () => {
     const t = sessionTimings([status(0, 'running'), row(5, 'turn_ended'), status(50, 'idle')], 99);
     expect(t.runs).toEqual([]);
@@ -108,10 +112,26 @@ describe('pauses', () => {
     ], 200_000).runs[0]!;
     expect(r).toMatchObject({ ended: 130_000, pausedMs: 90_000, workMs: 40_000 });
   });
-  it('a detach with nothing after it pauses to the clock', () => {
+  it('a detach with nothing after it stops the clock at that row', () => {
     const r = sessionTimings([row(0, 'run_started', {}, 'r1'), row(10, 'run_detached', {}, 'r1')], 100).runs[0]!;
-    expect(r).toMatchObject({ pausedMs: 90, workMs: 10 });
+    expect(r).toMatchObject({ pausedMs: 0, workMs: 10 });
     expect(r.ended).toBeUndefined();
+  });
+  it('a run whose last row is a detach measures every span to that row, whatever the clock says', () => {
+    const rows = [
+      row(0, 'run_started', {}, 'r1'),
+      row(0, 'step_started', { step: 'A', parents: [] }, 'r1'),
+      row(0, 'agent_started', { agent: 'main-1' }, 'r1'),
+      row(0, 'track_started', { track: 'a', group: 'g', title: 'a' }, 'r1'),
+      row(10_000, 'run_detached', {}, 'r1'),
+    ];
+    const early = sessionTimings(rows, 100_000).runs[0]!, late = sessionTimings(rows, 900_000).runs[0]!;
+    expect(late).toEqual(early);
+    expect(early.steps[0]!.workMs).toBe(10_000);
+    expect(early.steps.find((x) => x.step === 'A')!.ended).toBeUndefined();
+    expect(early.agents[0]!.workMs).toBe(10_000);
+    expect(early.groups[0]).toMatchObject({ wallMs: 10_000, workMs: 10_000 });
+    expect(early.workMs).toBe(10_000);
   });
 });
 
