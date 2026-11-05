@@ -52,8 +52,8 @@ describe.skipIf(skip)('the file viewer with cursors (W2c D5)', () => {
 
     const add = (type: string, data: unknown) => store!.appendLog(id, { type, data, runId: 'r1' });
     add('run_started', { workflow: 'flow', steps: [{ id: 'plan', kind: 'phase' }], budget: { turns: 40, minutes: 60, usd: 4 } });
-    add('agent_started', { agent: 'ag1', slug: 'ada', name: 'Ada', provider: 'claude-code', modelId: 'test-model', colour: 'tomato', cursor: 'bar' });
-    add('agent_started', { agent: 'ag2', slug: 'bo', name: 'Bo', provider: 'claude-code', modelId: 'test-model', colour: 'teal', cursor: 'block' });
+    add('agent_started', { agent: 'ag1', slug: 'ada', name: 'Ada', provider: 'claude-code', modelId: 'test-model', colour: 'tomato', cursor: { shape: 'M3 2L3 19L8 14Z', label: 'Ada' } });
+    add('agent_started', { agent: 'ag2', slug: 'bo', name: 'Bo', provider: 'claude-code', modelId: 'test-model', colour: 'teal', cursor: { shape: 'M2 2L20 2L20 20L2 20Z', label: 'Bo' } });
     add('agent_edit', { agent: 'ag1', file: 'shared.txt', kind: 'edit', from: 2, to: 2, added: 1, removed: 1, call: 'c1' });
     add('engine', { type: 'tool_call', tool: 'Edit', input: { file_path: 'shared.txt' }, id: 'c1' });
     add('engine', { type: 'tool_result', tool: 'Edit', output: 'ok', id: 'c1' });
@@ -114,9 +114,9 @@ describe.skipIf(skip)('the file viewer with cursors (W2c D5)', () => {
 
     // 3. a file over the cap and a binary one say so in words
     const big = await show('big.txt');
-    await big.locator('.hint', { hasText: 'File too large to show' }).waitFor();
+    await big.locator('.hint', { hasText: 'This file is larger than 2 MB' }).waitFor();
     const blob = await show('blob.bin');
-    await blob.locator('.hint', { hasText: 'Binary file.' }).waitFor();
+    await blob.locator('.hint', { hasText: 'Binary file: there is no text to show.' }).waitFor();
 
     expect(errors).toEqual([]);
   }, T);

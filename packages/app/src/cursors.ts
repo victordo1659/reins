@@ -43,9 +43,11 @@ export function cursorsOf(rows: LogRow[], file: string): Cursor[] {
       solid = line !== undefined;
     }
     const a = who.get(d.agent);
+    const look = a?.cursor && typeof a.cursor === 'object' ? a.cursor as Data : {};   // the server has put the agent's name into the label
     out.set(d.agent, {
       agent: d.agent, name: typeof a?.name === 'string' ? a.name : d.agent,
-      ...(typeof a?.colour === 'string' ? { colour: a.colour } : {}), ...(typeof a?.cursor === 'string' ? { shape: a.cursor } : {}),
+      ...(typeof a?.colour === 'string' ? { colour: a.colour } : {}),
+      ...(typeof look.shape === 'string' ? { shape: look.shape } : {}), ...(typeof look.label === 'string' ? { label: look.label } : {}),
       ...(line === undefined ? {} : { line }), solid,
     });
   }

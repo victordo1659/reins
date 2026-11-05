@@ -50,7 +50,7 @@ describe.skipIf(skip)('W2c shots', () => {
       const add = (type: string, data: unknown) => store!.appendLog(id, { type, data, runId: 'r1' });
       add('run_started', { workflow: 'flow', steps: [{ id: 'plan', kind: 'phase' }], budget: { turns: 40, minutes: 60, usd: 4 } });
       agents.forEach(([agent, name, colour, from, good], i) => {
-        add('agent_started', { agent, slug: name.toLowerCase(), name, provider: 'claude-code', modelId: 'test-model', colour, cursor: 'bar' });
+        add('agent_started', { agent, slug: name.toLowerCase(), name, provider: 'claude-code', modelId: 'test-model', colour, cursor: { shape: 'M3 2L3 19L8 14L12 22L15 21L11 13L18 13Z', label: name } });
         add('agent_edit', { agent, file: 'shared.txt', kind: 'edit', from, to: from, added: 1, removed: 0, call: `c${i}` });
         add('engine', { type: 'tool_call', tool: 'Edit', input: { file_path: 'shared.txt' }, id: `c${i}` });
         if (good) add('engine', { type: 'tool_result', tool: 'Edit', output: 'ok', id: `c${i}` });
@@ -83,7 +83,7 @@ describe.skipIf(skip)('W2c shots', () => {
     await hollow.locator('.cv-cursor[data-solid="false"]').waitFor();
     await shot('16-hollow');
     const over = await view('Waiting', 'big.txt');
-    await over.locator('.hint', { hasText: 'File too large to show' }).waitFor();
+    await over.locator('.hint', { hasText: 'This file is larger than 2 MB' }).waitFor();
     await shot('17-over-cap');
 
     for (const name of ['15-viewer-two-cursors', '16-hollow', '17-over-cap']) expect(fs.existsSync(path.join(OUT, `${name}-app.png`))).toBe(true);

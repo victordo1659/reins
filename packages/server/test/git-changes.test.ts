@@ -202,4 +202,19 @@ describe('changes routes', () => {
     expect(r.text).not.toContain(KEY);
     expect(r.json.diff).toContain('token');
   }, T);
+
+  it('a secret inside the served text of a changed or a new file comes back hidden', async () => {
+    const redactor = new Redactor({ home: tmpDir(), env: { P_API_KEY: KEY }, keyEnvNames: () => ['P_API_KEY'] });
+    const d = repo();
+    put(d, 'a.txt', `token ${KEY}\n`);
+    put(d, 'new.txt', `key=${KEY}\n`);
+    const w = await boot([], { redactor });
+    const id = await w.session({ cwd: d });
+    for (const f of ['a.txt', 'new.txt']) {
+      const r = await w.api('GET', `/api/sessions/${id}/changes?file=${f}&text=1`);
+      expect(r.status).toBe(200);
+      expect(r.text).not.toContain(KEY);
+      expect(r.json.text).toMatch(/^(token|key=)/);
+    }
+  }, T);
 });

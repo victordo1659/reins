@@ -6,4 +6,5 @@
 .cv-src { white-space: pre; color: var(--t1); }
 .cv-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--t2); font-size: 11px; }
 .cv-cursor { flex: none; stroke-width: 1.5; }
+.cv-dot { width: 8px; height: 8px; border: 1.5px solid; border-radius: 50%; box-sizing: border-box; }
 .cv-cursors { display: flex; flex-wrap: wrap; gap: 10px; }

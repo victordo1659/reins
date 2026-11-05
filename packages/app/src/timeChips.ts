@@ -10,11 +10,11 @@ export const TimingCtx = createContext<{ rows: LogRow[]; live: boolean } | undef
 
 const runOf = (t: SessionTiming, runId: string | undefined): RunTiming | undefined => (runId === undefined ? t.runs.at(-1) : t.runs.find((r) => r.runId === runId));
 
-/** The step's chip: the sum of its spans (an open one runs to `at`), and `x3` when it started more than once. A step that never ran has none. */
-export function stepChip(t: SessionTiming, runId: string | undefined, step: string, at: number): { text: string; open: boolean; times: number } | undefined {
+/** The step's chip: the sum of the work of its spans (`t` was made at the clock; an open span of a cut-off run stops at its limit), and `x3` when it started more than once. A step that never ran has none. */
+export function stepChip(t: SessionTiming, runId: string | undefined, step: string, _at?: number): { text: string; open: boolean; times: number } | undefined {
   const spans = runOf(t, runId)?.steps.filter((s) => s.step === step) ?? [];
   if (!spans.length) return undefined;
-  const ms = spans.reduce((n, s) => n + Math.max(0, (s.ended ?? at) - s.started), 0);
+  const ms = spans.reduce((n, s) => n + s.workMs, 0);
   return { text: clock(ms) + (spans.length > 1 ? ` x${spans.length}` : ''), open: spans.some((s) => s.ended === undefined), times: spans.length };
 }
 

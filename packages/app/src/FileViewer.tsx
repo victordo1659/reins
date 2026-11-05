@@ -8,20 +8,24 @@ import './viewer.css';
 export type FileReply = { text: string } | { over: true; size: number } | { binary: true } | { gone: true };
 
 /** One agent's cursor: a path filled with the agent's colour when solid, outlined when hollow. */
-function Mark({ c }: { c: Cursor }) {
+function Mark({ c, at }: { c: Cursor; at?: boolean }) {
   const paint = c.colour ?? 'currentColor';
   return (
     <span className="cv-mark">
-      <svg className="cv-cursor" data-agent={c.agent} data-solid={String(c.solid)} {...(c.shape ? { 'data-shape': c.shape } : {})} viewBox="0 0 10 14" width="10" height="14" aria-hidden="true">
-        <path d="M0 0L10 7L0 14Z" style={{ fill: c.solid ? paint : 'none', stroke: paint }} />
-      </svg>
-      <span className="cv-cname">{c.label ?? c.name}</span>
+      {c.shape ? (
+        <svg className="cv-cursor" data-agent={c.agent} data-solid={String(c.solid)} viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+          <path d={c.shape} style={{ fill: c.solid ? paint : 'none', stroke: paint }} />
+        </svg>
+      ) : (
+        <span className="cv-cursor cv-dot" data-agent={c.agent} data-solid={String(c.solid)} style={{ background: c.solid ? paint : 'none', borderColor: paint }} aria-hidden="true" />
+      )}
+      <span className="cv-cname">{c.label ?? c.name}{at && c.line !== undefined ? ` at line ${c.line}` : ''}</span>
     </span>
   );
 }
 
 const words = (r: FileReply) =>
-  'over' in r ? `File too large to show (${r.size} bytes).` : 'binary' in r ? 'Binary file.' : 'gone' in r ? 'File no longer on disk.' : undefined;
+  'over' in r ? 'This file is larger than 2 MB. Cursors show line numbers only.' : 'binary' in r ? 'Binary file: there is no text to show.' : 'gone' in r ? 'File no longer on disk.' : undefined;
 
 /** The file's numbered lines with the cursors at their lines; a cursor with no place in the text, or no text at all (no git), sits in the list. */
 export function FileBody({ reply, cursors }: { reply?: FileReply | undefined; cursors: Cursor[] }) {
@@ -41,7 +45,7 @@ export function FileBody({ reply, cursors }: { reply?: FileReply | undefined; cu
           ))}
         </pre>
       )}
-      {cursors.some((c) => !placed(c)) && <div className="cv-cursors">{cursors.filter((c) => !placed(c)).map((c) => <Mark key={c.agent} c={c} />)}</div>}
+      {cursors.some((c) => !placed(c)) && <div className="cv-cursors">{cursors.filter((c) => !placed(c)).map((c) => <Mark key={c.agent} c={c} at />)}</div>}
     </div>
   );
 }
