@@ -6,8 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enumOf } from '../src/mods/memory-knowl/client.js';
-import activate, { knowlBackend } from '../src/mods/memory-knowl/index.js';
+import activate, { knowlBackend, ownKnowlHooks } from '../src/mods/memory-knowl/index.js';
 import type { MemoryBackend, MemoryHost } from '../src/mods/types.js';
+import { PACK_DIR, packMods } from '../../core/test/pack.js';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-knowl.mjs', import.meta.url));
 const TOOLS = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./fixtures/knowl-tools-5.28.1.json', import.meta.url)), 'utf8')).tools as Array<{ name: string; inputSchema: Record<string, unknown> }>;
@@ -30,6 +31,7 @@ function world(cfg: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) {
   const file = path.join(tmp(), 'fake.json');
   fs.writeFileSync(file, JSON.stringify({ version: '5.28.1', tools: TOOLS, answers: {}, ...cfg }));
   const spawns: Spawned[] = [];
+  const calls: Array<{ name: string; arguments: Record<string, any> }> = [];
   const host: MemoryHost = {
     home,
     helperEnv: () => ({ ...process.env, FAKE_KNOWL: file, ...env }),
@@ -37,6 +39,8 @@ function world(cfg: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) {
     spawnNode: (args, o) => {
       const child = spawn(process.execPath, [FAKE, ...args.slice(1)], { cwd: o.cwd, env: o.env, stdio: 'pipe', windowsHide: true });
       const s: Spawned = { args, cwd: o.cwd, env: o.env, child, closed: false };
+      const send = child.stdin.write.bind(child.stdin);
+      child.stdin.write = ((chunk: any, ...rest: any[]) => { try { const m = JSON.parse(String(chunk)); if (m.method === 'tools/call') calls.push(m.params); } catch { /* not a call */ } return send(chunk, ...rest); }) as typeof child.stdin.write;
       child.on('close', () => { s.closed = true; });
       spawns.push(s);
       return child;
@@ -44,7 +48,7 @@ function world(cfg: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) {
   };
   const backend = knowlBackend(host);
   backends.push(backend);
-  return { home, host, spawns, backend, file };
+  return { home, host, spawns, calls, backend, file };
 }
 /** A project folder: a `.git` entry and, unless told otherwise, a `.knowl/config.json`. */
 function project(o: { config?: boolean } = {}) {
@@ -340,5 +344,232 @@ describe('8 the store root', () => {
     const h = await w.backend.start({ cwd: root }, new AbortController().signal);
     expect(h).toMatchObject({ state: 'unsupported', words: 'Memory needs a git repository here.' });
     expect(w.spawns).toHaveLength(0);
+  });
+});
+
+const LIMITS = { maxProjects: 4, idleMinutes: 30 };
+/** A stand-in Knowl install: <dir>/package.json, <dir>/dist/index.js and, when given, <dir>/LICENSE. Returns the entry path. */
+function program(o: { name?: string; version?: string; license?: string } = {}) {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, 'dist'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: o.name ?? '@dat999zx/knowl', version: o.version ?? '5.29.0' }));
+  fs.writeFileSync(path.join(dir, 'dist', 'index.js'), '');
+  if (o.license !== undefined) fs.writeFileSync(path.join(dir, 'LICENSE'), o.license);
+  return path.join(dir, 'dist', 'index.js');
+}
+
+describe('9 write', () => {
+  const note = { purpose: 'outcome' as const, title: 'ship ended well', text: 'It ran 3 steps.', paths: ['src/a.ts'], inferred: true, by: { session: 's1', runId: 'r7', workflow: 'ship' } };
+  const stored = text('Successfully stored state newid1 (x)');
+  it('finds the previous note, passes it as supersedes and tags the note', async () => {
+    const w = world({ answers: { knowl_query: [text([row('prev1', 'project')])], knowl_store: [stored] } });
+    const scope = { cwd: project() };
+    expect(await w.backend.write(scope, note)).toEqual({ id: 'newid1', kind: 'state' });
+    expect(w.calls[0]).toMatchObject({ name: 'knowl_query', arguments: { tags: ['reins', 'playbook:ship'], limit: 1 } });
+    expect(w.calls[1]!.name).toBe('knowl_store');
+    expect(w.calls[1]!.arguments).toMatchObject({ category: 'state', title: 'ship ended well', content: 'It ran 3 steps.', supersedes: 'prev1', provenance: 'inferred', affectedPaths: ['src/a.ts'], tags: ['reins', 'run:r7', 'playbook:ship'] });
+  });
+  it('with no previous note there is no supersedes; facts Reins measured are observed', async () => {
+    const w = world({ answers: { knowl_query: [text([])], knowl_store: [stored] } });
+    await w.backend.write({ cwd: project() }, { ...note, inferred: false });
+    expect(w.calls[1]!.arguments.supersedes).toBeUndefined();
+    expect(w.calls[1]!.arguments.provenance).toBe('observed');
+  });
+  it('a conflict answer is a skipped store with the words', async () => {
+    const w = world({ answers: { knowl_query: [text([])], knowl_store: [{ content: text('KNOWLEDGE_CONFLICT: key is taken'), isError: true }] } });
+    expect(await w.backend.write({ cwd: project() }, note)).toEqual({ skipped: 'Another run of this playbook wrote its note first.' });
+  });
+  it('a live enum without the run note kind is skipped and nothing is stored', async () => {
+    const tools = JSON.parse(JSON.stringify(TOOLS)) as typeof TOOLS;
+    const cat = (tools.find((t) => t.name === 'knowl_store')!.inputSchema as any).properties.category;
+    cat.enum = cat.enum.filter((k: string) => k !== 'state');
+    const w = world({ tools, answers: { knowl_store: [stored] } });
+    expect(await w.backend.write({ cwd: project() }, note)).toEqual({ skipped: 'This Knowl has no kind for run notes.' });
+    expect(w.calls).toHaveLength(0);
+  });
+  it('a ready backend can pack, write and take feedback; without the feedback tool it cannot', async () => {
+    const h = await ready(world(), project());
+    expect(h.can).toEqual(expect.arrayContaining(['pack', 'recall', 'write', 'edit', 'hide', 'feedback', 'history']));
+    const less = await ready(world({ tools: TOOLS.filter((t) => t.name !== 'knowl_feedback') }), project());
+    expect(less.can).not.toContain('feedback');
+  });
+});
+
+describe('9b pack, feedback, hidden rows', () => {
+  it('pack asks for a context within the budget and makes one line per item', async () => {
+    const ctx = { sections: [{ name: 'a', items: [{ category: 'decision', title: 'Use libsql', content: 'We use libsql.\nSecond line' }], estimatedTokens: 20 }], estimatedTokens: 20 };
+    const w = world({ answers: { knowl_context: [text(ctx)] } });
+    const p = await w.backend.pack({ cwd: project() }, { tokens: 500 }, new AbortController().signal);
+    expect(p.text).toBe('- [decision] Use libsql: We use libsql.');
+    expect(p.titles).toEqual(['Use libsql']);
+    expect(p.tokens).toBeGreaterThan(0);
+    expect(w.calls[0]).toMatchObject({ name: 'knowl_context', arguments: { tokenBudget: 500 } });
+  });
+  it('pack below 100 tokens asks nothing', async () => {
+    const w = world();
+    expect(await w.backend.pack({ cwd: project() }, { tokens: 99 }, new AbortController().signal)).toEqual({ text: '', tokens: 0, titles: [] });
+    expect(w.calls).toHaveLength(0);
+  });
+  it('feedback sends itemId and useful', async () => {
+    const w = world({ answers: { knowl_feedback: [text('Thanks.')] } });
+    await w.backend.feedback!({ cwd: project() }, 'p1', { useful: false });
+    expect(w.calls[0]).toMatchObject({ name: 'knowl_feedback', arguments: { itemId: 'p1', useful: false } });
+  });
+  it('list rows carry a status: the archived merge is told apart', async () => {
+    const w = world({ answers: { knowl_query: [text([row('p1', 'project')]), text([row('h1', 'project')])], knowl_update: [text('Successfully updated item h1 (fresh)')] } });
+    const scope = { cwd: project() };
+    const items = await w.backend.list(scope, { limit: 10, hidden: true });
+    expect(items.map((i) => [i.id, i.status])).toEqual([['p1', 'active'], ['h1', 'archived']]);
+    await expect(w.backend.hide(scope, 'h1', false)).resolves.toBeUndefined();
+  });
+});
+
+describe('10 ownKnowlHooks', () => {
+  const dir = (files: Record<string, unknown>) => {
+    const root = tmp();
+    for (const [f, v] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+      fs.writeFileSync(path.join(root, f), typeof v === 'string' ? v : JSON.stringify(v));
+    }
+    return root;
+  };
+  const hooks = (h: unknown) => ({ hooks: { PreToolUse: [{ matcher: '', hooks: [h] }] } });
+  it('sees a command hook, an mcp_tool hook of the host, and a server named for the memory program', () => {
+    expect(ownKnowlHooks(dir({ '.claude/settings.json': hooks({ type: 'command', command: 'knowl agent-hook claude PreToolUse --json' }) }))).toBe(true);
+    expect(ownKnowlHooks(dir({ '.claude/settings.local.json': hooks({ type: 'mcp_tool', server: 'knowl', tool: 'knowl_hook', input: { host: 'claude' } }) }))).toBe(true);
+    expect(ownKnowlHooks(dir({ '.mcp.json': { mcpServers: { knowl: { command: 'knowl' } } } }))).toBe(true);
+  });
+  it("is false for the user's other hooks, an unrelated server, nothing, or a broken file", () => {
+    expect(ownKnowlHooks(dir({ '.claude/settings.json': hooks({ type: 'mcp_tool', server: 'knowl', tool: 'knowl_other', input: { host: 'claude' } }) }))).toBe(false);
+    expect(ownKnowlHooks(dir({ '.mcp.json': { mcpServers: { other: {} } } }))).toBe(false);
+    expect(ownKnowlHooks(dir({}))).toBe(false);
+    expect(ownKnowlHooks(dir({ '.claude/settings.json': '{ not json' }))).toBe(false);
+  });
+  it('sets skipStanding on the health of that project and on no other', async () => {
+    const w = world();
+    const own = project();
+    fs.writeFileSync(path.join(own, '.mcp.json'), JSON.stringify({ mcpServers: { knowl: {} } }));
+    expect((await ready(w, own)).skipStanding).toBe(true);
+    expect((await w.backend.health({ cwd: own })).skipStanding).toBe(true);
+    expect((await ready(w, project())).skipStanding).toBeUndefined();
+  });
+});
+
+describe('11 settings and the program path', () => {
+  it('lists the four settings with their types, defaults and words', () => {
+    const b = world().backend;
+    expect(b.settings.map((s) => [s.key, s.type, s.default])).toEqual([['program', 'path', ''], ['hooks', 'choice', 'reins'], ['agentTools', 'boolean', false], ['embeddings', 'boolean', false]]);
+    expect(b.settings.find((s) => s.key === 'embeddings')!.shownWith).toBe('program');
+    expect(b.settings.find((s) => s.key === 'hooks')!.choices!.map((c) => c.value)).toEqual(['reins', 'leave']);
+    expect(b.settings.find((s) => s.key === 'agentTools')!.words).toBe("Let Claude use all of Knowl's tools directly. Costs about 6,700 tokens per session.");
+    expect(b.settings.find((s) => s.key === 'embeddings')!.words).toBe('Let your Knowl download its search model (about 53 MB from huggingface.co).');
+  });
+  it('check refuses a relative path, a bad character, a wrong package and a long path; accepts a good one', () => {
+    const b = world().backend;
+    const good = program();
+    expect(b.check('program', good)).toBeUndefined();
+    expect(b.check('program', '')).toBeUndefined();
+    expect(b.check('program', path.join('dist', 'index.js'))).toBeTruthy();
+    expect(b.check('program', path.join(tmp(), 'a%b', 'dist', 'index.js'))).toBeTruthy();
+    expect(b.check('program', good.replace('dist', 'di$st'))).toBeTruthy();
+    expect(b.check('program', program({ name: 'left-pad' }))).toBeTruthy();
+    expect(b.check('program', path.join(tmp(), 'x'.repeat(400), 'dist', 'index.js'))).toBeTruthy();
+    expect(b.check('program', path.join(tmp(), 'missing', 'dist', 'index.js'))).toBeTruthy();
+    expect(b.check('hooks', 'reins')).toBeUndefined();
+  });
+  it('a set program is the one spawned; embeddings on lifts the model download guard only then', async () => {
+    const p = program();
+    const w = world();
+    w.backend.configure({ program: p, embeddings: true }, LIMITS);
+    await ready(w, project());
+    expect(w.spawns[0]!.args[0]).toBe(p);
+    expect(w.spawns[0]!.env.KNOWL_SKIP_MODEL_DOWNLOAD).toBeUndefined();
+    expect(w.spawns[0]!.env.KNOWL_NO_UPDATE_CHECK).toBe('1');
+    const off = world();
+    off.backend.configure({ program: p, embeddings: false }, LIMITS);
+    await ready(off, project());
+    expect(off.spawns[0]!.env.KNOWL_SKIP_MODEL_DOWNLOAD).toBe('1');
+    const bare = world();
+    bare.backend.configure({ embeddings: true }, LIMITS);
+    await ready(bare, project());
+    expect(bare.spawns[0]!.env.KNOWL_SKIP_MODEL_DOWNLOAD).toBe('1');
+    expect(bare.spawns[0]!.args[0]).not.toBe(p);
+  });
+  it('changing the program stops the running children', async () => {
+    const w = world();
+    await ready(w, project());
+    w.backend.configure({ program: program() }, LIMITS);
+    await vi.waitFor(() => expect(w.spawns[0]!.closed).toBe(true));
+  });
+  it('settingsLines names the program in use and the licence; a project with its own hooks says so', async () => {
+    const w = world();
+    const lines = (await w.backend.settingsLines()).map((l) => l.text);
+    expect(lines[0]).toMatch(/^Knowl used by Reins: bundled \d+\.\d+\.\d+/);
+    expect(lines).toContain('Knowl is open source under Apache-2.0.');
+    expect(lines.some((l) => /npm i -g @dat999zx\/knowl/.test(l) && l.includes('>=5.28.1 <6.0.0'))).toBe(true);
+    const own = project();
+    fs.writeFileSync(path.join(own, '.mcp.json'), JSON.stringify({ mcpServers: { knowl: {} } }));
+    expect((await w.backend.settingsLines({ cwd: own })).map((l) => l.text)).toContain('This project has its own Knowl hooks; they use the knowl on your PATH and add their own memory text.');
+    expect((await w.backend.settingsLines({ cwd: project() })).map((l) => l.text).some((l) => l.startsWith('This project has its own'))).toBe(false);
+    const p = program({ version: '5.29.0' });
+    w.backend.configure({ program: p }, LIMITS);
+    expect((await w.backend.settingsLines()).map((l) => l.text)[0]).toBe(`Knowl used by Reins: installed 5.29.0 at ${p}`);
+  });
+  it('doctor reports versions and never spawns serve', async () => {
+    const w = world();
+    const lines = await w.backend.doctor();
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines[0]).toMatch(/^Knowl used by Reins: bundled /);
+    expect(w.spawns.length).toBeGreaterThan(0);
+    expect(w.spawns.every((s) => !s.args.includes('serve'))).toBe(true);
+  });
+});
+
+describe('12 packaging facts and actions', () => {
+  it('the memory mod is not a pack mod', () => {
+    expect(packMods(PACK_DIR).map((m) => m.id)).not.toContain('memory-knowl');
+  });
+  it('writeTools are the write names and their Claude form', () => {
+    const mod = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../src/mods/memory-knowl/mod.json', import.meta.url)), 'utf8')).knowl.write as string[];
+    const got = world().backend.writeTools;
+    expect(got).toEqual(mod.flatMap((n) => [n, `mcp__knowl__${n}`]));
+    expect(got).toContain('knowl_store');
+    expect(got).toContain('mcp__knowl__knowl_decide');
+  });
+  it('lists the six actions', () => {
+    expect(world().backend.actions().map((a) => a.id)).toEqual(['check', 'backup', 'restart', 'find', 'bundled', 'license']);
+  });
+  it('license returns the bundled text, or the installed one cut at 64 KB', async () => {
+    const bundled = await world().backend.act('license');
+    expect(bundled.words).toBeTruthy();
+    expect(bundled.lines!.join('\n')).toMatch(/Apache License/);
+    const w = world();
+    w.backend.configure({ program: program({ license: `${'L'.repeat(79)}\n`.repeat(900) }) }, LIMITS);
+    const big = await w.backend.act('license');
+    expect(big.lines![big.lines!.length - 1]).toBe('(cut at 64 KB)');
+    expect(big.lines!.join('\n').length).toBeLessThanOrEqual(64 * 1024 + 20);
+    expect(big.lines!.length).toBeGreaterThan(100);
+    const small = world();
+    small.backend.configure({ program: program({ license: 'tiny\n' }) }, LIMITS);
+    expect((await small.backend.act('license')).lines).toEqual(['tiny']);
+  });
+  it('backup runs export into the Reins home; check runs doctor in the project root; neither runs serve', async () => {
+    const w = world();
+    const cwd = project();
+    const b = await w.backend.act('backup', { cwd });
+    const exp = w.spawns.find((s) => s.args[1] === 'export')!;
+    expect(exp.cwd).toBe(cwd);
+    expect(exp.args[2]!.startsWith(path.join(w.home, 'memory-backups'))).toBe(true);
+    expect(b.words).toBeTruthy();
+    const c = await w.backend.act('check', { cwd });
+    expect(w.spawns.find((s) => s.args[1] === 'doctor')!.cwd).toBe(cwd);
+    expect(c.words).toBeTruthy();
+    expect(w.spawns.every((s) => !s.args.includes('serve'))).toBe(true);
+    expect((await w.backend.act('backup')).words).toMatch(/project/i);
+  });
+  it('bundled and an unknown action answer in words', async () => {
+    const w = world();
+    expect((await w.backend.act('bundled')).words).toMatch(/program/i);
+    expect((await w.backend.act('zap')).words).toBeTruthy();
   });
 });

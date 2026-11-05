@@ -4,7 +4,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { checkCall, context, feedback, openClient, query, queryOne, store, timeline, ToolError, update, type Answer, type Client, type Tool } from '../src/mods/memory-knowl/client.js';
+import { checkCall, context, enumOf, feedback, openClient, query, queryOne, store, timeline, ToolError, update, type Answer, type Client, type Tool } from '../src/mods/memory-knowl/client.js';
+import { knowlBackend } from '../src/mods/memory-knowl/index.js';
+import { memoryHost } from '../src/memory.js';
+import type { MemoryBackend, MemoryHost } from '../src/mods/types.js';
 import { bundledEntry, knowlWorld } from './knowl-env.js';
 
 const FIXTURES = path.join(import.meta.dirname, 'fixtures');
@@ -146,5 +149,134 @@ describe.skipIf(!bundledEntry)('the bundled Knowl, real process', () => {
     const out = await Promise.race([c.exited.then(() => 'exited'), slow]);
     clearTimeout(timer);
     expect(out).toBe('exited');
+  });
+});
+
+// C2b: the backend itself against the real process.
+describe.skipIf(!bundledEntry)('the Knowl backend over the bundled Knowl', () => {
+  let world: ReturnType<typeof knowlWorld>;
+  const backends: MemoryBackend[] = [];
+  const children: ChildProcessWithoutNullStreams[] = [];
+  beforeAll(() => { world = knowlWorld(); });
+  afterAll(() => world?.cleanup());
+  afterEach(async () => {
+    for (const b of backends.splice(0)) await b.stopAll();
+    children.length = 0;
+  });
+  const quiet = new AbortController().signal;
+  /** The factory of the real mod over a host whose helper env is the world env; every child it spawns is recorded. */
+  const make = () => {
+    const base = memoryHost({ home: path.join(world.root, 'reins-home'), helperEnv: () => world.env });
+    const host: MemoryHost = { ...base, spawnNode: (args, o) => { const c = base.spawnNode(args, o); children.push(c); return c; } };
+    const b = knowlBackend(host);
+    backends.push(b);
+    return b;
+  };
+  /** One raw client on a repo, to seed notes the way another tool would; closed and awaited before the backend starts. */
+  const seed = async (cwd: string, calls: Array<{ name: string; input: Record<string, unknown> }>): Promise<string[]> => {
+    const child = spawn(process.execPath, [bundledEntry!, 'serve', '--host', 'reins'], { cwd, env: world.env });
+    const c = await openClient(child, AbortSignal.timeout(60_000));
+    const ids: string[] = [];
+    for (const k of calls) {
+      const a = await c.call(k.name, k.input);
+      expect(a.isError, String(a.content?.[0]?.text)).toBeUndefined();
+      ids.push(/^Successfully stored \S+ ([A-Za-z0-9_-]+)/.exec(String(a.content?.[0]?.text))?.[1] ?? '');
+    }
+    c.close();
+    await c.exited;
+    return ids;
+  };
+
+  it('4 health.kinds are the live category enum', { timeout: 120_000 }, async () => {
+    const b = make();
+    const repo = world.repo('kinds-repo');
+    const h = await b.start({ cwd: repo }, quiet);
+    expect(h.state, h.words).toBe('ready');
+    const child = spawn(process.execPath, [bundledEntry!, 'serve', '--host', 'reins'], { cwd: repo, env: world.env });
+    const c = await openClient(child, AbortSignal.timeout(60_000));
+    expect(h.kinds).toEqual(enumOf(c.tools, 'knowl_store', 'category'));
+    expect(h.statuses).toEqual(enumOf(c.tools, 'knowl_update', 'status'));
+    c.close();
+    await c.exited;
+  });
+
+  it('5 a linked worktree makes .knowl in the main checkout, not in the worktree', { timeout: 120_000 }, async () => {
+    const b = make();
+    const repo = world.repo('main-repo');
+    const wt = world.worktree(repo, 'wt-one');
+    expect(fs.existsSync(path.join(repo, '.knowl'))).toBe(false);
+    const h = await b.start({ cwd: wt }, quiet);
+    expect(h.state, h.words).toBe('ready');
+    expect(fs.existsSync(path.join(repo, '.knowl'))).toBe(true);
+    expect(fs.existsSync(path.join(wt, '.knowl'))).toBe(false);
+    expect(h.notice).toContain(path.join(repo, '.knowl'));
+  });
+
+  it('6 a plain folder is unsupported, no child runs, stopAll is at once', { timeout: 30_000 }, async () => {
+    const b = make();
+    const h = await b.start({ cwd: world.plain('no-repo') }, quiet);
+    expect(h).toMatchObject({ state: 'unsupported', words: 'Memory needs a git repository here.' });
+    expect(children).toHaveLength(0);
+    await b.stopAll();
+  });
+
+  it('7 stopAll resolves only after the child has exited; a written note is recalled by its title', { timeout: 120_000 }, async () => {
+    const b = make();
+    const scope = { cwd: world.repo('write-repo') };
+    const h = await b.start(scope, quiet);
+    expect(h.state, h.words).toBe('ready');
+    const w = await b.write(scope, { purpose: 'outcome', title: 'Zephyr pipeline ended well', text: 'The zephyr pipeline ran three steps and passed.', inferred: false, by: { session: 's1', runId: 'r1', workflow: 'zephyr' } });
+    expect(w).toEqual({ id: expect.any(String), kind: expect.any(String) });
+    expect(h.kinds).toContain((w as { kind: string }).kind);
+    const got = await b.recall(scope, { text: 'zephyr pipeline', limit: 3 }, quiet);
+    expect(got.map((i) => i.title)).toContain('Zephyr pipeline ended well');
+    // a second run of the same playbook replaces the first note
+    const again = await b.write(scope, { purpose: 'outcome', title: 'Zephyr pipeline ended well', text: 'The second run: four steps.', inferred: false, by: { session: 's1', runId: 'r2', workflow: 'zephyr' } });
+    expect(again).toEqual({ id: expect.any(String), kind: expect.any(String) });
+    expect((await b.recall(scope, { text: 'zephyr pipeline', limit: 5 }, quiet)).filter((i) => i.title === 'Zephyr pipeline ended well')).toHaveLength(1);
+    const child = children[0]!;
+    await b.stopAll();
+    expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+  });
+
+  it('8 the global store never reaches recall, list, the pack, or an edit', { timeout: 180_000 }, async () => {
+    const repo = world.repo('global-repo');
+    const [globalId, projectId] = await seed(repo, [
+      { name: 'knowl_store', input: { category: 'decision', title: 'Reins zebra global marker', content: 'A zebra note that lives in the owner global store.', namespace: 'global' } },
+      { name: 'knowl_store', input: { category: 'decision', title: 'Reins walrus project marker', content: 'A walrus note that lives in this project.', tags: ['reins'] } },
+    ]);
+    expect(globalId).toBeTruthy();
+    const b = make();
+    const scope = { cwd: repo };
+    const h = await b.start(scope, quiet);
+    expect(h.state, h.words).toBe('ready');
+    const text = (items: Array<{ id: string; title: string; text: string }>) => JSON.stringify(items.map((i) => [i.id, i.title, i.text]));
+    // present: the project's own note comes back through every read; absent: the global one
+    const recalled = await b.recall(scope, { text: 'marker', limit: 10 }, quiet);
+    expect(recalled.map((i) => i.id)).toContain(projectId);
+    expect(text(recalled)).not.toMatch(/zebra/);
+    expect(recalled.map((i) => i.id)).not.toContain(globalId);
+    const filters = [{ limit: 25 }, { limit: 25, hidden: true }, { limit: 25, byReins: true }, { limit: 25, kind: 'decision' }, { limit: 25, text: 'marker' }, { limit: 25, text: 'zebra' }, { limit: 25, text: 'zebra', hidden: true }];
+    for (const q of filters) {
+      const items = await b.list(scope, q);
+      expect(items.map((i) => i.id), JSON.stringify(q)).not.toContain(globalId);
+      expect(text(items), JSON.stringify(q)).not.toMatch(/zebra/);
+      expect(items.every((i) => i.own), JSON.stringify(q)).toBe(true);
+    }
+    expect((await b.list(scope, { limit: 25 })).map((i) => i.id)).toContain(projectId);
+    // the pack: what knowl_context answered for this project (seen on 5.28.1, recorded in the report)
+    const pack = await b.pack(scope, { tokens: 1000 }, quiet);
+    expect(pack.text).not.toMatch(/zebra/);
+    expect(pack.titles.join('|')).not.toMatch(/zebra/);
+    expect(pack.text).toMatch(/walrus/);
+    // an edit or hide of an id the backend never listed as its own is refused, whichever store the id lives in
+    const words = "This note is in another store; Reins edits only this project's notes.";
+    await expect(b.hide(scope, globalId, true)).rejects.toThrow(words);
+    await expect(b.edit(scope, globalId, { title: 'taken over' })).rejects.toThrow(words);
+    // present: the project's own id is accepted
+    await expect(b.hide(scope, projectId, true)).resolves.toBeUndefined();
+    const hidden = await b.list(scope, { limit: 25, hidden: true });
+    expect(hidden.find((i) => i.id === projectId)?.status).toBe('archived');
+    await expect(b.hide(scope, projectId, false)).resolves.toBeUndefined();
   });
 });
