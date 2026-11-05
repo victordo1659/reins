@@ -9,6 +9,9 @@ const BUDGET = { turns: 'turn', minutes: 'time', usd: 'dollar', block: 'block' }
 
 /** The run line under the title bar: where the run is, what it has used, Stop. It shows while a run is live or any question is open. `live` makes the words a live region (one per surface).
  *  `onQuestion` (the Playbook tab) takes over Go to the question, `onError` takes a Stop error. */
+/** The page's one Stop: the run line and a node's window both call it. */
+export const stopSession = (sess: Sess, fail: (message: string) => void): Promise<void> => sendCard(sess.id, 'stop').then(() => undefined, (e: Error) => fail(e.message));
+
 export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView; sess: Sess; live: boolean; onQuestion?: () => void; onError?: (message: string) => void }): ReactNode {
   const [now, setNow] = useState(Date.now);
   const [error, setError] = useState<string>();
@@ -27,7 +30,7 @@ export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView
     if (sending) return;
     setSending(true);
     setError(undefined);
-    sendCard(sess.id, 'stop').catch((e: Error) => (onError ?? setError)(e.message)).finally(() => setSending(false));
+    stopSession(sess, onError ?? setError).finally(() => setSending(false));
   };
   const goToQuestion = onQuestion ?? (() => {
     const el = document.querySelector<HTMLElement>(`.log [data-qid="${CSS.escape((run.open[0]!.data as { id: string }).id)}"] button`);

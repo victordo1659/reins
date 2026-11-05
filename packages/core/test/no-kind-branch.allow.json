@@ -960,7 +960,7 @@
         "export const offersStop = (kind: string) => actionsFor(kind).some((a) => a.build('') === 'stop');"
       ],
       "packages/app/src/RunLine.tsx": [
-        "sendCard(sess.id, 'stop').catch((e: Error) => (onError ?? setError)(e.message)).finally(() => setSending(false));",
+        "export const stopSession = (sess: Sess, fail: (message: string) => void): Promise<void> => sendCard(sess.id, 'stop').then(() => undefined, (e: Error) => fail(e.message));",
         "{showStop(run, sess) && <button className=\"rlbtn stop\" disabled={sending} onClick={stop}><Icon name=\"stop\" />Stop</button>}"
       ],
       "packages/core/src/cards/index.ts": [

@@ -9,7 +9,9 @@ import { applyParam, COND_VIEWS, freshCond, type CondParam } from './condKinds.j
 import { notYetOf, setNotYet, type NotYet } from './checkKind.js';
 import { familyOf, members, menuEntries } from './families.js';
 import { BudgetFields, PanelField, useDraft, useLine, type SessionModel } from './BlockPanel.js';
+import { NodeWindow } from './NodeWindow.js';
 import { Pill } from './Pill.js';
+import type { Sess } from './state.js';
 import type { PickOption } from './usage.js';
 import './inspector.css';
 
@@ -105,6 +107,8 @@ type Props = {
   w: Workflow; rev: unknown; models: PickOption[]; efforts: PickOption[]; sessionModel?: SessionModel; sessionEffort?: SessionModel;
   step?: Step; all?: Step[]; cond?: string; turn?: string;
   onEdit: Edit; onNote?: (m: string) => void; modelPicker?: ReactNode; onEditInText: () => void; onShowInChat?: () => void; onDelete?: () => void;
+  /** The session, for the live window of a node the newest run reached; `onStop` is the page's own Stop. */
+  sess?: Sess; onStop?: () => void;
 };
 
 /** The side panel of the canvas: Start when no `step` is given, else that step. */
@@ -131,7 +135,7 @@ function StartPart({ w, rev, modelPicker, onEdit, onEditInText }: Props) {
   );
 }
 
-function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, sessionModel, sessionEffort, onEdit, onNote, onEditInText, onShowInChat, onDelete }: Props & { step: Step }) {
+function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, sessionModel, sessionEffort, sess, onStop, onEdit, onNote, onEditInText, onShowInChat, onDelete }: Props & { step: Step }) {
   const k = viewOf(step.kind);
   const id = step.id;
   const others = all.filter((s) => s.id !== id).map((s) => s.id);
@@ -145,6 +149,7 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
     <>
       <h3>{menuEntries().find((e) => e.family === family)?.label ?? k.card?.label ?? step.kind} <span className="faint">{id}</span></h3>
       {onShowInChat && <button onClick={onShowInChat}>Show in Chat</button>}
+      {sess && <NodeWindow sess={sess} step={id} {...(onStop ? { onStop } : {})} />}
 
       {who.length > 1 && who.some((c) => c.kind === step.kind) && (
         <label className="bfield">Who does it
