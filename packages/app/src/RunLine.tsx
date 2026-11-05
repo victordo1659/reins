@@ -3,6 +3,7 @@ import { sendCard } from './api.js';
 import { Icon } from './icons.js';
 import { runLineOf, showStop, thinkingWords, type RunView } from './runState.js';
 import type { Sess } from './state.js';
+import { runWords, timingOf } from './timeChips.js';
 
 const BUDGET = { turns: 'turn', minutes: 'time', usd: 'dollar', block: 'block' };
 
@@ -20,6 +21,8 @@ export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView
   }, [run.live, run.runId]);
   const l = runLineOf(run, now);
   if (!l) return null;
+  const timing = run.live && run.runId ? timingOf(sess.rows, now).runs.find((r) => r.runId === run.runId) : undefined;
+  const extra = timing ? runWords(timing) : [];
   const stop = () => {
     if (sending) return;
     setSending(true);
@@ -44,6 +47,7 @@ export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView
       {error && <span className="bad" role="alert">{error}</span>}
       {l.cue && <span className="t2" title={l.cue.text}>{l.cue.level === 'over' ? 'Over' : 'Near'}: {BUDGET[l.cue.key]} budget</span>}
       {run.thinking !== undefined && <span className="t3 num">{thinkingWords(run.thinking)}</span>}
+      {extra.length > 0 && <span className="t3 num">{extra.join(' · ')}</span>}
       {run.live && <span className="t3 num">{l.tail}</span>}
       {l.asking && <button className="rlbtn" onClick={goToQuestion}>Go to the question</button>}
       {showStop(run, sess) && <button className="rlbtn stop" disabled={sending} onClick={stop}><Icon name="stop" />Stop</button>}

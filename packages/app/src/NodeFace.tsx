@@ -8,7 +8,9 @@ import type { GNode, PortName } from './graph.js';
 import { LiveLog, RunBadge } from './LiveLogView.js';
 import { ENDED, StatusCtx, StepChips } from './StepChips.js';
 import { STATE_WORDS } from './stepStatus.js';
+import { TimingCtx, groupChip, stepChip, timingOf, useTick } from './timeChips.js';
 import './canvas.css';
+import './chips.css';
 
 // The model on Start's disc. The canvas provides it; without a provider the disc is an empty anchor for the wires.
 export const DiscCtx = createContext<string | undefined>(undefined);
@@ -54,6 +56,15 @@ export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel:
 
   const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
 
+  // The time chip: the run's own rows, from the page's timing context or the live run. A span grows only while the session is live.
+  const rows = useContext(TimingCtx) ?? (live ? { rows: live.sess.rows, live: true } : undefined);
+  const tick = useTick(!!rows?.live && show);
+  const clockAt = rows?.live ? tick : rows?.rows.at(-1)?.ts ?? 0;
+  const timing = rows && show && !start ? timingOf(rows.rows, clockAt) : undefined;
+  const chip = timing && stepChip(timing, undefined, n.key, clockAt);
+  const fork = timing && n.role === 'split' ? groupChip(timing, undefined, step?.links.flatMap((l) => (l.kind === 'next' ? [l.to] : [])) ?? [], clockAt) : undefined;
+  const timeWords = fork ? `${fork.wall} wall, ${fork.work} of work` : chip?.text;
+
   return (
     <div className="cv-node" style={{ left: n.x, top: n.y }}>
       <div
@@ -75,6 +86,7 @@ export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel:
           {named && <b className="cv-title">{named}</b>}
           {!start && <span className="cv-sub"><b className="cv-fam">{label}</b>{sub && ` · ${sub}`}</span>}
           {n.never && <span className="cv-sub">never runs</span>}
+          {timeWords && <span className="cv-time" data-open={chip?.open || undefined} title={fork ? 'Wall time and the work in it' : chip!.times > 1 ? `Started ${chip!.times} times` : undefined}>{timeWords}</span>}
         </span>
         {start && <span className="cv-disc" title={model} data-l={model?.[0]}>{model}</span>}
         {view.node?.disc && <span className="cv-diamond" aria-hidden />}
