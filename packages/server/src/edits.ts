@@ -16,7 +16,7 @@ const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 const lineAt = (text: string, idx: number) => text.slice(0, idx).split('\n').length;
 // A NUL in the first 8 KB, as the loop's tools judge a binary file.
-const binary = (buf: Buffer) => buf.subarray(0, 8192).includes(0);
+export const binary = (buf: Buffer) => buf.subarray(0, 8192).includes(0);
 
 /** Start index of each non-overlapping match of `old`. */
 function matches(text: string, old: string): number[] {

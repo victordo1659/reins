@@ -43,7 +43,7 @@ export type MakeEngine = (o: {
   /** The API agent loop's settings, read live (a getter); none = the defaults. */
   settings?: { maxCallsPerTurn: number };
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
-  beforeTool?: (tool: string, input: unknown) => void;
+  beforeTool?: (tool: string, input: unknown, id?: string) => void;
 }) => Engine;
 /** The provider's view of a model, for a switch: whether its list has it, its label, and the cost estimate of switching to it at `used` tokens. */
 export type DescribeModel = (engine: string, model: string, used: number | undefined) =>
@@ -310,7 +310,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // A request from the CLI's own task child is a card titled with the task, under the subagent approvals setting.
       onApprove: (r) => (r.via !== undefined ? subagentApprove(`Task ${r.via.slice(0, 80).trim()}`, r) : askTool(toolIo(r), r)),
       onLive: (e) => log('engine', e, runId),
-      beforeTool: (tool, input) => onBeforeTool('', tool, input),
+      beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
     }));
   };
 
@@ -386,16 +386,16 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
   // ponytail: two tracks in one cwd can edit the same file, so a range read here can be stale by the time the other write lands; W2 confirms against tool_result.
   /** A tool is about to run: an edit that passed the guard and was located is logged under its agent. Never throws into the engine. */
-  function onBeforeTool(owner: string, tool: string, input: unknown) {
+  function onBeforeTool(owner: string, tool: string, input: unknown, call?: string, track?: boolean, known?: string) {
     try {
       const e = editOf(cwd, dir, tool, input, editCap(store));
       if (!e) return;
       const main = mainLine();
       const agent = owner === ''
         ? announce('', main.provider, main.modelId)
-        : (store.readLog(id).find((r) => r.type === 'agent_started' && r.runId === runId && (r.data as { step?: string }).step === owner)?.data as { agent?: string } | undefined)?.agent;
+        : known ?? (store.readLog(id).find((r) => r.type === 'agent_started' && r.runId === runId && (r.data as { step?: string }).step === owner)?.data as { agent?: string } | undefined)?.agent;
       if (agent === undefined) return;
-      log('agent_edit', { agent, ...(owner === '' ? {} : { step: owner }), ...e }, runId);
+      log('agent_edit', { agent, ...(owner === '' ? {} : { step: owner }), ...(track ? { track: owner } : {}), ...(call !== undefined ? { call } : {}), ...e }, runId);
     } catch { /* an edit row is a record; it never blocks the tool */ }
   }
   const limits = () => ({ tokens: readSetting(store, 'switchApprovalTokens'), usd: readSetting(store, 'switchApprovalUsd') });
@@ -615,6 +615,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     await allowProvider(provider);
     if (stopping) throw new Error('The session was stopped before the subagent started.');
     const title = `Subagent ${o.title} (\`${shownStep(o.step)}\`)`;
+    let started: string | undefined; // the agent this step announced below; an edit reads it, never the log
     const e = deps.makeEngine({
       provider,
       ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}),
@@ -623,14 +624,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       onApprove: (x) => (o.asks && x.via === undefined ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(o.asks && x.via !== undefined ? `Task ${x.via.slice(0, 80).trim()}` : title, x, o.step)),
       // usage, cost, compacted and hook measure or note the parent's context, so they stay out; the rest is kept under the step
       onLive: (ev) => { if (KEPT.has(ev.type)) log('engine', { ...ev, step: o.step }, runId); },
-      beforeTool: (tool, input) => onBeforeTool(o.step, tool, input),
+      beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process; any other engine keeps `maxUsd`.
     const live = o.usdRoom !== undefined && deps.providers?.facts(provider)?.conversation === 'reins';
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({ ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()) });
-    try { announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
+    try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
     const session: EngineSession = {
       sessionId: s.sessionId,
       async turn(text) {

@@ -45,6 +45,7 @@ export const answerQuestion = (id: string, questionId: string, answer: string) =
 export const readBranch = (id: string) => get<{ branch?: string }>(`/api/sessions/${id}/branch`).then((r) => r.branch);
 export const readChanges = (id: string) => get<Changes>(`/api/sessions/${id}/changes`);
 export const readDiff = (id: string, file: string) => get<{ diff: string; truncated?: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}`);
+export const readFileText = (id: string, file: string) => get<{ text: string } | { over: true; size: number } | { binary: true } | { gone: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}&text=1`);
 export const parallelRuns =() => get<{ runs: ParallelView[] }>('/api/parallel').then((r) => r.runs);
 export const jobState = () => get<JobState>('/api/jobs');
 export const answerJob = (id: string, answer: 'start' | 'wait') => post('/api/jobs/answer', { id, answer });

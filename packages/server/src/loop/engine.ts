@@ -231,7 +231,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const stubUnanswered = () => {
     const r = pairUp(history);
     history = r.msgs;
-    for (const c of r.stubbed) emit({ type: 'tool_result', tool: c.name, output: INTERRUPTED });
+    for (const c of r.stubbed) emit({ type: 'tool_result', tool: c.name, output: INTERRUPTED, id: c.id, error: true });
   };
 
   /** What a failed call says (spec 4.9 table). */
@@ -694,7 +694,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         if (!asked.length) return finish(said);
 
         // The event shows a redacted copy of the input; the tool is given the arguments as they came.
-        for (const c of asked) emit({ type: 'tool_call', tool: c.name, input: publicInput(parsed.get(c)!.input) });
+        for (const c of asked) emit({ type: 'tool_call', tool: c.name, input: publicInput(parsed.get(c)!.input), id: c.id });
         if (signal.aborted) {
           stubUnanswered();
           return finish('');
@@ -719,7 +719,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
             emit({ type: 'refusal', reason: shown });
             emit({ type: 'hook', event: 'pre-tool', tool: c.name, decision: 'deny', reason: shown });
           }
-          emit({ type: 'tool_result', tool: c.name, output: shown });
+          emit({ type: 'tool_result', tool: c.name, output: shown, id: c.id, ...(isError ? { error: true as const } : {}) });
           results.push(resultBlock(c.id, shown, isError));
         };
         /**
@@ -774,7 +774,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
                 }
                 r = fresh;
               }
-              try { h.beforeTool?.(asked[i]!.name, parsed.get(asked[i]!)!.input); } catch { /* the host's own problem */ }
+              try { h.beforeTool?.(asked[i]!.name, parsed.get(asked[i]!)!.input, asked[i]!.id); } catch { /* the host's own problem */ }
               const out = await runIt(r);
               if (!out) break;
               settle(asked[i]!, out.text, out.isError === true);

@@ -27,7 +27,7 @@ export interface ClaudeConfig {
   /** Every engine event as it happens, for live output. */
   onLive?: (ev: EngineEvent) => void;
   /** Called when the PreToolUse guard allows a tool, before Claude runs it. */
-  beforeTool?: (tool: string, input: unknown) => void;
+  beforeTool?: (tool: string, input: unknown, id?: string) => void;
   /** How long an interrupt may take before the process tree is killed (plan: 10 s). */
   interruptTimeoutMs?: number;
 }

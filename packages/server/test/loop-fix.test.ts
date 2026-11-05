@@ -244,9 +244,9 @@ describe('fix 5 and 7: redaction of a clipped line and of the public tool input'
     const res = await (await open(r)).turn('go');
     expect(JSON.stringify(res.events)).not.toContain(KEY);
     expect(JSON.stringify(r.live)).not.toContain(KEY);
-    expect(res.events).toContainEqual({ type: 'tool_call', tool: 'Write', input: { file_path: 'k.txt', content: 'token=[key Reins]\n' } });
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_call', tool: 'Write', input: { file_path: 'k.txt', content: 'token=[key Reins]\n' } }));
     expect(fs.existsSync(path.join(cwd, 'k.txt'))).toBe(false);
-    expect(res.events).toContainEqual({ type: 'tool_result', tool: 'Write', output: 'That content holds a saved key, so it was not written.' });
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Write', output: 'That content holds a saved key, so it was not written.' }));
   });
 });
 
@@ -272,7 +272,7 @@ describe('fix 6: an interrupt does not wait for a stuck read', () => {
     const res = await s.turn('go');
     expect(Date.now() - at).toBeLessThan(1000);
     expect(res.text).toBe('');
-    expect(res.events).toContainEqual({ type: 'tool_result', tool: 'Read', output: INTERRUPTED });
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Read', output: INTERRUPTED }));
     release();
     await new Promise((ok) => setTimeout(ok, 200));
     expect(JSON.stringify(r.live)).not.toContain('LATE CONTENT');

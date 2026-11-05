@@ -29,7 +29,10 @@ import type { MachineSample } from './job-limits.js';
 import { ENDED, recover } from './recover.js';
 import { loadWorkflow } from './run-cli.js';
 import { kindVersions } from './drive.js';
-import { branchOf, changesOf, diffOf, newFileOf } from './git-changes.js';
+import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
+import { binary } from './edits.js';
+import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
+import { confine, HOME_WORDS } from './loop/paths.js';
 import { openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, priceFor, readJobSettings, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
@@ -865,6 +868,21 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (file === null) return ok(list);
         const f = list.files.find((x) => x.path === file);
         if (!f) return fail(400, 'file must be a path of the changed files.');
+        if (url.searchParams.get('text') === '1') {
+          const c = confine(file, { cwd, home: o.dir });
+          if (!c.ok || !c.inside) return fail(400, c.ok ? 'file must be inside the folder.' : c.reason);
+          try {
+            const got = readBoundedSync(c.abs, MAX);
+            if (got === 'notfile' || got === 'stopped') return ok({ gone: true });
+            const home = homeGuard(o.dir)(got.st);
+            if (home !== 'ok') return fail(400, home === 'home' ? HOME_WORDS : HOME_UNKNOWN_WORDS);
+            if (got.over) return ok({ over: true, size: Number(got.st.size) });
+            return ok(binary(got.buf) ? { binary: true } : { text: got.buf.toString('utf8') });
+          } catch (e) {
+            if ((e as { code?: string }).code === 'ENOENT') return ok({ gone: true });
+            throw e;
+          }
+        }
         return ok(f.untracked ? await newFileOf(cwd, children(), file) : await diffOf(cwd, list.base, children(), file));
       }
       if (req.method === 'GET' && m[2] === 'workflow') {

@@ -73,7 +73,7 @@ export function createStreamParser(o: { windows?: Record<string, number> } = {})
           toolNames.set(b.id, b.name);
           if (typeof m.parent_tool_use_id === 'string') parentOf.set(b.id, m.parent_tool_use_id);
           if (TASK_TOOLS.has(b.name)) taskTitle.set(b.id, taskTitleOf(b.input));
-          out.events.push({ type: 'tool_call', tool: b.name, input: b.input });
+          out.events.push({ type: 'tool_call', tool: b.name, input: b.input, id: b.id });
         }
       }
     } else if (m?.type === 'user') {
@@ -83,7 +83,7 @@ export function createStreamParser(o: { windows?: Record<string, number> } = {})
         // A PreToolUse deny arrives as `PreToolUse:Edit hook error: <our reason>`.
         const hook = b.is_error ? /^\w+:\w+ hook error: ([\s\S]*)$/.exec(text) : null;
         if (hook) out.events.push({ type: 'refusal', reason: hook[1]! });
-        else out.events.push({ type: 'tool_result', tool: toolNames.get(b.tool_use_id) ?? 'unknown', output: b.content });
+        else out.events.push({ type: 'tool_result', tool: toolNames.get(b.tool_use_id) ?? 'unknown', output: b.content, id: b.tool_use_id, ...(b.is_error === true ? { error: true as const } : {}) });
       }
     } else if (m?.type === 'result') {
       done = cur = shown = 0;

@@ -81,11 +81,11 @@ const shape = {
 function matcher(event, tool) {
   return (settings.hooks?.[event] ?? []).filter((h) => !h.matcher || new RegExp(`^(?:${h.matcher})$`).test(tool)).flatMap((h) => h.hooks);
 }
-async function hook(event, tool, input) {
+async function hook(event, tool, input, id) {
   let res = {};
   for (const h of matcher(event, tool)) {
     const r = await fetch(h.url, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ hook_event_name: event, tool_name: tool, tool_input: input, session_id: sessionId, cwd: process.cwd() }) });
+      body: JSON.stringify({ hook_event_name: event, tool_name: tool, tool_input: input, tool_use_id: id, session_id: sessionId, cwd: process.cwd() }) });
     res = await r.json();
     log({ kind: 'hook', event, tool, status: r.status, response: res });
   }
@@ -185,7 +185,7 @@ async function playTurn(spec) {
         out(JSON.stringify({ ...m, message: { ...m.message, content: [{ type: 'tool_result', content: d, is_error: true, tool_use_id: block.tool_use_id }] } }));
       } else {
         out(raw);
-        await hook('PostToolUse', toolNames.get(block.tool_use_id), {});
+        await hook('PostToolUse', toolNames.get(block.tool_use_id), {}, block.tool_use_id);
       }
       continue;
     }
@@ -194,7 +194,7 @@ async function playTurn(spec) {
       for (const b of m.message.content.filter((x) => x.type === 'tool_use')) {
         toolNames.set(b.id, b.name);
         pendingTool = b.id;
-        const pre = await hook('PreToolUse', b.name, b.input);
+        const pre = await hook('PreToolUse', b.name, b.input, b.id);
         if (pre.hookSpecificOutput?.permissionDecision === 'deny') {
           denied.set(b.id, `PreToolUse:${b.name} hook error: ${pre.hookSpecificOutput.permissionDecisionReason}`);
         } else if (spec.approve && mcp && WRITE_OR_SHELL.test(b.name)) {
