@@ -75,7 +75,14 @@ export function addAfter(w: Workflow, at: { key: string; port: PortName }, name:
     return { w: m, id: st.id };
   }
   if (v.group === 'kids') {
-    if (node.role === 'check') return at.port === 'yes' ? put({ ...here, index: here.index + 1 }) : put({ parent: s.id, branch: 'kids', index: s.kids?.length ?? 0 });
+    if (node.role === 'check') {
+      if (at.port === 'yes') return put({ ...here, index: here.index + 1 });
+      // a Check right after its command: the no wire goes on to the step under the command (a `no` wire), so the new step goes in front of that one
+      const to = graphOf(w).wires.find((x) => x.from === s.id && x.port === 'no' && x.kind === 'no')?.to;
+      const path = to === undefined ? [] : [...ancestors(w, to), to], kid = path[path.indexOf(s.id) + 1];
+      const index = kid === undefined || !path.includes(s.id) ? -1 : (s.kids ?? []).findIndex((k) => k.id === kid);
+      return put({ parent: s.id, branch: 'kids', index: index < 0 ? s.kids?.length ?? 0 : index });
+    }
     return put({ parent: s.id, branch: 'kids', index: 0 });
   }
   if (v.group) return put({ parent: s.id, branch: at.port === 'no' ? 'else' : 'kids', index: 0 });

@@ -1,6 +1,7 @@
 // W2 B5: the safety rule for structural edits (D14). Only an error that is new refuses an edit; a new warning applies and is said in the note.
 import { describe, expect, it } from 'vitest';
 import type { Diagnostic } from '@reins/core';
+import { CODE_TAB } from '../src/editorState.js';
 import { blocked, newErrors, newWarnings } from '../src/safety.js';
 
 const d = (severity: Diagnostic['severity'], message: string, line = 1): Diagnostic => ({ severity, message, pos: { line, col: 1 } as Diagnostic['pos'] });
@@ -25,8 +26,9 @@ describe('newErrors', () => {
 });
 
 describe('blocked', () => {
-  it('says "Fix it in Text first" while an error exists', () => {
-    expect(blocked([d('warning', 'w'), d('error', 'e')])).toBe('Fix it in Text first');
+  it('says "Fix it in Code first" (the tab\'s own words) while an error exists', () => {
+    expect(blocked([d('warning', 'w'), d('error', 'e')])).toBe(`Fix it in ${CODE_TAB} first`);
+    expect(CODE_TAB).toBe('Code');
   });
   it('is undefined with no error', () => {
     expect(blocked([])).toBeUndefined();

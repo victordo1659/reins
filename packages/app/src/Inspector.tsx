@@ -6,7 +6,7 @@ import { editStep, removeLinks } from './canvas.js';
 import { CODE_TAB } from './editorState.js';
 import { applyField, applyLinkMax } from './panelEdit.js';
 import { applyParam, COND_VIEWS, freshCond, type CondParam } from './condKinds.js';
-import { notYetOf, setNotYet, type NotYet } from './checkKind.js';
+import { gateOnlyIn, notYetOf, setNotYet, type NotYet } from './checkKind.js';
 import { familyOf, members, menuEntries } from './families.js';
 import { BudgetFields, PanelField, useDraft, useLine, type SessionModel } from './BlockPanel.js';
 import { NodeWindow } from './NodeWindow.js';
@@ -39,7 +39,13 @@ export function withCond(w: Workflow, id: string, path: CondPath, t: string): Wo
 const NOT_YET: Array<{ to: NotYet; label: string }> = [{ to: 'again', label: 'Try again' }, { to: 'path', label: 'Take another path' }, { to: 'pause', label: 'Pause for me' }];
 
 /** The "Not yet" choices of a Check: a `gateOnly` condition offers only a pause. */
-export const notYetChoices = (s: Step) => (s.cond && COND_VIEWS[s.cond.t]?.gateOnly ? NOT_YET.filter((c) => c.to === 'pause') : NOT_YET);
+export const notYetChoices = (s: Step) => (gateOnlyIn(s.cond) ? NOT_YET.filter((c) => c.to === 'pause') : NOT_YET);
+
+/** Remove the link at `index` of step `id`: a structural edit, so the safety rule applies to it like to every canvas gesture. */
+export const removeLinkEdit = (onEdit: Edit, id: string, index: number): void => { onEdit((m) => removeLinks(m, [{ from: id, index }]), { structural: true }); };
+
+/** Make the condition at `path` of step `id` a fresh `t`: a structural edit. */
+export const condEdit = (onEdit: Edit, id: string, path: CondPath, t: string): void => { onEdit((m) => withCond(m, id, path, t), { structural: true }); };
 
 /** Change what a Check does when it is not yet true: a structural edit; the note of `setNotYet`, or its refusal, goes to `onNote`. */
 export function notYetEdit(onEdit: Edit, onNote: ((m: string) => void) | undefined, id: string, to: NotYet): void {
@@ -54,23 +60,24 @@ export function notYetEdit(onEdit: Edit, onNote: ((m: string) => void) | undefin
 }
 
 // One node of a condition (a combined one holds two): its kind as a select, its value as a pill.
-function CondEdit({ id, c, path, rev, onEdit }: { id: string; c: Cond | undefined; path: CondPath; rev: unknown; onEdit: Edit }): JSX.Element {
+// `loops`: the step repeats or branches on this condition, so a condition that only pauses is not offered (the one it already holds stays in the list).
+function CondEdit({ id, c, path, rev, onEdit, loops }: { id: string; c: Cond | undefined; path: CondPath; rev: unknown; onEdit: Edit; loops: boolean }): JSX.Element {
   const at = path.length ? ` (${path.join(' ')})` : '';
   const param = c && COND_VIEWS[c.t]?.param;
   const val = param && c ? (c as unknown as Record<string, unknown>)[param.key] : undefined;
   const kids = c ? (['a', 'b'] as const).filter((k) => k in c) : [];
   return (
     <>
-      <select aria-label={`Condition of ${id}${at}`} value={c?.t ?? ''} onChange={(e) => onEdit((m) => withCond(m, id, path, e.target.value))}>
+      <select aria-label={`Condition of ${id}${at}`} value={c?.t ?? ''} onChange={(e) => condEdit(onEdit, id, path, e.target.value)}>
         {c && !COND_VIEWS[c.t] && <option value={c.t}>{c.t}</option>}
-        {Object.entries(COND_VIEWS).map(([t, k]) => <option key={t} value={t}>{k.label}</option>)}
+        {Object.entries(COND_VIEWS).filter(([t, k]) => !(loops && k.gateOnly && t !== c?.t)).map(([t, k]) => <option key={t} value={t}>{k.label}</option>)}
       </select>
       {c && param && (
         <Pill label={`Value of ${id} condition${at}`} value={val === undefined ? '' : String(val)} look={LOOK[param.look]} rev={rev}
           valid={(v) => applyParam(c, v) !== undefined}
           commit={(v) => { const n = applyParam(c, v); return n !== undefined && onEdit((m) => setCond(m, id, path, n)) !== false; }} />
       )}
-      {kids.map((k) => <CondEdit key={k} id={id} c={(c as unknown as Record<string, Cond | undefined>)[k]} path={[...path, k]} rev={rev} onEdit={onEdit} />)}
+      {kids.map((k) => <CondEdit key={k} id={id} c={(c as unknown as Record<string, Cond | undefined>)[k]} path={[...path, k]} rev={rev} onEdit={onEdit} loops={loops} />)}
     </>
   );
 }
@@ -166,7 +173,7 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
 
       {k.line.includes('cond') && (
         <div className="bfield">Condition
-          <CondEdit id={id} c={step.cond} path={[]} rev={rev} onEdit={onEdit} />
+          <CondEdit id={id} c={step.cond} path={[]} rev={rev} onEdit={onEdit} loops={!!k.group} />
           {cond !== undefined && <code>{cond}</code>}
           <button onClick={onEditInText}>Edit in {CODE_TAB}</button>
         </div>
@@ -201,7 +208,7 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
           <div className="brow" key={`${id}/${i}/${l.kind}/${l.to}`}>
             <span>{l.kind} → {l.to}</span>
             <Max value={l.max === undefined ? '' : String(l.max)} rev={rev} commit={(v) => change((s) => applyLinkMax(s.links[i]!, v))} />
-            <button aria-label={`Remove link ${l.kind} to ${l.to}`} onClick={() => onEdit((m) => removeLinks(m, [{ from: id, index: i }]))}>×</button>
+            <button aria-label={`Remove link ${l.kind} to ${l.to}`} onClick={() => removeLinkEdit(onEdit, id, i)}>×</button>
           </div>
         ))}
         {incoming.map((l) => <div className="brow faint" key={`${l.from}/${l.kind}`}>{l.from} → {l.kind} (incoming)</div>)}

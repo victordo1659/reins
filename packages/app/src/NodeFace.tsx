@@ -75,6 +75,7 @@ export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel:
         data-state={info?.state}
         data-ended={end?.phase}
         data-never={n.never || undefined}
+        data-loose={n.role === 'loose' || undefined}
         data-stops={view.stops || undefined}
         role="group"
         aria-label={name}
@@ -86,6 +87,7 @@ export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel:
           {named && <b className="cv-title">{named}</b>}
           {!start && <span className="cv-sub"><b className="cv-fam">{label}</b>{sub && ` · ${sub}`}</span>}
           {n.never && <span className="cv-sub">never runs</span>}
+          {n.role === 'loose' && <span className="cv-sub">Not connected</span>}
           {timeWords && <span className="cv-time" data-open={chip?.open || undefined} title={fork ? 'Wall time and the work in it' : chip!.times > 1 ? `Started ${chip!.times} times` : undefined}>{timeWords}</span>}
         </span>
         {start && <span className="cv-disc" title={model} data-l={model?.[0]}>{model}</span>}

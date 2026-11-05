@@ -69,6 +69,15 @@ describe('the ports follow the flags of the view', () => {
     const loose: GNode = { ...gUp.nodes[1]!, key: 'l:1', role: 'loose', ports: [] };
     expect(ports(draw(upload, loose))).toEqual([]);
   });
+  it('a loose node says "Not connected" and carries the mark the stylesheet dims; a step in the file does not', () => {
+    const loose: GNode = { ...gUp.nodes[1]!, key: 'l:1', role: 'loose', ports: [] };
+    const html = draw(upload, loose);
+    expect(html).toContain('Not connected');
+    expect(html).toContain('data-loose');
+    expect(draw(upload, gUp.nodes[1]!)).not.toContain('data-loose');
+    expect(draw(upload, gUp.nodes[1]!)).not.toContain('Not connected');
+    expect(fs.readFileSync(new URL('../src/canvas.css', import.meta.url), 'utf8')).toMatch(/\.cv-face\[data-loose\]\s*\{[^}]*opacity/);
+  });
   it('every port is a button out of the tab order, named by its words and the node', () => {
     const cmd = find(gUp, (n) => !!viewOf(n.kind ?? '').fails);
     const html = draw(upload, cmd);

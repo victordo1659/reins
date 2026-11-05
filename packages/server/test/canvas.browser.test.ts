@@ -83,7 +83,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     const file = path.join(dir, `${NAME}.reins.md`);
     fs.writeFileSync(file, fs.readFileSync(fileURLToPath(new URL(`../../../examples/${NAME}.reins.md`, import.meta.url)), 'utf8').replace(/\r\n/g, '\n'));   // a Windows checkout has CRLF
     fs.writeFileSync(path.join(dir, 'other.reins.md'), OTHER);
-    // the playbook the example's playbook step names: without it the example holds an error, and every structural edit says "Fix it in Text first"
+    // the playbook the example's playbook step names: without it the example holds an error, and every structural edit says "Fix it in Code first"
     fs.mkdirSync(path.join(dir, 'blocks'));
     fs.writeFileSync(path.join(dir, 'blocks', 'review-pass.reins.md'), fs.readFileSync(fileURLToPath(new URL('../../../examples/blocks/review-pass.reins.md', import.meta.url)), 'utf8').replace(/\r\n/g, '\n'));
     store = openStore(':memory:');
@@ -135,9 +135,18 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
       expect(p, 'no empty surface in the workspace').not.toBeNull();
       return p!;
     };
-    // the plus of a port, reached and pressed by keyboard
+    // Tab from a node over its ports and its + buttons: the stop that matches `sel` (these controls are not tab stops of the page; the node's Tab walk reaches them)
+    const tabTo = async (id: string, sel: string) => {
+      await row(id).focus();
+      for (let i = 0; i < 8; i++) {
+        await page.keyboard.press('Tab');
+        if (await page.evaluate(`!!document.activeElement && document.activeElement.matches(${JSON.stringify(sel)}) && !!document.activeElement.closest('.blk[data-id="${id}"]')`)) return;
+      }
+      throw new Error(`Tab did not reach ${sel} of ${id}`);
+    };
+    // the plus of a port, reached by Tab and pressed by keyboard
     const plus = async (id: string, port = 'out') => {
-      await row(id).locator(`.cv-plus[data-port="${port}"]`).focus();
+      await tabTo(id, `.cv-plus[data-port="${port}"]`);
       await page.keyboard.press('Enter');
       await menu.waitFor();
     };
@@ -212,7 +221,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     await row(askId).waitFor();
     expect(await code()).toBe(withAsk);
 
-    // 5. Check after `plan`: the + menu's Check, then a condition that offers all three "Not yet" choices, then Pause for me
+    // 5. a Check from the + menu of `plan` (a pause gate; "Add Check after plan" as a loop is 12b), then a condition that offers all three "Not yet" choices, then Pause for me
     await plus('plan');
     await pick('gate');
     await inspector.waitFor();
@@ -250,7 +259,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     await expect.poll(() => note.innerText(), { timeout: W }).toMatch(/already has a wire/);
     expect(await code()).toBe(before);
 
-    // 7. the safety rule: after a bad line typed in Code, the + says "Fix it in Text first" and changes nothing
+    // 7. the safety rule: after a bad line typed in Code, the + says "Fix it in Code first" and changes nothing
     await tab('Code').click();
     const bad = saved.replace('## phase plan\n', '## phase plan\nnext: nowhere\n');
     await editor.fill(bad);
@@ -261,7 +270,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     await page.waitForTimeout(500);   // the preview of the bad text is in
     await plus('implement');
     await pick('phase');
-    await expect.poll(() => note.innerText(), { timeout: W }).toContain('Fix it in Text first');
+    await expect.poll(() => note.innerText(), { timeout: W }).toContain('Fix it in Code first');
     expect(await code()).toBe(bad);
     await tab('Code').click();
     // the exact text of the last canvas edit typed back: its preview is asked again, so the bad one goes
@@ -285,7 +294,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     const same = async () => (await code()).trimEnd();
     const link = page.locator(`g[data-link="${askId}/0"][data-lk="next"]`);
     const draw = async () => {
-      await row(askId).locator('.cv-port[data-port="out"]').focus();
+      await tabTo(askId, '.cv-port[data-port="out"]');
       await page.keyboard.press('Enter');
       await page.getByRole('menu', { name: 'Connect to' }).waitFor();
       await page.getByRole('menuitem').filter({ hasText: /store/i }).first().focus();
@@ -346,6 +355,67 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     expect(await menu.getByRole('menuitem').allInnerTexts()).toEqual([expect.stringContaining('Fit view'), expect.stringContaining('Reset zoom')]);
     await menu.getByRole('menuitem', { name: /Reset zoom/ }).click();
     await expect.poll(() => page.locator('.sx-zoom output').innerText(), { timeout: W }).toBe('100%');
+
+    // 12. R1 (the whole-part review): each step is kept apart, so one miss does not hide the others; the case fails at its end
+    const missed: string[] = [];
+    const soft = async (what: string, go: () => Promise<void>) => { try { await go(); } catch (e) { missed.push(`${what}: ${(e as Error).message.split('\n')[0]}`); } };
+    const undoIfGone = async (id: string) => { if ((await row(id).count()) === 0) { await view.focus(); await page.keyboard.press('ControlOrMeta+Z'); await row(id).waitFor(); } };
+    await soft('12a Delete with Start focused keeps the selected node', async () => {
+      await row('plan').focus();
+      await page.keyboard.press('Enter');   // plan is selected
+      for (let i = 0; i < 6 && !(await page.evaluate('document.activeElement.classList.contains("cv-start")')); i++) await page.keyboard.press('ArrowUp');
+      expect(await page.evaluate('document.activeElement.classList.contains("cv-start")'), 'Start has the focus').toBe(true);
+      await page.keyboard.press('Delete');
+      await page.waitForTimeout(1000);   // absence needs a short wait: the edit goes to the server and back
+      const kept = await row('plan').count();
+      await undoIfGone('plan');
+      expect(kept, 'plan is still there').toBe(1);
+    });
+    await soft('12b Add Check after plan wraps it in a loop (Alt+C), saves the lines, and Delete on that loop gives the file back', async () => {
+      const before = (await code()).trimEnd();
+      await row('plan').focus();
+      await page.keyboard.press('Alt+C');
+      await row('repeat-2').waitFor();
+      const block = '## repeat\nid: repeat-2\nuntil: tests pass\nmax: 3\n\n### phase plan\n';
+      expect(await code()).toContain(block);
+      await row('repeat-2').focus();
+      await page.keyboard.press('ControlOrMeta+S');
+      await note.getByText('Saved.').waitFor();
+      expect(fs.readFileSync(file, 'utf8')).toContain(block);
+      await row('repeat-2').focus();
+      await page.keyboard.press('Delete');
+      await expect.poll(() => row('repeat-2').count(), { timeout: W }).toBe(0);
+      expect(await row('plan').count()).toBe(1);
+      expect((await code()).trimEnd()).toBe(before);
+    });
+    await soft('12c Delete on the loop of the example keeps its steps and says so', async () => {
+      const before = (await code()).trimEnd();
+      try {
+        await row('repeat-1').focus();
+        await page.keyboard.press('Delete');
+        await expect.poll(() => row('repeat-1').count(), { timeout: W }).toBe(0);
+        expect(await row('fix').count(), 'fix is still there').toBe(1);
+        expect(await code()).toContain('npm test');
+        await expect.poll(() => note.innerText(), { timeout: W }).toContain('`fix`');
+      } finally { await undoIfGone('repeat-1'); }
+      expect((await code()).trimEnd()).toBe(before);
+    });
+    await soft('12d Tab reaches the + and the port of a node, Enter opens the menu, Escape goes back to the node', async () => {
+      await tabTo('implement', '.cv-plus[data-port="out"]');
+      await page.keyboard.press('Enter');
+      await menu.waitFor();
+      expect(await menu.getAttribute('aria-label')).toBe('Add a step');
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      await tabTo('implement', '.cv-port[data-port="out"]');
+      await page.keyboard.press('Enter');
+      await page.getByRole('menu', { name: 'Connect to' }).waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByRole('menu', { name: 'Connect to' }).waitFor({ state: 'detached' });
+      await page.keyboard.press('Escape');   // from the port back to its node
+      expect(await focused('id')).toBe('implement');
+    });
+    expect(missed).toEqual([]);
     expect(errors).toEqual([]);
   }, T);
 

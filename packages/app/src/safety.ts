@@ -1,4 +1,5 @@
 import type { Diagnostic } from '@reins/core';
+import { CODE_TAB } from './editorState.js';
 
 // The messages of `after` with this severity, beyond their count in `before` (a message that only moved lines is not new).
 function beyond(before: Diagnostic[], after: Diagnostic[], severity: Diagnostic['severity']): string[] {
@@ -21,4 +22,4 @@ export const newErrors = (before: Diagnostic[], after: Diagnostic[]): string[] =
 export const newWarnings = (before: Diagnostic[], after: Diagnostic[]): string[] => beyond(before, after, 'warning');
 
 /** Why a structural edit sends nothing: the file already holds an error. */
-export const blocked = (prev: Diagnostic[]): string | undefined => (prev.some((d) => d.severity === 'error') ? 'Fix it in Text first' : undefined);
+export const blocked = (prev: Diagnostic[]): string | undefined => (prev.some((d) => d.severity === 'error') ? `Fix it in ${CODE_TAB} first` : undefined);

@@ -11,7 +11,7 @@ import { members } from '../src/families.js';
 import { setNotYet } from '../src/checkKind.js';
 import { CODE_TAB } from '../src/editorState.js';
 import { OptionPicker } from '../src/OptionPicker.js';
-import { Inspector, notYetEdit, whoChoices, withCond, withKind } from '../src/Inspector.js';
+import { Inspector, condEdit, notYetEdit, removeLinkEdit, whoChoices, withCond, withKind } from '../src/Inspector.js';
 import { served } from './app-pack.js';
 
 const read = (name: string): Workflow => {
@@ -70,7 +70,7 @@ describe('Start', () => {
 describe('a Check', () => {
   it('offers the served conditions in served order, with the current one chosen', () => {
     const html = of(check, { cond: 'x' });
-    const ts = Object.keys(COND_VIEWS);
+    const ts = Object.keys(COND_VIEWS).filter((t) => !COND_VIEWS[t]!.gateOnly);   // a loop does not offer the one that only pauses
     const options = [...html.matchAll(/<option value="([\w-]+)"[^>]*>/g)].map((m) => m[1]!);
     expect(options.filter((v) => ts.includes(v))).toEqual(ts);
     expect(html).toContain(`aria-label="Condition of ${check.id}"`);
@@ -84,6 +84,33 @@ describe('a Check', () => {
   it('an empty served list draws the select empty and does not throw', () => {
     for (const t of Object.keys(COND_VIEWS)) delete COND_VIEWS[t];
     expect(() => of(check)).not.toThrow();
+  });
+});
+
+describe('the safety rule in the Inspector', () => {
+  const gateT = Object.keys(COND_VIEWS).find((t) => COND_VIEWS[t]!.gateOnly)!;
+  const selectOf = (html: string, label: string) => html.split(`aria-label="${label}"`)[1]!.split('</select>')[0]!;
+  it('removing a link is a structural edit', () => {
+    const seen: unknown[] = [];
+    const from = steps.find((s) => s.links.length > 0)!;
+    removeLinkEdit((fn, opts) => { seen.push(opts); expect(fn(upload)).not.toBe(upload); return true; }, from.id, 0);
+    expect(seen).toEqual([{ structural: true }]);
+  });
+  it('the condition of a loop does not offer a condition that only pauses; a pause does', () => {
+    expect(selectOf(of(check), `Condition of ${check.id}`)).not.toContain(`value="${gateT}"`);
+    const pause = steps.find((s) => viewOf(s.kind).line.includes('cond') && !viewOf(s.kind).group)!;
+    expect(selectOf(of(pause), `Condition of ${pause.id}`)).toContain(`value="${gateT}"`);
+  });
+  it('a loop that already holds one keeps it in the list, so the select shows what the file says', () => {
+    const w = withCond(upload, check.id, [], gateT);
+    const step = flatSteps(w.steps).find((s) => s.id === check.id)!;
+    expect(selectOf(renderToStaticMarkup(createElement(Inspector, { ...base, w, step, all: flatSteps(w.steps) })), `Condition of ${check.id}`)).toMatch(new RegExp(`value="${gateT}"[^>]*selected|selected[^>]*value="${gateT}"`));
+  });
+  it('picking a condition is a structural edit', () => {
+    const seen: unknown[] = [];
+    const t = Object.keys(COND_VIEWS).find((k) => k !== check.cond?.t && !COND_VIEWS[k]!.gateOnly)!;
+    condEdit((fn, opts) => { seen.push(opts); expect(flatSteps(fn(upload).steps).find((s) => s.id === check.id)!.cond?.t).toBe(t); return true; }, check.id, [], t);
+    expect(seen).toEqual([{ structural: true }]);
   });
 });
 

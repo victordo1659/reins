@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseWorkflow, printWorkflow, validate, type Workflow } from '@reins/core';
-import { addCheckAfter, notYetOf, setNotYet } from '../src/checkKind.js';
+import { flatSteps } from '../src/canvas.js';
+import { addCheckAfter, deleteKeeping, gateOnlyIn, notYetOf, setNotYet } from '../src/checkKind.js';
 
 const upload = (): Workflow => parseWorkflow(fs.readFileSync(new URL('../../../examples/upload-retry.reins.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n')).workflow!;
 const text = (body: string): Workflow => {
@@ -52,6 +53,60 @@ describe('addCheckAfter', () => {
   it('refuses a step that jumps elsewhere, and an unknown id', () => {
     expect(refused(addCheckAfter(text('## phase a\nnext: c\n\n## phase b\n> B.\n\n## phase c\n> C.'), 'a'))).toContain('jumps');
     expect(refused(addCheckAfter(upload(), 'nope'))).toContain('nope');
+  });
+});
+
+describe('deleteKeeping', () => {
+  const idsOf = (w: Workflow) => flatSteps(w.steps).map((s) => s.id);
+
+  it('deleting the loop of upload-retry keeps the steps inside, in order, where the loop stood', () => {
+    const w = upload(), inside = flatSteps(w.steps.find((s) => s.id === 'repeat-1')!.kids!).map((s) => s.id);
+    expect(inside).toContain('fix');
+    const r = ok(deleteKeeping(w, ['repeat-1']));
+    expect(r.w.steps.map((s) => s.id)).toEqual(w.steps.flatMap((s) => (s.id === 'repeat-1' ? inside : [s.id])));
+    expect(idsOf(r.w)).not.toContain('repeat-1');
+    expect(errors(r.w)).toEqual([]);
+    expect(idsOf(w)).toContain('repeat-1');   // the model was copied, not edited
+  });
+
+  it('a link that pointed at the loop is cut and the note names it', () => {
+    const w = text('## phase s\nnext: repeat-1\n\n## phase a\n> Do a.\n\n' + AGAIN.split('\n\n').slice(1).join('\n\n'));
+    const r = ok(deleteKeeping(w, ['repeat-1']));
+    expect(r.w.steps.map((s) => s.id)).toEqual(['s', 'a', 'b', 'c', 'z']);
+    expect(r.note).toContain('`s`');
+    expect(errors(r.w)).toEqual([]);
+  });
+
+  it('a path with steps on its else side is refused with their ids; nothing else changes', () => {
+    const withElse = text('## phase a\n> A.\n\n## if\nuntil: `npm test` passes\n\n### phase b\n> B.\n\n### else\n\n### phase d\n> D.\n\n## phase z\n> Z.');
+    const words = refused(deleteKeeping(withElse, ['if-1']));
+    expect(words).toContain('`d`');
+  });
+
+  it('a plain step goes as before: the note is empty, or names the links that went with it', () => {
+    const r = ok(deleteKeeping(text(PAUSE), ['a']));
+    expect(r.w.steps.map((s) => s.id)).toEqual(['gate-1', 'z']);
+    expect(r.note).toBe('');
+    const linked = ok(deleteKeeping(text('## phase s\nnext: a\n\n## phase a\n> A.\n\n## phase z\n> Z.'), ['a']));
+    expect(linked.w.steps.map((s) => s.id)).toEqual(['s', 'z']);
+    expect(linked.note).toContain('`s` next → `a`');
+  });
+});
+
+describe('the validator on a condition that only pauses', () => {
+  const body = (c: string) => `## phase a\n> A.\n\n## repeat\nuntil: ${c}\nmax: 3\n\n### phase b\n> B.`;
+  it('is no help: the validator accepts you approve on a loop, alone or combined, so the app has to refuse it', () => {
+    expect(errors(text(body('you approve')))).toEqual([]);
+    expect(errors(text(body('you approve and `npm test` passes')))).toEqual([]);
+  });
+  it('a combined condition with you approve in it only pauses, like the bare one', () => {
+    const both = text('## phase a\n> A.\n\n## gate\nuntil: you approve and `npm test` passes');
+    expect(both.steps[1]!.cond).toMatchObject({ a: expect.anything() });
+    expect(refused(setNotYet(both, 'gate-1', 'again'))).toContain('pause');
+    expect(refused(setNotYet(both, 'gate-1', 'path'))).toContain('pause');
+    expect(gateOnlyIn(both.steps[1]!.cond)).toBeTruthy();
+    expect(gateOnlyIn(text(PAUSE).steps[1]!.cond)).toBeUndefined();
+    expect(gateOnlyIn(undefined)).toBeUndefined();
   });
 });
 

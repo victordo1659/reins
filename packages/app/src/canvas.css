@@ -21,6 +21,7 @@
 .cv-wire[data-wk='disc'] { opacity: .35; }
 .cv-wire[data-wk='disc'].sx-on { opacity: 1; }
 .cv-face[data-never] { opacity: .55; }
+.cv-face[data-loose] { opacity: .55; }
 .cv-face .sx-st { position: absolute; right: 12px; top: 8px; display: flex; gap: 4px; font-size: 11px; }
 
 /* ports: 12 px dots on the edge, a + beside the ones that can start a branch */

@@ -38,7 +38,8 @@ describe('keys', () => {
     expect(matchKey(ev('Delete'), 'link')).toBe('deleteLink');
     expect(matchKey(ev('Backspace'), 'link')).toBe('deleteLink');
     expect(matchKey(ev('ContextMenu'), 'link')).toBe('menu');
-    expect(matchKey(ev('Enter'), 'link')).toBeUndefined();
+    expect(matchKey(ev('Enter'), 'link')).toBe('select');   // the same as a click on it
+    expect(matchKey(ev(' '), 'link')).toBe('select');
   });
   it('Alt+Up and Alt+Down move a block; Alt+Left and Alt+Right mean nothing', () => {
     expect(matchKey(ev('ArrowUp', { alt: true }), 'block')).toBe('moveUp');
@@ -83,6 +84,13 @@ describe('keys', () => {
     expect(matchKey(ev('Enter'), 'view')).toBeUndefined();
     expect(matchKey(ev('ArrowUp', { alt: true }), 'positioned')).toBe('moveUp');
     expect(matchKey(ev('ArrowUp', { alt: true }), 'view')).toBeUndefined();
+  });
+  it('Alt+C adds a Check after a node, and only on a node', () => {
+    expect(matchKey(ev('c', { alt: true }), 'block')).toBe('addCheck');
+    expect(matchKey(ev('C', { alt: true }), 'positioned')).toBe('addCheck');
+    expect(matchKey(ev('c', { alt: true }), 'view')).toBeUndefined();
+    expect(matchKey(ev('c', { alt: true }), 'any')).toBeUndefined();
+    expect(matchKey(ev('c', { ctrl: true }), 'block')).toBeUndefined();
   });
   it('an extra modifier does not match', () => {
     expect(matchKey(ev('z', { ctrl: true, alt: true }), 'any')).toBeUndefined();

@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseWorkflow, type Workflow } from '@reins/core';
-import { ACTS, Canvas, connectTargets, keyAct, stepPlace, structural } from '../src/CanvasView.js';
+import { ACTS, Canvas, connectTargets, deleteKeys, keyAct, sideLabel, stepPlace, stopAfter, structural } from '../src/CanvasView.js';
+import { forkFamily, menuEntries } from '../src/families.js';
 import { moveStep } from '../src/blocks.js';
 import { wireTo } from '../src/canvasEdit.js';
 import { flatSteps } from '../src/canvas.js';
@@ -19,7 +20,7 @@ const parse = (path: URL): Workflow => {
 const load = (name: string): Workflow => parse(new URL(`../../../examples/${name}.reins.md`, import.meta.url));
 const no = () => false;
 const render = (w: Workflow) => renderToStaticMarkup(createElement(Canvas, {
-  w, lay: {}, sel: new Set<string>(), onEdit: no, onSel: () => {}, onDelete: () => {}, onCam: () => {}, onLayout: no, onUndo: no, onRedo: no, onNote: () => {}, onEditInText: () => {},
+  w, lay: {}, sel: new Set<string>(), onEdit: no, onSel: () => {}, onDelete: () => {}, onCam: () => {}, onUndo: no, onRedo: no, onNote: () => {}, onEditInText: () => {},
 } as never));
 const tags = (html: string, re: RegExp) => html.match(re) ?? [];
 
@@ -87,6 +88,18 @@ describe('ports and gestures', () => {
     expect(refused).toBeGreaterThan(0);
   });
 
+  it('the offer to run two steps side by side is named by the fork family\'s menu label', () => {
+    expect(sideLabel()).toBe(menuEntries().find((e) => e.family === forkFamily())!.label);
+    expect(fs.readFileSync(new URL('../src/CanvasView.tsx', import.meta.url), 'utf8')).not.toContain('Run both side by side');
+  });
+
+  it('Tab walks a node and its stops: the node, then its ports and + buttons; it leaves at either end', () => {
+    expect([0, 1, 2].map((i) => stopAfter(4, i, false))).toEqual([1, 2, 3]);
+    expect(stopAfter(4, 3, false)).toBeUndefined();
+    expect([3, 2, 1].map((i) => stopAfter(4, i, true))).toEqual([2, 1, 0]);
+    expect(stopAfter(4, 0, true)).toBeUndefined();
+  });
+
   it('Alt+Up and Alt+Down ask moveStep for the place above and below', () => {
     const w = load('upload-retry'), ids = w.steps.map((s) => s.id), mid = ids[1]!, none = new Set<string>();
     const up = moveStep(w, mid, stepPlace(w, mid, -1, none)!).steps.map((s) => s.id);
@@ -95,6 +108,16 @@ describe('ports and gestures', () => {
     expect(down.slice(1, 3)).toEqual([ids[2], mid]);
     expect(stepPlace(w, ids[0]!, -1, none)).toBeUndefined();
     expect(stepPlace(w, 'l:x', 1, none)).toBeUndefined();
+  });
+
+  it('Delete on Start takes nothing; on the viewport it takes the selection; on a node its own selection or itself', () => {
+    const sel = new Set(['s:plan', 's:gate-1']);
+    expect(deleteKeys('', sel, 'block')).toEqual([]);   // Start has focus: the selection stays
+    expect(deleteKeys('', sel, 'view')).toEqual(['s:plan', 's:gate-1']);
+    expect(deleteKeys('plan', sel, 'block')).toEqual(['s:plan', 's:gate-1']);
+    expect(deleteKeys('implement', sel, 'block')).toEqual(['s:implement']);
+    expect(deleteKeys('l:l1', new Set(), 'block')).toEqual(['l:l1']);
+    expect(deleteKeys('', new Set(['k:plan/0']), 'view')).toEqual([]);   // a selected wire is no node
   });
 
   it('every gesture passes { structural: true }', () => {

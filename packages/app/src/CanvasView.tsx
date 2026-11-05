@@ -9,8 +9,10 @@ import { itemsFor, type MenuCtx, type MenuTarget } from './menus.js';
 import { addLoose, freedBy, park, splitAtEnd } from './arrange.js';
 import { capBackward, duplicateSteps, moveStep, placeOf, stackEnd, type Place } from './blocks.js';
 import { addAfter, together, wireTo } from './canvasEdit.js';
+import { addCheckAfter } from './checkKind.js';
 import { flatSteps, removeLinks } from './canvas.js';
 import { viewOf } from './canvasKinds.js';
+import { forkFamily, menuEntries } from './families.js';
 import { StatusCtx } from './StepChips.js';
 import type { Layout } from './editorState.js';
 import { cx } from './generic.js';
@@ -20,7 +22,7 @@ import { neighbour, readingOrder, stepIds, stepKey, type Key } from './selection
 import { boundsOf, fitBounds, putInside, reveal as revealCam, toWorld, ZOOM, zoomAt, type Cam, type Pt, type Rect } from './surface.js';
 
 // The acts the canvas keeps (plan D27). keys.ts still lists the old ones until A5 removes them; the canvas ignores those.
-export const ACTS: readonly ActName[] = ['delete', 'select', 'focusPrev', 'focusNext', 'pan', 'moveUp', 'moveDown', 'undo', 'redo', 'escape', 'zoomIn', 'zoomOut', 'zoomReset', 'fit', 'menu', 'park', 'showInChat', 'editInText', 'duplicate', 'deleteLink'];
+export const ACTS: readonly ActName[] = ['delete', 'select', 'focusPrev', 'focusNext', 'pan', 'moveUp', 'moveDown', 'undo', 'redo', 'escape', 'zoomIn', 'zoomOut', 'zoomReset', 'fit', 'menu', 'park', 'showInChat', 'editInText', 'duplicate', 'deleteLink', 'addCheck'];
 export const keyAct = (e: { key: string; ctrl: boolean; shift: boolean; alt: boolean }, on: On): ActName | undefined => {
   const act = matchKey(e, on);
   return act && ACTS.includes(act) ? act : undefined;
@@ -55,6 +57,21 @@ export function connectTargets(w: Workflow, from: { key: string; port: PortName 
     return 'refused' in r || r.w === w ? [] : [{ id: s.id, label: s.title || viewOf(s.kind).card?.label || s.id }];
   });
 }
+
+// What Delete takes: on a node its selection when it is in it, else the node itself; on the viewport the selection; on Start nothing.
+export const deleteKeys = (id: string, sel: ReadonlySet<Key>, on: On): Key[] => {
+  const k = keyOf(id);
+  return (k ? (sel.has(k) ? [...sel] : [k]) : on === 'view' ? [...sel] : []).filter((x) => x.startsWith('s:') || x.startsWith('l:'));
+};
+
+// Tab over the stops of one node (the node, then its ports and + buttons): the next one, or none at either end, where Tab leaves the canvas as it would anywhere.
+export const stopAfter = (count: number, at: number, back: boolean): number | undefined => {
+  const to = at + (back ? -1 : 1);
+  return to >= 0 && to < count ? to : undefined;
+};
+
+// The one choice of the offer under a port: the fork family's own menu label.
+export const sideLabel = (): string => menuEntries().find((e) => e.family === forkFamily())?.label ?? '';
 
 type Pop =
   | { t: 'add'; key: string; port: PortName; at: Pt; opener: HTMLElement }
@@ -95,7 +112,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   reveal?: { id: string; n: number }; ran?: (id: string) => boolean; onShowInChat?: (id: string) => void;
   follow?: string; followTick?: number; went?: Array<{ from: string; to: string }>; following?: boolean; onFollow?: (on: boolean) => void; onUserCam?: () => void;
   onEdit: (fn: (w: Workflow) => Workflow, o?: CanvasEdit) => boolean; onSel: (keys: Set<Key>, primary?: string) => void; onDelete: (keys: Key[], then?: (applied: boolean) => void) => void; onCam: (c: Cam) => void;
-  onLayout: (fn: (l: Layout) => Layout) => boolean; onUndo: () => boolean; onRedo: () => boolean; onNote: (s: string) => void; onEditInText: (line: number) => void;
+  onUndo: () => boolean; onRedo: () => boolean; onNote: (s: string) => void; onEditInText: (line: number) => void;
 }) {
   const view = useRef<HTMLDivElement>(null);
   const [cam, setCam] = useState<Cam>(saved ?? { x: 0, y: 0, zoom: 1 });
@@ -264,11 +281,16 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     openOn(t, { x: e.clientX - r.left, y: e.clientY - r.top });
   };
 
-  const act: Partial<Record<ActName, (id: string, ev?: { key: string; cur: string }) => void>> = {
-    delete: (id) => {
-      const k = keyOf(id), keys = k ? (sel.has(k) ? [...sel] : [k]) : [...sel];
-      const gone = keys.filter((x) => x.startsWith('s:') || x.startsWith('l:'));
+  const act: Partial<Record<ActName, (id: string, ev?: { key: string; cur: string; on: On }) => void>> = {
+    delete: (id, ev) => {
+      const gone = deleteKeys(id, sel, ev?.on ?? 'block');
       if (gone.length) remove(gone);
+    },
+    addCheck: (id) => {
+      if (id === '' || id.startsWith('l:')) return;
+      const r = addCheckAfter(w, id);
+      if ('refused' in r) return onNote(r.refused);
+      edit(() => r.w, { then: (ok) => { if (ok) { onSel(new Set([stepKey(r.id)]), r.id); refocus.current = r.id; } } });
     },
     focusPrev: (_, ev) => { const k = ev && walk(ev.cur, -1); if (k !== undefined) elOf(k)?.focus({ preventScroll: true }); },
     focusNext: (_, ev) => { const k = ev && walk(ev.cur, 1); if (k !== undefined) elOf(k)?.focus({ preventScroll: true }); },
@@ -276,7 +298,11 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
       const d = ev && ARROW[ev.key], c = camRef.current;
       if (d) { user(); commit({ ...c, x: c.x - d.x * PAN, y: c.y - d.y * PAN }); }
     },
-    select: (id) => { const k = keyOf(id); if (k) onSel(new Set([k]), id.startsWith('l:') ? undefined : id); },
+    select: (id) => {
+      if (id.startsWith('k:')) return onSel(new Set([id]));   // a wire, as a click on it
+      const k = keyOf(id);
+      if (k) onSel(new Set([k]), id.startsWith('l:') ? undefined : id);
+    },
     moveUp: (id) => { const to = stepPlace(w, id, -1, tail); if (to) move(id, to); },
     moveDown: (id) => { const to = stepPlace(w, id, 1, tail); if (to) move(id, to); },
     undo: () => { if (onUndo()) refocus.current = 'primary'; },
@@ -331,13 +357,19 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   const keydown = (e: KeyEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
     if (isTyping(t.tagName)) return;
+    const own = e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey ? t.closest<HTMLElement>(NODE) : null;
+    if (own) {   // Tab walks the node and its ports and + buttons; the canvas stays one tab stop
+      const stops = [own, ...own.querySelectorAll<HTMLElement>('.cv-port, .cv-plus')], to = stopAfter(stops.length, stops.indexOf(t), e.shiftKey);
+      if (to !== undefined && stops.includes(t)) { e.preventDefault(); stops[to]!.focus({ preventScroll: true }); }
+      return;
+    }
     const nd = t.matches(NODE), link = t.closest<HTMLElement>('[data-link]');
     const cur = nd ? idOf(t) : '';
     const on: On = nd ? 'block' : link ? 'link' : t === view.current ? 'view' : 'any';
     const a = keyAct({ key: e.key, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey }, on);
     if (!a) return;
     e.preventDefault(); // also swallows Alt+Left / Alt+Right, the browser's Back / Forward, on a node
-    act[a]?.(nd ? cur : link ? `k:${link.dataset.link}` : '', { key: e.key, cur });
+    act[a]?.(nd ? cur : link ? `k:${link.dataset.link}` : '', { key: e.key, cur, on });
   };
 
   useEffect(() => {
@@ -436,7 +468,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
       </div>
       {pop?.t === 'add' && <AddMenu at={pop.at} onPick={(family) => { closePop(false); add(pop, family); }} onClose={() => closePop(true)} />}
       {pop?.t === 'connect' && <Choices label="Connect to" items={pop.items} at={pop.at} onPick={(id) => connect(pop, id, pop.opener)} onClose={closePop} />}
-      {pop?.t === 'offer' && <Choices label="Run side by side" items={[{ id: 'together', label: 'Run both side by side' }]} at={pop.at} onPick={() => side(pop)} onClose={closePop} />}
+      {pop?.t === 'offer' && <Choices label="Run side by side" items={[{ id: 'together', label: sideLabel() }]} at={pop.at} onPick={() => side(pop)} onClose={closePop} />}
       {menu && <ContextMenu items={itemsFor(menu.t, menuCtx(menu))} at={menu.at} onRun={(a) => act[a]?.(menu.t === 'surface' ? '' : menu.id)}
         onClose={(back) => { setMenu(undefined); if (back) (menu.opener.isConnected ? menu.opener : view.current)?.focus({ preventScroll: true }); }} />}
     </div>

@@ -1,4 +1,4 @@
-export type ActName = 'delete' | 'select' | 'moveUp' | 'moveDown' | 'undo' | 'redo' | 'escape' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'fit' | 'duplicate' | 'menu' | 'park' | 'editInText' | 'showInChat' | 'deleteLink' | 'focusPrev' | 'focusNext' | 'pan';
+export type ActName = 'delete' | 'select' | 'moveUp' | 'moveDown' | 'undo' | 'redo' | 'escape' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'fit' | 'duplicate' | 'menu' | 'park' | 'editInText' | 'showInChat' | 'deleteLink' | 'focusPrev' | 'focusNext' | 'pan' | 'addCheck';
 // 'positioned' is a free or loose block (it answers the block keys too); 'view' is the viewport itself
 export type On = 'block' | 'positioned' | 'link' | 'view' | 'any';
 type Row = { key: string; ctrl?: true; shift?: true; alt?: true; on: On; act: ActName };
@@ -13,10 +13,13 @@ export const KEYS: ReadonlyArray<Row> = [
   { key: 'Backspace', on: 'view', act: 'delete' },
   { key: 'Delete', on: 'link', act: 'deleteLink' },
   { key: 'Backspace', on: 'link', act: 'deleteLink' },
+  { key: 'Enter', on: 'link', act: 'select' },
+  { key: ' ', on: 'link', act: 'select' },
   { key: 'Enter', on: 'block', act: 'select' },
   { key: ' ', on: 'block', act: 'select' },
   { key: 'ArrowUp', alt: true, on: 'block', act: 'moveUp' },
   { key: 'ArrowDown', alt: true, on: 'block', act: 'moveDown' },
+  { key: 'c', alt: true, on: 'block', act: 'addCheck' },
   { key: 'ArrowUp', on: 'block', act: 'focusPrev' },
   { key: 'ArrowDown', on: 'block', act: 'focusNext' },
   ...['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].map((key): Row => ({ key, on: 'view', act: 'pan' })),

@@ -1,5 +1,5 @@
-import type { Step, StepKind, Workflow } from '@reins/core';
-import { insertSteps, newStep, placeOf, takeSteps } from './blocks.js';
+import type { Cond, Step, StepKind, Workflow } from '@reins/core';
+import { deleteSteps, insertSteps, newStep, placeOf, takeSteps } from './blocks.js';
 import { flatSteps } from './canvas.js';
 import { viewOf } from './canvasKinds.js';
 import { COND_VIEWS } from './condKinds.js';
@@ -30,6 +30,15 @@ const listOf = (w: Workflow, id: string): { list: Step[]; i: number } | undefine
 };
 const ids = (steps: Step[]): Set<string> => new Set(flatSteps(steps).map((s) => s.id));
 
+// The label of a condition that only pauses, found in `c` or in either side of a combined one; undefined when there is none.
+export function gateOnlyIn(c: Cond | undefined): string | undefined {
+  if (!c) return undefined;
+  const own = COND_VIEWS[c.t];
+  if (own?.gateOnly) return own.label;
+  const sides = c as unknown as Record<'a' | 'b', Cond | undefined>;
+  return gateOnlyIn(sides.a) ?? gateOnlyIn(sides.b);
+}
+
 export function notYetOf(w: Workflow, id: string): NotYet | undefined {
   const s = byId(w, id), f = checkFamily();
   if (!s || f === undefined || familyOf(s.kind) !== f) return undefined;
@@ -55,10 +64,32 @@ export function addCheckAfter(w: Workflow, id: string): { w: Workflow; id: strin
   return { w: m, id: c.id };
 }
 
+// Delete steps. A Check that holds steps is unwrapped first (its body stays, in order, where it stood; links to a loop follow onto its first step).
+// The note names what stays and every link or `against` that went with a deleted step; it is empty when nothing needs saying.
+export function deleteKeeping(w: Workflow, ids: string[]): { w: Workflow; note: string } | Refused {
+  const m = structuredClone(w), said: string[] = [];
+  for (const id of ids) {
+    const c = byId(m, id), cur = notYetOf(m, id);
+    if (!c || !cur || cur === 'pause' || !(c.kids?.length || c.else?.length)) continue;
+    const kept = [...(c.kids ?? [])].map((x) => `\`${x.id}\``), pointing = flatSteps(m.steps).filter((x) => x.links.some((l) => l.to === id)).map((x) => `\`${x.id}\``);
+    const bad = toPause(m, c, cur, []);
+    if (bad) return bad;
+    said.push(`${kept.join(', ')} stay${kept.length === 1 ? 's' : ''} where \`${id}\` was.${cur === 'again' && kept.length && pointing.length ? ` Links from ${pointing.join(', ')} now point at ${kept[0]}.` : ''}`);
+  }
+  const gone = new Set(ids.flatMap((id) => { const s = byId(m, id); return s ? flatSteps([s]).map((x) => x.id) : []; })), lost: string[] = [];
+  for (const s of flatSteps(m.steps)) {
+    if (gone.has(s.id)) continue;
+    for (const l of s.links) if (gone.has(l.to)) lost.push(`\`${s.id}\` ${l.kind} → \`${l.to}\``);
+    if (gone.has(s.attrs.against ?? '')) lost.push(`\`${s.id}\` against → \`${s.attrs.against}\``);
+  }
+  if (lost.length) said.push(`Removed ${lost.length} link${lost.length > 1 ? 's' : ''}: ${lost.join(', ')}.`);
+  return { w: deleteSteps(m, ids), note: said.join(' ') };
+}
+
 // The Check becomes a plain pause: a loop's body moves out in front of it (links to the Check follow onto its first step), a path's yes steps move behind it.
 function toPause(m: Workflow, c: Step, cur: NotYet, note: string[]): Refused | undefined {
   const at = listOf(m, c.id)!, k = c.kids ?? [];
-  if (cur === 'path' && c.else?.length) return no('The else side of this path holds steps: move or delete them first.');
+  if (cur === 'path' && c.else?.length) return no(`The else side of this path holds ${c.else.map((x) => `\`${x.id}\``).join(', ')}: move or delete them first.`);
   at.list.splice(cur === 'again' ? at.i : at.i + 1, 0, ...k);
   if (cur === 'again') {
     const first = k[0];
@@ -96,7 +127,7 @@ export function setNotYet(w: Workflow, id: string, to: NotYet, from?: string): {
   if (!cur || !s) return no(`"${id}" is not a Check.`);
   if (cur === to) return { w, note: 'It already does that.' };
   if (!kindFor(to)) return no('This Check cannot do that.');
-  const gate = s.cond && COND_VIEWS[s.cond.t]?.gateOnly ? COND_VIEWS[s.cond.t]!.label : undefined;
+  const gate = gateOnlyIn(s.cond);
   if (to !== 'pause' && gate) return no(`"${gate}" can only pause for you.`);
   const m = structuredClone(w), c = byId(m, id)!, note: string[] = [];
   const step = (via: NotYet, was: NotYet) => (via === 'pause' ? toPause(m, c, was, note) : via === 'again' ? toAgain(m, c, from, note) : toPath(c, note));

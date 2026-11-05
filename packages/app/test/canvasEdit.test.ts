@@ -94,6 +94,19 @@ describe('addAfter', () => {
     expect(ids.indexOf(r.id)).toBe(ids.indexOf('repeat-1') + 1);
   });
 
+  it('the no port of a loop whose Check sits after its command: the step goes where the no wire goes on, right behind the command', () => {
+    const w = upload();
+    const r = addAfter(w, { key: 'repeat-1', port: 'no' }, menuEntries()[0]!.family) as { w: Workflow; id: string };
+    expect(r.w.steps.find((s) => s.id === 'repeat-1')!.kids!.map((s) => s.id)).toEqual(['run-1', r.id, 'fix']);
+    expect(errors(r.w)).toEqual([]);
+  });
+
+  it('the no port of a loop whose Check closes the body: the end of the body, as before', () => {
+    const w = text('## repeat\nuntil: tests pass\nmax: 3\n\n### phase a\n> A.\n\n### phase b\n> B.\n');
+    const r = addAfter(w, { key: 'repeat-1', port: 'no' }, menuEntries()[0]!.family) as { w: Workflow; id: string };
+    expect(r.w.steps[0]!.kids!.map((s) => s.id)).toEqual(['a', 'b', r.id]);
+  });
+
   it('is refused with words: a fail port, an in port, an end, an unknown family, an unknown node', () => {
     const w = upload();
     const f = menuEntries()[0]!.family;

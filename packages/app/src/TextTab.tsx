@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Diagnostic, StepKind, Workflow } from '@reins/core';
-import { addStep, deleteSteps, newId } from './blocks.js';
+import { addStep, newId } from './blocks.js';
+import { deleteKeeping } from './checkKind.js';
 import { stepHook } from './commandBar.js';
 import { FULL, pruneLayout, removeLoose, STATE_MAX, stateBytes } from './arrange.js';
 import { stepIds, stepKey, withoutNested, type Key } from './selection.js';
@@ -241,7 +242,19 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   const del = (keys: Key[], then?: (applied: boolean) => void) => {
     const ids = stepIds(keys), parked = keys.filter((k) => k.startsWith('l:')).map((k) => k.slice(2));
     if (!ids.length) { then?.(setLayout((l) => removeLoose(l, parked))); return; }
-    if (edit((w) => deleteSteps(w, ids), { lay: (l) => removeLoose(l, parked), then }) && stepId !== undefined && ids.includes(stepId)) setStepId(undefined);
+    // a Check that holds steps is unwrapped (its steps stay); what stays and what links went is said in the note, a refusal in the same place
+    let said = '', refused = false;
+    const sent = edit((w) => {
+      const r = deleteKeeping(w, ids);
+      if ('refused' in r) { said = r.refused; refused = true; return w; }
+      said = r.note;
+      return r.w;
+    }, { lay: (l) => removeLoose(l, parked), structural: true, then: (ok) => {
+      then?.(ok);
+      if (ok && said) setMsg((m) => [m, said].filter(Boolean).join(' '));
+      else if (refused) setMsg(said);
+    } });
+    if (sent && stepId !== undefined && ids.includes(stepId)) setStepId(undefined);
   };
   useEffect(() => {
     if (sels.size > 1) setMsg((m) => (m === '' || /blocks selected\.$/.test(m) ? `${sels.size} blocks selected.` : m));
@@ -432,7 +445,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                   <DiscCtx.Provider value={sessionModel?.label.replace(/ \(session\)$/, '')}>
                   <TimingCtx.Provider value={{ rows: sess.rows, live: run.live }}>
                   <Canvas key={file} w={prev.workflow} sel={sels} primary={stepId} cam={canvas.current?.[file]?.cam} lay={lay}
-                    onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onLayout={setLayout} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
+                    onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
                     onFollow={showStatus && run.live ? setFollowing : undefined} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
                   </TimingCtx.Provider>
                   </DiscCtx.Provider>
@@ -444,7 +457,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                   </aside>
                 ) : sel ? <Inspector key={sel.id} w={prev.workflow} onNote={setMsg} step={sel} all={flatSteps(prev.workflow.steps)} cond={prev.steps.find((s) => s.id === sel.id)?.cond}
                   turn={prev.turn} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} sess={sess} onStop={() => { stopSession(sess, setMsg); }} onEdit={edit} onShowInChat={ran(sel.id) ? () => onChat(sel.id) : undefined} onDelete={() => del([stepKey(sel.id)], toWorkspace)} onEditInText={() => { pendingLine.current = sel.pos?.line ?? 1; onView('text'); }} />
-                  : [...sels].some((k) => k.startsWith('l:')) ? <aside className="bpanel" aria-label="Loose block"><p className="hint">Loose block: not part of the playbook, never runs. Drag it into the script to use it.</p></aside>
+                  : [...sels].some((k) => k.startsWith('l:')) ? <aside className="bpanel" aria-label="Loose block"><p className="hint">Not connected: this block is not part of the playbook and never runs. Ctrl+Z puts it back; Delete removes it.</p></aside>
                   : titleSel ? <Inspector w={prev.workflow} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onNote={setMsg} modelPicker={modelPicker} onEditInText={() => { pendingLine.current = 1; onView('text'); }} /> : null}
               </div>
             )}
