@@ -74,6 +74,21 @@ describe('nodeLive', () => {
     expect(nodeLive(sess(rows), 'plan').files.map((f) => [f.file, fileState(f, got)])).toEqual([['d.ts', 'asked'], ['c.ts', 'asked'], ['b.ts', 'failed'], ['a.ts', 'ok']]);
   });
 
+  it('memory: a recall that found notes counts, a skipped one does not; a track row maps to its node; no memory key when none', () => {
+    seq = 0;
+    const rows = [
+      row('run_started', { workflow: 'p' }),
+      row('step_started', { step: 'implement' }),
+      row('memory', { op: 'recall', backend: 'b', step: 'implement', items: [{ id: 'n1', kind: 'k', title: 'T' }], tokens: 410, ms: 3 }),
+      row('memory', { op: 'recall', backend: 'b', step: 'implement', skipped: 'Memory is starting.' }),
+      row('step_started', { step: 'fork' }),
+      row('memory', { op: 'recall', backend: 'b', track: 'a', items: [{ id: 'n2', kind: 'k', title: 'U' }], tokens: 100, ms: 1 }),
+    ];
+    expect(nodeLive(sess(rows), 'implement').memory).toEqual({ recalls: 1, tokens: 410 });
+    expect(nodeLive(sess(rows), 'a').memory).toEqual({ recalls: 1, tokens: 100 });
+    expect(nodeLive(sess(rows), 'fork')).not.toHaveProperty('memory');
+  });
+
   it('a step with nothing yet has no agent, no files and no cost', () => {
     seq = 0;
     expect(nodeLive(sess([row('run_started', { workflow: 'p' })]), 'plan')).toEqual({ files: [], cost: 0 });

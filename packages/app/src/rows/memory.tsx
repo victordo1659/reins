@@ -1,0 +1,50 @@
+import type { LogRow } from '@reins/server/store.js';
+import type { MemoryRow } from '@reins/server/memory.js';
+import { post } from '../api.js';
+import type { Ctx } from '../rows.js';
+import '../memory-row.css';
+
+export const type = 'memory';
+
+/** The one quiet line of a memory row (spec 4.5). */
+export function memoryText(d: MemoryRow): string {
+  const first = d.items?.[0];
+  const n = d.items?.length ?? 0;
+  if (d.op === 'feedback') return `Marked ${d.useful ? 'useful' : 'not useful'}: ${first?.title ?? ''}`;
+  if (d.error !== undefined) return `Memory failed: ${d.error}`;
+  if (d.skipped !== undefined) return d.op === 'store' ? `Not remembered: ${d.skipped}` : `No memory for this reply: ${d.skipped}`;
+  if (d.op === 'store') return d.by === 'reins' ? `Remembered: ${first?.title ?? ''}` : `${d.agent ?? 'The agent'} wrote to memory (${d.tool})`;
+  if (d.op === 'recall') return n > 0 ? `Recalled ${n} note${n === 1 ? '' : 's'}, ${d.tokens} tokens, ${d.ms} ms` : 'No notes for this';
+  return `Memory ${d.op}`;
+}
+
+export const render = (row: LogRow, ctx: Ctx) => {
+  const d = row.data as MemoryRow;
+  const feedback = (id: string, useful: boolean) => post(`/api/memory/items/${id}/feedback`, { cwd: ctx.sess.cwd, useful, sessionId: ctx.sess.id });
+  return (
+    <div className="row mem-row">
+      {memoryText(d)}
+      {d.items && d.items.length > 0 && (
+        <details>
+          <summary>Notes</summary>
+          <ul className="mem-list">
+            {d.items.map((it, i) => {
+              const id = it.id;
+              return (
+                <li key={id ?? i}>
+                  <span className="mem-kind">{it.kind}</span> {it.title}{id !== undefined && <code> {id}</code>}
+                  {d.feedback && id !== undefined && (
+                    <span className="mem-fb">
+                      <button type="button" onClick={() => feedback(id, true)}>Useful</button>
+                      <button type="button" onClick={() => feedback(id, false)}>Not useful</button>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+};
