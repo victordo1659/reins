@@ -365,6 +365,8 @@ registerKind({
   activate: record,
 });
 
+registerKind({ id: 'memory', validate: (raw, { id }) => codeProblems(raw, id), activate: record });
+
 const BLOCK_KEYS = ['kinds', 'ops', 'attrs', 'events'];
 const MAX_TURN = 4 * 1024; // bytes
 const MAX_STATUS = 200;

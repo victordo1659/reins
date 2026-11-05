@@ -58,6 +58,8 @@ export interface EngineHost {
   heartbeat?: () => void;
   /** Called when a tool the agent asked for is about to be tried, with its raw input (CLI: when the PreToolUse guard allows; loop: after the approval). Asked and located; the tool may still be refused or fail, confirm with its tool_result. Never throws into the engine. None: nothing is called. */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
+  /** What a CLI host adds to its settings and MCP config for this session (memory hooks, 7.2). None: nothing. */
+  hostConfig?: (host: string) => Promise<HostConfig | undefined>;
 }
 
 /** The question a protocol wants answered before it starts a process in a folder, and what to say when it is not. */
@@ -120,6 +122,98 @@ export interface Runner {
   suggests?: Record<string, number>;
 }
 
+/** What a memory backend may use of the machine. Nothing else: the mod imports nothing outside its folder. */
+export interface MemoryHost {
+  /** The scrubbed env for helper processes (no provider keys, no REINS_*), worked out on each call. */
+  helperEnv(): NodeJS.ProcessEnv;
+  /** The Reins home (`<REINS_HOME>/.reins`). */
+  home: string;
+  killTree(pid: number | undefined, env?: NodeJS.ProcessEnv): void;
+  /** Runs a Node script with this process's runtime (`proc.ts` `spawnNode`). */
+  spawnNode(args: string[], o: { cwd: string; env: NodeJS.ProcessEnv }): import('node:child_process').ChildProcessWithoutNullStreams;
+}
+export type MemoryFactory = (host: MemoryHost) => MemoryBackend;
+/** The session folder, real path. The backend resolves its own store from it. */
+export interface MemoryScope { cwd: string }
+export interface MemoryItem {
+  id: string;
+  /** The backend's word for the kind. Served, never listed in app code. */
+  kind: string;
+  title: string;
+  text: string;
+  cut?: true;
+  /** In this project's own store: may be recalled, edited, hidden. */
+  own: boolean;
+  /** The backend's name of the store when not `own`. */
+  store?: string;
+  byReins?: boolean;
+  /** Present on `get` only. */
+  status?: string; updated?: string; source?: string; agent?: string; runId?: string; session?: string;
+  paths?: string[];
+}
+export interface MemoryWrite {
+  /** The backend picks the kind and the provenance for a purpose. */
+  purpose: 'outcome';
+  title: string; text: string; paths?: string[];
+  /** The text holds an agent's words (not only facts Reins measured). */
+  inferred: boolean;
+  by: { session: string; agent?: string; runId?: string; workflow: string };
+}
+export type MemoryCan = 'pack' | 'recall' | 'write' | 'edit' | 'hide' | 'feedback' | 'history';
+export interface MemoryHealth {
+  state: 'starting' | 'ready' | 'error' | 'unsupported' | 'stopped';
+  /** One line for the user when not ready. */
+  words?: string;
+  /** Said once: the start that created the store says where. */
+  notice?: string;
+  version?: string;
+  can: MemoryCan[];
+  /** Served words: the kinds an edit may pick, and the status words the page shows. */
+  kinds: string[];
+  statuses: string[];
+  /** The project injects its own standing notes: the service sends no standing tier. */
+  skipStanding?: true;
+}
+export interface MemorySetting {
+  key: string; label: string;
+  type: 'boolean' | 'choice' | 'path';
+  choices?: Array<{ value: string; label: string }>;
+  default: boolean | string;
+  words?: string;
+  /** Shown only when this other backend setting is set (non-empty, true). */
+  shownWith?: string;
+}
+export interface MemoryAction { id: string; label: string; confirm?: string }
+export interface MemoryLimits { maxProjects: number; idleMinutes: number }
+export interface HostConfig { hooks?: Record<string, unknown[]>; mcpServers?: Record<string, unknown> }
+export interface MemoryBackend {
+  id: string;
+  label: string;
+  settings: MemorySetting[];
+  /** Words for a refused value, else undefined. */
+  check(key: string, value: unknown): string | undefined;
+  configure(values: Record<string, unknown>, limits: MemoryLimits): void;
+  /** Starts (or reuses) the child of the scope's store and answers the handshake. Never throws. */
+  start(scope: MemoryScope, signal: AbortSignal): Promise<MemoryHealth>;
+  /** Health without starting anything. */
+  health(scope: MemoryScope): Promise<MemoryHealth>;
+  stopUnused(openCwds: string[]): Promise<void>;
+  stopAll(): Promise<void>;
+  pack(scope: MemoryScope, q: { tokens: number }, signal: AbortSignal): Promise<{ text: string; tokens: number; titles: string[] }>;
+  recall(scope: MemoryScope, q: { text: string; limit: number }, signal: AbortSignal): Promise<MemoryItem[]>;
+  list(scope: MemoryScope, q: { text?: string; kind?: string; hidden?: boolean; byReins?: boolean; limit: number }): Promise<MemoryItem[]>;
+  get(scope: MemoryScope, id: string): Promise<(MemoryItem & { history?: Array<{ at: string; text: string }> }) | undefined>;
+  write(scope: MemoryScope, w: MemoryWrite): Promise<{ id: string; kind: string } | { skipped: string }>;
+  edit(scope: MemoryScope, id: string, patch: { title?: string; text?: string; kind?: string }): Promise<void>;
+  hide(scope: MemoryScope, id: string, hidden: boolean): Promise<void>;
+  feedback?(scope: MemoryScope, id: string, f: { useful: boolean }): Promise<void>;
+  writeTools: string[];
+  settingsLines(scope?: MemoryScope): Promise<Array<{ text: string; tone?: 'warn' }>>;
+  actions(): MemoryAction[];
+  act(id: string, scope?: MemoryScope): Promise<{ words: string; lines?: string[] }>;
+  doctor(): Promise<string[]>;
+  hostConfig?(host: string, scope: MemoryScope): Promise<HostConfig | undefined>;
+}
 /**
  * What a code mod's default export (`activate(api)`) is given. It is built for one mod and limited to that mod's `provides`; every function
  * member throws once `activate` has settled. `core` is the curated helpers a block's own code needs later, so it stays callable.
@@ -135,6 +229,8 @@ export interface ModApi {
   registerCard(c: CardType): () => void;
   /** Runner mods: how a failed check is read and its files run alone. Kept under the mod's id. */
   registerRunner(r: Runner): () => void;
+  /** Memory mods: the backend factory. Kept under the mod's id. */
+  registerMemory(f: MemoryFactory): () => void;
   /** Exactly these three, frozen. It grows only by a reviewed edit; never `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. */
   core: { checkMode: typeof checkMode; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
 }

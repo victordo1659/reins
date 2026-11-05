@@ -56,6 +56,16 @@ export const SETTINGS = {
     default: [] as string[],
     valid: (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === 'string' && s !== '' && s.length <= 400 && noControl(s)),
   },
+  // Memory (W3): on by default; numbers are read through readMemory, which clamps.
+  'memory.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'memory.scope': { default: 'project' as const, valid: (v: unknown) => v === 'project' },
+  'memory.alwaysTokens': { default: 500, valid: Number.isInteger },
+  'memory.turnTokens': { default: 1200, valid: Number.isInteger },
+  'memory.recallItems': { default: 3, valid: Number.isInteger },
+  'memory.timeoutMs': { default: 1500, valid: Number.isInteger },
+  'memory.idleMinutes': { default: 30, valid: Number.isInteger },
+  'memory.maxProjects': { default: 4, valid: Number.isInteger },
+  'memory.storeRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
 };
 
 export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: K): (typeof SETTINGS)[K]['default'] {
@@ -64,6 +74,33 @@ export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: 
 }
 
 export const editCap = (db: Store): number => Math.min(Math.max(readSetting(db, 'edits.maxBytes'), 65_536), 16_777_216);
+
+/** Each whole-number memory setting: its smallest and largest value. */
+export const MEMORY_RANGES = {
+  'memory.alwaysTokens': [0, 1000], 'memory.turnTokens': [0, 4000], 'memory.recallItems': [0, 10],
+  'memory.timeoutMs': [200, 10_000], 'memory.idleMinutes': [1, 1440], 'memory.maxProjects': [1, 16],
+} as const;
+export interface MemoryCore { on: boolean; scope: 'project'; alwaysTokens: number; turnTokens: number; recallItems: number; timeoutMs: number; idleMinutes: number; maxProjects: number; storeRuns: boolean }
+const clampMemory = (store: Store, key: keyof typeof MEMORY_RANGES): number => {
+  const [lo, hi] = MEMORY_RANGES[key];
+  return Math.min(Math.max(readSetting(store, key), lo), hi);
+};
+/** The core memory settings, each number clamped into its range. */
+export function readMemory(db: Store): MemoryCore {
+  return {
+    on: readSetting(db, 'memory.on'), scope: readSetting(db, 'memory.scope'), storeRuns: readSetting(db, 'memory.storeRuns'),
+    alwaysTokens: clampMemory(db, 'memory.alwaysTokens'), turnTokens: clampMemory(db, 'memory.turnTokens'), recallItems: clampMemory(db, 'memory.recallItems'),
+    timeoutMs: clampMemory(db, 'memory.timeoutMs'), idleMinutes: clampMemory(db, 'memory.idleMinutes'), maxProjects: clampMemory(db, 'memory.maxProjects'),
+  };
+}
+/** Undefined when `key` is a core memory setting and `value` is allowed; else the words that refuse it. */
+export function memoryRefusal(key: string, value: unknown): string | undefined {
+  if (key === 'memory.on' || key === 'memory.storeRuns') return typeof value === 'boolean' ? undefined : `${key} takes true or false.`;
+  if (key === 'memory.scope') return value === 'project' ? undefined : 'memory.scope takes only project.';
+  if (!Object.hasOwn(MEMORY_RANGES, key)) return 'key must be a memory setting.';
+  const [lo, hi] = MEMORY_RANGES[key as keyof typeof MEMORY_RANGES];
+  return Number.isInteger(value) && (value as number) >= lo && (value as number) <= hi ? undefined : `${key} takes a whole number from ${lo} to ${hi}.`;
+}
 
 export const readJobSettings = (store: Store): JobSettings => ({
   ceiling: readSetting(store, 'jobs.ceiling'),
