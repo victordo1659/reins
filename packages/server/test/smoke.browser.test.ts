@@ -251,7 +251,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await editor.fill(`${clean.replace('## phase plan\n', '## phase plan\nnext: ship\n').replace('## phase build\n', '## phase build\nnext: ship\n').trimEnd()}\n\n## phase ship\n> Ship it.\n`);
     await showBlocks();
     await row('ship').waitFor();
-    const panel = page.locator('aside[aria-label="Block panel"]');
+    const panel = page.locator('aside[aria-label="Inspector"]');
     for (const id of ['plan', 'build']) {
       await pickNode(id);
       await panel.getByText('next → ship').waitFor();
@@ -296,17 +296,17 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await panel.locator('h3', { hasText: 'plan' }).waitFor();
     // a click on Start selects it: the side column shows the Playbook panel with the Always box, and a click on the bare surface closes it
     await start.click();
-    await page.getByRole('complementary', { name: 'Playbook panel' }).getByRole('textbox', { name: 'Always' }).waitFor();
+    await page.getByRole('complementary', { name: 'Inspector' }).getByRole('textbox', { name: 'Rules' }).waitFor();
     const bare = await empty();
     await page.mouse.click(bare.x, bare.y);
-    await page.getByRole('complementary', { name: 'Playbook panel' }).waitFor({ state: 'detached' });
+    await page.getByRole('complementary', { name: 'Inspector' }).waitFor({ state: 'detached' });
     // Enter on a focused Start opens the same panel
     await start.focus();
     await page.keyboard.press('Enter');
-    await page.getByRole('complementary', { name: 'Playbook panel' }).getByRole('textbox', { name: 'Always' }).waitFor();
+    await page.getByRole('complementary', { name: 'Inspector' }).getByRole('textbox', { name: 'Rules' }).waitFor();
 
     // 8d.3. an Always rule that YAML would misread is printed quoted, and reads back as typed
-    const always = page.getByRole('textbox', { name: 'Always' });
+    const always = page.getByRole('textbox', { name: 'Rules' });
     // retried inside the poll: a preview reply landing between fill and blur resets the draft; setAlways gives the same result every time
     await expect.poll(async () => {
       await openStart();
@@ -455,7 +455,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await pickNode('repeat-1');
     await panel.locator('h3', { hasText: 'repeat-1' }).waitFor();
     await expect.poll(() => panel.locator('code').innerText(), { timeout: W }).toContain('attempts');
-    await panel.getByRole('button', { name: 'Edit in Code' }).waitFor();
+    await panel.getByRole('button', { name: 'Edit in Text' }).waitFor();
     const max = panel.getByRole('spinbutton', { name: 'Max' });
     await max.fill('0');
     await max.blur();
@@ -537,7 +537,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
       const r = (el) => el.getBoundingClientRect();
       const z = r(document.querySelector('.sx-zoom'));
       const hit = [...document.querySelectorAll('.blk')].filter((b) => { const q = r(b); return q.left < z.right && q.right > z.left && q.top < z.bottom && q.bottom > z.top; }).map((b) => b.dataset.id ?? 'start');
-      return { hit, panel: r(document.querySelector('aside[aria-label="Block panel"]')).height };
+      return { hit, panel: r(document.querySelector('aside[aria-label="Inspector"]')).height };
     })()`)) as { hit: string[]; panel: number };
     expect(geo.hit).toEqual([]);
     expect(geo.panel).toBeGreaterThanOrEqual(180);

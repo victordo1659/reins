@@ -165,3 +165,119 @@ describe.skipIf(skip)('W2a1 shots', () => {
     }
   }, T);
 });
+
+
+// W2a2 (B6): the add menu, the inspector on Start and on a Check, and a refused wire. Saves spike/tmp/w2-shots/w2a2/<state>-app.png and -mockup.png.
+// The mockup has no refused wire, so 11-refused-note-mockup.png is the mockup's Check inspector, as a place to stand.
+const OUT2 = path.join(ROOT, 'spike', 'tmp', 'w2-shots', 'w2a2');
+
+describe.skipIf(skip)('W2a2 shots', () => {
+  let browser: Browser | undefined;
+  let srv: Server | undefined;
+  let store: Store | undefined;
+  afterAll(async () => {
+    await browser?.close();
+    await srv?.close();
+    store?.close();
+    await cleanup();
+  }, T);
+
+  it('saves the app and the mockup for four states', async () => {
+    fs.mkdirSync(OUT2, { recursive: true });
+    const folder = tmpDir();
+    const wf = path.join(folder, '.reins', 'workflows');
+    fs.mkdirSync(path.join(wf, 'blocks'), { recursive: true });
+    const lf = (...file: string[]) => fs.readFileSync(path.join(ROOT, ...file), 'utf8').replace(/\r\n/g, '\n');
+    fs.writeFileSync(path.join(wf, 'start-only.reins.md'), START_ONLY);
+    fs.writeFileSync(path.join(wf, 'bug-fix.reins.md'), lf('examples', 'bug-fix.reins.md'));
+    fs.writeFileSync(path.join(wf, 'upload-retry.reins.md'), lf('examples', 'upload-retry.reins.md'));
+    fs.writeFileSync(path.join(wf, 'blocks', 'review-pass.reins.md'), lf('examples', 'blocks', 'review-pass.reins.md'));
+    store = openStore(':memory:');
+    srv = await startServer({
+      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
+      probe: async () => PROBE,
+      makeEngine: () => { throw new Error('this test starts no run'); },
+    });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    expect(made.ok).toBe(true);
+    const c = await made.json() as { id: string };
+    browser = await chromium.launch();
+    const page: Page = await (await browser.newContext({ viewport: VIEW })).newPage();
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.url);
+    await page.evaluate(`location.hash = ${JSON.stringify(`s=${c.id}`)}`);
+    await page.reload();
+    const open = async (name: string) => {
+      const rail = page.getByRole('button', { name: 'Playbooks', exact: true });
+      const list = page.locator('.wflist');
+      await rail.or(list).first().waitFor();
+      if (!(await list.isVisible())) await rail.click();
+      await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: new RegExp(`^${name}$`) }) }).click();
+      await page.locator('.ebar b', { hasText: `${name}.reins.md` }).waitFor();
+      await page.getByRole('tab', { name: 'Visual', exact: true }).click();
+      await page.locator('.sx-world .cv-start').waitFor();
+      await page.waitForTimeout(900);
+    };
+    const shoot = (state: string) => page.screenshot({ path: path.join(OUT2, `${state}-app.png`) });
+
+    await open('start-only');
+    await page.locator('.cv-start .cv-plus[data-port="out"]').click();
+    await page.locator('.cv-add').waitFor();
+    await page.waitForTimeout(400);
+    await shoot('08-add-menu');
+    await page.keyboard.press('Escape');
+
+    await open('bug-fix');
+    await page.locator('.cv-start').click();
+    await page.locator('aside[aria-label="Inspector"]').waitFor();
+    await page.waitForTimeout(400);
+    await shoot('09-inspector-start');
+    await page.getByRole('button', { name: 'Fit view' }).click();   // the open inspector narrows the canvas
+    await page.waitForTimeout(500);
+    await page.locator('.sx-world .blk[data-id="gate-1"]').click();
+    await page.locator('aside[aria-label="Inspector"] h3', { hasText: 'gate-1' }).waitFor();
+    await page.waitForTimeout(400);
+    await shoot('10-inspector-check');
+
+    // the verify step's fail port already goes to `implement`: a drag to another node is refused in words
+    await open('upload-retry');
+    await page.getByRole('button', { name: 'Fit view' }).click();
+    await page.waitForTimeout(500);
+    const verify = (await page.locator('.blk[data-family="verify"]').first().getAttribute('data-id'))!;
+    const port = (await page.locator(`.blk[data-id="${verify}"] .cv-port[data-port="fail"]`).boundingBox())!;
+    const target = (await page.locator('.blk[data-id="store-1"]').boundingBox())!;
+    await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await page.locator('.note[role="status"]', { hasText: 'already has a wire' }).waitFor();
+    await page.waitForTimeout(300);
+    await shoot('11-refused-note');
+
+    // the mockup, same viewport
+    const mock = await (await browser.newContext({ viewport: VIEW })).newPage();
+    const go = async (example: string) => { await mock.goto(`${MOCKUP}#${encodeURIComponent(example)}`); await mock.reload(); await mock.waitForTimeout(900); };
+    const mockShot = (state: string) => mock.screenshot({ path: path.join(OUT2, `${state}-mockup.png`) });
+    await go('Blank');
+    await mock.locator('#world .plus').first().click();
+    await mock.locator('#menu').waitFor();
+    await mock.waitForTimeout(300);
+    await mockShot('08-add-menu');
+    await go('Fix a bug');
+    await mock.locator('#world .node.start').click();
+    await mock.locator('#insp:not([hidden])').waitFor();
+    await mock.waitForTimeout(300);
+    await mockShot('09-inspector-start');
+    await mock.locator('#world .node.check').first().click();
+    await mock.waitForTimeout(300);
+    await mockShot('10-inspector-check');
+    await mockShot('11-refused-note');
+
+    expect(errors).toEqual([]);
+    for (const s of ['08-add-menu', '09-inspector-start', '10-inspector-check', '11-refused-note']) {
+      for (const k of ['app', 'mockup']) expect(fs.existsSync(path.join(OUT2, `${s}-${k}.png`))).toBe(true);
+    }
+  }, T);
+});
