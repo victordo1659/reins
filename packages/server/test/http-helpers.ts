@@ -123,6 +123,7 @@ export interface BootOptions {
   env?: NodeJS.ProcessEnv;                        // the env workflow commands start from (secrets.test.ts); none = this process's
   machine?: ServerOptions['machine'];             // what the job queue reads of the machine; none = idleMachine
   mods?: ServerOptions['mods'];                   // loaded mods (`toyRunnerMods`); none = the bundled ones, loaded by the server
+  memory?: ServerOptions['memory'];               // the memory backend (a fake's factory); none = memory off
 }
 
 const TOY_RUNNER = `export default function (api) { api.registerRunner({
@@ -162,6 +163,7 @@ export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
     ...(o.redactor ? { redactor: o.redactor } : {}),
     ...(o.env ? { env: o.env } : {}),
     ...(o.mods ? { mods: o.mods } : {}),
+    ...(o.memory ? { memory: o.memory } : {}),
     machine: o.machine ?? idleMachine,
     makeEngine: ({ model, effort, onApprove, onLive, beforeTool }) =>
       claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(beforeTool ? { beforeTool } : {}), onApprove, onLive }),

@@ -1,0 +1,189 @@
+// W3 B3: the memory routes and the server's wiring of the memory service, over real HTTP with the fake backend.
+import { afterEach, describe, expect, it } from 'vitest';
+import { Redactor } from '../src/secrets.js';
+import { KEY_IN_IDENTITY } from '../src/store.js';
+import { boot, cleanup, openStream, tmpDir } from './http-helpers.js';
+import { until } from './helpers.js';
+import { fakeMemory, type FakeMemory } from './memory-fake.js';
+
+afterEach(cleanup);
+
+const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
+const KEY = 'sk-test-0123456789abcdef';
+const OWN = { id: 'n_1', kind: 'alpha', title: 'Alpha note', text: 'Alpha text', own: true };
+const OTHER = { id: 'n_2', kind: 'beta', title: 'Beta note', text: 'Beta text', own: false, store: 'global' };
+const called = (f: FakeMemory, fn: string) => f.calls.filter((c) => c.fn === fn);
+
+async function world(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {}, extra: { redactor?: Redactor } = {}) {
+  const f = fakeMemory({ items: [OWN, OTHER], ...o });
+  const w = await boot([TURN], { memory: f.factory, ...extra });
+  const id = await w.session();
+  const q = encodeURIComponent(w.cwd);
+  return { f, w, id, q };
+}
+
+describe('GET /api/memory', () => {
+  it('with no session: the view of the backend, the core defaults, no health', async () => {
+    const f = fakeMemory();
+    const w = await boot([], { memory: f.factory });
+    const r = await w.api('GET', '/api/memory');
+    expect(r.status).toBe(200);
+    expect(r.json.on).toBe(true);
+    expect(r.json.backend).toEqual({ id: 'fake-memory', label: 'Fake memory' });
+    expect(r.json.core).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true });
+    expect(r.json.settings.map((s: { key: string; value: unknown }) => [s.key, s.value])).toEqual([['mode', 'a'], ['extra', false], ['program', '']]);
+    expect(r.json.actions).toEqual([{ id: 'check', label: 'Check' }]);
+    expect(r.json.lines).toEqual([{ text: 'Fake memory 1.0' }]);
+    expect(r.json).not.toHaveProperty('health');
+  });
+
+  it('with a session: the health of its folder; a folder that is not open is a 400 with words', async () => {
+    const { w, q } = await world();
+    const r = await w.api('GET', `/api/memory?cwd=${q}`);
+    expect(r.status).toBe(200);
+    expect(r.json.health.state).toBe('ready');
+    expect(r.json.cwd).toBe(w.cwd);
+    const other = await w.api('GET', `/api/memory?cwd=${encodeURIComponent(tmpDir())}`);
+    expect(other.status).toBe(400);
+    expect(other.json.error).toBe('cwd must be the folder of an open session.');
+    // With no cwd the first open session's folder is reported (P11).
+    expect((await w.api('GET', '/api/memory')).json.cwd).toBe(w.cwd);
+  });
+});
+
+describe('PUT /api/memory/settings', () => {
+  it('a core number out of range is 400 with the range words; a backend setting is saved; memory.on false stops the backend', async () => {
+    const { f, w } = await world();
+    const bad = await w.api('PUT', '/api/memory/settings', { body: { key: 'memory.turnTokens', value: 5000 } });
+    expect(bad.status).toBe(400);
+    expect(bad.json.error).toBe('memory.turnTokens takes a whole number from 0 to 4000.');
+    expect((await w.api('PUT', '/api/memory/settings', { body: { value: 1 } })).status).toBe(400);
+    expect((await w.api('PUT', '/api/memory/settings', { body: { key: 'fake-memory.mode', value: 'b' } })).status).toBe(200);
+    expect((await w.api('GET', '/api/memory')).json.settings.find((s: { key: string }) => s.key === 'mode').value).toBe('b');
+    expect(called(f, 'stopAll')).toHaveLength(0);
+    expect((await w.api('PUT', '/api/memory/settings', { body: { key: 'memory.on', value: false } })).status).toBe(200);
+    expect((await w.api('GET', '/api/memory')).json.on).toBe(false);
+    expect(called(f, 'stopAll')).toHaveLength(1);
+  });
+});
+
+describe('GET /api/memory/items', () => {
+  it('passes the text, clamps the limit to 25 (the backend is asked for one more), and refuses another folder', async () => {
+    const { f, w, q } = await world();
+    const r = await w.api('GET', `/api/memory/items?cwd=${q}&q=x&limit=99`);
+    expect(r.status).toBe(200);
+    expect(r.json.items.map((i: { id: string }) => i.id)).toEqual(['n_1', 'n_2']);
+    expect(r.json.more).toBe(false);
+    expect(called(f, 'list').at(-1)!.args[1]).toMatchObject({ text: 'x', limit: 26 });
+    await w.api('GET', `/api/memory/items?cwd=${q}&kind=alpha&hidden=1&by=reins&limit=0`);
+    expect(called(f, 'list').at(-1)!.args[1]).toEqual({ kind: 'alpha', hidden: true, byReins: true, limit: 2 });
+    const other = await w.api('GET', `/api/memory/items?cwd=${encodeURIComponent(tmpDir())}`);
+    expect(other.status).toBe(400);
+    expect(other.json.error).toBe('cwd must be the folder of an open session.');
+  });
+
+  it('one note: found, 404 No such note., and an id with a slash is 400', async () => {
+    const { w, q } = await world();
+    expect((await w.api('GET', `/api/memory/items/n_1?cwd=${q}`)).json.item.title).toBe('Alpha note');
+    const gone = await w.api('GET', `/api/memory/items/nope?cwd=${q}`);
+    expect(gone.status).toBe(404);
+    expect(gone.json.error).toBe('No such note.');
+    expect((await w.api('GET', `/api/memory/items/a%2Fb?cwd=${q}`)).status).toBe(400);
+  });
+});
+
+describe('PUT /api/memory/items/<id>', () => {
+  it('saves an own note; refuses a long text, a key and a note of another store', async () => {
+    const { f, w } = await world({}, { redactor: new Redactor({ home: tmpDir(), env: { A_API_KEY: KEY }, keyEnvNames: () => ['A_API_KEY'] }) });
+    const cwd = w.cwd;
+    expect((await w.api('PUT', '/api/memory/items/n_1', { body: { cwd, title: 'New', text: 'Fresh', kind: 'beta' } })).status).toBe(200);
+    expect(called(f, 'edit').at(-1)!.args.slice(1)).toEqual(['n_1', { title: 'New', text: 'Fresh', kind: 'beta' }]);
+    expect((await w.api('PUT', '/api/memory/items/n_1', { body: { cwd, text: 'x'.repeat(20_001) } })).status).toBe(400);
+    const key = await w.api('PUT', '/api/memory/items/n_1', { body: { cwd, text: `my ${KEY}` } });
+    expect(key.status).toBe(400);
+    expect(key.json.error).toBe(KEY_IN_IDENTITY);
+    expect(called(f, 'edit')).toHaveLength(1);
+    const other = await w.api('PUT', '/api/memory/items/n_2', { body: { cwd, title: 'T' } });
+    expect(other.status).toBe(400);
+    expect(other.json.error).toContain('another store');
+    expect((await w.api('PUT', '/api/memory/items/n_1', { body: { title: 'T' } })).status).toBe(400);
+  });
+});
+
+describe('hide and feedback', () => {
+  it('hide reaches the backend; feedback reaches it and appends one memory row that arrives on the stream', async () => {
+    const { f, w, id } = await world();
+    const cwd = w.cwd;
+    const stream = openStream(w.srv);
+    await stream.ready;
+    expect((await w.api('POST', '/api/memory/items/n_1/hide', { body: { cwd, hidden: true } })).status).toBe(200);
+    expect(called(f, 'hide').at(-1)!.args.slice(1)).toEqual(['n_1', true]);
+    expect((await w.api('POST', '/api/memory/items/n_1/hide', { body: { cwd, hidden: 'yes' } })).status).toBe(400);
+    expect((await w.api('POST', '/api/memory/items/n_1/feedback', { body: { cwd, useful: true, sessionId: 'nope' } })).status).toBe(404);
+    expect((await w.api('POST', '/api/memory/items/n_1/feedback', { body: { cwd, useful: true, sessionId: id } })).status).toBe(200);
+    expect(called(f, 'feedback').at(-1)!.args.slice(1)).toEqual(['n_1', { useful: true }]);
+    const rows = w.rows(id, 'memory');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.data).toEqual({ op: 'feedback', by: 'reins', backend: 'fake-memory', useful: true, items: [{ id: 'n_1', kind: '', title: 'Alpha note' }] });
+    await until(() => stream.rows.some((r) => r.type === 'memory' && (r.data as { op?: string }).op === 'feedback'));
+  });
+});
+
+describe('POST /api/memory/actions/<action>', () => {
+  it('runs a listed action; an unknown one is 400', async () => {
+    const { w } = await world();
+    const r = await w.api('POST', '/api/memory/actions/check', { body: {} });
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ words: 'All good.', lines: ['line one'] });
+    expect((await w.api('POST', '/api/memory/actions/zap', { body: {} })).status).toBe(400);
+    expect((await w.api('POST', '/api/memory/actions/Bad!', { body: {} })).status).toBe(400);
+  });
+});
+
+describe('replies are redacted', () => {
+  it('a note whose title holds a key comes back without it', async () => {
+    const { w, q } = await world({ items: [{ ...OWN, title: `Key ${KEY}` }] }, { redactor: new Redactor({ home: tmpDir(), env: { A_API_KEY: KEY }, keyEnvNames: () => ['A_API_KEY'] }) });
+    const r = await w.api('GET', `/api/memory/items?cwd=${q}`);
+    expect(r.status).toBe(200);
+    expect(r.text).not.toContain(KEY);
+    expect(r.json.items[0].title).toContain('Key ');
+  });
+});
+
+describe('a server with no memory option', () => {
+  it('answers off, 404 elsewhere, and a message goes through with no memory row', async () => {
+    const w = await boot([TURN]);
+    const r = await w.api('GET', '/api/memory');
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ on: false, backend: null, words: 'Memory is off for this server.' });
+    expect((await w.api('GET', '/api/memory/items')).status).toBe(404);
+    const id = await w.session();
+    await w.say(id, 'hello');
+    await w.settled(id, 1);
+    expect(w.rows(id, 'memory')).toHaveLength(0);
+    expect(w.fake.log().find((e) => e.kind === 'user')!.text).toBe('hello');
+  });
+});
+
+describe('the server starts and stops the backend', () => {
+  it('a new session and each message warm the folder (health, then start); the last close stops the unused; close stops all after the sessions', async () => {
+    const f = fakeMemory({ items: [OWN] });
+    const w = await boot([TURN], { memory: f.factory });
+    expect(called(f, 'health')).toHaveLength(0);
+    const id = await w.session();
+    await until(() => called(f, 'start').length >= 1);
+    expect(f.calls.findIndex((c) => c.fn === 'health')).toBeGreaterThanOrEqual(0);
+    expect(f.calls.findIndex((c) => c.fn === 'health')).toBeLessThan(f.calls.findIndex((c) => c.fn === 'start'));
+    expect(called(f, 'start')).toHaveLength(1);
+    const before = called(f, 'health').length;
+    await w.say(id, 'hello');
+    await w.settled(id, 1);
+    expect(called(f, 'health').length).toBeGreaterThan(before);
+    expect((await w.post(id, 'close')).status).toBe(200);
+    await until(() => called(f, 'stopUnused').length >= 1);
+    expect(called(f, 'stopUnused').at(-1)!.args[0]).toEqual([]);
+    expect(called(f, 'stopAll')).toHaveLength(0);
+    await w.srv.close();
+    expect(f.calls.at(-1)!.fn).toBe('stopAll');
+  });
+});

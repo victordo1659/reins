@@ -92,9 +92,6 @@
       "packages/server/src/commands.ts": [
         "export function runCommand(cmd: string, o: CommandOptions): Promise<{ exitCode: number; stdout: string; stderr: string }> {"
       ],
-      "packages/server/src/doctor.ts": [
-        "function run(cmd: string, args: string[], env: NodeJS.ProcessEnv): string | undefined {"
-      ],
       "packages/server/src/opener.ts": [
         "command = 'cmd';"
       ],

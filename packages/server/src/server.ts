@@ -14,7 +14,8 @@ import type { Redactor } from './secrets.js';
 import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
 import { servedKinds } from './mods/kinds-view.js';
-import type { Mods, Runner, SendWithKey } from './mods/types.js';
+import type { MemoryFactory, Mods, Runner, SendWithKey } from './mods/types.js';
+import { activeMemory, createMemory, memoryHost } from './memory.js';
 import type { ProviderStatus } from './run-checks.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, usdOf, type RunSpec } from './parallel.js';
 import { lastEnd } from './parallel-fix.js';
@@ -34,7 +35,7 @@ import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS } from './loop/paths.js';
 import { openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, priceFor, readJobSettings, readSetting, SETTINGS, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, priceFor, readJobSettings, readMemory, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -69,6 +70,8 @@ export interface ServerOptions {
   userHome?: string;
   /** What the job queue reads of the machine (CPU, memory, running programs). None: the real one (a test passes a fake). */
   machine?: { read(): MachineSample };
+  /** Memory. Absent: off (O3). 'mods': the memory mod in force. A function: a test's backend. */
+  memory?: 'mods' | MemoryFactory;
 }
 export interface Server { port: number; token: string; url: string; close(): Promise<void> }
 
@@ -254,6 +257,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   });
   // The one env of workflow commands and helpers, worked out at each start: it reads the providers and keys as they are THEN.
   const children = shellEnvFrom(mods, o.env ?? process.env, (t) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t));
+  const openCwds = () => [...sessions.values()].filter((s) => s.status() !== 'closed').map((s) => s.info().cwd);
+  const memory = o.memory === undefined ? undefined : createMemory({
+    store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children }),
+    ...(o.redactor ? { redactor: o.redactor } : {}), openCwds,
+  });
   const machine = o.machine ?? createSampler({
     clock: Date.now, cpus: realCpus, freeBytes: os.freemem, totalBytes: os.totalmem,
     listApps: () => listRunning(children), wantApps: () => readSetting(o.store, 'jobs.limitApps').length > 0, caseless: process.platform === 'win32',
@@ -312,6 +320,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
   const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
   const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  if (memory) deps.memory = memory;
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
     if (row.type !== 'status' || (row.data as { status?: string }).status !== 'idle') return;
@@ -386,6 +395,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     });
     const s = openSession(deps, row, true);
     sessions.set(row.id, s);
+    memory?.warm(row.cwd);
     return ok(view(s));
   }
 
@@ -744,6 +754,106 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return reply;
   }
 
+  const MEMORY_OFF = 'Memory is off for this server.';
+  const NOT_OPEN = 'cwd must be the folder of an open session.';
+  const NOTE_ID = /^[A-Za-z0-9_-]{1,80}$/;
+  const ACTION_ID = /^[a-z][a-z0-9-]{0,39}$/;
+  const folded = (d: string): string => {
+    let r = d;
+    try { r = fs.realpathSync.native(d); } catch { /* a folder that is gone is compared as written */ }
+    return process.platform === 'win32' ? r.toLowerCase() : r;
+  };
+  const isOpenFolder = (c: unknown): c is string => str(c) && openCwds().some((x) => folded(x) === folded(c));
+
+  /** The memory routes (spec 4.3). Everything a route says is redacted once, in `send`. */
+  async function memoryApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
+    if (!memory) return req.method === 'GET' && p === '/api/memory' ? ok({ on: false, backend: null, words: MEMORY_OFF, core: readMemory(o.store), settings: [], actions: [], lines: [] }) : fail(404, MEMORY_OFF);
+    const reply = (words: string | undefined): Reply => (words ? fail(400, words) : ok());
+    const asked = url.searchParams.get('cwd');
+    if (req.method === 'GET' && p === '/api/memory') {
+      if (asked !== null && !isOpenFolder(asked)) return fail(400, NOT_OPEN);
+      return ok(await memory.view(asked ?? undefined));
+    }
+    if (req.method === 'PUT' && p === '/api/memory/settings') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { key, value } = r.b as { key?: unknown; value?: unknown };
+      if (!str(key)) return fail(400, 'key must be a string.');
+      if (o.redactor?.has(JSON.stringify(value) ?? '')) return fail(400, KEY_IN_IDENTITY);
+      return reply(await memory.putSetting(key, value));
+    }
+    if (req.method === 'GET' && p === '/api/memory/items') {
+      if (!str(asked)) return fail(400, NOT_OPEN);
+      const text = url.searchParams.get('q');
+      const kind = url.searchParams.get('kind');
+      const n = Number(url.searchParams.get('limit') ?? 25);
+      const r = await memory.items(asked, {
+        ...(text ? { text } : {}), ...(kind ? { kind } : {}), ...(url.searchParams.get('hidden') === '1' ? { hidden: true } : {}), ...(url.searchParams.get('by') === 'reins' ? { byReins: true } : {}),
+        limit: Number.isFinite(n) ? Math.min(25, Math.max(1, Math.floor(n))) : 25,
+      });
+      return 'error' in r ? fail(400, r.error) : ok(r);
+    }
+    const im = /^\/api\/memory\/items\/([^/]+)(?:\/(hide|feedback))?$/.exec(p);
+    if (im) {
+      const id = im[1]!;
+      if (!NOTE_ID.test(id)) return fail(400, 'id is not the id of a note.');
+      if (req.method === 'GET' && !im[2]) {
+        if (!str(asked)) return fail(400, NOT_OPEN);
+        const r = await memory.item(asked, id);
+        if (!r) return fail(404, 'No such note.');
+        return 'error' in r ? fail(400, r.error) : ok(r);
+      }
+      if (req.method === 'PUT' && !im[2]) {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { cwd, title, text, kind } = r.b;
+        if (!str(cwd)) return fail(400, NOT_OPEN);
+        const patch: { title?: string; text?: string; kind?: string } = {};
+        for (const [k, v] of [['title', title], ['text', text], ['kind', kind]] as const) {
+          if (v === undefined) continue;
+          if (!str(v)) return fail(400, `${k} must be a string.`);
+          if (k === 'text' && v.length > 20_000) return fail(400, 'text must be at most 20,000 characters.');
+          if (o.redactor?.has(v)) return fail(400, KEY_IN_IDENTITY);
+          patch[k] = v;
+        }
+        return reply(await memory.edit(cwd, id, patch));
+      }
+      if (req.method === 'POST' && im[2] === 'hide') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { cwd } = r.b;
+        const { hidden } = r.b as { hidden?: unknown };
+        if (!str(cwd)) return fail(400, NOT_OPEN);
+        if (typeof hidden !== 'boolean') return fail(400, 'hidden must be true or false.');
+        return reply(await memory.hide(cwd, id, hidden));
+      }
+      if (req.method === 'POST' && im[2] === 'feedback') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { cwd } = r.b;
+        const { useful, sessionId } = r.b as { useful?: unknown; sessionId?: unknown };
+        if (!str(cwd)) return fail(400, NOT_OPEN);
+        if (typeof useful !== 'boolean') return fail(400, 'useful must be true or false.');
+        if (!str(sessionId) || !sessions.has(sessionId)) return fail(404, 'No such session.');
+        const f = await memory.feedback(cwd, id, useful);
+        if ('error' in f) return fail(400, f.error);
+        const row = o.store.appendLog(sessionId, { type: 'memory', data: { op: 'feedback', by: 'reins', backend: (await memory.view(cwd)).backend?.id ?? '', useful, items: [{ id, kind: '', title: f.title ?? '' }] } });
+        deps.onRow?.(row);
+        return ok();
+      }
+    }
+    const am = /^\/api\/memory\/actions\/([^/]+)$/.exec(p);
+    if (req.method === 'POST' && am) {
+      if (!ACTION_ID.test(am[1]!)) return fail(400, 'action is not the name of an action.');
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      if (!(r.b.cwd === undefined || str(r.b.cwd))) return fail(400, 'cwd must be a string.');
+      const a = await memory.act(am[1]!, r.b.cwd as string | undefined);
+      return 'error' in a ? fail(400, a.error) : ok(a);
+    }
+    return fail(404, 'Not found.');
+  }
+
   async function dispatch(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<Reply> {
     const p = url.pathname;
     const modsRoute = /^\/api\/mods(?:\/([^/]+)(?:\/([a-z]+))?)?$/.exec(p);
@@ -809,6 +919,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       o.store.putSetting(key, value);
       return ok();
     }
+    if (p === '/api/memory' || p.startsWith('/api/memory/')) return memoryApi(req, url, p);
     const pm = /^\/api\/parallel(?:\/([0-9a-f]+)\/([a-z]+))?$/.exec(p);
     if (pm) {
       if (!pm[1]) {
@@ -913,6 +1024,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const out = previewWorkflow(cwd, o.dir, p, printed, stepId);
         return out.status === 200 ? { ...out, body: { ...(out.body as object), text: printed } } : out;
       }
+      if (req.method === 'POST' && m[2] === 'message') memory?.warm(cwd);
       if (req.method === 'POST' && Object.hasOwn(actions, m[2]!)) {
         const r = await parse(req);
         return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed });
@@ -995,6 +1107,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     queue.close();
     await Promise.allSettled(jobs.values());
     await Promise.all([...sessions.values()].map((s) => s.shutdown()));
+    await memory?.stopAll();
     ownMods?.dispose();
     if (locked && o.lockFile) releaseLock(o.lockFile, process.pid);
   })());
