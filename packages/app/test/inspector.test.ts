@@ -9,6 +9,8 @@ import { setKinds, viewOf } from '../src/canvasKinds.js';
 import { COND_VIEWS, setConds } from '../src/condKinds.js';
 import { members } from '../src/families.js';
 import { setNotYet } from '../src/checkKind.js';
+import { CODE_TAB } from '../src/editorState.js';
+import { OptionPicker } from '../src/OptionPicker.js';
 import { Inspector, notYetEdit, whoChoices, withCond, withKind } from '../src/Inspector.js';
 import { served } from './app-pack.js';
 
@@ -29,7 +31,8 @@ const of = (step: Step, over: Record<string, unknown> = {}) => renderToStaticMar
 afterEach(() => { setKinds(served().kinds); setConds(served().conds); });
 
 describe('Start', () => {
-  const html = start(upload, { sessionModel: { id: 'm1', label: 'Model One (session)' }, onModel: () => {} });
+  const modelPicker = createElement(OptionPicker, { label: 'Model', options: [{ id: 'p:m1', label: 'Model One' }, { id: 'p:m2', label: 'Model Two' }], value: 'p:m2', onChange: () => {} });
+  const html = start(upload, { modelPicker });
   it('is the aside "Inspector" with the task, the model, the budget and the rules', () => {
     expect(html).toContain('aria-label="Inspector"');
     expect(html).toContain(upload.task ?? upload.name);
@@ -38,8 +41,14 @@ describe('Start', () => {
     expect(html).toContain('>Rules');
     expect(html).toContain('<textarea');
   });
-  it('has no model switch without a handler for it', () => {
-    expect(start(upload, { sessionModel: { id: 'm1', label: 'Model One (session)' } })).not.toContain('aria-label="Model"');
+  it('shows the session model first, picked from the list it is given', () => {
+    const h = start({ ...upload, task: 'Do it' }, { modelPicker });
+    expect(h.indexOf('aria-label="Model"')).toBeGreaterThan(0);
+    expect(h.indexOf('aria-label="Model"')).toBeLessThan(h.indexOf('Do it'));
+    expect(html).toMatch(/<option value="p:m2" selected="">Model Two<\/option>/);
+  });
+  it('has no model switch without a pick for it', () => {
+    expect(start(upload)).not.toContain('aria-label="Model"');
   });
   it('keeps test, drift and the Whenever count read only under More, with Edit in Text', () => {
     const w = { ...upload, test: 'npm test', drift: { repeat: 3 }, autos: [{}, {}] } as unknown as Workflow;
@@ -48,7 +57,7 @@ describe('Start', () => {
     expect(more).toContain('npm test');
     expect(more).toContain('repeat 3');
     expect(more).toContain('Whenever: 2');
-    expect(more).toContain('>Edit in Text<');
+    expect(more).toContain(`>Edit in ${CODE_TAB}<`);
     expect(more).not.toContain('<input');
   });
   it('says nothing of test, drift or Whenever when the playbook has none', () => {

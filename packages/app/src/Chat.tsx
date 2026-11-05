@@ -11,8 +11,7 @@ import { RunLine } from './RunLine.js';
 import { didNotStart, runView, thinkingHeads, thinkingNow } from './runState.js';
 import { TextTab } from './TextTab.js';
 import { mergeOutput, openQuestions, type Sess } from './state.js';
-import { OptionPicker } from './OptionPicker.js';
-import { TitleBar } from './TitleBar.js';
+import { OptionPicker } from './OptionPicker.js';import { TitleBar } from './TitleBar.js';
 import { problemOf } from './shell.js';
 import { shareName } from './ShareWorkflow.js';
 import type { Engines } from './ProviderBanner.js';
@@ -56,6 +55,12 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
   const modelList = modelGroups(providers, sess.engine, usable);
   const stepModels = modelGroups(providers, sess.engine, usable, true);
   const block = sess.missing ?? pickerBlock({ busy, detached: sess.detached.length, asking });
+  // the one model picker: the Chat bar and Start's inspector row draw this same element, so the list, the value and the way the session's model changes are one
+  const picker = (
+    <OptionPicker label="Model" options={modelList} value={sess.engine ? `${sess.engine}:${shown}` : shown} disabled={block !== undefined} other={{ ...(sess.engine ? { own: sess.engine } : {}) }}
+      title={block ?? (usage ? `In use: ${usage.model}` : undefined)}
+      onChange={(v) => post(`${base}/settings`, { model: v }).catch((err) => onError(err.message))} />
+  );
   const effortOff = effortBlock(busy);
   // the server accepts Compress while only a switch card waits (it closes the card)
   const cb = compressBlock({
@@ -162,9 +167,7 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
           <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} catalogue={catalogue} takeRefill={takeRefill} runLine={run.live || run.open.length > 0}
             bar={<>
               <span className="cchip pick">
-                <OptionPicker label="Model" options={modelList} value={sess.engine ? `${sess.engine}:${shown}` : shown} disabled={block !== undefined} other={{ ...(sess.engine ? { own: sess.engine } : {}) }}
-                  title={block ?? (usage ? `In use: ${usage.model}` : undefined)}
-                  onChange={(v) => post(`${base}/settings`, { model: v }).catch((err) => onError(err.message))} />
+                {picker}
                 <Icon name="down" />
               </span>
               <span className="cchip pick">
@@ -183,7 +186,7 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
         <>
           <RunLine run={run} sess={sess} live onError={onError} onQuestion={() => { setAsked((n) => n + 1); onChat(); }} />
           {restore === undefined ? <p className="hint">Loading…</p>
-            : <TextTab slot={slot} problems={problems} view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} run={run} act={act} restore={restore} onState={onState} onDirty={(d) => { setDirty(d); onDirty(d); }}
+            : <TextTab slot={slot} problems={problems} view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} modelPicker={picker} run={run} act={act} restore={restore} onState={onState} onDirty={(d) => { setDirty(d); onDirty(d); }}
               reveal={reveal} onRevealed={() => setReveal(undefined)} onChat={onChat} starting={startWords} following={following} setFollowing={setFollowing} dismissed={dismissed} onDismiss={(id) => { setStarting(undefined); setDismissed(id); }} />}
         </>
       )}

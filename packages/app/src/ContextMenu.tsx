@@ -1,16 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import type { ActName } from './keys.js';
 import type { Item } from './menus.js';
-import type { Pt } from './surface.js';
+import { putInside, type Pt } from './surface.js';
 
 // `at` is in the view's coordinates; the menu flips to stay inside its offset parent. `onClose(true)` asks the caller to refocus the opener.
 export function ContextMenu({ items, at, onRun, onClose }: { items: Item[]; at: Pt; onRun: (act: ActName) => void; onClose: (refocus: boolean) => void }) {
   const el = useRef<HTMLDivElement>(null);
   const buttons = () => [...el.current!.querySelectorAll<HTMLButtonElement>('button')];
   useLayoutEffect(() => {
-    const m = el.current!, v = m.offsetParent as HTMLElement, w = m.offsetWidth, h = m.offsetHeight;
-    m.style.left = `${Math.max(0, at.x + w > v.clientWidth ? at.x - w : at.x)}px`;
-    m.style.top = `${Math.max(0, at.y + h > v.clientHeight ? at.y - h : at.y)}px`;
+    putInside(el.current!, at);
     buttons()[0]?.focus();
   }, []);
   useEffect(() => {

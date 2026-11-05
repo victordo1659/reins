@@ -455,7 +455,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await pickNode('repeat-1');
     await panel.locator('h3', { hasText: 'repeat-1' }).waitFor();
     await expect.poll(() => panel.locator('code').innerText(), { timeout: W }).toContain('attempts');
-    await panel.getByRole('button', { name: 'Edit in Text' }).waitFor();
+    await panel.getByRole('button', { name: 'Edit in Code' }).waitFor();
     const max = panel.getByRole('spinbutton', { name: 'Max' });
     await max.fill('0');
     await max.blur();

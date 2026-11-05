@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Diagnostic, StepKind, Workflow } from '@reins/core';
 import { addStep, deleteSteps, newId } from './blocks.js';
@@ -6,7 +6,7 @@ import { stepHook } from './commandBar.js';
 import { FULL, pruneLayout, removeLoose, STATE_MAX, stateBytes } from './arrange.js';
 import { stepIds, stepKey, withoutNested, type Key } from './selection.js';
 import { ApiError, get, post, put } from './api.js';
-import { restoreFile, restoreStep, type CanvasView, type EditorState, type Layout, type Tab } from './editorState.js';
+import { CODE_TAB, restoreFile, restoreStep, skipPreview, type CanvasView, type EditorState, type Got, type Layout, type Tab } from './editorState.js';
 import { headingColour, highlight, lineOffset } from './highlight.js';
 import { emptyHistory, push, redo, undo } from './history.js';
 import type { Sess } from './state.js';
@@ -41,7 +41,7 @@ const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElemen
 const template = (name: string) =>
   `---\nreins: 1\nname: ${name}\nbudget: { turns: 10, minutes: 30 }\nalways: []\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n`;
 
-export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss, onModel }: {
+export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss, modelPicker }: {
   slot: HTMLElement | null; // the Playbooks sidebar: the list of playbooks is drawn into it
   problems?: HTMLElement | null; // the status bar's place for the problem count
   view: Exclude<Tab, 'chat'>; onView: (t: Exclude<Tab, 'chat'>) => void;
@@ -49,7 +49,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   reveal?: { runId: string; id: string; n: number }; onRevealed: () => void; onChat: (step?: string) => void;
   starting?: string; following: boolean; setFollowing(on: boolean): void; // Chat holds both: the words of a Run in flight or refused, and Follow, so neither is lost on a trip to Chat to answer
   dismissed?: string; onDismiss(runId?: string): void;
-  onModel?: (id: string) => void; // the session's model switch, shown on Start's panel when Chat gives it
+  modelPicker?: ReactNode; // Chat's own model picker, drawn as the first row of Start's panel
 }) {
   const base = `/api/sessions/${sess.id}`;
   const [list, setList] = useState<Listed[]>([]);
@@ -140,7 +140,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     if (file === null) return;
     let stale = false;
     // an edit's own reply was this text's preview already; asking again would only re-sync every draft field under the user's typing
-    if (got.current?.file === file && got.current.text === text && got.current.step === stepId) return;
+    if (skipPreview(got.current, file, text, stepId, prev?.for)) return;
     const t = setTimeout(() => {
       post<Preview>(`${base}/preview`, { text, path: file, ...(stepId ? { stepId } : {}) }).then((p) => {
         if (stale) return;
@@ -165,7 +165,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   textRef.current = text;
   layRef.current = lay;
   const busy = useRef(false);
-  const got = useRef<{ file: string; text: string; step?: string }>(undefined); // what the last edit reply already previewed
+  const got = useRef<Got>(undefined); // what the last edit reply already previewed
   const saveAfter = useRef(false); // Ctrl+S while a draft was committing: save the text that edit produces
   const confirmed = useRef(new Set<string>());
   // Canvas edits go model -> server print -> this same buffer. One at a time; a reply for another file or text is dropped.
@@ -397,7 +397,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
         <div className="ebar">
           <div className="seg" role="tablist" aria-label="Playbook view">
             <button role="tab" aria-selected={view === 'blocks'} onClick={() => onView('blocks')}>Visual</button>
-            <button role="tab" aria-selected={view === 'text'} onClick={() => onView('text')}>Code</button>
+            <button role="tab" aria-selected={view === 'text'} onClick={() => onView('text')}>{CODE_TAB}</button>
           </div>
           {file !== null && <><b className="sx-wfname" title={fileName}>{fileName}</b>{dirty && <span className="dirty" title="Unsaved changes" role="img" aria-label="unsaved changes"> ●</span>}</>}
           <span className="grow" />
@@ -441,7 +441,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                 ) : sel ? <Inspector key={sel.id} w={prev.workflow} onNote={setMsg} step={sel} all={flatSteps(prev.workflow.steps)} cond={prev.steps.find((s) => s.id === sel.id)?.cond}
                   turn={prev.turn} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onShowInChat={ran(sel.id) ? () => onChat(sel.id) : undefined} onDelete={() => del([stepKey(sel.id)], toWorkspace)} onEditInText={() => { pendingLine.current = sel.pos?.line ?? 1; onView('text'); }} />
                   : [...sels].some((k) => k.startsWith('l:')) ? <aside className="bpanel" aria-label="Loose block"><p className="hint">Loose block: not part of the playbook, never runs. Drag it into the script to use it.</p></aside>
-                  : titleSel ? <Inspector w={prev.workflow} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onNote={setMsg} onModel={onModel} onEditInText={() => { pendingLine.current = 1; onView('text'); }} /> : null}
+                  : titleSel ? <Inspector w={prev.workflow} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onNote={setMsg} modelPicker={modelPicker} onEditInText={() => { pendingLine.current = 1; onView('text'); }} /> : null}
               </div>
             )}
             {view === 'text' && <div className="ed">

@@ -142,6 +142,11 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     expect(next).not.toBe('plan');
     await page.keyboard.press('ArrowUp');
     expect(await focused('id')).toBe('plan');
+    // Start's panel: the session's model is its first row, and the button to the file says Code like the tab
+    await page.locator('.cv-start').click();
+    await inspector.waitFor();
+    expect(await inspector.locator('select, input, textarea').first().getAttribute('aria-label')).toBe('Model');
+    await page.keyboard.press('Escape');
 
     // 2. 8d.1: Alt+Up and Alt+Down move the focused node in its list, the focus follows, and the text comes back byte for byte
     await row('implement').focus();
@@ -154,6 +159,9 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     // 3. add Ask AI after `implement` by the + of its port: it applies, selects the new step, and the note carries the new warning
     await plus('implement');
     expect(await menu.getAttribute('aria-label')).toBe('Add a step');
+    const [mb, vb] = [(await menu.boundingBox())!, (await view.boundingBox())!];
+    expect(mb.y + mb.height).toBeLessThanOrEqual(vb.y + vb.height + 1);   // the menu stays inside the canvas
+    expect(mb.x + mb.width).toBeLessThanOrEqual(vb.x + vb.width + 1);
     await pick('phase');
     await expect.poll(() => note.innerText(), { timeout: W }).not.toBe('');
     const said = await note.innerText();
@@ -230,11 +238,10 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     await expect.poll(() => note.innerText(), { timeout: W }).toContain('Fix it in Text first');
     expect(await code()).toBe(bad);
     await tab('Code').click();
-    // not `saved` itself: the app skips the preview of a text equal to the one its last canvas edit returned (see the report), and a canvas gesture would then wait for it
-    await editor.fill(`${saved}\n`);
+    // the exact text of the last canvas edit typed back: its preview is asked again, so the bad one goes
+    await editor.fill(saved);
     await expect.poll(() => page.getByRole('list', { name: 'Diagnostics' }).textContent(), { timeout: W }).not.toContain('nowhere');
-    await editor.press('ControlOrMeta+S');
-    await expect.poll(() => fs.readFileSync(file, 'utf8'), { timeout: W }).toBe(`${saved}\n`);
+    expect(fs.readFileSync(file, 'utf8')).toBe(saved);
     await tab('Visual').click();
     await page.locator('.cv-start').waitFor();
     await page.waitForTimeout(500);

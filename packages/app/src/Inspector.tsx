@@ -1,14 +1,14 @@
-import { useRef, type JSX } from 'react';
+import { useRef, type JSX, type ReactNode } from 'react';
 import type { Cond, Step, Workflow } from '@reins/core';
 import { CARD_KINDS, CARD_LABEL, viewOf } from './canvasKinds.js';
 import { setAlways, setCond, type CondPath } from './blocks.js';
 import { editStep, removeLinks } from './canvas.js';
+import { CODE_TAB } from './editorState.js';
 import { applyField, applyLinkMax } from './panelEdit.js';
 import { applyParam, COND_VIEWS, freshCond, type CondParam } from './condKinds.js';
 import { notYetOf, setNotYet, type NotYet } from './checkKind.js';
 import { familyOf, members, menuEntries } from './families.js';
 import { BudgetFields, PanelField, useDraft, useLine, type SessionModel } from './BlockPanel.js';
-import { OptionPicker } from './OptionPicker.js';
 import { Pill } from './Pill.js';
 import type { PickOption } from './usage.js';
 import './inspector.css';
@@ -104,7 +104,7 @@ function CardRow({ kind, text, rev, commit, remove }: { kind: string; text: stri
 type Props = {
   w: Workflow; rev: unknown; models: PickOption[]; efforts: PickOption[]; sessionModel?: SessionModel; sessionEffort?: SessionModel;
   step?: Step; all?: Step[]; cond?: string; turn?: string;
-  onEdit: Edit; onNote?: (m: string) => void; onModel?: (id: string) => void; onEditInText: () => void; onShowInChat?: () => void; onDelete?: () => void;
+  onEdit: Edit; onNote?: (m: string) => void; modelPicker?: ReactNode; onEditInText: () => void; onShowInChat?: () => void; onDelete?: () => void;
 };
 
 /** The side panel of the canvas: Start when no `step` is given, else that step. */
@@ -112,24 +112,20 @@ export function Inspector(p: Props): JSX.Element {
   return <aside className="bpanel insp" aria-label="Inspector">{p.step ? <StepPart {...p} step={p.step} /> : <StartPart {...p} />}</aside>;
 }
 
-function StartPart({ w, rev, models, sessionModel, onEdit, onModel, onEditInText }: Props) {
+function StartPart({ w, rev, modelPicker, onEdit, onEditInText }: Props) {
   const drift = w.drift ? Object.entries(w.drift).map(([k, v]) => `${k} ${v}`).join(', ') : '';
   return (
     <>
       <h3>Start</h3>
+      {modelPicker && <label className="bfield">Model{modelPicker}</label>}
       {w.task && <div className="bfield">Task<span className="sx-faint">{w.task}</span></div>}
-      {onModel && sessionModel && (
-        <label className="bfield">Model
-          <OptionPicker label="Model" options={models} value={sessionModel.id} onChange={onModel} />
-        </label>
-      )}
       {!w.block && <BudgetFields w={w} rev={rev} onEdit={(fn) => onEdit(fn)} />}
       <Rules w={w} rev={rev} onEdit={onEdit} />
       <details className="insp-more">
         <summary>More</summary>
         {w.test && <div className="bfield">Test<code>{w.test}</code></div>}
         {drift && <div className="bfield">Drift<code>{drift}</code></div>}
-        {w.autos.length > 0 && <div className="bfield">Whenever: {w.autos.length}<button onClick={onEditInText}>Edit in Text</button></div>}
+        {w.autos.length > 0 && <div className="bfield">Whenever: {w.autos.length}<button onClick={onEditInText}>Edit in {CODE_TAB}</button></div>}
       </details>
     </>
   );
@@ -167,7 +163,7 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
         <div className="bfield">Condition
           <CondEdit id={id} c={step.cond} path={[]} rev={rev} onEdit={onEdit} />
           {cond !== undefined && <code>{cond}</code>}
-          <button onClick={onEditInText}>Edit in Text</button>
+          <button onClick={onEditInText}>Edit in {CODE_TAB}</button>
         </div>
       )}
 

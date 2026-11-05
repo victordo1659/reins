@@ -1,4 +1,7 @@
 /* The Inspector (Inspector.tsx) sits in the .bpanel frame of app.css; only what that frame lacks is here. Tokens only. */
+/* a select looks like the app's input (app.css) */
+.insp select { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: 5px; padding: 4px 8px; }
+.insp select:disabled { opacity: .45; }
 .insp .insp-more { display: grid; gap: 6px; }
 .insp .insp-more summary { cursor: pointer; color: var(--t2); }
 .insp .insp-more summary:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; }

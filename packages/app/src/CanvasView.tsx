@@ -17,7 +17,7 @@ import { cx } from './generic.js';
 import { NODE_H, NODE_W, graphOf, type GNode, type GWire, type PortName } from './graph.js';
 import { isTyping, matchKey, type ActName, type On } from './keys.js';
 import { neighbour, readingOrder, stepIds, stepKey, type Key } from './selection.js';
-import { boundsOf, fitBounds, reveal as revealCam, toWorld, ZOOM, zoomAt, type Cam, type Pt, type Rect } from './surface.js';
+import { boundsOf, fitBounds, putInside, reveal as revealCam, toWorld, ZOOM, zoomAt, type Cam, type Pt, type Rect } from './surface.js';
 
 // The acts the canvas keeps (plan D27). keys.ts still lists the old ones until A5 removes them; the canvas ignores those.
 export const ACTS: readonly ActName[] = ['delete', 'select', 'focusPrev', 'focusNext', 'pan', 'moveUp', 'moveDown', 'undo', 'redo', 'escape', 'zoomIn', 'zoomOut', 'zoomReset', 'fit', 'menu', 'park', 'showInChat', 'editInText', 'duplicate', 'deleteLink'];
@@ -61,10 +61,10 @@ type Pop =
   | { t: 'connect'; key: string; port: PortName; at: Pt; opener: HTMLElement; items: Array<{ id: string; label: string }> }
   | { t: 'offer'; key: string; a: string; b: string; at: Pt; opener: HTMLElement };
 
-// A short list of choices under a port (the targets of "Connect to...", the offer to run two steps side by side). ponytail: no flip at the pane's edge, use ContextMenu's layout effect if it ever clips.
+// A short list of choices under a port (the targets of "Connect to...", the offer to run two steps side by side).
 function Choices({ label, items, at, onPick, onClose }: { label: string; items: Array<{ id: string; label: string }>; at: Pt; onPick: (id: string) => void; onClose: (refocus: boolean) => void }) {
   const el = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { el.current?.querySelector('button')?.focus(); }, []);
+  useLayoutEffect(() => { putInside(el.current!, at); el.current?.querySelector('button')?.focus(); }, []);
   const key = (e: KeyEvent<HTMLDivElement>) => {
     e.stopPropagation();
     const b = [...el.current!.querySelectorAll('button')], i = b.indexOf(document.activeElement as HTMLButtonElement);

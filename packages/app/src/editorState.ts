@@ -11,6 +11,12 @@ export type Layout = { script?: Pt; loose?: Loose[]; free?: Record<string, Pt> }
 export type CanvasView = Layout & { cam?: Cam };
 export type Tab = 'chat' | 'blocks' | 'text';
 const TABS: readonly Tab[] = ['chat', 'blocks', 'text'];
+export const CODE_TAB = 'Code'; // the words of the tab that shows the playbook's file
+/** What the last canvas edit's reply already previewed (see `skipPreview`). */
+export type Got = { file: string; text: string; step?: string };
+/** Whether asking for a preview of `text` can be skipped: the last edit's reply was this very text's preview and `shown` (what the preview now on screen is for) still is. */
+export const skipPreview = (got: Got | undefined, file: string, text: string, step: string | undefined, shown: string | undefined) =>
+  got?.file === file && got.text === text && got.step === step && shown === text;
 export interface EditorState {
   workflow?: string; tab?: Tab; stepId?: string;
   density?: Density; // neither is the normal look

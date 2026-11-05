@@ -1,5 +1,18 @@
 export type Pt = { x: number; y: number };
 export type Rect = { x: number; y: number; w: number; h: number };
+/** Where a menu of `size` opens at `at`: on the other side of `at` when it would cross the far edge of `view` (against that edge when it fits neither way, or when `at` is past it), and never above or left of 0. */
+export function placeMenu(at: Pt, size: { w: number; h: number }, view: { w: number; h: number }): Pt {
+  const one = (p: number, s: number, v: number) => Math.max(0, Math.min(p + s <= v ? p : p >= s ? p - s : v - s, v - s));
+  return { x: one(at.x, size.w, view.w), y: one(at.y, size.h, view.h) };
+}
+/** Moves the open menu `m` to `at` (in its offset parent's coordinates), by what `placeMenu` says of its measured size. */
+export function putInside(m: HTMLElement, at: Pt): void {
+  const v = m.offsetParent;
+  if (!v) return;
+  const p = placeMenu(at, { w: m.offsetWidth, h: m.offsetHeight }, { w: v.clientWidth, h: v.clientHeight });
+  m.style.left = `${p.x}px`;
+  m.style.top = `${p.y}px`;
+}
 export type Cam = { x: number; y: number; zoom: number }; // screen = world * zoom + (x, y), in viewport pixels
 export const ZOOM = { min: 0.25, max: 2, step: 1.25, wheel: 1.1, fit: 0.1 }; // `fit`: the floor of Fit's overview, below the manual minimum
 

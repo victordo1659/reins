@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type JSX, type KeyboardEvent } from
 import { KINDS, viewOf } from './canvasKinds.js';
 import { familyOf, menuEntries } from './families.js';
 import { Icon, glyphOf } from './icons.js';
-import type { Pt } from './surface.js';
+import { putInside, type Pt } from './surface.js';
 import './menu.css';
 
 const UNTRUSTED = "This block's code is not trusted yet, so it will not run.";
@@ -14,7 +14,7 @@ export function AddMenu({ at, onPick, onClose }: { at: Pt; onPick: (family: stri
   const buttons = () => [...el.current!.querySelectorAll<HTMLButtonElement>('button')];
   const top = menuEntries();
   const more = Object.values(KINDS).filter((v) => v.card && !top.some((e) => e.family === familyOf(v.kind)));
-  useLayoutEffect(() => { buttons()[0]?.focus(); }, []);
+  useLayoutEffect(() => { putInside(el.current!, at); buttons()[0]?.focus(); }, []);
   useEffect(() => {
     const away = (e: Event) => { if (!(e.target instanceof Node && el.current?.contains(e.target))) onClose(); };
     window.addEventListener('pointerdown', away, true);
