@@ -11,7 +11,7 @@ const answers: Record<string, Answer> = read('knowl-answers-5.28.1.json').answer
 const NEED = ['knowl_query', 'knowl_store', 'knowl_update', 'knowl_context'];
 const SAMPLE: Record<string, Record<string, unknown>> = {
   knowl_store: { category: 'fact', title: 'T', content: 'C', tags: ['a'], source: 'reins', affectedPaths: ['a.ts'], provenance: 'observed', conflictKey: 'k', conflictExclusive: false, supersedes: 'x', local: false },
-  knowl_query: { query: 'words', id: 'abc', status: 'active', tags: ['a'], limit: 5 },
+  knowl_query: { query: 'words', id: 'abc', status: 'active', tags: ['a'], limit: 5, explain: true, scope: 'local' },
   knowl_update: { id: 'abc', title: 'T', content: 'C', category: 'decision', status: 'archived' },
   knowl_context: { tokenBudget: 500 },
   knowl_feedback: { itemId: 'abc', useful: true },
@@ -81,6 +81,14 @@ describe('the parsers, on the recorded answers', () => {
     expect((await query(fake(answers.queryDefault), { query: 'x' })).map((r) => r.title)).toEqual(['Reins test plain note']);
     expect(await query(fake(said('[]', 'RECALL CHAIN: the store missed. A note follows the empty list.')), { query: 'x' })).toEqual([]);
     expect(await queryOne(fake(answers.queryById), 'x')).toMatchObject({ id: hex(text('queryById')), category: 'fact', status: 'active', provenance: 'observed', title: 'Reins test port beta' });
+  });
+  it('3 query asks for this repo only: scope local beside explain, and the by-id read sends neither', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const spy: Client = { ...fake(answers.queryList), call: async (_n, input) => { sent.push(input); return answers.queryList; } };
+    await query(spy, { query: 'x' });
+    await queryOne(spy, 'abc');
+    expect(sent[0]).toMatchObject({ explain: true, scope: 'local' });
+    expect(sent[1]).toEqual({ id: 'abc' });
   });
   it('3 a row that carries a namespace keeps it', async () => {
     const rows = await query(fake(said(JSON.stringify([{ id: 'a1', category: 'fact', title: 'T', content: 'C', namespace: 'global' }]))), { query: 'x' });

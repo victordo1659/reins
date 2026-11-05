@@ -26,6 +26,8 @@ jobs:
       - run: npm run lint
       - run: npm run selfcheck
       - run: npm test
+        env:
+          REINS_REQUIRE_REAL: '1'   # the memory REAL groups run against the installed Knowl; a missing one is a failure, not a skip
       # the real install route: pack the published package, install it clean, run it
       - run: npm pack --pack-destination "$RUNNER_TEMP" -w packages/server && cd "$RUNNER_TEMP" && npm init -y && npm i -g --prefix "$RUNNER_TEMP/g" ./reins-ai-*.tgz && node "$(find "$RUNNER_TEMP/g" -path '*node_modules/reins-ai/dist/cli.js' | head -1)" check "$GITHUB_WORKSPACE/examples/bug-fix.reins.md" && find "$RUNNER_TEMP/g" -path '*node_modules/@dat999zx/knowl' -type d | grep -q .
         shell: bash

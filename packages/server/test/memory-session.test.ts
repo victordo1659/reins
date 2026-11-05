@@ -182,6 +182,23 @@ describe('the run', () => {
     expect(x.memRows().filter((d) => d.op === 'store')).toEqual([]);
   });
 
+  it('a run whose last turn lands while the session is closing writes nothing (the stopping guard, not the missing run_finished)', async () => {
+    const x = setup([DONE], { fake: { items: [NOTE] } });
+    x.s.settings({ autoApprove: true });
+    // the close lands between the run's receipt and the note: run_finished is logged, and the session is stopping
+    const append = x.store.appendLog.bind(x.store);
+    let closing: Promise<void> | undefined;
+    x.store.appendLog = ((id, row) => { const r = append(id, row); if (row.type === 'receipt' && !closing) closing = x.s.close(); return r; }) as typeof x.store.appendLog;
+    fs.writeFileSync(path.join(x.cwd, 'w.reins.md'), ONE);
+    expect(x.s.runFile(path.join(x.cwd, 'w.reins.md'))).toEqual({ ok: true });
+    await until(() => closing !== undefined);
+    await closing;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(x.rows('run_finished')).toHaveLength(1);   // the run did finish: only the guard keeps its note out
+    expect(x.fake.writes).toEqual([]);
+    expect(x.memRows().filter((d) => d.op === 'store')).toEqual([]);
+  });
+
   it('a run with no memory rows has no counts key added', async () => {
     const x = setup([DONE], { fake: { items: [], packText: '' } });
     x.s.settings({ autoApprove: true });

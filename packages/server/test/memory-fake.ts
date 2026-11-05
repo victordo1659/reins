@@ -1,5 +1,5 @@
 // W3 B2a: a memory backend for tests. It reads its fields at each call, so a test may change them between calls.
-import type { HostConfig, MemoryAction, MemoryCan, MemoryFactory, MemoryHealth, MemoryItem, MemoryWrite } from '../src/mods/types.js';
+import type { HostConfig, MemoryAction, MemoryBackend, MemoryCan, MemoryFactory, MemoryHealth, MemoryItem, MemoryWrite } from '../src/mods/types.js';
 
 export interface FakeMemory {
   factory: MemoryFactory;
@@ -73,9 +73,11 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
     writeTools: ['fake_write', 'mcp__fake__fake_write'],
     settingsLines: (scope) => call('settingsLines', [scope], () => [{ text: 'Fake memory 1.0' }]),
     actions: () => f.actions,
-    act: (id, scope) => call('act', [id, scope], () => {
+    act: (id, scope) => call('act', [id, scope], (): Awaited<ReturnType<MemoryBackend['act']>> => {
       if (id === 'check') return { words: 'All good.', lines: ['line one'] };
-      return { words: `${f.actions.find((a) => a.id === id)?.label ?? id} done.` };
+      if (id === 'swap') return { words: 'Swapped.', settings: { mode: 'b' } };
+      if (id === 'bad') return { words: 'Bad.', settings: { mode: 'zzz' } };
+      return { words: `${f.actions.find((a) => a.id === id)?.label ?? id} done.`, ...(id === 'bundled' ? { settings: { program: '' } } : {}) };
     }),
     doctor: () => call('doctor', [], () => ['fake memory ok']),
     hostConfig: (host, scope) => call('hostConfig', [host, scope], () => f.hostConfig),

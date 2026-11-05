@@ -64,12 +64,14 @@ export interface MemoryService extends SessionMemory {
   item(cwd: string, id: string): Promise<{ item: MemoryItem & { history?: Array<{ at: string; text: string }> } } | Refused | undefined>;
   edit(cwd: string, id: string, patch: { title?: string; text?: string; kind?: string }): Promise<string | undefined>;
   hide(cwd: string, id: string, hidden: boolean): Promise<string | undefined>;
-  feedback(cwd: string, id: string, useful: boolean): Promise<{ title?: string } | Refused>;
+  /** `backend` is the id of the memory that took it (cached; no view is built for it). */
+  feedback(cwd: string, id: string, useful: boolean): Promise<{ title?: string; backend: string } | Refused>;
   act(action: string, cwd?: string): Promise<{ words: string; lines?: string[] } | Refused>;
   stopAll(): Promise<void>;
 }
 
 const NOT_OPEN = 'cwd must be the folder of an open session.';
+const OFF = 'Memory is off. Turn it on in Settings.';
 const ROUTE_MS = 10_000;
 const START_MS = 30_000;
 const MAX_ITEMS = 25;
@@ -229,9 +231,10 @@ export function createMemory(o: {
   const held = new Map<string, string>();
   const shown = new Map<string, Set<string>>();
 
-  // A route call: the folder must be an open session's, the backend gets 10 s.
+  // A route call: memory must be on (a refused call starts nothing), the folder must be an open session's, the backend gets 10 s.
   async function route<T>(cwd: string | undefined, call: (b: MemoryBackend, s: AbortSignal) => Promise<T>): Promise<{ value: T } | Refused> {
     if (!backend) return { error: missing ?? 'No memory mod is installed.' };
+    if (!readMemory(store).on) return { error: OFF };
     if (cwd !== undefined && !isOpen(cwd)) return { error: NOT_OPEN };
     try { return { value: await within((s) => call(backend, s), ROUTE_MS) }; } catch (e) { return { error: why(e, ROUTE_MS) }; }
   }
@@ -243,10 +246,11 @@ export function createMemory(o: {
   const noteOf = (s: Parameters<SessionMemory['storeRun']>[0]) => {
     const files = [...new Set(s.rows.filter((r) => r.type === 'agent_edit').map((r) => (r.data as { file?: unknown }).file).filter((f): f is string => typeof f === 'string'))].slice(0, 30);
     const reply = [...s.rows].reverse().map((r) => (r.type === 'turn_ended' ? (r.data as { text?: unknown }).text : undefined)).find((t): t is string => typeof t === 'string' && t.trim() !== '');
-    const paragraph = reply ? cut((reply.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).pop() ?? ''), 1500) : '';
+    // Redact first, then cut: a key that straddles the cut would otherwise keep its prefix.
+    const paragraph = reply ? cut(red(reply.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).pop() ?? ''), 1500) : '';
     const r = s.receipt;
     const parts = [
-      s.workflow.task ? `Task: ${cut(s.workflow.task, 1000)}` : '',
+      s.workflow.task ? `Task: ${cut(red(s.workflow.task), 1000)}` : '',
       `Receipt: ${r.totalTurns} turns, ${Math.round(r.totalTimeMs / 1000)} s, $${r.totalCostUsd.toFixed(4)}`,
       files.length > 0 ? `Changed: ${files.join(', ')}` : '',
       paragraph,
@@ -261,7 +265,7 @@ export function createMemory(o: {
     };
   };
 
-  return {
+  const svc: MemoryService = {
     async beforeTurn(t) {
       const c = readMemory(store);
       if (!backend || !c.on || c.turnTokens === 0 || t.signal.aborted) return t.text;
@@ -313,7 +317,7 @@ export function createMemory(o: {
         const l1: string[] = [];
         const l1Items: NonNullable<MemoryRow['items']> = [];
         if (can.has('recall') && c.recallItems > 0) {
-          query = red(queryOf(t.text));
+          query = queryOf(red(t.text));   // redact first, then cut to 500
           if (query) {
             tried = true;
             const got = await within((s) => backend.recall(scope, { text: query, limit: c.recallItems }, s), left(), t.signal);
@@ -402,6 +406,8 @@ export function createMemory(o: {
       try { base.actions = backend.actions(); } catch { /* none listed */ }
       let health: MemoryHealth | undefined;
       if (at !== undefined) { try { health = await within(() => backend.health({ cwd: at }), ROUTE_MS); } catch { /* the page shows no health */ } }
+      // Nothing is running for this folder (idle stop, a restored session, memory switched off and on): start it now; the page polls `starting`.
+      if (at !== undefined && c.on && health?.state === 'stopped') { svc.warm(at); health = { ...health, state: 'starting' }; }
       try { base.lines = await within(() => backend.settingsLines(at !== undefined ? { cwd: at } : undefined), ROUTE_MS); } catch { /* no lines */ }
       return redJson({ ...base, ...(health ? { health } : {}), ...(at !== undefined ? { cwd: at } : {}) });
     },
@@ -469,7 +475,7 @@ export function createMemory(o: {
         return b.get({ cwd }, id).then((it) => it?.title, () => undefined);
       });
       if ('error' in r) return r;
-      return r.value === undefined ? {} : { title: red(r.value) };
+      return { ...(r.value === undefined ? {} : { title: red(r.value) }), backend: backend!.id };
     },
 
     async act(action, cwd) {
@@ -479,12 +485,20 @@ export function createMemory(o: {
         if (!listed) return { error: `This memory has no action named ${cut(action, 40)}.` };
       }
       const r = await route(cwd, (b) => b.act(action, cwd !== undefined ? { cwd } : undefined));
-      return 'error' in r ? r : redJson(r.value);
+      if ('error' in r) return r;
+      // Settings an action hands back go through the same checks as the Settings page; the page is never told of them.
+      const { settings, ...shown } = r.value;
+      for (const [k, v] of Object.entries(settings ?? {})) {
+        const refused = await svc.putSetting(`${backend!.id}.${k}`, v);
+        if (refused) return { error: refused };
+      }
+      return redJson(shown);
     },
 
     async stopAll() {
       if (backend) await within(() => backend.stopAll(), ROUTE_MS).catch(() => undefined);
     },
   };
+  return svc;
 }
 

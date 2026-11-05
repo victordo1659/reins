@@ -346,7 +346,7 @@ describe('settings and routes', () => {
     expect(await mem.edit(cwd, 'k_1', { title: 'New' })).toBeUndefined();
     expect(await mem.hide(cwd, 'k_1', true)).toBeUndefined();
     expect(await mem.edit(cwd, 'k_2', { title: 'New' })).toBe("This note is in another store; Reins edits only this project's notes.");
-    expect(await mem.feedback(cwd, 'k_1', true)).toEqual({ title: 'Mine' });
+    expect(await mem.feedback(cwd, 'k_1', true)).toEqual({ title: 'Mine', backend: 'fake-memory' });
   });
 
   it('17: receipt counts are the non-zero ones', () => {
@@ -370,6 +370,73 @@ describe('settings and routes', () => {
     const r = await mem.act('leak') as { words: string };
     expect(r.words).toContain(MARK);
     expect(r.words).not.toContain(KEY);
+  });
+});
+
+describe('F1 fixes', () => {
+  it('B3: a stopped backend is warmed by view, which reports starting (the page polls it)', async () => {
+    const { mem, fake } = make();
+    fake.health = { state: 'stopped', can: [], kinds: [], statuses: [] };
+    expect((await mem.view(cwd)).health?.state).toBe('starting');
+    await vi.waitFor(() => expect(fake.calls.some((c) => c.fn === 'start')).toBe(true));
+    fake.health = { state: 'ready', can: ['recall'], kinds: ['alpha'], statuses: ['active'] };
+    expect((await mem.view(cwd)).health?.state).toBe('ready');
+    const startsBefore = fake.calls.filter((c) => c.fn === 'start').length;
+    await mem.view(cwd);
+    expect(fake.calls.filter((c) => c.fn === 'start').length).toBe(startsBefore);
+  });
+
+  it('B3: with memory off a stopped backend is reported as it is and nothing starts', async () => {
+    store.putSetting('memory.on', false);
+    const { mem, fake } = make();
+    fake.health = { state: 'stopped', can: [], kinds: [], statuses: [] };
+    expect((await mem.view(cwd)).health?.state).toBe('stopped');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fake.calls.some((c) => c.fn === 'start')).toBe(false);
+  });
+
+  it('N3: a key that straddles the cut of the run note is redacted before the cut', async () => {
+    const { mem, fake } = make();
+    const rows: LogRow[] = [{ sessionId: 's1', seq: 1, ts: 1, runId: 'r1', type: 'turn_ended', data: { text: `${'b'.repeat(1490)}${KEY}` } }];
+    const receipt = { workflow: 'u', totalTurns: 1, totalTimeMs: 1000, totalCostUsd: 0.01 } as unknown as Receipt;
+    mem.storeRun({ sessionId: 's1', cwd, runId: 'r1', workflow: { name: 'u', task: `${'a'.repeat(990)}${KEY}` }, receipt, rows, log: () => undefined });
+    await vi.waitFor(() => expect(fake.writes).toHaveLength(1));
+    expect(fake.writes[0]!.text).not.toContain('sk-test');
+    expect(fake.writes[0]!.text).toContain('aaaa');
+    expect(fake.writes[0]!.text).toContain('bbbb');
+  });
+
+  it('N3: a key that straddles the 500 character cut of the recall query is redacted before the cut', async () => {
+    const { mem, fake } = make();
+    fake.items = [item('k_1', 'One')];
+    await mem.beforeTurn(turn({ text: `${'q'.repeat(490)} ${KEY}` }));
+    const call = fake.calls.find((c) => c.fn === 'recall')!;
+    expect((call.args[1] as { text: string }).text).not.toContain('sk-test');
+    expect((call.args[1] as { text: string }).text.length).toBeLessThanOrEqual(500);
+  });
+
+  it('N4: with memory off the page routes refuse in plain words and start nothing', async () => {
+    store.putSetting('memory.on', false);
+    const { mem, fake } = make();
+    const words = 'Memory is off. Turn it on in Settings.';
+    expect(await mem.items(cwd, { limit: 5 })).toEqual({ error: words });
+    expect(await mem.item(cwd, 'k_1')).toEqual({ error: words });
+    expect(await mem.edit(cwd, 'k_1', { title: 'x' })).toBe(words);
+    expect(await mem.hide(cwd, 'k_1', true)).toBe(words);
+    expect(await mem.feedback(cwd, 'k_1', true)).toEqual({ error: words });
+    expect(await mem.act('check', cwd)).toEqual({ error: words });
+    const touched = fake.calls.map((c) => c.fn).filter((f) => !['check', 'configure'].includes(f));
+    expect(touched).toEqual([]);
+  });
+
+  it('N9: an action may hand settings back; the service applies them through the setting checks and does not pass them on', async () => {
+    const { mem, fake } = make();
+    fake.actions = [{ id: 'swap', label: 'Swap' }, { id: 'bad', label: 'Bad' }];
+    expect(await mem.act('swap')).toEqual({ words: 'Swapped.' });
+    expect((await mem.view()).settings.find((s) => s.key === 'mode')!.value).toBe('b');
+    expect(fake.calls.filter((c) => c.fn === 'configure').at(-1)!.args[0]).toMatchObject({ mode: 'b' });
+    expect(await mem.act('bad')).toEqual({ error: expect.stringContaining('mode') });
+    expect((await mem.view()).settings.find((s) => s.key === 'mode')!.value).toBe('b');
   });
 });
 

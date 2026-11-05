@@ -47,11 +47,23 @@ const GUARDED_TOOLS = [...WRITE_TOOLS, ...SHELL_TOOLS].join('|');
 const MCP_SCRIPT = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './mcp.ts' : './mcp.js', import.meta.url));
 
 type Files = { hooks: Record<string, unknown[]>; mcpServers: Record<string, unknown> };
-/** Ours first in each event, theirs after; a server of ours is never replaced. */
+/** An entry of theirs we take: an `mcp_tool` hook, or a matcher group cut down to its `mcp_tool` hooks. A command hook would start the desktop app's GUI. */
+function mcpToolOnly(entry: unknown): unknown {
+  const e = entry as { type?: unknown; hooks?: unknown } | null;
+  if (!e || typeof e !== 'object') return undefined;
+  if (e.type === 'mcp_tool') return entry;
+  if (!Array.isArray(e.hooks)) return undefined;
+  const tools = e.hooks.filter((h) => (h as { type?: unknown } | null)?.type === 'mcp_tool');
+  return tools.length > 0 ? { ...e, hooks: tools } : undefined;
+}
+
+/** Ours first in each event, theirs after (the `mcp_tool` ones only); a server of ours is never replaced. */
 export function mergeHostConfig(ours: Files, theirs: HostConfig | undefined): Files {
   const hooks = { ...ours.hooks };
   for (const [event, list] of Object.entries(theirs?.hooks ?? {})) {
-    if (event !== '__proto__' && Array.isArray(list)) hooks[event] = [...(hooks[event] ?? []), ...list];
+    if (event === '__proto__' || !Array.isArray(list)) continue;
+    const kept = list.map(mcpToolOnly).filter((x) => x !== undefined);
+    if (kept.length > 0) hooks[event] = [...(hooks[event] ?? []), ...kept];
   }
   return { hooks, mcpServers: { ...theirs?.mcpServers, ...ours.mcpServers } };
 }

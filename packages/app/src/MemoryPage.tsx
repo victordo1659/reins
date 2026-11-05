@@ -38,6 +38,15 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
   const [acted, setActed] = useState('');
   const [listed, setListed] = useState(0);
   const query = `cwd=${encodeURIComponent(cwd)}`;
+  // Where focus goes when the control that had it unmounts (Edit, Hide, Cancel, Save): set by the handler, applied once the target is drawn.
+  const back = useRef<'edit' | 'hide' | 'option' | undefined>(undefined);
+  const listRef = useRef<HTMLUListElement>(null);
+  const editBtn = useRef<HTMLButtonElement>(null);
+  const hideBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const el = back.current === 'edit' ? editBtn.current : back.current === 'hide' ? hideBtn.current : back.current === 'option' ? listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]') : null;
+    if (el) { el.focus(); back.current = undefined; }
+  });
 
   useEffect(() => { polls.current = 0; setView(undefined); setRows(undefined); setSel(undefined); }, [cwd]);
   useEffect(() => {
@@ -95,10 +104,10 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
     if (!item || !edit) return;
     const patch: Record<string, string> = {};
     for (const k of ['title', 'text', 'kind'] as const) if (edit[k] !== item[k]) patch[k] = edit[k];
-    if (Object.keys(patch).length === 0) { setEdit(undefined); return; }
+    if (Object.keys(patch).length === 0) { back.current = 'edit'; setEdit(undefined); return; }
     try {
       await put(`/api/memory/items/${encodeURIComponent(item.id)}`, { cwd, ...patch });
-      setEdit(undefined); setWords('Saved.'); setAgain((n) => n + 1); setListed((n) => n + 1);
+      back.current = 'edit'; setEdit(undefined); setWords('Saved.'); setAgain((n) => n + 1); setListed((n) => n + 1);
     } catch (e) { setWords(say(e)); }
   };
   const hide = async (hidden: boolean) => {
@@ -106,8 +115,8 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
     setAsking(false);
     try {
       await post(`/api/memory/items/${encodeURIComponent(item.id)}/hide`, { cwd, hidden });
-      setMoved((m) => ({ ...m, [item.id]: hidden })); setWords('');
-    } catch (e) { setWords(say(e)); }
+      back.current = hidden ? 'option' : 'hide'; setMoved((m) => ({ ...m, [item.id]: hidden })); setWords('');
+    } catch (e) { back.current = 'hide'; setWords(say(e)); }
   };
   const act = async (id: string) => {
     try {
@@ -173,10 +182,10 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
         </div>
         {listWords !== '' && <p role="alert" className="bad">{listWords}</p>}
         {rows && items.length === 0 && <p className="hint">{filtered ? 'No notes match.' : 'Nothing remembered here yet.'}</p>}
-        <ul role="listbox" aria-label="Notes" className="memp-list" onKeyDown={onList}>
+        <ul ref={listRef} role="listbox" aria-label="Notes" className="memp-list" onKeyDown={onList}>
           {items.map((it, i) => (
             <li
-              key={it.id} role="option" aria-selected={sel === it.id} tabIndex={i === 0 ? 0 : -1} className={`memp-opt${sel === it.id ? ' pick' : ''}`}
+              key={it.id} role="option" aria-selected={sel === it.id} tabIndex={(items.some((x) => x.id === sel) ? it.id === sel : i === 0) ? 0 : -1} className={`memp-opt${sel === it.id ? ' pick' : ''}`}
               onClick={() => setSel(it.id)} onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); setSel(it.id); } }}
             >
               <span className="memp-kind">{it.kind}</span>
@@ -194,8 +203,8 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
               <h3>{item.title}</h3>
               {item.own && !edit && (
                 <>
-                  {can('edit') && <button type="button" onClick={() => setEdit({ title: item.title, text: item.text, kind: item.kind })}>Edit</button>}
-                  {can('hide') && !asking && (isHidden(item.id) ? <button type="button" onClick={() => void hide(false)}>Show again</button> : <button type="button" onClick={() => setAsking(true)}>Hide</button>)}
+                  {can('edit') && <button type="button" ref={editBtn} onClick={() => setEdit({ title: item.title, text: item.text, kind: item.kind })}>Edit</button>}
+                  {can('hide') && !asking && (isHidden(item.id) ? <button type="button" ref={hideBtn} onClick={() => void hide(false)}>Show again</button> : <button type="button" ref={hideBtn} onClick={() => setAsking(true)}>Hide</button>)}
                 </>
               )}
             </div>
@@ -203,7 +212,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
               <div role="group" aria-label="Hide this note" className="memp-confirm">
                 <p>{CONFIRM}</p>
                 <button type="button" onClick={() => void hide(true)}>Hide</button>
-                <button type="button" onClick={() => setAsking(false)}>Cancel</button>
+                <button type="button" autoFocus onClick={() => { back.current = 'hide'; setAsking(false); }}>Cancel</button>
               </div>
             )}
             <p className="memp-meta">
@@ -211,7 +220,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
             </p>
             {edit ? (
               <form className="memp-edit" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-                <label className="memp-field">Title<input value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></label>
+                <label className="memp-field">Title<input autoFocus value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></label>
                 <label className="memp-field">Text<textarea rows={8} value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} /></label>
                 <label className="memp-field">Kind
                   <select value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })}>
@@ -220,7 +229,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
                 </label>
                 <div className="memp-row">
                   <button type="submit">Save</button>
-                  <button type="button" onClick={() => { setEdit(undefined); setWords(''); }}>Cancel</button>
+                  <button type="button" onClick={() => { back.current = 'edit'; setEdit(undefined); setWords(''); }}>Cancel</button>
                 </div>
               </form>
             ) : <p className="memp-text">{item.text}{item.cut && ' (cut short)'}</p>}

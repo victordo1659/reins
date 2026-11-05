@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import type { MemoryRow } from '@reins/server/memory.js';
 import { post } from '../api.js';
@@ -18,9 +19,24 @@ export function memoryText(d: MemoryRow): string {
   return `Memory ${d.op}`;
 }
 
+/** Useful / Not useful for one note. A refused or failed POST is said quietly beside the buttons. */
+function Feedback({ id, cwd, sessionId }: { id: string; cwd: string; sessionId: string }) {
+  const [failed, setFailed] = useState(false);
+  const send = (useful: boolean) => {
+    setFailed(false);
+    post(`/api/memory/items/${id}/feedback`, { cwd, useful, sessionId }).catch(() => setFailed(true));
+  };
+  return (
+    <span className="mem-fb">
+      <button type="button" onClick={() => send(true)}>Useful</button>
+      <button type="button" onClick={() => send(false)}>Not useful</button>
+      {failed && <span className="hint">Could not save</span>}
+    </span>
+  );
+}
+
 export const render = (row: LogRow, ctx: Ctx) => {
   const d = row.data as MemoryRow;
-  const feedback = (id: string, useful: boolean) => post(`/api/memory/items/${id}/feedback`, { cwd: ctx.sess.cwd, useful, sessionId: ctx.sess.id });
   return (
     <div className="row mem-row">
       {memoryText(d)}
@@ -33,12 +49,7 @@ export const render = (row: LogRow, ctx: Ctx) => {
               return (
                 <li key={id ?? i}>
                   <span className="mem-kind">{it.kind}</span> {it.title}{id !== undefined && <code> {id}</code>}
-                  {d.feedback && id !== undefined && (
-                    <span className="mem-fb">
-                      <button type="button" onClick={() => feedback(id, true)}>Useful</button>
-                      <button type="button" onClick={() => feedback(id, false)}>Not useful</button>
-                    </span>
-                  )}
+                  {d.feedback && id !== undefined && <Feedback id={id} cwd={ctx.sess.cwd} sessionId={ctx.sess.id} />}
                 </li>
               );
             })}

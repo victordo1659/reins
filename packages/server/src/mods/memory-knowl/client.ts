@@ -125,7 +125,8 @@ const jsonOf = (a: Answer): any => {
 export async function query(c: Client, q: { query?: string; id?: string; status?: string; tags?: string[]; limit?: number }, signal?: AbortSignal): Promise<QueryRow[]> {
   // explain:true is the single-store read: without it Knowl layers the owner's GLOBAL store into every answer and labels no row
   // (probed on 5.28.1: both the text-less and the text query returned a global note with no namespace key). Project-only reads are a rule of memory.scope.
-  const v = jsonOf(await send(c, 'knowl_query', q.id ? q : { ...q, explain: true }, signal));
+  // scope:'local' keeps a linked workspace (peer repos, the team cloud) out of it: federation runs whatever `explain` is.
+  const v = jsonOf(await send(c, 'knowl_query', q.id ? q : { ...q, explain: true, scope: 'local' }, signal));
   if (!Array.isArray(v)) throw new ToolError('Memory answered in a form Reins cannot read.');
   return v as QueryRow[];
 }

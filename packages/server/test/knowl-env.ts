@@ -15,8 +15,14 @@ const entryOf = (): string | undefined => {
   }
 };
 
+/** With REINS_REQUIRE_REAL=1 (CI) a missing bundled Knowl is a failure, not a skip: the REAL groups must have run. */
+export function checkReal(entry: string | undefined, env: NodeJS.ProcessEnv = process.env): void {
+  if (!entry && env.REINS_REQUIRE_REAL === '1') throw new Error('REINS_REQUIRE_REAL=1 but @dat999zx/knowl is not installed: the REAL groups cannot run.');
+}
+
 /** The bundled Knowl entry (`dist/index.js`), or undefined when the package is not installed. */
 export const bundledEntry: string | undefined = entryOf();
+checkReal(bundledEntry);
 
 const WIN_KEEP = ['SystemRoot', 'TEMP', 'TMP', 'ComSpec', 'PATHEXT'];
 

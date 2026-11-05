@@ -210,7 +210,8 @@ export interface MemoryBackend {
   writeTools: string[];
   settingsLines(scope?: MemoryScope): Promise<Array<{ text: string; tone?: 'warn' }>>;
   actions(): MemoryAction[];
-  act(id: string, scope?: MemoryScope): Promise<{ words: string; lines?: string[] }>;
+  /** `settings`: backend settings the action sets (the service checks and stores them; the page never sees them). */
+  act(id: string, scope?: MemoryScope): Promise<{ words: string; lines?: string[]; settings?: Record<string, boolean | string> }>;
   doctor(): Promise<string[]>;
   hostConfig?(host: string, scope: MemoryScope): Promise<HostConfig | undefined>;
 }

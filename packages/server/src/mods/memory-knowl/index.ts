@@ -101,14 +101,17 @@ function mainCheckout(dir: string): string {
   } catch { /* not a linked worktree */ }
   return dir;
 }
-/** A row with no `namespace` is the project's own ONLY because client.query() sends explain:true (the single-store read). */
+/** A row with no `namespace` is the project's own ONLY because client.query() sends explain:true (single store) and scope:'local' (this repo, no linked peers).
+ *  With a workspace active an own row also carries `repo` (this repo's name), so a `repo` key says nothing: the scope is what keeps peers out (probed on 5.28.1, see the REAL test 9). */
 const isOwn = (r: QueryRow): boolean => r.namespace === undefined || r.namespace === 'project';
 const lineOf = (s: string): string => s.split('\n')[0]!.trim().slice(0, 160);
 const pkgVersion = (entry: string): string | undefined => {
   try { return String(JSON.parse(fs.readFileSync(path.join(path.dirname(entry), '..', 'package.json'), 'utf8')).version); } catch { return undefined; }
 };
-const shell = (line: string, env: NodeJS.ProcessEnv): Promise<{ ok: boolean; out: string }> => new Promise((ok) => {
-  exec(line, { env, timeout: SHELL_MS, windowsHide: true }, (err, out) => ok({ ok: !err, out: String(out).trim() }));
+/** Runs in `cwd` (the Reins home): on Windows cmd looks in the current folder first, so the folder Reins was started from must never be it. */
+const shell = (line: string, env: NodeJS.ProcessEnv, cwd: string): Promise<{ ok: boolean; out: string }> => new Promise((ok) => {
+  try { fs.mkdirSync(cwd, { recursive: true }); } catch { /* exec reports a folder it cannot use */ }
+  exec(line, { env, cwd, timeout: SHELL_MS, windowsHide: true }, (err, out) => ok({ ok: !err, out: String(out).trim() }));
 });
 
 /** True when the project runs Knowl's own hooks or server (their SessionStart card already gives standing context). */
@@ -159,19 +162,20 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     return env;
   };
   /** A maintenance command (never `serve`): runs the program, ends its stdin, collects the text, 60 s cap. */
-  const cli = (args: string[], cwd: string): Promise<{ code: number | null; out: string }> => new Promise((ok) => {
+  /** `out` is what a person reads (stdout and stderr together); `stdout` alone is what a program parses, so a warning cannot break it. */
+  const cli = (args: string[], cwd: string): Promise<{ code: number | null; out: string; stdout: string }> => new Promise((ok) => {
     let out = '';
+    let stdout = '';
     let child: ChildProcessWithoutNullStreams;
-    try { fs.mkdirSync(cwd, { recursive: true }); child = host.spawnNode([entryPath(), ...args], { cwd, env: knowlEnv() }); } catch (e) { return ok({ code: null, out: said(e) }); }
+    try { fs.mkdirSync(cwd, { recursive: true }); child = host.spawnNode([entryPath(), ...args], { cwd, env: knowlEnv() }); } catch (e) { return ok({ code: null, out: said(e), stdout: '' }); }
     const t = setTimeout(() => host.killTree(child.pid, host.helperEnv()), CLI_MS);
-    const take = (d: string) => { if (out.length < 256 * 1024) out += d; };
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-    child.stdout.on('data', take);
-    child.stderr.on('data', take);
+    child.stdout.on('data', (d: string) => { if (out.length < 256 * 1024) { out += d; stdout += d; } });
+    child.stderr.on('data', (d: string) => { if (out.length < 256 * 1024) out += d; });
     child.stdin.on('error', () => { /* a dead child is reported by close */ });
-    child.once('error', (e) => { clearTimeout(t); ok({ code: null, out: said(e) }); });
-    child.once('close', (code) => { clearTimeout(t); ok({ code, out }); });
+    child.once('error', (e) => { clearTimeout(t); ok({ code: null, out: said(e), stdout: '' }); });
+    child.once('close', (code) => { clearTimeout(t); ok({ code, out, stdout }); });
     child.stdin.end();
   });
   /** By presence, cached per entry path and mtime: hooks --help lists --mcp-only and --no-context, serve --help lists --tools. */
@@ -193,7 +197,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     return values.program ? `Knowl used by Reins: installed ${v} at ${e}` : `Knowl used by Reins: bundled ${v}`;
   };
   const onPath = async (): Promise<string | undefined> => {
-    const r = await shell('knowl --version', host.helperEnv());
+    const r = await shell('knowl --version', host.helperEnv(), host.home);
     return r.ok ? /\d+\.\d+\.\d+\S*/.exec(r.out)?.[0] : undefined;
   };
   const rootOf = (scope: MemoryScope): string | undefined => { const r = resolve(scope.cwd); return 'root' in r ? r.root : undefined; };
@@ -463,12 +467,16 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       }
       if (!full) return undefined;
       const runTag = full.tags?.find((t) => t.startsWith('run:'));
+      const sessionTag = full.tags?.find((t) => t.startsWith('session:'));
+      const agentTag = full.tags?.find((t) => t.startsWith('agent:'));
       const item: MemoryItem & { history?: Array<{ at: string; text: string }> } = {
         ...itemOf(full, seenOf(s.key).has(id)),
         status: full.status,
         ...(full.updatedAt ? { updated: full.updatedAt } : {}),
         ...(full.source ? { source: full.source } : {}),
         ...(runTag ? { runId: runTag.slice(4) } : {}),
+        ...(sessionTag ? { session: sessionTag.slice(8) } : {}),
+        ...(agentTag ? { agent: agentTag.slice(6) } : {}),
       };
       if (s.can.includes('history')) item.history = (await timeline(c, id)).entries;
       return item;
@@ -480,9 +488,9 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       const before = (await query(c, { tags: ['reins', `playbook:${name}`], limit: 1 })).find(isOwn);
       const r = await store(c, {
         category: OUTCOME_KIND, title: w.title, content: w.text,
-        tags: ['reins', ...(w.by.runId ? [`run:${w.by.runId}`] : []), `playbook:${name}`],
+        tags: ['reins', ...(w.by.runId ? [`run:${w.by.runId}`] : []), `session:${w.by.session}`, ...(w.by.agent ? [`agent:${w.by.agent.slice(0, 80)}`] : []), `playbook:${name}`],
         source: 'reins', provenance: w.inferred ? 'inferred' : 'observed',
-        conflictKey: `reins/${name}`, conflictExclusive: true, local: false,
+        conflictKey: `reins/${name}`, conflictExclusive: true, local: true,   // local: a run note holds task and files; in a cloud-connected repo it must not be staged for the team
         ...(w.paths?.length ? { affectedPaths: w.paths } : {}),
         ...(before ? { supersedes: before.id } : {}),
       });
@@ -503,6 +511,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     async feedback(scope, id, f) {
       const { s, c } = await ready(scope);
       if (!s.can.includes('feedback')) throw new Error('This Knowl cannot take feedback.');
+      mustBeOwn(s, id);
       await sendFeedback(c, id, f.useful);
     },
     get writeTools() {
@@ -512,7 +521,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       const lines: Array<{ text: string; tone?: 'warn' }> = [{ text: usedLine() }];
       const there = await onPath();
       if (there) lines.push({ text: `Knowl on your PATH: ${there} (used by your project's own hooks)` });
-      lines.push({ text: `To update your own Knowl: close the Claude sessions that use it, then run \`npm i -g @dat999zx/knowl\`. Reins accepts ${modJson().knowl.range}.` });
+      const hold = values.program ? " and turn Memory off in Settings (Reins' own Knowl process holds the same files; it is stopped while Memory is off)" : '';
+      lines.push({ text: `To update your own Knowl: close the Claude sessions that use it${hold}, then run \`npm i -g @dat999zx/knowl\`. Reins accepts ${modJson().knowl.range}.` });
       if (scope && ownKnowlHooks(rootOf(scope) ?? scope.cwd)) lines.push({ text: 'This project has its own Knowl hooks; they use the knowl on your PATH and add their own memory text.' });
       if (values.hooks === 'reins' && !(await hooksOffered())) lines.push({ text: NO_HOOKS });
       lines.push({ text: 'Knowl is open source under Apache-2.0.' });
@@ -522,10 +532,10 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       if (h !== 'claude' || values.hooks === 'leave') return undefined;
       const root = rootOf(scope);
       const e = entryPath();
-      if (!root || ownKnowlHooks(root) || e.includes('%') || !(await hooksOffered())) return undefined;
+      if (!root || ownKnowlHooks(root) || /["%$`]/.test(e) || !(await hooksOffered())) return undefined;
       const r = await cli(['hooks', 'claude', '--json', '--transport', 'mcp', '--mcp-only', '--no-context'], root);
       let hooks: unknown;
-      try { hooks = JSON.parse(r.out).hooks; } catch { /* not the hooks object */ }
+      try { hooks = JSON.parse(r.stdout).hooks; } catch { /* not the hooks object */ }
       if (r.code !== 0 || !hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return undefined;
       const env: Record<string, string> = { KNOWL_NO_UPDATE_CHECK: '1' };
       if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
@@ -554,9 +564,9 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
           if (fd !== undefined) fs.closeSync(fd);
         }
       }
-      if (id === 'bundled') return { words: 'To use the bundled Knowl, clear the Program box in Settings.' };
+      if (id === 'bundled') return { words: 'Reins now uses the Knowl that comes with it.', settings: { program: '' } };
       if (id === 'find') {
-        const r = await shell('npm root -g', host.helperEnv());
+        const r = await shell('npm root -g', host.helperEnv(), host.home);
         const e = r.ok ? path.join(r.out.split('\n')[0]!.trim(), '@dat999zx', 'knowl', 'dist', 'index.js') : '';
         return e && has(e) ? { words: 'Found your installed Knowl. Paste this path into the Program box and save.', lines: [e] } : { words: 'No installed Knowl was found.' };
       }

@@ -129,6 +129,35 @@ describe('hide and feedback', () => {
   });
 });
 
+describe('feedback is checked and cheap (F1 N6)', () => {
+  it('does not build the whole view for the backend id; a session of another folder and a note of another store are refused', async () => {
+    const { f, w, id } = await world();
+    await w.api('GET', '/api/memory');
+    const views = called(f, 'settingsLines').length;
+    const ok = await w.api('POST', '/api/memory/items/n_1/feedback', { body: { cwd: w.cwd, useful: true, sessionId: id } });
+    expect(ok.status).toBe(200);
+    expect(called(f, 'settingsLines')).toHaveLength(views);
+    const elsewhere = await w.session({ cwd: tmpDir() });
+    const wrong = await w.api('POST', '/api/memory/items/n_1/feedback', { body: { cwd: w.cwd, useful: true, sessionId: elsewhere } });
+    expect(wrong.status).toBe(400);
+    expect(wrong.json.error).toBe('That session is not in this folder.');
+    expect(w.rows(elsewhere, 'memory')).toHaveLength(0);
+  });
+  it('with memory off the page routes answer 400 in plain words', async () => {
+    const { w, id, q } = await world();
+    await w.api('PUT', '/api/memory/settings', { body: { key: 'memory.on', value: false } });
+    const words = 'Memory is off. Turn it on in Settings.';
+    for (const [method, url, body] of [
+      ['GET', `/api/memory/items?cwd=${q}`], ['GET', `/api/memory/items/n_1?cwd=${q}`],
+      ['PUT', '/api/memory/items/n_1', { cwd: w.cwd, title: 'x' }], ['POST', '/api/memory/items/n_1/hide', { cwd: w.cwd, hidden: true }],
+      ['POST', '/api/memory/items/n_1/feedback', { cwd: w.cwd, useful: true, sessionId: id }], ['POST', '/api/memory/actions/check', { cwd: w.cwd }],
+    ] as const) {
+      const r = await w.api(method, url, body ? { body } : {});
+      expect([method, url, r.status, r.json.error]).toEqual([method, url, 400, words]);
+    }
+  });
+});
+
 describe('POST /api/memory/actions/<action>', () => {
   it('runs a listed action; an unknown one is 400', async () => {
     const { w } = await world();

@@ -39,10 +39,13 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     fs.writeFileSync(path.join(dir, 'other.reins.md'), OTHER);
     // The fake as a real backend behaves: an edit changes the note, a hidden note leaves the list unless asked for.
     const f = fakeMemory();
+    const READY = { ...f.health };
+    let flip = false;   // a start turns a stopped backend into a ready one, as a real one does
     const gone = new Set<string>();
     const factory: MemoryFactory = (host) => {
       const b = f.factory(host);
-      const { edit, hide, list } = b;
+      const { edit, hide, list, start } = b;
+      b.start = async (s, signal) => { if (flip) f.health = READY; return start(s, signal); };
       b.edit = async (s, id, patch) => { await edit(s, id, patch); Object.assign(f.items.find((i) => i.id === id)!, patch); };
       b.hide = async (s, id, hidden) => { await hide(s, id, hidden); if (hidden) gone.add(id); else gone.delete(id); };
       b.list = async (s, q) => (await list(s, q)).filter((i) => q.hidden || !gone.has(i.id));
@@ -120,18 +123,30 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await expect.poll(() => page.evaluate("document.activeElement?.textContent ?? ''")).toContain('Gamma note');
     await open('Alpha note');
     await expect.poll(() => detail('Alpha note').innerText()).toContain('active');
-    await press(page.getByRole('button', { name: 'Edit', exact: true }));
+    // focus follows the work: Edit moves into the form, Cancel and Save come back to the Edit button
+    const focused = (l: Locator) => l.evaluate((el) => (el as unknown as { matches(s: string): boolean }).matches(':focus'));
+    const editButton = page.getByRole('button', { name: 'Edit', exact: true });
+    await press(editButton);
+    await expect.poll(() => focused(page.getByRole('textbox', { name: 'Title' }))).toBe(true);
+    await press(page.getByRole('button', { name: 'Cancel', exact: true }));
+    await expect.poll(() => focused(editButton)).toBe(true);
+    await press(editButton);
     await page.getByRole('textbox', { name: 'Title' }).fill('Alpha renamed');
     await press(page.getByRole('button', { name: 'Save', exact: true }));
     await page.getByText('Saved.', { exact: true }).waitFor();
     await option('Alpha renamed').waitFor();
+    await expect.poll(() => focused(editButton)).toBe(true);
     expect(called('edit').at(-1)!.args.slice(1)).toMatchObject(['n_1', { title: 'Alpha renamed' }]);
 
     // 3. hide asks, then the row says Hidden and the detail offers Show again; Show again restores it
     await press(page.getByRole('button', { name: 'Hide', exact: true }));
     await page.getByText(CONFIRM, { exact: true }).waitFor();
+    await press(page.getByRole('group', { name: 'Hide this note' }).getByRole('button', { name: 'Cancel', exact: true }));
+    await expect.poll(() => focused(page.getByRole('button', { name: 'Hide', exact: true }))).toBe(true);
+    await press(page.getByRole('button', { name: 'Hide', exact: true }));
     await press(page.getByRole('group', { name: 'Hide this note' }).getByRole('button', { name: 'Hide', exact: true }));
     await option('Alpha renamed').getByText('Hidden', { exact: true }).waitFor();
+    await expect.poll(() => focused(option('Alpha renamed'))).toBe(true);
     expect(called('hide').at(-1)!.args.slice(1)).toEqual(['n_1', true]);
     await press(page.getByRole('button', { name: 'Show again', exact: true }));
     await expect.poll(() => option('Alpha renamed').getByText('Hidden', { exact: true }).count()).toBe(0);
@@ -156,9 +171,25 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
 
     // 4. a note of another store: its store is said, read only, and the detail has no Edit or Hide
     await open('Beta note');
+    // the one tab stop of the list sits on the selected note, not on the first
+    expect(await option('Beta note').getAttribute('tabindex')).toBe('0');
+    expect(await option('Gamma note').getAttribute('tabindex')).toBe('-1');
     expect(await option('Beta note').innerText()).toContain('global (read only)');
     expect(await page.getByRole('button', { name: 'Edit', exact: true }).count()).toBe(0);
     expect(await page.getByRole('button', { name: 'Hide', exact: true }).count()).toBe(0);
+
+    // 4b. a stopped backend (idle, or not yet warmed) is started by the page's own read; the page polls and ends on the list
+    flip = true;
+    f.health = { state: 'stopped', can: [], kinds: [], statuses: [] };
+    const starts = called('start').length;
+    await folder.selectOption({ value: folderB });
+    await page.locator('.memp-state').getByText('Starting memory...', { exact: true }).waitFor();
+    await expect.poll(() => called('start').length).toBeGreaterThan(starts);
+    await page.clock.runFor(1000);
+    await option('Gamma note').waitFor();
+    expect(await page.getByText('Memory is not available.').count()).toBe(0);
+    flip = false;
+    await folder.selectOption({ value: folderA });
 
     // 5. the states: starting (polls once a second), unsupported (words, Restart, Settings), off
     f.health = { state: 'starting', can: [], kinds: [], statuses: [] };

@@ -1,5 +1,5 @@
 // W3 C2a: the Knowl backend core (store root, pool, lifecycle, handshake, version guard, the read and edit path) against a scripted fake child.
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { exec, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,13 @@ import { enumOf } from '../src/mods/memory-knowl/client.js';
 import activate, { knowlBackend, ownKnowlHooks } from '../src/mods/memory-knowl/index.js';
 import type { MemoryBackend, MemoryHost } from '../src/mods/types.js';
 import { PACK_DIR, packMods } from '../../core/test/pack.js';
+import { checkReal } from './knowl-env.js';
+
+// Every shell line the backend runs goes through exec: the real one still runs, the calls are recorded.
+vi.mock('node:child_process', async (orig) => {
+  const m = await orig<typeof import('node:child_process')>();
+  return { ...m, exec: vi.fn(m.exec) };
+});
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-knowl.mjs', import.meta.url));
 const TOOLS = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./fixtures/knowl-tools-5.28.1.json', import.meta.url)), 'utf8')).tools as Array<{ name: string; inputSchema: Record<string, unknown> }>;
@@ -367,7 +374,8 @@ describe('9 write', () => {
     expect(await w.backend.write(scope, note)).toEqual({ id: 'newid1', kind: 'state' });
     expect(w.calls[0]).toMatchObject({ name: 'knowl_query', arguments: { tags: ['reins', 'playbook:ship'], limit: 1 } });
     expect(w.calls[1]!.name).toBe('knowl_store');
-    expect(w.calls[1]!.arguments).toMatchObject({ category: 'state', title: 'ship ended well', content: 'It ran 3 steps.', supersedes: 'prev1', provenance: 'inferred', affectedPaths: ['src/a.ts'], tags: ['reins', 'run:r7', 'playbook:ship'] });
+    expect(w.calls[1]!.arguments.local).toBe(true);   // a run note never travels to the team cloud
+    expect(w.calls[1]!.arguments).toMatchObject({ category: 'state', title: 'ship ended well', content: 'It ran 3 steps.', supersedes: 'prev1', provenance: 'inferred', affectedPaths: ['src/a.ts'], tags: ['reins', 'run:r7', 'session:s1', 'playbook:ship'] });
   });
   it('with no previous note there is no supersedes; facts Reins measured are observed', async () => {
     const w = world({ answers: { knowl_query: [text([])], knowl_store: [stored] } });
@@ -411,9 +419,11 @@ describe('9b pack, feedback, hidden rows', () => {
     expect(w.calls).toHaveLength(0);
   });
   it('feedback sends itemId and useful', async () => {
-    const w = world({ answers: { knowl_feedback: [text('Thanks.')] } });
-    await w.backend.feedback!({ cwd: project() }, 'p1', { useful: false });
-    expect(w.calls[0]).toMatchObject({ name: 'knowl_feedback', arguments: { itemId: 'p1', useful: false } });
+    const w = world({ answers: { knowl_query: [text([row('p1', 'project')])], knowl_feedback: [text('Thanks.')] } });
+    const scope = { cwd: project() };
+    await w.backend.list(scope, { limit: 5 });
+    await w.backend.feedback!(scope, 'p1', { useful: false });
+    expect(w.calls.at(-1)).toMatchObject({ name: 'knowl_feedback', arguments: { itemId: 'p1', useful: false } });
   });
   it('list rows carry a status: the archived merge is told apart', async () => {
     const w = world({ answers: { knowl_query: [text([row('p1', 'project')]), text([row('h1', 'project')])], knowl_update: [text('Successfully updated item h1 (fresh)')] } });
@@ -569,7 +579,60 @@ describe('12 packaging facts and actions', () => {
   });
   it('bundled and an unknown action answer in words', async () => {
     const w = world();
-    expect((await w.backend.act('bundled')).words).toMatch(/program/i);
+    expect(await w.backend.act('bundled')).toMatchObject({ words: expect.any(String), settings: { program: '' } });
     expect((await w.backend.act('zap')).words).toBeTruthy();
+  });
+});
+
+describe('13 F1: the fixes of the whole-part review', () => {
+  it('B2 a query asks for this repo only (scope local beside explain); with a workspace active an own row carries its repo name and is still own', async () => {
+    const w = world({ answers: { knowl_query: [text([{ ...row('p1'), repo: 'this-repo' }])] } });
+    const scope = { cwd: project() };
+    const got = await w.backend.recall(scope, { text: 'port', limit: 5 }, new AbortController().signal);
+    expect(w.calls[0]!.arguments).toMatchObject({ explain: true, scope: 'local' });
+    expect(got.map((i) => [i.id, i.own])).toEqual([['p1', true]]);
+  });
+  it('N1 the lines run in the Reins home, never in the folder Reins was started from', async () => {
+    vi.mocked(exec).mockClear();
+    const w = world();
+    await w.backend.settingsLines();
+    await w.backend.act('find');
+    await w.backend.doctor();
+    const lines = vi.mocked(exec).mock.calls.filter((c) => /^(knowl --version|npm root -g)$/.test(String(c[0])));
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    for (const c of lines) expect((c[1] as { cwd?: string }).cwd).toBe(w.home);
+  });
+  it('N6 feedback for a note the backend never listed as its own is refused', async () => {
+    const w = world({ answers: { knowl_feedback: [text('Thanks.')] } });
+    await expect(w.backend.feedback!({ cwd: project() }, 'g1', { useful: true })).rejects.toThrow(/another store/);
+    expect(w.calls.some((c) => c.name === 'knowl_feedback')).toBe(false);
+  });
+  it('N8 a run note is tagged with its session and agent, and get() gives them back', async () => {
+    const full = { id: 'p1', category: 'state', title: 'T', content: 'C', status: 'active', tags: ['reins', 'run:r1', 'session:s9', 'agent:claude-opus', 'playbook:ship'] };
+    const w = world({ answers: { knowl_query: [text([]), text([full])], knowl_store: [text('Successfully stored state newid1 (x)')], knowl_timeline: [text([])] } });
+    const scope = { cwd: project() };
+    await w.backend.write(scope, { purpose: 'outcome', title: 'T', text: 'C', inferred: false, by: { session: 's9', agent: 'claude-opus', runId: 'r1', workflow: 'ship' } });
+    expect(w.calls.find((c) => c.name === 'knowl_store')!.arguments.tags).toEqual(['reins', 'run:r1', 'session:s9', 'agent:claude-opus', 'playbook:ship']);
+    expect(await w.backend.get(scope, 'p1')).toMatchObject({ session: 's9', agent: 'claude-opus', runId: 'r1' });
+  });
+  it('N9 the bundled action hands the setting back (program empty); the words name no box', async () => {
+    const r = await world().backend.act('bundled');
+    expect(r.settings).toEqual({ program: '' });
+    expect(r.words).not.toMatch(/box/i);
+  });
+  it('N10 the update advice for an installed Knowl says Reins holds its files and stops them with Memory off', async () => {
+    const w = world();
+    const bundled = (await w.backend.settingsLines()).map((l) => l.text).find((l) => l.startsWith('To update'))!;
+    expect(bundled).not.toMatch(/Reins' own Knowl/);
+    w.backend.configure({ program: program() }, LIMITS);
+    const line = (await w.backend.settingsLines()).map((l) => l.text).find((l) => l.startsWith('To update'))!;
+    expect(line).toMatch(/Reins' own Knowl process/);
+    expect(line).toMatch(/stopped/);
+    expect(line).toContain('npm i -g @dat999zx/knowl');
+  });
+  it('N11 a missing bundled Knowl fails the REAL groups when REINS_REQUIRE_REAL=1, and only then', () => {
+    expect(() => checkReal(undefined, { REINS_REQUIRE_REAL: '1' })).toThrow(/REINS_REQUIRE_REAL/);
+    expect(() => checkReal(undefined, {})).not.toThrow();
+    expect(() => checkReal('/some/entry.js', { REINS_REQUIRE_REAL: '1' })).not.toThrow();
   });
 });

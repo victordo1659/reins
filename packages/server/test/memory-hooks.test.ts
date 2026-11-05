@@ -40,6 +40,18 @@ describe('1 mergeHostConfig', () => {
     expect(merged.mcpServers.knowl).toEqual({ command: 'k' });
     expect(merged.mcpServers.reins).toBe(r);
   });
+  it('keeps only the mcp_tool hooks of theirs: a command hook (it would start the GUI) is dropped, alone or in a group', () => {
+    const ours = { type: 'http', url: 'ours' };
+    const tool = { type: 'mcp_tool', tool: 'knowl_hook' };
+    const cmd = { type: 'command', command: 'knowl agent-hook claude Stop' };
+    const merged = mergeHostConfig(
+      { hooks: { PreToolUse: [ours] }, mcpServers: {} },
+      { hooks: { PreToolUse: [cmd, { matcher: '', hooks: [tool, cmd] }, { matcher: 'x', hooks: [cmd] }], Stop: [cmd], Start: [tool] } },
+    );
+    expect(merged.hooks.PreToolUse).toEqual([ours, { matcher: '', hooks: [tool] }]);
+    expect(merged.hooks.Stop).toBeUndefined();
+    expect(merged.hooks.Start).toEqual([tool]);
+  });
   it('is ours unchanged for nothing', () => {
     const base = { hooks: { PreToolUse: [{ a: 1 }] }, mcpServers: { reins: { command: 'r' } } };
     expect(mergeHostConfig(base, undefined)).toEqual(base);
@@ -158,6 +170,11 @@ describe('3 backend hostConfig', () => {
     expect(await world(help({ hooks: '--mcp-only --no-context', serve: '--host' })).backend.hostConfig!('claude', { cwd: root })).toBeUndefined();
     expect(await world({}).backend.hostConfig!('claude', { cwd: root })).toBeUndefined();
     expect(await world(NEW).backend.hostConfig!('claude', { cwd: root })).toBeDefined();
+  });
+  it('a warning on stderr beside the JSON on stdout does not break the hooks', async () => {
+    const w = world({ ...NEW, warn: 'warning: a newer Knowl is out\n' });
+    const c = await w.backend.hostConfig!('claude', { cwd: project() });
+    expect(c!.hooks).toEqual(HOOKS);
   });
   it('is undefined when the K2 answer is not the hooks', async () => {
     expect(await world({ ...NEW, out: { [K2]: 'not json' } }).backend.hostConfig!('claude', { cwd: project() })).toBeUndefined();

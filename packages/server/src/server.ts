@@ -835,9 +835,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (!str(cwd)) return fail(400, NOT_OPEN);
         if (typeof useful !== 'boolean') return fail(400, 'useful must be true or false.');
         if (!str(sessionId) || !sessions.has(sessionId)) return fail(404, 'No such session.');
+        const home = o.store.getSession(sessionId)?.cwd;
+        if (home === undefined || folded(home) !== folded(cwd)) return fail(400, 'That session is not in this folder.');
         const f = await memory.feedback(cwd, id, useful);
         if ('error' in f) return fail(400, f.error);
-        const row = o.store.appendLog(sessionId, { type: 'memory', data: { op: 'feedback', by: 'reins', backend: (await memory.view(cwd)).backend?.id ?? '', useful, items: [{ id, kind: '', title: f.title ?? '' }] } });
+        const row = o.store.appendLog(sessionId, { type: 'memory', data: { op: 'feedback', by: 'reins', backend: f.backend, useful, items: [{ id, kind: '', title: f.title ?? '' }] } });
         deps.onRow?.(row);
         return ok();
       }

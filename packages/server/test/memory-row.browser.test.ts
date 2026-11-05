@@ -70,5 +70,11 @@ describe.skipIf(skip)('W3 G1 the memory line of a chat reply', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]!.data).toMatchObject({ op: 'feedback', useful: true, items: [{ id: 'n_1', title: TITLE }] });
     expect(errors).toEqual([]);
-  }, T);
+
+    // 3. a feedback the server refuses is said quietly beside the buttons, not dropped
+    fake.throws.set('feedback', 'The memory said no.');
+    await line.getByRole('button', { name: 'Not useful', exact: true }).click();
+    await line.getByText('Could not save', { exact: true }).waitFor();
+    expect(await page.getByRole('alert').count()).toBe(0);
+    expect(store.readLog(id).filter((r) => r.type === 'memory' && (r.data as { op: string }).op === 'feedback')).toHaveLength(1);  }, T);
 });

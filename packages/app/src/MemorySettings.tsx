@@ -37,8 +37,6 @@ export function MemorySettings() {
   const act = async (id: string, confirm?: string) => {
     if (confirm && !window.confirm(confirm)) return;
     try {
-      // the stored program path lives in the core store: a backend cannot clear it, so choosing `bundled` clears it here first
-      if (id === 'bundled' && view.backend) await put('/api/memory/settings', { key: `${view.backend.id}.program`, value: '' });
       setResult(await post<{ words: string; lines?: string[] }>(`/api/memory/actions/${id}`, view.cwd ? { cwd: view.cwd } : {}));
       setProblem('');
     } catch (e) { setProblem(sayErr(e)); }

@@ -36,7 +36,7 @@ async function start() {
     let memory = ok;
     if (ok) memory = await win.webContents.executeJavaScript(
       `fetch('/api/memory', { headers: { authorization: 'Bearer ' + new URLSearchParams(location.hash.slice(1)).get('token') } })
-        .then((r) => r.json()).then((m) => !!m.backend && JSON.stringify(m).includes('bundled')).catch(() => false)`);
+        .then((r) => r.json()).then((m) => !!m.backend && (m.lines ?? []).some((l) => /^Knowl used by Reins: bundled \\d+\\.\\d+\\.\\d+/.test(l.text))).catch(() => false)`);
     console.log(!ok ? 'SMOKE FAIL: the UI did not render' : memory ? 'SMOKE OK' : 'SMOKE FAIL: memory');
     app.exit(ok && memory ? 0 : 1);
   });

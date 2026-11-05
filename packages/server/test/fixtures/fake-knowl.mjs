@@ -8,7 +8,10 @@ import readline from 'node:readline';
 const cfg = JSON.parse(fs.readFileSync(process.env.FAKE_KNOWL, 'utf8'));
 const argv = process.argv.slice(2);
 const said = argv.at(-1) === '--help' ? cfg.help?.[argv[0]] : cfg.out?.[argv.join(' ')];
-if (said !== undefined) process.stdout.write(said + '\n', () => process.exit(0));
+if (said !== undefined) {
+  if (cfg.warn) process.stderr.write(cfg.warn);   // a warning on stderr beside the answer on stdout
+  process.stdout.write(said + '\n', () => process.exit(0));
+}
 else if (argv.at(-1) === '--help') process.exit(1);
 const taken = {};
 let calls = 0;
