@@ -161,7 +161,7 @@ describe('wireTo', () => {
 
   it('refused with words: the yes/no ports of a loop or an if are shape, not wires', () => {
     const w = upload();
-    expect(refused(wireTo(w, { key: 'repeat-1', port: 'yes' }, 'store-1')).refused.length).toBeGreaterThan(10);
+    expect(refused(wireTo(w, { key: 'repeat-1', port: 'yes' }, 'playbook-1')).refused.length).toBeGreaterThan(10);
   });
 
   it('refused with words: a fork or a model change into a branch; a join elsewhere than under the fork', () => {

@@ -29,115 +29,101 @@ describe('Task 1.6: The Compiler', () => {
     const instrs = compileProgram(uploadRetry!, (name) => blocks[name]);
 
     // Expected sequence according to §6.1:
-    // 0  RECALL   topics=[upload, retry]
-    // 1  TURN     step=plan      policy=read-only
-    // 2  GATE     step=gate-1    cond=you approve
-    // 3  TURN     step=implement policy=write guards=[migrations/**]
-    // 4  LOOP_IN  step=repeat-1  max=5
-    // 5  RUN      step=run-1     cmd="npm test"   → on pass: JUMP 8
-    // 6  TURN     step=fix       policy=write
-    // 7  LOOP_BK  step=repeat-1  → 5
-    // 8  VERIFY   step=verify-1  against=plan  → on fail: JUMP 3 (link max 2)
-    // 9  PLAYBOOK step=playbook-1 (review-pass, inline); 10-12 its steps: review, fix, gate-1; 13 PLAYBOOK_END
-    // 14 STORE    step=store-1
-    // 15 END
+    // 0  TURN     step=plan      policy=read-only
+    // 1  GATE     step=gate-1    cond=you approve
+    // 2  TURN     step=implement policy=write guards=[migrations/**]
+    // 3  LOOP_IN  step=repeat-1  max=5
+    // 4  RUN      step=run-1     cmd="npm test"   -> on pass: JUMP 7
+    // 5  TURN     step=fix       policy=write
+    // 6  LOOP_BK  step=repeat-1  -> 4
+    // 7  VERIFY   step=verify-1  against=plan  -> on fail: JUMP 2 (link max 2)
+    // 8  PLAYBOOK step=playbook-1 (review-pass, inline); 9-11 its steps: review, fix, gate-1; 12 PLAYBOOK_END
+    // 13 END
 
     expect(instrs[0]).toMatchObject({
-      op: 'RECALL',
-      step: 'recall-1',
-      topics: ['upload', 'retry'],
-    });
-
-    expect(instrs[1]).toMatchObject({
       op: 'TURN',
       step: 'plan',
       policy: { mode: 'read-only' },
     });
 
-    expect(instrs[2]).toMatchObject({
+    expect(instrs[1]).toMatchObject({
       op: 'GATE',
       step: 'gate-1',
       cond: { t: 'approve' },
     });
 
-    expect(instrs[3]).toMatchObject({
+    expect(instrs[2]).toMatchObject({
       op: 'TURN',
       step: 'implement',
       policy: { mode: 'write', guards: ['migrations/**'] },
     });
 
-    expect(instrs[4]).toMatchObject({
+    expect(instrs[3]).toMatchObject({
       op: 'LOOP_IN',
       step: 'repeat-1',
       max: 5,
     });
 
-    expect(instrs[5]).toMatchObject({
+    expect(instrs[4]).toMatchObject({
       op: 'RUN',
       step: 'run-1',
       cmd: 'npm test',
-      onPassJump: 8,
+      onPassJump: 7,
     });
 
-    expect(instrs[6]).toMatchObject({
+    expect(instrs[5]).toMatchObject({
       op: 'TURN',
       step: 'fix',
       policy: { mode: 'write' },
     });
 
-    expect(instrs[7]).toMatchObject({
+    expect(instrs[6]).toMatchObject({
       op: 'LOOP_BK',
       step: 'repeat-1',
-      target: 5,
+      target: 4,
     });
 
-    expect(instrs[8]).toMatchObject({
+    expect(instrs[7]).toMatchObject({
       op: 'VERIFY',
       step: 'verify-1',
       against: 'plan',
-      onFailJump: 3,
+      onFailJump: 2,
       linkMax: 2,
     });
 
     // The inline playbook review-pass: PLAYBOOK, its steps with ids prefixed by the playbook step's id, PLAYBOOK_END:
-    expect(instrs[9]).toMatchObject({
+    expect(instrs[8]).toMatchObject({
       op: 'PLAYBOOK',
       step: 'playbook-1',
       playbook: 'review-pass',
       session: 'inline',
-      after: 13,
+      after: 12,
     });
 
-    expect(instrs[10]).toMatchObject({
+    expect(instrs[9]).toMatchObject({
       op: 'TURN',
       step: 'playbook-1/review',
       policy: { mode: 'write' },
     });
 
-    expect(instrs[11]).toMatchObject({
+    expect(instrs[10]).toMatchObject({
       op: 'TURN',
       step: 'playbook-1/fix',
       policy: { mode: 'write' },
     });
 
-    expect(instrs[12]).toMatchObject({
+    expect(instrs[11]).toMatchObject({
       op: 'GATE',
       step: 'playbook-1/gate-1',
       cond: { t: 'llm', q: 'no blocking issues left' },
     });
 
-    expect(instrs[13]).toMatchObject({
+    expect(instrs[12]).toMatchObject({
       op: 'PLAYBOOK_END',
       step: 'playbook-1',
     });
 
-    expect(instrs[14]).toMatchObject({
-      op: 'STORE',
-      step: 'store-1',
-      what: 'decisions',
-    });
-
-    expect(instrs[15]).toMatchObject({
+    expect(instrs[13]).toMatchObject({
       op: 'END',
     });
   });

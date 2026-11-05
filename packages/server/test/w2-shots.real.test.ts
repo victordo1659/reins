@@ -248,7 +248,7 @@ describe.skipIf(skip)('W2a2 shots', () => {
     await page.waitForTimeout(500);
     const verify = (await page.locator('.blk[data-family="verify"]').first().getAttribute('data-id'))!;
     const port = (await page.locator(`.blk[data-id="${verify}"] .cv-port[data-port="fail"]`).boundingBox())!;
-    const target = (await page.locator('.blk[data-id="store-1"]').boundingBox())!;
+    const target = (await page.locator('.blk[data-id="playbook-1"]').boundingBox())!;
     await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
     await page.mouse.down();
     await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 });

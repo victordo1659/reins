@@ -1,4 +1,4 @@
-// M3 Task 4: what is new now that `gate`, `if`, `recall` and `store` are mods of the default pack (the output of the four is pinned in m3-task-4-pin).
+// M3 Task 4: what is new now that `gate` and `if` are mods of the default pack (the output of the two is pinned in m3-task-4-pin).
 import { describe, expect, it } from 'vitest';
 import { FakeEngine, NODES, Run, parseWorkflow, register, viewShapeProblem, type CommandOutcome, type ScriptedTurn } from '@reins/core';
 import { usePack } from './pack-helper.js';
@@ -21,9 +21,9 @@ async function runIt(body: string, turns: ScriptedTurn[], exitCode: number) {
   return { status: run.status, cmds, events: snap.events.map((e) => e.type), pauses: run.pauses() };
 }
 
-describe('M3 Task 4: the four blocks are the pack\'s and are guarded like any mod\'s block', () => {
+describe('M3 Task 4: the two blocks are the pack\'s and are guarded like any mod\'s block', () => {
   it('they are in core with a mod mark, the events they declared, and the pack mark', () => {
-    for (const [kind, events] of [['gate', ['gate_paused']], ['if', []], ['recall', ['recall']], ['store', ['store']]] as const) {
+    for (const [kind, events] of [['gate', ['gate_paused']], ['if', []]] as const) {
       const n = NODES.get(kind)!;
       expect(n.mod?.id, kind).toBe(kind);
       expect([...n.mod!.events], kind).toEqual(events);
@@ -34,12 +34,8 @@ describe('M3 Task 4: the four blocks are the pack\'s and are guarded like any mo
   it('each block\'s attribute list and shape, kind by kind (the union of all lists hides a missing one)', () => {
     expect(NODES.get('gate')).toMatchObject({ attrs: [], tag: { place: 'after', lines: ['until: you approve'] } });
     expect(NODES.get('if')).toMatchObject({ attrs: [], container: 'kids+else' });
-    expect(NODES.get('recall')!.attrs).toEqual(['knowl']);
-    expect(NODES.get('store')!.attrs).toEqual(['knowl']);
     expect(Object.keys(NODES.get('gate')!.ops!)).toEqual(['GATE']);
     expect(Object.keys(NODES.get('if')!.ops!)).toEqual(['IF']);
-    expect(Object.keys(NODES.get('recall')!.ops!)).toEqual(['RECALL']);
-    expect(Object.keys(NODES.get('store')!.ops!)).toEqual(['STORE']);
   });
 
   it('a gate and an if judge the command condition of their own instruction without listing it (the trust hash already counts it)', async () => {

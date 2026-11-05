@@ -250,11 +250,11 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     await page.getByRole('button', { name: 'Fit view' }).click();   // both ends of the drag must be in the viewport
     await page.waitForTimeout(500);
     const port =await row(verify).locator('.cv-port[data-port="fail"]').boundingBox();
-    const store1 = await row('store-1').boundingBox();
-    expect(port && store1).toBeTruthy();
+    const target = await row('playbook-1').boundingBox();
+    expect(port && target).toBeTruthy();
     await page.mouse.move(port!.x + port!.width / 2, port!.y + port!.height / 2);
     await page.mouse.down();
-    await page.mouse.move(store1!.x + store1!.width / 2, store1!.y + store1!.height / 2, { steps: 8 });
+    await page.mouse.move(target!.x + target!.width / 2, target!.y + target!.height / 2, { steps: 8 });
     await page.mouse.up();
     await expect.poll(() => note.innerText(), { timeout: W }).toMatch(/already has a wire/);
     expect(await code()).toBe(before);
@@ -289,7 +289,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     await row('plan').waitFor();
     expect(puts.length).toBe(putsBefore);
 
-    // 9. 8e.5: draw a link by "Connect to..." from the new step to `store-1`; delete it from its menu; draw it again; delete it with the Delete key
+    // 9. 8e.5: draw a link by "Connect to..." from the new step to `playbook-1`; delete it from its menu; draw it again; delete it with the Delete key
     const text9 = (await code()).trimEnd();   // a canvas edit prints the file with one final newline
     const same = async () => (await code()).trimEnd();
     const link = page.locator(`g[data-link="${askId}/0"][data-lk="next"]`);
@@ -297,12 +297,12 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
       await tabTo(askId, '.cv-port[data-port="out"]');
       await page.keyboard.press('Enter');
       await page.getByRole('menu', { name: 'Connect to' }).waitFor();
-      await page.getByRole('menuitem').filter({ hasText: /store/i }).first().focus();
+      await page.getByRole('menuitem').filter({ hasText: /^review-pass$/ }).first().focus();
       await page.keyboard.press('Enter');
       await link.waitFor({ state: 'attached' });
     };
     await draw();
-    expect(added(text9, await same())).toContain('next: store-1');
+    expect(added(text9, await same())).toContain('next: playbook-1');
     await link.focus();
     await page.keyboard.press('Shift+F10');
     await menu.getByRole('menuitem', { name: 'Delete link' }).waitFor();

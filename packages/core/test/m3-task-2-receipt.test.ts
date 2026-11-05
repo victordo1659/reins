@@ -21,8 +21,6 @@ const KIND_EVENTS = [
   ev('gate_paused', { step: 'g' }), ev('gate_paused'), ev('gate_paused', { step: 'g2' }),
   ev('loop_iteration', { step: 'r', attempts: 1 }), ev('loop_iteration'),
   ev('verify_result', { pass: true }), ev('verify_result', { pass: false }), ev('verify_result', {}), ev('verify_result'), ev('verify_result', { pass: 'yes' }), ev('verify_result', { pass: 0 }),
-  ev('recall', { topics: ['a'], context: [] }), ev('recall', { skipped: 'no recall function' }), ev('recall'), ev('recall', { skipped: '' }), ev('recall', { skipped: 1 }),
-  ev('store', { what: 'x', summary: 's' }), ev('store', { what: 'x', skipped: 'no store function' }), ev('store'), ev('store', { skipped: 0 }),
   ev('loop_budget_exceeded', { step: 'r' }), ev('model_switched', { step: 'm', how: 'switched' }),
   ev('run_finished'),
 ];
@@ -31,7 +29,7 @@ describe('M3 Task 2: the receipt\'s fixed fields from the kinds\' events', () =>
   it('counts every variant of the moved events as before', () => {
     const r = receipt(KIND_EVENTS);
     expect({ g: r.gatesHeld, l: r.loopAttempts, v: r.verifyResults, kr: r.knowlRecalls, ks: r.knowlStores, sk: r.knowlSkipped, c: r.counts, status: r.status }).toEqual({
-      g: 3, l: 2, v: { passed: 2, failed: 4 }, kr: 3, ks: 3, sk: 3, c: undefined, status: 'done',
+      g: 3, l: 2, v: { passed: 2, failed: 4 }, kr: 0, ks: 0, sk: 0, c: undefined, status: 'done',
     });
   });
 
@@ -41,16 +39,16 @@ describe('M3 Task 2: the receipt\'s fixed fields from the kinds\' events', () =>
         "autoCardsFired": 0,
         "gatesHeld": 3,
         "guardRefusals": 0,
-        "knowlRecalls": 3,
-        "knowlSkipped": 3,
-        "knowlStores": 3,
+        "knowlRecalls": 0,
+        "knowlSkipped": 0,
+        "knowlStores": 0,
         "liveCardsDelivered": 0,
         "loopAttempts": 2,
         "readOnlyRefusals": 0,
         "status": "done",
         "totalCostUsd": 0,
         "totalRefusals": 0,
-        "totalTimeMs": 23,
+        "totalTimeMs": 14,
         "totalTurns": 0,
         "verifyResults": {
           "failed": 4,

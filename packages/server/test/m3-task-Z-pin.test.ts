@@ -101,7 +101,7 @@ async function record() {
         events: Object.keys(modelPrint),
       },
       order: served.map((k) => k.kind),
-      registry: [...NODES.keys()].filter((k) => ['phase', 'say', 'store', 'model', 'subagent', 'end'].includes(k)),   // the neighbours of the two; the other kinds' places are their own pins
+      registry: [...NODES.keys()].filter((k) => ['phase', 'say', 'model', 'subagent', 'end'].includes(k)),   // the neighbours of the two; the other kinds' places are their own pins
       // the one intended difference from HEAD: the subagent view now carries the two ows templates (the row files are gone); they are asserted on their own below
       views: served.filter((k) => ['model', 'subagent'].includes(k.kind)).map(({ rows: _rows, ...rest }) => rest),
       rows: served.find((k) => k.kind === 'subagent')?.rows,

@@ -37,12 +37,11 @@ const shape = (run: Run, h: H) => ({
 const done = (text: string) => ({ text: `${text}\nREINS: done` });
 
 describe('m1 behaviour: scripted runs', () => {
-  it('S1 phase with a guard card, say, recall and store, with and without the functions', async () => {
-    const body = '## phase one\nguard: migrations/**\n> first\n\n## say\n> hello\n\n## recall\nknowl: upload\n\n## phase use\n> use it\n\n## phase after\n> after\n\n## store\nknowl: decision';
-    const script = [done('one'), done('say'), done('used'), done('after'), { text: 'decision text\nREINS: done' }];
+  it('S1 phase with a guard card and say, with and without the functions', async () => {
+    const body = '## phase one\nguard: migrations/**\n> first\n\n## say\n> hello\n\n## phase use\n> use it\n\n## phase after\n> after';
+    const script = [done('one'), done('say'), done('used'), done('after')];
 
     const h = harness('S1', script);
-    h.hold('recall').release(['PRIOR: upload retries']);
     const withFns = new Run({ ...base(h, wf(body)), recall: h.recall, store: h.store });
     await drive(withFns);
 

@@ -87,8 +87,6 @@ describe('reins run against fake-claude', () => {
     const store = openStore(':memory:');
     const d = drive({ file: EXAMPLE, cwd: f.dir, store });
 
-    // recall degrades to a no-op with a clear line
-    await d.waitFor(/recall.*Knowl/);
     // plan: a typed line is a steer card, delivered mid-turn
     await d.waitFor(/── plan/);
     await d.waitFor(/→ Read/);

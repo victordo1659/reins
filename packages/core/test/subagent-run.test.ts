@@ -709,14 +709,6 @@ describe('a subagent step: a verify and a knowl store get the handback like a pl
     expect(parent.receivedTexts[1]).not.toContain('Result of subagent');
   });
 
-  it('a knowl store after a subagent gets the result too', async () => {
-    const { run, parent } = rig(wf([subagent(), step('store-1', 'store', { attrs: { knowl: 'decisions' } })]), [reply('found it', 0.01)], { parent: [reply('a summary', 0.01)] });
-    await go(run);
-    expect(parent.receivedTexts).toHaveLength(1);
-    expect(parent.receivedTexts[0]).toContain(HANDED);
-    expect('handback' in run.snapshot()).toBe(false);
-  });
-
   it('a verify against a step that never ran says so; against one that ran keeps the old words', async () => {
     const ghost = rig(wf([phase('a'), verify('ghost')]), [], { parent: [reply('REINS: done', 0.01), reply('ok', 0.01)] });
     await go(ghost.run);
