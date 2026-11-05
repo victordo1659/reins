@@ -19,6 +19,7 @@
     "postpack": "node pack.mjs post"
   },
   "dependencies": {
+    "@dat999zx/knowl": "5.28.1",
     "@reins/core": "0.1.0",
     "picomatch": "^4.0.2",
     "yaml": "^2.7.0"

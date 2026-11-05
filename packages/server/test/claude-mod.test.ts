@@ -42,6 +42,7 @@ describe('the claude mods', () => {
     // M3 Tasks 3 to 8: the default pack's mods (blocks, conditions, cards) load too; this test is about the engines, so it leaves the pack's rows out
     expect(mods.mods.filter((m) => m.pack !== 'default').map((m) => [m.id, m.kind, m.source, m.problems])).toEqual([
       ['agent-style-default', 'agent-style', 'bundled', []],
+      ['memory-knowl', 'memory', 'bundled', []],
       ['anthropic-messages', 'protocol', 'bundled', []],
       ['claude-code-cli', 'protocol', 'bundled', []],
       ['openai-chat', 'protocol', 'bundled', []],

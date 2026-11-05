@@ -1,0 +1,111 @@
+{
+  "version": "5.28.1",
+  "answers": {
+    "storeOk": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Successfully stored fact b0c5a1b0725e4774"
+        }
+      ]
+    },
+    "storeDuplicate": {
+      "content": [
+        {
+          "type": "text",
+          "text": "NOT STORED \u2014 this fact is already held verbatim as item f251da0ce4d1462c (\"Reins test plain note\"), so nothing was written and nothing was lost. No action needed."
+        }
+      ]
+    },
+    "storeConflict": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Error executing tool \"knowl_store\": KNOWLEDGE_CONFLICT: Reins test port alpha"
+        }
+      ],
+      "isError": true
+    },
+    "storeSupersedes": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Successfully stored fact aea68e41a43b47dd Retired the superseded predecessor b0c5a1b0725e4774 (\"Reins test port alpha\"); it is no longer active but stays queryable."
+        }
+      ]
+    },
+    "queryById": {
+      "content": [
+        {
+          "type": "text",
+          "text": "[{\"id\":\"aea68e41a43b47dd\",\"category\":\"fact\",\"title\":\"Reins test port beta\",\"content\":\"The reins test service listens on port 4200.\",\"status\":\"active\",\"freshness\":\"fresh\",\"confidence\":1,\"provenance\":\"observed\",\"tags\":[\"reins-test\"],\"source\":\"reins-test\",\"conflictKey\":\"reins.test.port\",\"createdAt\":\"2026-11-05T10:11:53.772Z\",\"updatedAt\":\"2026-11-05T10:11:53.772Z\"}]"
+        }
+      ]
+    },
+    "update": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Successfully updated item aea68e41a43b47dd (fresh)"
+        }
+      ]
+    },
+    "queryList": {
+      "content": [
+        {
+          "type": "text",
+          "text": "[{\"id\":\"aea68e41a43b47dd\",\"category\":\"fact\",\"title\":\"Reins test port beta\",\"content\":\"The reins test service listens on port 4200.\",\"freshness\":\"fresh\",\"confidence\":1,\"tags\":[\"reins-test\"],\"score\":\"uncalibrated (not embedded)\"}]"
+        }
+      ]
+    },
+    "queryDefault": {
+      "content": [
+        {
+          "type": "text",
+          "text": "[{\"id\":\"f251da0ce4d1462c\",\"category\":\"fact\",\"title\":\"Reins test plain note\",\"content\":\"A plain note that holds no exclusive key.\",\"freshness\":\"fresh\",\"confidence\":1,\"tags\":[\"reins-test\"],\"score\":\"uncalibrated (not embedded)\"}]"
+        }
+      ]
+    },
+    "feedback": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Recorded feedback for aea68e41a43b47dd:\n\n{\n  \"id\": \"9b388ac01b4d442b\",\n  \"itemId\": \"aea68e41a43b47dd\",\n  \"queryFingerprint\": null,\n  \"retrievedAt\": \"2026-11-05T10:11:58.559Z\",\n  \"surface\": \"feedback\",\n  \"rank\": 0,\n  \"useful\": true\n}"
+        }
+      ]
+    },
+    "timeline": {
+      "content": [
+        {
+          "type": "text",
+          "text": "[{\"id\":\"ab14a8d4d5b241b0\",\"knowledgeItemId\":\"aea68e41a43b47dd\",\"content\":\"The reins test service listens on port 4200.\",\"validFrom\":\"2026-11-05T10:11:53.772Z\",\"recordedAt\":\"2026-11-05T10:11:53.772Z\",\"confidence\":1}]"
+        }
+      ]
+    },
+    "context": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"sections\":[{\"name\":\"Pinned constraints\",\"items\":[],\"estimatedTokens\":0},{\"name\":\"Relevant knowledge\",\"items\":[{\"category\":\"fact\",\"title\":\"Reins test plain note\",\"content\":\"A plain note that holds no exclusive key.\",\"namespace\":\"project\"},{\"category\":\"fact\",\"title\":\"Reins test port beta\",\"content\":\"The reins test service listens on port 4200.\",\"namespace\":\"project\"}],\"estimatedTokens\":65}],\"estimatedTokens\":65}"
+        }
+      ]
+    },
+    "notFound": {
+      "content": [
+        {
+          "type": "text",
+          "text": "No knowledge item \"nope\" in this repo's store. Ids must be given in full -- a truncated one matches nothing."
+        }
+      ],
+      "isError": true
+    },
+    "tagsAnd": {
+      "content": [
+        {
+          "type": "text",
+          "text": "[{\"id\":\"4be631c60b234f6e\",\"category\":\"fact\",\"title\":\"Reins test tags both\",\"content\":\"This item has both tags: tag-one and tag-two.\",\"freshness\":\"fresh\",\"confidence\":1,\"tags\":[\"tag-one\",\"tag-two\"],\"score\":0.927,\"cosine\":0.932}]"
+        }
+      ]
+    }
+  }
+}
