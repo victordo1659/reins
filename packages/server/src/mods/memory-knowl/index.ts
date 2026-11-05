@@ -1,2 +1,389 @@
-// The Knowl memory backend (W3). Registers the backend factory; until the backend lands it registers nothing.
-export default function activate(): void { /* the backend registers here */ }
+// The Knowl memory backend (W3). One `knowl serve` child per project store, kept in a small pool; the typed calls live in client.ts.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { MemoryBackend, MemoryCan, MemoryHealth, MemoryHost, MemoryItem, MemoryLimits, MemoryScope, ModApi } from '../types.js';
+import { enumOf, openClient, query, queryOne, timeline, ToolError, update, type Client, type QueryRow } from './client.js';
+
+const NEED_GIT = 'Memory needs a git repository here.';
+const OTHER_STORE = "This note is in another store; Reins edits only this project's notes.";
+const HANDSHAKE_MS = 30_000;
+const STOP_WAIT_MS = 3000;
+const WINDOW_MS = 10 * 60_000;
+/** The wait after the first and the second failure inside the window; the third needs Restart. */
+const BACKOFF_MS = [1000, 5000];
+const SEEN_MAX = 5000;
+
+interface Mod { knowl: { range: string; need: string[]; use: { feedback?: string; history?: string } } }
+type Found = { root: string; key: string } | { words: string };
+interface Slot {
+  root: string; key: string; scaffold: boolean;
+  state: MemoryHealth['state']; words?: string; version?: string;
+  can: MemoryCan[]; kinds: string[]; statuses: string[];
+  child?: ChildProcessWithoutNullStreams; client?: Client; exited?: Promise<void>; gone: boolean;
+  starting?: Promise<MemoryHealth>;
+  stopping: boolean;
+  idle?: ReturnType<typeof setTimeout>;
+  used: number;
+  failures: number[]; retryAt: number;
+  notice?: string;
+}
+
+const parts = (v: string): number[] => v.split('-')[0]!.split('.').map((n) => parseInt(n, 10) || 0);
+function cmp(a: string, b: string): number {
+  const x = parts(a);
+  const y = parts(b);
+  for (let i = 0; i < 3; i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d; }
+  return 0;
+}
+/** `range` is space separated comparisons of `x.y.z`: `>=5.28.1 <6.0.0`. */
+function inRange(v: string, range: string): boolean {
+  return range.split(/\s+/).filter(Boolean).every((t) => {
+    const m = /^(>=|<=|>|<|=)?(.+)$/.exec(t)!;
+    const c = cmp(v, m[2]!);
+    if (m[1] === '>=') return c >= 0;
+    if (m[1] === '>') return c > 0;
+    if (m[1] === '<=') return c <= 0;
+    if (m[1] === '<') return c < 0;
+    return c === 0;
+  });
+}
+const said = (e: unknown): string => String(e instanceof Error ? e.message : e).split('\n')[0]!.slice(0, 200);
+const real = (p: string): string => { try { return fs.realpathSync.native(p); } catch { return p; } };
+const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
+const has = (p: string): boolean => fs.existsSync(p);
+function up(from: string, test: (dir: string) => boolean): string | undefined {
+  let d = from;
+  for (;;) {
+    if (test(d)) return d;
+    const p = path.dirname(d);
+    if (p === d) return undefined;
+    d = p;
+  }
+}
+/** The main checkout of a folder holding a `.git` entry: itself, unless `.git` is the file of a linked worktree. */
+function mainCheckout(dir: string): string {
+  try {
+    const g = path.join(dir, '.git');
+    if (fs.statSync(g).isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(g, 'utf8'));
+      if (m) {
+        const gitDir = path.resolve(dir, m[1]!.trim());
+        const common = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim());
+        if (path.basename(common) === '.git') return real(path.dirname(common));
+      }
+    }
+  } catch { /* not a linked worktree */ }
+  return dir;
+}
+const isOwn = (r: QueryRow): boolean => r.namespace === undefined || r.namespace === 'project';
+function itemOf(r: QueryRow, own: boolean): MemoryItem {
+  return {
+    id: r.id, kind: r.category, title: r.title, text: r.content,
+    ...(r.truncated ? { cut: true as const } : {}),
+    own,
+    ...(own ? {} : { store: r.namespace ?? 'another store' }),
+    ...(r.tags?.includes('reins') ? { byReins: true } : {}),
+    ...(r.affectedPaths?.length ? { paths: r.affectedPaths } : {}),
+  };
+}
+
+export function knowlBackend(host: MemoryHost): MemoryBackend {
+  const pool = new Map<string, Slot>();
+  const found = new Map<string, Found>();
+  const seen = new Map<string, Set<string>>();
+  let limits: MemoryLimits = { maxProjects: 4, idleMinutes: 30 };
+  let entry: string | undefined;
+  let mod: Mod | undefined;
+  const guardFile = path.join(host.home, 'memory-knowl.json');
+
+  const modJson = (): Mod => (mod ??= JSON.parse(fs.readFileSync(new URL('./mod.json', import.meta.url), 'utf8')) as Mod);
+  const entryPath = (): string => {
+    if (!entry) entry = path.join(path.dirname(createRequire(import.meta.url).resolve('@dat999zx/knowl/package.json')), 'dist', 'index.js');
+    return entry;
+  };
+  const guard = (): Record<string, string> => {
+    try { const v = JSON.parse(fs.readFileSync(guardFile, 'utf8')); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+  };
+
+  /** Steps 1 to 3 of the store root; cached per folder until Restart. */
+  function resolve(cwd: string): Found {
+    const hit = found.get(cwd);
+    if (hit) return hit;
+    const env = host.helperEnv();
+    const start = real(cwd);
+    const configured = (d: string) => has(path.join(d, '.knowl', 'config.json'));
+    const git = up(start, (d) => has(path.join(d, '.git')));
+    const main = git ? mainCheckout(git) : undefined;
+    let root = up(start, configured);
+    if (!root && git && main !== git) root = up(main!, configured);
+    if (!root && main && env.KNOWL_DISABLE_SERVE_AUTO_INIT !== '1' && !has(path.join(main, '.knowl', 'skill-trust.json'))) root = main;
+    let r: Found = { words: NEED_GIT };
+    if (root) {
+      const home = real(env.KNOWL_HOME ?? path.join(env.HOME ?? env.USERPROFILE ?? os.homedir(), '.knowl'));
+      if (fold(real(path.join(root, '.knowl'))) !== fold(home)) r = { root, key: fold(root) };
+    }
+    found.set(cwd, r);
+    return r;
+  }
+  const seenOf = (key: string): Set<string> => {
+    let s = seen.get(key);
+    if (!s) seen.set(key, (s = new Set()));
+    return s;
+  };
+  const remember = (key: string, id: string): void => {
+    const s = seenOf(key);
+    s.delete(id);
+    s.add(id);
+    if (s.size > SEEN_MAX) s.delete(s.values().next().value as string);
+  };
+
+  const view = (s: Slot): MemoryHealth => ({
+    state: s.state,
+    ...(s.words ? { words: s.words } : {}),
+    ...(s.version ? { version: s.version } : {}),
+    can: s.can, kinds: s.kinds, statuses: s.statuses,
+  });
+  const bare = (state: MemoryHealth['state'], words?: string): MemoryHealth => ({ state, ...(words ? { words } : {}), can: [], kinds: [], statuses: [] });
+
+  /** Ends stdin, waits for the child, kills its tree after 3 s. Resolves only once the child has closed. */
+  async function kill(s: Slot): Promise<void> {
+    const { child, exited } = s;
+    if (!child || !exited || s.gone) return;
+    try { if (s.client) s.client.close(); else child.stdin.end(); } catch { /* already closed */ }
+    const t = setTimeout(() => host.killTree(child.pid, host.helperEnv()), STOP_WAIT_MS);
+    try { await exited; } finally { clearTimeout(t); }
+  }
+  /** A deliberate stop: the slot leaves the pool and is not a failure. */
+  async function halt(s: Slot): Promise<void> {
+    s.stopping = true;
+    clearTimeout(s.idle);
+    if (pool.get(s.key) === s) pool.delete(s.key);
+    s.state = 'stopped';
+    await kill(s);
+  }
+  function fail(s: Slot, words: string): void {
+    if (s.stopping) return;
+    const at = Date.now();
+    s.state = 'error';
+    s.client = undefined;
+    s.failures = [...s.failures.filter((t) => at - t < WINDOW_MS), at];
+    const wait = BACKOFF_MS[s.failures.length - 1];
+    s.retryAt = wait === undefined ? Infinity : at + wait;
+    s.words = wait === undefined ? `${words} Memory starts again only when you choose Restart.` : words;
+    clearTimeout(s.idle);
+    void kill(s);
+  }
+  function touch(s: Slot): void {
+    s.used = Date.now();
+    clearTimeout(s.idle);
+    s.idle = setTimeout(() => { void halt(s); }, limits.idleMinutes * 60_000);
+    s.idle.unref?.();
+  }
+
+  async function handshake(s: Slot): Promise<MemoryHealth> {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(new Error('Memory did not start within 30 seconds.')), HANDSHAKE_MS);
+    try {
+      const client = await openClient(s.child!, ac.signal);
+      if (s.stopping) return bare('stopped');
+      const { range, need, use } = modJson().knowl;
+      const names = new Set(client.tools.map((t) => t.name));
+      const v = client.serverVersion;
+      const refuse = (words: string): MemoryHealth => {
+        s.state = 'unsupported';
+        s.words = words;
+        s.version = v;
+        void kill(s);
+        return view(s);
+      };
+      if (!inRange(v, range)) return refuse(`Memory is off: this Knowl (${v}) is not a version Reins can use. Reins needs a Knowl in ${range}.`);
+      const lacks = need.find((n) => !names.has(n));
+      if (lacks) return refuse(`Memory is off: this Knowl (${v}) lacks ${lacks}. Reins needs a Knowl in ${range}.`);
+      const record = guard();
+      const last = record[s.key];
+      if (last && cmp(v, last) < 0) return refuse(`This project's memory was last opened by Knowl ${last}; the Knowl Reins uses (${v}) is older. Choose your installed Knowl in Settings or update Reins.`);
+      if (!last || cmp(v, last) > 0) {
+        try { fs.mkdirSync(host.home, { recursive: true }); fs.writeFileSync(guardFile, JSON.stringify({ ...record, [s.key]: v }, null, 2)); } catch { /* the guard is best effort */ }
+      }
+      s.client = client;
+      s.version = v;
+      s.can = ['recall', 'edit', 'hide', ...(use.history && names.has(use.history) ? ['history' as const] : [])];
+      s.kinds = enumOf(client.tools, 'knowl_store', 'category');
+      s.statuses = enumOf(client.tools, 'knowl_update', 'status');
+      s.state = 'ready';
+      s.words = undefined;
+      if (s.scaffold) s.notice = `Memory started a store in ${path.join(s.root, '.knowl')} for this project.`;
+      touch(s);
+      void client.exited.then(() => { if (s.state === 'ready' && !s.stopping) fail(s, 'Memory stopped while answering.'); });
+      return view(s);
+    } catch (e) {
+      if (s.stopping) return bare('stopped');
+      fail(s, said(e));
+      return view(s);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function open(r: { root: string; key: string }, failures: number[]): Slot {
+    const s: Slot = { root: r.root, key: r.key, scaffold: !has(path.join(r.root, '.knowl', 'config.json')), state: 'starting', can: [], kinds: [], statuses: [], gone: false, stopping: false, used: Date.now(), failures, retryAt: 0 };
+    pool.set(r.key, s);
+    try {
+      const env = { ...host.helperEnv(), KNOWL_NO_UPDATE_CHECK: '1', KNOWL_SKIP_MODEL_DOWNLOAD: '1' };
+      s.child = host.spawnNode([entryPath(), 'serve', '--host', 'reins'], { cwd: r.root, env });
+      s.exited = new Promise<void>((ok) => {
+        s.child!.once('close', () => { s.gone = true; ok(); });
+        s.child!.once('error', () => { s.gone = true; ok(); });
+      });
+      s.starting = handshake(s);
+    } catch (e) {
+      s.starting = Promise.resolve((fail(s, said(e)), view(s)));
+    }
+    const live = [...pool.values()].filter((o) => o.state === 'starting' || o.state === 'ready');
+    while (live.length > limits.maxProjects) {
+      const old = live.filter((o) => o !== s).sort((a, b) => a.used - b.used)[0];
+      if (!old) break;
+      live.splice(live.indexOf(old), 1);
+      void halt(old);
+    }
+    return s;
+  }
+
+  const waitOn = (s: Slot, signal: AbortSignal): Promise<MemoryHealth> => new Promise((ok) => {
+    const early = () => ok(view(s));
+    if (signal.aborted) return early();
+    signal.addEventListener('abort', early, { once: true });
+    void s.starting!.then((h) => { signal.removeEventListener('abort', early); ok(h); });
+  });
+  /** The handshake's answer; the one-time notice goes out with the first ready answer. */
+  function handOut(s: Slot, h: MemoryHealth): MemoryHealth {
+    if (h.state !== 'ready' || !s.notice) return h;
+    const notice = s.notice;
+    s.notice = undefined;
+    return { ...h, notice };
+  }
+
+  async function start(scope: MemoryScope, signal: AbortSignal): Promise<MemoryHealth> {
+    try {
+      const r = resolve(scope.cwd);
+      if ('words' in r) return bare('unsupported', r.words);
+      const s = pool.get(r.key);
+      if (s?.state === 'ready') { touch(s); return handOut(s, view(s)); }
+      if (s?.state === 'starting') return handOut(s, await waitOn(s, signal));
+      if (s?.state === 'unsupported') return view(s);
+      if (s?.state === 'error' && Date.now() < s.retryAt) return view(s);
+      const n = open(r, s?.failures ?? []);
+      return handOut(n, await waitOn(n, signal));
+    } catch (e) {
+      return bare('error', said(e));
+    }
+  }
+  /** A ready client for a call, starting the child when needed. */
+  async function ready(scope: MemoryScope, signal?: AbortSignal): Promise<{ s: Slot; c: Client }> {
+    const h = await start(scope, signal ?? new AbortController().signal);
+    const r = resolve(scope.cwd);
+    const s = 'key' in r ? pool.get(r.key) : undefined;
+    if (h.state !== 'ready' || !s?.client) throw new Error(h.words ?? 'Memory is not ready.');
+    touch(s);
+    return { s, c: s.client };
+  }
+  const ownIds = (s: Slot, rows: QueryRow[]): MemoryItem[] => rows.map((r) => {
+    const own = isOwn(r);
+    if (own) remember(s.key, r.id);
+    return itemOf(r, own);
+  });
+  const mustBeOwn = (s: Slot, id: string): void => { if (!seenOf(s.key).has(id)) throw new Error(OTHER_STORE); };
+
+  return {
+    id: 'memory-knowl',
+    label: 'Knowl',
+    settings: [],
+    check: () => undefined,
+    configure(_values, l) { limits = l; },
+    start,
+    async health(scope) {
+      const r = resolve(scope.cwd);
+      if ('words' in r) return bare('unsupported', r.words);
+      const s = pool.get(r.key);
+      return s ? view(s) : bare('stopped');
+    },
+    async stopUnused(openCwds) {
+      const keep = new Set(openCwds.map((c) => resolve(c)).flatMap((r) => ('key' in r ? [r.key] : [])));
+      await Promise.all([...pool.values()].filter((s) => !keep.has(s.key)).map((s) => halt(s)));
+    },
+    async stopAll() {
+      await Promise.all([...pool.values()].map((s) => halt(s)));
+    },
+    pack: async () => ({ text: '', tokens: 0, titles: [] }),
+    async recall(scope, q, signal) {
+      const { s, c } = await ready(scope, signal);
+      const rows = await query(c, { query: q.text.slice(0, 500), limit: Math.min(25, 3 * q.limit) }, signal);
+      return ownIds(s, rows.filter(isOwn)).slice(0, q.limit);
+    },
+    async list(scope, q) {
+      const { s, c } = await ready(scope);
+      const ask = (status?: string) => query(c, { ...(q.text ? { query: q.text.slice(0, 500) } : {}), ...(q.byReins ? { tags: ['reins'] } : {}), ...(status ? { status } : {}), limit: Math.min(25, q.limit) });
+      let rows = await ask();
+      if (q.hidden) {
+        const ids = new Set(rows.map((r) => r.id));
+        rows = [...rows, ...(await ask('archived')).filter((r) => !ids.has(r.id))];
+      }
+      if (q.kind) rows = rows.filter((r) => r.category === q.kind);
+      return ownIds(s, rows);
+    },
+    async get(scope, id) {
+      const { s, c } = await ready(scope);
+      let full;
+      try { full = await queryOne(c, id); } catch (e) {
+        if (e instanceof ToolError && /^No knowledge item/.test(e.message)) return undefined;
+        throw e;
+      }
+      if (!full) return undefined;
+      const runTag = full.tags?.find((t) => t.startsWith('run:'));
+      const item: MemoryItem & { history?: Array<{ at: string; text: string }> } = {
+        ...itemOf(full, seenOf(s.key).has(id)),
+        status: full.status,
+        ...(full.updatedAt ? { updated: full.updatedAt } : {}),
+        ...(full.source ? { source: full.source } : {}),
+        ...(runTag ? { runId: runTag.slice(4) } : {}),
+      };
+      if (s.can.includes('history')) item.history = (await timeline(c, id)).entries;
+      return item;
+    },
+    write: async () => ({ skipped: 'Memory cannot write yet.' }),
+    async edit(scope, id, patch) {
+      const { s, c } = await ready(scope);
+      mustBeOwn(s, id);
+      await update(c, { id, ...(patch.title !== undefined ? { title: patch.title } : {}), ...(patch.text !== undefined ? { content: patch.text } : {}), ...(patch.kind !== undefined ? { category: patch.kind } : {}) });
+    },
+    async hide(scope, id, hidden) {
+      const { s, c } = await ready(scope);
+      mustBeOwn(s, id);
+      await update(c, { id, status: hidden ? 'archived' : 'active' });
+    },
+    writeTools: [],
+    settingsLines: async () => [],
+    actions: () => [{ id: 'restart', label: 'Restart' }],
+    async act(id, scope) {
+      if (id !== 'restart') return { words: 'Memory does not know that action.' };
+      found.clear();
+      if (!scope) {
+        await Promise.all([...pool.values()].map((s) => halt(s)));
+        return { words: 'Memory will start again on the next turn.' };
+      }
+      const r = resolve(scope.cwd);
+      const old = 'key' in r ? pool.get(r.key) : undefined;
+      if (old) await halt(old);
+      const h = await start(scope, new AbortController().signal);
+      return { words: h.state === 'ready' ? 'Memory restarted.' : (h.words ?? 'Memory could not restart.') };
+    },
+    doctor: async () => [],
+  };
+}
+
+export default function activate(api: Pick<ModApi, 'registerMemory'>): void {
+  api.registerMemory((host) => knowlBackend(host));
+}

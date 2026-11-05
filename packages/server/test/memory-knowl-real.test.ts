@@ -126,9 +126,13 @@ describe.skipIf(!bundledEntry)('the bundled Knowl, real process', () => {
     // Recorded as observed on 5.28.1 (the spec assumed a `namespace` on every row): a global note comes back in the same
     // list as the project's notes and NO row carries a namespace, so the client cannot tell whose a row is.
     expect((await c.call('knowl_store', { category: 'fact', title: 'Reins test global note', content: 'A global note about the reins test.', namespace: 'global' })).isError).toBeUndefined();
-    const layered = await query(c, { query: 'reins test', limit: 10 });
-    expect(layered.map((r) => r.title)).toContain('Reins test global note');
-    expect(layered.every((r) => r.namespace === undefined)).toBe(true);
+    // The raw default read layers the global store in and labels nothing: the reason client.query() sends explain:true.
+    const rawText = String((await c.call('knowl_query', { query: 'reins test', limit: 10 })).content?.[0]?.text ?? '');
+    expect(rawText).toContain('Reins test global note');
+    expect(JSON.parse(rawText).every((r: { namespace?: string }) => r.namespace === undefined)).toBe(true);
+    // client.query() is the single-store read: the global note never comes back, with text or without.
+    expect((await query(c, { query: 'reins test', limit: 10 })).map((r) => r.title)).not.toContain('Reins test global note');
+    expect((await query(c, { limit: 25 })).map((r) => r.title)).not.toContain('Reins test global note');
     expect(() => checkCall(c.tools, 'knowl_query', { query: 'x' })).not.toThrow();
     if (RECORD) save(ANSWERS_FILE, { version: c.serverVersion, answers: seen });
     c.close();
