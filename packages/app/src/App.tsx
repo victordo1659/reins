@@ -15,6 +15,7 @@ import { FirstRun } from './FirstRun.js';
 import { cardsOf, type ChooserEntry, type PackRow } from './firstRunCards.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
 import type { Engines } from './ProviderBanner.js';
+import { MemoryPage } from './MemoryPage.js';
 import { Providers } from './Providers.js';
 import { Rail } from './Rail.js';
 import { Agents, AgentsSide } from './AgentBoard.js';
@@ -322,7 +323,7 @@ export function App() {
     if (t !== tab) onState(sess.cwd, { tab: t });
   };
 
-  const goSide = (s: Side) => { if (s === 'agents') { if (!leave()) return; dirty.current = false; } setSettings(false); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(false); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
   // What the command bar offers. What does not apply is left out: a playbook needs an idle session, a step needs the Playbook open.
   const commands = (): Cmd[] => {
@@ -365,6 +366,8 @@ export function App() {
         <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => void newSession()} onError={flash}
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
+      ) : side === 'memory' ? (
+        <MemoryPage sessions={Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd }))} onSettings={() => { if (leave()) setSettings(true); }} onOpen={select} />
       ) : sess ? (
         <Chat
           key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}

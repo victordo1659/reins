@@ -6,6 +6,7 @@ const PATHS = {
   chat: <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A1.5 1.5 0 0 1 4 14.5z" />,
   agents: <><rect x="3.5" y="4" width="17" height="5" rx="1.6" /><rect x="3.5" y="11" width="17" height="5" rx="1.6" /><path d="M7 20h10" /></>,
   book: <><rect x="4" y="4" width="7" height="7" rx="1.8" /><rect x="13" y="13" width="7" height="7" rx="1.8" /><path d="M7.5 11v2.5a2 2 0 0 0 2 2H13" /></>,
+  mem: <><path d="M6 3.5h9l4 4V20.5H6z" /><path d="M9 11.5h7M9 15.5h5" /></>,
   gear: <><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></>,
   moon: <path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z" />,
   sun: <><circle cx="12" cy="12" r="3.5" /><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M18 6l-1.4 1.4M7.4 16.6 6 18" /></>,

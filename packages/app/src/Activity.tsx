@@ -1,12 +1,13 @@
 import { Icon, type IconName } from './icons.js';
 import type { Theme } from './theme.js';
 
-export type Side = 'sessions' | 'playbooks' | 'agents';
+export type Side = 'sessions' | 'playbooks' | 'agents' | 'memory';
 
 const VIEWS: Array<{ side: Side; label: string; icon: IconName }> = [
   { side: 'sessions', label: 'Sessions', icon: 'chat' },
   { side: 'playbooks', label: 'Playbooks', icon: 'book' },
   { side: 'agents', label: 'Agents', icon: 'agents' },
+  { side: 'memory', label: 'Memory', icon: 'mem' },
 ];
 
 /** The activity bar: the views at the top, the theme and Settings at the bottom. `side` is undefined while Settings is showing. */

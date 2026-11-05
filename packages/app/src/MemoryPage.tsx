@@ -1,0 +1,242 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import type { MemoryCan, MemoryItem } from '@reins/server/mods/types.js';
+import type { MemoryView } from '@reins/server/memory.js';
+import { get, post, put } from './api.js';
+import './memory-page.css';
+
+type Detail = MemoryItem & { history?: Array<{ at: string; text: string }> };
+
+const CONFIRM = 'Hide this from recall? It stays in history and you can show it again.';
+const LIST_MAX = 25;
+const POLLS = 30;
+const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** "What Reins remembers" (spec 6.1). Every kind, status and store word comes from the served data; none is written here. */
+export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{ id: string; cwd: string }>; onSettings: () => void; onOpen: (sessionId: string) => void }) {
+  const folders = [...new Set(sessions.map((s) => s.cwd))];
+  const [picked, setPicked] = useState('');
+  const cwd = folders.includes(picked) ? picked : folders[0] ?? '';
+  const [view, setView] = useState<MemoryView>();
+  const [reload, setReload] = useState(0);
+  const polls = useRef(0);
+  const [text, setText] = useState('');
+  const [q, setQ] = useState('');
+  const [kind, setKind] = useState('');
+  const [hiddenToo, setHiddenToo] = useState(false);
+  const [byReins, setByReins] = useState(false);
+  const [rows, setRows] = useState<{ items: MemoryItem[]; more: boolean }>();
+  const [listWords, setListWords] = useState('');
+  const [only, setOnly] = useState<Set<string>>(new Set());   // ids that only the hidden-too list holds: the hidden ones
+  const [moved, setMoved] = useState<Record<string, boolean>>({});   // hidden or shown on this page since the list was read
+  const [sel, setSel] = useState<string>();
+  const [item, setItem] = useState<Detail>();
+  const [again, setAgain] = useState(0);
+  const [edit, setEdit] = useState<{ title: string; text: string; kind: string }>();
+  const [words, setWords] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [acted, setActed] = useState('');
+  const [listed, setListed] = useState(0);
+  const query = `cwd=${encodeURIComponent(cwd)}`;
+
+  useEffect(() => { polls.current = 0; setView(undefined); setRows(undefined); setSel(undefined); }, [cwd]);
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    get<MemoryView>(`/api/memory${cwd ? `?${query}` : ''}`).then((v) => {
+      if (!live) return;
+      setView(v);
+      if (v.health?.state === 'starting' && polls.current++ < POLLS) timer = setTimeout(() => setReload((n) => n + 1), 1000);
+    }, () => undefined);
+    return () => { live = false; clearTimeout(timer); };
+  }, [cwd, reload]);
+
+  useEffect(() => { const t = setTimeout(() => setQ(text), 250); return () => clearTimeout(t); }, [text]);
+
+  const ready = view?.on === true && view.health?.state === 'ready' && cwd !== '';
+  useEffect(() => {
+    if (!ready) return;
+    let live = true;
+    const base = `/api/memory/items?${query}${q ? `&q=${encodeURIComponent(q)}` : ''}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}${byReins ? '&by=reins' : ''}&limit=${LIST_MAX}`;
+    type Page = { items: MemoryItem[]; more: boolean };
+    Promise.all([get<Page>(hiddenToo ? `${base}&hidden=1` : base), hiddenToo ? get<Page>(base) : Promise.resolve(undefined)]).then(([all, shown]) => {
+      if (!live) return;
+      setRows(all);
+      setOnly(shown ? new Set(all.items.map((i) => i.id).filter((id) => !shown.items.some((s) => s.id === id))) : new Set());
+      setMoved({});
+      setListWords('');
+    }, (e) => { if (live) { setRows(undefined); setListWords(say(e)); } });
+    return () => { live = false; };
+  }, [ready, cwd, q, kind, byReins, hiddenToo, listed]);
+
+  useEffect(() => { setEdit(undefined); setAsking(false); setWords(''); if (sel === undefined) setItem(undefined); }, [sel, cwd]);
+  useEffect(() => {
+    if (sel === undefined) return;
+    let live = true;
+    get<{ item: Detail }>(`/api/memory/items/${encodeURIComponent(sel)}?${query}`).then((r) => { if (live) setItem(r.item); }, (e) => { if (live) { setItem(undefined); setWords(say(e)); } });
+    return () => { live = false; };
+  }, [sel, cwd, again]);
+
+  const isHidden = (id: string) => moved[id] ?? only.has(id);
+  const can = (c: MemoryCan) => view?.health?.can.includes(c) === true;
+  const kinds = view?.health?.kinds ?? [];
+  const restart = view?.actions.find((a) => a.id === 'restart');
+
+  const onList = (e: KeyboardEvent<HTMLUListElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="option"]')];
+    const at = all.indexOf(e.target as HTMLElement);
+    if (at < 0) return;
+    e.preventDefault();
+    all[Math.min(all.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+  };
+  const save = async () => {
+    if (!item || !edit) return;
+    const patch: Record<string, string> = {};
+    for (const k of ['title', 'text', 'kind'] as const) if (edit[k] !== item[k]) patch[k] = edit[k];
+    if (Object.keys(patch).length === 0) { setEdit(undefined); return; }
+    try {
+      await put(`/api/memory/items/${encodeURIComponent(item.id)}`, { cwd, ...patch });
+      setEdit(undefined); setWords('Saved.'); setAgain((n) => n + 1); setListed((n) => n + 1);
+    } catch (e) { setWords(say(e)); }
+  };
+  const hide = async (hidden: boolean) => {
+    if (!item) return;
+    setAsking(false);
+    try {
+      await post(`/api/memory/items/${encodeURIComponent(item.id)}/hide`, { cwd, hidden });
+      setMoved((m) => ({ ...m, [item.id]: hidden })); setWords('');
+    } catch (e) { setWords(say(e)); }
+  };
+  const act = async (id: string) => {
+    try {
+      const r = await post<{ words: string }>(`/api/memory/actions/${id}`, { cwd });
+      setActed(r.words);
+    } catch (e) { setActed(say(e)); }
+    polls.current = 0; setReload((n) => n + 1);
+  };
+
+  const health = view?.health;
+  const head = (
+    <>
+      <h2>What Reins remembers</h2>
+      <label className="memp-field">Folder
+        <select value={cwd} onChange={(e) => setPicked(e.target.value)}>{folders.map((f) => <option key={f} value={f}>{f}</option>)}</select>
+      </label>
+    </>
+  );
+  const problem = (
+    <>
+      {health?.words !== undefined && <p>{health.words}</p>}
+      <div className="memp-row">
+        {restart && <button type="button" onClick={() => void act(restart.id)}>{restart.label}</button>}
+        <button type="button" onClick={onSettings}>Settings</button>
+      </div>
+      {acted !== '' && <p role="status">{acted}</p>}
+    </>
+  );
+
+  let body;
+  if (!view) body = <p className="hint">Loading memory...</p>;
+  else if (!view.backend) body = <p className="hint">{view.words ?? 'No memory is available.'}</p>;
+  else if (!view.on) body = <><p>Memory is off. Turn it on in Settings.</p><div className="memp-row"><button type="button" onClick={onSettings}>Settings</button></div></>;
+  else if (cwd === '') body = <p className="hint">Start a session to see what Reins remembers in its folder.</p>;
+  else if (health?.state === 'starting') body = null;
+  else if (!ready) body = problem;
+  else {
+    const items = rows?.items ?? [];
+    const filtered = q !== '' || kind !== '' || byReins || hiddenToo;
+    body = (
+      <>
+        <div className="memp-filters">
+          <label className="memp-field">Search notes
+            <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search notes..." />
+          </label>
+          <label className="memp-field">Kind
+            <select value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">any</option>
+              {kinds.map((k) => <option key={k} value={k}>{k}</option>)}
+            </select>
+          </label>
+          <label className="memp-field"><input type="checkbox" checked={hiddenToo} onChange={(e) => setHiddenToo(e.target.checked)} /> Hidden too</label>
+          <fieldset className="memp-field">
+            <legend>Written by</legend>
+            <label><input type="radio" name="memp-by" checked={byReins} onChange={() => setByReins(true)} /> Reins</label>
+            <label><input type="radio" name="memp-by" checked={!byReins} onChange={() => setByReins(false)} /> anyone</label>
+          </fieldset>
+        </div>
+        {listWords !== '' && <p role="alert" className="bad">{listWords}</p>}
+        {rows && items.length === 0 && <p className="hint">{filtered ? 'No notes match.' : 'Nothing remembered here yet.'}</p>}
+        <ul role="listbox" aria-label="Notes" className="memp-list" onKeyDown={onList}>
+          {items.map((it, i) => (
+            <li
+              key={it.id} role="option" aria-selected={sel === it.id} tabIndex={i === 0 ? 0 : -1} className={`memp-opt${sel === it.id ? ' pick' : ''}`}
+              onClick={() => setSel(it.id)} onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); setSel(it.id); } }}
+            >
+              <span className="memp-kind">{it.kind}</span>
+              <span className="memp-title">{it.title}</span>
+              {it.byReins && <span className="memp-tag">Reins</span>}
+              {isHidden(it.id) && <span className="memp-tag">Hidden</span>}
+              <span className="memp-where">{it.own ? 'this project' : `${it.store ?? 'another store'} (read only)`}</span>
+            </li>
+          ))}
+        </ul>
+        {rows?.more && <p className="hint">Showing {LIST_MAX}. Narrow the search to see others.</p>}
+        {item && (
+          <section role="region" aria-label={item.title} className="memp-detail">
+            <div className="memp-row">
+              <h3>{item.title}</h3>
+              {item.own && !edit && (
+                <>
+                  {can('edit') && <button type="button" onClick={() => setEdit({ title: item.title, text: item.text, kind: item.kind })}>Edit</button>}
+                  {can('hide') && !asking && (isHidden(item.id) ? <button type="button" onClick={() => void hide(false)}>Show again</button> : <button type="button" onClick={() => setAsking(true)}>Hide</button>)}
+                </>
+              )}
+            </div>
+            {asking && (
+              <div role="group" aria-label="Hide this note" className="memp-confirm">
+                <p>{CONFIRM}</p>
+                <button type="button" onClick={() => void hide(true)}>Hide</button>
+                <button type="button" onClick={() => setAsking(false)}>Cancel</button>
+              </div>
+            )}
+            <p className="memp-meta">
+              {[item.kind, item.status, item.updated && `updated ${item.updated}`, (item.byReins || item.agent || item.runId) && `by ${[item.byReins ? 'Reins' : '', item.agent, item.runId && `run ${item.runId}`].filter(Boolean).join(', ')}`, item.source].filter(Boolean).join(', ')}
+            </p>
+            {edit ? (
+              <form className="memp-edit" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+                <label className="memp-field">Title<input value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></label>
+                <label className="memp-field">Text<textarea rows={8} value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} /></label>
+                <label className="memp-field">Kind
+                  <select value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })}>
+                    {(kinds.includes(edit.kind) ? kinds : [edit.kind, ...kinds]).map((k) => <option key={k} value={k}>{k}</option>)}
+                  </select>
+                </label>
+                <div className="memp-row">
+                  <button type="submit">Save</button>
+                  <button type="button" onClick={() => { setEdit(undefined); setWords(''); }}>Cancel</button>
+                </div>
+              </form>
+            ) : <p className="memp-text">{item.text}{item.cut && ' (cut short)'}</p>}
+            {item.paths && item.paths.length > 0 && <p className="memp-meta">Files: {item.paths.join(', ')}</p>}
+            {item.session && sessions.some((s) => s.id === item.session) && <button type="button" onClick={() => onOpen(item.session!)}>Open session</button>}
+            {can('history') && item.history && item.history.length > 0 && (
+              <details>
+                <summary>History ({item.history.length})</summary>
+                <ul className="memp-history">{item.history.map((h, i) => <li key={i}><b>{h.at}</b> {h.text}</li>)}</ul>
+              </details>
+            )}
+          </section>
+        )}
+        <p role="status" className={words === 'Saved.' ? 'hint' : 'bad'}>{words}</p>
+      </>
+    );
+  }
+
+  return (
+    <main className="chat memp" aria-label="Memory">
+      {head}
+      <div aria-live="polite">{view?.on && health?.state === 'starting' && <p className="hint">Starting memory...</p>}</div>
+      {body}
+    </main>
+  );
+}

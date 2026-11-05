@@ -1,0 +1,218 @@
+// W3 D2: the Memory page by keyboard, in the built app in headless Chromium against a real server with the fake memory backend.
+// One server and one browser boot. The debounce of the search runs on the page clock, so nothing here waits on the wall clock.
+import { describe, it, expect, afterAll } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, type Browser, type Locator, type Page } from 'playwright';
+import { startServer, type Server } from '../src/server.js';
+import { openStore, type Store } from '../src/store.js';
+import type { MemoryFactory } from '../src/mods/types.js';
+import { PROBE, tmpDir, cleanup } from './http-helpers.js';
+import { fakeMemory } from './memory-fake.js';
+
+const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
+const INDEX = path.join(APP, 'index.html');
+const skip = !fs.existsSync(INDEX) && !process.env.CI;
+const T = 180_000;
+const W = 15_000;
+const CONFIRM = 'Hide this from recall? It stays in history and you can show it again.';
+const OTHER = '---\nreins: 1\nname: other\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## phase look\n> Look at it.\n';
+
+describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
+  let browser: Browser | undefined;
+  let srv: Server | undefined;
+  let store: Store | undefined;
+  afterAll(async () => {
+    await browser?.close();
+    await srv?.close();
+    store?.close();
+    await cleanup();
+  }, T);
+
+  it('lists, searches, edits, hides, reads a global row, speaks the states, and leaves the unsaved Code edit alone', async () => {
+    const folderA = tmpDir();
+    const folderB = tmpDir();
+    const dir = path.join(folderA, '.reins', 'workflows');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.copyFileSync(fileURLToPath(new URL('./fixtures/retired.reins.md', import.meta.url)), path.join(dir, 'retired.reins.md'));
+    fs.writeFileSync(path.join(dir, 'other.reins.md'), OTHER);
+    // The fake as a real backend behaves: an edit changes the note, a hidden note leaves the list unless asked for.
+    const f = fakeMemory();
+    const gone = new Set<string>();
+    const factory: MemoryFactory = (host) => {
+      const b = f.factory(host);
+      const { edit, hide, list } = b;
+      b.edit = async (s, id, patch) => { await edit(s, id, patch); Object.assign(f.items.find((i) => i.id === id)!, patch); };
+      b.hide = async (s, id, hidden) => { await hide(s, id, hidden); if (hidden) gone.add(id); else gone.delete(id); };
+      b.list = async (s, q) => (await list(s, q)).filter((i) => q.hidden || !gone.has(i.id));
+      return b;
+    };
+    const called = (fn: string) => f.calls.filter((c) => c.fn === fn);
+    store = openStore(':memory:');
+    srv = await startServer({
+      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
+      probe: async () => PROBE,
+      makeEngine: () => { throw new Error('this test starts no run'); },
+      memory: factory,
+    });
+    const make = async (cwd: string) => {
+      const r = await fetch(new URL('/api/sessions', srv!.url), { method: 'POST', headers: { Authorization: `Bearer ${srv!.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd, engine: 'claude-code' }) });
+      expect(r.ok).toBe(true);
+      return (await r.json() as { id: string }).id;
+    };
+    const idA = await make(folderA);
+    await make(folderB);
+    f.items.push(
+      { id: 'n_1', kind: 'alpha', title: 'Alpha note', text: 'Alpha text', own: true, byReins: true, status: 'active', updated: '2026-11-03', session: idA, runId: 'ab12cd34' },
+      { id: 'n_2', kind: 'beta', title: 'Gamma note', text: 'Gamma text', own: true },
+      { id: 'n_3', kind: 'beta', title: 'Beta note', text: 'Beta text', own: false, store: 'global' },
+    );
+    f.actions = [{ id: 'restart', label: 'Restart' }];
+
+    browser = await chromium.launch();
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page: Page = await context.newPage();
+    await page.clock.install();
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    const puts: string[] = [];
+    page.on('request', (r) => { if (r.method() === 'PUT' && r.url().includes('/workflow')) puts.push(r.url()); });
+
+    // Enter on a focused control, as a keyboard user does
+    const press = async (l: Locator) => { await l.focus(); await page.keyboard.press('Enter'); };
+    const memoryButton = page.getByRole('button', { name: 'Memory', exact: true });
+    const list = page.getByRole('listbox', { name: 'Notes' });
+    const option = (title: string) => list.getByRole('option').filter({ hasText: title });
+    const search = page.getByRole('searchbox', { name: 'Search notes' });
+    const folder = page.getByRole('combobox', { name: 'Folder' });
+    const detail = (title: string) => page.getByRole('region', { name: title });
+    const open = async (title: string) => { await option(title).first().focus(); await page.keyboard.press('Enter'); await detail(title).waitFor(); };
+
+    // 1. the Memory button opens the page; the folder list is the two session folders
+    await page.goto(srv.url);
+    await page.getByRole('main', { name: 'Agents' }).waitFor();
+    await press(memoryButton);
+    await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
+    const same = (a: string[], b: string[]) => expect(a.map((p) => path.resolve(p).toLowerCase()).sort()).toEqual(b.map((p) => path.resolve(p).toLowerCase()).sort());
+    same(await folder.locator('option').allTextContents(), [folderA, folderB]);
+    await option('Alpha note').waitFor();
+    expect(await list.getByRole('option').count()).toBe(3);
+
+    // 2. search (250 ms debounce on the page clock), open by Enter, edit, save
+    await search.fill('alpha');
+    await page.clock.runFor(300);
+    await expect.poll(() => called('list').some((c) => (c.args[1] as { text?: string }).text === 'alpha')).toBe(true);
+    await option('Alpha note').first().focus();
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => page.evaluate("document.activeElement?.textContent ?? ''")).toContain('Gamma note');
+    await open('Alpha note');
+    await expect.poll(() => detail('Alpha note').innerText()).toContain('active');
+    await press(page.getByRole('button', { name: 'Edit', exact: true }));
+    await page.getByRole('textbox', { name: 'Title' }).fill('Alpha renamed');
+    await press(page.getByRole('button', { name: 'Save', exact: true }));
+    await page.getByText('Saved.', { exact: true }).waitFor();
+    await option('Alpha renamed').waitFor();
+    expect(called('edit').at(-1)!.args.slice(1)).toMatchObject(['n_1', { title: 'Alpha renamed' }]);
+
+    // 3. hide asks, then the row says Hidden and the detail offers Show again; Show again restores it
+    await press(page.getByRole('button', { name: 'Hide', exact: true }));
+    await page.getByText(CONFIRM, { exact: true }).waitFor();
+    await press(page.getByRole('group', { name: 'Hide this note' }).getByRole('button', { name: 'Hide', exact: true }));
+    await option('Alpha renamed').getByText('Hidden', { exact: true }).waitFor();
+    expect(called('hide').at(-1)!.args.slice(1)).toEqual(['n_1', true]);
+    await press(page.getByRole('button', { name: 'Show again', exact: true }));
+    await expect.poll(() => option('Alpha renamed').getByText('Hidden', { exact: true }).count()).toBe(0);
+    expect(called('hide').at(-1)!.args.slice(1)).toEqual(['n_1', false]);
+    // hide once more, then ask for hidden notes too: the note stays and is still said to be hidden (it is in that list only)
+    await press(page.getByRole('button', { name: 'Hide', exact: true }));
+    await press(page.getByRole('group', { name: 'Hide this note' }).getByRole('button', { name: 'Hide', exact: true }));
+    await option('Alpha renamed').getByText('Hidden', { exact: true }).waitFor();
+    const lists = called('list').length;
+    await page.getByRole('checkbox', { name: 'Hidden too' }).focus();
+    await page.keyboard.press('Space');
+    await expect.poll(() => called('list').length).toBe(lists + 2);   // the list with hidden notes, and the one without: the difference is what is hidden
+    expect(called('list').slice(lists).map((c) => (c.args[1] as { hidden?: boolean }).hidden === true).sort()).toEqual([false, true]);
+    await option('Alpha renamed').getByText('Hidden', { exact: true }).waitFor();
+    expect(await option('Gamma note').getByText('Hidden', { exact: true }).count()).toBe(0);
+
+    // 4. a note of another store: its store is said, read only, and the detail has no Edit or Hide
+    await open('Beta note');
+    expect(await option('Beta note').innerText()).toContain('global (read only)');
+    expect(await page.getByRole('button', { name: 'Edit', exact: true }).count()).toBe(0);
+    expect(await page.getByRole('button', { name: 'Hide', exact: true }).count()).toBe(0);
+
+    // 5. the states: starting (polls once a second), unsupported (words, Restart, Settings), off
+    f.health = { state: 'starting', can: [], kinds: [], statuses: [] };
+    await folder.selectOption({ value: folderB });
+    await page.getByText('Starting memory...', { exact: true }).waitFor();
+    f.health = { state: 'unsupported', words: 'Memory needs a git folder.', can: [], kinds: [], statuses: [] };
+    await page.clock.runFor(1000);
+    await page.getByText('Memory needs a git folder.', { exact: true }).waitFor();
+    await press(page.getByRole('button', { name: 'Restart', exact: true }));
+    await expect.poll(() => called('act').some((c) => c.args[0] === 'restart')).toBe(true);
+    await press(page.getByRole('button', { name: 'Settings', exact: true }));
+    await expect.poll(() => page.getByRole('button', { name: 'Settings: Providers' }).getAttribute('aria-pressed')).toBe('true');
+    await press(memoryButton);
+    await page.getByText('Memory needs a git folder.', { exact: true }).waitFor();
+    await fetch(new URL('/api/memory/settings', srv.url), { method: 'PUT', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'memory.on', value: false }) });
+    const now = await folder.inputValue();   // the page was left and opened again: a change of folder reads the view anew
+    await folder.selectOption({ value: [folderA, folderB].find((p) => p !== now)! });
+    await page.getByText('Memory is off. Turn it on in Settings.', { exact: true }).waitFor();
+    await fetch(new URL('/api/memory/settings', srv.url), { method: 'PUT', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'memory.on', value: true }) });
+    f.health = { state: 'ready', can: ['pack', 'recall', 'write', 'edit', 'hide', 'feedback', 'history'], kinds: ['alpha', 'beta'], statuses: ['active', 'archived'] };
+
+    // 6. an old playbook opens with no recall node, says why, and leaving it writes nothing
+    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Sessions' }).locator(`section.group:has-text("${path.basename(folderA)}") button.item`).first().click();
+    const flow = async (name: string) => {
+      await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+      await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: new RegExp(`^${name}$`) }) }).click();
+      await page.locator('.ebar b', { hasText: `${name}.reins.md` }).waitFor();
+    };
+    await flow('retired');
+    await page.getByRole('tab', { name: 'Visual', exact: true }).click();
+    await page.locator('.cv-start').waitFor();
+    await page.locator('.blk[data-id]').first().waitFor();
+    expect(await page.locator('.blk[data-id^="recall"]').count()).toBe(0);
+    await page.getByRole('tab', { name: 'Code', exact: true }).click();
+    await expect.poll(() => page.getByRole('list', { name: 'Diagnostics' }).innerText()).toContain('Recall is retired');
+    await flow('other');
+    await page.getByRole('tab', { name: 'Visual', exact: true }).click();
+    await page.locator('.blk[data-id="look"]').waitFor();
+    expect(puts).toEqual([]);
+
+    // 7. an unsaved edit in Code: Memory asks first; dismissing keeps the Chat pane side and the typed text; accepting opens the page
+    await flow('retired');
+    await page.getByRole('tab', { name: 'Code', exact: true }).click();
+    const editor = page.getByRole('textbox', { name: 'Playbook text' });
+    await editor.focus();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('Z');
+    const typed = await editor.inputValue();
+    expect(typed.endsWith('Z')).toBe(true);
+    const asked: string[] = [];
+    page.once('dialog', (d) => { asked.push(d.message()); void d.dismiss(); });
+    await press(memoryButton);
+    await expect.poll(() => asked).toEqual(['Discard unsaved changes?']);
+    expect(await page.getByRole('heading', { name: 'What Reins remembers' }).count()).toBe(0);
+    expect(await editor.inputValue()).toBe(typed);
+    page.once('dialog', (d) => { asked.push(d.message()); void d.accept(); });
+    await press(memoryButton);
+    await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
+    expect(asked).toEqual(['Discard unsaved changes?', 'Discard unsaved changes?']);
+    // a note that names its session opens that session: the Chat, with the Sessions rail
+    gone.clear();   // the note was hidden in step 3
+    await folder.selectOption({ value: folderB });
+    await folder.selectOption({ value: folderA });
+    await open('Alpha renamed');
+    await press(page.getByRole('button', { name: 'Open session', exact: true }));
+    await page.getByRole('textbox', { name: 'Message' }).waitFor();
+    await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+    expect(await page.getByRole('heading', { name: 'What Reins remembers' }).count()).toBe(0);
+    expect(puts).toEqual([]);
+    expect(errors).toEqual([]);
+  }, T);
+});
