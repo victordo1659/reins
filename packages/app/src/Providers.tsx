@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, del, get, post, put } from './api.js';
 import { cx } from './generic.js';
 import { ImportPanel } from './ImportSummary.js';
+import { MemorySettings } from './MemorySettings.js';
 import { ExportMine } from './ShareWorkflow.js';
 import { editBody, emptyForm, emptyModel, errorsByField, formToManifest, manifestToForm, type AuthStyle, type ProviderForm } from './providerForm.js';
 import { AGENTS_LINE, apiProtocols, keysLine, otherMeta, rowInfo, stopsLine, usedBy, type ModRow } from './providersStatus.js';
@@ -267,6 +268,7 @@ export function Providers({ onClose }: { onClose: () => void }) {
     <main className="providers" aria-label="Providers">
       <header className="phead2"><h2>Settings: Providers</h2><button onClick={onClose}>Close</button></header>
       {problem && <p className="ferr" role="alert">{problem}</p>}
+      <MemorySettings />
       {secretsPath && <p className="hint">{keysLine(secretsPath)}</p>}
       <p className="hint">{AGENTS_LINE}</p>
       <div className="pactions">

@@ -1,0 +1,133 @@
+// W3 D3: Settings > Memory in the built app against a real server with the fake memory backend: one boot, one session.
+import { describe, it, expect, afterAll, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, type Browser, type Page } from 'playwright';
+import { startServer, type Server } from '../src/server.js';
+import { openStore, type Store } from '../src/store.js';
+import { PROBE, tmpDir, cleanup, idleMachine } from './http-helpers.js';
+import { fakeMemory } from './memory-fake.js';
+import { testEngine } from './test-engine.js';
+
+const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
+const INDEX = path.join(APP, 'index.html');
+const skip = !fs.existsSync(INDEX) && !process.env.CI;
+const T = 120_000;
+const W = 15_000;
+
+describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
+  let browser: Browser | undefined;
+  let srv: Server | undefined;
+  let store: Store | undefined;
+  afterAll(async () => {
+    await browser?.close();
+    await srv?.close();
+    store?.close();
+    await cleanup();
+  }, T);
+
+  it('shows, saves, checks and recovers, all from the served view', async () => {
+    const fake = fakeMemory({
+      actions: [
+        { id: 'check', label: 'Check' },
+        { id: 'bundled', label: 'Use the bundled program' },
+        { id: 'wipe', label: 'Wipe it', confirm: 'Really wipe it?' },
+      ],
+    });
+    store = openStore(':memory:');
+    srv = await startServer({
+      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
+      probe: async () => PROBE, makeEngine: testEngine().makeEngine, memory: fake.factory, machine: idleMachine,
+    });
+    const folder = tmpDir();
+    const auth = { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' };
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: auth, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    expect(made.ok).toBe(true);
+    const id = (await made.json() as { id: string }).id;
+    const view = async () => (await fetch(new URL('/api/memory', srv!.url), { headers: auth })).json() as Promise<any>;
+    const putSetting = (key: string, value: unknown) => fetch(new URL('/api/memory/settings', srv!.url), { method: 'PUT', headers: auth, body: JSON.stringify({ key, value }) });
+
+    browser = await chromium.launch();
+    const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.goto(srv.url);
+    await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
+    await page.reload();
+    await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+    const openSettings = async () => {
+      await page.getByRole('button', { name: 'Settings: Providers' }).click();
+      await page.getByRole('main', { name: 'Providers' }).waitFor();
+    };
+
+    // 1. the section: first on the page, every control from the served view
+    await openSettings();
+    const mem = page.getByRole('region', { name: 'Memory' });
+    await mem.waitFor();
+    expect(await page.evaluate(`[...document.querySelector('main.providers').children].findIndex((e) => e.getAttribute('aria-label') === 'Memory')`)).toBeLessThan(3);
+    const sw = mem.getByRole('checkbox', { name: 'Remember and recall for me' });
+    await sw.waitFor();
+    expect(await sw.isChecked()).toBe(true);
+    await mem.getByText('Fake memory . ready').waitFor();
+    expect(await mem.getByRole('spinbutton', { name: 'Tokens per reply' }).inputValue()).toBe('1200');
+    expect(await mem.getByRole('spinbutton', { name: 'Notes per reply' }).inputValue()).toBe('3');
+    expect(await mem.getByRole('spinbutton', { name: 'Standing tokens' }).inputValue()).toBe('500');
+    expect(await mem.getByRole('checkbox', { name: 'Write a note when a playbook finishes well' }).isChecked()).toBe(true);
+    expect(await mem.getByRole('combobox', { name: 'Mode' }).inputValue()).toBe('a');
+    expect(await mem.getByRole('checkbox', { name: 'Extra' }).isChecked()).toBe(false);
+    await mem.getByText('Costs nothing.').waitFor();
+    expect(await mem.getByRole('textbox', { name: 'Program' }).inputValue()).toBe('');
+    await mem.getByText('Fake memory 1.0').waitFor();
+    await mem.getByRole('button', { name: 'Check', exact: true }).waitFor();
+
+    // 3. a refused number shows the server's words and keeps the old value
+    const turn = mem.getByRole('spinbutton', { name: 'Tokens per reply' });
+    await turn.fill('5000');
+    await turn.blur();
+    await mem.getByText('memory.turnTokens takes a whole number from 0 to 4000.').waitFor();
+    await vi.waitFor(async () => expect(await turn.inputValue()).toBe('1200'));
+    expect((await view()).core.turnTokens).toBe(1200);
+    await turn.fill('900');
+    await turn.blur();
+    await vi.waitFor(async () => expect((await view()).core.turnTokens).toBe(900));
+
+    // 4. a served choice saves
+    await mem.getByRole('combobox', { name: 'Mode' }).selectOption('b');
+    await vi.waitFor(async () => expect((await view()).settings.find((s: any) => s.key === 'mode').value).toBe('b'));
+
+    // 5. Check: the words, and the lines in a box
+    await mem.getByRole('button', { name: 'Check', exact: true }).click();
+    const result = mem.getByRole('status');
+    await result.getByText('All good.').waitFor();
+    await result.getByText('line one').waitFor();
+
+    // 6. unsupported with a program set: the words and the way back; a confirm text is asked first
+    expect((await putSetting('fake-memory.program', path.join(tmpDir(), 'knowl'))).status).toBe(200);
+    fake.health = { state: 'unsupported', words: 'That program is too old.', can: [], kinds: [], statuses: [] };
+    await page.reload();
+    await openSettings();
+    await mem.getByText('That program is too old.').waitFor();
+    const asked: string[] = [];
+    page.on('dialog', (d) => { asked.push(d.message()); void (asked.length === 1 ? d.dismiss() : d.accept()); });
+    await mem.getByRole('button', { name: 'Wipe it' }).click();
+    await mem.getByRole('button', { name: 'Wipe it' }).click();
+    await mem.getByText('Wipe it done.').waitFor();
+    expect(asked).toEqual(['Really wipe it?', 'Really wipe it?']);
+    expect(fake.calls.filter((c) => c.fn === 'act' && c.args[0] === 'wipe')).toHaveLength(1);
+    await mem.getByRole('button', { name: 'Use the bundled program' }).click();
+    await mem.getByText('Use the bundled program done.').waitFor();
+    expect((await view()).settings.find((s: any) => s.key === 'program').value).toBe('');
+
+    // 2. the switch off PUTs memory.on false
+    fake.health = { state: 'ready', can: [], kinds: [], statuses: [] };
+    await page.reload();
+    await openSettings();
+    await mem.getByRole('checkbox', { name: 'Remember and recall for me' }).uncheck();
+    await vi.waitFor(async () => expect((await view()).on).toBe(false));
+    await mem.getByText('Off', { exact: true }).waitFor();
+    expect(errors.filter((e) => !/status of 400/.test(e))).toEqual([]);
+  }, T);
+});
