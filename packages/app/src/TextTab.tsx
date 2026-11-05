@@ -7,6 +7,7 @@ import { FULL, pruneLayout, removeLoose, STATE_MAX, stateBytes } from './arrange
 import { stepIds, stepKey, withoutNested, type Key } from './selection.js';
 import { ApiError, get, post, put } from './api.js';
 import { stopSession } from './RunLine.js';
+import { TimingCtx } from './timeChips.js';
 import { CODE_TAB, restoreFile, restoreStep, skipPreview, type CanvasView, type EditorState, type Got, type Layout, type Tab } from './editorState.js';
 import { headingColour, highlight, lineOffset } from './highlight.js';
 import { emptyHistory, push, redo, undo } from './history.js';
@@ -429,9 +430,11 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                 <StatusCtx.Provider value={{ status: run.steps, show: showStatus, ended, ...(run.thinking !== undefined ? { thinking: run.thinking } : {}),
                   ...(showStatus && run.live ? { live: { stepOf: run.stepOf, open: run.open, current: run.current, asking: asked(run.open, run.current), sess, answer: act.answer, onChat } } : {}) }}>
                   <DiscCtx.Provider value={sessionModel?.label.replace(/ \(session\)$/, '')}>
+                  <TimingCtx.Provider value={{ rows: sess.rows, live: run.live }}>
                   <Canvas key={file} w={prev.workflow} sel={sels} primary={stepId} cam={canvas.current?.[file]?.cam} lay={lay}
                     onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onLayout={setLayout} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
                     onFollow={showStatus && run.live ? setFollowing : undefined} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
+                  </TimingCtx.Provider>
                   </DiscCtx.Provider>
                 </StatusCtx.Provider>
                 {sels.size > 1 ? (

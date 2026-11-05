@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
+import { sessionTimings } from '../src/timings.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
+import { testEngine, type TestTurn } from './test-engine.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -28,6 +30,30 @@ always: []
 ## phase look
 > Look at it.
 `;
+
+// a fake run: two plain steps around a three-branch fork (C4)
+const TIMED = `---
+reins: 1
+name: timed
+budget: { turns: 20, minutes: 10, usd: 2.00 }
+always: []
+---
+
+## phase one
+> First.
+
+## fork
+id: f
+next: a
+next: b
+next: c
+
+## phase merge
+> Put the three together.
+
+## end
+
+${['a', 'b', 'c'].map((k) => `## phase ${k}\nid: ${k}\n> BRANCH-${k}\n\n## end\n`).join('\n')}`;
 
 // What Ctrl+S writes beyond the example: the Check made after `plan` (it gets `id: gate-2`, because the example's own gate is gate-1) and the Ask AI made after `implement`.
 const EXPECTED_LINES = ['id: gate-2', 'until: tests pass', '## gate', '## phase', '', ''];
@@ -320,6 +346,130 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     expect(await menu.getByRole('menuitem').allInnerTexts()).toEqual([expect.stringContaining('Fit view'), expect.stringContaining('Reset zoom')]);
     await menu.getByRole('menuitem', { name: /Reset zoom/ }).click();
     await expect.poll(() => page.locator('.sx-zoom output').innerText(), { timeout: W }).toBe('100%');
+    expect(errors).toEqual([]);
+  }, T);
+
+  it('shows the time chips and the node window on a fake run, stops it from the window, and stills every node under reduced motion', async () => {
+    await browser?.close();   // the first case's boot
+    await srv?.close();
+    store?.close();
+    const folder = tmpDir();
+    const dir = path.join(folder, '.reins', 'workflows');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'timed.reins.md'), TIMED);
+    // the first turn (`one`) is held until release(); each branch takes 1.5 s at once, so the fork's wall time is below its work
+    const script: TestTurn[] = [{ hold: true }, {}, {}, {}, {}];
+    const eng = testEngine(script);
+    store = openStore(':memory:');
+    srv = await startServer({
+      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
+      probe: async () => PROBE,
+      makeEngine: (o) => {
+        const e = eng.makeEngine(o);
+        return { ...e, open: async (opts) => { const s = await e.open(opts); return { ...s, turn: async (text) => { if (text.includes('BRANCH-')) await new Promise((r) => setTimeout(r, 1500)); return s.turn(text); } }; } };
+      },
+    });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    expect(made.ok).toBe(true);
+    const c = await made.json() as { id: string };
+    const rows = () => store!.readLog(c.id);
+    const timing = () => sessionTimings(rows(), Date.now()).runs.at(-1)!;
+    const mmss = (ms: number) => `${Math.floor(Math.floor(ms / 1000) / 60)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+    const spent = (step: string) => timing().steps.filter((s) => s.step === step).reduce((n, s) => n + ((s.ended ?? 0) - s.started), 0);
+
+    browser = await chromium.launch();
+    const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.clock.install({ time: Date.now() });   // before the load: the app's timers and Date are the test's
+
+    const row = (id: string) => page.locator(`.blk[data-id="${id}"]`);
+    const win = page.locator('.cv-window');
+    const runBtn = page.getByRole('button', { name: /^Run\b/ });
+    const toCanvas = async () => {
+      await page.getByRole('tab', { name: 'Playbook', exact: true }).click();
+      await page.getByRole('tab', { name: 'Visual', exact: true }).click();
+      await page.locator('.cv-start').waitFor();
+    };
+    const start = async () => {
+      await runBtn.click();
+      const trust = page.getByRole('region', { name: 'trust question' });   // asked once per folder, in Chat
+      await page.getByRole('tab', { name: 'Chat' }).click();
+      if (await trust.waitFor({ timeout: 3000 }).then(() => true, () => false)) await trust.getByRole('button', { name: 'Trust', exact: true }).click();
+    };
+
+    await page.goto(srv.url);
+    await page.evaluate(`location.hash = ${JSON.stringify(`s=${c.id}`)}`);
+    await page.reload();
+    await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+    await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+    await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^timed$/ }) }).click();
+    await page.locator('.ebar b', { hasText: 'timed.reins.md' }).waitFor();
+
+    // 1. the held step: active, with the badge; its chip is the time since its row, and grows with the clock
+    await start();
+    await expect.poll(() => rows().some((r) => r.type === 'step_started'), { timeout: W }).toBe(true);
+    await toCanvas();
+    expect(await row('one').getAttribute('data-state')).toBe('active');
+    expect(await row('one').getAttribute('aria-current')).toBe('true');
+    await row('one').locator('.sx-livebadge').waitFor();
+    const began = timing().steps.find((s) => s.step === 'one')!.started;
+    const chip = row('one').locator('.cv-time');
+    await page.clock.setFixedTime(began + 1000);
+    await page.clock.runFor(1000);
+    await expect.poll(() => chip.innerText(), { timeout: W }).toBe('0:01');
+    await page.clock.setFixedTime(began + 2000);
+    await page.clock.runFor(1000);
+    await expect.poll(() => chip.innerText(), { timeout: W }).toBe('0:02');
+
+    // 2. the node window of the running node: its time and its Stop
+    await row('one').click();
+    await win.waitFor();
+    expect(await win.getAttribute('aria-label')).toBe('Live window of one');
+    await expect.poll(() => win.locator('.cw-time').innerText(), { timeout: W }).toBe('0:02');
+    await win.locator('.cw-halt').waitFor();
+
+    // 3. the run goes on: after it, each chip equals sessionTimings of the rows, and the fork shows its wall time below its work
+    eng.release();
+    await expect.poll(() => rows().some((r) => r.type === 'run_finished'), { timeout: W }).toBe(true);
+    const group = timing().groups.at(-1)!;
+    expect(group.members.sort()).toEqual(['a', 'b', 'c']);
+    expect(group.wallMs).toBeLessThan(group.workMs);
+    await expect.poll(() => win.locator('.cw-time').innerText(), { timeout: W }).toBe(mmss(spent('one')));   // the window keeps the time of a finished step
+    // the node chips of a finished run; the later steps need the run to go on, so a miss is kept and fails the case at its end
+    const missed: string[] = [];
+    const chipsOf = timing();
+    const chips = async (id: string, want: string) => {
+      try { await expect.poll(() => row(id).locator('.cv-time').innerText({ timeout: 2000 }), { timeout: 4000 }).toBe(want); } catch (e) { missed.push(`${id}: want ${want}: ${(e as Error).message.split('\n')[0]}`); }
+    };
+    for (const id of ['one', 'a', 'b', 'c', 'merge']) await chips(id, mmss(chipsOf.steps.filter((s) => s.step === id).reduce((n, s) => n + ((s.ended ?? 0) - s.started), 0)));
+    await chips('f', `${mmss(group.wallMs)} wall, ${mmss(group.workMs)} of work`);
+
+    // 4. reduced motion: no node has a running animation (with motion on, the running node has some, so the check can fail)
+    script.push({ hold: true });
+    await start();
+    await toCanvas();
+    await expect.poll(() => row('one').getAttribute('data-state'), { timeout: W }).toBe('active');
+    const animations = () => page.evaluate(`[...document.querySelectorAll('.blk[data-id]')].map((e) => e.getAnimations({ subtree: true }).length)`) as Promise<number[]>;
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect.poll(async () => Math.max(...await animations()), { timeout: W }).toBeGreaterThan(0);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect.poll(async () => Math.max(...await animations()), { timeout: W }).toBe(0);
+
+    // 5. Stop in the window of the running node ends the run with a run_stopped row
+    await row('one').click();
+    await win.locator('.cw-halt').click();
+    // the window's Stop is the stop card: it pauses the run and asks "resume or stop"; the run is stopped when that question gets Stop
+    await expect.poll(() => rows().some((r) => r.type === 'run_paused' && (r.data as { reason?: string }).reason === 'stop'), { timeout: W }).toBe(true);
+    expect(rows().some((r) => r.type === 'run_stopped')).toBe(false);
+    await page.getByRole('tab', { name: 'Chat' }).click();
+    await page.getByRole('region', { name: 'resume question' }).getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect.poll(() => rows().some((r) => r.type === 'run_stopped'), { timeout: W }).toBe(true);
+    await toCanvas();
+    await expect.poll(() => row('one').getAttribute('data-ended'), { timeout: W }).toBe('stopped');
+    expect(missed).toEqual([]);
     expect(errors).toEqual([]);
   }, T);
 });

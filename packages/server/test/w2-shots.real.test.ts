@@ -8,6 +8,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
+import { testEngine } from './test-engine.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -278,6 +279,125 @@ describe.skipIf(skip)('W2a2 shots', () => {
     expect(errors).toEqual([]);
     for (const s of ['08-add-menu', '09-inspector-start', '10-inspector-check', '11-refused-note']) {
       for (const k of ['app', 'mockup']) expect(fs.existsSync(path.join(OUT2, `${s}-${k}.png`))).toBe(true);
+    }
+  }, T);
+});
+
+
+// W2b (C4): the node window, the time chips and the fork's wall time on a fake run. Saves spike/tmp/w2-shots/w2b/<state>-app.png and -mockup.png.
+// The mockup has no time chips, so its pair is its own running state, as a place to stand.
+const OUT3 = path.join(ROOT, 'spike', 'tmp', 'w2-shots', 'w2b');
+
+const TIMED = `---
+reins: 1
+name: timed
+budget: { turns: 20, minutes: 10, usd: 2.00 }
+always: []
+---
+
+## phase one
+> First.
+
+## fork
+id: f
+next: a
+next: b
+next: c
+
+## phase merge
+> Put the three together.
+
+## end
+
+${['a', 'b', 'c'].map((k) => `## phase ${k}\nid: ${k}\n> BRANCH-${k}\n\n## end\n`).join('\n')}`;
+
+describe.skipIf(skip)('W2b shots', () => {
+  let browser: Browser | undefined;
+  let srv: Server | undefined;
+  let store: Store | undefined;
+  afterAll(async () => {
+    await browser?.close();
+    await srv?.close();
+    store?.close();
+    await cleanup();
+  }, T);
+
+  it('saves the app and the mockup for three states', async () => {
+    fs.mkdirSync(OUT3, { recursive: true });
+    const folder = tmpDir();
+    const wf = path.join(folder, '.reins', 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+    fs.writeFileSync(path.join(wf, 'timed.reins.md'), TIMED);
+    const eng = testEngine([{ hold: true }, {}, {}, {}, {}]);
+    store = openStore(':memory:');
+    srv = await startServer({
+      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
+      probe: async () => PROBE,
+      // the first step is held; each branch takes 4 s at once, so the fork can be shot while they run
+      makeEngine: (o) => {
+        const e = eng.makeEngine(o);
+        return { ...e, open: async (opts) => { const s = await e.open(opts); return { ...s, turn: async (text) => { if (text.includes('BRANCH-')) await new Promise((r) => setTimeout(r, 4000)); return s.turn(text); } }; } };
+      },
+    });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    expect(made.ok).toBe(true);
+    const c = await made.json() as { id: string };
+    browser = await chromium.launch();
+    const page: Page = await (await browser.newContext({ viewport: VIEW })).newPage();
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const shoot = (state: string) => page.screenshot({ path: path.join(OUT3, `${state}-app.png`) });
+    const ended = (type: string) => store!.readLog(c.id).some((r) => r.type === type);
+
+    await page.goto(srv.url);
+    await page.evaluate(`location.hash = ${JSON.stringify(`s=${c.id}`)}`);
+    await page.reload();
+    await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+    await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^timed$/ }) }).click();
+    await page.locator('.ebar b', { hasText: 'timed.reins.md' }).waitFor();
+    await page.getByRole('button', { name: /^Run\b/ }).click();
+    await page.getByRole('tab', { name: 'Chat' }).click();
+    const trust = page.getByRole('region', { name: 'trust question' });
+    await trust.waitFor();
+    await trust.getByRole('button', { name: 'Trust', exact: true }).click();
+    await page.getByRole('tab', { name: 'Playbook', exact: true }).click();
+    await page.getByRole('tab', { name: 'Visual', exact: true }).click();
+    await page.locator('.cv-start').waitFor();
+    await page.getByRole('button', { name: 'Fit view' }).click();
+
+    // 12: the first step is held; its window is open beside the canvas
+    await page.locator('.blk[data-id="one"][data-state="active"]').waitFor();
+    await page.waitForTimeout(2200);   // the chip reads 0:02
+    await page.locator('.blk[data-id="one"]').click();
+    await page.locator('.cv-window').waitFor();
+    await page.getByRole('button', { name: 'Fit view' }).click();
+    await page.waitForTimeout(600);
+    await shoot('12-window');
+
+    // 13: the branches run side by side; the first step's chip is its duration
+    await page.keyboard.press('Escape');
+    eng.release();
+    await page.locator('.blk[data-id="a"][data-state="active"]').waitFor();
+    await page.waitForTimeout(2200);
+    await shoot('13-chips');
+
+    // 14: the run is over; the fork's node (wall time below the work in it) as the app shows it now
+    await expect.poll(() => ended('run_finished'), { timeout: W }).toBe(true);
+    await page.waitForTimeout(600);
+    await shoot('14-fork-wall');
+
+    const mock = await (await browser.newContext({ viewport: VIEW })).newPage();
+    await mock.goto(`${MOCKUP}#${encodeURIComponent('Research and write')}`);
+    await mock.reload();
+    await mock.waitForTimeout(600);
+    await mock.locator('#run').click();
+    await mock.waitForTimeout(2200);
+    for (const s of ['12-window', '13-chips', '14-fork-wall']) await mock.screenshot({ path: path.join(OUT3, `${s}-mockup.png`) });
+
+    expect(errors).toEqual([]);
+    for (const s of ['12-window', '13-chips', '14-fork-wall']) {
+      for (const k of ['app', 'mockup']) expect(fs.existsSync(path.join(OUT3, `${s}-${k}.png`))).toBe(true);
     }
   }, T);
 });
