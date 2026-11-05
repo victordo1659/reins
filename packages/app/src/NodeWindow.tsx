@@ -49,7 +49,7 @@ export function NodeWindow({ sess, step, onStop }: { sess: Sess; step: string; o
         <span className="grow" />
         {chip && <span className="cw-time">{chip.text}</span>}
         {live.cost > 0 && <span className="cw-cost">{dollars(live.cost, 4)}</span>}
-        {live.memory && <span className="cw-faint">{`Memory: ${live.memory.recalls} recall${live.memory.recalls === 1 ? '' : 's'}, ${live.memory.tokens} tokens`}</span>}
+        {live.memory && <span className="cw-mem">{`Memory: ${live.memory.recalls} recall${live.memory.recalls === 1 ? '' : 's'}, ${live.memory.tokens} tokens`}</span>}
       </div>
       {extra.length > 0 && <div className="cw-faint">{extra.join(' · ')}</div>}
       {lines.length > 0 && <div className="cw-lines">{lines.map((l, i) => <div key={l.seq} className={i < lines.length - 1 ? 'old' : 'cur'} data-line={l.kind}>{l.text}</div>)}</div>}

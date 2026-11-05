@@ -100,6 +100,16 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     same(await folder.locator('option').allTextContents(), [folderA, folderB]);
     await option('Alpha note').waitFor();
     expect(await list.getByRole('option').count()).toBe(3);
+    // "Written by" is one compact choice, not stacked radios
+    const by = page.getByRole('group', { name: 'Written by' });
+    expect(await page.getByRole('radio').count()).toBe(0);
+    expect(await by.getByRole('button', { name: 'Reins', exact: true }).getAttribute('aria-pressed')).toBe('false');
+    await press(by.getByRole('button', { name: 'Reins', exact: true }));
+    await expect.poll(() => by.getByRole('button', { name: 'Reins', exact: true }).getAttribute('aria-pressed')).toBe('true');
+    await expect.poll(() => called('list').some((c) => (c.args[1] as { byReins?: boolean }).byReins === true)).toBe(true);
+    await press(by.getByRole('button', { name: 'Anyone', exact: true }));
+    await expect.poll(() => by.getByRole('button', { name: 'Anyone', exact: true }).getAttribute('aria-pressed')).toBe('true');
+    await option('Alpha note').waitFor();
 
     // 2. search (250 ms debounce on the page clock), open by Enter, edit, save
     await search.fill('alpha');
@@ -137,6 +147,12 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     expect(called('list').slice(lists).map((c) => (c.args[1] as { hidden?: boolean }).hidden === true).sort()).toEqual([false, true]);
     await option('Alpha renamed').getByText('Hidden', { exact: true }).waitFor();
     expect(await option('Gamma note').getByText('Hidden', { exact: true }).count()).toBe(0);
+    // the open note is marked in the list, and leaves the panel when it leaves the list
+    expect(await option('Alpha renamed').getAttribute('aria-selected')).toBe('true');
+    await page.getByRole('checkbox', { name: 'Hidden too' }).focus();
+    await page.keyboard.press('Space');
+    await expect.poll(() => option('Alpha renamed').count()).toBe(0);
+    expect(await detail('Alpha renamed').count()).toBe(0);
 
     // 4. a note of another store: its store is said, read only, and the detail has no Edit or Hide
     await open('Beta note');
@@ -147,10 +163,11 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     // 5. the states: starting (polls once a second), unsupported (words, Restart, Settings), off
     f.health = { state: 'starting', can: [], kinds: [], statuses: [] };
     await folder.selectOption({ value: folderB });
-    await page.getByText('Starting memory...', { exact: true }).waitFor();
+    await page.locator('.memp-state').getByText('Starting memory...', { exact: true }).waitFor();
     f.health = { state: 'unsupported', words: 'Memory needs a git folder.', can: [], kinds: [], statuses: [] };
     await page.clock.runFor(1000);
-    await page.getByText('Memory needs a git folder.', { exact: true }).waitFor();
+    await page.locator('.memp-state').getByText('Memory needs a git folder.', { exact: true }).waitFor();
+    expect(await page.locator('.memp-state').getByRole('button', { name: 'Restart', exact: true }).count()).toBe(1);
     await press(page.getByRole('button', { name: 'Restart', exact: true }));
     await expect.poll(() => called('act').some((c) => c.args[0] === 'restart')).toBe(true);
     await press(page.getByRole('button', { name: 'Settings', exact: true }));

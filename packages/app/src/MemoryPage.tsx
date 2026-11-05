@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { MemoryCan, MemoryItem } from '@reins/server/mods/types.js';
 import type { MemoryView } from '@reins/server/memory.js';
 import { get, post, put } from './api.js';
+import './memory-controls.css';
 import './memory-page.css';
 
 type Detail = MemoryItem & { history?: Array<{ at: string; text: string }> };
@@ -61,6 +62,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
     Promise.all([get<Page>(hiddenToo ? `${base}&hidden=1` : base), hiddenToo ? get<Page>(base) : Promise.resolve(undefined)]).then(([all, shown]) => {
       if (!live) return;
       setRows(all);
+      setSel((s) => (s !== undefined && !all.items.some((i) => i.id === s) ? undefined : s));   // the open note left the list: close it
       setOnly(shown ? new Set(all.items.map((i) => i.id).filter((id) => !shown.items.some((s) => s.id === id))) : new Set());
       setMoved({});
       setListWords('');
@@ -117,29 +119,35 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
 
   const health = view?.health;
   const head = (
-    <>
+    <div className="memp-head">
       <h2>What Reins remembers</h2>
-      <label className="memp-field">Folder
+      <label className="memp-inline">Folder
         <select value={cwd} onChange={(e) => setPicked(e.target.value)}>{folders.map((f) => <option key={f} value={f}>{f}</option>)}</select>
       </label>
-    </>
+    </div>
   );
-  const problem = (
+  /** A calm centred block: the served words, then the actions. */
+  const state = (title: string, actions?: ReactNode, more?: ReactNode) => (
+    <div className="memp-state">
+      <p className="memp-state-title">{title}</p>
+      {more}
+      {actions && <div className="memp-row">{actions}</div>}
+    </div>
+  );
+  const problem = state(
+    health?.words ?? 'Memory is not available.',
     <>
-      {health?.words !== undefined && <p>{health.words}</p>}
-      <div className="memp-row">
-        {restart && <button type="button" onClick={() => void act(restart.id)}>{restart.label}</button>}
-        <button type="button" onClick={onSettings}>Settings</button>
-      </div>
-      {acted !== '' && <p role="status">{acted}</p>}
-    </>
+      {restart && <button type="button" onClick={() => void act(restart.id)}>{restart.label}</button>}
+      <button type="button" onClick={onSettings}>Settings</button>
+    </>,
+    acted !== '' ? <p role="status" className="hint">{acted}</p> : undefined,
   );
 
   let body;
-  if (!view) body = <p className="hint">Loading memory...</p>;
-  else if (!view.backend) body = <p className="hint">{view.words ?? 'No memory is available.'}</p>;
-  else if (!view.on) body = <><p>Memory is off. Turn it on in Settings.</p><div className="memp-row"><button type="button" onClick={onSettings}>Settings</button></div></>;
-  else if (cwd === '') body = <p className="hint">Start a session to see what Reins remembers in its folder.</p>;
+  if (!view) body = state('Loading memory...');
+  else if (!view.backend) body = state(view.words ?? 'No memory is available.');
+  else if (!view.on) body = state('Memory is off. Turn it on in Settings.', <button type="button" onClick={onSettings}>Settings</button>);
+  else if (cwd === '') body = state('Start a session to see what Reins remembers in its folder.');
   else if (health?.state === 'starting') body = null;
   else if (!ready) body = problem;
   else {
@@ -148,21 +156,20 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
     body = (
       <>
         <div className="memp-filters">
-          <label className="memp-field">Search notes
-            <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search notes..." />
-          </label>
-          <label className="memp-field">Kind
+          <input type="search" className="memp-search" aria-label="Search notes" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search notes..." />
+          <label className="memp-inline">Kind
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
               <option value="">any</option>
               {kinds.map((k) => <option key={k} value={k}>{k}</option>)}
             </select>
           </label>
-          <label className="memp-field"><input type="checkbox" checked={hiddenToo} onChange={(e) => setHiddenToo(e.target.checked)} /> Hidden too</label>
-          <fieldset className="memp-field">
-            <legend>Written by</legend>
-            <label><input type="radio" name="memp-by" checked={byReins} onChange={() => setByReins(true)} /> Reins</label>
-            <label><input type="radio" name="memp-by" checked={!byReins} onChange={() => setByReins(false)} /> anyone</label>
-          </fieldset>
+          <span className="memp-inline">Written by
+            <span className="seg" role="group" aria-label="Written by">
+              <button type="button" aria-pressed={!byReins} onClick={() => setByReins(false)}>Anyone</button>
+              <button type="button" aria-pressed={byReins} onClick={() => setByReins(true)}>Reins</button>
+            </span>
+          </span>
+          <label className="memp-inline"><input type="checkbox" checked={hiddenToo} onChange={(e) => setHiddenToo(e.target.checked)} /> Hidden too</label>
         </div>
         {listWords !== '' && <p role="alert" className="bad">{listWords}</p>}
         {rows && items.length === 0 && <p className="hint">{filtered ? 'No notes match.' : 'Nothing remembered here yet.'}</p>}
@@ -235,7 +242,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
   return (
     <main className="chat memp" aria-label="Memory">
       {head}
-      <div aria-live="polite">{view?.on && health?.state === 'starting' && <p className="hint">Starting memory...</p>}</div>
+      <div aria-live="polite">{view?.on && health?.state === 'starting' && state('Starting memory...')}</div>
       {body}
     </main>
   );

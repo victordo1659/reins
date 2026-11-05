@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MemoryView } from '@reins/server/memory.js';
 import { ApiError, get, post, put } from './api.js';
+import './memory-controls.css';
 import './memory-settings.css';
 
 const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
@@ -46,22 +47,23 @@ export function MemorySettings() {
 
   const b = view.backend;
   const set = (key: string) => view.settings.find((s) => s.key === key);
-  const header = !view.on ? 'Off' : !b ? (view.words ?? '') : view.health ? [b.label, view.health.state, view.health.version].filter(Boolean).join(' . ') : b.label;
+  const header = !b ? (view.words ?? '') : view.health ? [b.label, view.health.state, view.health.version].filter(Boolean).join(' . ') : b.label;
   const shown = view.settings.filter((s) => !s.shownWith || Boolean(set(s.shownWith)?.value));
+  const broken = view.health?.state === 'error';
   return (
     <section className="mset" aria-label="Memory">
       <h3>Memory</h3>
       <div className="mset-head">
         <label><input type="checkbox" checked={view.on} onChange={(e) => void save('memory.on', e.target.checked)} /> Remember and recall for me</label>
-        <span className="hint">{header}</span>
+        {!view.on && <span className="hint">Off</span>}
       </div>
+      <p className="mset-what">Reins recalls a few short notes before each reply and writes one when a playbook finishes well. You see both in the chat.</p>
       {problem && <p className="ferr" role="alert">{problem}</p>}
-      {view.health?.words && <p className="hint">{view.health.words}</p>}
       {view.on && (
         <>
-          <div className="mset-row">
+          <div className="mset-fields">
             {NUMBERS.map(([key, label]) => (
-              <label key={key}>{label}{' '}
+              <label key={key} className="ffield">{label}
                 <input type="number" aria-label={label} value={drafts[key] ?? String(view.core[key.slice(7) as keyof typeof view.core])}
                   onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
                   onBlur={() => { if (drafts[key] !== undefined) void save(key, Number(drafts[key])); }} />
@@ -69,41 +71,46 @@ export function MemorySettings() {
             ))}
           </div>
           <label><input type="checkbox" checked={view.core.storeRuns} onChange={(e) => void save('memory.storeRuns', e.target.checked)} /> Write a note when a playbook finishes well</label>
-          {b && shown.map((s) => {
-            const key = `${b.id}.${s.key}`;
-            return (
-              <div className="mset-row" key={s.key}>
-                {s.type === 'boolean' && <label><input type="checkbox" checked={s.value === true} onChange={(e) => void save(key, e.target.checked)} /> {s.label}</label>}
-                {s.type === 'choice' && (
-                  <label>{s.label}{' '}
-                    <select value={String(s.value)} onChange={(e) => void save(key, e.target.value)}>
-                      {(s.choices ?? []).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                    </select>
-                  </label>
-                )}
-                {s.type === 'path' && (
-                  <label>{s.label}{' '}
-                    <input type="text" value={drafts[key] ?? String(s.value)} placeholder={String(s.default)}
-                      onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
-                      onBlur={() => { if (drafts[key] !== undefined) void save(key, drafts[key]); }} />
-                  </label>
-                )}
-                {s.words && <span className="hint">{s.words}</span>}
+          <div className="mset-backend">
+            <div className="mset-bhead">{header}</div>
+            {view.health?.words && <p className={broken ? 'bad' : 'hint'}>{view.health.words}</p>}
+            {b && shown.map((s) => {
+              const key = `${b.id}.${s.key}`;
+              const off = broken && s.type !== 'path';   // a path can still be fixed; the rest cannot work now
+              return (
+                <div className="mset-field" key={s.key}>
+                  {s.type === 'boolean' && <label><input type="checkbox" disabled={off} checked={s.value === true} onChange={(e) => void save(key, e.target.checked)} /> {s.label}</label>}
+                  {s.type === 'choice' && (
+                    <label className="ffield">{s.label}
+                      <select disabled={off} value={String(s.value)} onChange={(e) => void save(key, e.target.value)}>
+                        {(s.choices ?? []).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {s.type === 'path' && (
+                    <label className="ffield">{s.label}
+                      <input type="text" value={drafts[key] ?? String(s.value)} placeholder={String(s.default)}
+                        onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
+                        onBlur={() => { if (drafts[key] !== undefined) void save(key, drafts[key]); }} />
+                    </label>
+                  )}
+                  {s.words && <span className="hint">{s.words}</span>}
+                </div>
+              );
+            })}
+            {view.lines.map((l, i) => <p key={i} className={l.tone === 'warn' ? 'mset-warn' : 'hint'}>{l.text}</p>)}
+            {view.actions.length > 0 && (
+              <div className="pactions">
+                {view.actions.map((a) => <button key={a.id} onClick={() => void act(a.id, a.confirm)}>{a.label}</button>)}
               </div>
-            );
-          })}
-          {view.lines.map((l, i) => <p key={i} className={l.tone === 'warn' ? 'mset-warn' : 'hint'}>{l.text}</p>)}
-          {view.actions.length > 0 && (
-            <div className="pactions">
-              {view.actions.map((a) => <button key={a.id} onClick={() => void act(a.id, a.confirm)}>{a.label}</button>)}
-            </div>
-          )}
-          {result && (
-            <div className="mset-box" role="status">
-              <p>{result.words}</p>
-              {result.lines && <pre>{result.lines.join('\n')}</pre>}
-            </div>
-          )}
+            )}
+            {result && (
+              <div className="mset-box" role="status">
+                <p>{result.words}</p>
+                {result.lines && <pre>{result.lines.join('\n')}</pre>}
+              </div>
+            )}
+          </div>
         </>
       )}
     </section>

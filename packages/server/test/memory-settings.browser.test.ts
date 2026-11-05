@@ -82,6 +82,15 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     expect(await mem.getByRole('textbox', { name: 'Program' }).inputValue()).toBe('');
     await mem.getByText('Fake memory 1.0').waitFor();
     await mem.getByRole('button', { name: 'Check', exact: true }).waitFor();
+    // grouped: a plain sentence under the switch; the backend block holds its header, fields and actions, not the core fields
+    expect((await mem.locator('.mset-what').innerText()).length).toBeGreaterThan(20);
+    const backend = mem.locator('.mset-backend');
+    await backend.getByText('Fake memory . ready').waitFor();
+    expect(await backend.getByRole('combobox', { name: 'Mode' }).count()).toBe(1);
+    expect(await backend.getByRole('textbox', { name: 'Program' }).count()).toBe(1);
+    expect(await backend.getByRole('button', { name: 'Check', exact: true }).count()).toBe(1);
+    expect(await backend.getByRole('spinbutton').count()).toBe(0);
+    expect(await backend.getByRole('checkbox', { name: 'Remember and recall for me' }).count()).toBe(0);
 
     // 3. a refused number shows the server's words and keeps the old value
     const turn = mem.getByRole('spinbutton', { name: 'Tokens per reply' });
@@ -120,6 +129,16 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await mem.getByRole('button', { name: 'Use the bundled program' }).click();
     await mem.getByText('Use the bundled program done.').waitFor();
     expect((await view()).settings.find((s: any) => s.key === 'program').value).toBe('');
+
+    // 7. a backend in error: its words in the problem colour (the app's bad class), the fields that cannot work are disabled, the path can still be fixed
+    fake.health = { state: 'error', words: 'It stopped.', can: [], kinds: [], statuses: [] };
+    await page.reload();
+    await openSettings();
+    const stopped = backend.getByText('It stopped.');
+    await stopped.waitFor();
+    expect(((await stopped.getAttribute('class')) ?? '').split(' ')).toContain('bad');
+    expect(await backend.getByRole('combobox', { name: 'Mode' }).isDisabled()).toBe(true);
+    expect(await backend.getByRole('textbox', { name: 'Program' }).isDisabled()).toBe(false);
 
     // 2. the switch off PUTs memory.on false
     fake.health = { state: 'ready', can: [], kinds: [], statuses: [] };
