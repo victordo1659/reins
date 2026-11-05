@@ -1,6 +1,6 @@
 # Adding a block
 
-A block is a kind of step in a playbook, like `run` or `gate`. **A block is a mod.** The default pack is the only source of kinds: core registers none. The 14 blocks you see in the palette (`phase`, `say`, `run`, `gate`, `repeat`, `if`, `verify`, `recall`, `store`, `model`, `subagent`, `end`, `fork`, `playbook`) are mod folders in `packages/server/src/mods/<id>/`, each with a `mod.json` that says `"pack": "default"`, and the loader registers them when the server starts. A block of yours is the same thing, in `<home>/mods/<id>/`.
+A block is a kind of step in a playbook, like `run` or `gate`. **A block is a mod.** The default pack is the only source of kinds: core registers none. The 12 blocks you see in the palette (`phase`, `say`, `run`, `gate`, `repeat`, `if`, `verify`, `model`, `subagent`, `end`, `fork`, `playbook`) are mod folders in `packages/server/src/mods/<id>/`, each with a `mod.json` that says `"pack": "default"`, and the loader registers them when the server starts. A block of yours is the same thing, in `<home>/mods/<id>/`.
 
 - Walkthrough with a block you can run: `packages/server/src/mods/PACK.md`, "Write a block".
 - The manifest, `provides`, `api`, trust and what is contained: `packages/server/src/mods/README.md`, "Block, condition and card mods".
@@ -115,8 +115,6 @@ The `order` in a mod's manifest is the block's place in core's registry. The blo
 | repeat | 50 | 50 |
 | if | 60 | 60 |
 | verify | 70 | 70 |
-| recall | 90 | 80 |
-| store | 100 | 90 |
 | model | 110 | 100 |
 | subagent | 120 | 110 |
 | end | 130 | 120 |
@@ -139,7 +137,7 @@ const passed = await vm.judge(i.cond);
 if (!vm.running()) return;
 ```
 
-The pack's recall, store, verify and run ops deliberately skip the check after some awaits (the session open, the store write, the recall, a run command with no repeat). Tests pin them as they were before M1. A new op should check after every await, and must not copy those.
+The pack's verify and run ops deliberately skip the check after some awaits (the session open, a run command with no repeat). Tests pin them as they were before M1. A new op should check after every await, and must not copy those.
 
 `vm.pause(reason)` pauses the run and logs nothing. If the pause should show in the log, the op sets the pause first and then logs its own event. The CLI saves a snapshot inside the event handler, and that snapshot must already say `paused`.
 

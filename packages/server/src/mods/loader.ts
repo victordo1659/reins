@@ -3,11 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { questionRefusal } from '../questions/index.js';
-import { ABSENT_KINDS, NODES, checkMode, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, relPath, turnInstr } from '@reins/core';
+import { ABSENT_KINDS, NODES, RETIRED_KINDS, checkMode, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, relPath, turnInstr } from '@reins/core';
 import type { NodeType } from '@reins/core';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, show } from './kinds.js';
 import { Registry } from './registry.js';
+import { retiredKinds } from './retired.js';
 import type { Carried, LoadedMod, LoadOptions, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, Runner } from './types.js';
+
+for (const [k, w] of Object.entries(retiredKinds)) RETIRED_KINDS.set(k, w);
 
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RESERVED = /^(nul|con|prn|aux|com[1-9]|lpt[1-9])$/i;

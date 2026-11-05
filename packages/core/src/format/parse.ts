@@ -2,7 +2,7 @@ import YAML from 'yaml';
 import type { Workflow, Step, StepKind, Card, Cond, Link, AutoCard, Diagnostic, CardKind, LinkKind } from '../model.js';
 import { parseCond } from '../cond.js';
 import { CARDS } from '../cards/index.js';
-import { NODES, defaultId, nodeAttrs, unknownKind } from '../nodes/index.js';
+import { NODES, RETIRED_KINDS, defaultId, nodeAttrs, unknownKind } from '../nodes/index.js';
 
 export interface ParseWorkflowResult {
   workflow?: Workflow;
@@ -107,7 +107,7 @@ export function parseWorkflow(input: string): ParseWorkflowResult {
 
   const autos: AutoCard[] = [];
 
-  function parseBlockLines(block: ParsedBlock): {
+  function parseBlockLines(block: ParsedBlock, retired = false): {
     id?: string;
     title?: string;
     promptLines: string[];
@@ -137,6 +137,7 @@ export function parseWorkflow(input: string): ParseWorkflowResult {
         const val = text.slice(colonIdx + 1).trim();
 
         if (!knownAttrs.has(key)) {
+          if (retired) continue;
           diagnostics.push({
             severity: 'error',
             message: `Unknown attribute "${key}"`,
@@ -260,6 +261,20 @@ export function parseWorkflow(input: string): ParseWorkflowResult {
       if (blk.depth > targetDepth) {
         // Nested under previous sibling if it's a container
         break;
+      }
+
+      const retired = NODES.has(blk.kindStr) ? undefined : RETIRED_KINDS.get(blk.kindStr);
+      if (retired !== undefined) {
+        blockIdx++;
+        const p = parseBlockLines(blk, true);
+        const deeper = blockIdx < blocks.length && blocks[blockIdx]!.depth > blk.depth;
+        if (p.promptLines.length || p.cards.length || p.links.length || deeper) {
+          diagnostics.push({ severity: 'error', message: `\`## ${blk.kindStr}\` is retired and this step has a link, a card, text or steps under it. Remove it in Code.`, pos: { line: blk.lineNum, col: 1 } });
+          while (blockIdx < blocks.length && blocks[blockIdx]!.depth > blk.depth) blockIdx++;
+        } else {
+          diagnostics.push({ severity: 'warning', message: `${retired} (step \`${p.id || defaultId({ kind: blk.kindStr }, counters)}\`)`, pos: { line: blk.lineNum, col: 1 } });
+        }
+        continue;
       }
 
       if (!NODES.has(blk.kindStr)) {

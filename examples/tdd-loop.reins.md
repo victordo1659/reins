@@ -7,9 +7,6 @@ always:
   - One test at a time.
 ---
 
-## recall
-knowl: reports, csv
-
 ## repeat
 until: llm says "every requirement has a test" and tests pass
 max: 8

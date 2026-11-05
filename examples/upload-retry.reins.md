@@ -8,9 +8,6 @@ always:
   - Keep functions under 40 lines.
 ---
 
-## recall
-knowl: upload, retry
-
 ## phase plan
 mode: read-only
 > Write a plan for adding retry to the upload endpoint.
@@ -38,9 +35,6 @@ against: plan
 on-fail: implement (max 2)
 
 ## playbook review-pass
-
-## store
-knowl: decisions
 
 ## whenever same error twice
 now: Stop. Read the error before re-running.
