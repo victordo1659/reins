@@ -1,10 +1,15 @@
 // A scripted stand-in for `knowl serve`: newline-delimited JSON-RPC on stdio, answers from the table in the file named by FAKE_KNOWL:
 // { version, tools, answers: { <tool>: [<content array> | { content, isError }, ...] }, exitAfter?: n, delayMs?: n }
+// With help?: { <cmd>: <text> }, `<cmd> --help` prints the text and exits 0 (a missing entry exits 1); with out?: { "<args joined by a space>": <text> } that command prints the text and exits 0.
 // Each tools/call takes the next answer of its tool (the last one repeats). It exits on the exitAfter-th call WITHOUT answering it, and when stdin closes.
 import fs from 'node:fs';
 import readline from 'node:readline';
 
 const cfg = JSON.parse(fs.readFileSync(process.env.FAKE_KNOWL, 'utf8'));
+const argv = process.argv.slice(2);
+const said = argv.at(-1) === '--help' ? cfg.help?.[argv[0]] : cfg.out?.[argv.join(' ')];
+if (said !== undefined) process.stdout.write(said + '\n', () => process.exit(0));
+else if (argv.at(-1) === '--help') process.exit(1);
 const taken = {};
 let calls = 0;
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');

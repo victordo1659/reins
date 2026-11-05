@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { exec, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { MemoryAction, MemoryBackend, MemoryCan, MemoryHealth, MemoryHost, MemoryItem, MemoryLimits, MemorySetting, MemoryScope, ModApi } from '../types.js';
+import type { HostConfig, MemoryAction, MemoryBackend, MemoryCan, MemoryHealth, MemoryHost, MemoryItem, MemoryLimits, MemorySetting, MemoryScope, ModApi } from '../types.js';
 import { context, enumOf, feedback as sendFeedback, openClient, query, queryOne, store, timeline, ToolError, update, type Client, type QueryRow } from './client.js';
 
 const NEED_GIT = 'Memory needs a git repository here.';
@@ -20,7 +20,8 @@ const SHELL_MS = 15_000;
 const LICENSE_MAX = 64 * 1024;
 /** The kind a run note is filed under; a Knowl whose live enum lacks it cannot take run notes. */
 const OUTCOME_KIND = 'state';
-const NO_PROJECT = 'Pick a project first.';
+const NO_HOOKS = 'Knowl hooks are not added to Claude sessions: this Knowl is too old for them. Memory still reaches each reply through Reins.';
+const NO_PROJECT ='Pick a project first.';
 const NONE = { text: '', tokens: 0, titles: [] as string[] };
 const DEFAULTS = { program: '', hooks: 'reins', agentTools: false, embeddings: false };
 const SETTINGS: MemorySetting[] = [
@@ -173,6 +174,19 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     child.once('close', (code) => { clearTimeout(t); ok({ code, out }); });
     child.stdin.end();
   });
+  /** By presence, cached per entry path and mtime: hooks --help lists --mcp-only and --no-context, serve --help lists --tools. */
+  const seenHelp = new Map<string, { at: number; ok: boolean }>();
+  const hooksOffered = async (): Promise<boolean> => {
+    const e = entryPath();
+    let at = 0;
+    try { at = fs.statSync(e).mtimeMs; } catch { /* no file: nothing to offer */ }
+    const hit = seenHelp.get(e);
+    if (hit && hit.at === at) return hit.ok;
+    const [h, s] = [await cli(['hooks', '--help'], host.home), await cli(['serve', '--help'], host.home)];
+    const ok = h.code === 0 && h.out.includes('--mcp-only') && h.out.includes('--no-context') && s.code === 0 && s.out.includes('--tools');
+    seenHelp.set(e, { at, ok });
+    return ok;
+  };
   const usedLine = (): string => {
     const e = entryPath();
     const v = pkgVersion(e) ?? 'of an unknown version';
@@ -500,8 +514,26 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       if (there) lines.push({ text: `Knowl on your PATH: ${there} (used by your project's own hooks)` });
       lines.push({ text: `To update your own Knowl: close the Claude sessions that use it, then run \`npm i -g @dat999zx/knowl\`. Reins accepts ${modJson().knowl.range}.` });
       if (scope && ownKnowlHooks(rootOf(scope) ?? scope.cwd)) lines.push({ text: 'This project has its own Knowl hooks; they use the knowl on your PATH and add their own memory text.' });
+      if (values.hooks === 'reins' && !(await hooksOffered())) lines.push({ text: NO_HOOKS });
       lines.push({ text: 'Knowl is open source under Apache-2.0.' });
       return lines;
+    },
+    async hostConfig(h, scope): Promise<HostConfig | undefined> {
+      if (h !== 'claude' || values.hooks === 'leave') return undefined;
+      const root = rootOf(scope);
+      const e = entryPath();
+      if (!root || ownKnowlHooks(root) || e.includes('%') || !(await hooksOffered())) return undefined;
+      const r = await cli(['hooks', 'claude', '--json', '--transport', 'mcp', '--mcp-only', '--no-context'], root);
+      let hooks: unknown;
+      try { hooks = JSON.parse(r.out).hooks; } catch { /* not the hooks object */ }
+      if (r.code !== 0 || !hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return undefined;
+      const env: Record<string, string> = { KNOWL_NO_UPDATE_CHECK: '1' };
+      if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+      if (!(values.program && values.embeddings)) env.KNOWL_SKIP_MODEL_DOWNLOAD = '1';
+      return {
+        hooks: hooks as Record<string, unknown[]>,
+        mcpServers: { knowl: { command: process.execPath, args: [e, 'serve', '--host', 'claude', ...(values.agentTools ? [] : ['--tools', 'knowl_hook'])], env } },
+      };
     },
     actions: () => ACTIONS,
     async act(id, scope) {

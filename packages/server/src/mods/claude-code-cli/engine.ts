@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { Decision, Engine, EngineEvent, EngineProbe, EngineSession, OpenOptions, ToolRequest, TurnResult } from '@reins/core';
 import { SHELL_TOOLS, WRITE_TOOLS } from '@reins/core';
 import { startHookServer } from './hooks.js';
+import type { HostConfig } from '../types.js';
 import { killTree } from '../../proc.js';
 import { newNonce, nonceOf, trustNote } from '../../cards.js';
 import { claudeCommand } from './find.js';
@@ -28,6 +29,8 @@ export interface ClaudeConfig {
   onLive?: (ev: EngineEvent) => void;
   /** Called when the PreToolUse guard allows a tool, before Claude runs it. */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
+  /** What the host adds to the settings and MCP config of a session (none: today's files). */
+  hostConfig?: (host: string) => Promise<HostConfig | undefined>;
   /** How long an interrupt may take before the process tree is killed (plan: 10 s). */
   interruptTimeoutMs?: number;
 }
@@ -42,6 +45,16 @@ const WINDOWS: Record<string, number> = {};
 const GUARDED_TOOLS = [...WRITE_TOOLS, ...SHELL_TOOLS].join('|');
 // Run mcp.ts from source under tests and mcp.js from dist; Node runs either directly.
 const MCP_SCRIPT = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './mcp.ts' : './mcp.js', import.meta.url));
+
+type Files = { hooks: Record<string, unknown[]>; mcpServers: Record<string, unknown> };
+/** Ours first in each event, theirs after; a server of ours is never replaced. */
+export function mergeHostConfig(ours: Files, theirs: HostConfig | undefined): Files {
+  const hooks = { ...ours.hooks };
+  for (const [event, list] of Object.entries(theirs?.hooks ?? {})) {
+    if (event !== '__proto__' && Array.isArray(list)) hooks[event] = [...(hooks[event] ?? []), ...list];
+  }
+  return { hooks, mcpServers: { ...theirs?.mcpServers, ...ours.mcpServers } };
+}
 
 /** One turn's share of a running total; a total that went down means a new count. */
 export const turnCost = (total: number, last: number) => (total >= last ? total - last : total);
@@ -91,15 +104,19 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-claude-'));
   const hook = { type: 'http', url: hooks.hookUrl, timeout: 30 };
   const settingsFile = path.join(dir, 'settings.json');
-  fs.writeFileSync(settingsFile, JSON.stringify({ hooks: {
-    PreToolUse: [{ matcher: GUARDED_TOOLS, hooks: [hook] }],
-    PostToolUse: [{ hooks: [hook] }],
-  } }));
+  let extra: HostConfig | undefined;
+  try { extra = await cfg.hostConfig?.('claude'); } catch { /* the host's additions are optional */ }
+  const files = mergeHostConfig({
+    hooks: {
+      PreToolUse: [{ matcher: GUARDED_TOOLS, hooks: [hook] }],
+      PostToolUse: [{ hooks: [hook] }],
+    },
+    // The approve URL (and its token) goes in env, not on the command line.
+    mcpServers: { reins: { command: process.execPath, args: [MCP_SCRIPT], env: { REINS_APPROVE_URL: hooks.approveUrl } } },
+  }, extra);
+  fs.writeFileSync(settingsFile, JSON.stringify({ hooks: files.hooks }));
   const mcpFile = path.join(dir, 'mcp.json');
-  // The approve URL (and its token) goes in env, not on the command line.
-  fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { reins: {
-    command: process.execPath, args: [MCP_SCRIPT], env: { REINS_APPROVE_URL: hooks.approveUrl },
-  } } }));
+  fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: files.mcpServers }));
   const noteFile = path.join(dir, 'reins-card-note.md');
   fs.writeFileSync(noteFile, trustNote(nonce));
 
