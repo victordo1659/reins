@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
 import type { Sess } from '../src/state.js';
+import { editResults } from '../src/cursors.js';
 import { nodeLive } from '../src/nodeLive.js';
+import { fileState } from '../src/NodeWindow.js';
 
 let seq = 0;
 const row = (type: string, data: Record<string, unknown> = {}, runId: string | undefined = 'r1'): LogRow => ({ sessionId: 's', seq: ++seq, ts: seq * 1000, ...(runId ? { runId } : {}), type, data });
@@ -62,6 +64,14 @@ describe('nodeLive', () => {
       edit('a.ts', 4, 2),
     ];
     expect(nodeLive(sess(rows), 'plan').files).toEqual([{ file: 'a.ts', added: 5, removed: 2 }, { file: 'b.ts', added: 2, removed: 0 }]);
+  });
+
+  it('a file row shows ok, failed or asked from the result of its call', () => {
+    seq = 0;
+    const result = (id: string, error?: true) => row('engine', { type: 'tool_result', tool: 'Edit', output: '', id, ...(error ? { error } : {}) });
+    const rows = [row('run_started', { workflow: 'p' }), row('step_started', { step: 'plan' }), edit('a.ts', 1, 0, { call: 'c1' }), edit('b.ts', 1, 0, { call: 'c2' }), edit('c.ts', 1, 0, { call: 'c3' }), edit('d.ts', 1, 0), result('c1'), result('c2', true)];
+    const got = editResults(rows);
+    expect(nodeLive(sess(rows), 'plan').files.map((f) => [f.file, fileState(f, got)])).toEqual([['d.ts', 'asked'], ['c.ts', 'asked'], ['b.ts', 'failed'], ['a.ts', 'ok']]);
   });
 
   it('a step with nothing yet has no agent, no files and no cost', () => {

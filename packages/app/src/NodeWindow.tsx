@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react';
 import { sendCard } from './api.js';
+import { editResults } from './cursors.js';
 import { liveLines } from './liveLog.js';
 import { nodeLive } from './nodeLive.js';
 import { runView, showStop } from './runState.js';
@@ -8,6 +9,9 @@ import { STATE_WORDS } from './stepStatus.js';
 import { runWords, stepChip, timingOf, useTick } from './timeChips.js';
 import { dollars } from './unknown.js';
 import './window.css';
+
+/** A file row's state: the result of its edit call, or asked while none came back (or there is no call id). */
+export const fileState = (f: { call?: string }, got: Map<string, 'ok' | 'failed'>): 'ok' | 'failed' | 'asked' => (f.call === undefined ? undefined : got.get(f.call)) ?? 'asked';
 
 /**
  * The live window of one node: its agent, state, time, cost, the files its agent changed and the lines it draws now, from rows the page already has.
@@ -27,6 +31,7 @@ export function NodeWindow({ sess, step, onStop }: { sess: Sess; step: string; o
   const waits = timing.runs.find((r) => r.runId === v.runId);
   const extra = waits ? runWords(waits).filter((w) => w.startsWith('waited')) : [];
   const live = nodeLive(sess, step);
+  const got = editResults(sess.rows);
   const lines = v.live ? liveLines(sess.rows, v.stepOf, step, 4) : [];
   const steer = () => {
     const body = text.trim();
@@ -49,7 +54,7 @@ export function NodeWindow({ sess, step, onStop }: { sess: Sess; step: string; o
       {lines.length > 0 && <div className="cw-lines">{lines.map((l, i) => <div key={l.seq} className={i < lines.length - 1 ? 'old' : 'cur'} data-line={l.kind}>{l.text}</div>)}</div>}
       {live.files.length > 0 && (
         <ul className="cw-files" aria-label="Files changed">
-          {live.files.map((f) => <li key={f.file}><code>{f.file}</code><span className="cw-diff">+{f.added} -{f.removed}</span></li>)}
+          {live.files.map((f) => <li key={f.file}><code>{f.file}</code><span className="cw-diff">+{f.added} -{f.removed}</span><span className="cw-fstate" data-fstate={fileState(f, got)}>{fileState(f, got)}</span></li>)}
         </ul>
       )}
       {error && <div className="cw-bad" role="alert">{error}</div>}
