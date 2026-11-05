@@ -225,6 +225,8 @@ export function createMemory(o: {
     return p;
   };
   const noticed = new Set<string>();
+  // The one-time notice goes to the FIRST ready start of a folder, which is usually the warm-up's: keep it for the first turn.
+  const held = new Map<string, string>();
   const shown = new Map<string, Set<string>>();
 
   // A route call: the folder must be an open session's, the backend gets 10 s.
@@ -277,7 +279,8 @@ export function createMemory(o: {
       try {
         const h = await within(() => ensure(t.cwd), left(), t.signal);
         starting = false;
-        if (h.notice && !noticed.has(t.cwd)) { noticed.add(t.cwd); if (!t.signal.aborted) t.log('note', { text: red(h.notice) }); }
+        const notice = h.notice ?? held.get(t.cwd);
+        if (notice && !noticed.has(t.cwd)) { noticed.add(t.cwd); held.delete(t.cwd); if (!t.signal.aborted) t.log('note', { text: red(notice) }); }
         if (h.state === 'unsupported') return t.text;
         if (h.state !== 'ready') {
           emit({ skipped: h.state === 'error' ? red(h.words ?? 'Memory is not available.') : 'Memory is starting.' });
@@ -385,7 +388,7 @@ export function createMemory(o: {
 
     warm(cwd) {
       if (!backend || !readMemory(store).on) return;
-      void backend.health({ cwd }).then((h) => (h.state === 'unsupported' ? undefined : ensure(cwd))).catch(() => undefined);
+      void backend.health({ cwd }).then((h) => (h.state === 'unsupported' ? undefined : ensure(cwd))).then((h) => { if (h?.notice && !noticed.has(cwd)) held.set(cwd, h.notice); }).catch(() => undefined);
     },
 
     async view(cwd) {

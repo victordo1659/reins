@@ -215,6 +215,24 @@ describe('turns', () => {
     await mem.beforeTurn(turn());
     expect(logged.filter((r) => r.type === 'note').map((r) => r.data)).toEqual([{ text: 'Memory started a store in /x.' }]);
   });
+
+  it('12b: the notice the warm-up start received is said at the first turn (the backend hands it out once)', async () => {
+    const f = fakeMemory();
+    let first = true;
+    const factory: typeof f.factory = (h) => {
+      const b = f.factory(h);
+      const start = b.start.bind(b);
+      b.start = async (sc, sig) => { const r = await start(sc, sig); if (first) { first = false; return { ...r, notice: 'Memory started a store in /x.' }; } return r; };
+      return b;
+    };
+    const mem = createMemory({ store, found: { id: 'fake-memory', factory }, host: host(), redactor: redactor(), openCwds: () => [cwd] });
+    mem.warm(cwd);
+    await vi.waitFor(() => expect(f.calls.some((c) => c.fn === 'start')).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+    await mem.beforeTurn(turn());
+    await mem.beforeTurn(turn());
+    expect(logged.filter((r) => r.type === 'note').map((r) => r.data)).toEqual([{ text: 'Memory started a store in /x.' }]);
+  });
 });
 
 describe('writes', () => {
