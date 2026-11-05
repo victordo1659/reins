@@ -20,7 +20,8 @@ import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
 import { DENY_OFF, fenceAnswer, fenceTrusts } from './approve-fence.js';
-import type { FolderTrust } from './mods/types.js';
+import type { FolderTrust, HostConfig } from './mods/types.js';
+import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } from './memory.js';
 import { parseModel } from './models.js';
 import { crossWords, missingProviderWords, noKeyWords, providerStatus, resolveSubagent, runChecks, type CheckEnv } from './run-checks.js';
 import { commandsOf, hashCommands } from './trust.js';
@@ -44,6 +45,7 @@ export type MakeEngine = (o: {
   settings?: { maxCallsPerTurn: number };
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
+  hostConfig?: (host: string) => Promise<HostConfig | undefined>;
 }) => Engine;
 /** The provider's view of a model, for a switch: whether its list has it, its label, and the cost estimate of switching to it at `used` tokens. */
 export type DescribeModel = (engine: string, model: string, used: number | undefined) =>
@@ -74,6 +76,8 @@ export interface SessionDeps {
   parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined; hold?(sessionId: string, work: () => Promise<void>, signal: AbortSignal): Promise<void> };
   /** Agent identity (W1). `peers`: the session ids of the parallel run that holds `sessionId`, in task order, itself included; `[sessionId]` when none. None: no look, the provider id as the model, no peers. */
   agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
+  /** Memory (W3). None: no memory. */
+  memory?: SessionMemory;
 }
 /** A provider's consent question: the words, and what a yes records. */
 export interface Consent {
@@ -195,6 +199,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let debit = 0;
   // Counts the engines opened: a reply after a compaction on a NEW engine already holds the compaction's cost (its base is the old stored total).
   let opened = 0;
+  let memFresh = true;
+  const memTurns = new Set<AbortController>();
   // A model switch no reply has proved yet: where to go back to (model, provider, reasoning) if the first reply fails.
   let pendingSwitch: { from: string | undefined; to: string; fromEngine: string; fromEffort: string | undefined } | undefined;
   let run: Run | undefined;
@@ -215,6 +221,19 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const r = store.appendLog(id, { type, ...(rid ? { runId: rid } : {}), ...(data !== undefined ? { data } : {}) });
     deps.onRow?.(r);
   };
+  const memLog: MemoryLog = (type, data) => log(type, data, runId);
+  /** One memory wait with its own Stop signal (P3): every stop path aborts every wait in flight; a later turn gets a new one. Undefined: stopped, send nothing. */
+  const withMemory = async (o: Omit<TurnMemory, 'log' | 'signal'>): Promise<string | undefined> => {
+    const ac = new AbortController();
+    memTurns.add(ac);
+    try {
+      const sent = await deps.memory!.beforeTurn({ ...o, log: memLog, signal: ac.signal });
+      return stopping || ac.signal.aborted || run?.stopHeld ? undefined : sent;
+    } finally {
+      memTurns.delete(ac);
+    }
+  };
+  const memAbort = () => { for (const c of memTurns) c.abort(); };
   if (fresh) log('session_created', row);
 
   const refresh = () => {
@@ -309,8 +328,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.effort ? { effort: cur.effort } : {}),
       // A request from the CLI's own task child is a card titled with the task, under the subagent approvals setting.
       onApprove: (r) => (r.via !== undefined ? subagentApprove(`Task ${r.via.slice(0, 80).trim()}`, r) : askTool(toolIo(r), r)),
-      onLive: (e) => log('engine', e, runId),
+      onLive: (e) => { log('engine', e, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
+      ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
     }));
   };
 
@@ -379,6 +399,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     log('agent_started', { agent, slug, name: look?.name ?? agent, provider, modelId, ...(step !== undefined ? { step } : {}), ...(look ? { colour: look.colour, cursor: look.cursor } : {}) }, runId);
     return remember(key, agent);
   }
+  const agentOf = (a: string | undefined) => (a === undefined ? {} : { agent: a });
+  /** The main line's agent in a run (announced when the run started); none in plain chat. Never throws. */
+  const mainAgent = (): string | undefined => { if (runId === undefined) return undefined; try { const m = mainLine(); return announce('', m.provider, m.modelId); } catch { return undefined; } };
   /** The main line's provider and model as announced: the session's model, else the provider's default, else the provider id. */
   const mainLine = () => {
     const cur = store.getSession(id)!;
@@ -502,10 +525,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** The receipt's models with the provider's label for each, as the header shows it. */
-  function labelled(r: Receipt): Receipt {
-    if (!r.models) return r;
+  function labelled(r: Receipt, rid?: string): Receipt {
+    const extra = rid !== undefined && deps.memory ? memoryCounts(store.readLog(id).filter((x) => x.runId === rid)) : undefined;
+    const out = extra ? { ...r, counts: { ...r.counts, ...extra } } : r;
+    if (!out.models) return out;
     const engine = store.getSession(id)!.engine;
-    return { ...r, models: r.models.map((m) => ({ ...m, label: describe(engine, m.model, undefined).label })) };
+    return { ...out, models: out.models.map((m) => ({ ...m, label: describe(engine, m.model, undefined).label })) };
   }
 
   /** The folder questions open now, by key and hash: tracks that start together share one. */
@@ -574,6 +599,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     });
     live = s;
     opened++;
+    memFresh = !sid;
     return cancelOpen || stopping ? undefined : s;
   }
   /** Retires an engine that was made for another address than the provider has now; the next use opens a new one, which asks first. */
@@ -623,8 +649,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // Every question of this session belongs to its step (a track's key): it closes when this session's turn ends, not when another line's does.
       onApprove: (x) => (o.asks && x.via === undefined ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(o.asks && x.via !== undefined ? `Task ${x.via.slice(0, 80).trim()}` : title, x, o.step)),
       // usage, cost, compacted and hook measure or note the parent's context, so they stay out; the rest is kept under the step
-      onLive: (ev) => { if (KEPT.has(ev.type)) log('engine', { ...ev, step: o.step }, runId); },
+      onLive: (ev) => {
+        if (KEPT.has(ev.type)) log('engine', { ...ev, step: o.step }, runId);
+        if (ev.type === 'tool_call') deps.memory?.noteTool({ tool: ev.tool, ...(started !== undefined ? { agent: started } : {}), step: o.step, log: memLog });
+      },
       beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
+      ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process; any other engine keeps `maxUsd`.
@@ -632,12 +662,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({ ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()) });
     try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
+    let memFirst = true;
     const session: EngineSession = {
       sessionId: s.sessionId,
       async turn(text) {
         capCheck(); // a track keeps this session across turns
+        let sent = text;
+        if (deps.memory) {
+          const m = await withMemory({ sessionId: id, cwd, owner: o.step, ...(started !== undefined ? { agent: started } : {}), ...(runId !== undefined ? { runId } : {}), step: o.step, ...(o.asks !== undefined ? { track: o.step } : {}), text, fresh: memFirst });
+          memFirst = false;
+          if (m === undefined) throw new Error('The session was stopped before the reply was sent.');
+          sent = m;
+        }
         turnBegan(o.step); // ask() takes this owner's tool questions only while its turn is open
-        try { return await s.turn(text); } finally { turnEnded(o.step); }
+        try { return await s.turn(sent); } finally { turnEnded(o.step); }
       },
       interrupt: () => s.interrupt(),
       events: s.events,
@@ -721,11 +759,24 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (unknown !== undefined && !rows.some((r) => r.type === 'note' && (r.data as { text?: unknown } | null)?.text === text)) log('note', { text }, runId);
       }
     }
+    let sent = text;
+    if (deps.memory) {
+      if (pre) memFresh = true;
+      const fresh = memFresh;
+      memFresh = false;
+      const m = await withMemory({ sessionId: id, cwd, owner: '', ...agentOf(mainAgent()), ...(runId !== undefined ? { runId } : {}), text, fresh });
+      // A Stop during the memory wait: nothing is sent (as after a compaction, above).
+      if (m === undefined) {
+        notSent = true;
+        return pre ? handOver(s, pre, { text: '', events: [] }) : { text: '', events: [] };
+      }
+      sent = m;
+    }
     // The reply is judged with the room that is really left: the compaction's cost is a debit until the Run has it.
     debit = pre?.cost ?? 0;
     let res: TurnResult;
     try {
-      res = await call((x) => x.turn(text));
+      res = await call((x) => x.turn(sent));
     } catch (e) {
       debit = 0;
       // What was spent before the reply failed: the compaction before it (when there was one) and what the engine's own error carries (a paid
@@ -803,7 +854,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   // A stop replaces a pending now, and that now goes to the queue (plan 15d 1293-1297). Returns the interrupt in flight, if this call sent it.
   // Only a stop cancels an engine that is still opening; a now card waits for the turn, so the text it interrupts is never dropped.
-  const stopOpening = () => { if (opening) cancelOpen = true; };
+  const stopOpening = () => { if (opening) cancelOpen = true; memAbort(); };
 
   function applyStop(): Promise<void> | undefined {
     stopOpening();
@@ -907,7 +958,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     });
     chose = undefined;   // a resume's `make` puts the saved record back
     const r = make(opts);
-    try { const main = mainLine(); announce('', main.provider, main.modelId); } catch { /* a record; it never blocks the run */ }
+    let agent: string | undefined;
+    try { const main = mainLine(); agent = announce('', main.provider, main.modelId); } catch { /* a record; it never blocks the run */ }
     run = r;
     for (const c of queue.splice(0)) r.queueCard(c, 'steer');
     const save = () => store.saveSnapshot(rid, withChose(r.snapshot()));
@@ -928,7 +980,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       unsent();
       return undefined;
     }
-    log('receipt', labelled(receipt(r.getEvents())), rid);
+    const rec = labelled(receipt(r.getEvents()), rid);
+    log('receipt', rec, rid);
+    if (deps.memory && !stopping && r.getEvents().some((e) => e.type === 'run_finished')) deps.memory.storeRun({ sessionId: id, cwd, runId: rid, workflow: { name: wf.name, ...(wf.task ? { task: wf.task } : {}) }, receipt: rec, rows: store.readLog(id).filter((x) => x.runId === rid), ...agentOf(agent), log: (type, data) => log(type, data, rid) });
     const all = [...cards, ...queue.splice(0)];
     if (r.status === 'done' && !stopping && all.length) return all.join('\n\n');
     if (all.length) log('cards_unsent', { cards: all });
@@ -1213,6 +1267,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (busy) {
       held?.abort();
       stopping = true;
+      memAbort();
       const stopped = run ? run.stop() : applyStop();
       closeQuestions('the session was closed');
       await stopped;
@@ -1225,6 +1280,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     closed = true;
     log('closed', {});
     refresh();
+    deps.memory?.release();
   }
   const close = () => (closingP ??= endSession().finally(() => { closingP = undefined; }));
 
@@ -1235,6 +1291,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function shutdown() {
     if (busy) {
       stopping = true;
+      memAbort();
       // Detach only when nothing is open but detaching questions and no instruction is at work: a track at a gate has none in flight, and a model step
       // waiting on its switch question is the one instruction that question stands for (so it counts as waiting, not working).
       const open = [...pending.values()];
