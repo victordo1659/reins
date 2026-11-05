@@ -1177,8 +1177,6 @@
   "repeat",
   "if",
   "verify",
-  "recall",
-  "store",
   "model",
   "subagent",
   "end",

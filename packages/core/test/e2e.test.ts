@@ -73,10 +73,6 @@ describe('Task 1.9: End-to-End Workflow Runs against FakeEngine', () => {
       {
         text: 'Cleaned up formatting\nREINS: done',
       },
-      // 7. store
-      {
-        text: 'Decided: max 3 retries with backoff\nREINS: done',
-      },
     ];
 
     const engine = new FakeEngine(script);
@@ -106,10 +102,9 @@ describe('Task 1.9: End-to-End Workflow Runs against FakeEngine', () => {
     expect(r.status).toBe('done');
     expect(r.gatesHeld).toBe(2); // main gate until: you approve + review-pass gate until: llm says "no blocking issues left"
     expect(r.guardRefusals).toBe(1);
-    // No recall/store function is wired in here, so both are skips, not Knowl calls (decided in the Phase 2 review).
     expect(r.knowlRecalls).toBe(0);
     expect(r.knowlStores).toBe(0);
-    expect(r.knowlSkipped).toBe(2);
+    expect(r.knowlSkipped).toBe(0);
     expect(r.verifyResults.passed).toBe(1);
     expect(r.verifyResults.failed).toBe(0);
     // Turn 1: plan (mode: read-only)
@@ -118,8 +113,7 @@ describe('Task 1.9: End-to-End Workflow Runs against FakeEngine', () => {
     // Turn 4: verify (against plan)
     // Turn 5: review (inlined review-pass)
     // Turn 6: fix (inlined review-pass)
-    // Turn 7: store (defect 6: decision summary turn)
-    expect(r.totalTurns).toBe(7);
+    expect(r.totalTurns).toBe(6);
   });
 
   it('runs bug-fix end to end and produces expected receipt', async () => {
@@ -217,7 +211,7 @@ describe('Task 1.9: End-to-End Workflow Runs against FakeEngine', () => {
     expect(r.workflow).toBe('tdd-loop');
     expect(r.status).toBe('done');
     expect(r.knowlRecalls).toBe(0);
-    expect(r.knowlSkipped).toBe(1);
+    expect(r.knowlSkipped).toBe(0);
     expect(r.totalTurns).toBe(4); // red, green, review, fix
   });
 

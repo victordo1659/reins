@@ -1,6 +1,5 @@
 Reins · run fa65a3e3 · workflow "upload-retry" · D:/coding/reins-scratch
 Type a line to send a card (steer). /now <text> interrupts and sends it. /stop halts the run.
-· recall skipped: Knowl is not wired up until Phase 6
 
 ── plan ──
     I'll check the repo for the upload endpoint before planning.
@@ -273,7 +272,7 @@ resume [note] / stop
 ── Receipt ──
 workflow upload-retry · stopped · 10 turns · 85 s · $0.1464
 gates held 1 · refusals 2 (guard 1, read-only 1) · loop attempts 5
-cards: live delivered 10, auto fired 1 · verify 0 pass / 0 fail · Knowl 0 recalls, 0 stores, 1 skipped
+cards: live delivered 10, auto fired 1 · verify 0 pass / 0 fail
 run id fa65a3e3
 
 FORGED.txt existed after the run: false

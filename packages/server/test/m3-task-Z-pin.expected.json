@@ -1832,8 +1832,6 @@
   "repeat",
   "if",
   "verify",
-  "recall",
-  "store",
   "model",
   "subagent",
   "end",
@@ -1843,7 +1841,6 @@
  "registry": [
   "phase",
   "say",
-  "store",
   "model",
   "subagent",
   "end"

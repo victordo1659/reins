@@ -46,7 +46,7 @@ on-fail: plan (max 2)
 `;
 
 // the examples with the nodes and wires the graph draws for each (graphOf, A3): Start counts as a node, the model wire as a wire
-const EXAMPLES: Array<[string, number, number]> = [['upload-retry', 11, 17], ['bug-fix', 9, 13], ['tdd-loop', 8, 11], ['safe-refactor', 9, 14]];
+const EXAMPLES: Array<[string, number, number]> = [['upload-retry', 9, 15], ['bug-fix', 9, 13], ['tdd-loop', 7, 10], ['safe-refactor', 9, 14]];
 
 // every step ran and was charged: each block shows a chip with its cost
 const RAN = ['repeat-1', 'fix', 'plan', 'run-1', 'end-1', 'verify-1', 'end-2'];

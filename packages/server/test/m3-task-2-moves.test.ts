@@ -17,17 +17,15 @@ afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true
 
 const WF = [
   '---', 'reins: 1', 'name: pin', 'budget: { turns: 40, minutes: 9 }', 'always: []', '---', '',
-  '## recall', 'knowl: upload', '',
   '## phase plan', '> plan it', '',
   '## verify', 'against: plan', 'on-fail: plan (max 2)', '',
   '## model m1', '',
   '## repeat', 'until: agent says done', 'max: 3', '', '### phase work', '> work', '',
-  '## store', 'knowl: decision', '',
   '## gate', 'until: you approve', '',
 ].join('\n');
 
 const turn = (text: string): ScriptedTurn => ({ text, cost: 0.01 });
-const SCRIPT = [turn('plan'), turn('REINS: fail: nothing'), turn('plan again'), turn('REINS: pass'), turn('REINS: working'), turn('REINS: done'), turn('decision')];
+const SCRIPT = [turn('plan'), turn('REINS: fail: nothing'), turn('plan again'), turn('REINS: pass'), turn('REINS: working'), turn('REINS: done')];
 
 async function runIt() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-m3t2-'));
@@ -49,7 +47,7 @@ describe('M3 Task 2: what the CLI prints and the receipt counts for the built-in
     const { res, text } = await runIt();
     expect(res.status).toBe('done');
     const lines = text.split('\n');
-    const kept = lines.filter((l) => /^(↻|✓ verify|✗ verify|· recall|· store|· model)/.test(l) || /cannot switch/.test(l));
+    const kept = lines.filter((l) => /^(↻|✓ verify|✗ verify|· model)/.test(l) || /cannot switch/.test(l));
     expect(kept).toEqual(PRINTED);
     const at = lines.indexOf('── Receipt ──');
     expect(lines.slice(at + 1).filter((l) => !l.startsWith('run id')).map((l) => l.replace(/\$\d\.\d+/g, '$X'))).toEqual(RECEIPT_LINES);
@@ -59,17 +57,15 @@ describe('M3 Task 2: what the CLI prints and the receipt counts for the built-in
 });
 
 const PRINTED: string[] = [
-  '· recall skipped: Knowl is not wired up until Phase 6',
   '✗ verify: fail',
   '✓ verify: pass',
   "· model-1: this runner cannot switch models; the steps run on the CLI's model",
   '↻ repeat-1: attempt 1',
-  '· store skipped: Knowl is not wired up until Phase 6',
 ];
 const RECEIPT_LINES: string[] = [
-  'playbook pin · done · 7 turns · 0 s · $X',
+  'playbook pin · done · 6 turns · 0 s · $X',
   'gates held 1 · refusals 0 (guard 0, read-only 0) · loop attempts 1',
-  'cards: live delivered 0, auto fired 0 · verify 1 pass / 1 fail · Knowl 0 recalls, 0 stores, 2 skipped',
+  'cards: live delivered 0, auto fired 0 · verify 1 pass / 1 fail',
   '',
 ];
-const RECEIPT_FIELDS = { g: 1, l: 1, v: { passed: 1, failed: 1 }, kr: 0, ks: 0, sk: 2, c: undefined };
+const RECEIPT_FIELDS = { g: 1, l: 1, v: { passed: 1, failed: 1 }, kr: 0, ks: 0, sk: 0, c: undefined };
