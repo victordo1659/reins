@@ -567,20 +567,20 @@ describe('README.md and the guides name what the code has', () => {
     const readme = read('../../core/src/nodes/README.md');
     const code = readme.slice(readme.indexOf('```ts\n// The toy block') + 6, readme.indexOf('```', readme.indexOf('```ts\n// The toy block') + 6)).trim();
     expect(code).toBe(read('../../core/test/fixtures/beep.ts').trim());
-    for (const id of ['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'recall', 'store', 'model', 'subagent', 'end', 'fork', 'playbook']) {
+    for (const id of ['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'fork', 'playbook']) {
       const m = JSON.parse(read(`../src/mods/${id}/mod.json`));
       expect(readme, id).toContain(`| ${id} | ${m.order} | ${m.view.order} |`);
     }
   });
-  it('PACK.md counts the pack as the folders have it: 14 blocks, 11 conditions, 3 cards, all "pack": "default"; only phase and end are required', () => {
+  it('PACK.md counts the pack as the folders have it: 12 blocks, 11 conditions, 3 cards, all "pack": "default"; only phase and end are required', () => {
     const dirs = fs.readdirSync(new URL('../src/mods/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(new URL(`../src/mods/${d.name}/mod.json`, import.meta.url)));
     const man = dirs.map((d) => ({ id: d.name, ...JSON.parse(read(`../src/mods/${d.name}/mod.json`)) as { kind: string; pack?: string; required?: boolean } })).filter((m) => m.pack === 'default');
-    expect(man.filter((m) => m.kind === 'block')).toHaveLength(14);
+    expect(man.filter((m) => m.kind === 'block')).toHaveLength(12);
     expect(man.filter((m) => m.kind === 'condition')).toHaveLength(11);
     expect(man.filter((m) => m.kind === 'card')).toHaveLength(3);
     expect(man.filter((m) => m.required).map((m) => m.id).sort()).toEqual(['end', 'phase']);
     const guide = read('../src/mods/PACK.md');
-    expect(guide).toContain('28 of them say');
+    expect(guide).toContain('26 of them say');
     for (const m of man) expect(guide.includes(`\`${m.id}\``), m.id).toBe(true);
   });
   it('the limits PACK.md states are the constants in the source', () => {

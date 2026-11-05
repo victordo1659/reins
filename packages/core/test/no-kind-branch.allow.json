@@ -749,24 +749,6 @@
       ]
     }
   },
-  "recall": {
-    "reason": "the `recall` and `store` services (Knowl) core hands a block through vm.services and takes from the host, and the host's `recall` list of a track. Not a lookup of the recall block.",
-    "files": {
-      "packages/core/src/nodes/index.ts": [
-        "readonly services: { recall?: (topics: string[]) => Promise<string[]>; store?: (what: string, summary: string) => Promise<void> };"
-      ],
-      "packages/core/src/run.ts": [
-        "recall: string[];",
-        "recall?: (topics: string[]) => Promise<string[]>;",
-        "recall: string[];",
-        "handback: [...(s.seed ?? [])], policy: { mode: 'write', guards: [], allowShell: true }, recall: [],",
-        "get services() { return { recall: recall(), store: store() }; },",
-        "capped: t.capped, recall: [...t.recall], policy: structuredClone(t.policy),",
-        "policy: structuredClone(s.policy), recall: [...s.recall],",
-        "recall: opts.recall,"
-      ]
-    }
-  },
   "repeat": {
     "reason": "a `repeat` count inside the workflow's `drift:` key. Not the repeat block.",
     "files": {
@@ -1077,53 +1059,6 @@
       ],
       "packages/server/src/parallel-wave.ts": [
         "if (p?.t === 'stop') return step(t.name, async () => { answers.delete(sid); failTask(id, t.name, 'failed: stopped by you', d); });"
-      ]
-    }
-  },
-  "store": {
-    "reason": "the conversation and settings store objects (`store:` options) and the Knowl `store` service. Not the store block. Also a `Store` parameter of a function.",
-    "files": {
-      "packages/core/src/nodes/index.ts": [
-        "readonly services: { recall?: (topics: string[]) => Promise<string[]>; store?: (what: string, summary: string) => Promise<void> };"
-      ],
-      "packages/core/src/run.ts": [
-        "store?: (what: string, summary: string) => Promise<void>;",
-        "get services() { return { recall: recall(), store: store() }; },",
-        "store: opts.store,"
-      ],
-      "packages/server/src/engines.ts": [
-        "export function consentFrom(mods: Mods, store: Pick<Store, 'hasConsent' | 'grantConsent'>): NonNullable<SessionDeps['consent']> {"
-      ],
-      "packages/server/src/parallel.ts": [
-        "export function runOfSession(store: Store, sessionId: string): ParallelRow | undefined {",
-        "export function capWords(store: Store, sessionId: string): string | undefined {",
-        "export function parallelSeam(store: Store, queue?: JobQueue, wave?: Wave): NonNullable<SessionDeps['parallel']> {"
-      ],
-      "packages/server/src/recover.ts": [
-        "export function recover(store: Store): void {"
-      ],
-      "packages/server/src/run-cli.ts": [
-        "store: Store;"
-      ],
-      "packages/server/src/server.ts": [
-        "store: Store;",
-        "interface Ctx { store: Store; describe: DescribeModel; describeEffort: DescribeEffort; installed: (provider: string) => boolean }",
-        "return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed });",
-        "const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };",
-        "const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });"
-      ],
-      "packages/server/src/session.ts": [
-        "store: Store; makeEngine: MakeEngine; dir: string; onRow?: (row: LogRow) => void; describeModel?: DescribeModel; describeEffort?: DescribeEffort;"
-      ],
-      "packages/server/src/settings.ts": [
-        "export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: K): (typeof SETTINGS)[K]['default'] {",
-        "export const readJobSettings = (store: Store): JobSettings => ({"
-      ],
-      "packages/server/src/store.ts": [
-        "export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJson' | 'has'>): Store {"
-      ],
-      "packages/server/src/parallel-wave.ts": [
-        "store: Store; deps: (id: string) => RunDeps; endOf(sessionId: string): string | undefined; ended(sessionId: string): boolean;"
       ]
     }
   },

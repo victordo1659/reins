@@ -18,7 +18,7 @@ const FIXTURE = fileURLToPath(new URL('./fixtures/mods/toy-beep/', import.meta.u
 const manifest = () => JSON.parse(fs.readFileSync(path.join(FIXTURE, 'mod.json'), 'utf8')) as Record<string, any>;
 const code = () => fs.readFileSync(path.join(FIXTURE, 'index.js'), 'utf8');
 // The palette order of the views (their order), as the app sorts them today.
-const BUILT_IN_ORDER = ['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'recall', 'store', 'model', 'subagent', 'end', 'fork', 'playbook'];
+const BUILT_IN_ORDER = ['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'fork', 'playbook'];
 
 const homes: Array<ReturnType<typeof tempHome>> = [];
 afterEach(async () => {
@@ -48,7 +48,7 @@ describe('GET /api/kinds: the built-in views', () => {
     // M3 Task 3: say, phase and end are pack mods now; their views are the `view` of their mod.json.
     const pack = packMods(PACK_DIR).filter((p) => (p.manifest as unknown as { kind?: string }).kind === 'block').map((p) => (p.manifest as unknown as { view: { order: number } }).view);
     expect(r.json.kinds).toEqual(JSON.parse(JSON.stringify([...BUILTIN_VIEWS, ...pack].sort((a, b) => a.order - b.order))));
-    expect(BUILTIN_VIEWS.length + pack.length).toBe(14);   // each kind moved to the pack leaves core's list and joins the pack's: the sum stays
+    expect(BUILTIN_VIEWS.length + pack.length).toBe(12);   // each kind moved to the pack leaves core's list and joins the pack's: the sum stays
   });
 
   it('needs the token like every other route', async () => {
@@ -174,7 +174,7 @@ describe('the builder refuses what it must not send', () => {
     const out = servedKinds(mods);
     expect(out.kinds.filter((k) => k.kind === 'playbook')).toHaveLength(1);
     expect(out.kinds.filter((k) => k.kind === 'say')).toHaveLength(1);
-    expect(out.kinds).toHaveLength(14);
+    expect(out.kinds).toHaveLength(12);
     expect(out.problems).toEqual([]);
     mods.dispose();
   });
@@ -189,7 +189,7 @@ describe('the builder refuses what it must not send', () => {
     delete (noOrder as Record<string, unknown>).order;
     add(noOrder);
     expect(servedKinds(mods).kinds.map((k) => k.kind)).toEqual([
-      'a-early', 'phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'recall', 'store', 'model', 'subagent', 'end', 'm-mid', 'n-mid', 'fork', 'playbook', 'z-late', 'o-none',
+      'a-early', 'phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'm-mid', 'n-mid', 'fork', 'playbook', 'z-late', 'o-none',
     ]);
     mods.dispose();
   });

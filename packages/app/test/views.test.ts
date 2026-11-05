@@ -57,7 +57,7 @@ describe('view files', () => {
 describe('colour', () => {
   const COLOUR: Record<string, string> = {
     phase: 'soft', say: 'soft', run: 'hard', gate: 'gate', repeat: 'loop', if: 'loop', verify: 'verify', end: 'hand',
-    recall: 'mem', store: 'mem', model: 'mine', subagent: 'mine',
+    model: 'mine', subagent: 'mine',
   };
   // before the move the table is read from the css, after it from the views
   const fromCss = () => Object.fromEntries([...css().matchAll(/^((?:\[data-kind='\w+'\](?:, )?)+) \{ --c: var\(--(\w+)\); \}$/gm)]
@@ -83,7 +83,7 @@ describe('colour', () => {
   it('(d) app.css has no [data-kind= rule', () => { expect(css()).not.toContain('[data-kind='); });
   it('the views carry the icon and slice flags', () => {
     const own = Object.entries(KINDS).filter(([k]) => k in COLOUR);
-    expect(own.filter(([, v]) => v.icon).map(([k]) => k)).toEqual(['recall', 'store']);
+    expect(own.filter(([, v]) => v.icon).map(([k]) => k)).toEqual([]);
     expect(own.filter(([, v]) => v.slice).map(([k, v]) => [k, v.slice])).toEqual([['model', 'opens'], ['subagent', 'own']]);
   });
 });

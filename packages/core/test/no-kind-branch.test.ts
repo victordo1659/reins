@@ -130,7 +130,7 @@ const clean = { hard: [], bad: [], stale: [], noReason: [] };
 
 describe('no pack names outside the pack folders', () => {
   it('the lists come from the manifests', () => {
-    expect(provided('kinds')).toEqual(expect.arrayContaining(['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'recall', 'store', 'model', 'subagent', 'end', 'fork', 'playbook']));
+    expect(provided('kinds')).toEqual(expect.arrayContaining(['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'fork', 'playbook']));
     expect(provided('conditions')).toEqual(expect.arrayContaining(['attempts', 'approve', 'done', 'same', 'cmd', 'diff', 'review', 'llm', 'tests']));
     expect(provided('cards')).toEqual(expect.arrayContaining(['now', 'guard', 'stop']));
     expect(provided('ops')).toContain('LOOP_IN');
@@ -138,10 +138,10 @@ describe('no pack names outside the pack folders', () => {
 
   it('the matcher bites: every spelling of a kind, condition, card or op name', () => {
     const planted = [
-      "const a = 'subagent';", 'const b = "end";', 'if (xs.includes(\'gate\')) {}', 'const c = { recall: 1 };', "const X = 'verify'",
-      'const d = `playbook`;', "if (c.t === 'tests') {}", "case 'LOOP_IN':", "if (k === 'guard') {}", 'x = { done: true };', '  store: Store;', 'f(q, { same: 2 })', 'KINDS.gate',
+      "const a = 'subagent';", 'const b = "end";', 'if (xs.includes(\'gate\')) {}', 'const c = { repeat: 1 };', "const X = 'verify'",
+      'const d = `playbook`;', "if (c.t === 'tests') {}", "case 'LOOP_IN':", "if (k === 'guard') {}", 'x = { done: true };', '  model: Model;', 'f(q, { same: 2 })', 'KINDS.gate',
       "NODES.get('fork')", 'const e = { end?: number };', "return 'approve';", "KINDS['model']",
-      "/* x */ if (step.kind === 'end') continue;", 'if (kind == "recall") {}',
+      "/* x */ if (step.kind === 'end') continue;", 'if (kind == "verify") {}',
     ];
     for (const p of planted) expect(hit(p), p).toBe(true);
   });
@@ -157,7 +157,7 @@ describe('no pack names outside the pack folders', () => {
 
   it('the hard forms bite, whatever the word, and are quiet on a question or an answer', () => {
     const hardLines = [
-      "if (step.kind === 'end') continue;", 'if (s.kind !== "gate") {}', "if ('recall' === node?.kind) {}", "['store'].includes(step.kind)", 'const M = { repeat: 1 }[kind];',
+      "if (step.kind === 'end') continue;", 'if (s.kind !== "gate") {}', "if ('verify' === node?.kind) {}", "['say'].includes(step.kind)", 'const M = { repeat: 1 }[kind];',
       'const M = { repeat: 1 }[step.kind];', "if (c.t === 'tests') {}", "if (cond.t !== 'approve') {}", "case 'LOOP_IN':", "NODES.get('verify')", 'KINDS.model', "KINDS['subagent']",
       "/* note */ if (step.kind == 'end') {}", "if (a.t === 'same' || x) {}",
     ];
@@ -226,8 +226,8 @@ describe('no pack names outside the pack folders', () => {
     const plants: Array<[string, string, (t: string) => string]> = [
       ['appended to a line that already holds gate', core('run.ts'), addTo(gateLine, " if ((this.program[this.programCounter] as { kind?: string })?.kind === 'gate') return false;")],
       ['a new line that starts with a comment', core('validate.ts'), addLine("/* PLANT2 */ if (step.kind === 'end') continue;")],
-      ['a loose equals and a bare kind', core('validate.ts'), addLine('if (kind == "recall") continue;')],
-      ['an array that includes the kind', core('validate.ts'), addLine("if (['store'].includes(step.kind)) continue;")],
+      ['a loose equals and a bare kind', core('validate.ts'), addLine('if (kind == "verify") continue;')],
+      ['an array that includes the kind', core('validate.ts'), addLine("if (['say'].includes(step.kind)) continue;")],
       ['a switch on the kind', core('validate.ts'), addLine("switch (kind) { case 'verify': break; }")],
       ['an object indexed by the kind', core('validate.ts'), addLine('const M = { repeat: 1 }[kind];')],
       ['a condition by .t', core('validate.ts'), addLine("if (c.t === 'tests') continue;")],
