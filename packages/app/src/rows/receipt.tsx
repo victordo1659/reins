@@ -2,6 +2,7 @@ import type { Receipt } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import { dollars } from '../unknown.js';
 import { trackTitle } from '../stepStatus.js';
+import type { Ctx } from '../rows.js';
 
 export const type = 'receipt';
 
@@ -28,12 +29,14 @@ export function receiptFields(r: Receipt): Array<[string, string]> {
     ...Object.entries(r.counts ?? {}).map(([k, n]): [string, string] => [k, String(n)])];
 }
 
-export const render = (row: LogRow) => {
+export const render = (row: LogRow, ctx?: Ctx) => {
   const r = row.data as Receipt;
+  const ended = row.runId !== undefined && r.status !== 'running' && r.status !== 'paused';
   return (
     <section className="receipt" aria-label={`Receipt for ${r.workflow}`}>
       <h3>Receipt · {r.workflow}</h3>
       <dl>{receiptFields(r).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      {ended && <button type="button" data-grow="save" data-seq={row.seq} onClick={() => ctx?.act.saveRun?.(row.runId!)}>Save as playbook</button>}
     </section>
   );
 };

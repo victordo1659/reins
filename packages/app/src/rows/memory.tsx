@@ -12,10 +12,15 @@ export function memoryText(d: MemoryRow): string {
   const first = d.items?.[0];
   const n = d.items?.length ?? 0;
   if (d.op === 'feedback') return `Marked ${d.useful ? 'useful' : 'not useful'}: ${first?.title ?? ''}`;
-  if (d.error !== undefined) return `Memory failed: ${d.error}`;
-  if (d.skipped !== undefined) return d.op === 'store' ? `Not remembered: ${d.skipped}` : `No memory for this reply: ${d.skipped}`;
+  const p = d.prefs ?? 0;
+  const prefs = `${p} preference${p === 1 ? '' : 's'}`;
+  if (d.error !== undefined) return `Memory failed: ${d.error}${p ? `; sent ${prefs}` : ''}`;
+  if (d.skipped !== undefined) return (d.op === 'store' ? `Not remembered: ${d.skipped}` : `No memory for this reply: ${d.skipped}`) + (p ? `; sent ${prefs}` : '');
   if (d.op === 'store') return d.by === 'reins' ? `Remembered: ${first?.title ?? ''}` : `${d.agent ?? 'The agent'} wrote to memory (${d.tool})`;
-  if (d.op === 'recall') return n > 0 ? `Recalled ${n} note${n === 1 ? '' : 's'}, ${d.tokens} tokens, ${d.ms} ms` : 'No notes for this';
+  if (d.op === 'recall') {
+    if (n > 0) return `Recalled ${n} note${n === 1 ? '' : 's'}, ${d.tokens} tokens, ${d.ms} ms${p ? `, ${prefs}` : ''}`;
+    return p ? `Sent ${prefs}, ${d.tokens} tokens` : 'No notes for this';
+  }
   return `Memory ${d.op}`;
 }
 

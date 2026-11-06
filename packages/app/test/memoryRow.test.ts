@@ -23,6 +23,17 @@ describe('memory row', () => {
     expect(memoryText({ op: 'recall', backend: 'b', error: 'boom' })).toBe('Memory failed: boom');
   });
 
+  it('memoryText says the preferences sent (P16)', () => {
+    const it1 = { id: '1', kind: 'k', title: 'T' };
+    expect(memoryText({ op: 'recall', backend: 'b', items: [it1], tokens: 410, ms: 31, prefs: 2 })).toBe('Recalled 1 note, 410 tokens, 31 ms, 2 preferences');
+    expect(memoryText({ op: 'recall', backend: 'b', items: [it1], tokens: 410, ms: 31, prefs: 1 })).toBe('Recalled 1 note, 410 tokens, 31 ms, 1 preference');
+    expect(memoryText({ op: 'recall', backend: 'b', tokens: 9, ms: 1, prefs: 1 })).toBe('Sent 1 preference, 9 tokens');
+    expect(memoryText({ op: 'recall', backend: 'b', items: [], tokens: 9, ms: 1, prefs: 1 })).toBe('Sent 1 preference, 9 tokens');
+    expect(memoryText({ op: 'recall', backend: 'b', tokens: 9, ms: 1, prefs: 3 })).toBe('Sent 3 preferences, 9 tokens');
+    expect(memoryText({ op: 'recall', backend: 'b', skipped: 'Memory is starting.', prefs: 1 })).toBe('No memory for this reply: Memory is starting.; sent 1 preference');
+    expect(memoryText({ op: 'recall', backend: 'b', error: 'boom', prefs: 2 })).toBe('Memory failed: boom; sent 2 preferences');
+  });
+
   it('a recall row with feedback has a Useful and a Not useful button per item with an id, none for an item without one', () => {
     const html = renderToStaticMarkup(render(row({ op: 'recall', backend: 'b', feedback: true, items: [{ id: 'a1', kind: 'k', title: 'T' }, { kind: 'k', title: 'L0' }], tokens: 5, ms: 1 }), ctx));
     expect(html.match(/>Useful<\/button>/g)).toHaveLength(1);
