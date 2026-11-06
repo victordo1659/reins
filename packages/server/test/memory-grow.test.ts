@@ -8,7 +8,7 @@ import { folderKey } from '../src/growth-types.js';
 import { createMemory, memoryHost, type TurnMemory } from '../src/memory.js';
 import type { MemoryWrite } from '../src/mods/types.js';
 import { Redactor } from '../src/secrets.js';
-import { openStore, type LogRow, type Store } from '../src/store.js';
+import { openStore, redactingStore, type LogRow, type Store } from '../src/store.js';
 import { fakeMemory, type FakeMemory } from './memory-fake.js';
 
 const KEY = 'sk-test-0123456789abcdef';
@@ -163,11 +163,11 @@ describe('preferences in a turn', () => {
     expect(fake.calls.map((c) => c.fn).filter((f) => f !== 'check' && f !== 'configure')).toEqual([]);
   });
 
-  it('7: health calls are absolute: none with no preference; one for the first turn with one, none after', async () => {
+  it('7: health calls are absolute: one for the first recalling turn of a folder, none after', async () => {
     const { mem, fake } = make();
     fake.items = [item('k_1', 'Recalled one')];
     await mem.beforeTurn(turn());
-    expect(seen(fake, 'health')).toBe(0);
+    await vi.waitFor(() => expect(seen(fake, 'health')).toBe(1));
     store.putPref({ id: 'p_00000002', store: 'fake-store', text: 'Be brief.', createdAt: 1, updatedAt: 1, hidden: false });
     await mem.beforeTurn(turn({ owner: 'a' }));
     expect(seen(fake, 'health')).toBe(1);
@@ -311,5 +311,224 @@ describe('preference list', () => {
     expect(await mem.addPref(cwd, 'x')).toEqual({ error: 'Memory is off. Turn it on in Settings.' });
     expect(await mem.prefs(cwd, false)).toEqual({ error: 'Memory is off. Turn it on in Settings.' });
     expect(fake.calls.map((c) => c.fn).filter((f) => f !== 'check' && f !== 'configure')).toEqual([]);
+  });
+});
+
+// W4 B1b: usage evidence, the ledger, undo and the tidy pass.
+const DAY = 86_400_000;
+const usage = (id: string) => store.listUsage('fake-store').find((u) => u.id === id);
+const full = (id: string, o: Partial<{ title: string; text: string; kind: string; own: boolean; hidden: boolean; live: boolean; updated: string }> = {}) => ({ id, kind: 'beta', title: `T ${id}`, text: 'old', own: true, hidden: false, live: true, ...o });
+const seed = (id: string, title: string, at: number) => store.touchUsage('fake-store', [{ id, title }], at, 'seen');
+
+describe('usage', () => {
+  it('12: items records seen for own items only', async () => {
+    const { mem, fake } = make();
+    fake.items = [item('k_1', 'One'), { ...item('k_2', 'Two'), own: false }];
+    const r = await mem.items(cwd, { limit: 5 });
+    expect('items' in r && r.items).toHaveLength(2);
+    expect(usage('k_1')).toMatchObject({ title: 'One', recalls: 0 });
+    expect(usage('k_2')).toBeUndefined();
+  });
+
+  it('12a: a recalling turn records used; health is 1 call, then none', async () => {
+    const { mem, fake } = make(fakeMemory(), () => 5000);
+    fake.items = [item('k_1', 'One')];
+    await mem.beforeTurn(turn());
+    await vi.waitFor(() => expect(usage('k_1')).toMatchObject({ recalls: 1, lastUsed: 5000 }));
+    expect(seen(fake, 'health')).toBe(1);
+    await mem.beforeTurn(turn({ owner: 'b' }));
+    await vi.waitFor(() => expect(usage('k_1')?.recalls).toBe(2));
+    expect(seen(fake, 'health')).toBe(1);
+  });
+
+  it('12b: an L0 line whose title matches a usage row records used for that row', async () => {
+    const { mem } = make(fakeMemory(), () => 7000);
+    seed('k_9', 'Standing one', 1);
+    seed('k_8', 'Other title', 1);
+    await mem.beforeTurn(turn());
+    await vi.waitFor(() => expect(usage('k_9')).toMatchObject({ recalls: 1, lastUsed: 7000 }));
+    expect(usage('k_8')?.recalls).toBe(0);
+  });
+
+  it('12c: feedback counts only after the backend took it', async () => {
+    const { mem, fake } = make();
+    fake.items = [item('k_1', 'One')];
+    seed('k_1', 'One', 1);
+    fake.throws.set('feedback', 'no');
+    expect(await mem.feedback(cwd, 'k_1', false)).toHaveProperty('error');
+    expect(usage('k_1')).toMatchObject({ notUseful: 0, useful: 0 });
+    fake.throws.delete('feedback');
+    expect(await mem.feedback(cwd, 'k_1', false)).toMatchObject({ backend: 'fake-memory' });
+    expect(await mem.feedback(cwd, 'k_1', true)).toMatchObject({ backend: 'fake-memory' });
+    expect(usage('k_1')).toMatchObject({ notUseful: 1, useful: 1 });
+  });
+
+  it('12d: remember records seen for the new id', async () => {
+    const { mem } = make();
+    await mem.remember(cwd, note(), { by: 'user' });
+    expect(usage('n_1')).toMatchObject({ title: 'A note', recalls: 0 });
+  });
+
+  it('12e: a key in an id still answers the list and writes no usage row for it', async () => {
+    store = redactingStore(store, redactor());
+    const { mem, fake } = make();
+    fake.items = [item(`k_${KEY}`, 'Bad'), item('k_2', 'Fine')];
+    const r = await mem.items(cwd, { limit: 5 });
+    expect('items' in r && r.items).toHaveLength(2);
+    expect(usage('k_2')).toBeDefined();
+    expect(store.listUsage('fake-store')).toHaveLength(1);
+  });
+
+  it('12f: item carries usage when a row exists, none otherwise', async () => {
+    const { mem, fake } = make(fakeMemory(), () => 5000);
+    fake.items = [item('k_1', 'One')];
+    await mem.beforeTurn(turn());
+    await vi.waitFor(() => expect(usage('k_1')?.recalls).toBe(1));
+    fake.items.push(item('k_2', 'Two'));
+    const a = await mem.item(cwd, 'k_1');
+    expect(a && 'usage' in a ? a.usage : undefined).toEqual({ recalls: 1, lastUsed: 5000, useful: 0, notUseful: 0 });
+    const b = await mem.item(cwd, 'k_2');
+    expect(b && 'item' in b).toBe(true);
+    expect(b).not.toHaveProperty('usage');
+  });
+});
+
+describe('ledger and undo', () => {
+  const rows = () => store.listLedger('fake-store', 20);
+
+  it('13: edit (with before), hide, show', async () => {
+    const { mem, fake } = make(fakeMemory(), () => 10);
+    fake.items = [full('k_1', { title: 'T', text: 'old' })];
+    expect(await mem.edit(cwd, 'k_1', { text: 'new' })).toBeUndefined();
+    expect(await mem.hide(cwd, 'k_1', true)).toBeUndefined();
+    expect(await mem.hide(cwd, 'k_1', false, { by: 'curator', draftId: 'd_00000001' })).toBeUndefined();
+    expect(rows().map((r) => [r.op, r.by, r.id])).toEqual([['show', 'curator', 'k_1'], ['hide', 'user', 'k_1'], ['edit', 'user', 'k_1']]);
+    expect(rows()[0].draftId).toBe('d_00000001');
+    expect(rows()[2]).toMatchObject({ title: 'T', before: { title: 'T', text: 'old', kind: 'beta' } });
+  });
+
+  it('13a: a refused hide writes no row', async () => {
+    const { mem, fake } = make();
+    fake.items = [full('k_1', { own: false })];
+    expect(await mem.hide(cwd, 'k_1', true)).toContain('another store');
+    expect(rows()).toEqual([]);
+  });
+
+  it('13b: preference changes', async () => {
+    const { mem } = make();
+    const p = (await mem.addPref(cwd, 'Old.') as { preference: { id: string } }).preference;
+    await mem.editPref(cwd, p.id, 'New.');
+    await mem.hidePref(cwd, p.id, true);
+    await mem.hidePref(cwd, p.id, false);
+    expect(rows().map((r) => [r.op, r.id, r.by])).toEqual([['show', p.id, 'user'], ['hide', p.id, 'user'], ['edit', p.id, 'user'], ['write', p.id, 'user']]);
+    expect(rows()[2].before?.text).toBe('Old.');
+  });
+
+  it('14: undo of hide shows the note again, keeps its usage, marks the row, adds its own row', async () => {
+    const { mem, fake } = make(fakeMemory(), () => 900);
+    fake.items = [full('k_1')];
+    seed('k_1', 'T k_1', 1);
+    store.markUsage('fake-store', 'k_1', false);
+    await mem.hide(cwd, 'k_1', true);
+    const seq = rows()[0].seq;
+    expect(await mem.undo(cwd, seq)).toBeUndefined();
+    expect(fake.calls.filter((c) => c.fn === 'hide').map((c) => c.args.slice(1))).toEqual([['k_1', true], ['k_1', false]]);
+    expect(usage('k_1')).toMatchObject({ keptAt: 900, notUseful: 0 });
+    expect(store.getLedger(seq)?.undone).toBe(900);
+    expect(rows()[0]).toMatchObject({ op: 'show', id: 'k_1' });
+    expect(await mem.undo(cwd, seq)).toBe('That change was already undone.');
+    expect(rows()).toHaveLength(2);
+  });
+
+  it('14a: undo of show hides, of edit writes before back, of write hides', async () => {
+    const { mem, fake } = make();
+    fake.items = [full('k_1', { title: 'T', text: 'old' }), full('n_1')];
+    await mem.hide(cwd, 'k_1', false);
+    expect(await mem.undo(cwd, rows()[0].seq)).toBeUndefined();
+    expect(fake.calls.filter((c) => c.fn === 'hide').at(-1)?.args.slice(1)).toEqual(['k_1', true]);
+    await mem.edit(cwd, 'k_1', { text: 'new' });
+    expect(await mem.undo(cwd, rows()[0].seq)).toBeUndefined();
+    expect(fake.calls.filter((c) => c.fn === 'edit').at(-1)?.args.slice(1)).toEqual(['k_1', { title: 'T', text: 'old', kind: 'beta' }]);
+    await mem.remember(cwd, note(), { by: 'user' });
+    expect(await mem.undo(cwd, rows()[0].seq)).toBeUndefined();
+    expect(fake.calls.filter((c) => c.fn === 'hide').at(-1)?.args.slice(1)).toEqual(['n_1', true]);
+  });
+
+  it('14b: a gone note and an unknown change', async () => {
+    const { mem, fake } = make();
+    const seq = store.addLedger({ at: 1, store: 'fake-store', op: 'hide', id: 'k_9', title: 'x', by: 'user' });
+    expect(await mem.undo(cwd, seq)).toBe("That note is no longer in this project's memory.");
+    expect(fake.calls.some((c) => c.fn === 'hide')).toBe(false);
+    expect(store.getLedger(seq)?.undone).toBeUndefined();
+    expect(await mem.undo(cwd, 9999)).toBe('No such change.');
+  });
+
+  it('14c: undo of a preference change restores it', async () => {
+    const { mem } = make();
+    const p = (await mem.addPref(cwd, 'Old.') as { preference: { id: string } }).preference;
+    await mem.editPref(cwd, p.id, 'New.');
+    expect(await mem.undo(cwd, rows()[0].seq)).toBeUndefined();
+    expect((await mem.prefs(cwd, false) as Array<{ text: string }>)[0].text).toBe('Old.');
+    await mem.hidePref(cwd, p.id, true);
+    expect(await mem.undo(cwd, rows()[0].seq)).toBeUndefined();
+    expect(await mem.prefs(cwd, false)).toHaveLength(1);
+    expect(await mem.undo(cwd, rows().find((r) => r.op === 'write')!.seq)).toBeUndefined();
+    expect(await mem.prefs(cwd, false)).toEqual([]);
+  });
+
+  it('14d: keepUsage and ledger answer for an open folder only', async () => {
+    const { mem } = make(fakeMemory(), () => 50);
+    seed('k_1', 'One', 1);
+    await mem.keepUsage(cwd, ['k_1']);
+    expect(usage('k_1')?.keptAt).toBe(50);
+    await mem.keepUsage(path.join(cwd, 'nope'), ['k_1']);
+    expect(await mem.ledger(path.join(cwd, 'nope'), 5)).toEqual({ error: 'cwd must be the folder of an open session.' });
+    expect(await mem.ledger(cwd, 5)).toEqual([]);
+  });
+});
+
+describe('tidy', () => {
+  const T = 100 * DAY;
+  const iso = (ago: number) => new Date(T - ago).toISOString();
+
+  it('15: confirms each candidate with get', async () => {
+    const { mem, fake } = make(fakeMemory(), () => T);
+    fake.items = [full('k_a'), full('k_hid', { hidden: true }), full('k_dead', { live: false }), full('k_far', { own: false }), full('k_new', { updated: iso(2 * DAY) })];
+    for (const id of ['k_a', 'k_hid', 'k_dead', 'k_far', 'k_new', 'k_gone']) seed(id, `T ${id}`, T - 40 * DAY);
+    const r = await mem.tidy(cwd, { auto: false });
+    expect(r).toMatchObject({ report: { at: T, checked: 6, stale: 6, proposed: 1 }, items: [{ id: 'k_a', kind: 'beta', title: 'T k_a', why: 'Not used for 40 days', pick: true }] });
+    expect(usage('k_gone')).toBeUndefined();
+    expect(usage('k_far')).toBeDefined();
+    expect(usage('k_hid')).toBeDefined();
+  });
+
+  it('15a: at most 25 get calls', async () => {
+    const { mem, fake } = make(fakeMemory(), () => T);
+    for (let i = 0; i < 30; i++) { fake.items.push(full(`k_${i}`)); seed(`k_${i}`, `T${i}`, T - 40 * DAY); }
+    const r = await mem.tidy(cwd, { auto: false });
+    expect(seen(fake, 'get')).toBe(25);
+    expect(r).toMatchObject({ report: { checked: 30, proposed: 25 } });
+  });
+
+  it('15b: auto asks health only; a backend not ready gives skipped and no start, no get', async () => {
+    const { mem, fake } = make(fakeMemory({ health: { state: 'stopped', can: [], kinds: [], statuses: [] } }), () => T);
+    fake.items = [full('k_a')];
+    seed('k_a', 'T k_a', T - 40 * DAY);
+    expect(await mem.tidy(cwd, { auto: true })).toMatchObject({ report: { skipped: 'Memory was not ready.', proposed: 0 }, items: [] });
+    expect(seen(fake, 'start')).toBe(0);
+    expect(seen(fake, 'get')).toBe(0);
+    fake.health = { state: 'ready', can: [], kinds: [], statuses: [] };
+    expect(await mem.tidy(cwd, { auto: true })).toMatchObject({ report: { proposed: 1 } });
+    expect(seen(fake, 'start')).toBe(0);
+    expect(seen(fake, 'get')).toBe(1);
+  });
+
+  it('15c: manual starts the backend; off and unopened folders are refused', async () => {
+    const { mem, fake } = make(fakeMemory(), () => T);
+    expect(await mem.tidy(cwd, { auto: false })).toMatchObject({ report: { checked: 0, proposed: 0 }, items: [] });
+    expect(seen(fake, 'start')).toBe(1);
+    expect(await mem.tidy(path.join(cwd, 'nope'), { auto: false })).toEqual({ error: 'cwd must be the folder of an open session.' });
+    store.putSetting('memory.on', false);
+    expect(await mem.tidy(cwd, { auto: true })).toEqual({ error: 'Memory is off. Turn it on in Settings.' });
   });
 });

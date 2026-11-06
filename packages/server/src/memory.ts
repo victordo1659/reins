@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { folderKey, type GrowthMemory, type LedgerBy, type Preference, type StoreKey } from './growth-types.js';
+import { folderKey, type GrowthMemory, type HideItem, type LedgerBy, type LedgerOp, type LedgerRow, type Preference, type StoreKey, type TidyReport, type UsageRow } from './growth-types.js';
+import { tidyPass } from './curator.js';
 import type { LogRow, Store } from './store.js';
 import type { Redactor } from './secrets.js';
 import type { Receipt } from '@reins/core';
@@ -62,14 +63,13 @@ export interface MemoryView {
   cwd?: string;
 }
 export type Refused = { error: string };
-export interface MemoryService extends SessionMemory, Pick<GrowthMemory, 'on' | 'storeOf' | 'remember' | 'prefs' | 'addPref' | 'editPref' | 'hidePref'> {
+export interface MemoryService extends SessionMemory, GrowthMemory {
   warm(cwd: string): void;
   view(cwd?: string): Promise<MemoryView>;
   putSetting(key: string, value: unknown): Promise<string | undefined>;
   items(cwd: string, q: { text?: string; kind?: string; hidden?: boolean; byReins?: boolean; limit: number }): Promise<{ items: MemoryItem[]; more: boolean } | Refused>;
-  item(cwd: string, id: string): Promise<{ item: MemoryItem & { history?: Array<{ at: string; text: string }> } } | Refused | undefined>;
+  item(cwd: string, id: string): Promise<{ item: MemoryItem & { history?: Array<{ at: string; text: string }> }; usage?: Pick<UsageRow, 'recalls' | 'lastUsed' | 'useful' | 'notUseful'> } | Refused | undefined>;
   edit(cwd: string, id: string, patch: { title?: string; text?: string; kind?: string }): Promise<string | undefined>;
-  hide(cwd: string, id: string, hidden: boolean): Promise<string | undefined>;
   /** `backend` is the id of the memory that took it (cached; no view is built for it). */
   feedback(cwd: string, id: string, useful: boolean): Promise<{ title?: string; backend: string } | Refused>;
   act(action: string, cwd?: string): Promise<{ words: string; lines?: string[] } | Refused>;
@@ -88,6 +88,10 @@ const STORE_MS = 2_000;
 const MAX_PREFS = 50;
 const MAX_PREF = 300;
 const NO_PREF = 'No such preference.';
+const NO_CHANGE = 'No such change.';
+const UNDONE = 'That change was already undone.';
+const GONE = "That note is no longer in this project's memory.";
+const DAY = 86_400_000;
 
 class Late extends Error {}
 class Aborted extends Error {}
@@ -258,6 +262,29 @@ export function createMemory(o: {
     return folderKey(cwd);
   };
 
+  // P3: usage evidence. A key in an id makes the store refuse that row, never the call, so each row has its own try.
+  const put = (key: StoreKey, rows: Array<{ id: string; title: string }>, how: 'seen' | 'used'): void => {
+    const at = clock();
+    for (const x of rows) { try { store.touchUsage(key, [x], at, how); } catch { /* this row is not recorded */ } }
+  };
+  const touch = async (cwd: string, rows: Array<{ id: string; title: string }>, how: 'seen' | 'used'): Promise<void> => {
+    if (rows.length > 0) put(await storeOf(cwd), rows, how);
+  };
+  const addRow = (key: StoreKey, r: Pick<LedgerRow, 'op' | 'id' | 'title' | 'by'> & Partial<Pick<LedgerRow, 'before' | 'draftId'>>): void => {
+    try { store.addLedger({ at: clock(), store: key, ...r }); } catch { /* a row that cannot be written does not undo the change */ }
+  };
+  const ledgerOp = (hidden: boolean): LedgerOp => (hidden ? 'hide' : 'show');
+  // Fire and forget after a reply is built: the L1 items sent, and every usage row whose title is an L0 line.
+  const recordUse = async (cwd: string, l1: Array<{ id?: string; title: string }>, l0: Set<string>): Promise<void> => {
+    try {
+      const key = await storeOf(cwd);
+      const rows = new Map<string, string>();
+      for (const x of l1) if (x.id) rows.set(x.id, x.title);
+      if (l0.size > 0) for (const u of store.listUsage(key)) if (l0.has(u.title)) rows.set(u.id, u.title);
+      put(key, [...rows].map(([id, title]) => ({ id, title })), 'used');
+    } catch { /* the reply is already built */ }
+  };
+
   // G2, the one backend write: the ledger gets a `write` row unless the backend says it already had the note.
   async function writeNote(cwd: string, w: MemoryWrite, by: { by: LedgerBy; draftId?: string }): Promise<Awaited<ReturnType<MemoryBackend['write']>>> {
     const r = await within(() => backend!.write({ cwd }, w), ROUTE_MS);
@@ -266,6 +293,7 @@ export function createMemory(o: {
         store.addLedger({ at: clock(), store: await storeOf(cwd), op: 'write', id: r.id, title: w.title, by: by.by, ...(by.draftId ? { draftId: by.draftId } : {}) });
       } catch { /* a ledger row that cannot be written (a key in an id) does not undo the write */ }
     }
+    if (!('skipped' in r)) await touch(cwd, [{ id: r.id, title: w.title }], 'seen');
     return r;
   }
 
@@ -440,6 +468,7 @@ export function createMemory(o: {
           + (l1.length > 0 ? `Recalled:\n${l1.join('\n')}\n` : '')
           + '</memory>\n\n';
         emit({ items, tokens: Math.ceil((head.length + block.length) / 4), ms: clock() - began, ...(can.has('feedback') ? { feedback: true as const } : {}) });
+        void recordUse(t.cwd, l1Items, l0Titles);
         return head + block + t.text;
       } catch (e) {
         if (e instanceof Aborted || t.signal.aborted) return t.text;
@@ -539,8 +568,10 @@ export function createMemory(o: {
       const r = await route(cwd, (b) => b.list({ cwd }, { ...q, limit: limit + 1 }));
       if ('error' in r) return r;
       let more = r.value.length > limit;
-      const items = r.value.slice(0, limit).map(capItem);
+      const raw = r.value.slice(0, limit);
+      const items = raw.map(capItem);
       while (items.length > 0 && JSON.stringify(items).length > MAX_REPLY) { items.pop(); more = true; }
+      await touch(cwd, raw.slice(0, items.length).filter((x) => x.own).map((x) => ({ id: x.id, title: x.title })), 'seen');
       return { items, more };
     },
 
@@ -550,17 +581,35 @@ export function createMemory(o: {
       if (!r.value) return undefined;
       const item = capItem(r.value);
       if (item.history) item.history = item.history.map((h) => ({ ...h, text: cut(h.text, MAX_TEXT) }));
-      return { item };
+      let usage: Pick<UsageRow, 'recalls' | 'lastUsed' | 'useful' | 'notUseful'> | undefined;
+      try {
+        const u = store.listUsage(await storeOf(cwd)).find((x) => x.id === id);
+        if (u) usage = { recalls: u.recalls, ...(u.lastUsed === undefined ? {} : { lastUsed: u.lastUsed }), useful: u.useful, notUseful: u.notUseful };
+      } catch { /* the note shows without its usage */ }
+      return { item, ...(usage ? { usage } : {}) };
     },
 
     async edit(cwd, id, patch) {
-      const r = await route(cwd, (b) => b.edit({ cwd }, id, patch));
-      return 'error' in r ? r.error : undefined;
+      const r = await route(cwd, async (b) => {
+        const was = await b.get({ cwd }, id).catch(() => undefined);
+        await b.edit({ cwd }, id, patch);
+        return was;
+      });
+      if ('error' in r) return r.error;
+      const was = r.value;
+      addRow(await storeOf(cwd), { op: 'edit', id, title: red(patch.title ?? was?.title ?? id), by: 'user', ...(was ? { before: { title: cut(red(was.title), 200), text: cut(red(was.text), MAX_TEXT), kind: red(was.kind) } } : {}) });
+      return undefined;
     },
 
-    async hide(cwd, id, hidden) {
-      const r = await route(cwd, (b) => b.hide({ cwd }, id, hidden));
-      return 'error' in r ? r.error : undefined;
+    async hide(cwd, id, hidden, o = { by: 'user' }) {
+      const r = await route(cwd, async (b) => {
+        const was = await b.get({ cwd }, id).catch(() => undefined);
+        await b.hide({ cwd }, id, hidden);
+        return was;
+      });
+      if ('error' in r) return r.error;
+      addRow(await storeOf(cwd), { op: ledgerOp(hidden), id, title: cut(red(r.value?.title ?? id), 200), by: o.by, ...(o.draftId ? { draftId: o.draftId } : {}) });
+      return undefined;
     },
 
     async feedback(cwd, id, useful) {
@@ -570,6 +619,7 @@ export function createMemory(o: {
         return b.get({ cwd }, id).then((it) => it?.title, () => undefined);
       });
       if ('error' in r) return r;
+      try { store.markUsage(await storeOf(cwd), id, useful); } catch { /* the click was taken; the count is not */ }
       return { ...(r.value === undefined ? {} : { title: red(r.value) }), backend: backend!.id };
     },
 
@@ -629,6 +679,7 @@ export function createMemory(o: {
       const at = clock();
       const preference: Preference = { id: `p_${randomBytes(4).toString('hex')}`, store: key, text: line, createdAt: at, updatedAt: at, hidden: false, ...(from ? { from } : {}) };
       try { store.putPref(preference); } catch (e) { return { error: why(e, ROUTE_MS) }; }
+      addRow(key, { op: 'write', id: preference.id, title: cut(line, 200), by: 'user' });
       return { preference };
     },
 
@@ -642,6 +693,7 @@ export function createMemory(o: {
       if (!p || p.store !== await storeOf(cwd)) return { error: NO_PREF };
       const preference = { ...p, text: line, updatedAt: nextAt(p) };
       store.putPref(preference);
+      addRow(p.store, { op: 'edit', id, title: cut(line, 200), by: 'user', before: { title: cut(p.text, 200), text: p.text, kind: 'preference' } });
       return { preference };
     },
 
@@ -653,7 +705,74 @@ export function createMemory(o: {
       if (!p || p.store !== key) return NO_PREF;
       if (!hidden && p.hidden) { const full = tooMany(key); if (full) return full; }
       store.putPref({ ...p, hidden, updatedAt: nextAt(p) });
+      addRow(key, { op: ledgerOp(hidden), id, title: cut(p.text, 200), by: 'user' });
       return undefined;
+    },
+
+    async keepUsage(cwd, ids) {
+      if (refusal(cwd)) return;
+      try { store.keepUsage(await storeOf(cwd), ids, clock()); } catch { /* usage that cannot be kept stays as it was */ }
+    },
+
+    async ledger(cwd, limit) {
+      const no = refusal(cwd);
+      return no ?? store.listLedger(await storeOf(cwd), limit);
+    },
+
+    async undo(cwd, seq) {
+      const no = refusal(cwd);
+      if (no) return no.error;
+      const key = await storeOf(cwd);
+      const row = store.getLedger(seq);
+      if (!row || row.store !== key) return NO_CHANGE;
+      if (row.undone !== undefined && row.undone !== null) return UNDONE;
+      const can = row.op === 'edit' && !row.before ? 'There is nothing to put back.' : undefined;
+      if (can) return can;
+      let words: string | undefined;
+      if (store.getPref(row.id)?.store === key) {
+        if (row.op === 'edit') { const r = await svc.editPref(cwd, row.id, row.before!.text); words = 'error' in r ? r.error : undefined; }
+        else words = await svc.hidePref(cwd, row.id, row.op !== 'hide');
+      } else {
+        const g = await route(cwd, (b) => b.get({ cwd }, row.id));
+        if ('error' in g) return g.error;
+        if (!g.value) return GONE;
+        if (row.op === 'edit') words = await svc.edit(cwd, row.id, { title: row.before!.title, text: row.before!.text, kind: row.before!.kind });
+        else {
+          words = await svc.hide(cwd, row.id, row.op !== 'hide');
+          if (!words && row.op === 'hide') await svc.keepUsage(cwd, [row.id]);
+        }
+      }
+      if (words) return words;
+      try { store.undoLedger(seq, clock()); } catch { /* the change is undone; the old row keeps no mark */ }
+      return undefined;
+    },
+
+    async tidy(cwd, o) {
+      const no = refusal(cwd);
+      if (no) return no;
+      const c = readMemory(store);
+      const began = clock();
+      const result = (x: Partial<TidyReport>, items: HideItem[] = []) => ({ report: { at: began, ms: clock() - began, checked: 0, stale: 0, proposed: items.length, ...x }, items });
+      try {
+        const h = o.auto ? await within(() => backend!.health({ cwd }), STORE_MS) : await within(() => ensure(cwd), ROUTE_MS);
+        if (h.state !== 'ready') return result({ skipped: 'Memory was not ready.' });
+        const key = await storeOf(cwd);
+        const rows = store.listUsage(key);
+        const found = tidyPass(rows, began, c);
+        const items: HideItem[] = [];
+        for (const { row, why: reason } of found.propose) {
+          let it: MemoryItem | undefined;
+          try { it = await within(() => backend!.get({ cwd }, row.id), ROUTE_MS); } catch { continue; }
+          if (!it) { try { store.dropUsage(key, row.id); } catch { /* the row stays */ } continue; }
+          if (!it.own || it.hidden || it.live !== true) continue;
+          const changed = it.updated ? Date.parse(it.updated) : NaN;
+          if (Number.isFinite(changed) && began - changed < c.staleDays * DAY) continue;
+          items.push({ id: row.id, kind: red(it.kind), title: cut(red(it.title), 120), why: reason, pick: true });
+        }
+        return result({ checked: rows.length, stale: found.stale.length }, items);
+      } catch (e) {
+        return { error: why(e, ROUTE_MS) };
+      }
     },
   };
   return svc;
