@@ -16,6 +16,8 @@ import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js'
 import { servedKinds } from './mods/kinds-view.js';
 import type { MemoryFactory, Mods, Runner, SendWithKey } from './mods/types.js';
 import { activeMemory, createMemory, memoryHost } from './memory.js';
+import { createDrafts } from './drafts.js';
+import type { DraftFail, DraftPatch, MemoryCost } from './growth-types.js';
 import type { ProviderStatus } from './run-checks.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, usdOf, type RunSpec } from './parallel.js';
 import { lastEnd } from './parallel-fix.js';
@@ -262,6 +264,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children }),
     ...(o.redactor ? { redactor: o.redactor } : {}), openCwds,
   });
+  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds });
+  drafts.boot();
   const machine = o.machine ?? createSampler({
     clock: Date.now, cpus: realCpus, freeBytes: os.freemem, totalBytes: os.totalmem,
     listApps: () => listRunning(children), wantApps: () => readSetting(o.store, 'jobs.limitApps').length > 0, caseless: process.platform === 'win32',
@@ -321,6 +325,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
   const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
+  deps.drafts = drafts;
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
     if (row.type !== 'status' || (row.data as { status?: string }).status !== 'idle') return;
@@ -396,6 +401,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const s = openSession(deps, row, true);
     sessions.set(row.id, s);
     memory?.warm(row.cwd);
+    void drafts.tidy(row.cwd, { auto: true }).catch(() => undefined);
     return ok(view(s));
   }
 
@@ -758,6 +764,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const NOT_OPEN = 'cwd must be the folder of an open session.';
   const NOTE_ID = /^[A-Za-z0-9_-]{1,80}$/;
   const ACTION_ID = /^[a-z][a-z0-9-]{0,39}$/;
+  const DRAFT_ID = /^d_[0-9a-f]{8}$/;
+  const PREF_ID = /^p_[0-9a-f]{8}$/;
   const folded = (d: string): string => {
     let r = d;
     try { r = fs.realpathSync.native(d); } catch { /* a folder that is gone is compared as written */ }
@@ -765,14 +773,90 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
   const isOpenFolder = (c: unknown): c is string => str(c) && openCwds().some((x) => folded(x) === folded(c));
 
+  /** The tokens the notes cost the open sessions (spec 9). `usd` counts the input price of the sessions whose model has a price. */
+  function memoryCost(): MemoryCost {
+    let tokens = 0, count = 0, unpriced = 0, usd = 0, priced = false;
+    for (const [id, s] of sessions) {
+      if (s.status() === 'closed') continue;
+      const t = o.store.readLog(id).reduce((n, r) => n + (r.type === 'memory' ? Number((r.data as { tokens?: unknown }).tokens) || 0 : 0), 0);
+      if (t <= 0) continue;
+      tokens += t;
+      count++;
+      const row = o.store.getSession(id);
+      const provider = providers.find((x) => x.id === row?.engine);
+      const m = row?.model ?? provider?.defaultModel;
+      const price = provider && m ? priceFor(provider, catalogOf(provider), m, t) : undefined;
+      if (provider && m && price && (provider.prices[m] || price.source === 'catalog')) { usd += (t * price.input) / 1e6; priced = true; } else unpriced++;
+    }
+    return { tokens, ...(priced ? { usd } : {}), sessions: count, unpriced };
+  }
+
   /** The memory routes (spec 4.3). Everything a route says is redacted once, in `send`. */
   async function memoryApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
+    if (req.method === 'GET' && p === '/api/memory/on') return ok({ on: !!memory?.on() });
+    if (req.method === 'GET' && p === '/api/memory/cost') return ok(memory ? memoryCost() : { tokens: 0, sessions: 0, unpriced: 0 });
     if (!memory) return req.method === 'GET' && p === '/api/memory' ? ok({ on: false, backend: null, words: MEMORY_OFF, core: readMemory(o.store), settings: [], actions: [], lines: [] }) : fail(404, MEMORY_OFF);
     const reply = (words: string | undefined): Reply => (words ? fail(400, words) : ok());
     const asked = url.searchParams.get('cwd');
     if (req.method === 'GET' && p === '/api/memory') {
       if (asked !== null && !isOpenFolder(asked)) return fail(400, NOT_OPEN);
       return ok(await memory.view(asked ?? undefined));
+    }
+    if (req.method === 'GET' && p === '/api/memory/preferences') {
+      if (!str(asked)) return fail(400, NOT_OPEN);
+      const r = await memory.prefs(asked, url.searchParams.get('hidden') === '1');
+      return 'error' in r ? fail(400, r.error) : ok({ preferences: r, max: 50 });
+    }
+    if (req.method === 'POST' && p === '/api/memory/preferences') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { cwd, text, from } = r.b as { cwd?: unknown; text?: unknown; from?: unknown };
+      if (!str(cwd)) return fail(400, NOT_OPEN);
+      if (!str(text)) return fail(400, 'text must be a string.');
+      if (o.redactor?.has(text)) return fail(400, KEY_IN_IDENTITY);
+      const f = isObject(from) && str(from.sessionId) && Number.isInteger(from.seq) ? { sessionId: from.sessionId, seq: from.seq as number } : undefined;
+      if (from !== undefined && !f) return fail(400, 'from must be { sessionId, seq }.');
+      const made = await memory.addPref(cwd, text, f);
+      return 'error' in made ? fail(400, made.error) : ok(made);
+    }
+    const pref = /^\/api\/memory\/preferences\/([^/]+)(?:\/(hide))?$/.exec(p);
+    if (pref && (req.method === 'PUT' || req.method === 'POST')) {
+      if (!PREF_ID.test(pref[1]!)) return fail(400, 'id is not the id of a preference.');
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { cwd, text, hidden } = r.b as { cwd?: unknown; text?: unknown; hidden?: unknown };
+      if (!str(cwd)) return fail(400, NOT_OPEN);
+      // Words that say the preference is not in this store are a 404; any other refusal is a 400.
+      const words = (w: string | undefined): Reply => (w ? fail(/^No such/.test(w) ? 404 : 400, w) : ok());
+      if (req.method === 'PUT' && !pref[2]) {
+        if (!str(text)) return fail(400, 'text must be a string.');
+        if (o.redactor?.has(text)) return fail(400, KEY_IN_IDENTITY);
+        const e = await memory.editPref(cwd, pref[1]!, text);
+        return 'error' in e ? words(e.error) : ok(e);
+      }
+      if (req.method === 'POST' && pref[2] === 'hide') {
+        if (typeof hidden !== 'boolean') return fail(400, 'hidden must be true or false.');
+        return words(await memory.hidePref(cwd, pref[1]!, hidden));
+      }
+    }
+    if (req.method === 'POST' && p === '/api/memory/tidy') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      if (!str(r.b.cwd)) return fail(400, NOT_OPEN);
+      const t = await drafts.tidy(r.b.cwd, { auto: false });
+      return !t ? fail(409, 'A tidy pass is already running.') : 'error' in t ? fail(t.code, t.error) : ok(t);
+    }
+    if (req.method === 'GET' && p === '/api/memory/ledger') {
+      if (!str(asked)) return fail(400, NOT_OPEN);
+      const r = await memory.ledger(asked, 50);
+      return 'error' in r ? fail(400, r.error) : ok({ changes: r });
+    }
+    const undone = /^\/api\/memory\/ledger\/(\d{1,15})\/undo$/.exec(p);
+    if (req.method === 'POST' && undone) {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      if (!str(r.b.cwd)) return fail(400, NOT_OPEN);
+      return reply(await memory.undo(r.b.cwd, Number(undone[1])));
     }
     if (req.method === 'PUT' && p === '/api/memory/settings') {
       const r = await parse(req);
@@ -856,6 +940,60 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return fail(404, 'Not found.');
   }
 
+  /** The draft routes (spec 12). Outside `memoryApi`: they work with no memory service, under the folder key. The refusals and their codes are the draft module's. */
+  async function draftsApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
+    const fromDraft = (r: DraftFail | object): Reply => ('error' in r ? fail((r as DraftFail).code, (r as DraftFail).error) : ok(r));
+    const asked = url.searchParams.get('cwd');
+    if (p === '/api/drafts') {
+      if (req.method === 'GET') return str(asked) ? fromDraft(await drafts.list(asked)) : fail(400, NOT_OPEN);
+      if (req.method === 'POST') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { cwd, sessionId, runId } = r.b as { cwd?: unknown; sessionId?: unknown; runId?: unknown };
+        if (!str(cwd)) return fail(400, NOT_OPEN);
+        if (!str(sessionId) || !str(runId)) return fail(400, 'sessionId and runId must be strings.');
+        if ([cwd, sessionId, runId].some((v) => o.redactor?.has(v))) return fail(400, KEY_IN_IDENTITY);
+        const made = await drafts.fromRun({ sessionId, cwd, runId, by: 'user' });
+        return made ? fromDraft(made) : fail(404, 'No such run in this session.');
+      }
+    }
+    const dm = /^\/api\/drafts\/([^/]+)(?:\/(decide))?$/.exec(p);
+    if (!dm) return fail(404, 'Not found.');
+    if (!DRAFT_ID.test(dm[1]!)) return fail(400, 'id is not the id of a draft.');
+    const id = dm[1]!;
+    if (req.method === 'GET' && !dm[2]) return str(asked) ? fromDraft(await drafts.get(id, asked)) : fail(400, NOT_OPEN);
+    if (req.method !== 'PUT' && req.method !== 'POST') return fail(404, 'Not found.');
+    const r = await parse(req);
+    if ('fail' in r) return r.fail;
+    const b = r.b as Record<string, unknown>;
+    if (!str(b.cwd)) return fail(400, NOT_OPEN);
+    if (req.method === 'POST' && dm[2] === 'decide') {
+      if (b.to !== 'approved' && b.to !== 'discarded') return fail(400, "to must be 'approved' or 'discarded'.");
+      return fromDraft(await drafts.decide(id, b.cwd, b.to));
+    }
+    if (req.method === 'PUT' && !dm[2]) {
+      // The text and the task get the draft module's own key words; every other field is refused here.
+      if (o.redactor?.has(JSON.stringify([b.name, b.title, b.keep, b.picks]))) return fail(400, KEY_IN_IDENTITY);
+      const patch: DraftPatch = {};
+      for (const k of ['name', 'task', 'text', 'title'] as const) {
+        if (b[k] === undefined) continue;
+        if (!str(b[k])) return fail(400, `${k} must be a string.`);
+        patch[k] = b[k];
+      }
+      if (b.scope !== undefined) {
+        if (b.scope !== 'project' && b.scope !== 'user') return fail(400, 'scope must be project or user.');
+        patch.scope = b.scope;
+      }
+      for (const k of ['keep', 'picks'] as const) {
+        if (b[k] === undefined) continue;
+        if (!Array.isArray(b[k]) || !(b[k] as unknown[]).every(str)) return fail(400, `${k} must be a list of strings.`);
+        patch[k] = b[k] as string[];
+      }
+      return fromDraft(await drafts.change(id, b.cwd, patch));
+    }
+    return fail(404, 'Not found.');
+  }
+
   async function dispatch(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<Reply> {
     const p = url.pathname;
     const modsRoute = /^\/api\/mods(?:\/([^/]+)(?:\/([a-z]+))?)?$/.exec(p);
@@ -921,6 +1059,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       o.store.putSetting(key, value);
       return ok();
     }
+    if (p === '/api/drafts' || p.startsWith('/api/drafts/')) return draftsApi(req, url, p);
     if (p === '/api/memory' || p.startsWith('/api/memory/')) return memoryApi(req, url, p);
     const pm = /^\/api\/parallel(?:\/([0-9a-f]+)\/([a-z]+))?$/.exec(p);
     if (pm) {
@@ -1026,7 +1165,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const out = previewWorkflow(cwd, o.dir, p, printed, stepId);
         return out.status === 200 ? { ...out, body: { ...(out.body as object), text: printed } } : out;
       }
-      if (req.method === 'POST' && m[2] === 'message') memory?.warm(cwd);
+      if (req.method === 'POST' && m[2] === 'message') { memory?.warm(cwd); void drafts.tidy(cwd, { auto: true }).catch(() => undefined); }
       if (req.method === 'POST' && Object.hasOwn(actions, m[2]!)) {
         const r = await parse(req);
         return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed });

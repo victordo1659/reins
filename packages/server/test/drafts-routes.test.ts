@@ -1,0 +1,167 @@
+// W4 C2: the draft routes over real HTTP. Real in-memory store, the fake memory backend (or none), temp folders.
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { parseWorkflow, type RunSnapshot } from '@reins/core';
+import type { Draft } from '../src/growth-types.js';
+import { Redactor } from '../src/secrets.js';
+import { openStore } from '../src/store.js';
+import { boot, cleanup, tmpDir, type World } from './http-helpers.js';
+import { fakeMemory } from './memory-fake.js';
+
+afterEach(cleanup);
+
+const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
+const KEY = 'sk-test-0123456789abcdef';
+const FINISHED = ['do', 'ne'].join('');
+const WF = '---\nreins: 1\nname: sample\ntask: Add CSV export\nbudget: { turns: 10, minutes: 10 }\n---\n\n## phase plan\n> Plan it.\n\n## phase build\n> Build it.\n';
+const RECEIPT = { workflow: 'sample', status: FINISHED, totalTurns: 3, totalTimeMs: 1000, totalCostUsd: 0.5, unpricedTurns: 0 };
+const OFF = 'Memory is off. Turn it on in Settings.';
+
+/** A stored run of `sessionId` with a snapshot and a receipt row. */
+function seedRun(w: World, sessionId: string, runId: string, snapshot = true) {
+  w.store.createRun({ id: runId, workflowPath: path.join(w.dir, 'runs', `${runId}.reins.md`), cwd: w.cwd });
+  if (snapshot) w.store.saveSnapshot(runId, { workflow: parseWorkflow(WF).workflow!, status: FINISHED, commandResults: [{ exitCode: 0 }], events: [] } as unknown as RunSnapshot);
+  w.store.appendLog(sessionId, { type: 'receipt', runId, data: RECEIPT });
+}
+const q = (cwd: string) => encodeURIComponent(cwd);
+const target = (cwd: string, name: string) => path.join(cwd, '.reins', 'workflows', `${name}.reins.md`);
+const noteDraft = (id: string, store: string): Draft => ({ id, store, cwd: '/x', by: 'agent', state: 'open', title: 'T', createdAt: 1, body: { what: 'note', title: 'T', text: 'x' } });
+
+async function world(o: { keys?: (cwd: string) => string; redactor?: Redactor; memory?: boolean } = {}) {
+  const f = fakeMemory(o.keys ? { store: o.keys } : {});
+  const w = await boot([TURN], { ...(o.memory === false ? {} : { memory: f.factory }), ...(o.redactor ? { redactor: o.redactor } : {}) });
+  const id = await w.session();
+  seedRun(w, id, 'r1');
+  return { f, w, id };
+}
+
+describe('POST /api/drafts', () => {
+  it('makes a draft; refuses a run of another session, a cwd of another store, a gone run and a run with no snapshot', async () => {
+    const elsewhere = tmpDir();
+    const { w, id } = await world({ keys: (c) => (c === elsewhere ? 'other-store' : 'fake-store') });
+    const made = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r1' } });
+    expect(made.status).toBe(200);
+    expect(made.json.draft).toMatchObject({ state: 'open', by: 'user', runId: 'r1', sessionId: id, cwd: w.cwd });
+    expect(made.json.draft.id).toMatch(/^d_[0-9a-f]{8}$/);
+    const other = await w.session({ cwd: elsewhere });
+    seedRun(w, other, 'r2');
+    const wrongSession = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r2' } });
+    expect([wrongSession.status, wrongSession.json.error]).toEqual([404, 'No such run in this session.']);
+    const wrongStore = await w.api('POST', '/api/drafts', { body: { cwd: elsewhere, sessionId: id, runId: 'r1' } });
+    expect(wrongStore.status).toBe(404);
+    const gone = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'nope' } });
+    expect([gone.status, gone.json.error]).toEqual([404, 'That run is no longer stored.']);
+    seedRun(w, id, 'r3', false);
+    const bare = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r3' } });
+    expect([bare.status, bare.json.error]).toEqual([404, 'That run is no longer stored.']);
+    expect((await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: 5, runId: 'r1' } })).status).toBe(400);
+    expect(w.store.listDrafts('fake-store', ['open'])).toHaveLength(1);
+  });
+});
+
+describe('list, get, change, decide', () => {
+  it('lists open before decided; the preview targets the asked folder; PUT changes; approve writes the file and /api/workflows lists it; a second decide is 409', async () => {
+    const { w, id } = await world();
+    const a = (await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r1' } })).json.draft as Draft;
+    const b = (await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r1' } })).json.draft as Draft;
+    const got = await w.api('GET', `/api/drafts/${a.id}?cwd=${q(w.cwd)}`);
+    expect(got.status).toBe(200);
+    expect(got.json.preview.target).toBe(target(w.cwd, a.title));
+    const put = await w.api('PUT', `/api/drafts/${a.id}`, { body: { cwd: w.cwd, name: 'csv-tool' } });
+    expect(put.status).toBe(200);
+    expect(put.json.draft.body.name).toBe('csv-tool');
+    expect(put.json.preview.target).toBe(target(w.cwd, 'csv-tool'));
+    const ok = await w.api('POST', `/api/drafts/${a.id}/decide`, { body: { cwd: w.cwd, to: 'approved' } });
+    expect(ok.status).toBe(200);
+    expect(ok.json.draft).toMatchObject({ state: 'approved', words: 'Saved to .reins/workflows/csv-tool.reins.md.' });
+    expect(fs.existsSync(target(w.cwd, 'csv-tool'))).toBe(true);
+    const wf = await w.api('GET', `/api/workflows?cwd=${q(w.cwd)}`);
+    expect(wf.json.workflows.map((x: { name: string }) => x.name)).toContain('csv-tool');
+    const again = await w.api('POST', `/api/drafts/${a.id}/decide`, { body: { cwd: w.cwd, to: 'approved' } });
+    expect(again.status).toBe(409);
+    const list = await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`);
+    expect(list.json.drafts.map((x: Draft) => [x.id, x.state])).toEqual([[b.id, 'open'], [a.id, 'approved']]);
+    expect((await w.api('POST', `/api/drafts/${b.id}/decide`, { body: { cwd: w.cwd, to: 'later' } })).status).toBe(400);
+    expect((await w.api('POST', `/api/drafts/${b.id}/decide`, { body: { cwd: w.cwd, to: 'discarded' } })).json.draft.state).toBe('discarded');
+    expect((await w.api('GET', `/api/drafts?cwd=${q(tmpDir())}`)).status).toBe(400);
+  });
+
+  it('ids: a bad id is 400, an id of another store is 404', async () => {
+    const { w } = await world();
+    expect((await w.api('GET', `/api/drafts/d_zz?cwd=${q(w.cwd)}`)).status).toBe(400);
+    expect((await w.api('PUT', '/api/drafts/d_zz', { body: { cwd: w.cwd } })).status).toBe(400);
+    expect((await w.api('PUT', '/api/memory/preferences/p_1234567g', { body: { cwd: w.cwd, text: 'x' } })).status).toBe(400);
+    w.store.putDraft(noteDraft('d_00000001', 'fake-store'));
+    w.store.putDraft(noteDraft('d_00000002', 'other-store'));
+    expect((await w.api('GET', `/api/drafts/d_00000001?cwd=${q(w.cwd)}`)).status).toBe(200);
+    const far = await w.api('GET', `/api/drafts/d_00000002?cwd=${q(w.cwd)}`);
+    expect([far.status, far.json.error]).toEqual([404, 'No such draft.']);
+  });
+});
+
+describe('a server with no memory option', () => {
+  it('drafts list under the folder key; on and cost answer; preferences are 404', async () => {
+    const w = await boot([TURN]);
+    const id = await w.session();
+    seedRun(w, id, 'r1');
+    const list = await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`);
+    expect(list.status).toBe(200);
+    expect(list.json.drafts).toEqual([]);
+    const made = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r1' } });
+    expect(made.status).toBe(200);
+    expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.drafts).toHaveLength(1);
+    expect((await w.api('GET', '/api/memory/on')).json).toEqual({ on: false });
+    expect((await w.api('GET', '/api/memory/cost')).json).toEqual({ tokens: 0, sessions: 0, unpriced: 0 });
+    const prefs = await w.api('GET', `/api/memory/preferences?cwd=${q(w.cwd)}`);
+    expect([prefs.status, prefs.json.error]).toEqual([404, 'Memory is off for this server.']);
+  });
+});
+
+describe('memory off', () => {
+  it('a workflow draft still approves; a note draft is 400 with the words; /api/memory/on says false', async () => {
+    const { w, id } = await world();
+    expect((await w.api('GET', '/api/memory/on')).json).toEqual({ on: true });
+    const a = (await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r1' } })).json.draft as Draft;
+    w.store.putDraft(noteDraft('d_00000003', 'fake-store'));
+    expect((await w.api('PUT', '/api/memory/settings', { body: { key: 'memory.on', value: false } })).status).toBe(200);
+    expect((await w.api('GET', '/api/memory/on')).json).toEqual({ on: false });
+    const note = await w.api('POST', '/api/drafts/d_00000003/decide', { body: { cwd: w.cwd, to: 'approved' } });
+    expect([note.status, note.json.error]).toEqual([400, OFF]);
+    const ok = await w.api('POST', `/api/drafts/${a.id}/decide`, { body: { cwd: w.cwd, to: 'approved' } });
+    expect(ok.status).toBe(200);
+    expect(ok.json.draft.state).toBe('approved');
+  });
+});
+
+describe('drafts.boot', () => {
+  it('an applying draft is open again, with the interrupted words, before the first request', async () => {
+    const dir = tmpDir();
+    const file = openStore(path.join(dir, 'reins.db'));
+    file.putDraft({ ...noteDraft('d_00000009', 'fake-store'), state: 'applying' });
+    const f = fakeMemory();
+    const w = await boot([TURN], { store: file, memory: f.factory, dir });
+    expect(w.store.getDraft('d_00000009')).toMatchObject({ state: 'open', words: 'Approval was interrupted. Check the result and approve again.' });
+  });
+});
+
+describe('a key never gets in', () => {
+  it('POST and PUT with the key are refused and nothing is stored; no reply holds it', async () => {
+    const redactor = new Redactor({ home: tmpDir(), env: { A_API_KEY: KEY }, keyEnvNames: () => ['A_API_KEY'] });
+    const { w, id } = await world({ redactor });
+    const bad = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: `r-${KEY}` } });
+    expect(bad.status).toBe(400);
+    expect(bad.text).not.toContain(KEY);
+    expect(w.store.listDrafts('fake-store', ['open'])).toHaveLength(0);
+    const a = (await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r1' } })).json.draft as Draft;
+    const was = JSON.stringify(w.store.getDraft(a.id));
+    for (const patch of [{ text: `x ${KEY}` }, { task: `x ${KEY}` }, { name: `${KEY}` }]) {
+      const r = await w.api('PUT', `/api/drafts/${a.id}`, { body: { cwd: w.cwd, ...patch } });
+      expect(r.status).toBe(400);
+      expect(r.text).not.toContain(KEY);
+    }
+    expect(JSON.stringify(w.store.getDraft(a.id))).toBe(was);
+    const ok = await w.api('PUT', `/api/drafts/${a.id}`, { body: { cwd: w.cwd, name: 'fine-name' } });
+    expect(ok.status).toBe(200);
+  });
+});

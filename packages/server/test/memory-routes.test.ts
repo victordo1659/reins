@@ -1,7 +1,8 @@
 // W3 B3: the memory routes and the server's wiring of the memory service, over real HTTP with the fake backend.
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Redactor } from '../src/secrets.js';
-import { KEY_IN_IDENTITY } from '../src/store.js';
+import { KEY_IN_IDENTITY, type Store } from '../src/store.js';
 import { boot, cleanup, openStream, tmpDir } from './http-helpers.js';
 import { until } from './helpers.js';
 import { fakeMemory, type FakeMemory } from './memory-fake.js';
@@ -214,5 +215,135 @@ describe('the server starts and stops the backend', () => {
     expect(called(f, 'stopAll')).toHaveLength(0);
     await w.srv.close();
     expect(f.calls.at(-1)!.fn).toBe('stopAll');
+  });
+});
+
+// W4 C2: preferences, tidy, ledger, cost, the auto tidy and the usage on an item.
+const DAY = 86_400_000;
+const OFF = 'Memory is off. Turn it on in Settings.';
+const NOTES = [1, 2, 3].map((n) => ({ id: `k_${n}`, kind: 'alpha', title: `Note ${n}`, text: `Text ${n}`, own: true, live: true }));
+const tidyKey = (store: string) => `growth.tidy.${createHash('sha256').update(store).digest('hex').slice(0, 12)}`;
+const seedUsage = (w: { store: Store }, store: string, at = Date.now() - 40 * DAY) =>
+  w.store.touchUsage(store, NOTES.map((n) => ({ id: n.id, title: n.title })), at, 'seen');
+const hideDrafts = (w: { store: Store }, store: string) => w.store.listDrafts(store, ['open']).filter((d) => d.body.what === 'hide');
+
+describe('preferences routes', () => {
+  it('add, list (with max), edit, hide and show; a bad body or a key is 400; the next turn starts with the block', async () => {
+    const { w, id, q } = await world({}, { redactor: new Redactor({ home: tmpDir(), env: { A_API_KEY: KEY }, keyEnvNames: () => ['A_API_KEY'] }) });
+    const cwd = w.cwd;
+    const add = await w.api('POST', '/api/memory/preferences', { body: { cwd, text: 'Be brief.', from: { sessionId: id, seq: 3 } } });
+    expect(add.status).toBe(200);
+    expect(add.json.preference).toMatchObject({ text: 'Be brief.', hidden: false, from: { sessionId: id, seq: 3 } });
+    const pid = add.json.preference.id as string;
+    expect(pid).toMatch(/^p_[0-9a-f]{8}$/);
+    const list = await w.api('GET', `/api/memory/preferences?cwd=${q}`);
+    expect(list.json.max).toBe(50);
+    expect(list.json.preferences.map((p: { id: string }) => p.id)).toEqual([pid]);
+    expect((await w.api('PUT', `/api/memory/preferences/${pid}`, { body: { cwd, text: 'Be very brief.' } })).json.preference.text).toBe('Be very brief.');
+    expect((await w.api('POST', `/api/memory/preferences/${pid}/hide`, { body: { cwd, hidden: true } })).json).toEqual({});
+    expect((await w.api('GET', `/api/memory/preferences?cwd=${q}`)).json.preferences).toEqual([]);
+    expect((await w.api('GET', `/api/memory/preferences?cwd=${q}&hidden=1`)).json.preferences.map((p: { id: string }) => p.id)).toEqual([pid]);
+    expect((await w.api('POST', `/api/memory/preferences/${pid}/hide`, { body: { cwd, hidden: 'no' } })).status).toBe(400);
+    expect((await w.api('POST', `/api/memory/preferences/${pid}/hide`, { body: { cwd, hidden: false } })).status).toBe(200);
+    expect((await w.api('POST', '/api/memory/preferences', { body: { cwd } })).status).toBe(400);
+    expect((await w.api('POST', '/api/memory/preferences', { body: { cwd, text: 'a', from: { sessionId: id, seq: 'x' } } })).status).toBe(400);
+    const key = await w.api('POST', '/api/memory/preferences', { body: { cwd, text: `use ${KEY}` } });
+    expect([key.status, key.json.error]).toEqual([400, KEY_IN_IDENTITY]);
+    expect((await w.api('PUT', '/api/memory/preferences/p_00000000', { body: { cwd, text: 'x' } })).status).toBe(404);
+    await w.say(id, 'hello');
+    await w.settled(id, 1);
+    expect(w.fake.log().find((e) => e.kind === 'user')!.text.startsWith('<preferences from="Reins"')).toBe(true);
+  });
+
+  it('memory off: preference, tidy and ledger routes are 400 with the words', async () => {
+    const { w, q } = await world();
+    await w.api('PUT', '/api/memory/settings', { body: { key: 'memory.on', value: false } });
+    for (const [method, url, body] of [
+      ['GET', `/api/memory/preferences?cwd=${q}`], ['POST', '/api/memory/preferences', { cwd: w.cwd, text: 'x' }],
+      ['POST', '/api/memory/tidy', { cwd: w.cwd }], ['GET', `/api/memory/ledger?cwd=${q}`],
+    ] as const) {
+      const r = await w.api(method, url, body ? { body } : {});
+      expect([method, url, r.status, r.json.error]).toEqual([method, url, 400, OFF]);
+    }
+  });
+});
+
+describe('tidy and ledger routes', () => {
+  it('tidy gives a report and a hide draft; a hide is in the ledger and its undo shows the note again; the undo of a gone note is 400 with the words', async () => {
+    const { f, w, q } = await world({ items: [...NOTES] });
+    seedUsage(w, 'fake-store');
+    const t = await w.api('POST', '/api/memory/tidy', { body: { cwd: w.cwd } });
+    expect(t.status).toBe(200);
+    expect(t.json.tidy).toMatchObject({ checked: 3, proposed: 3 });
+    expect(t.json.draft.body.what).toBe('hide');
+    expect(t.json.draft.body.items).toHaveLength(3);
+    expect((await w.api('POST', '/api/memory/items/k_1/hide', { body: { cwd: w.cwd, hidden: true } })).status).toBe(200);
+    const ledger = await w.api('GET', `/api/memory/ledger?cwd=${q}`);
+    expect(ledger.json.changes).toHaveLength(1);
+    expect(ledger.json.changes[0]).toMatchObject({ op: 'hide', id: 'k_1', by: 'user' });
+    const seq = ledger.json.changes[0].seq as number;
+    expect((await w.api('POST', `/api/memory/ledger/${seq}/undo`, { body: { cwd: w.cwd } })).json).toEqual({});
+    expect(called(f, 'hide').at(-1)!.args.slice(1)).toEqual(['k_1', false]);
+    expect((await w.api('POST', '/api/memory/items/k_2/hide', { body: { cwd: w.cwd, hidden: true } })).status).toBe(200);
+    const next = (await w.api('GET', `/api/memory/ledger?cwd=${q}`)).json.changes[0].seq as number;
+    f.items.splice(0, f.items.length);
+    const gone = await w.api('POST', `/api/memory/ledger/${next}/undo`, { body: { cwd: w.cwd } });
+    expect([gone.status, gone.json.error]).toEqual([400, "That note is no longer in this project's memory."]);
+    expect((await w.api('POST', '/api/memory/ledger/abc/undo', { body: { cwd: w.cwd } })).status).toBe(404);
+  });
+});
+
+describe('the auto tidy (G18)', () => {
+  it('a new session of a store with old usage makes one pass and one hide draft; the next session of the folder makes none; a backend that is not ready gives a skipped report and no get', async () => {
+    const f = fakeMemory({ items: [...NOTES] });
+    const w = await boot([TURN], { memory: f.factory });
+    seedUsage(w, 'fake-store');
+    await w.session();
+    await until(() => hideDrafts(w, 'fake-store').length === 1);
+    const gets = called(f, 'get').length;
+    expect(gets).toBe(3);
+    await w.session();
+    // the second call finds a good report and answers before any backend call (no I/O between: it has settled when the request returned)
+    expect(called(f, 'get')).toHaveLength(gets);
+    expect(hideDrafts(w, 'fake-store')).toHaveLength(1);
+    f.health = { ...f.health, state: 'stopped' };
+    f.store = () => 'new-store';
+    seedUsage(w, 'new-store');
+    await w.session({ cwd: tmpDir() });
+    await until(() => (w.store.getSetting(tidyKey('new-store')) as { report?: { skipped?: string } } | undefined)?.report?.skipped !== undefined);
+    expect(called(f, 'get')).toHaveLength(gets);
+    expect(hideDrafts(w, 'new-store')).toHaveLength(0);
+  });
+});
+
+describe('GET /api/memory/cost', () => {
+  it('sums the memory rows of open sessions; a session whose model has no price counts as unpriced', async () => {
+    const { w, id } = await world();
+    const memoryRow = (sid: string, tokens: number) => w.store.appendLog(sid, { type: 'memory', data: { op: 'recall', by: 'reins', backend: 'fake-memory', tokens, items: [] } });
+    memoryRow(id, 1000);
+    memoryRow(id, 2000);
+    const other = await w.session({ model: 'claude-no-price-9' });
+    memoryRow(other, 500);
+    await w.session();
+    const r = await w.api('GET', '/api/memory/cost');
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ tokens: 3500, sessions: 2, unpriced: 1 });
+    expect(r.json.usd).toBeCloseTo(0.006, 8);
+    const closed = await w.post(other, 'close');
+    expect(closed.status).toBe(200);
+    expect((await w.api('GET', '/api/memory/cost')).json).toEqual({ tokens: 3000, usd: 0.006, sessions: 1, unpriced: 0 });
+  });
+});
+
+describe('GET /api/memory/items/<id> usage', () => {
+  it('a note with usage rows has `usage`; one without has none', async () => {
+    const { w, q } = await world({ items: [{ ...OWN }, { ...OWN, id: 'n_3', title: 'Third' }] });
+    w.store.touchUsage('fake-store', [{ id: 'n_1', title: 'Alpha note' }], 5_000, 'seen');
+    w.store.touchUsage('fake-store', [{ id: 'n_1', title: 'Alpha note' }], 6_000, 'used');
+    const has = await w.api('GET', `/api/memory/items/n_1?cwd=${q}`);
+    expect(has.json.usage).toMatchObject({ recalls: 1, lastUsed: 6_000, useful: 0, notUseful: 0 });
+    const none = await w.api('GET', `/api/memory/items/n_3?cwd=${q}`);
+    expect(none.json.item.id).toBe('n_3');
+    expect(none.json).not.toHaveProperty('usage');
   });
 });
