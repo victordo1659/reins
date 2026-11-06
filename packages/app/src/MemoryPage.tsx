@@ -1,11 +1,24 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { MemoryCan, MemoryItem } from '@reins/server/mods/types.js';
 import type { MemoryView } from '@reins/server/memory.js';
+import type { UsageRow } from '@reins/server/growth-types.js';
 import { get, post, put } from './api.js';
+import { PreferencesTab } from './PreferencesTab.js';
 import './memory-controls.css';
 import './memory-page.css';
 
-type Detail = MemoryItem & { history?: Array<{ at: string; text: string }> };
+type Usage = Pick<UsageRow, 'recalls' | 'lastUsed' | 'useful' | 'notUseful'>;
+type Detail = MemoryItem & { history?: Array<{ at: string; text: string }>; usage?: Usage };
+type TabId = 'notes' | 'preferences';
+const TABS: Array<{ id: TabId; label: string }> = [{ id: 'notes', label: 'Notes' }, { id: 'preferences', label: 'Preferences' }];
+
+const pad = (n: number) => String(n).padStart(2, '0');
+/** "Recalled 4 times, last 2026-11-02 14:10. Useful 1, not useful 0." (local time) */
+function usageWords(u: Usage): string {
+  const d = u.lastUsed === undefined ? undefined : new Date(u.lastUsed);
+  const last = d ? `, last ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` : '';
+  return `Recalled ${u.recalls} ${u.recalls === 1 ? 'time' : 'times'}${last}. Useful ${u.useful}, not useful ${u.notUseful}.`;
+}
 
 const CONFIRM = 'Hide this from recall? It stays in history and you can show it again.';
 const LIST_MAX = 25;
@@ -13,8 +26,17 @@ const POLLS = 30;
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** "What Reins remembers" (spec 6.1). Every kind, status and store word comes from the served data; none is written here. */
-export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{ id: string; cwd: string }>; onSettings: () => void; onOpen: (sessionId: string) => void }) {
+export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill }: {
+  sessions: Array<{ id: string; cwd: string }>; onSettings: () => void; onOpen: (sessionId: string) => void;
+  tab?: 'notes' | 'preferences' | 'drafts';
+  fill?: { text: string; from: { sessionId: string; seq: number } };
+}) {
   const folders = [...new Set(sessions.map((s) => s.cwd))];
+  const [tab, setTab] = useState<TabId>(fill ? 'preferences' : TABS.find((t) => t.id === first)?.id ?? 'notes');
+  useEffect(() => { if (fill) setTab('preferences'); }, [fill]);
+  const [prefCount, setPrefCount] = useState(0);
+  const [prefTick, setPrefTick] = useState(0);
+  const tabEls = useRef<Array<HTMLButtonElement | null>>([]);
   const [picked, setPicked] = useState('');
   const cwd = folders.includes(picked) ? picked : folders[0] ?? '';
   const [view, setView] = useState<MemoryView>();
@@ -83,11 +105,19 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
   useEffect(() => {
     if (sel === undefined) return;
     let live = true;
-    get<{ item: Detail }>(`/api/memory/items/${encodeURIComponent(sel)}?${query}`).then((r) => { if (live) setItem(r.item); }, (e) => { if (live) { setItem(undefined); setWords(say(e)); } });
+    get<{ item: Detail; usage?: Usage }>(`/api/memory/items/${encodeURIComponent(sel)}?${query}`).then((r) => { if (live) setItem(r.usage ? { ...r.item, usage: r.usage } : r.item); },(e) => { if (live) { setItem(undefined); setWords(say(e)); } });
     return () => { live = false; };
   }, [sel, cwd, again]);
 
-  const isHidden = (id: string) => moved[id] ?? only.has(id);
+  const prefsOn = ready;
+  useEffect(() => {
+    if (!prefsOn) { setPrefCount(0); return; }
+    let live = true;
+    get<{ preferences: unknown[] }>(`/api/memory/preferences?${query}`).then((r) => { if (live) setPrefCount(r.preferences.length); }, () => { if (live) setPrefCount(0); });
+    return () => { live = false; };
+  }, [prefsOn, cwd, prefTick]);
+
+  const isHidden = (id: string) =>moved[id] ?? only.has(id);
   const can = (c: MemoryCan) => view?.health?.can.includes(c) === true;
   const kinds = view?.health?.kinds ?? [];
   const restart = view?.actions.find((a) => a.id === 'restart');
@@ -152,11 +182,14 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
     acted !== '' ? <p role="status" className="hint">{acted}</p> : undefined,
   );
 
+  // The states every tab speaks the same way; past them Notes still needs a backend that is ready, Preferences does not.
+  const gate = !view ? state('Loading memory...')
+    : !view.backend ? state(view.words ?? 'No memory is available.')
+    : !view.on ? state('Memory is off. Turn it on in Settings.', <button type="button" onClick={onSettings}>Settings</button>)
+    : cwd === '' ? state('Start a session to see what Reins remembers in its folder.')
+    : undefined;
   let body;
-  if (!view) body = state('Loading memory...');
-  else if (!view.backend) body = state(view.words ?? 'No memory is available.');
-  else if (!view.on) body = state('Memory is off. Turn it on in Settings.', <button type="button" onClick={onSettings}>Settings</button>);
-  else if (cwd === '') body = state('Start a session to see what Reins remembers in its folder.');
+  if (gate) body = gate;
   else if (health?.state === 'starting') body = null;
   else if (!ready) body = problem;
   else {
@@ -215,6 +248,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
                 <button type="button" autoFocus onClick={() => { back.current = 'hide'; setAsking(false); }}>Cancel</button>
               </div>
             )}
+            {item.usage && item.usage.recalls > 0 && <p className="memp-meta">{usageWords(item.usage)}</p>}
             <p className="memp-meta">
               {[item.kind, item.status, item.updated && `updated ${item.updated}`, (item.byReins || item.agent || item.runId) && `by ${[item.byReins ? 'Reins' : '', item.agent, item.runId && `run ${item.runId}`].filter(Boolean).join(', ')}`, item.source].filter(Boolean).join(', ')}
             </p>
@@ -248,11 +282,34 @@ export function MemoryPage({ sessions, onSettings, onOpen }: { sessions: Array<{
     );
   }
 
+  const onTabs = (e: KeyboardEvent<HTMLDivElement>) => {
+    const at = TABS.findIndex((t) => t.id === tab);
+    const to = e.key === 'ArrowRight' ? (at + 1) % TABS.length : e.key === 'ArrowLeft' ? (at + TABS.length - 1) % TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    setTab(TABS[to]!.id);
+    tabEls.current[to]?.focus();
+  };
+
   return (
     <main className="chat memp" aria-label="Memory">
       {head}
-      <div aria-live="polite">{view?.on && health?.state === 'starting' && state('Starting memory...')}</div>
-      {body}
+      <div role="tablist" aria-label="Memory sections" className="memp-tabs" onKeyDown={onTabs}>
+        {TABS.map((t, i) => (
+          <button
+            key={t.id} ref={(el) => { tabEls.current[i] = el; }} type="button" role="tab" id={`memp-tab-${t.id}`} className="memp-tab"
+            aria-selected={tab === t.id} aria-controls="memp-panel" tabIndex={tab === t.id ? 0 : -1} onClick={() => setTab(t.id)}
+          >{t.id === 'preferences' && prefCount > 0 ? `${t.label} ${prefCount}` : t.label}</button>
+        ))}
+      </div>
+      <div role="tabpanel" id="memp-panel" aria-labelledby={`memp-tab-${tab}`} className="memp-panel">
+        {tab === 'notes' ? (
+          <>
+            <div aria-live="polite">{view?.on && health?.state === 'starting' && state('Starting memory...')}</div>
+            {body}
+          </>
+        ) : gate ?? <PreferencesTab key={cwd} cwd={cwd} {...(fill ? { fill } : {})} onDone={() => setPrefTick((n) => n + 1)} />}
+      </div>
     </main>
   );
 }

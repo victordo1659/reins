@@ -99,7 +99,25 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await page.getByRole('main', { name: 'Agents' }).waitFor();
     await press(memoryButton);
     await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
-    const same = (a: string[], b: string[]) => expect(a.map((p) => path.resolve(p).toLowerCase()).sort()).toEqual(b.map((p) => path.resolve(p).toLowerCase()).sort());
+    // 1a. W4 D1: the tab list; Notes is the default, the arrow keys, Home and End move the selection
+    const tabs = page.getByRole('tablist');
+    const tab = (name: RegExp) => tabs.getByRole('tab', { name });
+    await tabs.waitFor();
+    expect(await tab(/^Notes/).getAttribute('aria-selected')).toBe('true');
+    expect(await tab(/^Preferences/).getAttribute('aria-selected')).toBe('false');
+    expect(await tab(/^Notes/).getAttribute('tabindex')).toBe('0');
+    expect(await tab(/^Preferences/).getAttribute('tabindex')).toBe('-1');
+    await tab(/^Notes/).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => tab(/^Preferences/).getAttribute('aria-selected')).toBe('true');
+    expect(await page.getByRole('tabpanel').count()).toBe(1);
+    await page.keyboard.press('Home');
+    await expect.poll(() => tab(/^Notes/).getAttribute('aria-selected')).toBe('true');
+    await page.keyboard.press('End');
+    await expect.poll(() => tabs.getByRole('tab').last().getAttribute('aria-selected')).toBe('true');
+    await page.keyboard.press('Home');
+    await expect.poll(() => tab(/^Notes/).getAttribute('aria-selected')).toBe('true');
+    const same =(a: string[], b: string[]) => expect(a.map((p) => path.resolve(p).toLowerCase()).sort()).toEqual(b.map((p) => path.resolve(p).toLowerCase()).sort());
     same(await folder.locator('option').allTextContents(), [folderA, folderB]);
     await option('Alpha note').waitFor();
     expect(await list.getByRole('option').count()).toBe(3);
@@ -118,11 +136,18 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await search.fill('alpha');
     await page.clock.runFor(300);
     await expect.poll(() => called('list').some((c) => (c.args[1] as { text?: string }).text === 'alpha')).toBe(true);
+    // W4 D1: a note with usage rows says so; the same line is absent where there is no usage row (the note of another store has none)
+    const at = new Date(2026, 10, 2, 14, 10).getTime();   // local time, as the page prints it
+    store!.touchUsage('fake-store', [{ id: 'n_1', title: 'Alpha note' }], at - 1000, 'seen');
+    for (let i = 0; i < 4; i++) store!.touchUsage('fake-store', [{ id: 'n_1', title: 'Alpha note' }], at, 'used');
+    store!.markUsage('fake-store', 'n_1', true);
     await option('Alpha note').first().focus();
     await page.keyboard.press('ArrowDown');
     await expect.poll(() => page.evaluate("document.activeElement?.textContent ?? ''")).toContain('Gamma note');
     await open('Alpha note');
     await expect.poll(() => detail('Alpha note').innerText()).toContain('active');
+    await detail('Alpha note').getByText(/^Recalled 4 times, last \d{4}-\d{2}-\d{2} \d{2}:\d{2}\. Useful 1, not useful 0\.$/).waitFor();
+    expect(await detail('Alpha note').getByText('Recalled 4 times, last 2026-11-02 14:10. Useful 1, not useful 0.', { exact: true }).count()).toBe(1);
     // focus follows the work: Edit moves into the form, Cancel and Save come back to the Edit button
     const focused = (l: Locator) => l.evaluate((el) => (el as unknown as { matches(s: string): boolean }).matches(':focus'));
     const editButton = page.getByRole('button', { name: 'Edit', exact: true });
@@ -175,6 +200,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     expect(await option('Beta note').getAttribute('tabindex')).toBe('0');
     expect(await option('Gamma note').getAttribute('tabindex')).toBe('-1');
     expect(await option('Beta note').innerText()).toContain('global (read only)');
+    expect(await detail('Beta note').getByText(/Recalled/).count()).toBe(0);
     expect(await page.getByRole('button', { name: 'Edit', exact: true }).count()).toBe(0);
     expect(await page.getByRole('button', { name: 'Hide', exact: true }).count()).toBe(0);
 
@@ -208,6 +234,12 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await fetch(new URL('/api/memory/settings', srv.url), { method: 'PUT', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'memory.on', value: false }) });
     const now = await folder.inputValue();   // the page was left and opened again: a change of folder reads the view anew
     await folder.selectOption({ value: [folderA, folderB].find((p) => p !== now)! });
+    await page.getByText('Memory is off. Turn it on in Settings.', { exact: true }).waitFor();
+    // W4 D1: Preferences says the same; the tab list stays
+    await tab(/^Preferences/).click();
+    await page.getByText('Memory is off. Turn it on in Settings.', { exact: true }).waitFor();
+    expect(await tabs.count()).toBe(1);
+    await tab(/^Notes/).click();
     await page.getByText('Memory is off. Turn it on in Settings.', { exact: true }).waitFor();
     await fetch(new URL('/api/memory/settings', srv.url), { method: 'PUT', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'memory.on', value: true }) });
     f.health = { state: 'ready', can: ['pack', 'recall', 'write', 'edit', 'hide', 'feedback', 'history'], kinds: ['alpha', 'beta'], statuses: ['active', 'archived'] };
