@@ -39,7 +39,7 @@ export function knowlWorld(): { root: string; env: NodeJS.ProcessEnv; repo(name?
     KNOWL_NO_UPDATE_CHECK: '1', KNOWL_SKIP_MODEL_DOWNLOAD: '1',
   };
   if (process.platform === 'win32') for (const k of WIN_KEEP) if (process.env[k] !== undefined) env[k] = process.env[k];
-  // git can fail for a moment on Windows when several test files build repos at once (an index lock): try again, and say why if it keeps failing.
+  // a git call failed once in a busy parallel run with its reason not recorded: try again a few times and keep git's own words if it keeps failing.
   const git = (cwd: string, args: string[]) => {
     for (let i = 1; ; i++) {
       try { return execFileSync('git', args, { cwd, env, stdio: 'pipe' }); } catch (e) {
