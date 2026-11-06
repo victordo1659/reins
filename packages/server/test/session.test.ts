@@ -262,17 +262,24 @@ describe('the engine session and its wrapper (3b.4)', () => {
   });
 
   it('the first result writes engine_session_id; a result with an error event (an interrupt timeout) marks the engine dead, and the reopen resumes it', async () => {
-    const x = setup([{ text: 'a' }, { text: 'b', error: 'claude did not stop after an interrupt, so Reins killed it' }, { text: 'c' }]);
+    const x = setup([{ text: 'a' }, { text: 'b', error: 'Stopped. The AI did not stop when asked, so Reins ended it.' }, { text: 'c' }]);
     x.s.message('1');
     await x.s.idle();
     expect(x.store.getSession('s1')!.engineSessionId).toBe('test-1');
     x.s.message('2');
     await x.s.idle();
     expect(x.t.closes).toBe(1);
-    expect(x.data('note')).toEqual([{ text: expect.stringContaining('did not stop') }]);
+    expect(x.data('note')).toEqual([{ text: 'Stopped. The AI did not stop when asked, so Reins ended it. Your next message starts it again.' }]);
     x.s.message('3');
     await x.s.idle();
     expect(x.t.opens.map((o) => o.sessionId)).toEqual([undefined, 'test-1']);
+  });
+
+  it('any other error event names its cause in the same calm sentence', async () => {
+    const x = setup([{ text: 'a', error: 'boom' }]);
+    x.s.message('1');
+    await x.s.idle();
+    expect(x.data('note')).toEqual([{ text: "The AI's session ended (boom). Your next message starts it again." }]);
   });
 
   it('a tagged run and the plain turns share one engine session, and the run reads its policy live', async () => {
@@ -2120,7 +2127,7 @@ describe('subagent (D)', () => {
     await go(x);
     const q = await x.question('resume');
     expect(says(x)).toContain('⏸ subagent-1: the subagent stopped before it answered (boom); Resume runs it on');
-    expect(x.data('note').map((d) => d.text as string).filter((t) => t.includes("The provider's session was dropped"))).toEqual([]);
+    expect(x.data('note').map((d) => d.text as string).filter((t) => t.includes("The AI's session ended"))).toEqual([]);
     x.s.answer(q.id, 'stop');
     await x.s.idle();
     expect(x.rows('run_stopped')).toHaveLength(1);

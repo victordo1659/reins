@@ -7,7 +7,7 @@ import { Icon } from './icons.js';
 import type { ParallelView } from './parallel.js';
 import { actionsFor } from './questions.js';
 import { folderName, openQuestions, type State } from './state.js';
-import { dollars } from './unknown.js';
+import { costWords, dollars } from './unknown.js';
 
 const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };
 const DOT: Record<AgentState, string> = { need: 'waiting', running: 'running', over: '' };
@@ -41,7 +41,7 @@ export function AgentsSide({ rows, runs, filter, onFilter, start, groups }: { ro
 }
 
 function Meter({ r }: { r: AgentRow }) {
-  const words = `${r.turns === undefined ? '' : `${r.turns} turn${r.turns === 1 ? '' : 's'} · `}${dollars(r.cost, 2, r.costUnknown)}${r.budgetUsd === undefined ? '' : ` of $${r.budgetUsd}`}`;
+  const words = `${r.turns === undefined ? '' : `${r.turns} turn${r.turns === 1 ? '' : 's'} · `}${costWords(r.cost, 2, r.costUnknown)}${r.budgetUsd === undefined ? '' : ` of $${r.budgetUsd}`}`;
   const used = r.budgetUsd ? r.cost / r.budgetUsd : undefined;
   return (
     <div className="agmeter">{words}

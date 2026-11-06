@@ -348,7 +348,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const s = live;
     if (!s) return;
     live = undefined;
-    log('note', { text: `The provider's session was dropped (${why}); the next message starts it again.` });
+    // A kill after a Stop arrives as the engine's own calm sentence ("Stopped. ..."); any other end of the session names its cause.
+    log('note', { text: `${why.startsWith('Stopped.') ? why : `The AI's session ended (${why}).`} Your next message starts it again.` });
     retire(s);
   }
 

@@ -29,16 +29,14 @@ import { stepHook, type Cmd } from './commandBar.js';
 import { KINDS } from './canvasKinds.js';
 import { changes, failedNotes, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
+import { readView, writeView } from './viewHash.js';
+import './folder-wait.css';
 import { title as sessionTitle, afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
 
 const loadedAt = Date.now();
 
-const fromHash = () => new URLSearchParams(location.hash.slice(1)).get('s');
-const toHash = (id: string) => {
-  const h = new URLSearchParams(location.hash.slice(1));
-  h.set('s', id);
-  history.replaceState(null, '', `${location.pathname}${location.search}#${h}`);
-};
+const fromHash = () => readView(location.hash).s;
+const hashUrl = (s: string | null, v: Side) => `${location.pathname}${location.search}#${writeView(location.hash, s, v)}`;
 
 export function App() {
   const [token, setToken] = useState(() => initToken());
@@ -53,7 +51,7 @@ export function App() {
   const [tab, setTab] = useState<Tab>('chat');
   const [notice, setNotice] = useState('');
   const [settings, setSettings] = useState(false);
-  const [side, setSide] = useState<Side>(() => (fromHash() ? 'sessions' : 'agents')); // no session in the address: the board
+  const [side, setSide] = useState<Side>(() => readView(location.hash).v ?? (fromHash() ? 'sessions' : 'agents')); // no side in the address: the session's, else the board
   const [agentFilter, setAgentFilter] = useState<AgentFilter>({ show: 'all' });
   const [panel, setPanel] = useState<string | null>(null); // the row whose detail is open on the board
   const [probSlot, setProbSlot] = useState<HTMLElement | null>(null); // the status bar's place for the open playbook's problem count
@@ -261,8 +259,35 @@ export function App() {
     setSide('sessions');
     setSelected(id);
     setTab('chat');
-    toHash(id);
   };
+
+  // The address follows the side and the session. A new side is a new history entry (Back returns to the one before); the first write and a change of session alone only replace.
+  const wrote = useRef(false);
+  useEffect(() => {
+    const first = !wrote.current;
+    wrote.current = true;
+    const at = readView(location.hash);
+    if (at.v === side && (selected === null || at.s === selected)) return;
+    const url = hashUrl(selected, side);
+    if (first || at.v === side) history.replaceState(null, '', url); else history.pushState(null, '', url);
+  }, [side, selected]);
+  // Back and Forward: the side and the session come from the address again. Unsaved changes ask first, and a refusal puts the address back.
+  const here = useRef({ side, selected });
+  here.current = { side, selected };
+  useEffect(() => {
+    const on = () => {
+      const at = readView(location.hash);
+      const v = at.v ?? (at.s ? 'sessions' : 'agents');
+      if (v === here.current.side && (at.s === null || at.s === here.current.selected)) return;
+      if (!leave()) { history.pushState(null, '', hashUrl(here.current.selected, here.current.side)); return; }
+      setSettings(false);
+      setGrow(undefined);
+      setSide(v);
+      if (at.s && at.s !== here.current.selected) { setSelected(at.s); setTab('chat'); }
+    };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
 
   // The session of the folder that holds `file` (any open session for the user's own playbooks), the Playbooks side, the Code tab on that file.
   const openPlaybook = (file: string) => {
@@ -284,11 +309,16 @@ export function App() {
       flash((e as Error).message);
     }
   };
+  // The folder chooser is a window of the computer, outside the page: while the request waits, the page says so (the button, the + and Ctrl+O all come here).
+  const [choosing, setChoosing] = useState(false);
   const newSession = async () => {
+    setChoosing(true);
     try {
       const r = await post<{ path?: string; cancelled?: boolean }>('/api/pick-folder');
+      setChoosing(false);
       if (r.path) await start(r.path);
     } catch (e) {
+      setChoosing(false);
       if (e instanceof ApiError && e.status === 501) setPathBox(true);
       else flash((e as Error).message);
     }
@@ -434,6 +464,7 @@ export function App() {
       )}
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} engines={engines} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} />
       {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
+      {choosing && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
       {notice && <div className="toast" role="alert">{notice}</div>}
       <JobPrompt />
     </div>

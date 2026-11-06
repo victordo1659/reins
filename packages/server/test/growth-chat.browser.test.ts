@@ -90,8 +90,13 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     expect(await page.getByRole('tab', { name: /^Preferences/ }).getAttribute('aria-selected')).toBe('true');
     const box = page.getByRole('textbox', { name: 'Add a preference' });
     await expect.poll(() => box.inputValue()).toBe(SAID);
+    const fromMessage = page.getByText('From your message. Change it if you like, then press Add.', { exact: true });
+    await fromMessage.waitFor();
+    expect(await page.getByRole('status').filter({ hasText: 'Added.' }).count()).toBe(0);
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByRole('list', { name: 'Preferences' }).getByText(SAID).waitFor();
+    await page.getByRole('status').filter({ hasText: 'Added.' }).waitFor();
+    expect(await fromMessage.count()).toBe(0);
     await sessions.click();
     await expect.poll(() => focused(page.locator(`button[data-grow="prefer"][data-seq="${seq}"]`))).toBe(true);
     const field = page.getByRole('textbox', { name: 'Message' });

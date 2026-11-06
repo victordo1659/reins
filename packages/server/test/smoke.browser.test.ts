@@ -44,11 +44,13 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     const folderA = fake.dir;
     const folderB = tmpDir();
     const folders = [folderA, folderB];
+    let choose: () => void = () => {};   // the first chooser stays open until the test chooses, like the computer's own window
+    const chooser = [{ promise: new Promise<void>((resolve) => { choose = resolve; }) }];
     store = openStore(':memory:');
     srv = await startServer({
       store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), // no catalog: a fresh home would show the first-run chooser instead of the app
       probe: async () => PROBE,
-      pickFolder: async () => folders.shift() ?? null,
+      pickFolder: async () => { await chooser.shift()?.promise; return folders.shift() ?? null; },
       makeEngine: ({ model, effort, onApprove, onLive }) =>
         claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
     });
@@ -96,8 +98,14 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
     // 2. Ctrl+O creates a session
+    // while the computer's folder window is open the page says so, and the line goes when it settles
+    const waiting = page.getByRole('status').filter({ hasText: 'A folder window opened on your computer. Choose your project folder there.' });
+    expect(await waiting.count()).toBe(0);
     await page.keyboard.press('ControlOrMeta+O');
+    await waiting.waitFor();
+    choose();
     await rail.getByText(nameA).waitFor();
+    await waiting.waitFor({ state: 'detached' });
     await rail.getByRole('button', { name: /New chat/ }).waitFor();
     await box.waitFor();
     const firstUrl = page.url();

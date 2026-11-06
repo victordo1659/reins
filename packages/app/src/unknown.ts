@@ -5,6 +5,9 @@ export const UNKNOWN_MARK = ' + ?';
 /** A dollar figure as text, with the mark when part of what it sums is not known. */
 export const dollars = (usd: number, digits: number, unknown?: boolean): string => `$${usd.toFixed(digits)}${unknown ? UNKNOWN_MARK : ''}`;
 
+/** A running figure for a header or a list (the status bar, the board): the same facts as `dollars`, written for a reader who does not know the mark. */
+export const costWords = (usd: number, digits: number, unknown?: boolean): string => (unknown ? `about $${usd.toFixed(digits)} so far, final cost unknown` : dollars(usd, digits));
+
 /** What a row says where a reply's cost is not known and there is no figure at all. */
 export const UNKNOWN_COST = 'cost not known';
 

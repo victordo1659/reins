@@ -52,7 +52,7 @@ describe('feed: plain thread', () => {
     const k = (f.pieces[1] as Extract<Piece, { type: 'turn' }>).knot;
     expect(k).toMatchObject({ state: 'failed', why: 'x' });
     expect(k.beads.map((r) => r.type)).toEqual(['engine']);
-    expect(knotLine(k)).toBe('Turn 1 · failed (x)');
+    expect(knotLine(k)).toBe('Turn 1 · failed (x) · 1 s');
   });
 
   it('a question never opens a turn: loose with no open turn, a bead of the open turn otherwise', () => {
@@ -254,7 +254,7 @@ describe('feed: words', () => {
     expect(knotLine(knot({ end: 65_000, cost: 0, tools: { count: 0 }, state: 'failed' }))).toBe('plan · failed · 1m 05s');
     expect(knotLine(knot({ pass: 2 }))).toBe('plan · done in 12 s · $0.0641 · used Read · 2nd time');
     expect(knotLine(knot({ state: 'running', end: undefined, cost: 0, tools: { count: 0 } }))).toBe('plan · running');
-    expect(knotLine(knot({ type: 'turn', title: 'Turn 1', step: undefined, cost: 0.0641 }))).toBe('Turn 1 · done · $0.0641');
+    expect(knotLine(knot({ type: 'turn', title: 'Turn 1', step: undefined, cost: 0.0641 }))).toBe('Turn 1 · done · 12 s · $0.0641');
   });
 
   it('knotName carries the id when the title differs, the earlier-run suffix, and is unique inside a strand', () => {

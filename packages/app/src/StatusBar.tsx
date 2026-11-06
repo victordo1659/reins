@@ -2,8 +2,9 @@ import { useMemo } from 'react';
 import type { Provider } from './Chat.js';
 import { Icon } from './icons.js';
 import { ProviderBanner, type Engines } from './ProviderBanner.js';
-import { statusItems, type StatusItem } from './shell.js';
+import { busySince, statusItems, withElapsed, type StatusItem } from './shell.js';
 import type { Sess } from './state.js';
+import { useTick } from './timeChips.js';
 import { contextWords, shownModel, usageOf, windowOf } from './usage.js';
 
 const item = (i: StatusItem) => (
@@ -21,7 +22,12 @@ export function StatusBar({ sess, providers, engines, reconnecting, bell, totals
   const shown = sess ? shownModel(sess, usage, providers) : undefined;
   const model = shown ? providers.find((p) => p.id === sess!.engine)?.models.find((m) => m.id === shown)?.label ?? shown : undefined;
   const ctx = sess ? contextWords(usage, windowOf(providers, sess.engine, shown ?? '')) : undefined;
-  const { left, right } = statusItems(sess, reconnecting, { ...(ctx ? { context: ctx } : {}), ...(model ? { model } : {}), ...(totals ? { totals } : {}) });
+  const running = sess?.status === 'running';
+  const at = useTick(running);
+  const since = running ? busySince(sess.rows) : undefined;
+  const shownItems = statusItems(sess, reconnecting, { ...(ctx ? { context: ctx } : {}), ...(model ? { model } : {}), ...(totals ? { totals } : {}) });
+  const left = withElapsed(shownItems.left, since, at);
+  const { right } = shownItems;
   return (
     <footer className="statusbar">
       {left.map(item)}

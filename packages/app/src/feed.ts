@@ -2,6 +2,7 @@
 import type { LogRow } from '@reins/server/store.js';
 import { KINDS } from './canvasKinds.js';
 import { drawable, hidden } from './rows/hidden.js';
+import { duration } from './elapsed.js';
 import { holds, statusOf } from './viewEvents.js';
 import type { RunView } from './runState.js';
 import { STATE_WORDS } from './stepStatus.js';
@@ -61,18 +62,14 @@ export function ordinal(n: number): string {
   return `${n}${t >= 11 && t <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`;
 }
 
-const duration = (ms: number) => {
-  const s = Math.round(ms / 1000);
-  if (s < 1) return '<1 s';
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
-  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
-};
-
-/** The visible words of a knot in three runs, so the component can colour the state: title, ` · state …`, ` · cost · tools · pass`. */
-export function knotParts(k: Knot): { title: string; state: string; rest: string } {
+/** The visible words of a knot in three runs, so the component can colour the state: title, ` · state …`, ` · cost · tools · pass`.
+ *  `at`: the clock, for a plain turn that is running (it has no end yet); an ended turn keeps its duration. */
+export function knotParts(k: Knot, at?: number): { title: string; state: string; rest: string } {
   const words = KNOT[k.state].words + (k.why ? ` (${k.why})` : '');
-  if (k.type === 'turn') return { title: k.title, state: ` · ${words}`, rest: k.cost > 0 ? ` · $${k.cost.toFixed(4)}` : '' };
+  if (k.type === 'turn') {
+    const span = k.end ?? (k.state === 'running' ? at : undefined);
+    return { title: k.title, state: ` · ${words}${span === undefined ? '' : ` · ${duration(Math.max(0, span - k.start))}`}`, rest: k.cost > 0 ? ` · $${k.cost.toFixed(4)}` : '' };
+  }
   const dur = k.end !== undefined ? duration(k.end - k.start) : undefined;
   const worked = k.cost > 0 || k.tools.count > 0;
   const state = !dur ? words : k.state === 'done' && worked ? `${words} in ${dur}` : `${words} · ${dur}`;

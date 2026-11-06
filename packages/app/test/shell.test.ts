@@ -28,7 +28,9 @@ describe('the status bar', () => {
   });
   it('a cost that leaves a reply out says so, in the figure and in the title', () => {
     const cost = statusItems(sess({ cost: 1, costUnknown: true }), false, {}).left.find((i) => i.key === 'cost')!;
-    expect(cost.text).toContain('?');
+    expect(cost.text).toBe('about $1.0000 so far, final cost unknown');
+    expect(statusItems(sess({ cost: 0, costUnknown: true }), false, {}).left.find((i) => i.key === 'cost')!.text).toBe('about $0.0000 so far, final cost unknown');
+    expect(statusItems(sess({ cost: 1 }), false, {}).left.find((i) => i.key === 'cost')!.text).toBe('$1.0000');
     expect(cost.title).toBe(UNKNOWN_TITLE);
   });
   it('right: reconnecting first, the model last, each only when there is something to say', () => {

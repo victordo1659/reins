@@ -86,6 +86,8 @@ describe.skipIf(skip)('W4 D1 the Preferences tab by keyboard', () => {
     await box.fill('Run tests with vitest.');
     await press(add);
     await row('Run tests with vitest.').waitFor();
+    await page.getByRole('status').getByText('Added.', { exact: true }).waitFor();
+    expect(await page.getByText('From your message. Change it if you like, then press Add.').count()).toBe(0);   // typed by hand: no "from your message" line
     await page.getByText('1 of 50', { exact: true }).waitFor();
     await expect.poll(() => focused(box)).toBe(true);
     expect(await box.inputValue()).toBe('');

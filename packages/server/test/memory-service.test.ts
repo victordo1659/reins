@@ -176,7 +176,7 @@ describe('turns', () => {
     let p = a.mem.beforeTurn(turn());
     await vi.advanceTimersByTimeAsync(1500);
     expect(await p).toBe(TEXT);
-    expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory took longer than 1.5 s.' })]);
+    expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory was still starting, so this reply went without it.' })]);
 
     logged.length = 0;
     const b = make();

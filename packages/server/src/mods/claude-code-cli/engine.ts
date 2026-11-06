@@ -246,7 +246,7 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
       // No result in time: kill the whole tree and end the turn with an error.
       const events = turnEvents;
       turnEvents = [];
-      dead = 'claude did not stop after an interrupt, so Reins killed it';
+      dead = 'Stopped. The AI did not stop when asked, so Reins ended it.';
       events.push({ type: 'error', message: dead });
       // ponytail: a turn with no provider total (an interrupt kill, a crash) logs no cost; its spend lands, once, in the next counted turn.
       endTurn({ text: '', events });

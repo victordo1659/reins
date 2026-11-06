@@ -101,6 +101,16 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await page.getByRole('main', { name: 'Agents' }).waitFor();
     await press(memoryButton);
     await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
+    // 1.0. the side is in the address: Back returns to the Agents board inside the app, Forward to Memory, and a reload stays on the side
+    expect(page.url()).toContain('v=memory');
+    expect(page.url()).not.toContain('token');
+    await page.goBack();
+    await page.getByRole('main', { name: 'Agents' }).waitFor();
+    expect(page.url()).toContain(srv.url.split('#')[0]!);
+    await page.goForward();
+    await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
+    await page.reload();
+    await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
     // 1a. W4 D1: the tab list; Notes is the default, the arrow keys, Home and End move the selection
     const tabs = page.getByRole('tablist');
     const tab = (name: RegExp) => tabs.getByRole('tab', { name });

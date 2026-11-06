@@ -5,6 +5,7 @@ import { isOpen, KNOT, knotName, knotParts, toolRuns, type Feed as FeedData, typ
 import { renderRow, type Actions, type Ctx } from './rows.js';
 import { PHASE, thinkingWords, type RunView } from './runState.js';
 import { isFresh, type Sess } from './state.js';
+import { useTick } from './timeChips.js';
 
 // ponytail: five cues only; ink-in, glow, clip-on, pop and tool icons were cut for v1 (review); history never animates (replay boundary and seq at mount). Open / closed choices live in Chat's memory; a collapsed knot renders no beads, so find-in-page does not see them.
 // Tab stops: one per knot toggle and per "Playbook ↗", plus every open bead's summary and card control (a long open turn has many). "Playbook ↗" works only from the newest run; whether the open buffer still matches is known only on arrival in the Playbook (Chat has no buffer).
@@ -97,20 +98,23 @@ function Strand({ s, run, ctx, open, onToggle, onBlock }: {
   );
 }
 
+// A plain turn: its head counts the seconds while it runs (the shared tick), and keeps the duration once it ended.
+function TurnPiece({ k, ctx }: { k: Knot; ctx: BeadCtx }) {
+  const t = knotParts(k, useTick(k.state === 'running'));
+  return (
+    <li className="sx-turn" data-knot={k.key} data-state={k.state}>
+      <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}</span><span className="sx-kstate">{t.state}</span><span className="sx-krest">{t.rest}</span></h3>
+      <ol className="sx-track"><Beads rows={k.beads} ctx={{ ...ctx, running: k.running }} working={k.running} /></ol>
+    </li>
+  );
+}
+
 interface PieceProps { ctx: BeadCtx; run: RunView; open: Record<string, boolean>; onToggle(key: string, next: boolean): void; onBlock(runId: string, step: string): void }
 // One renderer per piece type (feed.ts): a table, not a chain.
 const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceProps) => ReactNode } = {
   note: (p, c) => <li className="sx-note" key={p.row.seq}>{renderRow(p.row, c.ctx)}</li>,
   bead: (p, c) => <Bead row={p.row} ctx={c.ctx} key={p.row.seq} />,
-  turn: ({ knot: k }, c) => {
-    const t = knotParts(k);
-    return (
-      <li className="sx-turn" key={k.key} data-knot={k.key} data-state={k.state}>
-        <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}</span><span className="sx-kstate">{t.state}</span><span className="sx-krest">{t.rest}</span></h3>
-        <ol className="sx-track"><Beads rows={k.beads} ctx={{ ...c.ctx, running: k.running }} working={k.running} /></ol>
-      </li>
-    );
-  },
+  turn: ({ knot: k }, c) => <TurnPiece key={k.key} k={k} ctx={c.ctx} />,
   run: (p, c) => <Strand key={p.runId} s={p} run={c.run} ctx={c.ctx} open={c.open} onToggle={c.onToggle} onBlock={c.onBlock} />,
 };
 

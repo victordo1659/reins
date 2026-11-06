@@ -47,11 +47,18 @@ export function PreferencesTab({ cwd, fill, onDone }: { cwd: string; fill?: { te
     return () => { live = false; };
   }, [cwd, more, reload]);
 
+  const [added, setAdded] = useState(false);   // "Added." for a moment after the Add
+  useEffect(() => {
+    if (!added) return;
+    const t = setTimeout(() => setAdded(false), 3000);
+    return () => clearTimeout(t);
+  }, [added]);
+
   const changed = () => { setReload((n) => n + 1); onDone?.(); };
   const add = async () => {
     try {
       await post('/api/memory/preferences', { cwd, text, ...(from ? { from } : {}) });
-      setText(''); setFrom(undefined); back.current = ''; changed();
+      setText(''); setFrom(undefined); back.current = ''; setAdded(true); changed();
     } catch (e) { setWords(say(e)); }
   };
   const save = async (p: Preference, next: string) => {
@@ -73,10 +80,12 @@ export function PreferencesTab({ cwd, fill, onDone }: { cwd: string; fill?: { te
   const shown = (rows ?? []).filter((p) => !p.hidden).length;
   return (
     <div className="memp-prefs">
+      {from && <p className="hint">From your message. Change it if you like, then press Add.</p>}
       <form className="memp-add" onSubmit={(e) => { e.preventDefault(); if (text.trim() !== '') void add(); }}>
         <input ref={box} aria-label="Add a preference" placeholder="Add a preference..." maxLength={TEXT_MAX} value={text} onChange={(e) => setText(e.target.value)} />
         <button type="submit" disabled={text.trim() === ''}>Add</button>
       </form>
+      {added && <p role="status" className="hint">Added.</p>}
       {words !== '' && <p role="alert" className="bad">{words}</p>}
       {rows && rows.length === 0 && <p className="hint">No preferences yet. Add one, or use "Make this a preference" on a message you sent.</p>}
       {rows && rows.length > 0 && (
