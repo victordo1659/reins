@@ -20,7 +20,8 @@ import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
 import { DENY_OFF, fenceAnswer, fenceTrusts } from './approve-fence.js';
-import type { FolderTrust, HostConfig } from './mods/types.js';
+import type { EngineHost, FolderTrust, HostConfig } from './mods/types.js';
+import type { Drafts } from './growth-types.js';
 import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } from './memory.js';
 import { parseModel } from './models.js';
 import { crossWords, missingProviderWords, noKeyWords, providerStatus, resolveSubagent, runChecks, type CheckEnv } from './run-checks.js';
@@ -46,6 +47,7 @@ export type MakeEngine = (o: {
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
+  propose?: EngineHost['propose'];
 }) => Engine;
 /** The provider's view of a model, for a switch: whether its list has it, its label, and the cost estimate of switching to it at `used` tokens. */
 export type DescribeModel = (engine: string, model: string, used: number | undefined) =>
@@ -78,6 +80,8 @@ export interface SessionDeps {
   agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
   /** Memory (W3). None: no memory. */
   memory?: SessionMemory;
+  /** W4 drafts. None: no automatic drafts and no Remember tool. */
+  drafts?: Pick<Drafts, 'fromRun' | 'noteOn' | 'proposeNote'>;
 }
 /** A provider's consent question: the words, and what a yes records. */
 export interface Consent {
