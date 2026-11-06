@@ -335,6 +335,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       onLive: (e) => { log('engine', e, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
+      ...(deps.drafts ? { propose: propose(mainAgent) } : {}),
     }));
   };
 
@@ -404,6 +405,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return remember(key, agent);
   }
   const agentOf = (a: string | undefined) => (a === undefined ? {} : { agent: a });
+  /** W4 G12: the Remember tool's seam for one engine; `agent` and the run id are read when the tool is called and when its row is logged. */
+  const propose = (agent: () => string | undefined): EngineHost['propose'] | undefined => deps.drafts ? { on: () => deps.drafts!.noteOn(), send: (d) => deps.drafts!.proposeNote({ sessionId: id, cwd, ...agentOf(agent()), ...d, log: (t, x) => log(t, x, runId) }) } : undefined;
   /** The main line's agent in a run (announced when the run started); none in plain chat. Never throws. */
   const mainAgent = (): string | undefined => { if (runId === undefined) return undefined; try { const m = mainLine(); return announce('', m.provider, m.modelId); } catch { return undefined; } };
   /** The main line's provider and model as announced: the session's model, else the provider's default, else the provider id. */
@@ -659,6 +662,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       },
       beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
       ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
+      ...(deps.drafts ? { propose: propose(() => started) } : {}),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process; any other engine keeps `maxUsd`.
@@ -987,6 +991,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const rec = labelled(receipt(r.getEvents()), rid);
     log('receipt', rec, rid);
     if (deps.memory && !stopping && r.getEvents().some((e) => e.type === 'run_finished')) deps.memory.storeRun({ sessionId: id, cwd, runId: rid, workflow: { name: wf.name, ...(wf.task ? { task: wf.task } : {}) }, receipt: rec, rows: store.readLog(id).filter((x) => x.runId === rid), ...agentOf(agent), log: (type, data) => log(type, data, rid) });
+    if (deps.drafts && !stopping) void deps.drafts.fromRun({ sessionId: id, cwd, runId: rid, by: 'auto', log: (t, d) => log(t, d, rid) }).catch(() => undefined);
     const all = [...cards, ...queue.splice(0)];
     if (r.status === 'done' && !stopping && all.length) return all.join('\n\n');
     if (all.length) log('cards_unsent', { cards: all });

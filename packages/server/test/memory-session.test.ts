@@ -24,7 +24,7 @@ async function until(f: () => boolean) {
 
 const NOTE = { id: 'n_9', kind: 'alpha', title: 'Earlier note', text: 'It was decided.', own: true };
 
-function setup(script: TestTurn[] = [], o: { memory?: boolean; fake?: Partial<Omit<FakeMemory, 'factory' | 'calls'>> } = {}) {
+function setup(script: TestTurn[] = [], o: { memory?: boolean; fake?: Partial<Omit<FakeMemory, 'factory' | 'calls'>>; drafts?: SessionDeps['drafts'] } = {}) {
   const store = openStore(':memory:');
   const t = testEngine(script);
   const fake = fakeMemory(o.fake);
@@ -37,6 +37,7 @@ function setup(script: TestTurn[] = [], o: { memory?: boolean; fake?: Partial<Om
   const memory = createMemory({ store, found: { id: 'fake-memory', factory: fake.factory }, host: memoryHost({ home: dir, helperEnv: () => ({}) }), openCwds: () => (closedNow() ? [] : [cwd]) });
   const deps = (withMemory: boolean): SessionDeps => ({
     store, makeEngine, folderTrust: t.folderTrust, dir, ...(withMemory ? { memory: { ...memory, release: () => { calls.push({ fn: 'release', open: closedNow() ? [] : [cwd] }); memory.release(); } } } : {}),
+    ...(o.drafts ? { drafts: o.drafts } : {}),
   });
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
   const s = openSession(deps(o.memory !== false), row, true);
@@ -66,6 +67,19 @@ const TWO = `${FRONT}## phase one\n> One.\n\n## phase two\n> Two.\n`;
 const SUB = `${FRONT}## subagent a\nmodel: m1\nusd: 0.50\n> A.\n\n## phase use\n> Use it.\n`;
 const ONE = `${FRONT}## phase one\n> One.\n`;
 const DONE = { text: 'REINS: done' };
+
+/** A recording `deps.drafts`: `noteOn` is mutable, `fromRun` and `proposeNote` log one draft row through the `log` they are given. */
+function fakeDrafts() {
+  const sent: Array<Parameters<NonNullable<SessionDeps['drafts']>['proposeNote']>[0]> = [];
+  const from: Array<Parameters<NonNullable<SessionDeps['drafts']>['fromRun']>[0]> = [];
+  const f = {
+    on: true, sent, from,
+    noteOn: () => f.on,
+    fromRun: async (o: (typeof from)[number]) => { from.push(o); o.log?.('draft', { id: 'd_00000001', what: 'workflow', title: 'w', by: 'auto' }); return undefined; },
+    proposeNote: async (o: (typeof sent)[number]) => { sent.push(o); o.log('draft', { id: 'd_00000002', what: 'note', title: o.title, by: 'agent' }); return { words: 'Proposed.' }; },
+  };
+  return f;
+}
 
 describe('the injected block', () => {
   it('a first message carries Standing, a second one does not (fresh once per conversation)', async () => {
@@ -234,5 +248,81 @@ describe('release and hostConfig', () => {
     expect(hc).toBeTypeOf('function');
     await expect(hc!('some-host')).resolves.toEqual({ env: { A: 'b' } });
     expect(on.fake.calls.find((c) => c.fn === 'hostConfig')!.args).toEqual(['some-host', { cwd: on.cwd }]);
+  });
+});
+
+describe('W4: propose and the automatic draft (C1)', () => {
+  it('with deps.drafts the main engine gets propose: on() follows noteOn, send reaches proposeNote, its log writes a draft row; without deps.drafts there is no propose key', async () => {
+    const d = fakeDrafts();
+    const x = setup([{}], { drafts: d });
+    x.s.message('hi');
+    await x.s.idle();
+    const e = x.made[0]!;
+    expect(e.propose).toBeDefined();
+    expect(e.propose!.on()).toBe(true);
+    d.on = false;
+    expect(e.propose!.on()).toBe(false);
+    d.on = true;
+    expect(e.propose!.on()).toBe(true);
+    await expect(e.propose!.send({ title: 't', text: 'x' })).resolves.toEqual({ words: 'Proposed.' });
+    expect(d.sent).toHaveLength(1);
+    expect(d.sent[0]).toMatchObject({ sessionId: 's1', cwd: x.cwd, title: 't', text: 'x' });
+    expect('agent' in d.sent[0]!).toBe(false);
+    expect(x.data('draft')).toEqual([{ id: 'd_00000002', what: 'note', title: 't', by: 'agent' }]);
+    const off = setup([{}]);
+    off.s.message('hi');
+    await off.s.idle();
+    expect(off.made.length).toBeGreaterThan(0);
+    expect(off.made.every((m) => !('propose' in m))).toBe(true);
+  });
+
+  it('a subagent engine also gets propose, and its send passes the announced agent (the main engine, outside a run, none)', async () => {
+    const d = fakeDrafts();
+    const x = setup([DONE, DONE, DONE], { drafts: d });
+    x.s.settings({ autoApprove: true });
+    fs.writeFileSync(path.join(x.cwd, 'w.reins.md'), SUB);
+    expect(x.s.runFile(path.join(x.cwd, 'w.reins.md'))).toEqual({ ok: true });
+    await x.s.idle();
+    const sub = x.made.find((m) => m.model === 'm1')!;
+    const main = x.made.find((m) => m.model === undefined)!;
+    expect(sub.propose).toBeDefined();
+    expect(main.propose).toBeDefined();
+    const agent = (x.data('agent_started').find((a: { step?: string }) => typeof a.step === 'string') as { agent: string }).agent;
+    expect(agent).toBe('m1-1');
+    await sub.propose!.send({ title: 'a', text: 'b' });
+    await main.propose!.send({ title: 'c', text: 'd' });
+    expect(d.sent).toHaveLength(2);
+    expect(d.sent[0]).toMatchObject({ agent, title: 'a', text: 'b' });
+    expect('agent' in d.sent[1]!).toBe(false);
+  });
+
+  it('a run that ends calls fromRun once with the auto request, after its receipt row; the draft row carries the run id', async () => {
+    const d = fakeDrafts();
+    const x = setup([DONE], { drafts: d });
+    x.s.settings({ autoApprove: true });
+    fs.writeFileSync(path.join(x.cwd, 'w.reins.md'), ONE);
+    expect(x.s.runFile(path.join(x.cwd, 'w.reins.md'))).toEqual({ ok: true });
+    await x.s.idle();
+    await until(() => x.rows('draft').length === 1);
+    const rid = x.rows('receipt')[0]!.runId!;
+    expect(rid).toBeDefined();
+    expect(d.from).toHaveLength(1);
+    expect(d.from[0]).toMatchObject({ sessionId: 's1', cwd: x.cwd, runId: rid, by: 'auto' });
+    const types = x.log().map((r) => r.type);
+    expect(types.indexOf('draft')).toBeGreaterThan(types.indexOf('receipt'));
+    expect(x.rows('draft')[0]!.runId).toBe(rid);
+  });
+
+  it('a run that detaches does not call fromRun; no deps.drafts calls nothing (the ended run above is the present case)', async () => {
+    const d = fakeDrafts();
+    const x = setup([{ reject: 'boom' }], { drafts: d });
+    x.s.settings({ autoApprove: true });
+    fs.writeFileSync(path.join(x.cwd, 'w.reins.md'), ONE);
+    expect(x.s.runFile(path.join(x.cwd, 'w.reins.md'))).toEqual({ ok: true });
+    await x.s.idle();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(x.rows('run_detached')).toHaveLength(1);
+    expect(d.from).toEqual([]);
+    expect(x.rows('draft')).toEqual([]);
   });
 });
