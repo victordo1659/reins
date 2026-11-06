@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { RunEventRecord, RunSnapshot } from '@reins/core';
+import type { Draft, DraftBody, DraftBy, DraftState, LedgerRow, Preference, StoreKey, UsageRow } from './growth-types.js';
 import { renamedProviders } from './mods/retired.js';
 import type { Redactor } from './secrets.js';
 
@@ -59,6 +60,49 @@ const toLog = (r: any): LogRow => ({
   type: r.type, data: JSON.parse(r.data),
 });
 
+const DRAFT_UNREADABLE = 'This draft could not be read.';
+const toDraft = (r: any): Draft => {
+  const head = {
+    id: r.id, store: r.store, cwd: r.cwd, by: r.by as DraftBy, title: r.title, createdAt: r.created_at,
+    ...(r.decided_at != null ? { decidedAt: r.decided_at } : {}),
+    ...(r.session_id != null ? { sessionId: r.session_id } : {}),
+    ...(r.run_id != null ? { runId: r.run_id } : {}),
+  };
+  let body: DraftBody | undefined;
+  try {
+    const v = JSON.parse(r.body);
+    if (v && (v.what === 'workflow' || v.what === 'note' || v.what === 'hide')) body = v;
+  } catch { /* a body that does not parse reads as a discarded note */ }
+  if (!body) return { ...head, state: 'discarded', words: DRAFT_UNREADABLE, body: { what: 'note', title: r.title, text: '' } };
+  return { ...head, state: r.state as DraftState, ...(r.words != null ? { words: r.words } : {}), body };
+};
+
+const toPref = (r: any): Preference => ({
+  id: r.id, store: r.store, text: r.text, createdAt: r.created_at, updatedAt: r.updated_at, hidden: r.hidden === 1,
+  ...(r.from_session != null && r.from_seq != null ? { from: { sessionId: r.from_session, seq: r.from_seq } } : {}),
+});
+
+const toUsage = (r: any): UsageRow => ({
+  store: r.store, id: r.id, title: r.title, firstSeen: r.first_seen,
+  ...(r.last_used != null ? { lastUsed: r.last_used } : {}),
+  recalls: r.recalls, useful: r.useful, notUseful: r.not_useful,
+  ...(r.kept_at != null ? { keptAt: r.kept_at } : {}),
+});
+
+const toLedger = (r: any): LedgerRow => {
+  let before: LedgerRow['before'];
+  try { if (r.before != null) before = JSON.parse(r.before); } catch { /* a value that does not parse reads as no before */ }
+  return {
+    seq: r.seq, at: r.at, store: r.store, op: r.op, id: r.id, title: r.title, by: r.by,
+    ...(before ? { before } : {}),
+    ...(r.draft_id != null ? { draftId: r.draft_id } : {}),
+    ...(r.undone != null ? { undone: r.undone } : {}),
+  };
+};
+
+const LEDGER_CAP = 2000;
+const USAGE_CAP = 5000;
+
 const sessionColumns = { autoApprove: 'auto_approve', title: 'title', engine: 'engine', engineSessionId: 'engine_session_id', model: 'model', effort: 'effort' } as const;
 
 export const KEY_IN_IDENTITY = 'That value contains a saved key, so it was not saved.';
@@ -92,6 +136,7 @@ export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJso
   const refuse = (...v: unknown[]) => { if (holds(...v)) throw new KeyInIdentity(); };
   const session = (row: SessionRow | undefined) => (row && !holds(row.id, row.cwd, row.engine, row.engineSessionId) ? r(row) : undefined);
   const parallel = (row: ParallelRow) => (!holds(row.id, ...row.tasks.map((t) => t.sessionId)) ? r(row) : undefined);
+  const draft = (d: Draft | undefined) => (d && !holds(d.id, d.store, d.cwd, d.sessionId, d.runId) ? r(d) : undefined);
   return {
     ...store,
     createRun: (run) => { refuse(run.id, run.workflowPath, run.cwd); store.createRun(run); },
@@ -144,6 +189,26 @@ export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJso
     listParallel: () => store.listParallel().flatMap((row) => { const p = parallel(row); return p ? [p] : []; }),
     setParallelCap: (id, usd) => store.setParallelCap(id, usd),
     deleteParallel: (id) => store.deleteParallel(id),
+    putDraft: (d) => { refuse(d.id, d.store, d.cwd, d.sessionId, d.runId); store.putDraft(r(d)); },
+    getDraft: (id) => draft(store.getDraft(id)),
+    listDrafts: (key, states) => store.listDrafts(key, states).flatMap((d) => { const x = draft(d); return x ? [x] : []; }),
+    countDrafts: (key, by) => store.countDrafts(key, by),
+    setDraftState: (id, from, to, patch) => store.setDraftState(id, from, to, patch ? r(patch) : undefined),
+    resetApplying: (words) => store.resetApplying(r(words)),
+    pruneDrafts: (before) => store.pruneDrafts(before),
+    listPrefs: (key, hidden) => store.listPrefs(key, hidden).flatMap((p) => (holds(p.id, p.from?.sessionId) ? [] : [r(p)])),
+    putPref: (p) => { refuse(p.id, p.store, p.from?.sessionId); store.putPref(r(p)); },
+    getPref: (id) => { const p = store.getPref(id); return p && !holds(p.id, p.store, p.from?.sessionId) ? r(p) : undefined; },
+    anyPrefs: () => store.anyPrefs(),
+    touchUsage: (key, rows, at, how) => { refuse(key, ...rows.map((x) => x.id)); store.touchUsage(key, r(rows), at, how); },
+    markUsage: (key, id, useful) => store.markUsage(key, id, useful),
+    keepUsage: (key, ids, at) => { refuse(key, ...ids); store.keepUsage(key, ids, at); },
+    dropUsage: (key, id) => store.dropUsage(key, id),
+    listUsage: (key) => store.listUsage(key).flatMap((u) => (holds(u.id) ? [] : [r(u)])),
+    addLedger: (row) => { refuse(row.store, row.id, row.draftId); return store.addLedger(r(row)); },
+    getLedger: (seq) => { const l = store.getLedger(seq); return l && !holds(l.store, l.id, l.draftId) ? r(l) : undefined; },
+    listLedger: (key, limit) => store.listLedger(key, limit).flatMap((l) => (holds(l.id, l.draftId) ? [] : [r(l)])),
+    undoLedger: (seq, at) => store.undoLedger(seq, at),
   };
 }
 
@@ -188,6 +253,25 @@ export function openStore(file: string) {
     create table if not exists engine_costs (engine_session_id text primary key, total real not null, ts integer not null);
     create index if not exists session_log_run on session_log(run_id);
     create table if not exists parallel_runs (id text primary key, title text not null, cap_usd real, tasks text not null, created_at integer not null);
+    create table if not exists drafts (
+      id text primary key, store text not null, cwd text not null, by text not null, state text not null,
+      title text not null, created_at integer not null, decided_at integer, session_id text, run_id text,
+      words text, body text not null
+    );
+    create index if not exists drafts_store on drafts(store, state);
+    create table if not exists preferences (
+      id text primary key, store text not null, text text not null, created_at integer not null,
+      updated_at integer not null, hidden integer not null default 0, from_session text, from_seq integer
+    );
+    create table if not exists memory_usage (
+      store text not null, id text not null, title text not null, first_seen integer not null, last_used integer,
+      recalls integer not null default 0, useful integer not null default 0, not_useful integer not null default 0,
+      kept_at integer, primary key (store, id)
+    );
+    create table if not exists memory_ledger (
+      seq integer primary key autoincrement, at integer not null, store text not null, op text not null,
+      id text not null, title text not null, before text, by text not null, draft_id text, undone integer
+    );
   `);
   // C: the per-model running totals beside the total (a database made before C has no column).
   if (!(db.prepare('pragma table_info(engine_costs)').all() as Array<{ name: string }>).some((c) => c.name === 'by_model')) {
@@ -244,6 +328,31 @@ export function openStore(file: string) {
   const listParallel = db.prepare('select * from parallel_runs order by created_at desc, rowid desc');
   const setCap = db.prepare('update parallel_runs set cap_usd = ? where id = ?');
   const delParallel = db.prepare('delete from parallel_runs where id = ?');
+  const putDraftRow = db.prepare('insert or replace into drafts (id, store, cwd, "by", state, title, created_at, decided_at, session_id, run_id, words, body) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const getDraftRow = db.prepare('select * from drafts where id = ?');
+  const listDraftRows = db.prepare('select * from drafts where store = ? order by created_at desc, rowid desc');
+  const countOpen = db.prepare("select count(*) as n from drafts where store = ? and state = 'open'");
+  const countOpenBy = db.prepare("select count(*) as n from drafts where store = ? and state = 'open' and \"by\" = ?");
+  const resetRows = db.prepare("update drafts set state = 'open', words = ? where state = 'applying'");
+  const pruneRows = db.prepare("delete from drafts where state in ('approved', 'discarded') and decided_at < ?");
+  const listPrefRows = db.prepare('select * from preferences where store = ? and hidden = 0 order by created_at, rowid');
+  const listAllPrefRows = db.prepare('select * from preferences where store = ? order by created_at, rowid');
+  const putPrefRow = db.prepare('insert or replace into preferences (id, store, text, created_at, updated_at, hidden, from_session, from_seq) values (?, ?, ?, ?, ?, ?, ?, ?)');
+  const getPrefRow = db.prepare('select * from preferences where id = ?');
+  const anyPrefRow = db.prepare('select 1 as ok from preferences where hidden = 0 limit 1');
+  const seenRow = db.prepare('insert into memory_usage (store, id, title, first_seen) values (?, ?, ?, ?) on conflict (store, id) do update set title = excluded.title');
+  const usedRow = db.prepare('insert into memory_usage (store, id, title, first_seen, last_used, recalls) values (?, ?, ?, ?, ?, 1) on conflict (store, id) do update set title = excluded.title, last_used = excluded.last_used, recalls = recalls + 1');
+  const capUsage = db.prepare('delete from memory_usage where store = ? and rowid in (select rowid from memory_usage where store = ? order by coalesce(last_used, first_seen), rowid limit max(0, (select count(*) from memory_usage where store = ?) - ?))');
+  const markUseful = db.prepare('update memory_usage set useful = useful + 1 where store = ? and id = ?');
+  const markNotUseful = db.prepare('update memory_usage set not_useful = not_useful + 1 where store = ? and id = ?');
+  const keepRow = db.prepare('update memory_usage set kept_at = ?, not_useful = 0 where store = ? and id = ?');
+  const dropRow = db.prepare('delete from memory_usage where store = ? and id = ?');
+  const listUsageRows = db.prepare('select * from memory_usage where store = ? order by coalesce(last_used, first_seen) desc, rowid desc');
+  const insLedger = db.prepare('insert into memory_ledger (at, store, op, id, title, "before", "by", draft_id) values (?, ?, ?, ?, ?, ?, ?, ?)');
+  const capLedger = db.prepare('delete from memory_ledger where store = ? and seq <= (select seq from memory_ledger where store = ? order by seq desc limit 1 offset ?)');
+  const getLedgerRow = db.prepare('select * from memory_ledger where seq = ?');
+  const listLedgerRows = db.prepare('select * from memory_ledger where store = ? order by seq desc limit ?');
+  const undoRow = db.prepare('update memory_ledger set undone = ? where seq = ? and undone is null');
   const seqs = new Map<string, number>();
 
   return {
@@ -370,6 +479,89 @@ export function openStore(file: string) {
     },
     deleteParallel(id: string) {
       delParallel.run(id);
+    },
+    /** W4: a draft (a playbook, a note or a hide list) waiting for a yes. Insert or replace. */
+    putDraft(d: Draft) {
+      putDraftRow.run(d.id, d.store, d.cwd, d.by, d.state, d.title, d.createdAt, d.decidedAt ?? null, d.sessionId ?? null, d.runId ?? null, d.words ?? null, JSON.stringify(d.body));
+    },
+    getDraft(id: string): Draft | undefined {
+      const row = getDraftRow.get(id);
+      return row ? toDraft(row) : undefined;
+    },
+    /** Newest first. A row whose body does not read counts as discarded. */
+    listDrafts(key: StoreKey, states: DraftState[]): Draft[] {
+      return listDraftRows.all(key).map(toDraft).filter((d) => states.includes(d.state));
+    },
+    /** Open drafts only. */
+    countDrafts(key: StoreKey, by?: DraftBy): number {
+      return ((by ? countOpenBy.get(key, by) : countOpen.get(key)) as { n: number }).n;
+    },
+    /** Compare and set: true only when the draft was in `from`. */
+    setDraftState(id: string, from: DraftState, to: DraftState, patch: { words?: string; decidedAt?: number; body?: DraftBody; title?: string } = {}): boolean {
+      const sets = ['state = ?'];
+      const vals: Array<string | number> = [to];
+      if (patch.words !== undefined) { sets.push('words = ?'); vals.push(patch.words); }
+      if (patch.decidedAt !== undefined) { sets.push('decided_at = ?'); vals.push(patch.decidedAt); }
+      if (patch.body !== undefined) { sets.push('body = ?'); vals.push(JSON.stringify(patch.body)); }
+      if (patch.title !== undefined) { sets.push('title = ?'); vals.push(patch.title); }
+      return Number(db.prepare(`update drafts set ${sets.join(', ')} where id = ? and state = ?`).run(...vals, id, from).changes) > 0;
+    },
+    resetApplying(words: string): number {
+      return Number(resetRows.run(words).changes);
+    },
+    pruneDrafts(before: number): number {
+      return Number(pruneRows.run(before).changes);
+    },
+    /** Oldest first; `hidden` true returns the hidden ones too. */
+    listPrefs(key: StoreKey, hidden: boolean): Preference[] {
+      return (hidden ? listAllPrefRows : listPrefRows).all(key).map(toPref);
+    },
+    putPref(p: Preference) {
+      putPrefRow.run(p.id, p.store, p.text, p.createdAt, p.updatedAt, p.hidden ? 1 : 0, p.from?.sessionId ?? null, p.from?.seq ?? null);
+    },
+    getPref(id: string): Preference | undefined {
+      const row = getPrefRow.get(id);
+      return row ? toPref(row) : undefined;
+    },
+    anyPrefs(): boolean {
+      return anyPrefRow.get() !== undefined;
+    },
+    /** `seen` sets first_seen once; `used` also counts a recall. Oldest rows beyond the cap go. */
+    touchUsage(key: StoreKey, rows: Array<{ id: string; title: string }>, at: number, how: 'seen' | 'used') {
+      for (const x of rows) {
+        if (how === 'used') usedRow.run(key, x.id, x.title, at, at);
+        else seenRow.run(key, x.id, x.title, at);
+      }
+      capUsage.run(key, key, key, USAGE_CAP);
+    },
+    markUsage(key: StoreKey, id: string, useful: boolean) {
+      (useful ? markUseful : markNotUseful).run(key, id);
+    },
+    keepUsage(key: StoreKey, ids: string[], at: number) {
+      for (const id of ids) keepRow.run(at, key, id);
+    },
+    dropUsage(key: StoreKey, id: string) {
+      dropRow.run(key, id);
+    },
+    listUsage(key: StoreKey): UsageRow[] {
+      return listUsageRows.all(key).map(toUsage);
+    },
+    addLedger(row: Omit<LedgerRow, 'seq'>): number {
+      const seq = Number(insLedger.run(row.at, row.store, row.op, row.id, row.title, row.before ? JSON.stringify(row.before) : null, row.by, row.draftId ?? null).lastInsertRowid);
+      capLedger.run(row.store, row.store, LEDGER_CAP);
+      return seq;
+    },
+    getLedger(seq: number): LedgerRow | undefined {
+      const row = getLedgerRow.get(seq);
+      return row ? toLedger(row) : undefined;
+    },
+    /** Newest first. */
+    listLedger(key: StoreKey, limit: number): LedgerRow[] {
+      return listLedgerRows.all(key, limit).map(toLedger);
+    },
+    /** True only where `undone` was empty. */
+    undoLedger(seq: number, at: number): boolean {
+      return Number(undoRow.run(at, seq).changes) > 0;
     },
     close() {
       db.close();
