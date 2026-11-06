@@ -2,6 +2,7 @@
 import { exec, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -634,5 +635,108 @@ describe('13 F1: the fixes of the whole-part review', () => {
     expect(() => checkReal(undefined, { REINS_REQUIRE_REAL: '1' })).toThrow(/REINS_REQUIRE_REAL/);
     expect(() => checkReal(undefined, {})).not.toThrow();
     expect(() => checkReal('/some/entry.js', { REINS_REQUIRE_REAL: '1' })).not.toThrow();
+  });
+});
+
+describe('14 W4 A3: notes, the store key, the durable own set', () => {
+  const noteW = { purpose: 'note' as const, title: 'Port is 8080', text: 'The dev server listens on 8080.', inferred: true, by: { session: 's1', agent: 'a1' } };
+  const noFact = () => {
+    const tools = JSON.parse(JSON.stringify(TOOLS)) as typeof TOOLS;
+    const cat = (tools.find((t) => t.name === 'knowl_store')!.inputSchema as any).properties.category;
+    cat.enum = cat.enum.filter((k: string) => k !== 'fact');
+    return tools;
+  };
+  const ownFile = (home: string, cwd: string) => path.join(home, 'memory-knowl', 'own', createHash('sha256').update(keyOf(cwd)).digest('hex').slice(0, 16) + '.json');
+
+  it('1 a note is a fact, inferred, tagged, local, with no conflict key and no query before it', async () => {
+    const w = world({ answers: { knowl_store: [text('Successfully stored fact n1 (x)')] } });
+    expect(await w.backend.write({ cwd: project() }, noteW)).toEqual({ id: 'n1', kind: 'fact' });
+    expect(w.calls).toHaveLength(1);
+    expect(w.calls[0]).toMatchObject({ name: 'knowl_store', arguments: { category: 'fact', title: 'Port is 8080', content: 'The dev server listens on 8080.', provenance: 'inferred', tags: ['reins', 'session:s1', 'agent:a1'], local: true } });
+    for (const k of ['conflictKey', 'conflictExclusive', 'supersedes']) expect(w.calls[0]!.arguments).not.toHaveProperty(k);
+  });
+  it('2 without a fact kind in the live enum a note is skipped and can lacks note; with it, can has note', async () => {
+    const w = world({ tools: noFact(), answers: { knowl_store: [text('Successfully stored fact n1 (x)')] } });
+    const cwd = project();
+    expect((await ready(w, cwd)).can).not.toContain('note');
+    expect(await w.backend.write({ cwd }, noteW)).toEqual({ skipped: 'This Knowl has no kind for notes.' });
+    expect(w.calls).toHaveLength(0);
+    expect((await ready(world(), project())).can).toContain('note');
+  });
+  it('3 an unknown purpose is skipped and sends no store call', async () => {
+    const w = world({ answers: { knowl_store: [text('Successfully stored fact n1 (x)')] } });
+    const r = await w.backend.write({ cwd: project() }, { ...noteW, purpose: 'other' as never });
+    expect(r).toHaveProperty('skipped');
+    expect(w.calls.some((c) => c.name === 'knowl_store')).toBe(false);
+  });
+  it('4 a duplicate answer gives duplicate true and the id is still own', async () => {
+    const w = world({ answers: { knowl_store: [text('NOT STORED: this is already known as item dup1')], knowl_update: [text('Successfully updated item dup1 (x)')] } });
+    const scope = { cwd: project() };
+    expect(await w.backend.write(scope, noteW)).toEqual({ id: 'dup1', kind: 'fact', duplicate: true });
+    await expect(w.backend.hide(scope, 'dup1', true)).resolves.toBeUndefined();
+    // present case: a new store carries no duplicate member
+    const v = world({ answers: { knowl_store: [text('Successfully stored fact n2 (x)')] } });
+    expect(await v.backend.write({ cwd: project() }, noteW)).not.toHaveProperty('duplicate');
+  });
+  it('5 health serves the store key whatever the state; start does not; a plain folder has none', async () => {
+    const w = world();
+    const cwd = project();
+    expect(await w.backend.health({ cwd })).toMatchObject({ state: 'stopped', store: keyOf(cwd) });
+    const started = await ready(w, cwd);
+    expect(started).not.toHaveProperty('store');
+    expect(await w.backend.health({ cwd })).toMatchObject({ state: 'ready', store: keyOf(cwd) });
+    const main = project();
+    const gd = path.join(main, '.git', 'worktrees', 'wt');
+    fs.mkdirSync(gd, { recursive: true });
+    fs.writeFileSync(path.join(gd, 'commondir'), '../..\n');
+    const wt = tmp();
+    fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${gd}\n`);
+    expect((await w.backend.health({ cwd: wt })).store).toBe(keyOf(main));
+    const plain = await w.backend.health({ cwd: tmp() });
+    expect(plain.state).toBe('unsupported');
+    expect(plain).not.toHaveProperty('store');
+  });
+  it('6 get says hidden and live from the status', async () => {
+    const full = (id: string, status: string) => ({ id, category: 'fact', title: 'T', content: 'C', status, tags: [] });
+    const w = world({ answers: { knowl_query: [text([full('a', 'archived')]), text([full('b', 'active')]), text([full('c', 'superseded')])], knowl_timeline: [text([])] } });
+    const scope = { cwd: project() };
+    expect(await w.backend.get(scope, 'a')).toMatchObject({ hidden: true, live: false });
+    expect(await w.backend.get(scope, 'b')).toMatchObject({ hidden: false, live: true });
+    expect(await w.backend.get(scope, 'c')).toMatchObject({ hidden: false, live: false });
+  });
+  it('7 the own set outlives the backend: a new backend on the same home still hides a listed id', async () => {
+    const cwd = project();
+    const w = world({ answers: { knowl_query: [text([row('p1', 'project')])], knowl_update: [text('Successfully updated item p1 (x)')], knowl_timeline: [text([])] } });
+    await w.backend.list({ cwd }, { limit: 5 });
+    const file = ownFile(w.home, cwd);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(['p1']);
+    const b2 = knowlBackend(w.host);
+    backends.push(b2);
+    expect(await b2.get({ cwd }, 'p1')).toMatchObject({ id: 'p1', own: true });
+    await expect(b2.hide({ cwd }, 'p1', true)).resolves.toBeUndefined();
+    // a file that does not parse reads as empty
+    fs.writeFileSync(file, 'not json');
+    const b3 = knowlBackend(w.host);
+    backends.push(b3);
+    await expect(b3.hide({ cwd }, 'p1', true)).rejects.toThrow(/another store/);
+  });
+  it('7b the file is written only for a new id, once per call, at most 5,000 ids, oldest first', async () => {
+    const cwd = project();
+    const w = world({ answers: { knowl_query: [text([row('p1', 'project')]), text([row('p1', 'project')]), text([row('p1', 'project'), row('p2', 'project')])] } });
+    await w.backend.list({ cwd }, { limit: 5 });
+    const file = ownFile(w.home, cwd);
+    fs.rmSync(file);
+    await w.backend.list({ cwd }, { limit: 5 });
+    expect(fs.existsSync(file)).toBe(false);
+    await w.backend.list({ cwd }, { limit: 5 });
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(['p1', 'p2']);
+    const many = Array.from({ length: 5010 }, (_, i) => row(`m${i}`, 'project'));
+    const v = world({ answers: { knowl_query: [text(many)] } });
+    const there = project();
+    await v.backend.list({ cwd: there }, { limit: 25 });
+    const ids = JSON.parse(fs.readFileSync(ownFile(v.home, there), 'utf8')) as string[];
+    expect(ids).toHaveLength(5000);
+    expect(ids[0]).toBe('m10');
+    expect(ids.at(-1)).toBe('m5009');
   });
 });

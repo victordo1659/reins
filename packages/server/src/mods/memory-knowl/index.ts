@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { exec, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { HostConfig, MemoryAction, MemoryBackend, MemoryCan, MemoryHealth, MemoryHost, MemoryItem, MemoryLimits, MemorySetting, MemoryScope, ModApi } from '../types.js';
@@ -20,6 +21,8 @@ const SHELL_MS = 15_000;
 const LICENSE_MAX = 64 * 1024;
 /** The kind a run note is filed under; a Knowl whose live enum lacks it cannot take run notes. */
 const OUTCOME_KIND = 'state';
+/** The kind a note is filed under; a Knowl whose live enum lacks it cannot take notes. */
+const NOTE_KIND = 'fact';
 const NO_HOOKS = 'Knowl hooks are not added to Claude sessions: this Knowl is too old for them. Memory still reaches each reply through Reins.';
 const NO_PROJECT ='Pick a project first.';
 const NONE = { text: '', tokens: 0, titles: [] as string[] };
@@ -225,16 +228,35 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     found.set(cwd, r);
     return r;
   }
+  const ownFile = (key: string): string => path.join(host.home, 'memory-knowl', 'own', createHash('sha256').update(key).digest('hex').slice(0, 16) + '.json');
   const seenOf = (key: string): Set<string> => {
     let s = seen.get(key);
-    if (!s) seen.set(key, (s = new Set()));
+    if (!s) {
+      s = new Set();
+      try {
+        const v = JSON.parse(fs.readFileSync(ownFile(key), 'utf8'));
+        if (Array.isArray(v)) for (const id of v) if (typeof id === 'string') s.add(id);
+      } catch { /* no file, or one that does not parse: empty */ }
+      seen.set(key, s);
+    }
     return s;
   };
-  const remember = (key: string, id: string): void => {
+  /** The ids of one call; the file is written once, and only when one of them is new to the set. */
+  const remember = (key: string, ids: string[]): void => {
     const s = seenOf(key);
-    s.delete(id);
-    s.add(id);
-    if (s.size > SEEN_MAX) s.delete(s.values().next().value as string);
+    let fresh = false;
+    for (const id of ids) {
+      if (!s.delete(id)) fresh = true;
+      s.add(id);
+      if (s.size > SEEN_MAX) s.delete(s.values().next().value as string);
+    }
+    if (!fresh) return;
+    try {
+      const file = ownFile(key);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(`${file}.tmp`, JSON.stringify([...s]));
+      fs.renameSync(`${file}.tmp`, file);
+    } catch { /* the set stays in memory */ }
   };
 
   const view = (s: Slot): MemoryHealth => ({
@@ -308,8 +330,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       }
       s.client = client;
       s.version = v;
-      s.can = ['pack', 'recall', 'write', 'edit', 'hide', ...(use.feedback && names.has(use.feedback) ? ['feedback' as const] : []), ...(use.history && names.has(use.history) ? ['history' as const] : [])];
       s.kinds = enumOf(client.tools, 'knowl_store', 'category');
+      s.can = ['pack', 'recall', 'write', 'edit', 'hide', ...(use.feedback && names.has(use.feedback) ? ['feedback' as const] : []), ...(use.history && names.has(use.history) ? ['history' as const] : []), ...(s.kinds.includes(NOTE_KIND) ? ['note' as const] : [])];
       s.statuses = enumOf(client.tools, 'knowl_update', 'status');
       s.state = 'ready';
       s.words = undefined;
@@ -387,11 +409,10 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     touch(s);
     return { s, c: s.client };
   }
-  const ownIds = (s: Slot, rows: QueryRow[]): MemoryItem[] => rows.map((r) => {
-    const own = isOwn(r);
-    if (own) remember(s.key, r.id);
-    return itemOf(r, own);
-  });
+  const ownIds = (s: Slot, rows: QueryRow[]): MemoryItem[] => {
+    remember(s.key, rows.filter(isOwn).map((r) => r.id));
+    return rows.map((r) => itemOf(r, isOwn(r)));
+  };
   const mustBeOwn = (s: Slot, id: string): void => { if (!seenOf(s.key).has(id)) throw new Error(OTHER_STORE); };
 
   return {
@@ -423,7 +444,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       const r = resolve(scope.cwd);
       if ('words' in r) return bare('unsupported', r.words);
       const s = pool.get(r.key);
-      return s ? view(s) : bare('stopped');
+      return { ...(s ? view(s) : bare('stopped')), store: r.key };
     },
     async stopUnused(openCwds) {
       const keep = new Set(openCwds.map((c) => resolve(c)).flatMap((r) => ('key' in r ? [r.key] : [])));
@@ -472,6 +493,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       const item: MemoryItem & { history?: Array<{ at: string; text: string }> } = {
         ...itemOf(full, seenOf(s.key).has(id)),
         status: full.status,
+        hidden: full.status === 'archived', live: full.status === 'active',
         ...(full.updatedAt ? { updated: full.updatedAt } : {}),
         ...(full.source ? { source: full.source } : {}),
         ...(runTag ? { runId: runTag.slice(4) } : {}),
@@ -483,6 +505,19 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     },
     async write(scope, w) {
       const { s, c } = await ready(scope);
+      if (w.purpose === 'note') {
+        if (!s.kinds.includes(NOTE_KIND)) return { skipped: 'This Knowl has no kind for notes.' };
+        const n = await store(c, {
+          category: NOTE_KIND, title: w.title, content: w.text,
+          tags: ['reins', `session:${w.by.session}`, ...(w.by.agent ? [`agent:${w.by.agent.slice(0, 80)}`] : [])],
+          source: 'reins', provenance: 'inferred', local: true,
+          ...(w.paths?.length ? { affectedPaths: w.paths } : {}),
+        });
+        if ('conflict' in n) return { skipped: 'Memory refused this note.' };
+        remember(s.key, [n.id]);
+        return { id: n.id, kind: NOTE_KIND, ...(n.duplicate ? { duplicate: true as const } : {}) };
+      }
+      if (w.purpose !== 'outcome') return { skipped: 'This memory does not take that kind of note.' };
       if (!s.kinds.includes(OUTCOME_KIND)) return { skipped: 'This Knowl has no kind for run notes.' };
       const name = w.by.workflow;
       const before = (await query(c, { tags: ['reins', `playbook:${name}`], limit: 1 })).find(isOwn);
@@ -495,8 +530,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
         ...(before ? { supersedes: before.id } : {}),
       });
       if ('conflict' in r) return { skipped: 'Another run of this playbook wrote its note first.' };
-      remember(s.key, r.id);
-      return { id: r.id, kind: OUTCOME_KIND };
+      remember(s.key, [r.id]);
+      return { id: r.id, kind: OUTCOME_KIND, ...(r.duplicate ? { duplicate: true as const } : {}) };
     },
     async edit(scope, id, patch) {
       const { s, c } = await ready(scope);
