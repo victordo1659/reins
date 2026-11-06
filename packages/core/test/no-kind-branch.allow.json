@@ -215,6 +215,9 @@
       "packages/core/src/viewShape.ts": [
         "const STATES: Record<StatusState, 1> = { active: 1, done: 1, waiting: 1, stuck: 1, failed: 1 };"
       ],
+      "packages/server/src/drafts.ts": [
+        "const finished = (s: RunSnapshot): boolean => s.status === 'done';"
+      ],
       "packages/server/src/drive.ts": [
         "if (run.status !== 'stopped' && run.status !== 'done') for (const p of run.pauses()) if (p.track !== undefined) ask(p);",
         "const result = detached && run.status !== 'done' && run.status !== 'stopped' ? 'detached' : 'finished';"

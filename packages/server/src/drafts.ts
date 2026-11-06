@@ -1,0 +1,192 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseWorkflow, printWorkflow, type Diagnostic, type Receipt, type RunSnapshot } from '@reins/core';
+import { folderKey, type Draft, type DraftFail, type DraftPatch, type Drafts, type GrowthMemory, type StoreKey, type WorkflowDraft, type WorkflowPreview } from './growth-types.js';
+import { loadWorkflowText } from './run-cli.js';
+import { defaults, draftFromRun, lineDiff, safeTask } from './run-draft.js';
+import { KEY_IN_WORKFLOW, type Redactor } from './secrets.js';
+import { under } from './session.js';
+import { readSetting } from './settings.js';
+import type { Store } from './store.js';
+import { writeWorkflow } from './workflow-files.js';
+
+const finished = (s: RunSnapshot): boolean => s.status === 'done';
+
+const DAY = 86_400_000;
+const MAX_TEXT = 100_000;
+const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const OPEN_WORDS = 'cwd must be the folder of an open session.';
+const DECIDED = 'This draft was already decided.';
+const MEMORY_OFF = 'Memory is off. Turn it on in Settings.';
+const GONE = 'That run is no longer stored. Edit the text to keep this draft.';
+
+const fail = (code: DraftFail['code'], error: string): DraftFail => ({ error, code });
+const isFail = (r: unknown): r is DraftFail => typeof r === 'object' && r !== null && 'error' in r;
+const firstError = (ds: Diagnostic[]): string | undefined => ds.find((x) => x.severity === 'error')?.message;
+
+export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; openCwds: () => string[]; clock?: () => number }): Omit<Drafts, 'proposeNote' | 'tidy'> {
+  const clock = d.clock ?? Date.now;
+  const red = <T>(v: T): T => (d.redactor ? d.redactor.redactJson(v) : v);
+  const isOpen = (cwd: string) => d.openCwds().some((c) => folderKey(c) === folderKey(cwd));
+  const keyOf = async (cwd: string): Promise<StoreKey> => (d.memory ? d.memory.storeOf(cwd) : folderKey(cwd));
+  const target = (cwd: string, b: WorkflowDraft) => (b.scope === 'user' ? path.join(d.home, 'workflows', `${b.name}.reins.md`) : path.join(cwd, '.reins', 'workflows', `${b.name}.reins.md`));
+  const shown = (b: WorkflowDraft) => `${b.scope === 'user' ? '~/' : ''}.reins/workflows/${b.name}.reins.md`;
+
+  /** The draft of this store, for an open folder; else the refusal. */
+  async function load(id: string, cwd: string): Promise<Draft | DraftFail> {
+    if (!isOpen(cwd)) return fail(400, OPEN_WORDS);
+    const draft = d.store.getDraft(id);
+    if (!draft || draft.store !== (await keyOf(cwd))) return fail(404, 'No such draft.');
+    return draft;
+  }
+
+  function preview(b: WorkflowDraft, cwd: string): WorkflowPreview {
+    const file = target(cwd, b);
+    const run = d.store.loadRun(b.from.runId);
+    const wf = run?.snapshot.workflow ?? (b.text !== undefined ? parseWorkflow(b.text).workflow : undefined);
+    let text = b.text ?? '';
+    let steps: WorkflowPreview['steps'] = [];
+    let lines: WorkflowPreview['lines'] = lineDiff('', text);
+    if (wf) {
+      const r = draftFromRun({ workflow: wf, events: run?.snapshot.events ?? [], body: b });
+      text = r.text;
+      steps = r.steps;
+      lines = lineDiff(r.base, r.text);
+    }
+    const diagnostics: Diagnostic[] = !run && b.text === undefined ? [{ severity: 'error', message: GONE, pos: { line: 1, col: 1 } }] : loadWorkflowText(text, file).diagnostics;
+    // ponytail: reads the whole session log for one row; an index by run id if logs get big.
+    const row = run ? d.store.readLog(b.from.sessionId).filter((r) => r.type === 'receipt' && r.runId === b.from.runId).pop() : undefined;
+    const rec = row?.data as Receipt | undefined;
+    const source = rec ? { status: rec.status, turns: rec.totalTurns, ms: rec.totalTimeMs, usd: rec.totalCostUsd, unpriced: (rec.unpricedTurns ?? 0) > 0 } : null;
+    return red({ text, lines, diagnostics, steps, source, target: file });
+  }
+
+  const answer = (id: string, cwd: string): { draft: Draft; preview?: WorkflowPreview } | DraftFail => {
+    const draft = d.store.getDraft(id);
+    if (!draft) return fail(404, 'No such draft.');
+    return draft.body.what === 'workflow' ? { draft: red(draft), preview: preview(draft.body, cwd) } : { draft: red(draft) };
+  };
+
+  return {
+    noteOn: () => false,
+
+    async fromRun(o) {
+      const auto = o.by === 'auto';
+      if (auto && (!d.memory?.on() || !readSetting(d.store, 'memory.draftRuns'))) return undefined;
+      const run = d.store.loadRun(o.runId);
+      if (!run) return auto ? undefined : fail(404, 'That run is no longer stored.');
+      if (d.store.sessionOfRun(o.runId) !== o.sessionId) return auto ? undefined : fail(404, 'No such run in this session.');
+      if (!isOpen(o.cwd)) return auto ? undefined : fail(400, OPEN_WORDS);
+      const session = d.store.getSession(o.sessionId);
+      const key = await keyOf(o.cwd);
+      if (!session || (await keyOf(session.cwd)) !== key) return auto ? undefined : fail(404, 'No such run in this session.');
+      const snap = run.snapshot;
+      if (auto && !(under(run.workflowPath, path.join(d.home, 'runs')) && finished(snap) && snap.commandResults.some((c) => c.exitCode === 0))) return undefined;
+
+      const def = defaults({ workflow: snap.workflow, events: snap.events, all: finished(snap) });
+      const stem = def.name || `saved-${o.runId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`.slice(0, 40).replace(/-+$/, '');
+      let name = stem;
+      for (let n = 2; fs.existsSync(path.join(o.cwd, '.reins', 'workflows', `${name}.reins.md`)); n++) name = `${stem}-${n}`;
+      const body: WorkflowDraft = { what: 'workflow', from: { sessionId: o.sessionId, runId: o.runId, status: snap.status as Receipt['status'], workflow: snap.workflow.name }, name, scope: 'project', task: def.task, keep: def.keep };
+      const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd: o.cwd, by: o.by, state: 'open', title: name, createdAt: clock(), sessionId: o.sessionId, runId: o.runId, body });
+      d.store.putDraft(draft);
+      if (auto) o.log?.('draft', { id: draft.id, what: 'workflow', title: draft.title, by: 'auto' });
+      return { draft };
+    },
+
+    async list(cwd) {
+      if (!isOpen(cwd)) return fail(400, OPEN_WORDS);
+      const all = d.store.listDrafts(await keyOf(cwd), ['open', 'applying', 'approved', 'discarded']);
+      const waiting = (x: Draft) => x.state === 'open' || x.state === 'applying';
+      return { drafts: red([...all.filter(waiting), ...all.filter((x) => !waiting(x))]) };
+    },
+
+    async get(id, cwd) {
+      const r = await load(id, cwd);
+      return isFail(r) ? r : answer(id, cwd);
+    },
+
+    async change(id, cwd, patch: DraftPatch) {
+      const r = await load(id, cwd);
+      if (isFail(r)) return r;
+      if (r.state !== 'open') return fail(409, DECIDED);
+      if (r.body.what !== 'workflow') return fail(400, 'This draft cannot be changed yet.');
+      const b: WorkflowDraft = { ...r.body };
+      const wf = d.store.loadRun(b.from.runId)?.snapshot.workflow;
+      if (patch.text !== undefined) {
+        if (patch.text.length > MAX_TEXT) return fail(400, `The text is too long (${MAX_TEXT.toLocaleString('en-US')} characters at most).`);
+        if (d.redactor?.has(patch.text)) return fail(400, KEY_IN_WORKFLOW);
+        b.text = patch.text;
+      }
+      if (patch.name !== undefined) {
+        if (!NAME.test(patch.name)) return fail(400, 'A name has lowercase letters, digits and dashes, and at most 64 characters.');
+        b.name = patch.name;
+      }
+      if (patch.scope !== undefined) {
+        if (patch.scope !== 'project' && patch.scope !== 'user') return fail(400, 'The scope is project or user.');
+        b.scope = patch.scope;
+      }
+      if (patch.task !== undefined) {
+        if (d.redactor?.has(patch.task)) return fail(400, KEY_IN_WORKFLOW);
+        const t = patch.task.trim().slice(0, 200);
+        b.task = wf ? safeTask(wf, t) : t;
+      }
+      if (patch.keep !== undefined) {
+        const tops = wf?.steps.map((s) => s.id);
+        b.keep = tops ? tops.filter((x) => patch.keep!.includes(x)) : patch.keep.filter((x) => typeof x === 'string');
+      }
+      if (b.text !== undefined && (patch.name !== undefined || patch.task !== undefined)) {
+        const hand = parseWorkflow(b.text);
+        if (!hand.workflow) return fail(400, `Fix the text first: ${firstError(hand.diagnostics) ?? 'it does not parse'}.`);
+        b.text = printWorkflow({ ...hand.workflow, name: b.name, task: b.task || undefined });
+      }
+      if (!d.store.setDraftState(id, 'open', 'open', { body: red(b), title: b.name })) return fail(409, DECIDED);
+      return answer(id, cwd);
+    },
+
+    async decide(id, cwd, to) {
+      const r = await load(id, cwd);
+      if (isFail(r)) return r;
+      if (r.state !== 'open') return fail(409, DECIDED);
+      const b = r.body;
+      if (b.what !== 'workflow' && !d.memory?.on()) return fail(400, MEMORY_OFF);
+      let text = '';
+      if (b.what === 'workflow' && to === 'approved') {
+        const p = preview(b, cwd);
+        const bad = firstError(p.diagnostics);
+        if (bad !== undefined) return fail(400, `Fix the errors first: ${bad}.`);
+        text = p.text;
+      }
+      if (to === 'discarded') {
+        if (!d.store.setDraftState(id, 'open', 'discarded', { decidedAt: clock() })) return fail(409, DECIDED);
+        return { draft: red(d.store.getDraft(id)!) };
+      }
+      if (b.what !== 'workflow') return fail(400, 'This draft cannot be approved yet.');
+
+      if (!d.store.setDraftState(id, 'open', 'applying')) return fail(409, DECIDED);
+      let next: 'approved' | 'open' = 'open';
+      let words: string;
+      try {
+        const file = target(cwd, b);
+        const rel = shown(b);
+        const w = writeWorkflow(cwd, d.home, file, text, true, d.redactor?.has);
+        if (w.status === 200) { next = 'approved'; words = `Saved to ${rel}.`; }
+        else if (w.status === 409) {
+          const there = fs.readFileSync(file, 'utf8');
+          if (there === text) { next = 'approved'; words = `Already saved at ${rel}.`; }
+          else words = `A playbook named ${b.name} already exists in ${path.dirname(file)}. Pick another name.`;
+        } else words = (w.body as { error?: string }).error ?? 'Cannot write the file.';
+      } catch (e) {
+        words = `Approval failed: ${e instanceof Error ? e.message : String(e)}.`;
+      }
+      d.store.setDraftState(id, 'applying', next, next === 'approved' ? { decidedAt: clock(), words } : { words });
+      return { draft: red(d.store.getDraft(id)!) };
+    },
+
+    boot() {
+      d.store.resetApplying('Approval was interrupted. Check the result and approve again.');
+      d.store.pruneDrafts(clock() - 30 * DAY);
+    },
+  };
+}
