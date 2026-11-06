@@ -84,15 +84,19 @@ function HideView({ cwd, id, on, onLeave, onChanged }: View): JSX.Element {
   const open = f.reply?.draft.state === 'open';
   const [items, setItems] = useState<HideDraft['items']>();
   useEffect(() => { if (hide && !items) setItems(hide.items); }, [hide]);
+  const auto = useAutosave<DraftPatch>(async (p) => {
+    try { await put(`/api/drafts/${id}`, { cwd, ...p }); return true; } catch (e) { f.focus('status'); f.setWords(say(e)); return false; }
+  });
   const toggle = (itemId: string) => {
     const next = items!.map((x) => (x.id === itemId ? { ...x, pick: !x.pick } : x));
     setItems(next);
-    put(`/api/drafts/${id}`, { cwd, picks: next.filter((x) => x.pick).map((x) => x.id) }).catch((e) => { f.focus('status'); f.setWords(say(e)); });
+    auto.add({ picks: next.filter((x) => x.pick).map((x) => x.id) });
   };
   const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onLeave('back'); } };
   const approve = async () => {
     f.focus('status');
     if (!on) { f.setWords(OFF); return; }
+    if ((await auto.flush()) === false) return;
     try {
       const d = await decide(cwd, id, 'approved');
       f.setReply((r) => r && { ...r, draft: d });
@@ -102,6 +106,7 @@ function HideView({ cwd, id, on, onLeave, onChanged }: View): JSX.Element {
   };
   const discard = async () => {
     if (!on) { f.focus('status'); f.setWords(OFF); return; }
+    auto.drop();
     try { await decide(cwd, id, 'discarded'); onChanged(); onLeave('discarded'); } catch (e) { f.focus('status'); f.setWords(say(e)); }
   };
   return (

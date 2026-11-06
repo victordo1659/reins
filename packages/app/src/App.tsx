@@ -15,7 +15,7 @@ import { FirstRun } from './FirstRun.js';
 import { cardsOf, type ChooserEntry, type PackRow } from './firstRunCards.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
 import type { Engines } from './ProviderBanner.js';
-import { MemoryPage } from './MemoryPage.js';
+import { MemoryPage, projectFirst } from './MemoryPage.js';
 import { Providers } from './Providers.js';
 import { Rail } from './Rail.js';
 import { Agents, AgentsSide } from './AgentBoard.js';
@@ -412,7 +412,7 @@ export function App() {
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'memory' ? (
-        <MemoryPage sessions={Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd })).sort((a, b) => Number(b.id === grow?.sessionId) - Number(a.id === grow?.sessionId))}
+        <MemoryPage sessions={((l) => (grow?.tab === 'drafts' ? projectFirst(l, parallel.flatMap((r) => r.job?.tasks.map((x) => x.dir) ?? [])) : l))(Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd })).sort((a, b) => Number(b.id === grow?.sessionId) - Number(a.id === grow?.sessionId)))}
           {...(grow ? { tab: grow.tab, ...(grow.fill ? { fill: grow.fill } : {}), ...(grow.draft ? { draft: grow.draft } : {}) } : {})} onSettings={() => { if (leave()) setSettings(true); }} onOpen={select} onOpenPlaybook={openPlaybook} />
       ) : sess ? (
         <Chat

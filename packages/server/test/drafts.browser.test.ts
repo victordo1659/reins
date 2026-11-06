@@ -186,18 +186,29 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     await reply;
     await expect.poll(async () => path.resolve(await target()).toLowerCase().startsWith(path.resolve(folder).toLowerCase())).toBe(true);
 
-    // 5. Approve: the status line says where it saved and has focus; the file is there
+    // 5. type a new name and press Approve at once, while the save of that name is still on its way: the file takes the new name, and the late reply does not replace the Saved to line
+    const draftUrl = (u: URL) => u.pathname.startsWith('/api/drafts/');
+    await page.route(draftUrl, async (route) => {
+      if (route.request().method() !== 'PUT') { await route.continue(); return; }
+      await new Promise((r) => setTimeout(r, 700));
+      await route.continue();
+    });
+    await name.fill('final-tool');
+    await page.clock.runFor(300);   // the save has left and is slow; Approve is pressed with it in flight
     await press(page.getByRole('button', { name: 'Approve', exact: true }));
-    await status.getByText('Saved to .reins/workflows/csv-tool.reins.md.', { exact: true }).waitFor();
+    await status.getByText('Saved to .reins/workflows/final-tool.reins.md.', { exact: true }).waitFor();
+    await page.waitForTimeout(900);
+    await page.unroute(draftUrl);
+    expect(await status.innerText()).toBe('Saved to .reins/workflows/final-tool.reins.md.');
     await expect.poll(() => focused(status)).toBe(true);
-    expect(fs.existsSync(path.join(folder, '.reins', 'workflows', 'csv-tool.reins.md'))).toBe(true);
+    expect(fs.existsSync(path.join(folder, '.reins', 'workflows', 'final-tool.reins.md'))).toBe(true);
     expect(await page.getByRole('button', { name: 'Approve', exact: true }).count()).toBe(0);
 
     // 6. [Open in editor]: the Playbook side shows that file in Code, with its text
     await press(page.getByRole('button', { name: 'Open in editor', exact: true }));
-    await page.locator('.ebar b', { hasText: 'csv-tool.reins.md' }).waitFor();
+    await page.locator('.ebar b', { hasText: 'final-tool.reins.md' }).waitFor();
     expect(await page.getByRole('tab', { name: 'Code', exact: true }).getAttribute('aria-selected')).toBe('true');
-    await expect.poll(() => page.getByRole('textbox', { name: 'Playbook text' }).inputValue()).toContain('name: csv-tool');
+    await expect.poll(() => page.getByRole('textbox', { name: 'Playbook text' }).inputValue()).toContain('name: final-tool');
 
     // 7. back on a fresh page (no session picked, the editor state of the folder not loaded): Decided, [Open], [Open in editor]
     const fresh = await context.newPage();
@@ -209,12 +220,12 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     await fresh.getByRole('button', { name: 'Memory', exact: true }).click();
     await fresh.getByRole('tab', { name: /^Drafts/ }).click();
     await fresh.getByText(/^Decided/).click();
-    await fresh.getByRole('list', { name: 'Decided' }).getByRole('listitem').filter({ hasText: 'csv-tool' }).getByRole('button', { name: 'Open', exact: true }).click();
-    await fresh.getByRole('status').getByText('Saved to .reins/workflows/csv-tool.reins.md.', { exact: true }).waitFor();
+    await fresh.getByRole('list', { name: 'Decided' }).getByRole('listitem').filter({ hasText: 'final-tool' }).getByRole('button', { name: 'Open', exact: true }).click();
+    await fresh.getByRole('status').getByText('Saved to .reins/workflows/final-tool.reins.md.', { exact: true }).waitFor();
     await fresh.getByRole('button', { name: 'Open in editor', exact: true }).click();
-    await fresh.locator('.ebar b', { hasText: 'csv-tool.reins.md' }).waitFor();
+    await fresh.locator('.ebar b', { hasText: 'final-tool.reins.md' }).waitFor();
     expect(await fresh.getByRole('tab', { name: 'Code', exact: true }).getAttribute('aria-selected')).toBe('true');
-    await expect.poll(() => fresh.getByRole('textbox', { name: 'Playbook text' }).inputValue()).toContain('name: csv-tool');
+    await expect.poll(() => fresh.getByRole('textbox', { name: 'Playbook text' }).inputValue()).toContain('name: final-tool');
     await fresh.close();
 
     // 8. back to Memory on the first page; Escape from an open draft returns focus to its [Open]

@@ -54,7 +54,8 @@ describe.skipIf(skip)('W4 D1 the Preferences tab by keyboard', () => {
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    let refusing = false;   // the one refused save below makes the browser log its status; nothing else may log an error
+    page.on('console', (m) => { if (m.type() === 'error' && !refusing) errors.push(m.text()); });
 
     const press = async (l: Locator) => { await l.focus(); await page.keyboard.press('Enter'); };
     const focused = (l: Locator) => l.evaluate((el) => (el as unknown as { matches(s: string): boolean }).matches(':focus'));
@@ -112,6 +113,22 @@ describe.skipIf(skip)('W4 D1 the Preferences tab by keyboard', () => {
     await expect.poll(() => focused(row('then lint').getByRole('button', { name: 'Edit', exact: true }))).toBe(true);
     expect((await served()).map((p) => p.text)).toEqual(['Run tests with vitest, then lint.']);
 
+    // 3b. a refused edit keeps the box open with the typed text and says why (N13); the row is unchanged
+    refusing = true;
+    const prefUrl = (u: URL) => u.pathname.startsWith('/api/memory/preferences/');
+    await page.route(prefUrl, (route) => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'That preference was refused.' }) }));
+    await press(row('then lint').getByRole('button', { name: 'Edit', exact: true }));
+    const refused = page.getByRole('textbox', { name: 'Edit preference' });
+    await refused.fill('A change the server refuses.');
+    await page.keyboard.press('Enter');
+    await page.getByRole('alert').getByText('That preference was refused.', { exact: true }).waitFor();
+    expect(await refused.inputValue()).toBe('A change the server refuses.');
+    await expect.poll(() => focused(refused)).toBe(true);
+    await page.unroute(prefUrl);
+    refusing = false;
+    await page.keyboard.press('Escape');
+    await row('Run tests with vitest, then lint.').waitFor();
+    expect(await page.getByRole('textbox', { name: 'Edit preference' }).count()).toBe(0);
     // 4. Hide: the row is gone; Hidden too shows it with Show again; Show again restores it
     await press(row('then lint').getByRole('button', { name: 'Hide', exact: true }));
     await expect.poll(() => row('then lint').count()).toBe(0);

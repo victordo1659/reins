@@ -4,8 +4,8 @@ import type { Ctx } from '../rows.js';
 
 export const type = 'message';
 export const render = (row: LogRow, ctx?: Ctx) => {
-  const d = row.data as { text: string; tags?: Tag[]; fromCards?: boolean };
-  const prefer = ctx?.memoryOn === true && !d.fromCards && !d.text.startsWith('/');
+  const d = row.data as { text: string; tags?: Tag[]; fromCards?: boolean; by?: string };
+  const prefer = ctx?.memoryOn === true && !d.fromCards && d.by !== 'reins' && !d.text.startsWith('/');
   return (
     <div className="msg user">
       {d.fromCards && <span className="chip">from your cards</span>}

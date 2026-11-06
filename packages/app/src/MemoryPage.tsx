@@ -26,6 +26,13 @@ const LIST_MAX = 25;
 const POLLS = 30;
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Sessions of a parallel task's worktree go after the others (a stable sort), so a folder default is the project, not a worktree that is cleaned up later. */
+const same = (s: string) => s.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+export function projectFirst<T extends { cwd: string }>(sessions: T[], taskDirs: string[]): T[] {
+  const tasks = new Set(taskDirs.map(same));
+  return [...sessions].sort((a, b) => Number(tasks.has(same(a.cwd))) - Number(tasks.has(same(b.cwd))));
+}
+
 /** "What Reins remembers" (spec 6.1). Every kind, status and store word comes from the served data; none is written here. */
 export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, draft, onOpenPlaybook }: {
   sessions: Array<{ id: string; cwd: string }>; onSettings: () => void; onOpen: (sessionId: string) => void;

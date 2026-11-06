@@ -100,15 +100,22 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
     for (const box of await picks.getByRole('checkbox').all()) expect(await box.isChecked()).toBe(true);
     expect(await picks.innerText()).toContain('Not used for 40 days');
     const third = picks.getByRole('checkbox', { name: /Old note 3/ });
+    // the save of the untick is slow; Hide ticked is pressed at once and must not hide the note that was just unticked (B1)
+    const draftUrl = (u: URL) => u.pathname.startsWith('/api/drafts/');
+    await page.route(draftUrl, async (route) => {
+      if (route.request().method() !== 'PUT') { await route.continue(); return; }
+      await new Promise((r) => setTimeout(r, 700));
+      await route.continue();
+    });
     await third.focus();
     await page.keyboard.press('Space');
-    await expect.poll(() => (store!.listDrafts('fake-store', ['open'])[0]!.body as { items: Array<{ id: string; pick: boolean }> }).items.map((i) => [i.id, i.pick]).sort()).toEqual([['k_1', true], ['k_2', true], ['k_3', false]]);
     expect(await third.isChecked()).toBe(false);
-
     // 3. Hide ticked: two hides reach the backend; the status line says so and has focus
     await press(page.getByRole('button', { name: 'Hide ticked', exact: true }));
     const status = page.getByRole('status');
     await status.getByText('Hid 2 notes.', { exact: true }).waitFor();
+    await page.unroute(draftUrl);
+    expect((store!.listDrafts('fake-store', ['approved'])[0]!.body as { items: Array<{ id: string; pick: boolean }> }).items.map((i) => [i.id, i.pick]).sort()).toEqual([['k_1', true], ['k_2', true], ['k_3', false]]);
     await expect.poll(() => focused(status)).toBe(true);
     expect(called('hide').map((c) => c.args.slice(1)).sort()).toEqual([['k_1', true], ['k_2', true]]);
 

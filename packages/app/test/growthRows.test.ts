@@ -7,6 +7,7 @@ import type { Sess } from '../src/state.js';
 import { render as renderDraft, type as draftType } from '../src/rows/draft.js';
 import { render as renderMessage } from '../src/rows/message.js';
 import { render as renderReceipt } from '../src/rows/receipt.js';
+import { projectFirst } from '../src/MemoryPage.js';
 
 const sess = { id: 's', cwd: '/w' } as Sess;
 const plain = { answer: () => Promise.resolve(), resume: () => undefined };
@@ -57,6 +58,10 @@ describe('message: Make this a preference', () => {
     expect(html(renderMessage(msg({ fromCards: true }), ctxOf({ memoryOn: true })))).not.toContain('preference');
     expect(html(renderMessage(msg({ text: '/compress' }), ctxOf({ memoryOn: true })))).not.toContain('preference');
   });
+  it('a message Reins wrote (marked by) has no button, a user message does', () => {
+    expect(html(renderMessage(msg({ by: 'reins' }), ctxOf({ memoryOn: true })))).not.toContain('preference');
+    expect(html(renderMessage(msg({ by: 'reins', tags: [{ tag: 'read-only' }] }), ctxOf({ memoryOn: true })))).not.toContain('preference');
+  });
   it('the click passes the first line cut to 300 and the seq', () => {
     const calls: Array<[string, number]> = [];
     const act: Actions = { ...plain, prefer: (t, s) => { calls.push([t, s]); } };
@@ -86,5 +91,15 @@ describe('draft row', () => {
     buttons(renderDraft(r, ctxOf({}, act)))[0]!.props.onClick!();
     expect(calls).toEqual(['d_0123abcd']);
     expect(() => buttons(renderDraft(r, ctxOf()))[0]!.props.onClick!()).not.toThrow();
+  });
+});
+
+describe('Drafts folder default', () => {
+  const s = (id: string, cwd: string) => ({ id, cwd });
+  it('a parallel task worktree sorts after an open project folder; order is otherwise kept', () => {
+    const list = [s('t', 'D:\\wt\\task-a'), s('p', 'D:/proj'), s('q', 'D:/other')];
+    expect(projectFirst(list, ['d:/wt/task-a/']).map((x) => x.id)).toEqual(['p', 'q', 't']);
+    expect(projectFirst(list, []).map((x) => x.id)).toEqual(['t', 'p', 'q']);
+    expect(projectFirst([s('t', 'D:/wt/task-a')], ['D:/wt/task-a']).map((x) => x.id)).toEqual(['t']);
   });
 });

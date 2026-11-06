@@ -55,9 +55,12 @@ export function PreferencesTab({ cwd, fill, onDone }: { cwd: string; fill?: { te
     } catch (e) { setWords(say(e)); }
   };
   const save = async (p: Preference, next: string) => {
-    back.current = p.id; setEditing(undefined);
-    if (next === p.text) return;
-    try { await put(`/api/memory/preferences/${p.id}`, { cwd, text: next }); changed(); } catch (e) { setWords(say(e)); }
+    back.current = p.id;
+    if (next !== p.text) {
+      try { await put(`/api/memory/preferences/${p.id}`, { cwd, text: next }); } catch (e) { back.current = undefined; setWords(say(e)); return; }   // the box stays open with the typed text
+      changed();
+    }
+    setEditing(undefined);
   };
   const hide = async (p: Preference, hidden: boolean) => {
     try {

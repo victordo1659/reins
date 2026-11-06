@@ -46,17 +46,24 @@ export function useFrame(cwd: string, id: string) {
   return { reply, setReply, lost, words, setWords, head, statusEl, focus: (at: 'head' | 'status') => { to.current = at; bump((n) => n + 1); } };
 }
 
-/** Collects changes and sends them 300 ms after the last one; `flush` sends them now. `send` answers false when it failed. Leaving sends what is waiting; `drop` forgets it. */
+/** Collects changes and sends them 300 ms after the last one; `flush` sends them now and waits for every send still on its way. `send` answers false when it failed. Sends go one after the other. Leaving sends what is waiting; `drop` forgets it. */
 export function useAutosave<P extends object>(send: (p: Partial<P>) => Promise<unknown>) {
   const pend = useRef<Partial<P>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flight = useRef<Promise<unknown> | undefined>(undefined);
   const sendRef = useRef(send);
   sendRef.current = send;
   const flush = async (): Promise<unknown> => {
     clearTimeout(timer.current);
     const p = pend.current;
     pend.current = {};
-    return Object.keys(p).length ? sendRef.current(p) : undefined;
+    if (Object.keys(p).length) {
+      const run = (flight.current ?? Promise.resolve()).then(() => sendRef.current(p));
+      const done = () => { if (flight.current === run) flight.current = undefined; };
+      flight.current = run;
+      run.then(done, done);
+    }
+    return flight.current;
   };
   const flushRef = useRef(flush);
   flushRef.current = flush;
