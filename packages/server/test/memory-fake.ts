@@ -14,12 +14,14 @@ export interface FakeMemory {
   /** Members that throw these words. */
   throws: Map<string, string>;
   writes: MemoryWrite[];
-  writeResult: { id: string; kind: string } | { skipped: string };
+  writeResult: { id: string; kind: string; duplicate?: true } | { skipped: string };
   actions: MemoryAction[];
   hostConfig?: HostConfig;
+  /** The store key `health` serves for a folder; undefined serves none. Default: 'fake-store'. `start` never serves it. */
+  store?: (cwd: string) => string | undefined;
 }
 
-const ALL: MemoryCan[] = ['pack', 'recall', 'write', 'edit', 'hide', 'feedback', 'history'];
+const ALL: MemoryCan[] = ['pack', 'recall', 'write', 'edit', 'hide', 'feedback', 'history', 'note'];
 const OTHER_STORE = "This note is in another store; Reins edits only this project's notes.";
 
 export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {}): FakeMemory {
@@ -33,6 +35,7 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
     writes: [],
     writeResult: { id: 'n_1', kind: 'alpha' },
     actions: [{ id: 'check', label: 'Check' }],
+    store: () => 'fake-store',
     ...o,
     factory: () => backend,
   };
@@ -59,7 +62,7 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
     check(key, value) { f.calls.push({ fn: 'check', args: [key, value] }); return undefined; },
     configure(values, limits) { f.calls.push({ fn: 'configure', args: [values, limits] }); },
     start: (scope, signal) => call('start', [scope, signal], () => f.health),
-    health: (scope) => call('health', [scope], () => f.health),
+    health: (scope) => call('health', [scope], () => { const key = f.store?.(scope.cwd); return { ...f.health, ...(key ? { store: key } : {}) }; }),
     stopUnused: (cwds) => call('stopUnused', [cwds], () => undefined),
     stopAll: () => call('stopAll', [], () => undefined),
     pack: (scope, q, signal) => call('pack', [scope, q, signal], () => ({ text: f.packText, tokens: Math.ceil(f.packText.length / 4), titles: [] as string[] })),
