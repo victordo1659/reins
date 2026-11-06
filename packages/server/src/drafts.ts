@@ -1,13 +1,13 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseWorkflow, printWorkflow, type Diagnostic, type Receipt, type RunSnapshot } from '@reins/core';
-import { folderKey, type Draft, type DraftFail, type DraftPatch, type Drafts, type GrowthMemory, type StoreKey, type WorkflowDraft, type WorkflowPreview } from './growth-types.js';
+import { folderKey, type Draft, type DraftFail, type DraftPatch, type Drafts, type GrowthMemory, type StoreKey, type TidyReport, type WorkflowDraft, type WorkflowPreview } from './growth-types.js';
 import { loadWorkflowText } from './run-cli.js';
 import { defaults, draftFromRun, lineDiff, safeTask } from './run-draft.js';
 import { KEY_IN_WORKFLOW, type Redactor } from './secrets.js';
 import { under } from './session.js';
-import { readSetting } from './settings.js';
+import { readMemory, readSetting } from './settings.js';
 import type { Store } from './store.js';
 import { writeWorkflow } from './workflow-files.js';
 
@@ -20,18 +20,28 @@ const OPEN_WORDS = 'cwd must be the folder of an open session.';
 const DECIDED = 'This draft was already decided.';
 const MEMORY_OFF = 'Memory is off. Turn it on in Settings.';
 const GONE = 'That run is no longer stored. Edit the text to keep this draft.';
+const KEY_IN_NOTE = 'That text holds a saved key, so it was not saved.';
+const KEY_NOT_PROPOSED = 'That text holds a saved key, so it was not proposed.';
+const TOO_MANY_NOTES = 'Too many notes are waiting for the user. Ask them to look at Drafts.';
+const MAX_OPEN = 20;
+const MAX_AGENT = 10;
+const HOUR = 3_600_000;
 
 const fail = (code: DraftFail['code'], error: string): DraftFail => ({ error, code });
 const isFail = (r: unknown): r is DraftFail => typeof r === 'object' && r !== null && 'error' in r;
 const firstError = (ds: Diagnostic[]): string | undefined => ds.find((x) => x.severity === 'error')?.message;
 
-export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; openCwds: () => string[]; clock?: () => number }): Omit<Drafts, 'proposeNote' | 'tidy'> {
+export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; openCwds: () => string[]; clock?: () => number }): Drafts {
   const clock = d.clock ?? Date.now;
   const red = <T>(v: T): T => (d.redactor ? d.redactor.redactJson(v) : v);
   const isOpen = (cwd: string) => d.openCwds().some((c) => folderKey(c) === folderKey(cwd));
   const keyOf = async (cwd: string): Promise<StoreKey> => (d.memory ? d.memory.storeOf(cwd) : folderKey(cwd));
   const target = (cwd: string, b: WorkflowDraft) => (b.scope === 'user' ? path.join(d.home, 'workflows', `${b.name}.reins.md`) : path.join(cwd, '.reins', 'workflows', `${b.name}.reins.md`));
   const shown = (b: WorkflowDraft) => `${b.scope === 'user' ? '~/' : ''}.reins/workflows/${b.name}.reins.md`;
+
+  const inflight = new Map<StoreKey, Promise<{ tidy: TidyReport; draft?: Draft } | DraftFail | undefined>>();
+  const tidyKey = (key: StoreKey) => `growth.tidy.${createHash('sha256').update(key).digest('hex').slice(0, 12)}`;
+  const lastTidy = (key: StoreKey) => d.store.getSetting(tidyKey(key)) as { report: TidyReport; goodAt?: number } | undefined;
 
   /** The draft of this store, for an open folder; else the refusal. */
   async function load(id: string, cwd: string): Promise<Draft | DraftFail> {
@@ -69,7 +79,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
   };
 
   return {
-    noteOn: () => false,
+    noteOn: () => !!d.memory?.on(),
 
     async fromRun(o) {
       const auto = o.by === 'auto';
@@ -82,7 +92,8 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       const key = await keyOf(o.cwd);
       if (!session || (await keyOf(session.cwd)) !== key) return auto ? undefined : fail(404, 'No such run in this session.');
       const snap = run.snapshot;
-      if (auto && !(under(run.workflowPath, path.join(d.home, 'runs')) && finished(snap) && snap.commandResults.some((c) => c.exitCode === 0))) return undefined;
+      if (d.store.countDrafts(key) >= MAX_OPEN) return auto ? undefined : fail(400, `${MAX_OPEN} drafts are waiting. Approve or discard some first.`);
+      if (auto &&!(under(run.workflowPath, path.join(d.home, 'runs')) && finished(snap) && snap.commandResults.some((c) => c.exitCode === 0))) return undefined;
 
       const def = defaults({ workflow: snap.workflow, events: snap.events, all: finished(snap) });
       const stem = def.name || `saved-${o.runId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`.slice(0, 40).replace(/-+$/, '');
@@ -99,7 +110,8 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       if (!isOpen(cwd)) return fail(400, OPEN_WORDS);
       const all = d.store.listDrafts(await keyOf(cwd), ['open', 'applying', 'approved', 'discarded']);
       const waiting = (x: Draft) => x.state === 'open' || x.state === 'applying';
-      return { drafts: red([...all.filter(waiting), ...all.filter((x) => !waiting(x))]) };
+      const tidy = lastTidy(await keyOf(cwd))?.report;
+      return { drafts: red([...all.filter(waiting), ...all.filter((x) => !waiting(x))]), ...(tidy ? { tidy } : {}) };
     },
 
     async get(id, cwd) {
@@ -111,7 +123,29 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       const r = await load(id, cwd);
       if (isFail(r)) return r;
       if (r.state !== 'open') return fail(409, DECIDED);
-      if (r.body.what !== 'workflow') return fail(400, 'This draft cannot be changed yet.');
+      if (r.body.what === 'note') {
+        const n = { ...r.body };
+        if (patch.title !== undefined) {
+          const t = patch.title.trim();
+          if (t.length < 1 || t.length > 200) return fail(400, 'A title has 1 to 200 characters.');
+          if (d.redactor?.has(t)) return fail(400, KEY_IN_NOTE);
+          n.title = t;
+        }
+        if (patch.text !== undefined) {
+          const t = patch.text.trim();
+          if (t.length < 1 || t.length > 8_000) return fail(400, 'The text has 1 to 8,000 characters.');
+          if (d.redactor?.has(t)) return fail(400, KEY_IN_NOTE);
+          n.text = t;
+        }
+        if (!d.store.setDraftState(id, 'open', 'open', { body: red(n), title: n.title })) return fail(409, DECIDED);
+        return answer(id, cwd);
+      }
+      if (r.body.what === 'hide') {
+        const h = { ...r.body };
+        if (patch.picks !== undefined) h.items = h.items.map((x) => ({ ...x, pick: patch.picks!.includes(x.id) }));
+        if (!d.store.setDraftState(id, 'open', 'open', { body: h })) return fail(409, DECIDED);
+        return answer(id, cwd);
+      }
       const b: WorkflowDraft = { ...r.body };
       const wf = d.store.loadRun(b.from.runId)?.snapshot.workflow;
       if (patch.text !== undefined) {
@@ -160,23 +194,42 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       }
       if (to === 'discarded') {
         if (!d.store.setDraftState(id, 'open', 'discarded', { decidedAt: clock() })) return fail(409, DECIDED);
+        if (b.what === 'hide') await d.memory!.keepUsage(cwd, b.items.map((x) => x.id)).catch(() => undefined);
         return { draft: red(d.store.getDraft(id)!) };
       }
-      if (b.what !== 'workflow') return fail(400, 'This draft cannot be approved yet.');
 
       if (!d.store.setDraftState(id, 'open', 'applying')) return fail(409, DECIDED);
       let next: 'approved' | 'open' = 'open';
-      let words: string;
+      let words = '';
       try {
-        const file = target(cwd, b);
-        const rel = shown(b);
-        const w = writeWorkflow(cwd, d.home, file, text, true, d.redactor?.has);
-        if (w.status === 200) { next = 'approved'; words = `Saved to ${rel}.`; }
-        else if (w.status === 409) {
-          const there = fs.readFileSync(file, 'utf8');
-          if (there === text) { next = 'approved'; words = `Already saved at ${rel}.`; }
-          else words = `A playbook named ${b.name} already exists in ${path.dirname(file)}. Pick another name.`;
-        } else words = (w.body as { error?: string }).error ?? 'Cannot write the file.';
+        if (b.what === 'workflow') {
+          const file = target(cwd, b);
+          const rel = shown(b);
+          const w = writeWorkflow(cwd, d.home, file, text, true, d.redactor?.has);
+          if (w.status === 200) { next = 'approved'; words = `Saved to ${rel}.`; }
+          else if (w.status === 409) {
+            const there = fs.readFileSync(file, 'utf8');
+            if (there === text) { next = 'approved'; words = `Already saved at ${rel}.`; }
+            else words = `A playbook named ${b.name} already exists in ${path.dirname(file)}. Pick another name.`;
+          } else words = (w.body as { error?: string }).error ?? 'Cannot write the file.';
+        } else if (b.what === 'note') {
+          const w = await d.memory!.remember(cwd, { purpose: 'note', title: b.title, text: b.text, inferred: true, by: { session: r.sessionId ?? '', ...(b.agent ? { agent: b.agent } : {}) } }, { by: 'draft', draftId: id });
+          if ('id' in w) { next = 'approved'; words = 'Saved to memory.'; }
+          else words = 'skipped' in w ? w.skipped : w.error;
+        } else {
+          const mem = d.memory!;
+          const picked = b.items.filter((x) => x.pick);
+          const left = b.items.filter((x) => !x.pick).map((x) => x.id);
+          const bad: string[] = [];
+          for (const x of picked) {
+            const why = await mem.hide(cwd, x.id, true, { by: 'curator', draftId: id }).catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
+            if (why !== undefined) bad.push(`${x.title}: ${why}`);
+          }
+          if (left.length) await mem.keepUsage(cwd, left).catch(() => undefined);
+          next = 'approved';
+          const n = picked.length - bad.length;
+          words = bad.length ? `Hid ${n} of ${picked.length}. Not hidden: ${bad.join('; ')}` : n === 0 ? 'Nothing was hidden.' : `Hid ${n} ${n === 1 ? 'note' : 'notes'}.`;
+        }
       } catch (e) {
         words = `Approval failed: ${e instanceof Error ? e.message : String(e)}.`;
       }
@@ -184,8 +237,61 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       return { draft: red(d.store.getDraft(id)!) };
     },
 
-    boot() {
-      d.store.resetApplying('Approval was interrupted. Check the result and approve again.');
+    async proposeNote(o) {
+      const no = (words: string) => ({ words, isError: true as const });
+      try {
+        if (!d.memory?.on()) return no('Memory is off.');
+        const title = o.title.trim();
+        const text = o.text.trim();
+        if (title.length < 1 || title.length > 200) return no('A title has 1 to 200 characters.');
+        if (text.length < 1 || text.length > 2_000) return no('A note has 1 to 2,000 characters.');
+        if (d.redactor?.has(o.title) || d.redactor?.has(o.text)) return no(KEY_NOT_PROPOSED);
+        const key = await keyOf(o.cwd);
+        // the count and the insert below have no await between them: two parallel calls cannot both pass at 9
+        if (d.store.countDrafts(key) >= MAX_OPEN || d.store.countDrafts(key, 'agent') >= MAX_AGENT) return no(TOO_MANY_NOTES);
+        const body = { what: 'note' as const, title, text, ...(o.agent ? { agent: o.agent } : {}) };
+        const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd: o.cwd, by: 'agent', state: 'open', title, createdAt: clock(), sessionId: o.sessionId, body });
+        d.store.putDraft(draft);
+        o.log('draft', { id: draft.id, what: 'note', title: draft.title, by: 'agent', ...(o.agent ? { agent: o.agent } : {}) });
+        return { words: `Proposed as a draft (${draft.id}). The user will review it.` };
+      } catch (e) {
+        return no(`Could not propose the note: ${e instanceof Error ? e.message : String(e)}.`);
+      }
+    },
+
+    async tidy(cwd, o) {
+      if (!d.memory) return o.auto ? undefined : fail(400, MEMORY_OFF);
+      if (!isOpen(cwd)) return o.auto ? undefined : fail(400, OPEN_WORDS);
+      const mem = d.memory;
+      if (o.auto && (!mem.on() || !readMemory(d.store).curator)) return undefined;
+      const key = await keyOf(cwd);
+      const running = inflight.get(key);
+      if (running) return o.auto ? undefined : running;
+      if (o.auto) {
+        const good = lastTidy(key)?.goodAt;
+        if (d.store.listUsage(key).length === 0 || (good !== undefined && clock() - good < readMemory(d.store).tidyHours * HOUR)) return undefined;
+      }
+      const pass = (async (): Promise<{ tidy: TidyReport; draft?: Draft } | DraftFail | undefined> => {
+        const r = await mem.tidy(cwd, { auto: o.auto });
+        if ('error' in r) return o.auto ? undefined : fail(400, r.error);
+        const { report, items } = r;
+        const goodAt = report.skipped ? lastTidy(key)?.goodAt : report.at;
+        d.store.putSetting(tidyKey(key), { report, ...(goodAt !== undefined ? { goodAt } : {}) });
+        if (!items.length) return { tidy: report };
+        for (const old of d.store.listDrafts(key, ['open'])) {
+          if (old.body.what === 'hide') d.store.setDraftState(old.id, 'open', 'discarded', { decidedAt: clock(), words: 'Replaced by a newer tidy pass.' });
+        }
+        if (d.store.countDrafts(key) >= MAX_OPEN) return { tidy: report };
+        const title = `Hide ${items.length} ${items.length === 1 ? 'note' : 'notes'} not used lately`;
+        const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd, by: 'curator', state: 'open', title, createdAt: clock(), body: { what: 'hide', items, report } });
+        d.store.putDraft(draft);
+        return { tidy: report, draft };
+      })();
+      inflight.set(key, pass);
+      try { return await pass; } finally { inflight.delete(key); }
+    },
+
+    boot() {      d.store.resetApplying('Approval was interrupted. Check the result and approve again.');
       d.store.pruneDrafts(clock() - 30 * DAY);
     },
   };
