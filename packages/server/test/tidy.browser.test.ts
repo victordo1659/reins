@@ -85,7 +85,9 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
     expect(await lastTidy.count()).toBe(0);
     expect(await page.getByText('Hide 3 notes not used lately').count()).toBe(0);
     await press(tidyNow);
-    await expect.poll(() => lastTidy.innerText()).toMatch(/^Last tidy \d{2}:\d{2}, [\d.]+ s: 3 checked, 3 not used for 14 days, 3 proposed\.$/);
+    await expect.poll(() => lastTidy.innerText()).toMatch(/^Last tidy \d{4}-\d{2}-\d{2} \d{2}:\d{2}, [\d.]+ s: 3 checked, 3 notes not used for 14 days, 3 proposed for hiding\.$/);
+    const size = (l: Locator) => l.evaluate((el) => (globalThis as unknown as { getComputedStyle(e: unknown): { fontSize: string } }).getComputedStyle(el).fontSize);
+    expect(await size(lastTidy)).toBe(await size(page.locator('.memd-item .memp-title').first()));
     const hideRow = waiting.getByRole('listitem').filter({ hasText: 'Hide 3 notes not used lately' });
     await hideRow.waitFor();
     expect(await hideRow.innerText()).toContain('Hide');
@@ -116,6 +118,9 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
     await expect.poll(() => change('hidden').count()).toBe(2);
     for (const r of await change('hidden').all()) expect(await r.innerText()).toContain('by tidy pass');
     expect(await changes.getByRole('button', { name: 'Undo', exact: true }).count()).toBe(2);
+    // polish: each row has date and time; the tidy pass rows sit under their own quiet sub-heading
+    expect(await change('hidden').first().innerText()).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s/);
+    expect(await changes.getByText('By the tidy pass', { exact: true }).count()).toBe(0);   // one group: no sub-heading
 
     // 5. Undo one: the backend shows the note again; the row says undone and has no Undo
     const one = change('Old note 1');
@@ -130,6 +135,9 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
     await tabs.getByRole('tab', { name: /^Notes/ }).click();
     await tabs.getByRole('tab', { name: /^Drafts/ }).click();
     await change('edited').waitFor();
+    // polish: your change and the tidy pass rows now sit under their own quiet sub-headings
+    await changes.getByText('Your changes', { exact: true }).waitFor();
+    await changes.getByText('By the tidy pass', { exact: true }).waitFor();
     const undoEdit = change('edited').getByRole('button', { name: 'Undo', exact: true });
     await press(undoEdit);
     const ask = page.getByRole('group', { name: 'Undo this change' });
@@ -148,7 +156,7 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
 
     // 7. Tidy now again: the hidden note is not asked for twice, the kept one and the undone one are not proposed again
     await press(tidyNow);
-    await expect.poll(() => lastTidy.innerText()).toMatch(/, 0 proposed\.$/);
+    await expect.poll(() => lastTidy.innerText()).toMatch(/, 0 proposed for hiding\.$/);
     expect(await waiting.getByRole('listitem').filter({ hasText: 'Hide' }).count()).toBe(0);
     expect(store.listDrafts('fake-store', ['open'])).toEqual([] as Draft[]);
     expect(errors).toEqual([]);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { JSX } from 'react';
 import type { Draft, DraftPatch, HideDraft, LedgerOp, LedgerRow, NoteDraft, TidyReport } from '@reins/server/growth-types.js';
 import { get, post, put } from './api.js';
@@ -11,7 +11,11 @@ const KIND: Record<Draft['body']['what'], string> = { workflow: 'Playbook', note
 const OP: Record<LedgerOp, string> = { write: 'saved', edit: 'edited', hide: 'hidden', show: 'shown' };
 const BY: Record<LedgerRow['by'], string> = { user: 'you', reins: 'Reins', draft: 'an approved draft', curator: 'tidy pass' };
 const pad = (n: number) => String(n).padStart(2, '0');
-const clock = (at: number) => `${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}`;
+const clock = (at: number) => { const d = new Date(at); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const GROUP: Record<LedgerRow['by'], string> = { user: 'Your changes', draft: 'Your changes', reins: 'By Reins', curator: 'By the tidy pass' };
+const GROUPS = ['Your changes', 'By Reins', 'By the tidy pass'];
+/** A control that cannot work now: dimmed and marked, with the reason as its title. Pressing it still says why. */
+const unavailable = (on: boolean) => (on ? {} : { 'aria-disabled': true, title: OFF });
 const fit = (s: string, max: number) => s.trim().length >= 1 && s.trim().length <= max;
 
 type View = { cwd: string; id: string; on: boolean; onLeave: (how: 'back' | 'discarded') => void; onChanged: () => void };
@@ -63,8 +67,8 @@ function NoteView({ cwd, id, on, onLeave, onChanged }: View): JSX.Element {
           {bad && <p className="bad">A note needs a title (up to 200 characters) and text (up to 8,000).</p>}
           <div className="memd-actions">
             <span className="memd-grow" />
-            {open && <button type="button" disabled={bad} onClick={() => void approve()}>Approve</button>}
-            {open && <button type="button" onClick={() => void discard()}>Discard</button>}
+            {open && <button type="button" disabled={bad} {...unavailable(on)} onClick={() => void approve()}>Approve</button>}
+            {open && <button type="button" {...unavailable(on)} onClick={() => void discard()}>Discard</button>}
           </div>
           <p role="status" tabIndex={-1} ref={f.statusEl} className="memd-status">{f.words}</p>
         </>
@@ -119,8 +123,8 @@ function HideView({ cwd, id, on, onLeave, onChanged }: View): JSX.Element {
           </div>
           <div className="memd-actions">
             <span className="memd-grow" />
-            {open && <button type="button" onClick={() => void approve()}>Hide ticked</button>}
-            {open && <button type="button" onClick={() => void discard()}>Discard</button>}
+            {open && <button type="button" {...unavailable(on)} onClick={() => void approve()}>Hide ticked</button>}
+            {open && <button type="button" {...unavailable(on)} onClick={() => void discard()}>Discard</button>}
           </div>
           <p role="status" tabIndex={-1} ref={f.statusEl} className="memd-status">{f.words}</p>
         </>
@@ -194,11 +198,13 @@ export function DraftsTab({ cwd, open, onOpenPlaybook, onDone }: { cwd: string; 
     try { await post(`/api/memory/ledger/${row.seq}/undo`, { cwd }); back.current = 'changes'; changed(); } catch (e) { back.current = `undo:${row.seq}`; setWords(say(e)); }
   };
 
+  const off = view !== undefined && !view.on ? <p className="memd-off">{OFF}</p> : null;
   if (openId !== undefined) {
     const cur = list?.drafts.find((d) => d.id === openId);
     if (!cur) return list ? <p role="alert" className="bad">No such draft.</p> : <p className="hint">Loading drafts...</p>;
     const p = { cwd, id: openId, on: view === undefined || view.on, onLeave: leave, onChanged: changed };
-    return cur.body.what === 'workflow' ? <DraftPlaybook key={openId} {...p} {...(onOpenPlaybook ? { onOpenPlaybook } : {})} /> : cur.body.what === 'note' ? <NoteView key={openId} {...p} /> : <HideView key={openId} {...p} />;
+    const one = cur.body.what === 'workflow' ? <DraftPlaybook key={openId} {...p} {...(onOpenPlaybook ? { onOpenPlaybook } : {})} /> : cur.body.what === 'note' ? <NoteView key={openId} {...p} /> : <HideView key={openId} {...p} />;
+    return <>{off}{one}</>;
   }
 
   const rowOf = (d: Draft) => {
@@ -216,12 +222,13 @@ export function DraftsTab({ cwd, open, onOpenPlaybook, onDone }: { cwd: string; 
   const days = view?.staleDays;
   return (
     <div className="memd">
+      {off}
       <h3 ref={listHead} tabIndex={-1}>Waiting for you</h3>
       {list && waits.length === 0 && <p className="hint">Nothing is waiting for you.</p>}
       {waits.length > 0 && <ul aria-label="Waiting for you" className="memd-list">{waits.map(rowOf)}</ul>}
       {words !== '' && <p role="alert" className="bad">{words}</p>}
       <div className="memd-tidy">
-        {t && <p>{t.skipped ? `Last tidy ${clock(t.at)} did not run: ${t.skipped}` : `Last tidy ${clock(t.at)}, ${(t.ms / 1000).toFixed(1)} s: ${t.checked} checked, ${t.stale} not used ${days ? `for ${days} days` : 'lately'}, ${t.proposed} proposed.`}</p>}
+        {t && <p>{t.skipped ? `Last tidy ${clock(t.at)} did not run: ${t.skipped}` : `Last tidy ${clock(t.at)}, ${(t.ms / 1000).toFixed(1)} s: ${t.checked} checked, ${t.stale} ${t.stale === 1 ? 'note' : 'notes'} not used ${days ? `for ${days} days` : 'lately'}, ${t.proposed} proposed for hiding.`}</p>}
         {on && <button type="button" aria-busy={busy} onClick={() => void tidyNow()}>Tidy now</button>}
       </div>
       {on && (
@@ -230,7 +237,10 @@ export function DraftsTab({ cwd, open, onOpenPlaybook, onDone }: { cwd: string; 
           {changes && changes.length === 0 && <p className="hint">Nothing has changed yet.</p>}
           {changes && changes.length > 0 && (
             <ul aria-label="Recent changes" className="memd-list memd-changes">
-              {changes.map((c) => (
+              {GROUPS.filter((g) => changes.some((c) => GROUP[c.by] === g)).map((g, _, all) => (
+                <Fragment key={g}>
+                  {all.length > 1 && <li role="presentation" className="memd-subhead">{g}</li>}
+                  {changes.filter((c) => GROUP[c.by] === g).map((c) => (
                 <li key={c.seq} className="memd-item">
                   <span className="memd-when">{clock(c.at)}</span>
                   <span className="memp-kind">{OP[c.op]}</span>
@@ -245,6 +255,8 @@ export function DraftsTab({ cwd, open, onOpenPlaybook, onDone }: { cwd: string; 
                       </div>
                     ) : <button type="button" data-undo={c.seq} onClick={() => (c.op === 'edit' ? setAsking(c.seq) : void undo(c))}>Undo</button>}
                 </li>
+                  ))}
+                </Fragment>
               ))}
             </ul>
           )}

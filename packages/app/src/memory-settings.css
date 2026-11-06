@@ -18,4 +18,6 @@
 .mset-box pre { margin: 4px 0 0; white-space: pre-wrap; }
 .mset-tidy { display: grid; gap: 8px; margin: 0; padding: 8px 12px 10px; border: 1px solid var(--line); border-radius: 6px; }
 .mset-tidy legend { padding: 0 4px; color: var(--t1); font-weight: 600; }
-.mset-cost { margin: 0; padding: 0; }
+.mset-costrow { display: flex; align-items: baseline; gap: 10px; }
+.mset-costlabel { color: var(--t1); font-weight: 600; flex: none; }
+.mset-cost { margin: 0; padding: 0; color: var(--t2); font-size: 12.5px; line-height: 1.5; }

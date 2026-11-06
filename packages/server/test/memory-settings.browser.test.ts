@@ -72,7 +72,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await sw.waitFor();
     expect(await sw.isChecked()).toBe(true);
     await mem.getByText('Fake memory . ready').waitFor();
-    expect(await mem.getByRole('spinbutton', { name: 'Tokens per reply' }).inputValue()).toBe('1200');
+    expect(await mem.getByRole('spinbutton', { name: 'Tokens per reply', exact: true }).inputValue()).toBe('1200');
     expect(await mem.getByRole('spinbutton', { name: 'Notes per reply' }).inputValue()).toBe('3');
     expect(await mem.getByRole('spinbutton', { name: 'Standing tokens' }).inputValue()).toBe('500');
     expect(await mem.getByRole('checkbox', { name: 'Write a note when a playbook finishes well' }).isChecked()).toBe(true);
@@ -93,7 +93,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     expect(await backend.getByRole('checkbox', { name: 'Remember and recall for me' }).count()).toBe(0);
 
     // 3. a refused number shows the server's words and keeps the old value
-    const turn = mem.getByRole('spinbutton', { name: 'Tokens per reply' });
+    const turn = mem.getByRole('spinbutton', { name: 'Tokens per reply', exact: true });
     await turn.fill('5000');
     await turn.blur();
     await mem.getByText('memory.turnTokens takes a whole number from 0 to 4000.').waitFor();
@@ -146,7 +146,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await page.reload();
     await openSettings();
     await seen;
-    const pref = mem.getByRole('spinbutton', { name: 'Preferences per reply' });
+    const pref = mem.getByRole('spinbutton', { name: 'Preference tokens per reply' });
     await pref.waitFor();
     await page.evaluate('new Promise((r) => requestAnimationFrame(() => r(0)))');
     expect(await mem.getByText(/^Notes sent in open sessions/).count()).toBe(0);   // no tokens sent yet: no line
@@ -196,7 +196,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await page.reload();
     await openSettings();
     await seen;
-    await mem.getByText('Notes sent in open sessions: about 3,500 tokens, about $0.006 (2 sessions; 1 has no known price).', { exact: true }).waitFor();
+    await mem.getByText('Notes sent in open sessions: about 3,500 tokens, about $0.006 (2 sessions; 1 has no known price).', { exact: true }).waitFor(); await mem.locator('.mset-costrow').getByText('Cost', { exact: true }).waitFor();
     // 2. the switch off PUTs memory.on false
     fake.health = { state: 'ready', can: [], kinds: [], statuses: [] };
     await page.reload();

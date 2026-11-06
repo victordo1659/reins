@@ -13,7 +13,7 @@ const NUMBERS = [
   ['memory.turnTokens', 'Tokens per reply'],
   ['memory.recallItems', 'Notes per reply'],
   ['memory.alwaysTokens', 'Standing tokens'],
-  ['memory.prefTokens', 'Preferences per reply'],
+  ['memory.prefTokens', 'Preference tokens per reply'],
 ] as const;
 
 /** The tidy numbers: the key, its label (the range words come from the server). */
@@ -95,7 +95,7 @@ export function MemorySettings() {
             <label><input type="checkbox" checked={view.core.curator} onChange={(e) => void save('memory.curator', e.target.checked)} /> Tidy on its own</label>
             <div className="mset-fields">{TIDY.map(numberField)}</div>
           </fieldset>
-          {cost && cost.tokens > 0 && <p className="hint mset-cost">{costText(cost)}</p>}
+          {cost && cost.tokens > 0 && <div className="mset-costrow"><span className="mset-costlabel">Cost</span><p className="mset-cost">{costText(cost)}</p></div>}
           <div className="mset-backend">
             <div className="mset-bhead">{header}</div>
             {view.health?.words && <p className={broken ? 'bad' : 'hint'}>{view.health.words}</p>}

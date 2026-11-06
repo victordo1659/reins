@@ -90,7 +90,7 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     const name = page.getByRole('textbox', { name: 'Name', exact: true });
     const status = page.getByRole('status');
     const same = (a: string, b: string) => expect(path.resolve(a).toLowerCase()).toBe(path.resolve(b).toLowerCase());
-    const target = async () => (await page.locator('.memd-target').innerText()).replace(/^Saves to /, '');
+    const target = async () => (await page.locator('.memd-path').getAttribute('title'))!;
     const saved = (id: string) => page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes(`/api/drafts/${id}`));
 
     // 1. Memory, Drafts: the count, the waiting list (newest first), a row names its kind
@@ -121,6 +121,16 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     const gone = page.locator('.memd-diff [data-op="-"]', { hasText: 'Plan it.' });
     expect(await gone.count()).toBe(0);
     expect(await page.locator('.memd-diff [data-op="="]', { hasText: 'Plan it.' }).count()).toBe(1);
+    // polish: the name is not a change the user made; the comparison says what it compares; Save to sits on its own row under Name; Saves to has its own label and the folder in bold
+    expect(await page.locator('.memd-diff [data-op]', { hasText: /name: / }).count()).toBe(0);
+    await page.getByText('Changes from the run', { exact: true }).waitFor();
+    const under = async (a: Locator, b: Locator) => (await b.boundingBox())!.y >= (await a.boundingBox())!.y + (await a.boundingBox())!.height;
+    expect(await under(name, page.getByRole('radiogroup', { name: 'Save to' }))).toBe(true);
+    await page.locator('.memd-target').getByText('Saves to', { exact: true }).waitFor();
+    expect(await page.locator('.memd-path strong').innerText()).toBe(path.basename(folder));
+    expect((await page.locator('.memd-path').innerText()).length).toBeLessThan((await target()).length);
+    const approveBtn = page.getByRole('button', { name: 'Approve', exact: true });
+    expect(await approveBtn.getAttribute('aria-disabled')).toBeNull();
 
     // 3. untick a step: 300 ms later the diff shows its lines as removed
     await planStep.focus();
@@ -228,6 +238,9 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     const problems = page.getByRole('list', { name: 'Problems' });
     await problems.getByRole('listitem').first().waitFor();
     const first = await problems.getByRole('listitem').first().innerText();
+    // polish: Approve is dimmed and marked unavailable, and the problem stands next to it
+    expect(await page.getByRole('button', { name: 'Approve', exact: true }).getAttribute('aria-disabled')).toBe('true');
+    expect(await page.locator('.memd-actions .memd-why').innerText()).toMatch(/^Fix the errors first: /);
     await press(page.getByRole('button', { name: 'Approve', exact: true }));
     await expect.poll(() => status.innerText()).toMatch(/^Fix the errors first: /);
     expect(await status.innerText()).toContain(first.replace(/^\w+: /, '').slice(0, 20));
@@ -268,7 +281,12 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     await row('third-flow').waitFor();
     await row('Second note').waitFor();
     const before = decides.length;
+    // polish: the off words are above the list at once, not after a press; Approve and Discard of a note carry them as title and are marked unavailable
+    await page.locator('.memd-off').getByText(OFF, { exact: true }).waitFor();
     await press(open('Second note'));
+    expect(await page.getByRole('button', { name: 'Approve', exact: true }).getAttribute('aria-disabled')).toBe('true');
+    expect(await page.getByRole('button', { name: 'Approve', exact: true }).getAttribute('title')).toBe(OFF);
+    expect(await page.getByRole('button', { name: 'Discard', exact: true }).getAttribute('aria-disabled')).toBe('true');
     await press(page.getByRole('button', { name: 'Approve', exact: true }));
     await expect.poll(() => status.innerText()).toBe(OFF);
     await page.keyboard.press('Escape');

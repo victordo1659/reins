@@ -79,6 +79,9 @@ describe.skipIf(skip)('W4 D1 the Preferences tab by keyboard', () => {
     expect(await prefsTab.innerText()).toBe('Preferences');
 
     // 2. type and Add: the line shows, the counter says 1 of 50, focus is back in the empty box, the tab label counts
+    // polish: the Add button of an empty box is dimmed by colour but keeps a full-strength border
+    expect(await add.isDisabled()).toBe(true);
+    expect(await add.evaluate((el) => (globalThis as unknown as { getComputedStyle(e: unknown): { opacity: string } }).getComputedStyle(el).opacity)).toBe('1');
     await box.fill('Run tests with vitest.');
     await press(add);
     await row('Run tests with vitest.').waitFor();

@@ -78,6 +78,14 @@ const source = (d: Draft, p: WorkflowPreview | undefined) => {
   return [head, s.status, `${s.turns} ${s.turns === 1 ? 'turn' : 'turns'}`, mmss(s.ms), `$${s.usd.toFixed(2)}${s.unpriced ? ' and unpriced turns' : ''}`, ago(d.createdAt)].join(', ');
 };
 
+/** The folder name in bold and what follows it; the full path is the title. */
+function Where({ target }: { target: string }): JSX.Element {
+  const parts = target.split(/[\\/]/);
+  const at = parts.lastIndexOf('.reins');
+  const from = at > 0 ? at - 1 : Math.max(parts.length - 3, 0);
+  return <span className="memd-path" title={target}>{'...'}/{parts[from] ? <strong>{parts[from]}</strong> : null}/{parts.slice(from + 1).join('/')}</span>;
+}
+
 /** One workflow draft (spec 6.3). Every change is sent 300 ms after typing stops; a reply never replaces the value of the input that has focus. */
 export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
   cwd: string; id: string; onLeave: (how: 'back' | 'discarded') => void; onChanged: () => void; onOpenPlaybook?: (path: string) => void;
@@ -150,7 +158,10 @@ export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
   const byHand = body?.text !== undefined;
   const nameBad = form !== undefined && !NAME.test(form.name);
   const face = (kind: string) => KINDS[kind as keyof typeof KINDS]?.card?.label ?? kind;
-  const tooLong = pre !== undefined && pre.lines.length > 2000 && pre.lines.every((l) => l.op === '+');
+  // the name is set in its own field: its changed line is not a change the user made
+  const shown = (pre?.lines ?? []).filter((l, i) => !(l.op !== '=' && i < 12 && l.line.startsWith('name: ')));
+  const blocker = pre?.diagnostics.find((d) => d.severity === 'error');
+  const tooLong =pre !== undefined && pre.lines.length > 2000 && pre.lines.every((l) => l.op === '+');
   return (
     <div className="memd-draft" onKeyDown={esc}>
       <h3 ref={f.head} tabIndex={-1}>Draft playbook</h3>
@@ -158,21 +169,19 @@ export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
       {f.reply && body && form && (
         <>
           <p className="memd-meta">{source(f.reply.draft, pre)}</p>
-          <div className="memd-fields">
-            <label className="memp-field">Name
-              <input ref={nameEl} value={form.name} readOnly={!open} maxLength={64} aria-invalid={nameBad} onChange={(e) => edit({ name: e.target.value })} />
-            </label>
-            <div role="radiogroup" aria-label="Save to" className="memd-scope">
-              <span>Save to</span>
-              <label><input type="radio" name={`scope-${id}`} checked={form.scope === 'project'} disabled={!open} onChange={() => edit({ scope: 'project' })} /> this project</label>
-              <label><input type="radio" name={`scope-${id}`} checked={form.scope === 'user'} disabled={!open} onChange={() => edit({ scope: 'user' })} /> all my projects</label>
-            </div>
+          <label className="memp-field">Name
+            <input ref={nameEl} value={form.name} readOnly={!open} maxLength={64} aria-invalid={nameBad} onChange={(e) => edit({ name: e.target.value })} />
+          </label>
+          {nameBad && <p className="bad">{NAME_WORDS}</p>}
+          <div role="radiogroup" aria-label="Save to" className="memd-scope">
+            <span>Save to</span>
+            <label><input type="radio" name={`scope-${id}`} checked={form.scope === 'project'} disabled={!open} onChange={() => edit({ scope: 'project' })} /> this project</label>
+            <label><input type="radio" name={`scope-${id}`} checked={form.scope === 'user'} disabled={!open} onChange={() => edit({ scope: 'user' })} /> all my projects</label>
           </div>
+          {pre && <p className="memd-target"><span className="memd-label">Saves to</span><Where target={pre.target} /></p>}
           <label className="memp-field">Task
             <input ref={taskEl} value={form.task} readOnly={!open} maxLength={200} onChange={(e) => edit({ task: e.target.value })} />
           </label>
-          {nameBad && <p className="bad">{NAME_WORDS}</p>}
-          {pre && <p className="memd-target">Saves to {pre.target}</p>}
           {pre && pre.steps.length > 0 && (
             <>
               <p className="memd-sub">Steps</p>
@@ -200,9 +209,12 @@ export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
             />
           ) : pre && (
             tooLong ? <p className="memd-sub">Too long to compare.</p> : (
-              <div role="group" aria-label="Changes" className="memd-diff">
-                {pre.lines.map((l, i) => <div key={i} data-op={l.op}>{`${l.op === '=' ? ' ' : l.op} ${l.line}`}</div>)}
-              </div>
+              <>
+                <p className="memd-sub">Changes from the run</p>
+                <div role="group" aria-label="Changes" className="memd-diff">
+                  {shown.map((l, i) => <div key={i} data-op={l.op}>{`${l.op === '=' ? ' ' : l.op} ${l.line}`}</div>)}
+                </div>
+              </>
             )
           )}
           {pre && pre.diagnostics.length > 0 && (
@@ -216,7 +228,8 @@ export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
             {hand !== undefined && <button type="button" onClick={() => { toEdit.current = true; setHand(undefined); }}>Cancel</button>}
             <span className="memd-grow" />
             {state === 'approved' && pre && onOpenPlaybook && <button type="button" onClick={() => onOpenPlaybook(pre.target)}>Open in editor</button>}
-            {open && <button type="button" disabled={nameBad || hand !== undefined} onClick={() => void approve()}>Approve</button>}
+            {open && blocker && hand === undefined && <span className="bad memd-why">{`Fix the errors first: ${blocker.message}.`}</span>}
+            {open && <button type="button" disabled={nameBad || hand !== undefined} {...(blocker ? { 'aria-disabled': true } : {})} onClick={() => void approve()}>Approve</button>}
             {open && <button type="button" onClick={() => void discard()}>Discard</button>}
           </div>
           <p role="status" tabIndex={-1} ref={f.statusEl} className="memd-status">{f.words}</p>
