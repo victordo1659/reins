@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 // Keeps the server and the app free of the memory backend's name: only packages/server/src/mods/memory-knowl/ may say it (W3 G1).
 // (a) `knowl` (any case) and `@dat999zx` as substrings, comments included. (b) the twelve served category and status words as a
-// whole quoted literal in the five memory files. Limits: a name built at run time or split across lines passes.
+// whole quoted literal in the memory files. Limits: a name built at run time or split across lines passes.
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const OWN = join(root, 'packages', 'server', 'src', 'mods', 'memory-knowl');
@@ -17,6 +17,14 @@ const MEMORY_FILES = [
   'packages/app/src/MemoryPage.tsx',
   'packages/app/src/MemorySettings.tsx',
   'packages/app/src/rows/memory.tsx',
+  'packages/server/src/growth-types.ts',
+  'packages/server/src/drafts.ts',
+  'packages/server/src/curator.ts',
+  'packages/server/src/run-draft.ts',
+  'packages/app/src/PreferencesTab.tsx',
+  'packages/app/src/DraftsTab.tsx',
+  'packages/app/src/DraftPlaybook.tsx',
+  'packages/app/src/rows/draft.tsx',
 ];
 
 // Exact trimmed text per line; a stale entry fails.
@@ -98,7 +106,7 @@ describe('no memory backend name outside packages/server/src/mods/memory-knowl',
     expect({ bad, stale }).toEqual({ bad: [], stale: [] });
   });
 
-  it('the five memory files write no served category or status word as a quoted literal', () => {
+  it('the memory files write no served category or status word as a quoted literal', () => {
     const words = served();
     const bad: string[] = [];
     for (const rel of MEMORY_FILES) {
