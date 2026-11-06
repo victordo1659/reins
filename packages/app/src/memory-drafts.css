@@ -1,0 +1,40 @@
+.memd { display: grid; gap: 10px; align-content: start; }
+.memd h3 { margin: 6px 0 0; flex: none; }
+.memd h3:focus-visible, .memd-draft h3:focus-visible, .memd-status:focus-visible { outline: 2px solid var(--t2); outline-offset: 2px; border-radius: 3px; }
+.memd-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line2); border-radius: 6px; }
+.memd-item { display: flex; align-items: baseline; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.memd-item .memp-title { overflow-wrap: anywhere; }
+.memd-tidy { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.memd-tidy p { margin: 0; color: var(--t2); font-size: 12px; }
+.memd-changes .memd-item { align-items: center; }
+.memd-when { color: var(--t3); font-size: 12px; white-space: nowrap; }
+.memd-ask { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--need); }
+.memd-ask p { margin: 0; }
+.memd-decided summary { cursor: pointer; color: var(--t2); }
+.memd-decided summary:focus-visible { outline: 2px solid var(--t2); outline-offset: 2px; }
+.memd-draft { display: grid; gap: 10px; align-content: start; border: 1px solid var(--line2); border-radius: 6px; padding: 10px 14px; background: var(--raised); }
+.memd-draft h3 { margin: 0; }
+.memd-meta { margin: 0; color: var(--t3); font-size: 12px; }
+.memd-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; }
+.memd-fields .memp-field { flex: 1 1 200px; min-width: 0; }
+.memd-scope { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--t2); }
+.memd-scope label { display: inline-flex; align-items: center; gap: 4px; }
+.memd-target { margin: 0; color: var(--t2); font-size: 12px; overflow-wrap: anywhere; }
+.memd-sub { margin: 0; color: var(--t2); font-size: 12px; }
+.memd-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.memd-step { display: flex; align-items: baseline; gap: 10px; }
+.memd-step label { display: inline-flex; align-items: center; gap: 6px; color: var(--t1); }
+.memd-step.sub { color: var(--t2); }
+.memd-ran { color: var(--t3); font-size: 12px; }
+.memd-diff { border: 1px solid var(--line2); border-radius: 6px; background: var(--sunk); padding: 6px 0; max-height: 40vh; overflow: auto; font-family: var(--mono); font-size: 12px; }
+.memd-diff div { white-space: pre; padding: 0 10px; color: var(--t2); }
+.memd-diff div[data-op="+"] { color: var(--run); background: color-mix(in srgb, var(--run) 12%, transparent); }
+.memd-diff div[data-op="-"] { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.memd-text { width: 100%; min-height: 220px; font-family: var(--mono); font-size: 12px; box-sizing: border-box; }
+.memd-problems { margin: 0; padding-left: 18px; color: var(--bad); }
+.memd-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.memd-grow { flex: 1; }
+.memd-status { margin: 0; min-height: 1em; color: var(--t1); }
+.memd-picks { display: grid; gap: 2px; border: 1px solid var(--line2); border-radius: 6px; padding: 4px 10px; }
+.memd-pick { display: flex; align-items: baseline; gap: 10px; padding: 4px 0; }
+.memd-pick .memp-title { overflow-wrap: anywhere; }

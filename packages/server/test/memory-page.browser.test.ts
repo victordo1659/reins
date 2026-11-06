@@ -66,6 +66,8 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     };
     const idA = await make(folderA);
     await make(folderB);
+    // W4 D2: one note draft is waiting in this project's store; the Drafts tab says so
+    store.putDraft({ id: 'd_0000000c', store: 'fake-store', cwd: folderA, by: 'agent', state: 'open', title: 'Waiting note', createdAt: 1, body: { what: 'note', title: 'Waiting note', text: 'x' } });
     f.items.push(
       { id: 'n_1', kind: 'alpha', title: 'Alpha note', text: 'Alpha text', own: true, byReins: true, status: 'active', updated: '2026-11-03', session: idA, runId: 'ab12cd34' },
       { id: 'n_2', kind: 'beta', title: 'Gamma note', text: 'Gamma text', own: true },
@@ -103,6 +105,10 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     const tabs = page.getByRole('tablist');
     const tab = (name: RegExp) => tabs.getByRole('tab', { name });
     await tabs.waitFor();
+    // W4 D2: the Drafts tab shows its count (the other tabs show none, so the pair holds)
+    await expect.poll(() => tab(/^Drafts/).innerText()).toBe('Drafts 1');
+    expect(await tab(/^Notes/).innerText()).toBe('Notes');
+    expect(await tabs.getByRole('tab').count()).toBe(3);
     expect(await tab(/^Notes/).getAttribute('aria-selected')).toBe('true');
     expect(await tab(/^Preferences/).getAttribute('aria-selected')).toBe('false');
     expect(await tab(/^Notes/).getAttribute('tabindex')).toBe('0');

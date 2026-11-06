@@ -4,13 +4,14 @@ import type { MemoryView } from '@reins/server/memory.js';
 import type { UsageRow } from '@reins/server/growth-types.js';
 import { get, post, put } from './api.js';
 import { PreferencesTab } from './PreferencesTab.js';
+import { DraftsTab } from './DraftsTab.js';
 import './memory-controls.css';
 import './memory-page.css';
 
 type Usage = Pick<UsageRow, 'recalls' | 'lastUsed' | 'useful' | 'notUseful'>;
 type Detail = MemoryItem & { history?: Array<{ at: string; text: string }>; usage?: Usage };
-type TabId = 'notes' | 'preferences';
-const TABS: Array<{ id: TabId; label: string }> = [{ id: 'notes', label: 'Notes' }, { id: 'preferences', label: 'Preferences' }];
+type TabId = 'notes' | 'preferences' | 'drafts';
+const TABS: Array<{ id: TabId; label: string }> = [{ id: 'notes', label: 'Notes' }, { id: 'preferences', label: 'Preferences' }, { id: 'drafts', label: 'Drafts' }];
 
 const pad = (n: number) => String(n).padStart(2, '0');
 /** "Recalled 4 times, last 2026-11-02 14:10. Useful 1, not useful 0." (local time) */
@@ -26,14 +27,19 @@ const POLLS = 30;
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** "What Reins remembers" (spec 6.1). Every kind, status and store word comes from the served data; none is written here. */
-export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill }: {
+export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, draft, onOpenPlaybook }: {
   sessions: Array<{ id: string; cwd: string }>; onSettings: () => void; onOpen: (sessionId: string) => void;
   tab?: 'notes' | 'preferences' | 'drafts';
   fill?: { text: string; from: { sessionId: string; seq: number } };
+  draft?: string;
+  onOpenPlaybook?: (path: string) => void;
 }) {
   const folders = [...new Set(sessions.map((s) => s.cwd))];
-  const [tab, setTab] = useState<TabId>(fill ? 'preferences' : TABS.find((t) => t.id === first)?.id ?? 'notes');
+  const [tab, setTab] = useState<TabId>(draft ? 'drafts' : fill ? 'preferences' : TABS.find((t) => t.id === first)?.id ?? 'notes');
   useEffect(() => { if (fill) setTab('preferences'); }, [fill]);
+  useEffect(() => { if (draft) setTab('drafts'); }, [draft]);
+  const [draftCount, setDraftCount] = useState(0);
+  const [draftTick, setDraftTick] = useState(0);
   const [prefCount, setPrefCount] = useState(0);
   const [prefTick, setPrefTick] = useState(0);
   const tabEls = useRef<Array<HTMLButtonElement | null>>([]);
@@ -116,6 +122,14 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill }: {
     get<{ preferences: unknown[] }>(`/api/memory/preferences?${query}`).then((r) => { if (live) setPrefCount(r.preferences.length); }, () => { if (live) setPrefCount(0); });
     return () => { live = false; };
   }, [prefsOn, cwd, prefTick]);
+
+  // Drafts are listed with memory off too (a playbook draft needs none), so the count waits for a folder only.
+  useEffect(() => {
+    if (cwd === '') { setDraftCount(0); return; }
+    let live = true;
+    get<{ drafts: Array<{ state: string }> }>(`/api/drafts?${query}`).then((r) => { if (live) setDraftCount(r.drafts.filter((d) => d.state === 'open' || d.state === 'applying').length); }, () => { if (live) setDraftCount(0); });
+    return () => { live = false; };
+  }, [cwd, draftTick]);
 
   const isHidden = (id: string) =>moved[id] ?? only.has(id);
   const can = (c: MemoryCan) => view?.health?.can.includes(c) === true;
@@ -282,6 +296,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill }: {
     );
   }
 
+  const n = (id: TabId) => (id === 'preferences' ? prefCount : id === 'drafts' ? draftCount : 0);
   const onTabs = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = TABS.findIndex((t) => t.id === tab);
     const to = e.key === 'ArrowRight' ? (at + 1) % TABS.length : e.key === 'ArrowLeft' ? (at + TABS.length - 1) % TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
@@ -299,7 +314,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill }: {
           <button
             key={t.id} ref={(el) => { tabEls.current[i] = el; }} type="button" role="tab" id={`memp-tab-${t.id}`} className="memp-tab"
             aria-selected={tab === t.id} aria-controls="memp-panel" tabIndex={tab === t.id ? 0 : -1} onClick={() => setTab(t.id)}
-          >{t.id === 'preferences' && prefCount > 0 ? `${t.label} ${prefCount}` : t.label}</button>
+          >{n(t.id) > 0 ? `${t.label} ${n(t.id)}` : t.label}</button>
         ))}
       </div>
       <div role="tabpanel" id="memp-panel" aria-labelledby={`memp-tab-${tab}`} className="memp-panel">
@@ -308,7 +323,9 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill }: {
             <div aria-live="polite">{view?.on && health?.state === 'starting' && state('Starting memory...')}</div>
             {body}
           </>
-        ) : gate ?? <PreferencesTab key={cwd} cwd={cwd} {...(fill ? { fill } : {})} onDone={() => setPrefTick((n) => n + 1)} />}
+        ) : tab === 'drafts' ? (
+          cwd === '' ? state('Start a session to see what Reins remembers in its folder.') : <DraftsTab key={cwd} cwd={cwd} {...(draft ? { open: draft } : {})} {...(onOpenPlaybook ? { onOpenPlaybook } : {})} onDone={() => setDraftTick((k) => k + 1)} />
+        ) : gate ?? <PreferencesTab key={cwd} cwd={cwd} {...(fill ? { fill } : {})} onDone={() => setPrefTick((k) => k + 1)} />}
       </div>
     </main>
   );

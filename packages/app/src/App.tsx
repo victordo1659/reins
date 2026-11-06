@@ -179,6 +179,8 @@ export function App() {
   const [editor, setEditor] = useState<Record<string, EditorState>>({});
   const editorRef = useRef(editor);
   editorRef.current = editor;
+  // Memory > Drafts > [Open in editor] on a folder whose editor state has not loaded yet: applied by the load effect below.
+  const pendingOpen = useRef<{ cwd: string; path: string } | undefined>(undefined);
   const saver = useRef<{ cwd: string; s: ReturnType<typeof makeSaver> } | undefined>(undefined);
   useEffect(() => {
     const flush = () => saver.current?.s.flush();
@@ -206,6 +208,7 @@ export function App() {
       editorRef.current = { ...editorRef.current, [cwd]: merged };
       setEditor(editorRef.current);
       s.ready(merged);
+      if (pendingOpen.current?.cwd === cwd) { const file = pendingOpen.current.path; pendingOpen.current = undefined; onState(cwd, { workflow: file, tab: 'text' }); setTab('text'); }
     });
     return () => { off = true; };
   }, [cwd, kindsReady]);
@@ -259,6 +262,17 @@ export function App() {
     setSelected(id);
     setTab('chat');
     toHash(id);
+  };
+
+  // The session of the folder that holds `file` (any open session for the user's own playbooks), the Playbooks side, the Code tab on that file.
+  const openPlaybook = (file: string) => {
+    const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase();
+    const live = Object.values(st.sessions).filter((s) => s.status !== 'closed');
+    const owner = live.find((s) => norm(file).startsWith(`${norm(s.cwd).replace(/\/$/, '')}/`)) ?? live.find((s) => s.id === selected) ?? live[0];
+    if (!owner) { flash('Open a session first.'); return; }
+    select(owner.id);
+    setSide('playbooks');
+    if (editorRef.current[owner.cwd]) { onState(owner.cwd, { workflow: file, tab: 'text' }); setTab('text'); } else pendingOpen.current = { cwd: owner.cwd, path: file };
   };
 
   const start = async (cwd: string) => {
@@ -367,7 +381,7 @@ export function App() {
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'memory' ? (
-        <MemoryPage sessions={Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd }))} onSettings={() => { if (leave()) setSettings(true); }} onOpen={select} />
+        <MemoryPage sessions={Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd }))} onSettings={() => { if (leave()) setSettings(true); }} onOpen={select} onOpenPlaybook={openPlaybook} />
       ) : sess ? (
         <Chat
           key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
