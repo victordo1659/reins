@@ -323,6 +323,25 @@ export function App() {
     return () => window.removeEventListener('keydown', on);
   }, []);
 
+  // Memory on or off, read at start and when Settings closes (a failure means off): the chat rows show their memory buttons only while it is on.
+  const [memoryOn, setMemoryOn] = useState(false);
+  useEffect(() => {
+    if (!token || settings) return;
+    get<{ on: boolean }>('/api/memory/on').then((r) => setMemoryOn(r.on === true)).catch(() => setMemoryOn(false));
+  }, [token, settings]);
+  // A chat row's button opens the Memory page on a tab: Preferences filled in, or one draft. `back` remembers the button; once the chat shows again it takes the focus back.
+  const [grow, setGrow] = useState<{ sessionId: string; tab: 'preferences' | 'drafts'; fill?: { text: string; from: { sessionId: string; seq: number } }; draft?: string }>();
+  const back = useRef<{ sessionId: string; seq: string; which: string } | undefined>(undefined);
+  useEffect(() => {
+    const b = back.current;
+    if (!b || side !== 'sessions' || selected !== b.sessionId || tab !== 'chat' || settings) return;
+    const h = requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`button[data-grow="${b.which}"][data-seq="${b.seq}"]`);
+      if (el) { el.focus(); back.current = undefined; }
+    });
+    return () => cancelAnimationFrame(h);
+  }, [side, selected, tab, settings]);
+
   if (!token) return <div className="center"><h1>Reins</h1><p>Open the address <code>reins</code> printed.</p></div>;
   if (!ready || !asked) return <div className="center"><p>{reconnecting ? 'Reconnecting…' : 'Loading…'}</p></div>;
   if (firstRun) return <div className="app"><FirstRun cards={firstRun} pack={pack} onLeave={() => setFirstRun(undefined)} /></div>;
@@ -337,7 +356,19 @@ export function App() {
     if (t !== tab) onState(sess.cwd, { tab: t });
   };
 
-  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(false); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(false); setGrow(undefined); if (s !== 'sessions') back.current = undefined; setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const openGrow = (g: NonNullable<typeof grow>, key: { seq: string; which: string } | undefined) => {
+    if (!leave()) return;
+    dirty.current = false;
+    back.current = key ? { sessionId: g.sessionId, ...key } : undefined;
+    setSettings(false); setGrow(g); setSide('memory');
+  };
+  // The button that was pressed carries its own place (D3a's data-grow and data-seq); a Review or Save button does not tell the action its row.
+  const pressed = () => {
+    const b = document.activeElement?.closest<HTMLElement>('button[data-grow]');
+    const seq = b?.getAttribute('data-seq'), which = b?.getAttribute('data-grow');
+    return seq && which ? { seq, which } : undefined;
+  };
   const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
   // What the command bar offers. What does not apply is left out: a playbook needs an idle session, a step needs the Playbook open.
   const commands = (): Cmd[] => {
@@ -381,13 +412,17 @@ export function App() {
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'memory' ? (
-        <MemoryPage sessions={Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd }))} onSettings={() => { if (leave()) setSettings(true); }} onOpen={select} onOpenPlaybook={openPlaybook} />
+        <MemoryPage sessions={Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd })).sort((a, b) => Number(b.id === grow?.sessionId) - Number(a.id === grow?.sessionId))}
+          {...(grow ? { tab: grow.tab, ...(grow.fill ? { fill: grow.fill } : {}), ...(grow.draft ? { draft: grow.draft } : {}) } : {})} onSettings={() => { if (leave()) setSettings(true); }} onOpen={select} onOpenPlaybook={openPlaybook} />
       ) : sess ? (
         <Chat
           key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
           onTab={toTab} slot={slot} problems={probSlot}
           restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
           onDirty={(d) => { dirty.current = d; }} onError={flash}
+          memoryOn={memoryOn}
+          onPrefer={(text, from) => openGrow({ sessionId: from.sessionId, tab: 'preferences', fill: { text, from } }, { seq: String(from.seq), which: 'prefer' })}
+          onOpenDraft={(id) => openGrow({ sessionId: sess.id, tab: 'drafts', draft: id }, pressed())}
           takeRefill={(input) => {
             const r = takeRefill(stRef.current, sess.id, input);
             if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));

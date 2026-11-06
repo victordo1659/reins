@@ -19,10 +19,11 @@ import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pick
 
 export type Provider = { id: string; label: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string }>; models: Array<{ id: string; label: string; window?: number }> };
 
-export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null }: {
+export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, memoryOn, onPrefer, onOpenDraft }: {
   slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; engines?: Engines; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
+  memoryOn?: boolean; onPrefer?: (text: string, from: { sessionId: string; seq: number }) => void; onOpenDraft?: (id: string) => void;
 }) {
   const base = `/api/sessions/${sess.id}`;
   const log = useRef<HTMLDivElement>(null);
@@ -91,6 +92,9 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
   const act: Actions = {
     answer: async (questionId, answer) => { await post(`${base}/answer`, { questionId, answer }); },
     resume: (runId) => { post(`${base}/resume`, { runId }).catch((e) => onError(e.message)); },
+    saveRun: (runId) => { post<{ draft: { id: string } }>('/api/drafts', { cwd: sess.cwd, sessionId: sess.id, runId }).then((r) => onOpenDraft?.(r.draft.id)).catch((e) => onError(e.message)); },
+    prefer: (text, seq) => onPrefer?.(text, { sessionId: sess.id, seq }),
+    openDraft: (id) => onOpenDraft?.(id),
   };
 
   // Blocks ↗ on a knot: the Blocks tab shows that step of that run (TextTab checks the run is still the newest and the file still matches)
@@ -154,7 +158,7 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(engines, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <Feed memoryOn={memoryOn} runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(engines, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;

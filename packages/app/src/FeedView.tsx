@@ -73,7 +73,7 @@ const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, 
   && a.k.running === b.k.running && a.k.end === b.k.end && a.k.why === b.k.why && a.k.cost === b.k.cost
   && a.k.tools.count === b.k.tools.count && a.newest === b.newest && a.k.beads.length === b.k.beads.length
   && a.k.beads.every((r, i) => r === b.k.beads[i] && a.ctx.card?.get(r.seq)?.state === b.ctx.card?.get(r.seq)?.state && a.ctx.card?.get(r.seq)?.landed === b.ctx.card?.get(r.seq)?.landed)
-  && a.ctx.thinking?.now === b.ctx.thinking?.now && a.ctx.sess.calls === b.ctx.sess.calls && a.ctx.sess.answers === b.ctx.sess.answers && a.ctx.sess.closed === b.ctx.sess.closed);
+  && a.ctx.thinking?.now === b.ctx.thinking?.now && a.ctx.sess.calls === b.ctx.sess.calls && a.ctx.sess.answers === b.ctx.sess.answers && a.ctx.sess.closed === b.ctx.sess.closed && a.ctx.memoryOn === b.ctx.memoryOn);
 
 function Strand({ s, run, ctx, open, onToggle, onBlock }: {
   s: Run; run: RunView; ctx: BeadCtx; open: Record<string, boolean>; onToggle(key: string, next: boolean): void; onBlock(runId: string, step: string): void;
@@ -115,10 +115,10 @@ const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceP
 };
 
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
-export function Feed({ f, sess, run, act, thinking, calm, runLine, open, onToggle, onBlock, logRef, onScroll }: {
+export function Feed({ f, sess, run, act, thinking, calm, runLine, open, onToggle, onBlock, logRef, onScroll, memoryOn }: {
   f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;
   onBlock(runId: string, step: string): void; calm?: string; runLine?: boolean; // runLine: the run line shows, so the Now button hides (the status stays)
-  logRef: RefObject<HTMLDivElement | null>; onScroll(e: UIEvent<HTMLDivElement>): void;
+  logRef: RefObject<HTMLDivElement | null>; onScroll(e: UIEvent<HTMLDivElement>): void; memoryOn?: boolean | undefined;
 }) {
   const seenSeq = useRef(sess.lastSeq);
   const animated = useRef(new Set<number>());
@@ -127,9 +127,10 @@ export function Feed({ f, sess, run, act, thinking, calm, runLine, open, onToggl
   const stable = useMemo(() => ({
     onToggle: (key: string, next: boolean) => handlers.current.onToggle(key, next),
     onBlock: (runId: string, step: string) => handlers.current.onBlock(runId, step),
-    act: { answer: (qid: string, answer: string) => handlers.current.act.answer(qid, answer), resume: (rid: string) => handlers.current.act.resume(rid) },
+    act: { answer: (qid: string, answer: string) => handlers.current.act.answer(qid, answer), resume: (rid: string) => handlers.current.act.resume(rid),
+      saveRun: (rid: string) => handlers.current.act.saveRun?.(rid), prefer: (text: string, seq: number) => handlers.current.act.prefer?.(text, seq), openDraft: (did: string) => handlers.current.act.openDraft?.(did) },
   }), []);
-  const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
+  const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking, memoryOn: memoryOn === true }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
   const now = f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';
   const count = f.now && run.thinking !== undefined ? ` · ${thinkingWords(run.thinking)}` : ''; // visible only: it changes at every burst, so it stays out of the live region
   const jump = () => {
