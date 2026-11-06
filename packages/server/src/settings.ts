@@ -66,6 +66,14 @@ export const SETTINGS = {
   'memory.idleMinutes': { default: 30, valid: Number.isInteger },
   'memory.maxProjects': { default: 4, valid: Number.isInteger },
   'memory.storeRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  // Memory (W4): preferences, playbook drafts after a chat run, and the tidy pass. Numbers are read through readMemory, which clamps.
+  'memory.prefTokens': { default: 300, valid: Number.isInteger },
+  'memory.draftRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'memory.curator': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'memory.staleDays': { default: 14, valid: Number.isInteger },
+  'memory.hideDays': { default: 30, valid: Number.isInteger },
+  'memory.notUseful': { default: 2, valid: Number.isInteger },
+  'memory.tidyHours': { default: 24, valid: Number.isInteger },
 };
 
 export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: K): (typeof SETTINGS)[K]['default'] {
@@ -79,8 +87,12 @@ export const editCap = (db: Store): number => Math.min(Math.max(readSetting(db, 
 export const MEMORY_RANGES = {
   'memory.alwaysTokens': [0, 1000], 'memory.turnTokens': [0, 4000], 'memory.recallItems': [0, 10],
   'memory.timeoutMs': [200, 10_000], 'memory.idleMinutes': [1, 1440], 'memory.maxProjects': [1, 16],
+  'memory.prefTokens': [0, 1000], 'memory.staleDays': [1, 365], 'memory.hideDays': [2, 730], 'memory.notUseful': [0, 10], 'memory.tidyHours': [1, 720],
 } as const;
-export interface MemoryCore { on: boolean; scope: 'project'; alwaysTokens: number; turnTokens: number; recallItems: number; timeoutMs: number; idleMinutes: number; maxProjects: number; storeRuns: boolean }
+export interface MemoryCore {
+  on: boolean; scope: 'project'; alwaysTokens: number; turnTokens: number; recallItems: number; timeoutMs: number; idleMinutes: number; maxProjects: number; storeRuns: boolean;
+  prefTokens: number; draftRuns: boolean; curator: boolean; staleDays: number; hideDays: number; notUseful: number; tidyHours: number;
+}
 const clampMemory = (store: Store, key: keyof typeof MEMORY_RANGES): number => {
   const [lo, hi] = MEMORY_RANGES[key];
   return Math.min(Math.max(readSetting(store, key), lo), hi);
@@ -91,11 +103,13 @@ export function readMemory(db: Store): MemoryCore {
     on: readSetting(db, 'memory.on'), scope: readSetting(db, 'memory.scope'), storeRuns: readSetting(db, 'memory.storeRuns'),
     alwaysTokens: clampMemory(db, 'memory.alwaysTokens'), turnTokens: clampMemory(db, 'memory.turnTokens'), recallItems: clampMemory(db, 'memory.recallItems'),
     timeoutMs: clampMemory(db, 'memory.timeoutMs'), idleMinutes: clampMemory(db, 'memory.idleMinutes'), maxProjects: clampMemory(db, 'memory.maxProjects'),
+    prefTokens: clampMemory(db, 'memory.prefTokens'), draftRuns: readSetting(db, 'memory.draftRuns'), curator: readSetting(db, 'memory.curator'),
+    staleDays: clampMemory(db, 'memory.staleDays'), hideDays: clampMemory(db, 'memory.hideDays'), notUseful: clampMemory(db, 'memory.notUseful'), tidyHours: clampMemory(db, 'memory.tidyHours'),
   };
 }
 /** Undefined when `key` is a core memory setting and `value` is allowed; else the words that refuse it. */
 export function memoryRefusal(key: string, value: unknown): string | undefined {
-  if (key === 'memory.on' || key === 'memory.storeRuns') return typeof value === 'boolean' ? undefined : `${key} takes true or false.`;
+  if (key === 'memory.on' || key === 'memory.storeRuns' || key === 'memory.draftRuns' || key === 'memory.curator') return typeof value === 'boolean' ? undefined : `${key} takes true or false.`;
   if (key === 'memory.scope') return value === 'project' ? undefined : 'memory.scope takes only project.';
   if (!Object.hasOwn(MEMORY_RANGES, key)) return 'key must be a memory setting.';
   const [lo, hi] = MEMORY_RANGES[key as keyof typeof MEMORY_RANGES];

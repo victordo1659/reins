@@ -1,5 +1,9 @@
 // W3 B1: the core memory settings. Numbers are read through readMemory, which clamps; memoryRefusal says why a PUT is refused.
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { folderKey } from '../src/growth-types.js';
 import { MEMORY_RANGES, memoryRefusal, readMemory } from '../src/settings.js';
 import type { Store } from '../src/store.js';
 
@@ -9,7 +13,7 @@ const field = (k: string) => k.slice('memory.'.length) as keyof ReturnType<typeo
 
 describe('readMemory', () => {
   it('an empty store reads as the defaults', () => {
-    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true });
+    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24 });
   });
 
   it('a stored number outside its range is clamped to the edge', () => {
@@ -23,6 +27,18 @@ describe('readMemory', () => {
 
   it('a stored value of the wrong type reads as the default', () => {
     expect(readMemory(fake({ 'memory.on': 'yes', 'memory.turnTokens': '5' }))).toMatchObject({ on: true, turnTokens: 1200 });
+  });
+});
+
+describe('folderKey', () => {
+  const fold = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  it('is the real path of a folder, and a missing path as written', () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-fk-'));
+    try {
+      expect(folderKey(d)).toBe(fold(fs.realpathSync.native(d)));
+      const gone = path.join(d, 'Gone');
+      expect(folderKey(gone)).toBe(fold(gone));
+    } finally { fs.rmSync(d, { recursive: true, force: true }); }
   });
 });
 
@@ -52,6 +68,28 @@ describe('memoryRefusal', () => {
     expect(memoryRefusal('memory.storeRuns', 'no')).toBe('memory.storeRuns takes true or false.');
     expect(memoryRefusal('memory.scope', 'project')).toBeUndefined();
     expect(memoryRefusal('memory.scope', 'global')).toBe('memory.scope takes only project.');
+  });
+
+  it('the W4 numbers are in MEMORY_RANGES with their edges', () => {
+    expect(MEMORY_RANGES['memory.prefTokens']).toEqual([0, 1000]);
+    expect(MEMORY_RANGES['memory.staleDays']).toEqual([1, 365]);
+    expect(MEMORY_RANGES['memory.hideDays']).toEqual([2, 730]);
+    expect(MEMORY_RANGES['memory.notUseful']).toEqual([0, 10]);
+    expect(MEMORY_RANGES['memory.tidyHours']).toEqual([1, 720]);
+  });
+
+  it('the W4 booleans take true or false only', () => {
+    for (const k of ['memory.draftRuns', 'memory.curator']) {
+      expect(memoryRefusal(k, true), k).toBeUndefined();
+      expect(memoryRefusal(k, false), k).toBeUndefined();
+    }
+    expect(memoryRefusal('memory.draftRuns', 1)).toBe('memory.draftRuns takes true or false.');
+    expect(memoryRefusal('memory.curator', 'yes')).toBe('memory.curator takes true or false.');
+  });
+
+  it('a stored W4 boolean is read, a wrong type reads as the default', () => {
+    expect(readMemory(fake({ 'memory.draftRuns': false, 'memory.curator': false }))).toMatchObject({ draftRuns: false, curator: false });
+    expect(readMemory(fake({ 'memory.draftRuns': 'no' }))).toMatchObject({ draftRuns: true });
   });
 
   it('a key that is not a core memory setting', () => {

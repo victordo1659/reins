@@ -60,6 +60,8 @@ export interface EngineHost {
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   /** What a CLI host adds to its settings and MCP config for this session (memory hooks, 7.2). None: nothing. */
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
+  /** G12. `on` is read on every request; `send` resolves the words the tool returns. None: no Remember tool. */
+  propose?: { on(): boolean; send(d: { title: string; text: string }): Promise<{ words: string; isError?: true }> };
 }
 
 /** The question a protocol wants answered before it starts a process in a folder, and what to say when it is not. */
@@ -150,16 +152,20 @@ export interface MemoryItem {
   /** Present on `get` only. */
   status?: string; updated?: string; source?: string; agent?: string; runId?: string; session?: string;
   paths?: string[];
+  /** The backend's word for "recall leaves this out because the user hid it". */
+  hidden?: boolean;
+  /** True only for the status `hide(false)` writes. The tidy pass proposes nothing else. */
+  live?: boolean;
 }
+export type MemoryPurpose = 'outcome' | 'note';
 export interface MemoryWrite {
-  /** The backend picks the kind and the provenance for a purpose. */
-  purpose: 'outcome';
+  /** The backend picks the kind and the provenance for a purpose. Reins sends `note` only when `can` has 'note'. */
+  purpose: MemoryPurpose;
   title: string; text: string; paths?: string[];
-  /** The text holds an agent's words (not only facts Reins measured). */
   inferred: boolean;
-  by: { session: string; agent?: string; runId?: string; workflow: string };
+  by: { session: string; agent?: string; runId?: string; workflow?: string };
 }
-export type MemoryCan = 'pack' | 'recall' | 'write' | 'edit' | 'hide' | 'feedback' | 'history';
+export type MemoryCan = 'pack' | 'recall' | 'write' | 'edit' | 'hide' | 'feedback' | 'history' | 'note';
 export interface MemoryHealth {
   state: 'starting' | 'ready' | 'error' | 'unsupported' | 'stopped';
   /** One line for the user when not ready. */
@@ -173,6 +179,8 @@ export interface MemoryHealth {
   statuses: string[];
   /** The project injects its own standing notes: the service sends no standing tier. */
   skipStanding?: true;
+  /** An opaque key of the store this folder resolves to, served on every answer whatever the state; two folders of one project give the same key. */
+  store?: string;
 }
 export interface MemorySetting {
   key: string; label: string;
@@ -203,7 +211,7 @@ export interface MemoryBackend {
   recall(scope: MemoryScope, q: { text: string; limit: number }, signal: AbortSignal): Promise<MemoryItem[]>;
   list(scope: MemoryScope, q: { text?: string; kind?: string; hidden?: boolean; byReins?: boolean; limit: number }): Promise<MemoryItem[]>;
   get(scope: MemoryScope, id: string): Promise<(MemoryItem & { history?: Array<{ at: string; text: string }> }) | undefined>;
-  write(scope: MemoryScope, w: MemoryWrite): Promise<{ id: string; kind: string } | { skipped: string }>;
+  write(scope: MemoryScope, w: MemoryWrite): Promise<{ id: string; kind: string; duplicate?: true } | { skipped: string }>;
   edit(scope: MemoryScope, id: string, patch: { title?: string; text?: string; kind?: string }): Promise<void>;
   hide(scope: MemoryScope, id: string, hidden: boolean): Promise<void>;
   feedback?(scope: MemoryScope, id: string, f: { useful: boolean }): Promise<void>;
