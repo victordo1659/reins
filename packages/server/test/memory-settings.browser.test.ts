@@ -140,6 +140,63 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     expect(await backend.getByRole('combobox', { name: 'Mode' }).isDisabled()).toBe(true);
     expect(await backend.getByRole('textbox', { name: 'Program' }).isDisabled()).toBe(false);
 
+    // 8. W4: the preference budget, the draft switch, the Tidy group and the cost line
+    const costSeen = () => page.waitForResponse((r) => r.url().includes('/api/memory/cost'));
+    let seen = costSeen();
+    await page.reload();
+    await openSettings();
+    await seen;
+    const pref = mem.getByRole('spinbutton', { name: 'Preferences per reply' });
+    await pref.waitFor();
+    await page.evaluate('new Promise((r) => requestAnimationFrame(() => r(0)))');
+    expect(await mem.getByText(/^Notes sent in open sessions/).count()).toBe(0);   // no tokens sent yet: no line
+    expect(await pref.inputValue()).toBe('300');
+    await pref.fill('5000');
+    await pref.blur();
+    await mem.getByText('memory.prefTokens takes a whole number from 0 to 1000.').waitFor();
+    await vi.waitFor(async () => expect(await pref.inputValue()).toBe('300'));
+    expect((await view()).core.prefTokens).toBe(300);
+    const draftBox = mem.getByRole('checkbox', { name: 'Offer a draft playbook after a chat run that passed a check' });
+    expect(await draftBox.isChecked()).toBe(true);
+    await draftBox.uncheck();
+    await vi.waitFor(async () => expect((await view()).core.draftRuns).toBe(false));
+    const tidy = mem.getByRole('group', { name: 'Tidy' });
+    const auto = tidy.getByRole('checkbox', { name: 'Tidy on its own' });
+    expect(await auto.isChecked()).toBe(true);
+    await auto.uncheck();
+    await vi.waitFor(async () => expect((await view()).core.curator).toBe(false));
+    await auto.check();
+    await vi.waitFor(async () => expect((await view()).core.curator).toBe(true));
+    const TIDY: [string, string, number, number, number][] = [
+      ['Not used after (days)', 'staleDays', 14, 1, 365],
+      ['Propose hiding after (days)', 'hideDays', 30, 2, 730],
+      ['Not useful clicks', 'notUseful', 2, 0, 10],
+      ['At most every (hours)', 'tidyHours', 24, 1, 720],
+    ];
+    for (const [label, key, dflt, lo, hi] of TIDY) {
+      const box = tidy.getByRole('spinbutton', { name: label });
+      expect(await box.inputValue()).toBe(String(dflt));
+      await box.fill(String(hi + 1));
+      await box.blur();
+      await mem.getByText(`memory.${key} takes a whole number from ${lo} to ${hi}.`).waitFor();
+      await vi.waitFor(async () => expect(await box.inputValue()).toBe(String(dflt)));
+      expect((await view()).core[key]).toBe(dflt);
+      await box.fill(String(hi));
+      await box.blur();
+      await vi.waitFor(async () => expect((await view()).core[key]).toBe(hi));
+      await vi.waitFor(async () => expect(await box.inputValue()).toBe(String(hi)));
+    }
+    // the cost line: two open sessions with memory rows, one whose model has no price
+    const other = await (await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: auth, body: JSON.stringify({ cwd: folder, engine: 'claude-code', model: 'claude-no-price-9' }) })).json() as { id: string };
+    const sent = (sid: string, tokens: number) => store!.appendLog(sid, { type: 'memory', data: { op: 'recall', by: 'reins', backend: 'fake-memory', tokens, items: [] } });
+    sent(id, 1000);
+    sent(id, 2000);
+    sent(other.id, 500);
+    seen = costSeen();
+    await page.reload();
+    await openSettings();
+    await seen;
+    await mem.getByText('Notes sent in open sessions: about 3,500 tokens, about $0.006 (2 sessions; 1 has no known price).', { exact: true }).waitFor();
     // 2. the switch off PUTs memory.on false
     fake.health = { state: 'ready', can: [], kinds: [], statuses: [] };
     await page.reload();

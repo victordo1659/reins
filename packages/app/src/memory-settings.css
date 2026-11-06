@@ -16,3 +16,6 @@
 .mset-box { background: var(--sunk); border: 1px solid var(--line); border-radius: 5px; padding: 6px 10px; }
 .mset-box p { margin: 0; }
 .mset-box pre { margin: 4px 0 0; white-space: pre-wrap; }
+.mset-tidy { display: grid; gap: 8px; margin: 0; padding: 8px 12px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.mset-tidy legend { padding: 0 4px; color: var(--t1); font-weight: 600; }
+.mset-cost { margin: 0; padding: 0; }

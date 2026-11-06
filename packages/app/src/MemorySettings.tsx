@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { MemoryView } from '@reins/server/memory.js';
+import type { MemoryCost } from '@reins/server/growth-types.js';
 import { ApiError, get, post, put } from './api.js';
+import { usdText } from './BlockPanel.js';
 import './memory-controls.css';
 import './memory-settings.css';
 
@@ -11,7 +13,22 @@ const NUMBERS = [
   ['memory.turnTokens', 'Tokens per reply'],
   ['memory.recallItems', 'Notes per reply'],
   ['memory.alwaysTokens', 'Standing tokens'],
+  ['memory.prefTokens', 'Preferences per reply'],
 ] as const;
+
+/** The tidy numbers: the key, its label (the range words come from the server). */
+const TIDY = [
+  ['memory.staleDays', 'Not used after (days)'],
+  ['memory.hideDays', 'Propose hiding after (days)'],
+  ['memory.notUseful', 'Not useful clicks'],
+  ['memory.tidyHours', 'At most every (hours)'],
+] as const;
+
+const costText = (c: MemoryCost) => {
+  const n = (x: number) => x.toLocaleString('en-US');
+  const price = c.unpriced > 0 ? `; ${c.unpriced} ${c.unpriced === 1 ? 'has' : 'have'} no known price` : '';
+  return `Notes sent in open sessions: about ${n(c.tokens)} tokens${c.usd === undefined ? '' : `, about $${usdText(Math.round(c.usd * 1e4) / 1e4)}`} (${c.sessions} ${c.sessions === 1 ? 'session' : 'sessions'}${price}).`;
+};
 
 /** Settings > Memory. Everything below the app's own labels is read from GET /api/memory. */
 export function MemorySettings() {
@@ -19,10 +36,12 @@ export function MemorySettings() {
   const [problem, setProblem] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [result, setResult] = useState<{ words: string; lines?: string[] } | undefined>();
+  const [cost, setCost] = useState<MemoryCost | undefined>();
   const load = async () => {
     try { setView(await get<MemoryView>('/api/memory')); } catch (e) { setProblem(sayErr(e)); }
   };
   useEffect(() => { void load(); }, []);
+  useEffect(() => { get<MemoryCost>('/api/memory/cost').then(setCost, () => undefined); }, []);
   if (!view) return problem ? <p className="ferr" role="alert">{problem}</p> : null;
 
   const save = async (key: string, value: unknown) => {
@@ -43,8 +62,15 @@ export function MemorySettings() {
     await load();
   };
 
+  const numberField = ([key, label]: readonly [string, string]) => (
+    <label key={key} className="ffield">{label}
+      <input type="number" aria-label={label} value={drafts[key] ?? String(view.core[key.slice(7) as keyof typeof view.core])}
+        onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
+        onBlur={() => { if (drafts[key] !== undefined) void save(key, Number(drafts[key])); }} />
+    </label>
+  );
   const b = view.backend;
-  const set = (key: string) => view.settings.find((s) => s.key === key);
+  const set =(key: string) => view.settings.find((s) => s.key === key);
   const header = !b ? (view.words ?? '') : view.health ? [b.label, view.health.state, view.health.version].filter(Boolean).join(' . ') : b.label;
   const shown = view.settings.filter((s) => !s.shownWith || Boolean(set(s.shownWith)?.value));
   const broken = view.health?.state === 'error';
@@ -60,15 +86,16 @@ export function MemorySettings() {
       {view.on && (
         <>
           <div className="mset-fields">
-            {NUMBERS.map(([key, label]) => (
-              <label key={key} className="ffield">{label}
-                <input type="number" aria-label={label} value={drafts[key] ?? String(view.core[key.slice(7) as keyof typeof view.core])}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
-                  onBlur={() => { if (drafts[key] !== undefined) void save(key, Number(drafts[key])); }} />
-              </label>
-            ))}
+            {NUMBERS.map(numberField)}
           </div>
           <label><input type="checkbox" checked={view.core.storeRuns} onChange={(e) => void save('memory.storeRuns', e.target.checked)} /> Write a note when a playbook finishes well</label>
+          <label><input type="checkbox" checked={view.core.draftRuns} onChange={(e) => void save('memory.draftRuns', e.target.checked)} /> Offer a draft playbook after a chat run that passed a check</label>
+          <fieldset className="mset-tidy">
+            <legend>Tidy</legend>
+            <label><input type="checkbox" checked={view.core.curator} onChange={(e) => void save('memory.curator', e.target.checked)} /> Tidy on its own</label>
+            <div className="mset-fields">{TIDY.map(numberField)}</div>
+          </fieldset>
+          {cost && cost.tokens > 0 && <p className="hint mset-cost">{costText(cost)}</p>}
           <div className="mset-backend">
             <div className="mset-bhead">{header}</div>
             {view.health?.words && <p className={broken ? 'bad' : 'hint'}>{view.health.words}</p>}
