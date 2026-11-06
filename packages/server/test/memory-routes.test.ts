@@ -294,7 +294,7 @@ describe('tidy and ledger routes', () => {
 });
 
 describe('the auto tidy (G18)', () => {
-  it('a new session of a store with old usage makes one pass and one hide draft; the next session of the folder makes none; a backend that is not ready gives a skipped report and no get', async () => {
+  it('a new session of a store with old usage makes one pass and one hide draft; the next session of the folder makes none; a backend that is not ready records no report and asks no note', async () => {
     const f = fakeMemory({ items: [...NOTES] });
     const w = await boot([TURN], { memory: f.factory });
     seedUsage(w, 'fake-store');
@@ -309,8 +309,13 @@ describe('the auto tidy (G18)', () => {
     f.health = { ...f.health, state: 'stopped' };
     f.store = () => 'new-store';
     seedUsage(w, 'new-store');
+    const asked = called(f, 'health').length;
     await w.session({ cwd: tmpDir() });
-    await until(() => (w.store.getSetting(tidyKey('new-store')) as { report?: { skipped?: string } } | undefined)?.report?.skipped !== undefined);
+    await until(() => called(f, 'health').length > asked);
+    // N3: the pass answered not ready, so it records no report (it has settled once the I/O queue turns twice)
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    expect(w.store.getSetting(tidyKey('new-store'))).toBeUndefined();
     expect(called(f, 'get')).toHaveLength(gets);
     expect(hideDrafts(w, 'new-store')).toHaveLength(0);
   });

@@ -326,3 +326,16 @@ describe('W4: propose and the automatic draft (C1)', () => {
     expect(x.rows('draft')).toEqual([]);
   });
 });
+describe('N5 messages Reins wrote', () => {
+  it('a message sent with by reins carries it in the row, plain and tagged; one from the user does not', async () => {
+    const x = setup([{}, {}]);
+    x.s.message('Fix the failing step', [], 'reins');
+    await x.s.idle();
+    x.s.message('thanks');
+    await x.s.idle();
+    expect(x.data('message').map((m) => [m.text, m.by])).toEqual([['Fix the failing step', 'reins'], ['thanks', undefined]]);
+    const y = setup([{}]);
+    expect(y.s.message('Plan it', [{ tag: 'read-only' }], 'reins')).toEqual({ ok: true });
+    expect(y.data('message')).toMatchObject([{ text: 'Plan it', by: 'reins' }]);
+  });
+});

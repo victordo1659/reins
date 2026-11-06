@@ -57,6 +57,8 @@ describe('turns', () => {
     const mem = createMemory({ store, found: { words: 'No memory mod is installed.' }, host: host(), openCwds: () => [cwd] });
     expect(await mem.beforeTurn(turn())).toBe(TEXT);
     expect(logged).toEqual([]);
+    expect(mem.installed()).toBe(false);
+    expect(make().mem.installed()).toBe(true);
     const v = await mem.view();
     expect(v.backend).toBeNull();
     expect(v.words).toBe('No memory mod is installed.');

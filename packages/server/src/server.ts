@@ -264,7 +264,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children }),
     ...(o.redactor ? { redactor: o.redactor } : {}), openCwds,
   });
-  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds });
+  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory, installed: memory.installed } : {}), openCwds });
   drafts.boot();
   const machine = o.machine ?? createSampler({
     clock: Date.now, cpus: realCpus, freeBytes: os.freemem, totalBytes: os.totalmem,
@@ -308,7 +308,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     send: (sessionId, text) => {
       const s = sessions.get(sessionId);
       if (!s) return 'The task session is gone.';
-      const a = s.message(text);
+      const a = s.message(text, [], 'reins');
       return a.ok ? undefined : a.error;
     },
     plan: (run, t, text, planner) => planOf(run, t, text, planner),
@@ -491,7 +491,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
     o.store.updateSession(sessionId, { autoApprove: fresh.approve === 'fence' || !!(task && o.store.getSession(task.sessionId)?.autoApprove) });
     const s = sessions.get(sessionId);
-    const a = s?.message(text, [{ tag: 'read-only' }]);
+    const a = s?.message(text, [{ tag: 'read-only' }], 'reins');
     return a?.ok ? { sessionId } : { error: a?.error ?? 'The planner session is gone.' };
   }
 

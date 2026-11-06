@@ -1133,9 +1133,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
 
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
-  function startPlain(text: string, fromCards: boolean): Ack {
+  function startPlain(text: string, fromCards: boolean, by?: 'reins'): Ack {
     begin();
-    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}) });
+    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}) });
     start(() => plainLoop(text));
     return OK;
   }
@@ -1154,7 +1154,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return OK;
   }
 
-  function message(text: string, tags: Tag[] = []): Ack {
+  /** by marks a message Reins wrote itself (a fix request, a planner brief): it is not the user's own words. */
+  function message(text: string, tags: Tag[] = [], by?: 'reins'): Ack {
     if (closingP) return closingAck();
     const gone = providerGone();
     if (gone) return gone;
@@ -1167,7 +1168,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // The generated workflow file would hold the key in plain text.
       if (deps.redactor?.has(t.text)) return bad(KEY_IN_WORKFLOW);
       begin();
-      log('message', { role: 'user', text, tags });
+      log('message', { role: 'user', text, tags, ...(by ? { by } : {}) });
       start(async () => {
         const carry = await taggedRun(t);
         if (carry) await plainLoop(carry, true);
@@ -1175,7 +1176,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       return OK;
     }
     if (busy) { route(text, 'steer'); return OK; }
-    return startPlain(text, false);
+    return startPlain(text, false, by);
   }
 
   function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {

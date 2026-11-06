@@ -65,6 +65,8 @@ export interface MemoryView {
 export type Refused = { error: string };
 export interface MemoryService extends SessionMemory, GrowthMemory {
   warm(cwd: string): void;
+  /** False when no memory mod could be opened (no backend at all). */
+  installed(): boolean;
   view(cwd?: string): Promise<MemoryView>;
   putSetting(key: string, value: unknown): Promise<string | undefined>;
   items(cwd: string, q: { text?: string; kind?: string; hidden?: boolean; byReins?: boolean; limit: number }): Promise<{ items: MemoryItem[]; more: boolean } | Refused>;
@@ -82,6 +84,8 @@ const ROUTE_MS = 10_000;
 const START_MS = 30_000;
 const MAX_ITEMS = 25;
 const MAX_TEXT = 8_000;
+// The text an edit's undo puts back: the most an edit of a note may hold (PUT takes 20,000).
+const MAX_BEFORE = 20_000;
 const MAX_REPLY = 16 * 1024;
 const FINISH_TAIL = 'When you finish this step, end your reply with exactly one line:';
 const STORE_MS = 2_000;
@@ -273,6 +277,8 @@ export function createMemory(o: {
   const addRow = (key: StoreKey, r: Pick<LedgerRow, 'op' | 'id' | 'title' | 'by'> & Partial<Pick<LedgerRow, 'before' | 'draftId'>>): void => {
     try { store.addLedger({ at: clock(), store: key, ...r }); } catch { /* a row that cannot be written does not undo the change */ }
   };
+  // Two undo calls on one change at once: the second finds it taken.
+  const undoing = new Set<number>();
   const ledgerOp = (hidden: boolean): LedgerOp => (hidden ? 'hide' : 'show');
   // Fire and forget after a reply is built: the L1 items sent, and every usage row whose title is an L0 line.
   const recordUse = async (cwd: string, l1: Array<{ id?: string; title: string }>, l0: Set<string>): Promise<void> => {
@@ -597,7 +603,7 @@ export function createMemory(o: {
       });
       if ('error' in r) return r.error;
       const was = r.value;
-      addRow(await storeOf(cwd), { op: 'edit', id, title: red(patch.title ?? was?.title ?? id), by: 'user', ...(was ? { before: { title: cut(red(was.title), 200), text: cut(red(was.text), MAX_TEXT), kind: red(was.kind) } } : {}) });
+      addRow(await storeOf(cwd), { op: 'edit', id, title: red(patch.title ?? was?.title ?? id), by: 'user', ...(was && was.text.length <= MAX_BEFORE ? { before: { title: cut(red(was.title), 200), text: red(was.text), kind: red(was.kind) } } : {}) });
       return undefined;
     },
 
@@ -645,6 +651,7 @@ export function createMemory(o: {
     },
 
     on: () => readMemory(store).on,
+    installed: () => !!backend,
     storeOf,
 
     async remember(cwd, w, by) {
@@ -720,31 +727,35 @@ export function createMemory(o: {
     },
 
     async undo(cwd, seq) {
-      const no = refusal(cwd);
-      if (no) return no.error;
-      const key = await storeOf(cwd);
-      const row = store.getLedger(seq);
-      if (!row || row.store !== key) return NO_CHANGE;
-      if (row.undone !== undefined && row.undone !== null) return UNDONE;
-      const can = row.op === 'edit' && !row.before ? 'There is nothing to put back.' : undefined;
-      if (can) return can;
-      let words: string | undefined;
-      if (store.getPref(row.id)?.store === key) {
-        if (row.op === 'edit') { const r = await svc.editPref(cwd, row.id, row.before!.text); words = 'error' in r ? r.error : undefined; }
-        else words = await svc.hidePref(cwd, row.id, row.op !== 'hide');
-      } else {
-        const g = await route(cwd, (b) => b.get({ cwd }, row.id));
-        if ('error' in g) return g.error;
-        if (!g.value) return GONE;
-        if (row.op === 'edit') words = await svc.edit(cwd, row.id, { title: row.before!.title, text: row.before!.text, kind: row.before!.kind });
-        else {
-          words = await svc.hide(cwd, row.id, row.op !== 'hide');
-          if (!words && row.op === 'hide') await svc.keepUsage(cwd, [row.id]);
+      if (undoing.has(seq)) return UNDONE;
+      undoing.add(seq);
+      try {
+        const no = refusal(cwd);
+        if (no) return no.error;
+        const key = await storeOf(cwd);
+        const row = store.getLedger(seq);
+        if (!row || row.store !== key) return NO_CHANGE;
+        if (row.undone !== undefined && row.undone !== null) return UNDONE;
+        const can = row.op === 'edit' && !row.before ? 'There is nothing to put back.' : undefined;
+        if (can) return can;
+        let words: string | undefined;
+        if (store.getPref(row.id)?.store === key) {
+          if (row.op === 'edit') { const r = await svc.editPref(cwd, row.id, row.before!.text); words = 'error' in r ? r.error : undefined; }
+          else words = await svc.hidePref(cwd, row.id, row.op !== 'hide');
+        } else {
+          const g = await route(cwd, (b) => b.get({ cwd }, row.id));
+          if ('error' in g) return g.error;
+          if (!g.value) return GONE;
+          if (row.op === 'edit') words = await svc.edit(cwd, row.id, { title: row.before!.title, text: row.before!.text, kind: row.before!.kind });
+          else {
+            words = await svc.hide(cwd, row.id, row.op !== 'hide');
+            if (!words && row.op === 'hide') await svc.keepUsage(cwd, [row.id]);
+          }
         }
-      }
-      if (words) return words;
-      try { store.undoLedger(seq, clock()); } catch { /* the change is undone; the old row keeps no mark */ }
-      return undefined;
+        if (words) return words;
+        try { store.undoLedger(seq, clock()); } catch { /* the change is undone; the old row keeps no mark */ }
+        return undefined;
+      } finally { undoing.delete(seq); }
     },
 
     async tidy(cwd, o) {
@@ -761,6 +772,11 @@ export function createMemory(o: {
         const found = tidyPass(rows, began, c);
         const items: HideItem[] = [];
         for (const { row, why: reason } of found.propose) {
+          // G18: an automatic pass never starts a child, so each note is asked for only while the backend is still ready and the folder still open.
+          if (o.auto) {
+            const again = await within(() => backend!.health({ cwd }), STORE_MS).catch(() => undefined);
+            if (again?.state !== 'ready' || !isOpen(cwd)) return result({ skipped: 'Memory was not ready.' });
+          }
           let it: MemoryItem | undefined;
           try { it = await within(() => backend!.get({ cwd }, row.id), ROUTE_MS); } catch { continue; }
           if (!it) { try { store.dropUsage(key, row.id); } catch { /* the row stays */ } continue; }

@@ -139,6 +139,36 @@ describe('step 0 changes nothing', () => {
   });
 });
 
+describe('B1 a change that lands during a decide', () => {
+  it('a change between the read and the swap is the one that is approved', async () => {
+    const s = setup();
+    const a = await make(s);
+    let hold!: () => void;
+    let first = true;
+    // the first storeOf call (the decide's load) waits; the change's own call does not
+    const store = s.store;
+    const gated = createDrafts({ store, home, memory: { on: () => true, storeOf: async () => { if (first) { first = false; await new Promise<void>((res) => { hold = res; }); } return 'k'; } } as unknown as GrowthMemory, openCwds: () => s.open, clock: () => s.t.at });
+    const deciding = gated.decide(a.id, A, 'approved');
+    await vi.waitFor(() => expect(first).toBe(false));
+    made(await gated.change(a.id, A, { name: 'late-name' }));
+    hold();
+    expect(made(await deciding)).toMatchObject({ state: 'approved', words: 'Saved to .reins/workflows/late-name.reins.md.' });
+    expect(fs.existsSync(target(A, 'late-name'))).toBe(true);
+    expect(fs.existsSync(target(A, 'add-csv-export'))).toBe(false);
+  });
+
+  it('two decides at once: exactly one applies', async () => {
+    const s = setup();
+    const remember = vi.fn(async () => ({ id: 'n9', kind: 'k' }));
+    s.mem.fns.remember = remember;
+    s.store.putDraft(noteDraft({}, { agent: 'a1' }));
+    const both = await Promise.all([s.d.decide('d_00000001', A, 'approved'), s.d.decide('d_00000001', A, 'approved')]);
+    expect(both.filter((x) => 'draft' in x)).toHaveLength(1);
+    expect(both.filter((x) => 'error' in x)).toEqual([{ error: 'This draft was already decided.', code: 409 }]);
+    expect(remember).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('G17 the request folder', () => {
   it('a draft made in A and approved from B lands in B', async () => {
     const s = setup();
@@ -453,6 +483,16 @@ describe('proposeNote (test 11)', () => {
     expect(s.d.noteOn()).toBe(false);
   });
 
+  it('N8: memory on but no memory mod installed: not offered, and a proposal is refused', async () => {
+    const store = openStore(':memory:');
+    const mk = (installed: boolean) => createDrafts({ store, home, memory: fakeMemory({ on: true, fns: {} }), installed: () => installed, openCwds: () => [A] });
+    expect(mk(true).noteOn()).toBe(true);
+    const none = mk(false);
+    expect(none.noteOn()).toBe(false);
+    expect(await none.proposeNote({ sessionId: 's1', cwd: A, title: 't', text: 'x', log: noRow() })).toEqual({ words: 'Memory is off.', isError: true });
+    expect(store.countDrafts('k')).toBe(0);
+  });
+
   it('memory off and no memory refuse with Memory is off.', async () => {
     const off = setup({ memory: false });
     expect((await ask(off, 't', 'x')).r).toEqual({ words: 'Memory is off.', isError: true });
@@ -535,7 +575,7 @@ describe('tidy (test 15)', () => {
     const { s, tidy } = withUsage();
     expect((await s.d.list(A) as { tidy?: unknown }).tidy).toBeUndefined();
     tidy.mockResolvedValueOnce({ report: report(s.t.at, { skipped: 'Memory was not ready.', proposed: 0 }), items: [] });
-    const r = (await s.d.tidy(A, { auto: true })) as { tidy: { skipped?: string }; draft?: Draft };
+    const r = (await s.d.tidy(A, { auto: false })) as { tidy: { skipped?: string }; draft?: Draft };
     expect(r.tidy.skipped).toBe('Memory was not ready.');
     expect(r.draft).toBeUndefined();
     expect((await s.d.list(A) as { tidy?: { skipped?: string } }).tidy?.skipped).toBe('Memory was not ready.');
@@ -546,6 +586,22 @@ describe('tidy (test 15)', () => {
     expect((await s.d.list(A) as { tidy?: { skipped?: string } }).tidy?.skipped).toBeUndefined();
     s.t.at += HOUR;
     expect(await s.d.tidy(A, { auto: true })).toBeUndefined();
+  });
+
+  it('N3: an auto pass that was skipped keeps the good report and records nothing; a manual one shows why', async () => {
+    const { s, tidy } = withUsage();
+    const good = (await s.d.tidy(A, { auto: true })) as { tidy: { at: number } };
+    const shown = () => (s.d.list(A) as Promise<{ tidy?: { at: number; skipped?: string } }>).then((l) => l.tidy);
+    expect(await shown()).toMatchObject({ at: good.tidy.at });
+    s.t.at += 25 * HOUR;
+    tidy.mockResolvedValueOnce({ report: report(s.t.at, { skipped: 'Memory was not ready.', proposed: 0 }), items: [] });
+    expect(await s.d.tidy(A, { auto: true })).toBeUndefined();
+    expect(tidy).toHaveBeenCalledTimes(2);
+    expect((await shown())?.skipped).toBeUndefined();
+    expect((await shown())?.at).toBe(good.tidy.at);
+    tidy.mockResolvedValueOnce({ report: report(s.t.at, { skipped: 'Memory was not ready.', proposed: 0 }), items: [] });
+    expect(((await s.d.tidy(A, { auto: false })) as { tidy: { skipped?: string } }).tidy.skipped).toBe('Memory was not ready.');
+    expect((await shown())?.skipped).toBe('Memory was not ready.');
   });
 
   it('memory.curator false: auto is undefined, a manual pass runs', async () => {

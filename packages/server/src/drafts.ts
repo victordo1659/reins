@@ -31,10 +31,12 @@ const fail = (code: DraftFail['code'], error: string): DraftFail => ({ error, co
 const isFail = (r: unknown): r is DraftFail => typeof r === 'object' && r !== null && 'error' in r;
 const firstError = (ds: Diagnostic[]): string | undefined => ds.find((x) => x.severity === 'error')?.message;
 
-export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; openCwds: () => string[]; clock?: () => number }): Drafts {
+export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; installed?: () => boolean; openCwds: () => string[]; clock?: () => number }): Drafts {
   const clock = d.clock ?? Date.now;
   const red = <T>(v: T): T => (d.redactor ? d.redactor.redactJson(v) : v);
   const isOpen = (cwd: string) => d.openCwds().some((c) => folderKey(c) === folderKey(cwd));
+  // The Remember tool needs memory on and a memory mod to take the note.
+  const noteReady = (): boolean => !!d.memory?.on() && (d.installed?.() ?? true);
   const keyOf = async (cwd: string): Promise<StoreKey> => (d.memory ? d.memory.storeOf(cwd) : folderKey(cwd));
   const target = (cwd: string, b: WorkflowDraft) => (b.scope === 'user' ? path.join(d.home, 'workflows', `${b.name}.reins.md`) : path.join(cwd, '.reins', 'workflows', `${b.name}.reins.md`));
   const shown = (b: WorkflowDraft) => `${b.scope === 'user' ? '~/' : ''}.reins/workflows/${b.name}.reins.md`;
@@ -79,7 +81,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
   };
 
   return {
-    noteOn: () => !!d.memory?.on(),
+    noteOn: () => noteReady(),
 
     async fromRun(o) {
       const auto = o.by === 'auto';
@@ -183,22 +185,32 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       const r = await load(id, cwd);
       if (isFail(r)) return r;
       if (r.state !== 'open') return fail(409, DECIDED);
-      const b = r.body;
-      if (b.what !== 'workflow' && !d.memory?.on()) return fail(400, MEMORY_OFF);
-      let text = '';
-      if (b.what === 'workflow' && to === 'approved') {
+      if (r.body.what !== 'workflow' && !d.memory?.on()) return fail(400, MEMORY_OFF);
+      // The text a workflow approve writes, or the words that refuse it.
+      const printed = (b: WorkflowDraft): { text: string } | DraftFail => {
         const p = preview(b, cwd);
         const bad = firstError(p.diagnostics);
-        if (bad !== undefined) return fail(400, `Fix the errors first: ${bad}.`);
-        text = p.text;
+        return bad !== undefined ? fail(400, `Fix the errors first: ${bad}.`) : { text: p.text };
+      };
+      if (r.body.what === 'workflow' && to === 'approved') {
+        const first = printed(r.body);
+        if ('error' in first) return first;
       }
       if (to === 'discarded') {
         if (!d.store.setDraftState(id, 'open', 'discarded', { decidedAt: clock() })) return fail(409, DECIDED);
-        if (b.what === 'hide') await d.memory!.keepUsage(cwd, b.items.map((x) => x.id)).catch(() => undefined);
+        if (r.body.what === 'hide') await d.memory!.keepUsage(cwd, r.body.items.map((x) => x.id)).catch(() => undefined);
         return { draft: red(d.store.getDraft(id)!) };
       }
 
       if (!d.store.setDraftState(id, 'open', 'applying')) return fail(409, DECIDED);
+      // A change may have landed since the read: the body that is applied is the one stored now.
+      const b = d.store.getDraft(id)!.body;
+      let text = '';
+      if (b.what === 'workflow') {
+        const again = printed(b);
+        if ('error' in again) { d.store.setDraftState(id, 'applying', 'open'); return again; }
+        text = again.text;
+      }
       let next: 'approved' | 'open' = 'open';
       let words = '';
       try {
@@ -240,7 +252,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
     async proposeNote(o) {
       const no = (words: string) => ({ words, isError: true as const });
       try {
-        if (!d.memory?.on()) return no('Memory is off.');
+        if (!noteReady()) return no('Memory is off.');
         const title = o.title.trim();
         const text = o.text.trim();
         if (title.length < 1 || title.length > 200) return no('A title has 1 to 200 characters.');
@@ -275,6 +287,8 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
         const r = await mem.tidy(cwd, { auto: o.auto });
         if ('error' in r) return o.auto ? undefined : fail(400, r.error);
         const { report, items } = r;
+        // An automatic pass that was skipped keeps the report that is shown and records nothing; a manual one says why.
+        if (o.auto && report.skipped) return undefined;
         const goodAt = report.skipped ? lastTidy(key)?.goodAt : report.at;
         d.store.putSetting(tidyKey(key), { report, ...(goodAt !== undefined ? { goodAt } : {}) });
         if (!items.length) return { tidy: report };

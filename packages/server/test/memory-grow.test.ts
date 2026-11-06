@@ -463,6 +463,31 @@ describe('ledger and undo', () => {
     expect(await mem.undo(cwd, 9999)).toBe('No such change.');
   });
 
+  it('14e: undo of an edit of a 15,000 character note puts all of it back; a longer one has nothing to put back', async () => {
+    const { mem, fake } = make();
+    const long = 'x'.repeat(15_000);
+    fake.items = [full('k_1', { title: 'T', text: long }), full('k_2', { text: 'y'.repeat(20_001) })];
+    await mem.edit(cwd, 'k_1', { text: 'new' });
+    expect(rows()[0].before?.text).toHaveLength(15_000);
+    expect(await mem.undo(cwd, rows()[0].seq)).toBeUndefined();
+    expect(fake.calls.filter((c) => c.fn === 'edit').at(-1)?.args.slice(1)).toEqual(['k_1', { title: 'T', text: long, kind: 'beta' }]);
+    await mem.edit(cwd, 'k_2', { text: 'new' });
+    expect(rows()[0].before).toBeUndefined();
+    expect(await mem.undo(cwd, rows()[0].seq)).toBe('There is nothing to put back.');
+    expect(seen(fake, 'edit')).toBe(3);
+  });
+
+  it('14f: two undo calls on one change at once: one applies, the other says it was undone', async () => {
+    const { mem, fake } = make();
+    fake.items = [full('k_1')];
+    await mem.hide(cwd, 'k_1', true);
+    const seq = rows()[0].seq;
+    const both = await Promise.all([mem.undo(cwd, seq), mem.undo(cwd, seq)]);
+    expect([...both].sort()).toEqual(['That change was already undone.', undefined].sort());
+    expect(fake.calls.filter((c) => c.fn === 'hide').map((c) => c.args.slice(1))).toEqual([['k_1', true], ['k_1', false]]);
+    expect(rows()).toHaveLength(2);
+  });
+
   it('14c: undo of a preference change restores it', async () => {
     const { mem } = make();
     const p = (await mem.addPref(cwd, 'Old.') as { preference: { id: string } }).preference;
@@ -520,6 +545,31 @@ describe('tidy', () => {
     fake.health = { state: 'ready', can: [], kinds: [], statuses: [] };
     expect(await mem.tidy(cwd, { auto: true })).toMatchObject({ report: { proposed: 1 } });
     expect(seen(fake, 'start')).toBe(0);
+    expect(seen(fake, 'get')).toBe(1);
+  });
+
+  it('15d: an auto pass whose health turns stopped part way asks no more notes and starts nothing', async () => {
+    const { mem, fake } = make(fakeMemory(), () => T);
+    const items = [full('k_a'), full('k_b'), full('k_c')];
+    fake.items = items;
+    // the first get turns the backend off, as a closing session would
+    items.find = (...a: Parameters<typeof items.find>) => { fake.health = { state: 'stopped', can: [], kinds: [], statuses: [] }; return Array.prototype.find.apply(items, a as never); };
+    for (const x of items) seed(x.id, `T ${x.id}`, T - 40 * DAY);
+    const r = await mem.tidy(cwd, { auto: true });
+    expect(r).toMatchObject({ report: { skipped: 'Memory was not ready.', proposed: 0 }, items: [] });
+    expect(seen(fake, 'get')).toBe(1);
+    expect(seen(fake, 'start')).toBe(0);
+  });
+
+  it('15e: an auto pass whose folder closes part way stops before the next note', async () => {
+    const open = [cwd];
+    const fake = fakeMemory();
+    const mem = createMemory({ store, found: { id: 'fake-memory', factory: fake.factory }, host: host(), redactor: redactor(), openCwds: () => open, clock: () => T });
+    fake.items = [full('k_a'), full('k_b')];
+    const find = fake.items.find.bind(fake.items);
+    fake.items.find = (...a: Parameters<typeof find>) => { open.length = 0; return find(...a); };
+    for (const x of fake.items) seed(x.id, `T ${x.id}`, T - 40 * DAY);
+    expect(await mem.tidy(cwd, { auto: true })).toMatchObject({ report: { skipped: 'Memory was not ready.' }, items: [] });
     expect(seen(fake, 'get')).toBe(1);
   });
 
