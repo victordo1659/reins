@@ -101,6 +101,9 @@ describe.skipIf(!bundledEntry)('the write path, the store key and usage over the
     const after = await mem.item(repo, id);
     expect(after && 'item' in after && after.item.hidden).toBeFalsy();
 
+    // The first search against a fresh child has taken longer than the 10 s recall limit in 2 of about 14 busy runs (W3 memory-real, W4 here): warm it first so this step tests `used`, not search start-up.
+    await mem.items(repo, { text: 'libsql', limit: 1 });
+
     // 4. a turn that recalls the note records `used`
     expect(db.listUsage(key).find((u) => u.id === id)?.lastUsed).toBeUndefined();
     const sent = await mem.beforeTurn(turn(repo, 'which local stores should I prefer, libsql or something else?'));
