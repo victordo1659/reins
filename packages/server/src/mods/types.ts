@@ -101,6 +101,8 @@ export type Protocol =
       engine?: undefined;
       probe?: undefined;
       folderTrust?: undefined;
+      /** Plain words for this protocol's own tools, by tool name: a sentence with {field} holes filled from the input (G12). */
+      toolWords?: Record<string, string>;
     }
   | {
       id: string;
@@ -111,6 +113,8 @@ export type Protocol =
       /** A probe opens no conversation, so it needs only the environment. */
       probe?(p: ProviderManifest, h: Pick<EngineHost, 'env' | 'helperEnv' | 'home'>): Promise<EngineProbe>;
       folderTrust?(cwd: string): FolderTrust | undefined;
+      /** Plain words for this protocol's own tools, by tool name: a sentence with {field} holes filled from the input (G12). */
+      toolWords?: Record<string, string>;
     };
 
 /** What a runner mod registers. `failed` returns [] for "cannot tell", which keeps the whole-check retry. */
@@ -181,6 +185,8 @@ export interface MemoryHealth {
   skipStanding?: true;
   /** An opaque key of the store this folder resolves to, served on every answer whatever the state; two folders of one project give the same key. */
   store?: string;
+  /** The folder the next start would create for this project; served by `health` without starting anything. Absent: it exists, or none is made. */
+  creates?: string;
 }
 export interface MemorySetting {
   key: string; label: string;
@@ -222,6 +228,8 @@ export interface MemoryBackend {
   act(id: string, scope?: MemoryScope): Promise<{ words: string; lines?: string[]; settings?: Record<string, boolean | string> }>;
   doctor(): Promise<string[]>;
   hostConfig?(host: string, scope: MemoryScope): Promise<HostConfig | undefined>;
+  /** One line for the tool `name` (a bare name, no prefix) of the MCP server `server`. Answers only for a server name this backend's own `hostConfig` registers. */
+  toolText?(server: string, name: string): string | undefined;
 }
 /**
  * What a code mod's default export (`activate(api)`) is given. It is built for one mod and limited to that mod's `provides`; every function
@@ -301,6 +309,8 @@ export interface ProviderModel {
   // `output` is optional: the Claude CLI reports its own cost, so its table holds only the input and cache-write prices.
   price?: { input: number; output?: number; cacheRead?: number; cacheWrite?: number };
   body?: Record<string, unknown>;
+  /** A short plain line about the model, written by the provider mod. */
+  hint?: string;
 }
 
 export interface ProviderManifest extends Manifest {
@@ -322,7 +332,7 @@ export interface ProviderManifest extends Manifest {
   defaultModel: string;
   price?: { input: number; output: number };
   models: ProviderModel[];
-  efforts?: Array<{ id: string; label: string; body?: Record<string, unknown> }>;
+  efforts?: Array<{ id: string; label: string; body?: Record<string, unknown>; hint?: string }>;
   defaultEffort?: string;
   switchPrice?: string;
   /** What the provider bills a cache write at, as a multiple of the catalog's input price. */

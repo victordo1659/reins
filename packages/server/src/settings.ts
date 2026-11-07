@@ -74,6 +74,17 @@ export const SETTINGS = {
   'memory.hideDays': { default: 30, valid: Number.isInteger },
   'memory.notUseful': { default: 2, valid: Number.isInteger },
   'memory.tidyHours': { default: 24, valid: Number.isInteger },
+  // Restore points and the check after a job (W5). Numbers are read through readRestore, which clamps; check.timeoutMs is read as stored.
+  'restore.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'restore.keepDays': { default: 14, valid: Number.isInteger },
+  'restore.maxFiles': { default: 20_000, valid: Number.isInteger },
+  'restore.waitMs': { default: 30_000, valid: Number.isInteger },
+  'restore.skip': {
+    default: ['node_modules/'] as string[],
+    valid: (v: unknown) => Array.isArray(v) && v.length <= 200 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 400 && noControl(s)),
+  },
+  'check.afterJob': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'check.timeoutMs': { default: 600_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 10_000 && (v as number) <= 3_600_000 },
 };
 
 export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: K): (typeof SETTINGS)[K]['default'] {
@@ -105,6 +116,18 @@ export function readMemory(db: Store): MemoryCore {
     timeoutMs: clampMemory(db, 'memory.timeoutMs'), idleMinutes: clampMemory(db, 'memory.idleMinutes'), maxProjects: clampMemory(db, 'memory.maxProjects'),
     prefTokens: clampMemory(db, 'memory.prefTokens'), draftRuns: readSetting(db, 'memory.draftRuns'), curator: readSetting(db, 'memory.curator'),
     staleDays: clampMemory(db, 'memory.staleDays'), hideDays: clampMemory(db, 'memory.hideDays'), notUseful: clampMemory(db, 'memory.notUseful'), tidyHours: clampMemory(db, 'memory.tidyHours'),
+  };
+}
+export interface RestoreSettings { keepDays: number; maxFiles: number; waitMs: number; skip: string[] }
+const clampRestore = (store: Store, key: 'restore.keepDays' | 'restore.maxFiles' | 'restore.waitMs', lo: number, hi: number): number =>
+  Math.min(Math.max(readSetting(store, key), lo), hi);
+/** The restore settings, each number clamped into its range. */
+export function readRestore(store: Store): RestoreSettings {
+  return {
+    keepDays: clampRestore(store, 'restore.keepDays', 1, 365),
+    maxFiles: clampRestore(store, 'restore.maxFiles', 100, 200_000),
+    waitMs: clampRestore(store, 'restore.waitMs', 2000, 300_000),
+    skip: readSetting(store, 'restore.skip'),
   };
 }
 /** Undefined when `key` is a core memory setting and `value` is allowed; else the words that refuse it. */

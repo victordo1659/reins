@@ -55,7 +55,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
 
   function preview(b: WorkflowDraft, cwd: string): WorkflowPreview {
     const file = target(cwd, b);
-    const run = d.store.loadRun(b.from.runId);
+    const run = 'chat' in b.from ? undefined : d.store.loadRun(b.from.runId);
     const wf = run?.snapshot.workflow ?? (b.text !== undefined ? parseWorkflow(b.text).workflow : undefined);
     let text = b.text ?? '';
     let steps: WorkflowPreview['steps'] = [];
@@ -68,7 +68,8 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
     }
     const diagnostics: Diagnostic[] = !run && b.text === undefined ? [{ severity: 'error', message: GONE, pos: { line: 1, col: 1 } }] : loadWorkflowText(text, file).diagnostics;
     // ponytail: reads the whole session log for one row; an index by run id if logs get big.
-    const row = run ? d.store.readLog(b.from.sessionId).filter((r) => r.type === 'receipt' && r.runId === b.from.runId).pop() : undefined;
+    const rid = 'chat' in b.from ? undefined : b.from.runId;
+    const row = run ? d.store.readLog(b.from.sessionId).filter((r) => r.type === 'receipt' && r.runId === rid).pop() : undefined;
     const rec = row?.data as Receipt | undefined;
     const source = rec ? { status: rec.status, turns: rec.totalTurns, ms: rec.totalTimeMs, usd: rec.totalCostUsd, unpriced: (rec.unpricedTurns ?? 0) > 0 } : null;
     return red({ text, lines, diagnostics, steps, source, target: file });
@@ -149,7 +150,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
         return answer(id, cwd);
       }
       const b: WorkflowDraft = { ...r.body };
-      const wf = d.store.loadRun(b.from.runId)?.snapshot.workflow;
+      const wf = 'chat' in b.from ? undefined : d.store.loadRun(b.from.runId)?.snapshot.workflow;
       if (patch.text !== undefined) {
         if (patch.text.length > MAX_TEXT) return fail(400, `The text is too long (${MAX_TEXT.toLocaleString('en-US')} characters at most).`);
         if (d.redactor?.has(patch.text)) return fail(400, KEY_IN_WORKFLOW);

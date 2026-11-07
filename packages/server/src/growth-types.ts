@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import type { Diagnostic, Receipt } from '@reins/core';
 import type { MemoryWrite } from './mods/types.js';
+import type { CheckResult } from './safety-types.js';
 
 /** The store key a backend serves (`MemoryHealth.store`), else `folderKey(cwd)`. */
 export type StoreKey = string;
@@ -14,14 +15,26 @@ export function folderKey(cwd: string): StoreKey {
 export type DraftState = 'open' | 'applying' | 'approved' | 'discarded';
 export type DraftBy = 'user' | 'auto' | 'agent' | 'curator';
 
+/** Where a workflow draft came from: a stored run (W4), or a plain chat (W5, G13). */
+export interface RunFrom { sessionId: string; runId: string; status: Receipt['status']; workflow: string }
+export interface ChatFrom {
+  sessionId: string;
+  chat: true;
+  /** The seq of each user message, in order. `keep` holds the ones that stay, as strings. */
+  seqs: number[];
+  /** The point row's seq the draft was made at: messages after it are not in. */
+  upTo: number;
+  files: string[];
+  checks: CheckResult[];
+}
 export interface WorkflowDraft {
   what: 'workflow';
-  from: { sessionId: string; runId: string; status: Receipt['status']; workflow: string };
+  from: RunFrom | ChatFrom;
   /** The file name without `.reins.md`; `/^[a-z0-9][a-z0-9-]{0,63}$/`. */
   name: string;
   scope: 'project' | 'user';
   task: string;
-  /** Top-level step ids that stay, in file order. */
+  /** Run drafts hold top-level step ids that stay, in file order; chat drafts hold message seqs as strings. */
   keep: string[];
   /** Set once the user edited the text by hand: from then on `keep` is not read; `name` and `task` are written into this text by parse and print. */
   text?: string;
@@ -59,6 +72,8 @@ export interface WorkflowPreview {
   source: { status: Receipt['status']; turns: number; ms: number; usd: number; unpriced: boolean } | null;
   /** The file Approve would write for the request's cwd and the draft's scope. */
   target: string;
+  /** Chat drafts only: what the chat did. */
+  chat?: { messages: number; files: string[]; checks: CheckResult[] };
 }
 
 /** The data of a session row of type 'draft'. */

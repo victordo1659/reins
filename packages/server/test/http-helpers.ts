@@ -147,12 +147,12 @@ export const idleMachine: NonNullable<ServerOptions['machine']> = {
   read: () => ({ cores: 64, ramGb: 256, freeGb: 256, busyCores: 0, apps: [], caseless: false }),
 };
 
-/** A server on a free port. Sessions run in `cwd` (the fake's temp folder), so the fake log sits beside them. */
+/** A server on a free port. Sessions run in `cwd` (the fake's temp folder); the fake's log and script sit in `fake.base`, outside it. */
 export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
   const fake = o.fake ?? fakeSetup(turns, o.delayMs);
   const dir = o.dir ?? tmpDir();
   const store = o.store ?? openStore(':memory:');
-  if (!o.fake) undo.push(() => rmTemp(fake.dir));
+  if (!o.fake) undo.push(() => rmTemp(fake.base));
   undo.push(() => { try { store.close(); } catch { /* closed by the test */ } });
   let probes = 0;
   const srv: Server = await startServer({

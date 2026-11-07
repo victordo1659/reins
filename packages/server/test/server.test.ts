@@ -132,7 +132,8 @@ describe('body cap, errors and headers (3b.6 1520-1521, 1552)', () => {
   it('bad input is 400, an unknown session or route is 404, and nothing is logged for them', async () => {
     const w = await boot();
     const id = await w.session();
-    const file = path.join(w.cwd, '.fake-script.json');
+    const file = path.join(w.cwd, 'plain.txt');
+    fs.writeFileSync(file, 'x');
     const create = (body: unknown) => w.api('POST', '/api/sessions', { body });
     const cases: Array<[string, number, Promise<{ status: number }>]> = [
       ['no cwd', 400, create({ engine: 'claude-code' })],

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { folderKey } from '../src/growth-types.js';
-import { MEMORY_RANGES, memoryRefusal, readMemory } from '../src/settings.js';
+import { MEMORY_RANGES, SETTINGS, memoryRefusal, readMemory, readRestore } from '../src/settings.js';
 import type { Store } from '../src/store.js';
 
 const fake = (stored: Record<string, unknown> = {}) => ({ getSetting: (k: string) => stored[k] }) as unknown as Store;
@@ -94,5 +94,50 @@ describe('memoryRefusal', () => {
 
   it('a key that is not a core memory setting', () => {
     expect(memoryRefusal('jobs.ceiling', 1)).toBe('key must be a memory setting.');
+  });
+});
+
+describe('readRestore and the W5 settings', () => {
+  it('an empty store reads as the defaults', () => {
+    expect(readRestore(fake())).toEqual({ keepDays: 14, maxFiles: 20000, waitMs: 30000, skip: ['node_modules/'] });
+  });
+
+  it('a stored number outside its range is clamped to the edge', () => {
+    expect(readRestore(fake({ 'restore.keepDays': 0 })).keepDays).toBe(1);
+    expect(readRestore(fake({ 'restore.keepDays': 400 })).keepDays).toBe(365);
+    expect(readRestore(fake({ 'restore.keepDays': 30 })).keepDays).toBe(30);
+    expect(readRestore(fake({ 'restore.maxFiles': 50 })).maxFiles).toBe(100);
+    expect(readRestore(fake({ 'restore.maxFiles': 300000 })).maxFiles).toBe(200000);
+    expect(readRestore(fake({ 'restore.waitMs': 1 })).waitMs).toBe(2000);
+    expect(readRestore(fake({ 'restore.waitMs': 999999 })).waitMs).toBe(300000);
+  });
+
+  it('a stored value of the wrong type reads as the default', () => {
+    expect(readRestore(fake({ 'restore.skip': 'x' })).skip).toEqual(['node_modules/']);
+    expect(readRestore(fake({ 'restore.skip': ['dist/'] })).skip).toEqual(['dist/']);
+    expect(readRestore(fake({ 'restore.keepDays': '5' })).keepDays).toBe(14);
+  });
+
+  it('restore.skip takes 0..200 one-line strings of 1..400 chars', () => {
+    const ok = SETTINGS['restore.skip'].valid;
+    expect(ok(['a\nb'])).toBe(false);
+    expect(ok(['a'])).toBe(true);
+    expect(ok([])).toBe(true);
+    expect(ok(['x'.repeat(400)])).toBe(true);
+    expect(ok(['x'.repeat(401)])).toBe(false);
+    expect(ok([''])).toBe(false);
+    expect(ok(Array.from({ length: 200 }, () => 'a'))).toBe(true);
+    expect(ok(Array.from({ length: 201 }, () => 'a'))).toBe(false);
+  });
+
+  it('the booleans and check.timeoutMs', () => {
+    expect(SETTINGS['restore.on'].default).toBe(true);
+    expect(SETTINGS['restore.on'].valid('yes')).toBe(false);
+    expect(SETTINGS['check.afterJob'].default).toBe(true);
+    expect(SETTINGS['check.afterJob'].valid(false)).toBe(true);
+    expect(SETTINGS['check.timeoutMs'].default).toBe(600000);
+    expect(SETTINGS['check.timeoutMs'].valid(9999)).toBe(false);
+    expect(SETTINGS['check.timeoutMs'].valid(10000)).toBe(true);
+    expect(SETTINGS['check.timeoutMs'].valid(3600001)).toBe(false);
   });
 });

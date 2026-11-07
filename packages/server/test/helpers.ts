@@ -18,16 +18,18 @@ export interface FakeTurn {
   modelUsage?: Record<string, number>;
 }
 
-/** A temp project folder plus a fake-claude script; `log()` reads what the fake saw. */
+/** A temp project folder (`dir`, empty, inside `base`) plus a fake-claude script and log in `base`, so no restore point sees them; `log()` reads what the fake saw. Remove `base`. */
 export function fakeSetup(turns: FakeTurn[], delayMs = 10, extra: Record<string, unknown> = {}) {
   // realpath: the fake reports process.cwd(), which is the real path (macOS /var → /private/var).
-  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-fake-')));
-  const logFile = path.join(dir, '.fake-log.jsonl');
-  const scriptFile = path.join(dir, '.fake-script.json');
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-fake-')));
+  const dir = path.join(base, 'work');
+  fs.mkdirSync(dir);
+  const logFile = path.join(base, '.fake-log.jsonl');
+  const scriptFile = path.join(base, '.fake-script.json');
   fs.writeFileSync(scriptFile, JSON.stringify({ log: logFile, delayMs, turns, ...extra }));
   process.env.FAKE_CLAUDE_SCRIPT = scriptFile;
   return {
-    dir,
+    dir, base,
     log: (): any[] => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
   };
 }
