@@ -1,0 +1,10 @@
+{
+  "reins": 1,
+  "id": "template-add-feature",
+  "kind": "template",
+  "version": "1.0.0",
+  "label": "Add a feature",
+  "description": "Writes one failing test at a time and the code that makes it pass, until every requirement has a test.",
+  "order": 30,
+  "file": "add-feature.reins.md"
+}

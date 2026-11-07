@@ -1,0 +1,13 @@
+{
+  "reins": 1,
+  "id": "check-pytest",
+  "kind": "check",
+  "version": "1.0.0",
+  "label": "pytest",
+  "description": "Finds a pytest setup",
+  "order": 20,
+  "detect": [
+    { "file": "pytest.ini", "command": "python -m pytest", "why": "pytest.ini is in the project" },
+    { "file": "pyproject.toml", "has": "[tool.pytest", "command": "python -m pytest", "why": "pyproject.toml has a pytest section" }
+  ]
+}

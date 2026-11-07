@@ -1,0 +1,10 @@
+{
+  "reins": 1,
+  "id": "template-blank",
+  "kind": "template",
+  "version": "1.0.0",
+  "label": "Blank playbook",
+  "description": "A short plan-then-build playbook to start from.",
+  "order": 0,
+  "file": "blank.reins.md"
+}

@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "check-cargo",
+  "kind": "check",
+  "version": "1.0.0",
+  "label": "cargo test",
+  "description": "Finds a Rust project",
+  "order": 30,
+  "detect": [
+    { "file": "Cargo.toml", "command": "cargo test", "why": "Cargo.toml is in the project" }
+  ]
+}
