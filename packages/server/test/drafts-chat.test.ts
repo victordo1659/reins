@@ -100,7 +100,7 @@ describe('fromChat', () => {
     const { point } = chat(s);
     const draft = made(await s.d.fromChat({ cwd: A, sessionId: 's1', upTo: point }));
     const r = await s.d.get(draft.id, A);
-    const p = (r as { preview: { steps: Array<{ title?: string; kept: boolean }>; chat: unknown; lines: Array<{ op: string }>; source: unknown; diagnostics: unknown[] } }).preview;
+    const p = (r as { preview: { steps: Array<{ id: string; title?: string; kept: boolean }>; chat: unknown; lines: Array<{ op: string }>; source: unknown; diagnostics: unknown[] } }).preview;
     expect(p.steps.map((x) => x.title)).toEqual(['Add CSV export', 'Now add a header row']);
     // a step's id is its message's seq: the very strings `keep` holds, so a tick in the app maps to the saved choice
     expect(p.steps.map((x) => x.id)).toEqual((draft.body as WorkflowDraft).keep);
