@@ -78,9 +78,10 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
     const messages = rows.filter((r) => from.seqs.includes(r.seq)).map((r) => ({ seq: r.seq, text: String((r.data as { text?: unknown } | undefined)?.text ?? '') }));
     const confirmed = d.store.getSetting(`check.${createHash('sha256').update(folderKey(cwd)).digest('hex').slice(0, 12)}`) as ProjectCheck | undefined;
     const text = b.text ?? chatDraftText({ messages, keep: b.keep, name: b.name, task: b.task, ...(confirmed?.command !== undefined ? { test: confirmed.command } : {}) });
-    const wf = parseWorkflow(text).workflow;
-    const steps: WorkflowPreview['steps'] = (wf?.steps ?? []).map((s) => ({ id: s.id, kind: s.kind, title: (s.prompt ?? '').split('\n')[0] ?? '', depth: 0, ran: false, passed: 0, failed: 0, kept: true }));
-    return red({ text, lines: lineDiff('', text), diagnostics: loadWorkflowText(text, file).diagnostics, steps, source: null, target: file, chat: { messages: steps.length, files: from.files, checks: from.checks } });
+    // Every message of the chat is a step, its id the message's seq (what `keep` holds), so a tick maps to the saved choice and an unticked message stays listed.
+    const keepSet = new Set(b.keep ?? from.seqs.map(String));
+    const steps: WorkflowPreview['steps'] = messages.map((m) => ({ id: String(m.seq), kind: '', title: (m.text.split('\n')[0] ?? '').slice(0, 120), depth: 0, ran: false, passed: 0, failed: 0, kept: keepSet.has(String(m.seq)) }));
+    return red({ text, lines: lineDiff('', text), diagnostics: loadWorkflowText(text, file).diagnostics, steps, source: null, target: file, chat: { messages: steps.filter((s) => s.kept).length, files: from.files, checks: from.checks } });
   }
 
   function preview(b: WorkflowDraft, cwd: string): WorkflowPreview {

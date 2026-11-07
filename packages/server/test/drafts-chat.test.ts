@@ -102,15 +102,22 @@ describe('fromChat', () => {
     const r = await s.d.get(draft.id, A);
     const p = (r as { preview: { steps: Array<{ title?: string; kept: boolean }>; chat: unknown; lines: Array<{ op: string }>; source: unknown; diagnostics: unknown[] } }).preview;
     expect(p.steps.map((x) => x.title)).toEqual(['Add CSV export', 'Now add a header row']);
+    // a step's id is its message's seq: the very strings `keep` holds, so a tick in the app maps to the saved choice
+    expect(p.steps.map((x) => x.id)).toEqual((draft.body as WorkflowDraft).keep);
+    expect(p.steps.every((x) => x.kept)).toBe(true);
     expect(p.chat).toEqual({ messages: 2, files: ['a.js'], checks: [CHECK] });
     expect(p.lines.length).toBeGreaterThan(0);
     expect(p.lines.every((l) => l.op === '+')).toBe(true);
     expect(p.source).toBeNull();
     expect(p.diagnostics).toEqual([]);
-    // dropping a message drops its step (pair)
+    // unticking a message keeps it listed (so it can be ticked again), unticked, and out of the text (pair)
     const r2 = await s.d.change(draft.id, A, { keep: [String((draft.body as WorkflowDraft).keep[1])] });
-    expect((r2 as { preview: { steps: unknown[]; chat: { messages: number } } }).preview.steps).toHaveLength(1);
-    expect((r2 as { preview: { chat: { messages: number } } }).preview.chat.messages).toBe(1);
+    const p2 = (r2 as { preview: { steps: Array<{ id: string; kept: boolean }>; text: string; chat: { messages: number } } }).preview;
+    expect(p2.steps.map((x) => x.kept)).toEqual([false, true]);
+    expect(p2.steps.map((x) => x.id)).toEqual((draft.body as WorkflowDraft).keep);
+    expect(p2.text).not.toContain('> Add CSV export');
+    expect(p2.text).toContain('> Now add a header row');
+    expect(p2.chat.messages).toBe(1);
   });
 
   it('approve writes the playbook under the request folder and it parses', async () => {

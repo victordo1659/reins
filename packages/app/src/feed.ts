@@ -85,7 +85,7 @@ export const knotLine = (k: Knot): string => { const p = knotParts(k); return p.
 const isTool = (r: LogRow) => r.type === 'engine' && data(r).type === 'tool_call';
 /** A tool group's summary: "Ran 2 tools: Search this project's memory, Run a command" (the first two plain lines, cut at the colon); no plain lines: only the count. */
 export function toolGroupWords(tools: LogRow[]): string {
-  const named = tools.map((r) => data(r).plain).filter((p): p is string => typeof p === 'string' && p !== '').slice(0, 2).map((p) => p.split(':')[0]!);
+  const named = tools.map((r) => data(r).plain).filter((p): p is string => typeof p === 'string' && p !== '').slice(0, 2).map((p) => p.split(': ')[0]!);
   return `Ran ${tools.length} tools${named.length ? `: ${named.join(', ')}` : ''}`;
 }
 /** The working line while a check runs ("Checking: npm test"); undefined: the caller keeps its own words. */

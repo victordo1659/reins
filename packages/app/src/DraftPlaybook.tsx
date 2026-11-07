@@ -206,8 +206,8 @@ export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
               <p className="memd-sub">Steps</p>
               <ul aria-label="Steps" className="memd-steps">
                 {pre.steps.map((s) => {
-                  const words = `${face(s.kind)} ${s.title ?? s.id}`;
-                  const ran = s.ran ? `ran${s.passed + s.failed > 0 ? `, passed ${s.passed}, failed ${s.failed}` : ''}` : 'not reached';
+                  const words = `${face(s.kind)} ${s.title ?? s.id}`.trim();
+                  const ran = pre.chat ? '' : s.ran ? `ran${s.passed + s.failed > 0 ? `, passed ${s.passed}, failed ${s.failed}` : ''}` : 'not reached';
                   return (
                     <li key={s.id} className={`memd-step${s.depth > 0 ? ' sub' : ''}`} style={{ paddingLeft: s.depth * 18 }}>
                       {s.depth === 0
@@ -229,7 +229,7 @@ export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
           ) : pre && (
             tooLong ? <p className="memd-sub">Too long to compare.</p> : (
               <>
-                <p className="memd-sub">Changes from the run</p>
+                <p className="memd-sub">{pre?.chat ? 'What the new playbook says' : 'Changes from the run'}</p>
                 <div role="group" aria-label="Changes" className="memd-diff">
                   {shown.map((l, i) => <div key={i} data-op={l.op}>{`${l.op === '=' ? ' ' : l.op} ${l.line}`}</div>)}
                 </div>
