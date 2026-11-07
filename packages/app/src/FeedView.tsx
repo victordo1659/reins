@@ -132,7 +132,10 @@ export function Feed({ f, sess, run, act, thinking, calm, runLine, open, onToggl
     onToggle: (key: string, next: boolean) => handlers.current.onToggle(key, next),
     onBlock: (runId: string, step: string) => handlers.current.onBlock(runId, step),
     act: { answer: (qid: string, answer: string) => handlers.current.act.answer(qid, answer), resume: (rid: string) => handlers.current.act.resume(rid),
-      saveRun: (rid: string) => handlers.current.act.saveRun?.(rid), prefer: (text: string, seq: number) => handlers.current.act.prefer?.(text, seq), openDraft: (did: string) => handlers.current.act.openDraft?.(did) },
+      saveRun: (rid: string) => handlers.current.act.saveRun?.(rid), prefer: (text: string, seq: number) => handlers.current.act.prefer?.(text, seq), openDraft: (did: string) => handlers.current.act.openDraft?.(did),
+      choose: (pid: string, to: 'kept' | 'revised') => handlers.current.act.choose?.(pid, to), restore: (pid: string, to: 'before' | 'undo') => handlers.current.act.restore?.(pid, to),
+      changesOf: (pid: string) => handlers.current.act.changesOf?.(pid), saveChat: (upTo: number) => handlers.current.act.saveChat?.(upTo),
+      noteFrom: (upTo: number) => handlers.current.act.noteFrom?.(upTo), checkNow: (pid: string) => handlers.current.act.checkNow?.(pid) },
   }), []);
   const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking, memoryOn: memoryOn === true }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
   const now = f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';

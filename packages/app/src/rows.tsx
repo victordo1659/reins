@@ -9,7 +9,9 @@ import { drawable, hidden } from './rows/hidden.js';
 import type { Sess } from './state.js';
 import { fill } from './template.js';
 
-export interface Actions { answer(questionId: string, answer: string): Promise<void>; resume(runId: string): void; saveRun?(runId: string): void; prefer?(text: string, seq: number): void; openDraft?(draftId: string): void }
+export interface Actions { answer(questionId: string, answer: string): Promise<void>; resume(runId: string): void; saveRun?(runId: string): void; prefer?(text: string, seq: number): void; openDraft?(draftId: string): void;
+  choose?(point: string, to: 'kept' | 'revised'): void; restore?(point: string, to: 'before' | 'undo'): void; changesOf?(point: string): void;
+  saveChat?(upTo: number): void; noteFrom?(upTo: number): void; checkNow?(point: string): void }
 export interface Ctx {
   sess: Sess; act: Actions; card?: Map<number, CardState>;
   thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number;

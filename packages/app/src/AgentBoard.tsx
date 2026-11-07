@@ -83,12 +83,15 @@ function Row({ r, st, busy, open, onOpen, onAnswer, onStop, onChanges }: { r: Ag
 }
 
 /** The Agents board: the summary and one row per agent, a subagent nested under its session. */
-export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, onError, group: groupPanel }: {
+export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, onError, group: groupPanel, changes, onChanges }: {
   st: State; rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; panel: string | null; onPanel: (key: string | null) => void; onChat: (sessionId: string) => void; onNew: () => void; onError: (message: string) => void;
   group?: ReactNode;   // the panel of the run the filter picks, above its tasks
+  changes?: string | null; onChanges?: (c: string | null) => void;   // the address's `c` (a row key) drives the Changes view when given, so Back closes it
 }) {
   const [busy, setBusy] = useState<string>();
-  const [diff, setDiff] = useState<{ key: string; file?: string }>();   // the Changes view of one row, in place of the board
+  const [own, setOwn] = useState<{ key: string; file?: string }>();   // the Changes view of one row, in place of the board
+  const diff = onChanges ? (changes ? { key: changes } : undefined) : own;
+  const setDiff = (v: { key: string; file?: string } | undefined) => (onChanges ? onChanges(v?.key ?? null) : setOwn(v));
   const sum = summary(st, Date.now());
   const shown = filterRows(rows, filter);
   const open = rows.find((r) => r.key === panel);

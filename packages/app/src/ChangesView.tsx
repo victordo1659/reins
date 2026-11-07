@@ -5,6 +5,8 @@ import { diffLines, type Changes, type FileChange } from './changes.js';
 import type { AgentRow } from './agents.js';
 import type { Sess } from './state.js';
 import { FileViewer } from './FileViewer.js';
+import { JobChanges } from './JobChanges.js';
+import type { PointFile } from '@reins/server/safety-types.js';
 
 const plural = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
 
@@ -42,7 +44,9 @@ export function ChangeFiles({ c, current, onOpen }: { c: Changes; current?: stri
 }
 
 /** The Changes view of one agent, in the main area: the file list and the diff of one file. Read only. Escape or Back returns. */
-export function ChangesView({ row, sess, file, onBack }: { row: AgentRow; sess: Sess; file?: string; onBack: () => void }) {
+export function ChangesView({ row, sess, file, onBack, jobs, pick: job, onPick }: { row?: AgentRow; sess: Sess; file?: string; onBack: () => void;
+  /** A chat's jobs: a Show picker, one entry per job and then the whole folder. `pick`: a job id or 'folder'. No `row`: the header names the chat. */
+  jobs?: Array<{ id: string; label: string; files: PointFile[] }>; pick?: string; onPick?: (c: string) => void }) {
   const c = useChanges(sess.id, sess.status);
   const [pick, setPick] = useState(file);
   const [diff, setDiff] = useState<{ diff: string; truncated?: true }>();
@@ -56,14 +60,24 @@ export function ChangesView({ row, sess, file, onBack }: { row: AgentRow; sess: 
     readDiff(sess.id, cur.path).then((r) => on && setDiff(r)).catch(() => on && setDiff({ diff: '' }));
     return () => { on = false; };
   }, [sess.id, sess.status, cur?.path, text]);
+  const picked = jobs?.find((j) => j.id === job);
   const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onBack(); };
   return (
     <main className="chat" aria-label="Changes" onKeyDown={key}>
       <header className="titlebar">
         <button onClick={onBack} autoFocus>Back</button>
-        <div className="crumb"><h2 className="s">Changes</h2><span className="p">· {row.name}</span>{row.branch && <span className="p">· {row.branch}</span>}</div>
+        <div className="crumb"><h2 className="s">Changes</h2><span className="p">· {row ? row.name : (sess.explicitTitle ?? sess.firstMessage ?? 'This chat').slice(0, 60)}</span>{row?.branch &&<span className="p">· {row.branch}</span>}</div>
       </header>
-      {c && (
+      {jobs && (
+        <label className="lab">Show{' '}
+          <select aria-label="Show" value={job ?? 'folder'} onChange={(e) => onPick?.(e.target.value)}>
+            {jobs.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}
+            <option value="folder">Whole folder since the last commit</option>
+          </select>
+        </label>
+      )}
+      {picked && <JobChanges key={picked.id} sessionId={sess.id} point={picked.id} files={picked.files} />}
+      {!picked && c && (
         <div className="chsplit">
           <nav className="chfiles" aria-label="Changed files">
             {c.files.length > 0 && <span className="lab"><ChangesHead c={c} /></span>}

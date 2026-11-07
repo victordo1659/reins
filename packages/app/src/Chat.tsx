@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { TagEntry } from '@reins/server/tags.js';
 import { post } from './api.js';
+import { ChangesView } from './ChangesView.js';
 import { Composer } from './Composer.js';
+import { jobsOf } from './JobChanges.js';
 import type { EditorState, Tab } from './editorState.js';
 import { Feed } from './FeedView.js';
 import { feed } from './feed.js';
@@ -19,11 +21,15 @@ import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pick
 
 export type Provider = { id: string; label: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string }>; models: Array<{ id: string; label: string; window?: number }> };
 
-export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, memoryOn, onPrefer, onOpenDraft }: {
+export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, memoryOn, onPrefer, onOpenDraft, start, changes, onChanges }: {
   slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; engines?: Engines; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
   memoryOn?: boolean; onPrefer?: (text: string, from: { sessionId: string; seq: number }) => void; onOpenDraft?: (id: string) => void;
+  /** Drawn above the message box while the chat has no 'message' row (the start panel). `pick` puts a template chip in the composer. */
+  start?: (o: { pick(t: { id: string; label: string }): void }) => ReactNode;
+  /** The `c=` part of the address: a point id or 'folder' shows Changes in the chat; null: none. And its writer. */
+  changes?: string | null; onChanges?: (c: string | null) => void;
 }) {
   const base = `/api/sessions/${sess.id}`;
   const log = useRef<HTMLDivElement>(null);
@@ -41,6 +47,10 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
   const [open, setOpen] = useState<Record<string, boolean>>({}); // the user's open / closed choice per knot, in memory
   const [reveal, setReveal] = useState<{ runId: string; id: string; n: number }>();
   const [focus, setFocus] = useState<{ key: string; n: number }>();
+  const [template, setTemplate] = useState<{ id: string; label: string }>();
+  const [focusAsk, setFocusAsk] = useState(0);
+  const noMessage = !sess.rows.some((r) => r.type === 'message'); // no message yet: the start panel and the job placeholder show
+  const jobs = useMemo(() => jobsOf(sess.rows), [sess.rows]);
   const rows = useMemo(() => mergeOutput(sess.rows), [sess.rows]);
   const busy = sess.status === 'running' || sess.status === 'waiting';
   const usage = useMemo(() => usageOf(sess.rows), [sess.rows, sess.lastSeq]);
@@ -95,6 +105,7 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
     saveRun: (runId) => { post<{ draft: { id: string } }>('/api/drafts', { cwd: sess.cwd, sessionId: sess.id, runId }).then((r) => onOpenDraft?.(r.draft.id)).catch((e) => onError(e.message)); },
     prefer: (text, seq) => onPrefer?.(text, { sessionId: sess.id, seq }),
     openDraft: (id) => onOpenDraft?.(id),
+    changesOf: (point) => onChanges?.(point),
   };
 
   // Blocks ↗ on a knot: the Blocks tab shows that step of that run (TextTab checks the run is still the newest and the file still matches)
@@ -150,6 +161,7 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
     return () => observer.disconnect();
   }, [stick, tab]);
 
+  if (changes != null && tab === 'chat') return <ChangesView sess={sess} jobs={jobs} pick={changes} onPick={(c) => onChanges?.(c)} onBack={() => onChanges?.(null)} />;
   return (
     <main className="chat">
       <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} run={runFile} compress={cb} onRename={onRename}
@@ -168,7 +180,10 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
             }} />
           {fresh && <button className="pill" onClick={() => { setStick(true); setFresh(false); log.current!.scrollTop = log.current!.scrollHeight; }}>Jump to live ↓</button>}
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
+          {noMessage && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
           <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} catalogue={catalogue} takeRefill={takeRefill} runLine={run.live || run.open.length > 0}
+            {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
+            {...(noMessage && !busy && !(run.live || run.open.length > 0) ? { placeholder: 'Describe the job, for example: the discount in cart.js is wrong, fix it so the tests pass.' } : {})}
             bar={<>
               <span className="cchip pick">
                 {picker}
