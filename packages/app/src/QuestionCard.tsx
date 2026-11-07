@@ -50,8 +50,18 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
   return (
     <section className={`qcard ${q.kind}`} ref={ref} aria-label={`${q.kind} question${q.title ? `: ${q.title}` : ''}`} data-qid={q.id}>
       {q.title && <div className="qtitle">{q.title}</div>}
-      <div className="qprompt">{plain === q.prompt && <><span className="kind">{q.kind}</span>{' '}</>}{plain}</div>
-      {detail !== null && <pre className="qdetail">{detail}</pre>}
+      {q.plain !== undefined
+        ? <>
+          <div className="qprompt">{q.plain}</div>
+          <details className="qdetails" open={q.long === true}><summary>Details</summary>
+            <div className="qprompt">{plain}</div>
+            {detail !== null && <pre className="qdetail">{detail}</pre>}
+          </details>
+        </>
+        : <>
+          <div className="qprompt">{plain === q.prompt && <><span className="kind">{q.kind}</span>{' '}</>}{plain}</div>
+          {detail !== null && <pre className="qdetail">{detail}</pre>}
+        </>}
       <div className="btns">{actionsFor(q.kind).map((a) => <ActionView key={a.label} a={a} send={send} disabled={busy} />)}</div>
       {err && <div className="bad" role="alert">{err}</div>}
     </section>

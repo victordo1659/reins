@@ -19,11 +19,11 @@ function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   const call = ctx.sess.calls[row.seq];
   return (
     <details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
-      <summary><b>{e.tool}</b> <span className="arg">{summary(e.input)}</span><span className="sx-took">
+      <summary><b>{e.tool}</b> {typeof e.plain === 'string' && <span className="sx-plain">{e.plain}</span>} <span className="arg">{summary(e.input)}</span><span className="sx-took">
         {call?.refused !== undefined ? '✗ blocked' : call && 'result' in call ? `✓ ${((call.ms ?? 0) / 1000).toFixed(1)} s`
           : ctx.running ? <span className="sx-spin" role="img" aria-label="running" /> : null}
       </span></summary>
-      {seen && <><pre>{pretty(e.input)}</pre>{call && 'result' in call && <pre className="result">{pretty(call.result)}</pre>}
+      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{call && 'result' in call && <pre className="result">{pretty(call.result)}</pre>}
         {call?.refused !== undefined && <div className="bad">blocked: {call.refused}</div>}</>}
     </details>
   );
@@ -35,7 +35,7 @@ function Reasoning({ e, live }: { e: { tokens?: number; text: string }; live: bo
   const open = mine ?? live;
   return (
     <details className="row think" open={open} onToggle={(ev) => { if (ev.currentTarget.open !== open) setMine(ev.currentTarget.open); }}>
-      <summary>Reasoning{typeof e.tokens === 'number' ? ` ~${e.tokens.toLocaleString('en-US')} tokens` : ''}</summary>
+      <summary>{typeof e.tokens === 'number' ? `How the AI reasoned (about ${e.tokens.toLocaleString('en-US')} tokens)` : 'How the AI reasoned'}</summary>
       <div className="reasoning"><Md text={e.text} /></div>
     </details>
   );

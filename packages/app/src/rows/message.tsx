@@ -11,7 +11,7 @@ export const render = (row: LogRow, ctx?: Ctx) => {
       {d.fromCards && <span className="chip">from your cards</span>}
       {d.tags?.map((t, i) => <span className="chip tag" key={i}>#{t.tag}{t.arg ? ` ${t.arg}` : ''}</span>)}
       <div className="txt">{d.text}</div>
-      {prefer && <button type="button" className="hint" data-grow="prefer" data-seq={row.seq} onClick={() => ctx?.act.prefer?.(d.text.split('\n')[0]!.slice(0, 300), row.seq)}>Make this a preference</button>}
+      {prefer && <button type="button" className="hint small" title="Reins sends this to the AI in every new chat of this project" data-grow="prefer" data-seq={row.seq} onClick={() => ctx?.act.prefer?.(d.text.split('\n')[0]!.slice(0, 300), row.seq)}>Make this a preference</button>}
     </div>
   );
 };

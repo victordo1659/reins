@@ -40,15 +40,15 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
   const { waiting, groups } = railGroups(state, groupedIds(parallel));
   const item = (s: Sess) => <Item key={s.id} s={s} selected={s.id === selected} badge={s.status === 'waiting'} renaming={renaming === s.id} onSelect={() => onSelect(s.id)} onRename={(t) => onRename(s.id, t)} onRenaming={(on) => onRenaming(on ? s.id : null)} />;
   return (
-    <nav className="rail" aria-label="Sessions">
-      <div className="sidehead"><b>Sessions</b><span className="grow" /><button className="ibtn" aria-label="New session" title="New session (Ctrl+O)" onClick={onNew}><Icon name="plus" /></button></div>
+    <nav className="rail" aria-label="Chats">
+      <div className="sidehead"><b>Chats</b><span className="grow" /><button className="ibtn" aria-label="New chat" title="New chat (Ctrl+O)" onClick={onNew}><Icon name="plus" /></button></div>
       {onSearch && <button className="search" onClick={onSearch}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>}
       {pathBox}
-      {waiting.length === 0 && groups.length === 0 && parallel.length === 0 && <p className="hint">No sessions yet. New session, or Ctrl+O</p>}
+      {waiting.length === 0 && groups.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}
       {waiting.length > 0 && <ul className="waiting" aria-label="Waiting for you">{waiting.map(item)}</ul>}
       {groups.map((g) => (
         <section key={g.cwd} className="group">
-          <header title={g.cwd}><span>{g.name}</span><button className="plus" aria-label={`New session in ${g.name}`} onClick={() => onPlus(g.cwd)}>+</button></header>
+          <header title={g.cwd}><span>{g.name}</span><button className="plus" aria-label={`New chat in ${g.name}`} onClick={() => onPlus(g.cwd)}>+</button></header>
           <ul>{g.sessions.map(item)}</ul>
         </section>
       ))}

@@ -96,11 +96,11 @@ describe('thinking row', () => {
     const done = renderToStaticMarkup(renderRow(r, { ...ctx, thinking: { heads } }) as never);
     expect(live).toMatch(/<details class="row think" open="">/);
     expect(done).toMatch(/<details class="row think">/);
-    expect(done).toContain('<summary>Reasoning ~210 tokens</summary>');
+    expect(done).toContain('<summary>How the AI reasoned (about 210 tokens)</summary>');
     expect(done).toContain('it is 17 x 23');
     expect(renderRow(r, { ...ctx, thinking: { heads: new Set() } })).toBeNull();
     const noCount = { ...row('engine', { type: 'thinking', text: 'why' }), seq: 2 };
-    expect(renderToStaticMarkup(renderRow(noCount, { ...ctx, thinking: { heads } }) as never)).toContain('<summary>Reasoning</summary>');
+    expect(renderToStaticMarkup(renderRow(noCount, { ...ctx, thinking: { heads } }) as never)).toContain('<summary>How the AI reasoned</summary>');
   });
 });
 describe('drawable and card words', () => {

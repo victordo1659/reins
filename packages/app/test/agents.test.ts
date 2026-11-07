@@ -132,7 +132,7 @@ describe('parallel tasks', () => {
     const st = state([created('t1'), plain('t1', 'status', { status: 'running' }), created('t2'), created('s', '/work/reins')]);
     const rows = agentRows(st, [run], {});
     expect(rows.map((r) => r.word)).toEqual([undefined, 'running', 'queued']);
-    expect(rows.map(whereOf)).toEqual(['reins', 'par/core', 'par/app']);
+    expect(rows.map(whereOf)).toEqual(['reins', 'branch par/core', 'branch par/app']);
     const done = state([created('t1'), started('t1'), row('t1', 'run_finished', {}), plain('t1', 'status', { status: 'idle' })]);
     expect(agentRows(done, [run], {})[0]!.word).toBe('done');
   });

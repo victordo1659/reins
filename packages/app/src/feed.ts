@@ -83,6 +83,17 @@ export function knotParts(k: Knot, at?: number): { title: string; state: string;
 }
 export const knotLine = (k: Knot): string => { const p = knotParts(k); return p.title + p.state + p.rest; };
 const isTool = (r: LogRow) => r.type === 'engine' && data(r).type === 'tool_call';
+/** A tool group's summary: "Ran 2 tools: Search this project's memory, Run a command" (the first two plain lines, cut at the colon); no plain lines: only the count. */
+export function toolGroupWords(tools: LogRow[]): string {
+  const named = tools.map((r) => data(r).plain).filter((p): p is string => typeof p === 'string' && p !== '').slice(0, 2).map((p) => p.split(':')[0]!);
+  return `Ran ${tools.length} tools${named.length ? `: ${named.join(', ')}` : ''}`;
+}
+/** The working line while a check runs ("Checking: npm test"); undefined: the caller keeps its own words. */
+export function workingWords(rows: LogRow[]): string | undefined {
+  const last = rows.at(-1);
+  const c = last?.type === 'check_started' ? (last.data as { command?: unknown } | undefined)?.command : undefined;
+  return typeof c === 'string' ? `Checking: ${c}` : undefined;
+}
 /** Two or more tool beads in a row become one group (a fold in the feed); a lone one stays bare. Order and rows are kept. */
 export function toolRuns(beads: LogRow[]): Array<{ row: LogRow } | { tools: LogRow[] }> {
   const out: Array<{ row: LogRow } | { tools: LogRow[] }> = [];

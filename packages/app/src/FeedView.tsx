@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject, type UIEvent } from 'react';
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
-import { isOpen, KNOT, knotName, knotParts, toolRuns, type Feed as FeedData, type Knot, type Piece } from './feed.js';
+import { isOpen, KNOT, knotName, knotParts, toolGroupWords, toolRuns, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
 import { PHASE, thinkingWords, type RunView } from './runState.js';
 import { isFresh, type Sess } from './state.js';
@@ -30,9 +30,9 @@ function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadC
   // the live thinking head is itself the indicator ("thinking… ~N tokens"); a past head ("thought") is not
   const thinking = last !== undefined && ctx.thinking?.now === last.seq;
   return <>{toolRuns(rows).map((g) => 'row' in g ? <Bead row={g.row} ctx={ctx} key={g.row.seq} />
-    : <li className="sx-bead" key={g.tools[0]!.seq}><details className="toolrun"><summary>Ran {g.tools.length} tools</summary>
+    : <li className="sx-bead" key={g.tools[0]!.seq}><details className="toolrun"><summary>{toolGroupWords(g.tools)}</summary>
       <ol className="sx-toolrun">{g.tools.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}</ol></details></li>)}
-    {working && !text && !thinking && <li className="sx-bead sx-working"><span className="sx-wave" aria-hidden="true">⌁</span> working…</li>}
+    {working && !text && !thinking && <li className="sx-bead sx-working"><span className="sx-wave" aria-hidden="true">⌁</span> {workingWords(ctx.sess.rows) ?? 'working…'}</li>}
   </>;
 }
 
