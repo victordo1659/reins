@@ -2,9 +2,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseWorkflow, printWorkflow, type Diagnostic, type Receipt, type RunSnapshot } from '@reins/core';
-import { folderKey, type Draft, type DraftFail, type DraftPatch, type Drafts, type GrowthMemory, type StoreKey, type TidyReport, type WorkflowDraft, type WorkflowPreview } from './growth-types.js';
+import { chatDefaults, chatDraftText, type ChatMessage } from './chat-draft.js';
+import { folderKey, type ChatFrom, type Draft, type DraftFail, type DraftPatch, type Drafts, type GrowthMemory, type StoreKey, type TidyReport, type WorkflowDraft, type WorkflowPreview } from './growth-types.js';
 import { loadWorkflowText } from './run-cli.js';
 import { defaults, draftFromRun, lineDiff, safeTask } from './run-draft.js';
+import type { PointRow, ProjectCheck } from './safety-types.js';
 import { KEY_IN_WORKFLOW, type Redactor } from './secrets.js';
 import { under } from './session.js';
 import { readMemory, readSetting } from './settings.js';
@@ -12,6 +14,12 @@ import type { Store } from './store.js';
 import { writeWorkflow } from './workflow-files.js';
 
 const finished = (s: RunSnapshot): boolean => s.status === 'done';
+
+/** W5: the two drafts made from a plain chat (spec 9.1, 9.2). `Drafts` is growth-types.ts; the server reads these through the returned type. */
+export interface ChatDrafts {
+  fromChat(o: { cwd: string; sessionId: string; upTo: number }): Promise<{ draft: Draft } | DraftFail>;
+  noteFrom(o: { cwd: string; sessionId: string; upTo: number }): Promise<{ draft: Draft } | DraftFail>;
+}
 
 const DAY = 86_400_000;
 const MAX_TEXT = 100_000;
@@ -31,7 +39,7 @@ const fail = (code: DraftFail['code'], error: string): DraftFail => ({ error, co
 const isFail = (r: unknown): r is DraftFail => typeof r === 'object' && r !== null && 'error' in r;
 const firstError = (ds: Diagnostic[]): string | undefined => ds.find((x) => x.severity === 'error')?.message;
 
-export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; installed?: () => boolean; openCwds: () => string[]; clock?: () => number }): Drafts {
+export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; installed?: () => boolean; openCwds: () => string[]; clock?: () => number }): Drafts & ChatDrafts {
   const clock = d.clock ?? Date.now;
   const red = <T>(v: T): T => (d.redactor ? d.redactor.redactJson(v) : v);
   const isOpen = (cwd: string) => d.openCwds().some((c) => folderKey(c) === folderKey(cwd));
@@ -53,7 +61,30 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
     return draft;
   }
 
+  /** The store key for a chat of an open folder in this store, or the refusal (the W4 checks of fromRun). */
+  async function ownChat(cwd: string, sessionId: string): Promise<StoreKey | DraftFail> {
+    if (!isOpen(cwd)) return fail(400, OPEN_WORDS);
+    const key = await keyOf(cwd);
+    const session = d.store.getSession(sessionId);
+    if (!session || (await keyOf(session.cwd)) !== key) return fail(404, 'No such chat in this folder.');
+    if (d.store.countDrafts(key) >= MAX_OPEN) return fail(400, `${MAX_OPEN} drafts are waiting. Approve or discard some first.`);
+    return key;
+  }
+
+  /** A chat draft: the text is the kept messages (or the hand text); every line is new. */
+  function chatPreview(b: WorkflowDraft, from: ChatFrom, cwd: string): WorkflowPreview {
+    const file = target(cwd, b);
+    const rows = d.store.readLog(from.sessionId);
+    const messages = rows.filter((r) => from.seqs.includes(r.seq)).map((r) => ({ seq: r.seq, text: String((r.data as { text?: unknown } | undefined)?.text ?? '') }));
+    const confirmed = d.store.getSetting(`check.${createHash('sha256').update(folderKey(cwd)).digest('hex').slice(0, 12)}`) as ProjectCheck | undefined;
+    const text = b.text ?? chatDraftText({ messages, keep: b.keep, name: b.name, task: b.task, ...(confirmed?.command !== undefined ? { test: confirmed.command } : {}) });
+    const wf = parseWorkflow(text).workflow;
+    const steps: WorkflowPreview['steps'] = (wf?.steps ?? []).map((s) => ({ id: s.id, kind: s.kind, title: (s.prompt ?? '').split('\n')[0] ?? '', depth: 0, ran: false, passed: 0, failed: 0, kept: true }));
+    return red({ text, lines: lineDiff('', text), diagnostics: loadWorkflowText(text, file).diagnostics, steps, source: null, target: file, chat: { messages: steps.length, files: from.files, checks: from.checks } });
+  }
+
   function preview(b: WorkflowDraft, cwd: string): WorkflowPreview {
+    if ('chat' in b.from) return chatPreview(b, b.from, cwd);
     const file = target(cwd, b);
     const run = 'chat' in b.from ? undefined : d.store.loadRun(b.from.runId);
     const wf = run?.snapshot.workflow ?? (b.text !== undefined ? parseWorkflow(b.text).workflow : undefined);
@@ -83,6 +114,42 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
 
   return {
     noteOn: () => noteReady(),
+
+    async fromChat(o) {
+      const key = await ownChat(o.cwd, o.sessionId);
+      if (typeof key !== 'string') return key;
+      const rows = d.store.readLog(o.sessionId).filter((r) => r.seq <= o.upTo);
+      const messages = rows.filter((r) => r.seq < o.upTo).flatMap((r): ChatMessage[] => {
+        const m = r.data as { role?: unknown; text?: unknown; by?: unknown } | undefined;
+        return r.type === 'message' && m?.role === 'user' && !m.by && typeof m.text === 'string' && !m.text.startsWith('/') ? [{ seq: r.seq, text: m.text }] : [];
+      });
+      if (!messages.length) return fail(400, 'This chat has no message of yours to save.');
+      const points = rows.filter((r) => r.type === 'point').map((r) => r.data as PointRow);
+      const from: ChatFrom = { sessionId: o.sessionId, chat: true, seqs: messages.map((m) => m.seq), upTo: o.upTo, files: [...new Set(points.flatMap((p) => p.files.map((f) => f.path)))], checks: points.flatMap((p) => (p.check ? [p.check] : [])) };
+      const def = chatDefaults(messages);
+      const stem = def.name || `chat-${o.sessionId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`.slice(0, 64).replace(/-+$/, '');
+      let name = stem;
+      for (let n = 2; fs.existsSync(path.join(o.cwd, '.reins', 'workflows', `${name}.reins.md`)); n++) name = `${stem}-${n}`;
+      const body: WorkflowDraft = { what: 'workflow', from, name, scope: 'project', task: def.task, keep: def.keep };
+      const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd: o.cwd, by: 'user', state: 'open', title: name, createdAt: clock(), sessionId: o.sessionId, body });
+      d.store.putDraft(draft);
+      return { draft };
+    },
+
+    async noteFrom(o) {
+      const key = await ownChat(o.cwd, o.sessionId);
+      if (typeof key !== 'string') return key;
+      if (!d.memory?.on()) return fail(400, MEMORY_OFF);
+      const answers = d.store.readLog(o.sessionId).filter((r) => r.seq < o.upTo && r.type === 'turn_ended').map((r) => (r.data as { text?: unknown } | undefined)?.text);
+      const last = answers.reverse().find((t): t is string => typeof t === 'string' && t.trim() !== '');
+      if (last === undefined) return fail(400, 'This job has no answer to remember.');
+      const text = (last.trim().split(/\r?\n\s*\r?\n/).pop() ?? '').trim().slice(0, 2_000);
+      const title = (text.split(/\r?\n/)[0] ?? '').trim().slice(0, 200);
+      if (d.redactor?.has(title) || d.redactor?.has(text)) return fail(400, KEY_IN_NOTE);
+      const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd: o.cwd, by: 'user', state: 'open', title, createdAt: clock(), sessionId: o.sessionId, body: { what: 'note', title, text } });
+      d.store.putDraft(draft);
+      return { draft };
+    },
 
     async fromRun(o) {
       const auto = o.by === 'auto';
@@ -171,7 +238,8 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       }
       if (patch.keep !== undefined) {
         const tops = wf?.steps.map((s) => s.id);
-        b.keep = tops ? tops.filter((x) => patch.keep!.includes(x)) : patch.keep.filter((x) => typeof x === 'string');
+        const seqs = 'chat' in b.from ? b.from.seqs.map(String) : undefined;
+        b.keep = tops ? tops.filter((x) => patch.keep!.includes(x)) : seqs ? seqs.filter((x) => patch.keep!.includes(x)) : patch.keep.filter((x) => typeof x === 'string');
       }
       if (b.text !== undefined && (patch.name !== undefined || patch.task !== undefined)) {
         const hand = parseWorkflow(b.text);
@@ -226,7 +294,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
             else words = `A playbook named ${b.name} already exists in ${path.dirname(file)}. Pick another name.`;
           } else words = (w.body as { error?: string }).error ?? 'Cannot write the file.';
         } else if (b.what === 'note') {
-          const w = await d.memory!.remember(cwd, { purpose: 'note', title: b.title, text: b.text, inferred: true, by: { session: r.sessionId ?? '', ...(b.agent ? { agent: b.agent } : {}) } }, { by: 'draft', draftId: id });
+          const w = await d.memory!.remember(cwd, { purpose: 'note', title: b.title, text: b.text, inferred: r.by !== 'user', by: { session: r.sessionId ?? '', ...(b.agent ? { agent: b.agent } : {}) } }, { by: 'draft', draftId: id });
           if ('id' in w) { next = 'approved'; words = 'Saved to memory.'; }
           else words = 'skipped' in w ? w.skipped : w.error;
         } else {
