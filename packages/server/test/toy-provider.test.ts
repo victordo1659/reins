@@ -250,6 +250,8 @@ describe('a provider is one folder: a toy wire and a toy provider go through eve
     const ok = await a.call('POST', `/api/sessions/${session}/message`, { text: 'are you there?' });
     expect(ok.status, ok.text).toBe(200);
     await approveUntil(a, session, () => rows(a, session, 'turn_ended').length === turns + 1);
+    // a job ends with its restore point: the chat is idle when the last row says so
+    await until(() => { const last = a.store.readLog(session).at(-1); return last?.type === 'status' && (last.data as { status?: string }).status === 'idle'; });
     expect(JSON.stringify(a.store.readLog(session))).toContain('echo-1 saw');
   });
 

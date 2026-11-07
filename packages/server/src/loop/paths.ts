@@ -60,7 +60,7 @@ export function lexicalRefusal(raw: string): string | undefined {
 class Unresolved extends Error {}
 
 /** A network, device or namespace path as the text of a resolved path or a link target: `\\host\share`, `\\?\UNC\...`, `\\.\Device`. */
-const isNetworkForm = (p: string) => /^[\\/]{2}/.test(p);
+export const isNetworkForm = (p: string) => /^[\\/]{2}/.test(p);
 
 /**
  * Where a link points, as a path the lexical rules can judge: a Windows junction or link may be stored as an extended-length LOCAL path

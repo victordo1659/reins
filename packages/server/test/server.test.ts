@@ -181,7 +181,7 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
     expect(w.probes()).toBe(1);
     const id = await w.session({ model: 'sonnet', title: 't' });
     await w.say(id, 'hello');
-    await until(() => w.rows(id, 'turn_ended').length === 1);
+    await w.settled(id, 1);
     expect(w.store.getSession(id)!.engineSessionId).toEqual(expect.any(String));
     const s = await w.api('GET', '/api/state');
     expect(s.json.engines).toEqual([{ id: 'claude-code', ...PROBE }]);
@@ -383,7 +383,7 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
     const again = await w.answer(id, q.id, 'n');
     expect(again.status).toBe(409);
     expect(again.json.error).toEqual(expect.any(String));
-    await until(() => w.rows(id, 'turn_ended').length === 1);
+    await w.settled(id, 1);
     expect(w.fake.log().filter((e) => e.kind === 'approve').map((e) => e.decision.behavior)).toEqual(['allow']);
   }, 20_000);
 
@@ -391,11 +391,11 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
     const w = await boot();
     const id = await w.session();
     await w.say(id, 'one');
-    await until(() => w.rows(id, 'turn_ended').length === 1);
+    await w.settled(id, 1);
     expect((await w.post(id, 'close')).status).toBe(200);
     expect((await w.api('GET', '/api/state')).json.sessions[0].status).toBe('closed');
     await w.say(id, 'two');
-    await until(() => w.rows(id, 'turn_ended').length === 2);
+    await w.settled(id, 2);
     const args = w.fake.log().filter((e) => e.kind === 'args').map((e) => e.args as string[]);
     expect(args).toHaveLength(2);
     expect(args[0]).toContain('--session-id');
@@ -425,7 +425,7 @@ describe('the SSE stream (3b.6 1539, 1553)', () => {
     const w = await boot();
     const id = await w.session();
     await w.say(id, 'hello');
-    await until(() => w.rows(id, 'turn_ended').length === 1);
+    await w.settled(id, 1);
     const all = w.store.readLog(id);
 
     const a = openStream(w.srv, { after: `${id}:${all.length - 2}` });

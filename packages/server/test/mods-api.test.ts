@@ -507,6 +507,8 @@ describe('DELETE /api/mods/:id', () => {
     const mid = (await w.state()).sessions.find((x) => x.id === id)!;
     expect(mid.provider.status).toBe('missing');
     await until(() => w.store.readLog(id).some((r) => r.type === 'turn_ended'), 10_000);
+    // a job ends with its restore point: the next message is refused only once the chat is idle
+    await until(() => { const last = w.store.readLog(id).at(-1); return last?.type === 'status' && (last.data as { status?: string }).status === 'idle'; }, 10_000);
     expect(JSON.stringify(w.store.readLog(id))).toContain('the whole answer');
     const next = await w.call('POST', `/api/sessions/${id}/message`, { body: { text: 'again' } });
     expect([next.status, next.json.error]).toEqual([409, 'This session uses live, which is not installed. Install it in Settings > Providers, or start a new session.']);

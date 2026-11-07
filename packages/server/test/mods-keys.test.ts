@@ -219,12 +219,14 @@ describe('(a) the session: the first reply asks before anything is sent (spec 7.
     w.a.push({ text: 'hi' });
     await answer(w, id, q, 'y');
     await until(() => turns(w, id) === 1);
+    await idle(w, id);
     expect(chat(w.a)).toHaveLength(1);
     expect(chat(w.a)[0]!.headers.authorization).toBe(`Bearer ${KEY}`);
     expect(w.store.hasConsent('kp', originOf(w.a))).toBe(true);
     w.a.push({ text: 'again' });
     await say(w, id, 'second');
     await until(() => turns(w, id) === 2);
+    await idle(w, id);
     expect(questionsAsked(w, id)).toBe(1);
   });
 
@@ -251,10 +253,12 @@ describe('(a) the session: the first reply asks before anything is sent (spec 7.
     w.a.push({ text: 'hi' });
     await answer(w, id, q, 'y');
     await until(() => turns(w, id) === 1);
+    await idle(w, id);
     expect(chat(w.a)[0]!.headers.authorization).toBeUndefined();
     w.a.push({ text: 'again' });
     await say(w, id, 'second');
     await until(() => turns(w, id) === 2);
+    await idle(w, id);
     expect(questionsAsked(w, id)).toBe(1);
   });
 });
@@ -282,11 +286,13 @@ describe('"n" and "y" (spec 7.8)', () => {
     w.a.push({ text: 'hi' });
     await answer(w, id, await askedTrust(w, id), 'y');
     await until(() => turns(w, id) === 1);
+    await idle(w, id);
     await w.restart();
     const again = await session(w, 'kp');
     w.a.push({ text: 'hi again' });
     await say(w, again, 'hello');
     await until(() => turns(w, again) === 1);
+    await idle(w, again);
     expect(questionsAsked(w, again)).toBe(0);
     // Another id with the very same origin has no yes of its own.
     const other = await session(w, 'kl');
@@ -302,6 +308,7 @@ describe('"n" and "y" (spec 7.8)', () => {
     w.a.push({ text: 'one' });
     await say(w, id, 'first');
     await until(() => turns(w, id) === 1);
+    await idle(w, id);
     expect(questionsAsked(w, id)).toBe(0);
     expect((await w.call('POST', '/api/mods/kp/consent', { body: { revoke: true } })).json).toEqual({ ok: true, consent: 'needed' });
     const sent = w.a.requests.length;
@@ -312,6 +319,7 @@ describe('"n" and "y" (spec 7.8)', () => {
     w.a.push({ text: 'two' });
     await answer(w, id, q, 'y');
     await until(() => turns(w, id) === 2);
+    await idle(w, id);
     expect(w.a.requests.length).toBe(sent + 1);
   });
 });
@@ -451,6 +459,7 @@ describe('(f) a compaction call is guarded like a reply (spec 4.8, 7.8)', () => 
       w.a.push({ text: para(`A${n}`) });
       await say(w, id, para(`Q${n}`));
       await until(() => turns(w, id) === n);
+      await idle(w, id);
     }
     await w.call('POST', '/api/mods/kp/consent', { body: { revoke: true } });
     const sent = w.a.requests.length;
@@ -728,6 +737,7 @@ describe('PUT / DELETE /api/mods/:id/key (spec 8.1)', () => {
     w.a.push({ text: 'hi' });
     await say(w, id, 'hello');
     await until(() => turns(w, id) === 1);
+    await idle(w, id);
     expect(chat(w.a)[0]!.headers.authorization).toBe(`Bearer ${KEY2}`);
     await w.call('GET', '/api/state');
     const files: string[] = [];
@@ -814,6 +824,7 @@ describe('an engine that is already open never sends to an address other than th
     w.a.push({ text: 'one' });
     await say(w, id, 'first');
     await until(() => turns(w, id) === 1);
+    await idle(w, id);
     expect((await w.call('PUT', '/api/mods/kp', { body: { baseUrl: `${w.b.url}/v1` } })).status).toBe(200);
     const sentToA = w.a.requests.length;
     await say(w, id, 'second');
@@ -825,6 +836,7 @@ describe('an engine that is already open never sends to an address other than th
     w.b.push({ text: 'to b' });
     await answer(w, id, q, 'y');
     await until(() => turns(w, id) === 2);
+    await idle(w, id);
     expect(w.a.requests).toHaveLength(sentToA);
     expect(chat(w.b)).toHaveLength(1);
     expect(chat(w.b)[0]!.headers.authorization).toBe(`Bearer ${KEY}`);
