@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { StepKind } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import type { TagEntry } from '@reins/server/tags.js';
-import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
+import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
 import { branchJobs, inPool } from './changes.js';
 import { busyPhase, groupedIds, type ParallelView } from './parallel.js';
 import { ParallelStart } from './ParallelStart.js';
@@ -11,8 +11,8 @@ import { setCards, setKinds } from './canvasKinds.js';
 import { setConds } from './condKinds.js';
 import { setQuestions } from './questions.js';
 import { Chat, type Provider } from './Chat.js';
-import { FirstRun } from './FirstRun.js';
-import { cardsOf, type ChooserEntry, type PackRow } from './firstRunCards.js';
+import { FrontDoor, recentFolders } from './FrontDoor.js';
+import { StartPanel } from './StartPanel.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
 import type { Engines } from './ProviderBanner.js';
 import { MemoryPage, projectFirst } from './MemoryPage.js';
@@ -36,7 +36,9 @@ import { title as sessionTitle, afterOf, dropSessions, finishReplay, initial, lo
 const loadedAt = Date.now();
 
 const fromHash = () => readView(location.hash).s;
-const hashUrl = (s: string | null, v: Side) => `${location.pathname}${location.search}#${writeView(location.hash, s, v)}`;
+/** The parts of the address beyond the side and the chat: the front door, the Changes view, the editor tab of a playbook (only with a chat). */
+const moreOf = (v: { door: boolean; changed: string | null; tab: Tab; selected: string | null }) => ({ ...(v.door ? { start: true as const } : {}), ...(v.changed ? { c: v.changed } : {}), ...(v.selected && v.tab !== 'chat' ? { t: v.tab } : {}) });
+const hashUrl = (s: string | null, v: Side, more: ReturnType<typeof moreOf>) => `${location.pathname}${location.search}#${writeView(location.hash, s, v, more)}`;
 
 export function App() {
   const [token, setToken] = useState(() => initToken());
@@ -48,7 +50,7 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [selected, setSelected] = useState<string | null>(fromHash);
-  const [tab, setTab] = useState<Tab>('chat');
+  const [tab, setTab] = useState<Tab>(() => readView(location.hash).t ?? 'chat');
   const [notice, setNotice] = useState('');
   const [settings, setSettings] = useState(false);
   const [side, setSide] = useState<Side>(() => readView(location.hash).v ?? (fromHash() ? 'sessions' : 'agents')); // no side in the address: the session's, else the board
@@ -61,20 +63,8 @@ export function App() {
   const [pathBox, setPathBox] = useState(false);
   const [path, setPath] = useState('');
   const dirty = useRef(false);
-  // The first-run screen (spec 7.3): the chooser entries while it is showing. Asked once; a failed or empty answer never holds the app back.
-  const [firstRun, setFirstRun] = useState<ChooserEntry[] | undefined>();
-  const [pack, setPack] = useState<PackRow[]>([]);
-  const [asked, setAsked] = useState(false);
-  useEffect(() => {
-    if (!token) return;
-    get<{ firstRun: boolean; chooser: ChooserEntry[]; pack?: PackRow[]; mods: Array<{ id: string; kind: string; bundled: boolean }> }>('/api/mods')
-      .then((r) => {
-        const cards = cardsOf(r.chooser, r.mods.filter((m) => m.kind === 'provider' && m.bundled).map((m) => m.id));
-        if (r.firstRun && cards.length) { setPack(r.pack ?? []); setFirstRun(cards); }
-      })
-      .catch(() => {})
-      .finally(() => setAsked(true));
-  }, [token]);
+  const [door, setDoor] = useState(() => readView(location.hash).start); // the front door asked for (v=start); it also shows by itself while no chat is open
+  const [changed, setChanged] = useState<string | null>(() => readView(location.hash).c); // the Changes view the address names (a point id, 'folder' or a board row key)
 
   // The faces of the blocks (core's and the mods'), asked once. The workspace waits for the answer, so a saved block of a mod's kind is not read as unknown.
   // Asked again on leaving Settings (a block may have been imported, trusted, disabled or removed there); the bump draws the new lists.
@@ -256,6 +246,8 @@ export function App() {
   const select = (id: string) => {
     if (id !== selected && !leave()) return;
     setSettings(false);
+    setDoor(false);
+    setChanged(null);
     setSide('sessions');
     setSelected(id);
     setTab('chat');
@@ -267,23 +259,29 @@ export function App() {
     const first = !wrote.current;
     wrote.current = true;
     const at = readView(location.hash);
-    if (at.v === side && (selected === null || at.s === selected)) return;
-    const url = hashUrl(selected, side);
-    if (first || at.v === side) history.replaceState(null, '', url); else history.pushState(null, '', url);
-  }, [side, selected]);
+    const next = writeView(location.hash, selected, side, moreOf({ door, changed, tab, selected }));
+    if (next === location.hash.replace(/^#/, '')) return;
+    const to = readView(`#${next}`);
+    const url = `${location.pathname}${location.search}#${next}`;
+    if (first || (at.v === to.v && at.start === to.start && at.c === to.c && at.t === to.t)) history.replaceState(null, '', url); else history.pushState(null, '', url);
+  }, [side, selected, door, changed, tab]);
   // Back and Forward: the side and the session come from the address again. Unsaved changes ask first, and a refusal puts the address back.
-  const here = useRef({ side, selected });
-  here.current = { side, selected };
+  const here = useRef({ side, selected, door, changed, tab });
+  here.current = { side, selected, door, changed, tab };
   useEffect(() => {
     const on = () => {
       const at = readView(location.hash);
-      const v = at.v ?? (at.s ? 'sessions' : 'agents');
-      if (v === here.current.side && (at.s === null || at.s === here.current.selected)) return;
-      if (!leave()) { history.pushState(null, '', hashUrl(here.current.selected, here.current.side)); return; }
+      const h = here.current;
+      const v = at.v ?? (at.start ? h.side : at.s ? 'sessions' : 'agents');
+      if (v === h.side && at.start === h.door && at.c === h.changed && (at.t ?? 'chat') === h.tab && (at.s === null || at.s === h.selected)) return;
+      if (!leave()) { history.pushState(null, '', hashUrl(h.selected, h.side, moreOf(h))); return; }
       setSettings(false);
       setGrow(undefined);
+      setDoor(at.start);
+      setChanged(at.c);
       setSide(v);
-      if (at.s && at.s !== here.current.selected) { setSelected(at.s); setTab('chat'); }
+      setTab(at.t ?? 'chat');
+      if (at.s && at.s !== h.selected) setSelected(at.s);
     };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
@@ -300,25 +298,31 @@ export function App() {
     if (editorRef.current[owner.cwd]) { onState(owner.cwd, { workflow: file, tab: 'text' }); setTab('text'); } else pendingOpen.current = { cwd: owner.cwd, path: file };
   };
 
-  const start = async (cwd: string) => {
+  // The first Open writes the first-run marker, once per page. `inline`: the caller shows the server's words itself (the front door's box), so no toast.
+  const marked = useRef(false);
+  const start = async (cwd: string, inline = false): Promise<string | undefined> => {
     try {
-      const v = await post<SessionView>('/api/sessions', { cwd });
+      const v = await post<SessionView>('/api/sessions', { cwd, sameAsLast: true });
       commit(loadSessions(stRef.current, [v]));
       select(v.id);
+      if (!marked.current) { marked.current = true; post('/api/mods/first-run/done').catch(() => {}); }
+      return undefined;
     } catch (e) {
-      flash((e as Error).message);
+      if (!inline) flash((e as Error).message);
+      return (e as Error).message;
     }
   };
   // The folder chooser is a window of the computer, outside the page: while the request waits, the page says so (the button, the + and Ctrl+O all come here).
-  const [choosing, setChoosing] = useState(false);
+  // The line stays only on the side it was opened from: moving to another side takes it away.
+  const [choosing, setChoosing] = useState<Side | null>(null);
   const newSession = async () => {
-    setChoosing(true);
+    setChoosing(side);
     try {
       const r = await post<{ path?: string; cancelled?: boolean }>('/api/pick-folder');
-      setChoosing(false);
+      setChoosing(null);
       if (r.path) await start(r.path);
     } catch (e) {
-      setChoosing(false);
+      setChoosing(null);
       if (e instanceof ApiError && e.status === 501) setPathBox(true);
       else flash((e as Error).message);
     }
@@ -373,10 +377,10 @@ export function App() {
   }, [side, selected, tab, settings]);
 
   if (!token) return <div className="center"><h1>Reins</h1><p>Open the address <code>reins</code> printed.</p></div>;
-  if (!ready || !asked) return <div className="center"><p>{reconnecting ? 'Reconnecting…' : 'Loading…'}</p></div>;
-  if (firstRun) return <div className="app"><FirstRun cards={firstRun} pack={pack} onLeave={() => setFirstRun(undefined)} /></div>;
+  if (!ready) return <div className="center"><p>{reconnecting ? 'Reconnecting…' : 'Loading…'}</p></div>;
 
   const sess = selected ? st.sessions[selected] : undefined;
+  const front = door || (!Object.values(st.sessions).some((s) => s.status !== 'closed') && (side === 'agents' || side === 'sessions'));
   const board = side === 'agents' ? agentRows(st, parallel, Object.fromEntries(Object.values(st.sessions).filter((s) => folderBranch[s.cwd]).map((s) => [s.id, folderBranch[s.cwd]!]))) : [];
   // Chat goes with the Sessions list; the Playbook goes with the Playbooks list (the Playbook tab itself leaves the list alone)
   const toTab = (t: Tab) => {
@@ -386,12 +390,12 @@ export function App() {
     if (t !== tab) onState(sess.cwd, { tab: t });
   };
 
-  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(false); setGrow(undefined); if (s !== 'sessions') back.current = undefined; setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(false); setGrow(undefined); setDoor(false); setChanged(null); if (s !== 'sessions') back.current = undefined; setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const openGrow = (g: NonNullable<typeof grow>, key: { seq: string; which: string } | undefined) => {
     if (!leave()) return;
     dirty.current = false;
     back.current = key ? { sessionId: g.sessionId, ...key } : undefined;
-    setSettings(false); setGrow(g); setSide('memory');
+    setSettings(false); setDoor(false); setGrow(g); setSide('memory');
   };
   // The button that was pressed carries its own place (D3a's data-grow and data-seq); a Review or Save button does not tell the action its row.
   const pressed = () => {
@@ -403,12 +407,12 @@ export function App() {
   // What the command bar offers. What does not apply is left out: a playbook needs an idle session, a step needs the Playbook open.
   const commands = (): Cmd[] => {
     const list = bar ?? [];
-    const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New session', hint: 'Ctrl O', run: () => void newSession() }];
-    for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Sessions', label: sessionTitle(s), hint: s.cwd.split(/[\\/]/).filter(Boolean).pop(), run: () => select(s.id) });
+    const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New chat', hint: 'Ctrl O', run: () => void newSession() }];
+    for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Chats', label: sessionTitle(s), hint: s.cwd.split(/[\\/]/).filter(Boolean).pop(), run: () => select(s.id) });
     if (sess?.status === 'idle') for (const w of list) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => { post(`/api/sessions/${sess.id}/run`, { path: w.path }).catch((e) => flash(e.message)); } });
     if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }
     cmds.push({ id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: flip });
-    for (const [s, label] of [['sessions', 'Sessions'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });
+    for (const [s, label] of [['sessions', 'Chats'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });
     return cmds;
   };
 
@@ -421,7 +425,7 @@ export function App() {
         onTheme={flip} />
       {side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
-      /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a session first.</p>}</aside> : (
+      /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a chat first.</p>}</aside> : (
         <Rail
           state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => flash(e.message)); }}
@@ -437,8 +441,13 @@ export function App() {
           )}
         />
       )}
-      {settings ? <Providers onClose={() => setSettings(false)} /> : side === 'agents' ? (
-        <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => void newSession()} onError={flash}
+      {settings ? <Providers onClose={() => setSettings(false)} /> : front ? (
+        <FrontDoor recent={recentFolders(Object.values(st.sessions), Date.now())} engines={engines} providers={providers}
+          onOpen={() => void newSession()} onStart={(c) => start(c, true)}
+          onSettings={() => { if (leave()) setSettings(true); }}
+          onUse={async (id) => { await put('/api/providers/default', { id }); }} />
+      ) : side === 'agents' ? (
+        <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => { if (leave()) setDoor(true); }} onError={flash} changes={changed} onChanges={setChanged}
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'memory' ? (
@@ -447,7 +456,8 @@ export function App() {
       ) : sess ? (
         <Chat
           key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
-          onTab={toTab} slot={slot} problems={probSlot}
+          onTab={toTab} slot={slot} problems={probSlot} changes={changed} onChanges={setChanged}
+          start={(o) => <StartPanel cwd={sess.cwd} sessionId={sess.id} pick={o.pick} />}
           restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
           onDirty={(d) => { dirty.current = d; }} onError={flash}
           memoryOn={memoryOn}
@@ -460,11 +470,11 @@ export function App() {
           }}
         />
       ) : (
-        <main className="chat empty"><p className="hint">{Object.keys(st.sessions).length ? 'Select a session.' : 'No sessions yet. New session, or Ctrl+O'}</p></main>
+        <main className="chat empty"><p className="hint">Select a chat.</p></main>
       )}
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} engines={engines} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} />
       {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
-      {choosing && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
+      {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
       {notice && <div className="toast" role="alert">{notice}</div>}
       <JobPrompt />
     </div>

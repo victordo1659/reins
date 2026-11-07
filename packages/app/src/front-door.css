@@ -1,0 +1,15 @@
+/* The front door (FrontDoor.tsx). Colours are tokens only (app.css). */
+.fdoor { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; color: var(--t1); overflow-y: auto; }
+.fdoor p, .fdoor h2 { margin: 0; text-align: center; }
+.fdoor h2 { font-size: 14px; color: var(--t2); padding-bottom: 4px; }
+.fdoor button { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: 5px; padding: 4px 10px; cursor: pointer; }
+.fdoor button:disabled { opacity: .45; cursor: default; }
+.fdoor input { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: 5px; padding: 4px 8px; min-width: 18em; }
+.fdoor .fd-open { padding: 10px 22px; font-size: 15px; }
+.fdoor .fd-path { display: flex; align-items: center; gap: 8px; }
+.fdoor .fd-ai { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; color: var(--need); }
+.fdoor .fd-bad { color: var(--bad); }
+.fdoor section { display: flex; flex-direction: column; align-items: stretch; min-width: min(560px, 100%); }
+.fdoor ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.fdoor .fd-recent { display: grid; grid-template-columns: 8em 1fr auto; gap: 12px; width: 100%; text-align: left; background: transparent; border-color: var(--line); }
+.fdoor .fd-recent span { color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
