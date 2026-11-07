@@ -17,11 +17,11 @@
     { "id": "claude-fable-5-1", "label": "Fable 5.1", "price": { "input": 10, "cacheWrite": 20 } }
   ],
   "efforts": [
-    { "id": "low", "label": "Low" },
-    { "id": "medium", "label": "Medium" },
-    { "id": "high", "label": "High" },
-    { "id": "xhigh", "label": "Extra high" },
-    { "id": "max", "label": "Max" }
+    { "id": "low", "label": "Low", "hint": "Thinks less: faster and cheaper" },
+    { "id": "medium", "label": "Medium", "hint": "The usual balance" },
+    { "id": "high", "label": "High", "hint": "Thinks more on hard steps" },
+    { "id": "xhigh", "label": "Extra high", "hint": "Thinks the most: slowest and dearest" },
+    { "id": "max", "label": "Max", "hint": "Thinks the most: slowest and dearest" }
   ],
   "defaultEffort": "medium",
   "switchPrice": "cacheWrite",

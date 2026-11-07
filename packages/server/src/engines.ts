@@ -317,9 +317,9 @@ export interface ProviderView {
   label: string;
   defaultModel: string;
   defaultEffort: string;
-  efforts: Array<{ id: string; label: string }>;
+  efforts: Array<{ id: string; label: string; hint?: string }>;
   /** The curated models, in picker order. */
-  models: Array<{ id: string; label: string }>;
+  models: Array<{ id: string; label: string; hint?: string }>;
   catalog?: string;
   /** The manifest asks to be the default provider. */
   default?: boolean;
@@ -341,8 +341,8 @@ export const providerViews = (mods: Mods): ProviderView[] =>
     if (!m) return [];
     return [{
       id: m.id, label: m.label, defaultModel: m.defaultModel, defaultEffort: m.defaultEffort ?? '',
-      efforts: (m.efforts ?? []).map((e) => ({ id: e.id, label: e.label })),
-      models: m.models.map((x) => ({ id: x.id, label: x.label ?? x.id })),
+      efforts: (m.efforts ?? []).map((e) => ({ id: e.id, label: e.label, ...(e.hint ? { hint: e.hint } : {}) })),
+      models: m.models.map((x) => ({ id: x.id, label: x.label ?? x.id, ...(x.hint ? { hint: x.hint } : {}) })),
       ...(m.catalog ? { catalog: m.catalog } : {}),
       ...(m.default ? { default: true } : {}),
       prices: Object.fromEntries(m.models.flatMap((x) => (x.price ? [[x.id, { input: x.price.input, ...(x.price.cacheWrite !== undefined ? { cacheWrite: x.price.cacheWrite } : {}) }]] : []))),

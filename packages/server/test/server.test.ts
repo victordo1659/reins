@@ -201,12 +201,13 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
     expect(s.json.providers).toEqual([{
       id: 'claude-code', label: 'Claude', defaultModel: 'claude-sonnet-5-5', defaultEffort: 'medium',
       efforts: [
-        { id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' },
-        { id: 'xhigh', label: 'Extra high' }, { id: 'max', label: 'Max' },
+        { id: 'low', label: 'Low', hint: 'Thinks less: faster and cheaper' }, { id: 'medium', label: 'Medium', hint: 'The usual balance' },
+        { id: 'high', label: 'High', hint: 'Thinks more on hard steps' }, { id: 'xhigh', label: 'Extra high', hint: 'Thinks the most: slowest and dearest' },
+        { id: 'max', label: 'Max', hint: 'Thinks the most: slowest and dearest' },
       ],
       models: [
-        { id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
-        { id: 'claude-haiku-5-5', label: 'Haiku 5.5' }, { id: 'claude-fable-5-1', label: 'Fable 5.1' },
+        { id: 'claude-opus-5-5', label: 'Opus 5.5', price: { input: 4 } }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', price: { input: 2 } },
+        { id: 'claude-haiku-5-5', label: 'Haiku 5.5', price: { input: 0.1 } }, { id: 'claude-fable-5-1', label: 'Fable 5.1', price: { input: 10 } },
       ],
     }]);
   });
@@ -319,8 +320,10 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
       const w = await boot([], { catalog: createCatalog({ file: catalogFile() }) });
       const models = (await w.api('GET', '/api/state')).json.providers[0].models;
       expect(models).toEqual([
-        { id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
-        { id: 'claude-fable-5-1', label: 'Fable 5.1', window: 1_000_000 }, { id: 'claude-extra-9', label: 'Extra 9', window: 500_000 },
+        { id: 'claude-opus-5-5', label: 'Opus 5.5', price: { input: 4 } }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', price: { input: 2 } },
+        { id: 'claude-haiku-5-5', label: 'Haiku 5.5', price: { input: 0.1 } },
+        { id: 'claude-fable-5-1', label: 'Fable 5.1', window: 1_000_000, price: { input: 10 }, released: '2026-09-01' },
+        { id: 'claude-extra-9', label: 'Extra 9', window: 500_000, price: { input: 1, output: 5 }, released: '2026-10-01' },
       ]);
     });
 
