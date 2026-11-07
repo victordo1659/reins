@@ -76,6 +76,18 @@ describe('start panel: check line', () => {
     expect(checkLine({ saved: { at: 1 } })).toBe('No check after each job.');
   });
 
+  it('the command is in code style and the reason is muted; both are still in the line', () => {
+    const found = { command: 'npm test', from: 'check-npm', why: 'package.json has a test script', pin: { file: 'package.json', value: 'x' } };
+    const h = view({ check: { found } });
+    expect(h).toContain('<code>npm test</code>');
+    expect(h).toContain('<span class="startp-why">(package.json has a test script)</span>');
+    expect(h.replace(/<[^>]+>/g, '')).toContain('Check after each job: npm test (package.json has a test script)');
+    const s = view({ check: { saved: { command: 'node -e 1', at: 1 } } });   // saved: a command, no reason
+    expect(s).toContain('<code>node -e 1</code>');
+    expect(s).not.toContain('startp-why');
+    expect(view({ check: {} })).not.toContain('<code>');   // pair: nothing to show in code style
+  });
+
   it('renders the buttons of each state', () => {
     const found = { command: 'npm test', from: 'check-npm', why: 'w', pin: { file: 'package.json', value: 'x' } };
     const h1 = view({ check: { found } });

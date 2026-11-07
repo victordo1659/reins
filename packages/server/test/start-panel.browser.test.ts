@@ -189,4 +189,20 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
     expect(w.errors).toEqual([]);
     expect(w.bad).toEqual([]);
   }, T);
+
+  it('the Memory page with the folder question open asks for nothing the server refuses: no 4xx answer, no console error', async () => {
+    const w = await world({ memory: fakeMemory({ creates: CREATES, store: (cwd) => `store-of-${cwd}` }) });
+    const { page } = w;
+    await w.chat(project());
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Memory', exact: true }).click();
+    await page.getByRole('button', { name: 'Keep notes here' }).waitFor();
+    await page.waitForTimeout(800);   // the list and the preferences would be asked for by now
+    expect(w.bad).toEqual([]);
+    expect(w.errors).toEqual([]);
+    // present: once answered, the page lists notes (an items request goes out and is answered)
+    const items = page.waitForResponse((r) => r.url().includes('/api/memory/items?') && r.status() === 200);
+    await page.getByRole('button', { name: 'Keep notes here' }).click();
+    await items;
+    expect(w.bad).toEqual([]);
+  }, T);
 });

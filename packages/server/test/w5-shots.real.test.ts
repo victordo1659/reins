@@ -338,9 +338,9 @@ describe.skipIf(skip)('W5 shots', () => {
     await cards.first().scrollIntoViewIfNeeded();
     await p.shoot('09-job-card-skipped');
 
-    // the Memory page asks for notes while the folder question is open and the server answers 400 (listed in the report as a finding); nothing else may fail
-    expect(p.bad.filter((b) => !b.includes('/api/memory/items?'))).toEqual([]);
-    expect(p.errors.filter((e) => !e.includes('status of 400'))).toEqual([]);
+    // nothing may fail: no 4xx answer and no console error (the Memory page with the folder question open asks for nothing the server refuses)
+    expect(p.bad).toEqual([]);
+    expect(p.errors).toEqual([]);
     for (const s of SHOTS) expect(fs.existsSync(path.join(OUT, `${s}.png`))).toBe(true);
   }, T);
 });

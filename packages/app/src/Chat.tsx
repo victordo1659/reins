@@ -23,11 +23,10 @@ import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pick
 export type Provider = { id: string; label: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string; hint?: string }>; models: Array<{ id: string; label: string; window?: number; price?: { input: number }; released?: string; hint?: string }> };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** One line under the pickers: the chosen model's hint, window and release month (else only its price), then the chosen effort's hint. */
+/** One line under the pickers: the chosen model's hint, window and release month, then the chosen effort's hint. The price is on the model button. */
 export function pickedWords(m: Provider['models'][number] | undefined, e: Provider['efforts'][number] | undefined): string | undefined {
   const month = m?.released?.match(/^(\d{4})-(\d{2})/);
   const own = [m?.hint, m?.window ? `reads up to ${tokens(m.window)} tokens` : undefined, month ? `released ${MONTHS[Number(month[2]) - 1]} ${month[1]}` : undefined].filter((x): x is string => !!x);
-  if (!own.length && m?.price) own.push(`$${m.price.input.toFixed(2)} / M input`);
   const effort = e?.hint ? [`Reasoning: ${e.hint}`] : [];
   const all = [...own, ...effort];
   return all.length ? all.join(' . ') : undefined;

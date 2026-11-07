@@ -76,7 +76,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .sidehead b { font-weight: 600; font-size: 13px; }
 .sidehead .ibtn { width: 28px; height: 28px; }
 .sidehead > .anchor { margin-right: 8px; }
-.sidehead > .anchor > button:not(.ibtn) { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; font-size: 12.5px; }
+.sidehead > .anchor > button:not(.ibtn) { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; font-size: 12.5px; white-space: nowrap; }
 .sidehead > .anchor > button .ico { width: 13px; height: 13px; }
 .titlebar { height: var(--h-title); flex: none; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 20px; }
 .crumb { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
@@ -219,7 +219,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .cchip.pick .ico { pointer-events: none; }
 .cchip.pick:focus-within, .cchip.sw:focus-within { outline: 2px solid var(--t2); outline-offset: 1px; }
 .cchip.pick input { width: 16em; border: 0; background: none; color: inherit; font: inherit; }
-.cchip.sw { gap: 7px; cursor: pointer; }
+.cchip.sw { gap: 7px; cursor: pointer; white-space: nowrap; }
 .cchip.sw input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .knob { width: 24px; height: 14px; border-radius: 7px; background: var(--line2); position: relative; transition: background var(--fast); }
 .knob::after { content: ''; position: absolute; left: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--t2); transition: transform var(--fast), background var(--fast); }
@@ -537,6 +537,7 @@ input.sx-num { min-width: 2.5ch; padding: 1px 6px; text-align: center; }
 @media (max-width: 1360px) {
   .shell { grid-template-columns: var(--w-bar) 200px minmax(0, 1fr); }
 }
+.shell.lone { grid-template-columns: var(--w-bar) minmax(0, 1fr); }
 
 /* The Reins feed (Chat log). The run is a rein: a stitched strap down the left. Each step is a knot tied over it, in its block's colour;
    the thread after the knot is that colour while the step runs, and fades to a muted tone when it is done. What the agent does hangs off the knot as beads. */

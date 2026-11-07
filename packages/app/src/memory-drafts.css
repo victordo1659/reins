@@ -37,7 +37,7 @@
 .memd-diff div[data-op="-"] { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 .memd-text { width: 100%; min-height: 220px; font-family: var(--mono); font-size: 12px; box-sizing: border-box; }
 .memd-problems { margin: 0; padding-left: 18px; color: var(--bad); }
-.memd-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.memd-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: sticky; bottom: 0; z-index: 1; padding: 8px 0; background: var(--bg); border-top: 1px solid var(--line); }
 .memd-grow { flex: 1; }
 .memd-status { margin: 0; min-height: 1em; color: var(--t1); }
 .memd-picks { display: grid; gap: 2px; border: 1px solid var(--line2); border-radius: 6px; padding: 4px 10px; }

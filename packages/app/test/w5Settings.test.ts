@@ -6,7 +6,7 @@ import type { TemplateInfo } from '@reins/server/safety-types.js';
 import type { WorkflowDraft } from '@reins/server/growth-types.js';
 import type { ChooserEntry } from '../src/firstRunCards.js';
 import { ProviderChooser } from '../src/ProviderChooser.js';
-import { RestoreSettingsView, restorePlace, skipFrom } from '../src/RestoreSettings.js';
+import { RestoreSettingsView, msFromSeconds, restorePlace, skipFrom } from '../src/RestoreSettings.js';
 import { chatHeading } from '../src/DraftPlaybook.js';
 import { CHANGES_EMPTY, tidyLine } from '../src/DraftsTab.js';
 import { FolderQuestion, TAB_LINES } from '../src/MemoryPage.js';
@@ -36,8 +36,12 @@ describe('RestoreSettings', () => {
   const values = { 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/', 'dist/'], 'check.afterJob': true, 'check.timeoutMs': 600000 };
   const out = html(createElement(RestoreSettingsView, { values, home: 'C:\\Users\\me\\.reins', save: () => undefined }));
   it('shows the 7 controls with their values', () => {
-    for (const label of ['Take a restore point before each job', 'Keep points for (days)', 'Most files in a folder', 'Most time for a copy (ms)', 'Leave these out (one per line)', 'Run the check after a job that changed files', 'Most time for the check (ms)']) expect(out).toContain(label);
+    for (const label of ['Take a restore point before each job', 'Keep points for (days)', 'Most files in a folder', 'Most time for a copy (seconds)', 'Leave these out (one per line)', 'Run the check after a job that changed files', 'Most time for the check (seconds)']) expect(out).toContain(label);
     expect(out).toContain('value="14"');
+    expect(out).toContain('value="30"');   // 30000 ms
+    expect(out).toContain('value="600"');   // 600000 ms
+    expect(out).not.toContain('value="30000"');
+    expect(out).not.toContain('(ms)');
     expect(out).toContain('node_modules/\ndist/');
     expect(out).toContain('<h3>Restore points</h3>');
   });
@@ -45,6 +49,16 @@ describe('RestoreSettings', () => {
     expect(out).toContain('Reins keeps a copy of every file git does not ignore, including files like .env, in C:\\Users\\me\\.reins\\restore. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat&#x27;s folder has its own restore points.');
     expect(restorePlace('/home/me/.reins')).toBe('/home/me/.reins/restore');
     expect(restorePlace('')).toBe('the Reins folder\\restore');
+  });
+  it('seconds typed become the milliseconds the server stores, clamped as the server clamps; text that is not a number saves nothing', () => {
+    expect(msFromSeconds('restore.waitMs', '45')).toBe(45000);
+    expect(msFromSeconds('restore.waitMs', '1')).toBe(2000);
+    expect(msFromSeconds('restore.waitMs', '9999')).toBe(300000);
+    expect(msFromSeconds('check.timeoutMs', '1')).toBe(10000);
+    expect(msFromSeconds('check.timeoutMs', '5000')).toBe(3600000);
+    expect(msFromSeconds('check.timeoutMs', '90')).toBe(90000);
+    expect(msFromSeconds('check.timeoutMs', '')).toBeUndefined();
+    expect(msFromSeconds('check.timeoutMs', 'abc')).toBeUndefined();
   });
   it('skipFrom reads one entry per line', () => {
     expect(skipFrom('a/\n\n  b  \r\nc')).toEqual(['a/', 'b', 'c']);

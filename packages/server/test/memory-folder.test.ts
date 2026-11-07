@@ -47,7 +47,8 @@ describe('a gated folder', () => {
   it('1: no answer: the turn sends no recall, logs the words, and starts nothing', async () => {
     const { mem, fake } = make();
     expect(await mem.beforeTurn(turn())).toBe(TEXT);
-    expect(memRows()).toEqual([{ op: 'recall', by: 'reins', backend: 'fake-memory', skipped: WAITS }]);
+    // the start panel already asks, so a waiting folder logs no row (the answered-no row of case 3 and the prefs row of case 4 are the present pairs)
+    expect(memRows()).toEqual([]);
     expect(count(fake, 'start')).toBe(0);
     expect(count(fake, 'recall')).toBe(0);
   });
@@ -69,7 +70,7 @@ describe('a gated folder', () => {
     expect(r).toEqual({ skipped: WAITS });
     expect('report' in t && t.report.skipped).toBe('Memory was not ready.');
     expect(l).toEqual({ error: WAITS });
-    expect(memRows().some((x) => x.op === 'store' && x.skipped === WAITS)).toBe(true);
+    expect(memRows().some((x) => x.op === 'store')).toBe(false);
     // present: the same service hands out its host config once the folder is answered yes
     await mem.setFolder(cwd, 'yes');
     expect(await mem.hostConfig('claude', cwd)).toEqual({ hooks: {}, mcpServers: {} });

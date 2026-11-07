@@ -198,8 +198,8 @@ describe('pickedWords', () => {
   it('the hint, the window and the release month of the model', () => {
     expect(pickedWords({ id: 'm', label: 'M', hint: 'Fast and cheap', window: 1000000, released: '2025-11-24', price: { input: 1 } }, undefined)).toBe('Fast and cheap . reads up to 1M tokens . released Nov 2025');
   });
-  it('only the price when the model has nothing else; nothing when it has no price either', () => {
-    expect(pickedWords({ id: 'm', label: 'M', price: { input: 0.1 } }, undefined)).toBe('$0.10 / M input');
+  it('never the price (the model button already says it); nothing when the model has nothing else', () => {
+    expect(pickedWords({ id: 'm', label: 'M', price: { input: 0.1 } }, undefined)).toBeUndefined();
     expect(pickedWords({ id: 'm', label: 'M' }, undefined)).toBeUndefined();
   });
   it('the hint of the chosen effort follows', () => {

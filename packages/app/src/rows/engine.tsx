@@ -19,7 +19,7 @@ function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   const call = ctx.sess.calls[row.seq];
   return (
     <details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
-      <summary><b>{e.tool}</b> {typeof e.plain === 'string' && <span className="sx-plain">{e.plain}</span>} <span className="arg">{summary(e.input)}</span><span className="sx-took">
+      <summary><b>{e.tool}</b> {typeof e.plain === 'string' && <span className="sx-plain">{e.plain}</span>} {typeof e.plain !== 'string' && <span className="arg">{summary(e.input)}</span>}<span className="sx-took">
         {call?.refused !== undefined ? '✗ blocked' : call && 'result' in call ? `✓ ${((call.ms ?? 0) / 1000).toFixed(1)} s`
           : ctx.running ? <span className="sx-spin" role="img" aria-label="running" /> : null}
       </span></summary>

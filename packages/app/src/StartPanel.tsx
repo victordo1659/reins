@@ -19,10 +19,16 @@ export function templateButtons(list: TemplateInfo[], saved: boolean): Array<{ i
     });
 }
 
+/** The check line in three parts: the words, the command (code style), the reason (muted). */
+function checkParts(c: CheckInfo): { lead: string; command?: string; why?: string } {
+  if (c.saved) return c.saved.command ? { lead: 'Check after each job:', command: c.saved.command } : { lead: 'No check after each job.' };
+  if (c.found) return { lead: 'Check after each job:', command: c.found.command, why: `(${c.found.why})` };
+  return { lead: 'No test command found.' };
+}
+
 export function checkLine(c: CheckInfo): string {
-  if (c.saved) return c.saved.command ? `Check after each job: ${c.saved.command}` : 'No check after each job.';
-  if (c.found) return `Check after each job: ${c.found.command} (${c.found.why})`;
-  return 'No test command found.';
+  const p = checkParts(c);
+  return [p.lead, p.command, p.why].filter(Boolean).join(' ');
 }
 
 export const memoryLine = (f: MemoryFolder): string | undefined =>
@@ -41,11 +47,12 @@ export function TemplateButtons({ templates, saved, pick }: { templates: Templat
 function CheckRow({ check, setCheck }: { check: CheckInfo; setCheck: (command?: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
+  const parts = checkParts(check);
   const edit = () => { setText(check.saved?.command ?? check.found?.command ?? ''); setEditing(true); };
   const save = () => { const t = text.trim(); if (t) { setEditing(false); setCheck(t); } };
   return (
     <div className="startp-row">
-      <span>{checkLine(check)}</span>
+      <span>{parts.lead}{parts.command && <> <code>{parts.command}</code></>}{parts.why && <> <span className="startp-why">{parts.why}</span></>}</span>
       {editing ? (
         <input aria-label="Test command" value={text} autoFocus onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} />
       ) : check.saved ? (

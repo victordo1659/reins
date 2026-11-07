@@ -382,6 +382,8 @@ export function App() {
   const sess = selected ? st.sessions[selected] : undefined;
   const front = door || (!Object.values(st.sessions).some((s) => s.status !== 'closed') && (side === 'agents' || side === 'sessions'));
   const board = side === 'agents' ? agentRows(st, parallel, Object.fromEntries(Object.values(st.sessions).filter((s) => folderBranch[s.cwd]).map((s) => [s.id, folderBranch[s.cwd]!]))) : [];
+  // The front door is the whole screen while the Agents list would be all zeros: no agents, no parallel runs, no chats.
+  const lone = front && !settings && side === 'agents' && board.length === 0 && parallel.length === 0;
   // Chat goes with the Sessions list; the Playbook goes with the Playbooks list (the Playbook tab itself leaves the list alone)
   const toTab = (t: Tab) => {
     if (!sess || (t !== tab && t === 'chat' && !leave())) return;
@@ -417,13 +419,13 @@ export function App() {
   };
 
   return (
-    <div className="shell">
+    <div className={lone ? 'shell lone' : 'shell'}>
       <Activity side={settings ? undefined : side} settings={settings} theme={theme}
         needs={Object.values(st.sessions).some((s) => s.status === 'waiting' || s.open.length > 0)}
         onSide={goSide}
         onSettings={() => { if (leave()) setSettings(true); }}
         onTheme={flip} />
-      {side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
+      {lone ? null : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
       /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a chat first.</p>}</aside> : (
         <Rail

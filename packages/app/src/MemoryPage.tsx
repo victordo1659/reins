@@ -124,7 +124,8 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, dra
 
   useEffect(() => { const t = setTimeout(() => setQ(text), 250); return () => clearTimeout(t); }, [text]);
 
-  const ready = view?.on === true && view.health?.state === 'ready' && cwd !== '';
+  const asked = !!view?.folder?.creates && view.folder.answer !== 'yes';   // the folder question is open: the server refuses every other request
+  const ready = view?.on === true && view.health?.state === 'ready' && cwd !== '' && !asked;
   useEffect(() => {
     if (!ready) return;
     let live = true;
@@ -244,7 +245,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, dra
   let body;
   if (gate) body = gate;
   else if (health?.state === 'starting') body = null;
-  else if (view?.folder?.creates && view.folder.answer !== 'yes') body = <><FolderQuestion folder={view.folder} setFolder={(a) => void answerFolder(a)} />{acted !== '' && <p role="alert" className="bad">{acted}</p>}</>;
+  else if (asked && view?.folder) body =<><FolderQuestion folder={view.folder} setFolder={(a) => void answerFolder(a)} />{acted !== '' && <p role="alert" className="bad">{acted}</p>}</>;
   else if (!ready) body = problem;
   else {
     const items = rows?.items ?? [];

@@ -433,7 +433,7 @@ export function createMemory(o: {
       let query = '';
       let tried = false;
       const emit = (x: Partial<MemoryRow>): void => {
-        if (t.signal.aborted) return;
+        if (t.signal.aborted || (x.skipped === WAITS && !pre)) return;   // the start panel asks; a row on every reply would only repeat it
         const row: MemoryRow = {
           op: 'recall', by: 'reins', backend: backend.id, ...(t.agent ? { agent: t.agent } : {}), ...(t.step ? { step: t.step } : {}), ...(t.track ? { track: t.track } : {}), ...(query ? { query: cut(query, 200) } : {}),
           ...(pre ? { prefs: pre.lines, ...(pre.left ? { prefsLeft: pre.left } : {}), tokens: pre.tokens } : {}), ...x,
@@ -522,6 +522,7 @@ export function createMemory(o: {
       const c = readMemory(store);
       if (!backend || !c.on || !c.storeRuns) return;
       const emit = (x: Partial<MemoryRow>): void => {
+        if (x.skipped === WAITS) return;
         s.log('memory', { op: 'store', by: 'reins', backend: backend.id, ...(s.agent ? { agent: s.agent } : {}), ...x });
       };
       void (async () => {

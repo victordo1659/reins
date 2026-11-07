@@ -17,3 +17,5 @@
 .rp-dock { margin: 0 12px 8px; max-height: 45%; overflow: auto; }
 .chat-picked { flex-basis: 100%; padding: 2px 4px 0; }
 .rp-buttons { display: flex; gap: 8px; }
+/* Settings > Restore points: two columns wide enough for the longest label, inputs on one line whatever a label does. */
+.mset-fields.rs-fields { grid-template-columns: repeat(2, minmax(0, 250px)); align-items: end; }

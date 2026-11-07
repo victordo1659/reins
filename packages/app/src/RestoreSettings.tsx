@@ -12,9 +12,20 @@ export const restorePlace = (home: string): string => (home ? `${home}${home.inc
 const NUMBERS = [
   ['restore.keepDays', 'Keep points for (days)'],
   ['restore.maxFiles', 'Most files in a folder'],
-  ['restore.waitMs', 'Most time for a copy (ms)'],
-  ['check.timeoutMs', 'Most time for the check (ms)'],
+  ['restore.waitMs', 'Most time for a copy (seconds)'],
+  ['check.timeoutMs', 'Most time for the check (seconds)'],
 ] as const;
+
+/** The two times are stored in milliseconds and shown in seconds; the limits are the server's (settings.ts). */
+const MS_LIMITS: Record<string, [number, number]> = { 'restore.waitMs': [2000, 300_000], 'check.timeoutMs': [10_000, 3_600_000] };
+
+/** Seconds typed, as the milliseconds to save (clamped like the server); undefined when the text is not a number. */
+export function msFromSeconds(key: string, text: string): number | undefined {
+  const lim = MS_LIMITS[key];
+  const n = text.trim() === '' ? NaN : Number(text);
+  if (!lim || !Number.isFinite(n)) return undefined;
+  return Math.min(lim[1], Math.max(lim[0], Math.round(n * 1000)));
+}
 
 /** Settings > Providers > Restore points, from the 7 values of the server. `save` sends one key; the server's words answer a refused value. */
 export function RestoreSettingsView({ values, home, save }: { values: RestoreValues; home: string; save: (key: string, value: unknown) => void }): ReactNode {
@@ -28,14 +39,23 @@ export function RestoreSettingsView({ values, home, save }: { values: RestoreVal
       <h3>Restore points</h3>
       <p className="hint">{`Reins keeps a copy of every file git does not ignore, including files like .env, in ${restorePlace(home)}. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat's folder has its own restore points.`}</p>
       {flag('restore.on', 'Take a restore point before each job')}
-      <div className="mset-fields">
-        {NUMBERS.map(([key, label]) => (
-          <label key={key} className="ffield">{label}
-            <input type="number" aria-label={label} value={drafts[key] ?? String(values[key] ?? '')}
-              onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
-              onBlur={() => { if (drafts[key] !== undefined) { save(key, Number(drafts[key])); setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; }); } }} />
-          </label>
-        ))}
+      <div className="mset-fields rs-fields">
+        {NUMBERS.map(([key, label]) => {
+          const secs = key in MS_LIMITS;
+          const stored = typeof values[key] === 'number' ? (secs ? (values[key] as number) / 1000 : values[key]) : '';
+          return (
+            <label key={key} className="ffield">{label}
+              <input type="number" aria-label={label} value={drafts[key] ?? String(stored)}
+                onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
+                onBlur={() => {
+                  if (drafts[key] === undefined) return;
+                  const v = secs ? msFromSeconds(key, drafts[key]) : Number(drafts[key]);
+                  if (v !== undefined) save(key, v);
+                  setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; });
+                }} />
+            </label>
+          );
+        })}
       </div>
       <label className="ffield">Leave these out (one per line)
         <textarea rows={3} value={drafts['restore.skip'] ?? skip} onChange={(e) => setDrafts((d) => ({ ...d, 'restore.skip': e.target.value }))}

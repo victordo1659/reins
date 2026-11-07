@@ -179,12 +179,12 @@ describe('subagent rows and the titled card', () => {
     expect(open).toContain('<div class="qtitle">Subagent research (`subagent-1`)</div>');
     expect(open).toContain('aria-label="tool question: Subagent research (`subagent-1`)"');
     expect(text(createElement(QuestionCard, { row: row('question', q), sess: { ...sess, answers: { q1: 'y' } }, answer: async () => {} })))
-      .toBe('Subagent research (`subagent-1`) · tool · answered: y');
+      .toBe('Subagent research (`subagent-1`) · you allowed it');
     expect(draw(q, { ...sess, closed: { q1: 'the run stopped' } })).toContain('Subagent research (`subagent-1`) · tool · closed: the run stopped');
     const plain = draw({ id: 'q2', kind: 'tool', prompt: 'p' });
     expect(plain).not.toContain('qtitle');
     expect(plain).toContain('aria-label="tool question"');
     expect(text(createElement(QuestionCard, { row: row('question', { id: 'q2', kind: 'tool', prompt: 'p' }), sess: { ...sess, answers: { q2: 'n' } }, answer: async () => {} })))
-      .toBe('tool · answered: n');
+      .toBe('you said no');
   });
 });

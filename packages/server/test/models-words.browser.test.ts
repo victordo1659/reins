@@ -67,7 +67,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     await model.waitFor();
     expect(await model.inputValue()).toBe('claude-code:claude-sonnet-5-5');
     expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'Other model...']);
-    expect(await picked.innerText()).toBe('$2.00 / M input . Reasoning: The usual balance');
+    expect(await picked.innerText()).toBe('Reasoning: The usual balance');   // the price is on the model button only
     await shot('01-options');
 
     // 2. choose Haiku and Low (each answered by the server), the line follows
@@ -78,7 +78,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     done = settled('low');
     await effort.selectOption('low');
     expect((await done).status()).toBe(200);
-    await expect.poll(() => picked.innerText()).toBe('$0.10 / M input . Reasoning: Thinks less: faster and cheaper');
+    await expect.poll(() => picked.innerText()).toBe('Reasoning: Thinks less: faster and cheaper');
     expect(store.getSession(id)).toMatchObject({ model: 'claude-haiku-5-5', effort: 'low' });
     await shot('02-haiku-low');
 
@@ -103,7 +103,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     expect(await effort.inputValue()).toBe('low');
     const fresh = store.listSessions().find((s) => s.id !== id)!;
     expect(fresh).toMatchObject({ model: 'claude-haiku-5-5', effort: 'low', cwd: dir });
-    await expect.poll(() => picked.innerText()).toBe('$0.10 / M input . Reasoning: Thinks less: faster and cheaper');
+    await expect.poll(() => picked.innerText()).toBe('Reasoning: Thinks less: faster and cheaper');
     await shot('04-new-chat-keeps-haiku');
 
     // 5. the same call without the flag (the API alone, a parallel task, a test) starts on the provider's defaults

@@ -17,6 +17,9 @@ const detailOf = (q: Question) => {
   }
 };
 
+/** "y" is you allowed it; "n <reason>" is you said no, with the reason. */
+const doneWords = (a: string) => (a === 'y' ? 'you allowed it' : a === 'n' ? 'you said no' : a.startsWith('n ') ? `you said no: ${a.slice(2)}` : `answered: ${a}`);
+
 function ActionView({ a, send, disabled }: { a: Action; send: (answer: string) => void; disabled: boolean }) {
   const [v, setV] = useState(a.field?.initial ?? '');
   const built = a.build(v);
@@ -39,7 +42,7 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
   useEffect(() => { if (answered === undefined && closed === undefined) ref.current?.scrollIntoView({ block: 'nearest' }); }, []);
 
   const who = q.title ? `${q.title} · ` : '';
-  if (answered !== undefined) return <div className="row q-done">{who}{q.kind} · answered: <code>{answered}</code></div>;
+  if (answered !== undefined) return <div className="row q-done">{who}{q.kind === 'tool' && /^[yn]( |$)/.test(answered) ? doneWords(answered) : <>{q.kind} · answered: <code>{answered}</code></>}</div>;
   if (closed !== undefined) return <div className="row q-done">{who}{q.kind} · closed: {closed}</div>;
   const detail = detailOf(q);
   const plain = promptWords(q.prompt, actionsFor(q.kind)[0]!.label);
@@ -53,10 +56,9 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
       {q.plain !== undefined
         ? <>
           <div className="qprompt">{q.plain}</div>
-          <details className="qdetails" open={q.long === true}><summary>Details</summary>
-            <div className="qprompt">{plain}</div>
-            {detail !== null && <pre className="qdetail">{detail}</pre>}
-          </details>
+          {detail !== null && <details className="qdetails" open={q.long === true}><summary>Details</summary>
+            <pre className="qdetail">{detail}</pre>
+          </details>}
         </>
         : <>
           <div className="qprompt">{plain === q.prompt && <><span className="kind">{q.kind}</span>{' '}</>}{plain}</div>

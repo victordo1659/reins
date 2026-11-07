@@ -124,7 +124,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await tool.waitFor();
     await tool.getByRole('textbox').fill('no way');
     await tool.getByRole('button', { name: 'Deny' }).click();
-    await page.getByText('answered: n no way').waitFor();
+    await page.getByText('you said no: no way').waitFor();
     const edit = page.locator('details.tool', { has: page.locator('summary b', { hasText: /^Edit$/ }) });
     const fold = page.locator('details.toolrun', { has: edit }); // two tools in a row are one fold
     if (await fold.count()) await fold.locator('> summary').click();
@@ -565,7 +565,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await rail.waitFor();
     expect(page.url()).toBe(before);
     await log.getByText('what does upload.mjs do?').waitFor();
-    await log.getByText('answered: n no way').waitFor();
+    await log.getByText('you said no: no way').waitFor();
     await log.getByText('card delivered (mid-turn)').waitFor();
     expect(page.url()).not.toContain('token');
 

@@ -75,6 +75,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await door.getByRole('button', { name: 'Open a project folder' }).waitFor();
     expect(await page.getByRole('main', { name: 'First run' }).count()).toBe(0);
     expect(await door.getByRole('region', { name: 'Recent folders' }).count()).toBe(0);
+    expect(await page.getByRole('complementary', { name: 'Agents' }).count()).toBe(0);   // nothing to list yet: the door has the whole screen
     await page.screenshot({ path: path.join(SHOTS, 'front-door-01.png') });
 
     // 2. a \\server path is refused in words and no chat opens
@@ -116,6 +117,10 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await add.getByRole('region', { name: 'Add a provider' }).waitFor();
     await add.getByText('alpha', { exact: false }).first().waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-04-add-provider.png') });
+
+    // 6. pair: with a chat in the list the Agents view has its sidebar again
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click();
+    await page.getByRole('complementary', { name: 'Agents' }).waitFor();
 
     // the front door and the first chat made no console error and no 4xx answer, except the browser's note on the refused path of step 2 (none: it never left the page)
     expect(errors).toEqual([]);

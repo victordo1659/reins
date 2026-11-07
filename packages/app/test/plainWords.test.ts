@@ -19,15 +19,26 @@ const draw = (q: object) => renderToStaticMarkup(createElement(QuestionCard, { r
 const ask = { id: 'q1', kind: 'tool', prompt: '? Allow Bash: npm test  [y / n <reason>]', detail: '{"command":"npm test"}' };
 
 describe('the question card in plain words', () => {
-  it('headlines the plain line and keeps the prompt line and the JSON inside a closed Details', () => {
+  it('headlines the plain line and keeps only the JSON inside a closed Details (no terminal prompt, no key hint)', () => {
     const html = draw({ ...ask, plain: 'Run a command: npm test' });
     expect(html).toContain('Run a command: npm test');
     expect(html).toMatch(/<details[^>]*><summary>Details<\/summary>/);
     expect(html).not.toMatch(/<details[^>]*open/);
     const inside = html.split('<summary>Details</summary>')[1]!;
-    expect(inside).toContain('Allow Bash');
     expect(inside).toContain('&quot;command&quot;');
-    expect(html.split('<details')[0]).not.toContain('Allow Bash');
+    expect(html).not.toContain('Allow Bash');
+    expect(html).not.toContain('[y / n');
+  });
+  it('a plain question with no JSON has no Details to open', () => {
+    expect(draw({ id: 'q1', kind: 'tool', prompt: '? Allow Bash: x  [y / n <reason>]', plain: 'Run a command: x' })).not.toContain('Details');
+  });
+  it('an answered tool question says what the user did, not the typed key', () => {
+    const line = (answers: Record<string, string>, extra: object = {}) => renderToStaticMarkup(createElement(QuestionCard, { row: row('question', { ...ask, ...extra }), sess: { ...sess, answers }, answer: async () => {} })).replace(/<[^>]+>/g, '');
+    expect(line({ q1: 'y' })).toBe('you allowed it');
+    expect(line({ q1: 'n' })).toBe('you said no');
+    expect(line({ q1: 'n no way' })).toBe('you said no: no way');
+    expect(line({ q1: 'y' }, { title: 'Subagent research' })).toBe('Subagent research · you allowed it');
+    expect(line({ q1: 'approve' }, { kind: 'gate' })).toBe('gate · answered: approve');   // pair: another kind keeps its words
   });
   it('opens the Details when the question is long (pair)', () => {
     expect(draw({ ...ask, plain: 'Run a command: npm test (see Details)', long: true })).toMatch(/<details[^>]*open=""/);
@@ -55,11 +66,13 @@ describe('tool words in the feed', () => {
     const html = renderToStaticMarkup(renderRow({ ...tool('Change the file a.ts', 'Edit'), seq: 7 }, { sess, act: { answer: async () => {}, resume: () => {} } }) as never);
     expect(html).toContain('<b>Edit</b>');
     expect(html).toContain('Change the file a.ts');
+    expect(html).not.toContain('class="arg"');   // the plain line already says the path
   });
   it('a bead with no plain line has no extra text (pair)', () => {
     const html = renderToStaticMarkup(renderRow({ ...tool(undefined, 'Edit'), seq: 8 }, { sess, act: { answer: async () => {}, resume: () => {} } }) as never);
     expect(html).toContain('<b>Edit</b>');
     expect(html).not.toContain('sx-plain');
+    expect(html).toContain('class="arg"');
   });
   it('the working line says Checking while a check runs, and nothing otherwise (pair)', () => {
     expect(workingWords([row('note'), row('check_started', { command: 'npm test' })])).toBe('Checking: npm test');

@@ -79,7 +79,7 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
     const tool = page.getByRole('region', { name: 'tool question' });
     const opened = (details: ReturnType<Page['locator']>) => details.getAttribute('open').then((v) => v !== null);
 
-    // 1. a short path: the headline says what the edit would do, the old prompt line and the JSON are behind Details, closed
+    // 1. a short path: the headline says what the edit would do, the JSON is behind Details, closed
     await open(idA);
     await box.fill('change upload');
     await box.press('Enter');
@@ -91,7 +91,9 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
     await shot('01-plain-question');
     await details.locator('summary').click();
     expect(await opened(details)).toBe(true);
-    expect(await details.locator('.qprompt').innerText()).toContain('Allow Edit');
+    expect(await tool.innerText()).not.toContain('Allow Edit');   // no terminal prompt and no key hint above the JSON
+    expect(await tool.innerText()).not.toContain('[y / n');
+    expect(await details.locator('.qprompt').count()).toBe(0);
     expect(JSON.parse(await details.locator('pre.qdetail').innerText()).file_path).toBe(file);
     await shot('02-details-open');
     await tool.getByRole('button', { name: 'Allow', exact: true }).click();
