@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { FolderTrust, ModApi } from '../types.js';
 import { CAPABILITIES, claudeEngine, probeClaude } from './engine.js';
 import { findClaude } from './find.js';
@@ -9,12 +11,22 @@ const WORDS = {
   stopped: 'The session was stopped before claude started.',
 };
 
+/** The plain words for this protocol's tools (the data file next to this one). A missing or bad file registers no table. */
+function readToolWords(): Record<string, string> | undefined {
+  try {
+    const t: unknown = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./tool-words.json', import.meta.url)), 'utf8'));
+    return t && typeof t === 'object' ? t as Record<string, string> : undefined;
+  } catch { return undefined; }
+}
+
 /** The protocol of the Claude Code CLI. The environment comes from the host, never from `process.env` (spec S2). */
 export default function activate(api: Pick<ModApi, 'env' | 'registerProtocol'>): void {
+  const toolWords = readToolWords();
   api.registerProtocol({
     id: 'claude-code-cli',
     conversation: 'own',
     capabilities: { ...CAPABILITIES },
+    ...(toolWords ? { toolWords } : {}),
     engine: (_p, host) => claudeEngine({
       bin: findClaude(host.env)?.path ?? '',
       ...(host.helperEnv ? { helperEnv: host.helperEnv } : {}),

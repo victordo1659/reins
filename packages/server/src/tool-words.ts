@@ -1,0 +1,54 @@
+import { showText } from '@reins/core';
+
+export interface WordSources {
+  protocolWords(provider: string): Record<string, string> | undefined;
+  loopText(tool: string): string | undefined;
+  served(server: string, bare: string): string | undefined;
+}
+
+const CUT = 120;
+const DETAIL_FIELDS = ['command', 'file_path', 'path', 'url', 'query', 'pattern'];
+
+const fields = (input: unknown): Record<string, unknown> => (input && typeof input === 'object' ? input as Record<string, unknown> : {});
+
+/** One input string: redacted first (a key may span the cut), cut to 120, hidden characters shown. `more` counts the characters cut. */
+function piece(s: string, redact?: (s: string) => string): { text: string; more: number } {
+  const t = redact ? redact(s) : s;
+  return { text: showText(t.slice(0, CUT)), more: Math.max(0, t.length - CUT) };
+}
+
+/** The first string among the usual fields, else the first string value. */
+function detail(input: unknown, redact?: (s: string) => string): { text: string; more: number } {
+  const f = fields(input);
+  const key = DETAIL_FIELDS.find((k) => typeof f[k] === 'string') ?? Object.keys(f).find((k) => typeof f[k] === 'string');
+  return key === undefined ? { text: '', more: 0 } : piece(f[key] as string, redact);
+}
+
+/** Cuts at the first ". " or line break, at most `max` characters. */
+export function firstSentence(text: string, max = CUT): string {
+  const end = text.search(/\. |\r|\n/);
+  return (end < 0 ? text : text.slice(0, end)).slice(0, max);
+}
+
+/** Fills `{field}` with the input's string field (cut to 120), empty when missing. A template with a stray brace is returned as is. */
+export function fillWords(template: string, input: unknown, redact?: (s: string) => string): string {
+  if (/[{}]/.test(template.replace(/\{\w+\}/g, ''))) return template;
+  const f = fields(input);
+  return template.replace(/\{(\w+)\}/g, (_m, k: string) => (typeof f[k] === 'string' ? piece(f[k] as string, redact).text : ''));
+}
+
+/** The plain words for a tool call, from the first source that knows the tool; `more` is what the detail lost to the cut. */
+export function toolWords(src: WordSources, provider: string, tool: string, input: unknown, o: { redact?: (s: string) => string } = {}): { text: string; more: number } {
+  const table = src.protocolWords(provider)?.[tool];
+  if (table !== undefined) {
+    const f = fields(input);
+    const more = [...table.matchAll(/\{(\w+)\}/g)].reduce((n, m) => n + (typeof f[m[1]!] === 'string' ? piece(f[m[1]!] as string, o.redact).more : 0), 0);
+    return { text: fillWords(table, input, o.redact), more };
+  }
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
+  const lead = src.loopText(tool) ?? (mcp ? src.served(mcp[1]!, mcp[2]!) : undefined);
+  const d = detail(input, o.redact);
+  const head = lead !== undefined ? firstSentence(lead)
+    : mcp ? `Use the tool ${mcp[2]} from ${mcp[1]}` : `Use the tool ${tool}`;
+  return { text: d.text ? `${head}: ${d.text}` : head, more: d.more };
+}
