@@ -24,8 +24,8 @@ describe('ParallelGroup', () => {
 
   it('shows counts, cost against the cap, and the over class', () => {
     expect(html).toContain('2 running · 1 waiting');
-    expect(html).toContain('$5.00 of $5.00');
-    expect(html).toMatch(/class="[^"]*\bover\b[^"]*"[^>]*>[^<]*\$5\.00 of \$5\.00/);
+    expect(html).toContain('$5.0000 of $5.00');
+    expect(html).toMatch(/class="[^"]*\bover\b[^"]*"[^>]*>[^<]*\$5\.0000 of \$5\.00/);
     expect(html).toContain('Big run');
   });
 

@@ -35,7 +35,7 @@ describe('D4 (d): the receipt row', () => {
     expect(f.find(([k]) => k === 'cost')![1]).toBe('$0.5000 + ?');
     expect(f.find(([k]) => k === 'unpriced replies')![1]).toContain('2');
     expect(f.find(([k]) => k === 'models')![1]).toBe('a $0.2000 + ? (2 turns) · b $0.3000 (1 turn)');
-    expect(f.find(([k]) => k === 'subagents')![1]).toBe('Scout $0.0000 + ? (1 turn)');
+    expect(f.find(([k]) => k === 'subagents')![1]).toBe('Scout cost not reported (1 turn)');
   });
 
   it('a fully priced receipt is as it was', () => {
@@ -70,13 +70,13 @@ describe('D4 (e): the run total and its meter', () => {
     expect(v.cost).toBeCloseTo(0.01, 12);
     expect(v.costUnknown).toBe(true);
     const usd = meter(v, { turns: 10, minutes: 10, usd: 1 }, 0).find((m) => m.key === 'usd')!;
-    expect(usd.text.startsWith('$0.01 + ? / $1.00')).toBe(true);
+    expect(usd.text.startsWith('$0.0100 + ? / $1.00')).toBe(true);
   });
 
   it('a run of priced turns shows an exact meter', () => {
     seq = 0;
     const v = runView(sess([start(), row('turn_ended', { step: 'plan', text: '', cost: 0.01 }, 'r1')]));
     expect(v.costUnknown).toBeUndefined();
-    expect(meter(v, { turns: 10, minutes: 10, usd: 1 }, 0).find((m) => m.key === 'usd')!.text).toBe('$0.01 / $1.00');
+    expect(meter(v, { turns: 10, minutes: 10, usd: 1 }, 0).find((m) => m.key === 'usd')!.text).toBe('$0.0100 / $1.00');
   });
 });

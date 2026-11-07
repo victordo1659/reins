@@ -7,7 +7,7 @@ import { runView, showStop } from './runState.js';
 import type { Sess } from './state.js';
 import { STATE_WORDS } from './stepStatus.js';
 import { runWords, stepChip, timingOf, useTick } from './timeChips.js';
-import { dollars } from './unknown.js';
+import { money } from './unknown.js';
 import './window.css';
 
 /** A file row's state: the result of its edit call, or asked while none came back (or there is no call id). */
@@ -48,7 +48,7 @@ export function NodeWindow({ sess, step, onStop }: { sess: Sess; step: string; o
         {info.state && <span className="cw-state">{STATE_WORDS[info.state]}</span>}
         <span className="grow" />
         {chip && <span className="cw-time">{chip.text}</span>}
-        {live.cost > 0 && <span className="cw-cost">{dollars(live.cost, 4)}</span>}
+        {live.cost > 0 && <span className="cw-cost">{money(live.cost)}</span>}
         {live.memory && <span className="cw-mem">{`Memory: ${live.memory.recalls} recall${live.memory.recalls === 1 ? '' : 's'}, ${live.memory.tokens} tokens`}</span>}
       </div>
       {extra.length > 0 && <div className="cw-faint">{extra.join(' · ')}</div>}

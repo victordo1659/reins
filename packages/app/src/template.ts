@@ -1,12 +1,12 @@
 import { showText } from '../../core/src/display.js';
-import { dollars } from './unknown.js';
+import { money } from './unknown.js';
 
 // The one filler for the strings of a view: `{path}`, `{a|b|c}` (the first that has text), `{path:fmt}` (also `{a|b:fmt}`).
 // A path is dot-separated own data properties; anything else (a name only the prototype has, `__proto__`, a getter, an object, a function,
 // a missing key, an index out of range) fills as empty. Formats are the two the row files use: usd (`$0.0123`, as turn_ended) and count
 // (`1,234`, as the engine rows). A template that does not parse is shown as it is. Every filled value passes `showText`.
 // An alternative may also be a quoted word, `'text'` (always has text), or `path?'text'` (the text when the data has a value at `path`: a finite number or true). A quoted word holds none of `{ } | : '`. So `{resumed?'resumed'|'started'}` and `{label|model|'the session model'}` are one hole each.
-const FORMATS: Record<string, (n: number) => string> = { usd: (n) => dollars(n, 4), count: (n) => n.toLocaleString('en-US') };
+const FORMATS: Record<string, (n: number) => string> = { usd: (n) => money(n), count: (n) => n.toLocaleString('en-US') };
 
 type Alt = { path?: string; word?: string };
 type Hole = { alts: Alt[]; fmt?: string };

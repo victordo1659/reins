@@ -6,6 +6,7 @@ import { duration } from './elapsed.js';
 import { holds, statusOf } from './viewEvents.js';
 import type { RunView } from './runState.js';
 import { STATE_WORDS } from './stepStatus.js';
+import { money } from './unknown.js';
 
 export type KnotState = 'running' | 'waiting' | 'done' | 'failed' | 'stuck' | 'stopped' | 'paused';
 export interface Knot {
@@ -68,13 +69,13 @@ export function knotParts(k: Knot, at?: number): { title: string; state: string;
   const words = KNOT[k.state].words + (k.why ? ` (${k.why})` : '');
   if (k.type === 'turn') {
     const span = k.end ?? (k.state === 'running' ? at : undefined);
-    return { title: k.title, state: ` · ${words}${span === undefined ? '' : ` · ${duration(Math.max(0, span - k.start))}`}`, rest: k.cost > 0 ? ` · $${k.cost.toFixed(4)}` : '' };
+    return { title: k.title, state: ` · ${words}${span === undefined ? '' : ` · ${duration(Math.max(0, span - k.start))}`}`, rest: k.cost > 0 ? ` · ${money(k.cost)}` : '' };
   }
   const dur = k.end !== undefined ? duration(k.end - k.start) : undefined;
   const worked = k.cost > 0 || k.tools.count > 0;
   const state = !dur ? words : k.state === 'done' && worked ? `${words} in ${dur}` : `${words} · ${dur}`;
   const rest = [
-    ...(k.cost > 0 ? [`$${k.cost.toFixed(4)}`] : []),
+    ...(k.cost > 0 ? [money(k.cost)] : []),
     ...(k.tools.count === 1 ? [`used ${k.tools.one}`] : k.tools.count > 1 ? [`used ${k.tools.count} tools`] : []),
     ...(k.pass > 1 ? [`${ordinal(k.pass)} time`] : []),
   ];

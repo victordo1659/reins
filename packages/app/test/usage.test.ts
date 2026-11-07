@@ -52,39 +52,39 @@ describe('a usage row with no figure', () => {
   const none = eng({ type: 'usage', model: 'm1', window: 1_000_000 });
   it('is an unknown context, not zero; a compaction after it still gives its lower bound', () => {
     expect(usageOf([none])).toEqual({ model: 'm1', used: 0, unknown: true, window: 1_000_000, stale: false });
-    expect(contextWords(usageOf([none]), 200_000)).toEqual({ text: 'Context ? / 1M', title: 'The provider did not report the size of the last reply.' });
-    expect(contextWords(usageOf([eng({ type: 'usage', model: 'm1' })]))).toMatchObject({ text: 'Context ? / ?' });
+    expect(contextWords(usageOf([none]), 200_000)).toEqual({ text: 'Chat size ? of 1M tokens', title: 'The provider did not report the size of the last reply.' });
+    expect(contextWords(usageOf([eng({ type: 'usage', model: 'm1' })]))).toMatchObject({ text: 'Chat size ? of ? tokens' });
     expect(usageOf([none, eng({ type: 'compacted', trigger: 'manual', before: 9, after: 3 })])).toMatchObject({ used: 3, compressed: true });
     expect(usageOf([none, eng({ type: 'compacted', trigger: 'manual', before: 9, after: 3 })])?.unknown).toBeUndefined();
   });
   it('a later known figure wins; no reply at all is still the empty conversation', () => {
     expect(usageOf([none, usage(500)])?.unknown).toBeUndefined();
-    expect(contextWords(undefined).text).toBe('Context 0 / ?');
+    expect(contextWords(undefined).text).toBe('Chat size 0 of ? tokens');
   });
 });
 
 describe('contextWords', () => {
   it('reads fresh, unknown window, stale and none', () => {
     expect(contextWords({ model: 'm1', used: 30_550, window: 1_000_000, stale: false })).toEqual({
-      text: 'Context 31k / 1M', title: 'm1: 30,550 of 1,000,000 tokens after the last reply.',
+      text: 'Chat size 31k of 1M tokens', title: "How much of the AI's working memory this chat fills. Near the end, Reins compresses it.",
     });
-    expect(contextWords({ model: 'm1', used: 30_550, stale: false }).text).toBe('Context 31k / ?');
+    expect(contextWords({ model: 'm1', used: 30_550, stale: false }).text).toBe('Chat size 31k of ? tokens');
     expect(contextWords({ model: 'm1', used: 30_550, window: 1_000_000, stale: true })).toEqual({
-      text: 'Context ≥31k / 1M', title: 'At least this: measured before the latest activity.',
+      text: 'Chat size ≥31k of 1M tokens', title: 'At least this: measured before the latest activity.',
     });
-    expect(contextWords(undefined)).toEqual({ text: 'Context 0 / ?', title: 'Measured after the first reply.' });
+    expect(contextWords(undefined)).toEqual({ text: 'Chat size 0 of ? tokens', title: 'Measured after the first reply.' });
   });
 
   it('reads a figure after compressing as a lower bound the next reply measures again', () => {
     expect(contextWords({ model: 'm1', used: 3_873, window: 1_000_000, stale: true, compressed: true })).toEqual({
-      text: 'Context ≥4k / 1M', title: "At least this: the provider's figure after compressing. The next reply measures it again.",
+      text: 'Chat size ≥4k of 1M tokens', title: "At least this: the provider's figure after compressing. The next reply measures it again.",
     });
   });
 
   it('falls back to the catalog window only when the usage row has none; no usage reads 0 of the catalog window', () => {
-    expect(contextWords({ model: 'm1', used: 30_550, stale: false }, 200_000).text).toBe('Context 31k / 200k');
-    expect(contextWords({ model: 'm1', used: 30_550, window: 1_000_000, stale: false }, 200_000).text).toBe('Context 31k / 1M');
-    expect(contextWords(undefined, 200_000).text).toBe('Context 0 / 200k');
+    expect(contextWords({ model: 'm1', used: 30_550, stale: false }, 200_000).text).toBe('Chat size 31k of 200k tokens');
+    expect(contextWords({ model: 'm1', used: 30_550, window: 1_000_000, stale: false }, 200_000).text).toBe('Chat size 31k of 1M tokens');
+    expect(contextWords(undefined, 200_000).text).toBe('Chat size 0 of 200k tokens');
   });
 });
 
@@ -146,7 +146,7 @@ describe('providers in one picker', () => {
     expect(windowOf(providers, 'alpha', 'a2')).toBeUndefined();
   });
   it('the context words use the window of a model of a provider other than the first', () => {
-    expect(contextWords({ model: 'b1', used: 32_000, stale: false }, windowOf(providers, 'beta', 'b1')).text).toBe('Context 32k / 64k');
+    expect(contextWords({ model: 'b1', used: 32_000, stale: false }, windowOf(providers, 'beta', 'b1')).text).toBe('Chat size 32k of 64k tokens');
   });
 });
 

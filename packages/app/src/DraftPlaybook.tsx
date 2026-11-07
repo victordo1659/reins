@@ -3,6 +3,7 @@ import type { JSX } from 'react';
 import type { Draft, DraftPatch, WorkflowDraft, WorkflowPreview } from '@reins/server/growth-types.js';
 import { get, post, put } from './api.js';
 import { KINDS } from './canvasKinds.js';
+import { money } from './unknown.js';
 import './memory-drafts.css';
 
 export type Reply = { draft: Draft; preview?: WorkflowPreview };
@@ -82,7 +83,7 @@ const source = (d: Draft, p: WorkflowPreview | undefined) => {
   const s = p?.source;
   const head = 'chat' in b.from ? 'from a chat' : `from run ${b.from.runId.slice(0, 8)}`;
   if (!s) return `${head}, no longer stored, ${ago(d.createdAt)}`;
-  return [head, s.status, `${s.turns} ${s.turns === 1 ? 'turn' : 'turns'}`, mmss(s.ms), `$${s.usd.toFixed(2)}${s.unpriced ? ' and unpriced turns' : ''}`, ago(d.createdAt)].join(', ');
+  return [head, s.status, `${s.turns} ${s.turns === 1 ? 'turn' : 'turns'}`, mmss(s.ms), `${money(s.usd)}${s.unpriced ? ' and unpriced turns' : ''}`, ago(d.createdAt)].join(', ');
 };
 
 /** The folder name in bold and what follows it; the full path is the title. */

@@ -1,7 +1,7 @@
 import type { LogRow } from '@reins/server/store.js';
 import { duration } from './elapsed.js';
 import type { Engines } from './ProviderBanner.js';
-import { costWords, dollars, UNKNOWN_TITLE } from './unknown.js';
+import { costWords, money, UNKNOWN_TITLE } from './unknown.js';
 import type { Sess } from './state.js';
 
 export const STATUS_WORD: Record<string, string> = { idle: 'Idle', running: 'Running', waiting: 'Waiting for you', closed: 'Closed' };
@@ -32,11 +32,11 @@ export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> 
   const left: StatusItem[] = !sess && t ? [
     { key: 'totals', text: t.need ? `${t.need} need you` : 'Nothing needs you' },
     { key: 'totals', text: t.running ? `${t.running} running` : 'None running' },
-    { key: 'totals', text: `${dollars(t.spentToday, 2)} today` },
+    { key: 'totals', text: `${money(t.spentToday)} today` },
   ] : sess ? [
     { key: 'status', text: STATUS_WORD[sess.status] ?? sess.status, status: sess.status },
     ...(extra.context ? [{ key: 'context' as const, text: extra.context.text, ...(extra.context.title ? { title: extra.context.title } : {}) }] : []),
-    { key: 'cost', text: costWords(sess.cost, 4, sess.costUnknown), label: 'Session cost', ...(sess.costUnknown ? { title: UNKNOWN_TITLE } : {}) },
+    { key: 'cost', text: costWords(sess.cost, sess.costUnknown), label: 'Session cost', ...(sess.costUnknown ? { title: UNKNOWN_TITLE } : {}) },
   ] : [];
   const right: StatusItem[] = [
     ...(reconnecting ? [{ key: 'reconnecting' as const, text: 'Reconnecting to the server…' }] : []),

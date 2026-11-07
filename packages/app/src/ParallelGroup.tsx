@@ -5,6 +5,7 @@ import { get } from './api.js';
 import { clock } from './liveLog.js';
 import { PHASE_BADGE, countWords, groupControls, mergeWords, parallelGroups, waveLines, type ParallelView } from './parallel.js';
 import type { Sess, State } from './state.js';
+import { money } from './unknown.js';
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
@@ -40,7 +41,7 @@ export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, o
             {counts !== '' && <p className="counts">{counts}</p>}
             <GroupTime id={g.run.id} seen={g.sessions.reduce((n, s) => n + s.lastSeq, 0)} />
             {waveLines(g.run).map((l) => <p key={l} className="counts">{showText(l)}</p>)}
-            <p className={g.over ? 'cost over' : 'cost'}>{`${g.costUnknown ? 'at least ' : ''}${usd(g.cost)}${g.cap !== undefined ? ` of ${usd(g.cap)}` : ''}`}</p>
+            <p className={g.over ? 'cost over' : 'cost'}>{`${g.costUnknown ? 'at least ' : ''}${money(g.cost)}${g.cap !== undefined ? ` of ${usd(g.cap)}` : ''}`}</p>
             {Object.values(c).some(Boolean) && (
               <div className="actions">
                 {c.stop && <button onClick={() => { if (window.confirm(`Stop all ${g.sessions.length} tasks? Their worktrees are kept.`)) onStopAll(g.run.id); }}>Stop all</button>}

@@ -170,7 +170,7 @@ describe('runState and the dock', () => {
     expect(view(base).slice).toEqual(slice);   // tracks' own turn_ended rows (none carry a slice) did not delete it
     const tagged = base.map((e, i) => (i === 14 ? { ...e, data: { ...e.data, slice: { step: 'zz', spent: 1, usd: 2 } } } : e));
     expect(view(tagged).slice).toEqual(slice);
-    expect(meter(view(tagged), { turns: 40, minutes: 60 }, 0).filter((m) => m.key === 'block').map((m) => m.text)).toEqual(['pre: $0.50 / $1.00']);
+    expect(meter(view(tagged), { turns: 40, minutes: 60 }, 0).filter((m) => m.key === 'block').map((m) => m.text)).toEqual(['pre: $0.5000 / $1.00']);
   });
 
   it('a track\'s subagent neither replaces nor clears the main line\'s; a track\'s model step does not close the main slice', () => {

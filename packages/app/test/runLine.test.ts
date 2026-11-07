@@ -26,7 +26,7 @@ describe('the run line', () => {
     const l = runLineOf(v, v.startedAt! + 250_000)!;
     expect(l.head).toBe('Fix');
     expect(l.pos).toBe('step 2 of 3');
-    expect(l.tail).toBe('2 turns · 4m 10s · $0.30 of $4');
+    expect(l.tail).toBe('2 turns · 4m 10s · $0.3000 of $4');
     expect(l.progress).toBeCloseTo(2 / 3);
     expect(l.attempt).toBeUndefined();
     expect(l.cue).toBeUndefined();
@@ -44,7 +44,7 @@ describe('the run line', () => {
     seq = 0;
     const v = view([status('running'), row('run_started', { workflow: 'wf', steps: STEPS }), ss('plan'), turn(0.5)]);
     const l = runLineOf(v, NOW)!;
-    expect(l.tail).toMatch(/^1 turn · \d+s · \$0\.50$/);
+    expect(l.tail).toMatch(/^1 turn · \d+s · \$0\.5000$/);
     expect(l.tail).not.toContain(' of ');
     expect(l.cue).toBeUndefined();
   });

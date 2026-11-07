@@ -13,8 +13,8 @@ describe('the status bar', () => {
   });
   it('the Agents view has no session: the board totals fill the left, so the bar is never blank', () => {
     const { left } = statusItems(undefined, false, { totals: { need: 2, running: 1, spentToday: 0.5 } });
-    expect(left.map((i) => i.text)).toEqual(['2 need you', '1 running', '$0.50 today']);
-    expect(statusItems(undefined, false, { totals: { need: 0, running: 0, spentToday: 0 } }).left.map((i) => i.text)).toEqual(['Nothing needs you', 'None running', '$0.00 today']);
+    expect(left.map((i) => i.text)).toEqual(['2 need you', '1 running', '$0.5000 today']);
+    expect(statusItems(undefined, false, { totals: { need: 0, running: 0, spentToday: 0 } }).left.map((i) => i.text)).toEqual(['Nothing needs you', 'None running', '$0.0000 today']);
   });
   it('left: the status word with its data-status, then the context, then the cost', () => {
     const { left } = statusItems(sess({ status: 'running' }), false, { context: { text: 'Context 31k / 1M', title: 'the window' } });
@@ -29,7 +29,7 @@ describe('the status bar', () => {
   it('a cost that leaves a reply out says so, in the figure and in the title', () => {
     const cost = statusItems(sess({ cost: 1, costUnknown: true }), false, {}).left.find((i) => i.key === 'cost')!;
     expect(cost.text).toBe('about $1.0000 so far, final cost unknown');
-    expect(statusItems(sess({ cost: 0, costUnknown: true }), false, {}).left.find((i) => i.key === 'cost')!.text).toBe('about $0.0000 so far, final cost unknown');
+    expect(statusItems(sess({ cost: 0, costUnknown: true }), false, {}).left.find((i) => i.key === 'cost')!.text).toBe('cost not reported');
     expect(statusItems(sess({ cost: 1 }), false, {}).left.find((i) => i.key === 'cost')!.text).toBe('$1.0000');
     expect(cost.title).toBe(UNKNOWN_TITLE);
   });

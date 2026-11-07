@@ -7,7 +7,7 @@ import { Icon } from './icons.js';
 import type { ParallelView } from './parallel.js';
 import { actionsFor } from './questions.js';
 import { folderName, openQuestions, type State } from './state.js';
-import { costWords, dollars } from './unknown.js';
+import { costWords, money } from './unknown.js';
 
 const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };
 const DOT: Record<AgentState, string> = { need: 'waiting', running: 'running', over: '' };
@@ -41,7 +41,7 @@ export function AgentsSide({ rows, runs, filter, onFilter, start, groups }: { ro
 }
 
 function Meter({ r }: { r: AgentRow }) {
-  const words = `${r.turns === undefined ? '' : `${r.turns} turn${r.turns === 1 ? '' : 's'} · `}${costWords(r.cost, 2, r.costUnknown)}${r.budgetUsd === undefined ? '' : ` of $${r.budgetUsd}`}`;
+  const words = `${r.turns === undefined ? '' : `${r.turns} turn${r.turns === 1 ? '' : 's'} · `}${costWords(r.cost, r.costUnknown)}${r.budgetUsd === undefined ? '' : ` of $${r.budgetUsd}`}`;
   const used = r.budgetUsd ? r.cost / r.budgetUsd : undefined;
   return (
     <div className="agmeter">{words}
@@ -109,7 +109,7 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
           <div className="need"><div className="n">{sum.need}</div><div className="l">Needs you</div></div>
           <div className="runn"><div className="n">{sum.running}</div><div className="l">Running</div></div>
           <div><div className="n">{sum.doneToday}</div><div className="l">Done today</div></div>
-          <div><div className="n">{dollars(sum.spentToday, 2)}</div><div className="l">Spent today</div></div>
+          <div><div className="n">{money(sum.spentToday)}</div><div className="l">Spent today</div></div>
         </div>
         {groupPanel}
         {shown.length === 0 && <p className="hint">{rows.length ? 'Nothing here.' : 'No agents yet. New agent, or Ctrl+O'}</p>}
