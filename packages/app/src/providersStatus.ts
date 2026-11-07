@@ -22,7 +22,7 @@ export interface ModRow {
 }
 
 /** `secretsPath` is the real file, from the list reply. */
-export const keysLine = (secretsPath: string) => `Keys are stored in plain text in ${secretsPath}, readable by programs running as you. An environment variable always works instead.`;
+export const keysLine = (secretsPath: string) => `Keys you type here are saved in ${secretsPath}. The file is not encrypted, so a program you run could read it. Safer: set the key as an environment variable instead and leave the box empty.`;
 export const AGENTS_LINE = 'Sessions on API providers do not read CLAUDE.md; put shared rules in AGENTS.md.';
 
 const keyNames = (r: ModRow): string[] => (Array.isArray(r.manifest?.auth?.keyEnv) ? r.manifest!.auth.keyEnv.filter((n: unknown) => typeof n === 'string') : []);
@@ -88,6 +88,10 @@ export const otherMeta = (r: ModRow, users: string[]) => [
   r.kind, r.bundled ? 'bundled' : 'user', r.pack ? 'default pack' : '', r.required ? 'required' : '',
   r.replaces === 'bundled' ? `replaces the built-in ${r.id}` : '', newerLine(r) ?? '', users.length ? `used by ${users.join(', ')}` : '',
 ].filter(Boolean).join(' · ');
+
+/** The mods playbooks are built from: they go under "Advanced: playbook parts", the other non-provider mods stay in "Protocols and other mods". */
+const PARTS = ['block', 'condition', 'card'];
+export const advancedKinds = <T extends { kind: string }>(rows: T[]): T[] => rows.filter((r) => PARTS.includes(r.kind));
 
 /** The providers a custom endpoint can use: protocols that are on and well, except those a built-in provider uses (they run a program, not an API). */
 export function apiProtocols(rows: ModRow[]): Array<{ id: string; label: string }> {

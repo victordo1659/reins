@@ -78,10 +78,21 @@ export function useAutosave<P extends object>(send: (p: Partial<P>) => Promise<u
 }
 
 const mmss = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+/** The heading of a draft: a chat draft says what the chat did (spec 9.1). */
+export function chatHeading(b: WorkflowDraft): string {
+  if (!('chat' in b.from)) return 'Draft playbook';
+  const { seqs, files, checks } = b.from;
+  return [
+    'Draft playbook', 'from a chat', `${seqs.length} ${seqs.length === 1 ? 'message' : 'messages'}`,
+    files.length ? `${files.length} ${files.length === 1 ? 'file' : 'files'} changed` : '',
+    checks.length ? (checks.every((c) => c.passed) ? 'check passed' : 'check failed') : '',
+  ].filter(Boolean).join(' . ');
+}
 const source = (d: Draft, p: WorkflowPreview | undefined) => {
   const b = d.body as WorkflowDraft;
+  if ('chat' in b.from) return ago(d.createdAt);
   const s = p?.source;
-  const head = 'chat' in b.from ? 'from a chat' : `from run ${b.from.runId.slice(0, 8)}`;
+  const head = `from run ${b.from.runId.slice(0, 8)}`;
   if (!s) return `${head}, no longer stored, ${ago(d.createdAt)}`;
   return [head, s.status, `${s.turns} ${s.turns === 1 ? 'turn' : 'turns'}`, mmss(s.ms), `${money(s.usd)}${s.unpriced ? ' and unpriced turns' : ''}`, ago(d.createdAt)].join(', ');
 };
@@ -172,7 +183,7 @@ export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
   const tooLong =pre !== undefined && pre.lines.length > 2000 && pre.lines.every((l) => l.op === '+');
   return (
     <div className="memd-draft" onKeyDown={esc}>
-      <h3 ref={f.head} tabIndex={-1}>Draft playbook</h3>
+      <h3 ref={f.head} tabIndex={-1}>{body ? chatHeading(body) : 'Draft playbook'}</h3>
       {f.lost !== '' && <p role="alert" className="bad">{f.lost}</p>}
       {f.reply && body && form && (
         <>

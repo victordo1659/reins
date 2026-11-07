@@ -16,6 +16,16 @@ const GROUP: Record<LedgerRow['by'], string> = { user: 'Your changes', draft: 'Y
 const GROUPS = ['Your changes', 'By Reins', 'By the tidy pass'];
 /** A control that cannot work now: dimmed and marked, with the reason as its title. Pressing it still says why. */
 const unavailable = (on: boolean) => (on ? {} : { 'aria-disabled': true, title: OFF });
+export const CHANGES_EMPTY = 'No note or playbook has been changed here yet.';
+const notes = (n: number) => `${n} ${n === 1 ? 'note' : 'notes'}`;
+/** What the last tidy pass did, in words (spec 8.3). `days`: the "not used" age in days, when the view has it. */
+export function tidyLine(t: TidyReport, days?: number): string {
+  const time = `Last tidy ${pad(new Date(t.at).getHours())}:${pad(new Date(t.at).getMinutes())}`;
+  if (t.skipped) return `${time} did not run: ${t.skipped}`;
+  if (t.proposed === 0) return `${time}: looked at ${notes(t.checked)}; nothing to hide.`;
+  const them = t.proposed === t.stale ? (t.stale === 1 ? 'it is' : 'they are') : `${t.proposed} ${t.proposed === 1 ? 'is' : 'are'}`;
+  return `${time}: looked at ${notes(t.checked)}; ${t.stale} ${t.stale === 1 ? 'was' : 'were'} not used ${days ? `for ${days} days` : 'lately'}, so ${them} proposed for hiding above.`;
+}
 const fit = (s: string, max: number) => s.trim().length >= 1 && s.trim().length <= max;
 
 type View = { cwd: string; id: string; on: boolean; onLeave: (how: 'back' | 'discarded') => void; onChanged: () => void };
@@ -213,7 +223,7 @@ export function DraftsTab({ cwd, open, onOpenPlaybook, onDone }: { cwd: string; 
   }
 
   const rowOf = (d: Draft) => {
-    const when = d.body.what === 'workflow' ? `from a run, ${ago(d.createdAt)}` : d.body.what === 'note' ? `from ${d.body.agent ?? 'the agent'}, ${ago(d.createdAt)}` : `from the tidy pass, ${ago(d.createdAt)}`;
+    const when = d.body.what === 'workflow' ? `from ${'chat' in d.body.from ? 'a chat' : 'a run'}, ${ago(d.createdAt)}` : d.body.what === 'note' ? `from ${d.body.agent ?? 'the agent'}, ${ago(d.createdAt)}` : `from the tidy pass, ${ago(d.createdAt)}`;
     return (
       <li key={d.id} className="memd-item">
         <span className="memp-kind">{KIND[d.body.what]}</span>
@@ -233,13 +243,13 @@ export function DraftsTab({ cwd, open, onOpenPlaybook, onDone }: { cwd: string; 
       {waits.length > 0 && <ul aria-label="Waiting for you" className="memd-list">{waits.map(rowOf)}</ul>}
       {words !== '' && <p role="alert" className="bad">{words}</p>}
       <div className="memd-tidy">
-        {t && <p>{t.skipped ? `Last tidy ${clock(t.at)} did not run: ${t.skipped}` : `Last tidy ${clock(t.at)}, ${(t.ms / 1000).toFixed(1)} s: ${t.checked} checked, ${t.stale} ${t.stale === 1 ? 'note' : 'notes'} not used ${days ? `for ${days} days` : 'lately'}, ${t.proposed} proposed for hiding.`}</p>}
+        {t && <p>{tidyLine(t, days)}</p>}
         {on && <button type="button" aria-busy={busy} onClick={() => void tidyNow()}>Tidy now</button>}
       </div>
       {on && (
         <>
           <h3 ref={changesHead} tabIndex={-1}>Recent changes</h3>
-          {changes && changes.length === 0 && <p className="hint">Nothing has changed yet.</p>}
+          {changes && changes.length === 0 && <p className="hint">{CHANGES_EMPTY}</p>}
           {changes && changes.length > 0 && (
             <ul aria-label="Recent changes" className="memd-list memd-changes">
               {GROUPS.filter((g) => changes.some((c) => GROUP[c.by] === g)).map((g, _, all) => (

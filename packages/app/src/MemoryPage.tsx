@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { MemoryCan, MemoryItem } from '@reins/server/mods/types.js';
 import type { MemoryView } from '@reins/server/memory.js';
 import type { UsageRow } from '@reins/server/growth-types.js';
+import type { FolderAnswer, MemoryFolder } from '@reins/server/safety-types.js';
 import { get, post, put } from './api.js';
 import { PreferencesTab } from './PreferencesTab.js';
 import { DraftsTab } from './DraftsTab.js';
@@ -12,6 +13,32 @@ type Usage = Pick<UsageRow, 'recalls' | 'lastUsed' | 'useful' | 'notUseful'>;
 type Detail = MemoryItem & { history?: Array<{ at: string; text: string }>; usage?: Usage };
 type TabId = 'notes' | 'preferences' | 'drafts';
 const TABS: Array<{ id: TabId; label: string }> = [{ id: 'notes', label: 'Notes' }, { id: 'preferences', label: 'Preferences' }, { id: 'drafts', label: 'Drafts' }];
+
+const OPEN_A_CHAT = 'Open a chat to see what Reins remembers in its folder.';
+/** One plain line under the tab row for the open tab. */
+export const TAB_LINES: Record<TabId, string> = {
+  notes: 'What the AI may recall in this project.',
+  preferences: 'What Reins tells the AI in every new chat of this project.',
+  drafts: 'What Reins proposes to keep. Nothing is kept until you approve.',
+};
+
+/** Memory has not been allowed to make its folder (or was told not to): the question, or the way back. */
+export function FolderQuestion({ folder, setFolder }: { folder: MemoryFolder; setFolder: (a: FolderAnswer) => void }): ReactNode {
+  return folder.answer === 'no' ? (
+    <div className="memp-state">
+      <p className="memp-state-title">Memory is off for this project.</p>
+      <div className="memp-row"><button type="button" onClick={() => setFolder('yes')}>Use memory here</button></div>
+    </div>
+  ) : (
+    <div className="memp-state">
+      <p className="memp-state-title">{`Memory keeps notes in a new folder ${folder.creates}. Git ignores it.`}</p>
+      <div className="memp-row">
+        <button type="button" onClick={() => setFolder('yes')}>Keep notes here</button>
+        <button type="button" onClick={() => setFolder('no')}>No memory for this project</button>
+      </div>
+    </div>
+  );
+}
 
 const pad = (n: number) => String(n).padStart(2, '0');
 /** "Recalled 4 times, last 2026-11-02 14:10. Useful 1, not useful 0." (local time) */
@@ -177,6 +204,11 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, dra
     polls.current = 0; setReload((n) => n + 1);
   };
 
+  const answerFolder = async (answer: FolderAnswer) => {
+    try { await put('/api/memory/folder', { cwd, answer }); setActed(''); } catch (e) { setActed(say(e)); }
+    polls.current = 0; setReload((n) => n + 1);
+  };
+
   const health = view?.health;
   const head = (
     <div className="memp-head">
@@ -207,11 +239,12 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, dra
   const gate = !view ? state('Loading memory...')
     : !view.backend ? state(view.words ?? 'No memory is available.')
     : !view.on ? state('Memory is off. Turn it on in Settings.', <button type="button" onClick={onSettings}>Settings</button>)
-    : cwd === '' ? state('Start a session to see what Reins remembers in its folder.')
+    : cwd === '' ? state(OPEN_A_CHAT)
     : undefined;
   let body;
   if (gate) body = gate;
   else if (health?.state === 'starting') body = null;
+  else if (view?.folder?.creates && view.folder.answer !== 'yes') body = <><FolderQuestion folder={view.folder} setFolder={(a) => void answerFolder(a)} />{acted !== '' && <p role="alert" className="bad">{acted}</p>}</>;
   else if (!ready) body = problem;
   else {
     const items = rows?.items ?? [];
@@ -226,13 +259,13 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, dra
               {kinds.map((k) => <option key={k} value={k}>{k}</option>)}
             </select>
           </label>
-          <span className="memp-inline">Written by
+          <span className="memp-inline" title="Show every note, or only the notes Reins wrote itself">Written by
             <span className="seg" role="group" aria-label="Written by">
               <button type="button" aria-pressed={!byReins} onClick={() => setByReins(false)}>Anyone</button>
               <button type="button" aria-pressed={byReins} onClick={() => setByReins(true)}>Reins</button>
             </span>
           </span>
-          <label className="memp-inline"><input type="checkbox" checked={hiddenToo} onChange={(e) => setHiddenToo(e.target.checked)} /> Hidden too</label>
+          <label className="memp-inline" title="Also list the notes that were hidden from recall"><input type="checkbox" checked={hiddenToo} onChange={(e) => setHiddenToo(e.target.checked)} /> Hidden too</label>
         </div>
         {listWords !== '' && <p role="alert" className="bad">{listWords}</p>}
         {rows && items.length === 0 && <p className="hint">{filtered ? 'No notes match.' : 'Nothing remembered here yet.'}</p>}
@@ -324,6 +357,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, dra
           >{n(t.id) > 0 ? `${t.label} ${n(t.id)}` : t.label}</button>
         ))}
       </div>
+      <p className="hint">{TAB_LINES[tab]}</p>
       <div role="tabpanel" id="memp-panel" aria-labelledby={`memp-tab-${tab}`} className="memp-panel">
         {tab === 'notes' ? (
           <>
@@ -331,7 +365,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, dra
             {body}
           </>
         ) : tab === 'drafts' ? (
-          cwd === '' ? state('Start a session to see what Reins remembers in its folder.') : <DraftsTab key={cwd} cwd={cwd} {...(draft ? { open: draft } : {})} {...(onOpenPlaybook ? { onOpenPlaybook } : {})} onDone={() => setDraftTick((k) => k + 1)} />
+          cwd === '' ? state(OPEN_A_CHAT) : <DraftsTab key={cwd} cwd={cwd} {...(draft ? { open: draft } : {})} {...(onOpenPlaybook ? { onOpenPlaybook } : {})} onDone={() => setDraftTick((k) => k + 1)} />
         ) : gate ?? <PreferencesTab key={cwd} cwd={cwd} {...(fill ? { fill } : {})} onDone={() => setPrefTick((k) => k + 1)} />}
       </div>
     </main>

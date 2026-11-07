@@ -1,0 +1,133 @@
+// W5 D4: the chooser in Settings, restore settings, the chat draft header, the tidy words, the memory folder question, the New playbook templates.
+import { createElement, isValidElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { TemplateInfo } from '@reins/server/safety-types.js';
+import type { WorkflowDraft } from '@reins/server/growth-types.js';
+import type { ChooserEntry } from '../src/firstRunCards.js';
+import { ProviderChooser } from '../src/ProviderChooser.js';
+import { RestoreSettingsView, restorePlace, skipFrom } from '../src/RestoreSettings.js';
+import { chatHeading } from '../src/DraftPlaybook.js';
+import { CHANGES_EMPTY, tidyLine } from '../src/DraftsTab.js';
+import { FolderQuestion, TAB_LINES } from '../src/MemoryPage.js';
+import { templateChoices, templateUrl } from '../src/TextTab.js';
+import { advancedKinds } from '../src/providersStatus.js';
+
+const html = (n: ReactNode) => renderToStaticMarkup(n as never);
+const card = (id: string, local = false): ChooserEntry => ({ id, label: id.toUpperCase(), description: `About ${id}`, protocol: 'p', host: 'h.test', keyEnv: [], untested: false, local });
+
+describe('ProviderChooser', () => {
+  it('with nothing ticked: heading, Install disabled, and the line under it', () => {
+    const out = html(createElement(ProviderChooser, { cards: [card('a'), card('b')], onInstalled: () => undefined }));
+    expect(out).toContain('Add a provider');
+    expect(out).toMatch(/<button[^>]*disabled=""[^>]*>Install<\/button>/);
+    expect(out).toContain('Tick a provider to install it.');
+    expect(out).not.toContain('Skip');
+  });
+  it('with one ticked: Install is enabled and the line is gone (pair)', () => {
+    const out = html(createElement(ProviderChooser, { cards: [card('a', true), card('b')], onInstalled: () => undefined }));
+    expect(out).not.toMatch(/<button[^>]*disabled=""[^>]*>Install<\/button>/);
+    expect(out).toMatch(/>Install<\/button>/);
+    expect(out).not.toContain('Tick a provider to install it.');
+  });
+});
+
+describe('RestoreSettings', () => {
+  const values = { 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/', 'dist/'], 'check.afterJob': true, 'check.timeoutMs': 600000 };
+  const out = html(createElement(RestoreSettingsView, { values, home: 'C:\\Users\\me\\.reins', save: () => undefined }));
+  it('shows the 7 controls with their values', () => {
+    for (const label of ['Take a restore point before each job', 'Keep points for (days)', 'Most files in a folder', 'Most time for a copy (ms)', 'Leave these out (one per line)', 'Run the check after a job that changed files', 'Most time for the check (ms)']) expect(out).toContain(label);
+    expect(out).toContain('value="14"');
+    expect(out).toContain('node_modules/\ndist/');
+    expect(out).toContain('<h3>Restore points</h3>');
+  });
+  it('says what is copied, with the real folder', () => {
+    expect(out).toContain('Reins keeps a copy of every file git does not ignore, including files like .env, in C:\\Users\\me\\.reins\\restore. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat&#x27;s folder has its own restore points.');
+    expect(restorePlace('/home/me/.reins')).toBe('/home/me/.reins/restore');
+    expect(restorePlace('')).toBe('the Reins folder\\restore');
+  });
+  it('skipFrom reads one entry per line', () => {
+    expect(skipFrom('a/\n\n  b  \r\nc')).toEqual(['a/', 'b', 'c']);
+  });
+});
+
+describe('the chat draft header', () => {
+  const from = (o: Record<string, unknown> = {}) => ({ from: { sessionId: 's', chat: true, seqs: [1, 2, 3], upTo: 9, files: ['a.js', 'b.js'], checks: [{ command: 'npm test', exitCode: 0, passed: true, ms: 3, tail: '' }], ...o } }) as unknown as WorkflowDraft;
+  it('names messages, files and the check', () => {
+    expect(chatHeading(from())).toBe('Draft playbook . from a chat . 3 messages . 2 files changed . check passed');
+  });
+  it('singular words, a failed check, and no check', () => {
+    expect(chatHeading(from({ seqs: [1], files: ['a.js'], checks: [{ command: 'x', exitCode: 1, passed: false, ms: 1, tail: '' }] }))).toBe('Draft playbook . from a chat . 1 message . 1 file changed . check failed');
+    expect(chatHeading(from({ files: [], checks: [] }))).toBe('Draft playbook . from a chat . 3 messages');
+  });
+});
+
+describe('the tidy words', () => {
+  const at = new Date(2026, 10, 6, 17, 31).getTime();
+  it('says what was looked at and what is proposed', () => {
+    expect(tidyLine({ at, ms: 1200, checked: 3, stale: 3, proposed: 3 }, 14)).toBe('Last tidy 17:31: looked at 3 notes; 3 were not used for 14 days, so they are proposed for hiding above.');
+    expect(tidyLine({ at, ms: 10, checked: 1, stale: 1, proposed: 1 })).toBe('Last tidy 17:31: looked at 1 note; 1 was not used lately, so it is proposed for hiding above.');
+  });
+  it('says there is nothing to hide, and a skipped pass', () => {
+    expect(tidyLine({ at, ms: 10, checked: 0, stale: 0, proposed: 0 }, 14)).toBe('Last tidy 17:31: looked at 0 notes; nothing to hide.');
+    expect(tidyLine({ at, ms: 0, checked: 0, stale: 0, proposed: 0, skipped: 'Memory is off.' })).toBe('Last tidy 17:31 did not run: Memory is off.');
+  });
+  it('has the empty-changes words', () => {
+    expect(CHANGES_EMPTY).toBe('No note or playbook has been changed here yet.');
+  });
+});
+
+describe('the memory folder question', () => {
+  type Btn = { props: { onClick?: () => void; children?: ReactNode } };
+  const buttons = (node: ReactNode): Btn[] => {
+    if (Array.isArray(node)) return node.flatMap(buttons);
+    if (!isValidElement(node)) return [];
+    const p = node.props as { children?: ReactNode };
+    return [...(node.type === 'button' ? [node as unknown as Btn] : []), ...buttons(p.children)];
+  };
+  it('unanswered: the question with both buttons, each sends its answer', () => {
+    const got: string[] = [];
+    const el = FolderQuestion({ folder: { creates: 'D:\\p\\.knowl' }, setFolder: (a) => got.push(a) }) as ReactNode;
+    const out = html(el);
+    expect(out).toContain('Memory keeps notes in a new folder D:\\p\\.knowl. Git ignores it.');
+    const b = buttons(el);
+    expect(b.length).toBe(2);
+    b[0]!.props.onClick?.();
+    b[1]!.props.onClick?.();
+    expect(got).toEqual(['yes', 'no']);
+  });
+  it('answered no: off, with Use memory here (pair)', () => {
+    const got: string[] = [];
+    const el = FolderQuestion({ folder: { creates: 'x', answer: 'no' }, setFolder: (a) => got.push(a) }) as ReactNode;
+    expect(html(el)).toContain('Memory is off for this project.');
+    expect(html(el)).not.toContain('Keep notes here');
+    buttons(el)[0]!.props.onClick?.();
+    expect(got).toEqual(['yes']);
+    expect(html(el)).toContain('Use memory here');
+  });
+  it('a plain line under each tab', () => {
+    expect(TAB_LINES.notes).toBe('What the AI may recall in this project.');
+    expect(TAB_LINES.drafts).toBe('What Reins proposes to keep. Nothing is kept until you approve.');
+    expect(TAB_LINES.preferences).toBe('What Reins tells the AI in every new chat of this project.');
+  });
+});
+
+describe('New playbook templates', () => {
+  const t = (id: string, order: number, extra: Partial<TemplateInfo> = {}): TemplateInfo => ({ id, label: id, description: 'd', order, bundled: true, ...extra });
+  it('lists every template, Blank first, a broken one disabled', () => {
+    const got = templateChoices([t('template-explain', 40), t('template-blank', 0), t('template-bad', 10, { broken: 'This template has errors: x' })]);
+    expect(got.map((c) => c.id)).toEqual(['template-blank', 'template-bad', 'template-explain']);
+    expect(got.map((c) => c.disabled)).toEqual([false, true, false]);
+  });
+  it('asks the route for the text with the name set', () => {
+    expect(templateUrl('template-fix-tests', 'my-job')).toBe('/api/templates/template-fix-tests?name=my-job');
+  });
+});
+
+describe('Advanced: playbook parts', () => {
+  it('holds the block, condition and card mods; the rest stay in the other list', () => {
+    const r = (kind: string) => ({ kind }) as { kind: string };
+    const rows = ['provider', 'protocol', 'block', 'condition', 'card', 'agent-style'].map(r);
+    expect(advancedKinds(rows).map((x) => x.kind)).toEqual(['block', 'condition', 'card']);
+  });
+});

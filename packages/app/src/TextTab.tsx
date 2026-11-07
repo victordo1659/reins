@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Diagnostic, StepKind, Workflow } from '@reins/core';
+import type { TemplateInfo } from '@reins/server/safety-types.js';
 import { addStep, newId } from './blocks.js';
 import { deleteKeeping } from './checkKind.js';
 import { stepHook } from './commandBar.js';
@@ -37,12 +38,15 @@ interface Preview {
 
 export type EditOpts = { lay?: (l: Layout) => Layout; then?: (applied: boolean) => void; structural?: true };
 
+/** The templates New playbook offers: all of them, Blank (order 0) first. A broken one is listed and cannot be picked. */
+export const templateChoices = (list: TemplateInfo[]): Array<{ id: string; label: string; title: string; disabled: boolean }> =>
+  [...list].sort((a, b) => a.order - b.order).map((t) => ({ id: t.id, label: t.label, title: t.broken ?? t.description, disabled: t.broken !== undefined }));
+export const templateUrl = (id: string, name: string): string => `/api/templates/${encodeURIComponent(id)}?name=${encodeURIComponent(name)}`;
+const BLANK = 'template-blank';
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const WAIT = 'Still applying the last change. Try again.';
 // the panel's Delete button goes away with the block, so the focus goes back to the workspace
 const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElement>('.sx-view')?.focus({ preventScroll: true }); };
-const template = (name: string) =>
-  `---\nreins: 1\nname: ${name}\nbudget: { turns: 10, minutes: 30 }\nalways: []\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n`;
 
 export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss, modelPicker }: {
   slot: HTMLElement | null; // the Playbooks sidebar: the list of playbooks is drawn into it
@@ -76,6 +80,13 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   }, [stepId, prev?.workflow, lay.loose]);
   const [name, setName] = useState('');
   const [naming, setNaming] = useState(false);   // the New playbook row is an input while a name is typed
+  const [templates, setTemplates] = useState<TemplateInfo[]>([]);
+  const [tpl, setTpl] = useState(BLANK);
+  useEffect(() => {
+    if (!naming) return;
+    setTpl(BLANK);
+    get<{ templates: TemplateInfo[] }>('/api/templates').then((r) => setTemplates(r.templates), () => undefined);
+  }, [naming]);
   const [probOpen, setProbOpen] = useState(false);   // the problems list hangs under the toolbar (always in Code)
   const [msg, setMsg] = useState('');
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -285,7 +296,8 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     const rel = `.reins/workflows/${name}.reins.md`;
     try {
       if (!leave()) return;
-      await put(`${base}/workflow`, { path: rel, text: template(name), create: true });
+      const made = await get<{ text: string }>(templateUrl(tpl, name));
+      await put(`${base}/workflow`, { path: rel, text: made.text, create: true });
       setName('');
       setNaming(false);
       await refresh();
@@ -389,7 +401,12 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
           {naming ? (
             <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
               <input aria-label="Playbook name" placeholder="name" autoFocus value={name} onChange={(e) => setName(e.target.value)}
-                onBlur={() => { if (!name) setNaming(false); }} onKeyDown={(e) => { if (e.key === 'Escape') { setName(''); setNaming(false); } }} />
+                onBlur={(e) => { if (!name && !(e.relatedTarget instanceof HTMLSelectElement)) setNaming(false); }} onKeyDown={(e) => { if (e.key === 'Escape') { setName(''); setNaming(false); } }} />
+              {templates.length > 1 && (
+                <select aria-label="Template" value={tpl} onChange={(e) => setTpl(e.target.value)}>
+                  {templateChoices(templates).map((c) => <option key={c.id} value={c.id} disabled={c.disabled} title={c.title}>{c.label}</option>)}
+                </select>
+              )}
             </form>
           ) : <button className="item" onClick={() => setNaming(true)}><Icon name="plus" />New playbook</button>}
           {scopeGroups(list).map((g) => (

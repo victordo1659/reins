@@ -5,7 +5,10 @@ import { ImportPanel } from './ImportSummary.js';
 import { MemorySettings } from './MemorySettings.js';
 import { ExportMine } from './ShareWorkflow.js';
 import { editBody, emptyForm, emptyModel, errorsByField, formToManifest, manifestToForm, type AuthStyle, type ProviderForm } from './providerForm.js';
-import { AGENTS_LINE, apiProtocols, keysLine, otherMeta, rowInfo, stopsLine, usedBy, type ModRow } from './providersStatus.js';
+import { AGENTS_LINE, advancedKinds, apiProtocols, keysLine, otherMeta, rowInfo, stopsLine, usedBy, type ModRow } from './providersStatus.js';
+import { cardsOf, type ChooserEntry } from './firstRunCards.js';
+import { ProviderChooser } from './ProviderChooser.js';
+import { RestoreSettings } from './RestoreSettings.js';
 
 const url = (id: string, tail = '') => `/api/mods/${encodeURIComponent(id)}${tail}`;
 const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
@@ -245,6 +248,7 @@ export function Providers({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<KindRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [secretsPath, setSecretsPath] = useState('');
+  const [cards, setCards] = useState<ChooserEntry[]>([]);
   const [problem, setProblem] = useState('');
   const [importing, setImporting] = useState(false);
   // A built-in pack mod being customized: its copy, as the text of a mod file, opens in the import dialog.
@@ -253,8 +257,9 @@ export function Providers({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<{ initial: ProviderForm; editing: boolean; original?: unknown } | undefined>();
   const reload = async () => {
     try {
-      const r = await get<{ mods: KindRow[]; secretsPath?: string }>('/api/mods');
+      const r = await get<{ mods: KindRow[]; secretsPath?: string; chooser?: ChooserEntry[] }>('/api/mods');
       setRows(r.mods);
+      setCards(cardsOf(r.chooser ?? [], r.mods.filter((m) => m.kind === 'provider' && m.bundled).map((m) => m.id)));
       setSecretsPath(r.secretsPath ?? '');
       setProblem('');
     } catch (e) {
@@ -264,11 +269,16 @@ export function Providers({ onClose }: { onClose: () => void }) {
   };
   useEffect(() => { void reload(); }, []);
   const protocols = apiProtocols(rows);
+  const parts = advancedKinds(rows);
+  const others = rows.filter((r) => r.kind !== 'provider' && !parts.includes(r));
+  const renderOther = (r: KindRow) => <Row key={`${r.id}:${r.bundled}`} row={r} used={usedBy(rows, r.id)} reload={reload} edit={() => {}} customize={setCustomizing} />;
   return (
     <main className="providers" aria-label="Providers">
       <header className="phead2"><h2>Settings: Providers</h2><button onClick={onClose}>Close</button></header>
+      <p className="hint">The AI services your chats can use. Set a key, test a connection, or add a provider.</p>
       {problem && <p className="ferr" role="alert">{problem}</p>}
       <MemorySettings />
+      <RestoreSettings home={secretsPath.replace(/[\\/][^\\/]*$/, '')} />
       {secretsPath && <p className="hint">{keysLine(secretsPath)}</p>}
       <p className="hint">{AGENTS_LINE}</p>
       <div className="pactions">
@@ -276,6 +286,7 @@ export function Providers({ onClose }: { onClose: () => void }) {
         <button onClick={() => setImporting(true)}>Import</button>
         <ExportMine ids={rows.filter((r) => !r.bundled).map((r) => r.id)} />
       </div>
+      {cards.length > 0 && <details><summary>Add a provider</summary><ProviderChooser cards={cards} onInstalled={() => void reload()} /></details>}
       {said && <p className="pmsg" role="status">{said}</p>}
       {importing && <ImportPanel onCancel={() => setImporting(false)} onDone={(m) => { setImporting(false); setSaid(m); void reload(); }} />}
       {customizing !== undefined && <ImportPanel initial={customizing} onCancel={() => setCustomizing(undefined)} onDone={(m) => { setCustomizing(undefined); setSaid(m); void reload(); }} />}
@@ -289,11 +300,19 @@ export function Providers({ onClose }: { onClose: () => void }) {
               <Row key={r.id} row={r} used={[]} reload={reload} edit={(x) => setForm({ initial: manifestToForm(x.manifest), editing: true, original: x.manifest })} />
             ))}
           </ul>
-          {rows.some((r) => r.kind !== 'provider') && (
+          {parts.length > 0 && (
+            <>
+              <h3>Advanced: playbook parts</h3>
+              <p className="hint">Blocks, conditions and cards that playbooks are built from. You can leave these as they are.</p>
+              <ul className="plist" aria-label="Advanced: playbook parts">{parts.map(renderOther)}</ul>
+            </>
+          )}
+          {others.length > 0 && (
             <>
               <h3>Protocols and other mods</h3>
+              <p className="hint">Programs that connect Reins to AI services, and other add-ons.</p>
               <ul className="plist" aria-label="Protocols and other mods">
-                {rows.filter((r) => r.kind !== 'provider').map((r) => <Row key={`${r.id}:${r.bundled}`} row={r} used={usedBy(rows, r.id)} reload={reload} edit={() => {}} customize={setCustomizing} />)}
+                {others.map(renderOther)}
               </ul>
             </>
           )}
