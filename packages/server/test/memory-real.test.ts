@@ -1,18 +1,25 @@
 // REAL group (O3, P18): the server with memory: 'mods' over the bundled backend and the real Knowl, in a temp world.
 // It skips cleanly when the package is not installed. The proof that stopAll waited for every child is that the repos can be removed.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { openClient, store as storeNote } from '../src/mods/memory-knowl/client.js';
 import { startServer, type Server } from '../src/server.js';
-import { openStore, type LogRow } from '../src/store.js';
+import { openStore, type LogRow, type Store } from '../src/store.js';
 import { until } from './helpers.js';
 import { cleanup, idleMachine, PROBE, request, tmpDir } from './http-helpers.js';
 import { bundledEntry, knowlWorld } from './knowl-env.js';
 import { testEngine } from './test-engine.js';
 
 const TITLE = 'Use libsql for the store';
+// G15: a folder the memory would create is asked about first; these tests answer yes before the first message.
+const answerYes = (db: Store, root: string): void => {
+  const real = fs.realpathSync.native(root);
+  const key = process.platform === 'win32' ? real.toLowerCase() : real;
+  db.putSetting(`growth.folder.${createHash('sha256').update(key).digest('hex').slice(0, 12)}`, 'yes');
+};
 
 describe.skipIf(!bundledEntry)('the server over the bundled memory backend, real process', () => {
   let world: ReturnType<typeof knowlWorld>;
@@ -35,6 +42,8 @@ describe.skipIf(!bundledEntry)('the server over the bundled memory backend, real
     // 2. the server, memory on, the bundled mods
     const db = openStore(':memory:');
     db.putSetting('memory.timeoutMs', 10_000);
+    answerYes(db, repoA);
+    answerYes(db, repoB);
     const t = testEngine();
     const srv: Server = await startServer({ store: db, dir: tmpDir(), probe: async () => PROBE, makeEngine: t.makeEngine, memory: 'mods', env: world.env, machine: idleMachine });
     // A failed assertion below must still stop every child, or the temp world cannot be removed.

@@ -19,6 +19,10 @@ export interface FakeMemory {
   hostConfig?: HostConfig;
   /** The store key `health` serves for a folder; undefined serves none. Default: 'fake-store'. `start` never serves it. */
   store?: (cwd: string) => string | undefined;
+  /** The folder `health` says the next start would create (never `start`); undefined: none. */
+  creates?: string;
+  /** The answer of `toolText`; undefined answers none. */
+  toolText?: (server: string, name: string) => string | undefined;
 }
 
 const ALL: MemoryCan[] = ['pack', 'recall', 'write', 'edit', 'hide', 'feedback', 'history', 'note'];
@@ -62,7 +66,7 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
     check(key, value) { f.calls.push({ fn: 'check', args: [key, value] }); return undefined; },
     configure(values, limits) { f.calls.push({ fn: 'configure', args: [values, limits] }); },
     start: (scope, signal) => call('start', [scope, signal], () => f.health),
-    health: (scope) => call('health', [scope], () => { const key = f.store?.(scope.cwd); return { ...f.health, ...(key ? { store: key } : {}) }; }),
+    health: (scope) => call('health', [scope], () => { const key = f.store?.(scope.cwd); return { ...f.health, ...(key ? { store: key } : {}), ...(f.creates ? { creates: f.creates } : {}) }; }),
     stopUnused: (cwds) => call('stopUnused', [cwds], () => undefined),
     stopAll: () => call('stopAll', [], () => undefined),
     pack: (scope, q, signal) => call('pack', [scope, q, signal], () => ({ text: f.packText, tokens: Math.ceil(f.packText.length / 4), titles: [] as string[] })),
@@ -73,6 +77,7 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
     edit: (scope, id, patch) => call('edit', [scope, id, patch], () => { own(id); }),
     hide: (scope, id, hidden) => call('hide', [scope, id, hidden], () => { own(id); }),
     feedback: (scope, id, fb) => call('feedback', [scope, id, fb], () => undefined),
+    toolText: (server, name) => f.toolText?.(server, name),
     writeTools: ['fake_write', 'mcp__fake__fake_write'],
     settingsLines: (scope) => call('settingsLines', [scope], () => [{ text: 'Fake memory 1.0' }]),
     actions: () => f.actions,

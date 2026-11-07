@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { folderKey, type GrowthMemory, type HideItem, type LedgerBy, type LedgerOp, type LedgerRow, type Preference, type StoreKey, type TidyReport, type UsageRow } from './growth-types.js';
@@ -6,6 +6,7 @@ import { tidyPass } from './curator.js';
 import type { LogRow, Store } from './store.js';
 import type { Redactor } from './secrets.js';
 import type { Receipt } from '@reins/core';
+import type { FolderAnswer, MemoryFolder } from './safety-types.js';
 import type { HostConfig, MemoryAction, MemoryBackend, MemoryFactory, MemoryHealth, MemoryHost, MemoryItem, MemorySetting, MemoryWrite, Mods } from './mods/types.js';
 import { memoryRefusal, readMemory, type MemoryCore } from './settings.js';
 import { killTree, spawnNode } from './proc.js';
@@ -59,6 +60,8 @@ export interface MemoryView {
   actions: MemoryAction[];
   lines: Array<{ text: string; tone?: 'warn' }>;
   health?: MemoryHealth;
+  /** Set when a start in this project would create a folder (G15). */
+  folder?: MemoryFolder;
   /** The folder `health` is for. */
   cwd?: string;
 }
@@ -75,6 +78,11 @@ export interface MemoryService extends SessionMemory, GrowthMemory {
   /** `backend` is the id of the memory that took it (cached; no view is built for it). */
   feedback(cwd: string, id: string, useful: boolean): Promise<{ title?: string; backend: string } | Refused>;
   act(action: string, cwd?: string): Promise<{ words: string; lines?: string[] } | Refused>;
+  /** The folder question of this project (G15): what a start would create and the answer given, if any. */
+  folder(cwd: string): Promise<MemoryFolder>;
+  setFolder(cwd: string, answer: FolderAnswer): Promise<void>;
+  /** One line for a tool of the backend's own MCP server, or undefined. Starts nothing. */
+  toolText(server: string, name: string): string | undefined;
   stopAll(): Promise<void>;
 }
 
@@ -95,6 +103,8 @@ const NO_PREF = 'No such preference.';
 const NO_CHANGE = 'No such change.';
 const UNDONE = 'That change was already undone.';
 const GONE = "That note is no longer in this project's memory.";
+const WAITS = 'Memory waits for your answer about its folder.';
+const OFF_HERE = 'Memory is off for this project.';
 const DAY = 86_400_000;
 
 class Late extends Error {}
@@ -233,12 +243,27 @@ export function createMemory(o: {
   };
   configure();
 
+  // G15: a backend whose health says a start would create a folder waits for the user's answer for that store.
+  // health never starts a child; one that fails or hangs leaves the folder ungated (its start would fail the same way).
+  const answerKey = async (cwd: string): Promise<string> => `growth.folder.${createHash('sha256').update(await storeOf(cwd)).digest('hex').slice(0, 12)}`;
+  const answerOf = async (cwd: string): Promise<FolderAnswer | undefined> => {
+    const v = store.getSetting(await answerKey(cwd));
+    return v === 'yes' || v === 'no' ? v : undefined;
+  };
+  const creates = async (cwd: string): Promise<string | undefined> => (free.has(fold(cwd)) ? undefined : (await peek(cwd))?.creates);
+  const gated = async (cwd: string): Promise<string | undefined> => {
+    if (!(await creates(cwd))) return undefined;
+    const a = await answerOf(cwd);
+    return a === 'yes' ? undefined : a === 'no' ? OFF_HERE : WAITS;
+  };
+
   // One start in flight per folder; it has its own deadline and a turn never waits for it past its own.
   const starts = new Map<string, Promise<MemoryHealth>>();
   const ensure = (cwd: string): Promise<MemoryHealth> => {
     const have = starts.get(cwd);
     if (have) return have;
-    const p = within((s) => backend!.start({ cwd }, s), START_MS)
+    const p = gated(cwd)
+      .then((words): Promise<MemoryHealth> => (words ? Promise.resolve({ state: 'stopped', words, can: [], kinds: [], statuses: [] }) : within((s) => backend!.start({ cwd }, s), START_MS)))
       .catch((e): MemoryHealth => ({ state: 'error', words: why(e, START_MS), can: [], kinds: [], statuses: [] }))
       .finally(() => { starts.delete(cwd); });
     starts.set(cwd, p);
@@ -253,16 +278,24 @@ export function createMemory(o: {
 
   // G8: the key the backend serves for this folder (health never starts a child); cached once served, else the folder.
   const keys = new Map<string, StoreKey>();
+  // Folders whose health said no folder would be created: a store that exists stays (G15), so they are not asked again.
+  const free = new Set<string>();
+  // The one place that asks `health`; never starts a child. A health that fails or hangs answers undefined.
+  const peek = async (cwd: string): Promise<MemoryHealth | undefined> => {
+    if (!backend) return undefined;
+    try {
+      const h = await within(() => backend.health({ cwd }), STORE_MS);
+      if (h.store) keys.set(fold(cwd), h.store);
+      if (!h.creates) free.add(fold(cwd));
+      return h;
+    } catch { return undefined; }
+  };
   const storeOf = async (cwd: string): Promise<StoreKey> => {
     const k = fold(cwd);
     const have = keys.get(k);
     if (have) return have;
-    if (backend) {
-      try {
-        const h = await within(() => backend.health({ cwd }), STORE_MS);
-        if (h.store) { keys.set(k, h.store); return h.store; }
-      } catch { /* a health that fails or hangs leaves the folder as the key */ }
-    }
+    const h = await peek(cwd);
+    if (h?.store) { keys.set(k, h.store); return h.store; }
     return folderKey(cwd);
   };
 
@@ -351,6 +384,8 @@ export function createMemory(o: {
     if (!backend) return { error: missing ?? 'No memory mod is installed.' };
     if (!readMemory(store).on) return { error: OFF };
     if (cwd !== undefined && !isOpen(cwd)) return { error: NOT_OPEN };
+    const wait = cwd === undefined ? undefined : await gated(cwd);
+    if (wait) return { error: wait };
     try { return { value: await within((s) => call(backend, s), ROUTE_MS) }; } catch (e) { return { error: why(e, ROUTE_MS) }; }
   }
   const capItem = <T extends MemoryItem>(it: T): T => {
@@ -415,7 +450,7 @@ export function createMemory(o: {
           return head + t.text;
         }
         if (h.state !== 'ready') {
-          emit({ skipped: h.state === 'error' ? red(h.words ?? 'Memory is not available.') : 'Memory is starting.' });
+          emit({ skipped: h.state === 'error' ? red(h.words ?? 'Memory is not available.') : h.state === 'stopped' && h.words ? red(h.words) : 'Memory is starting.' });
           return head + t.text;
         }
         const key = `${t.sessionId}\n${t.owner}`;
@@ -510,7 +545,7 @@ export function createMemory(o: {
     },
 
     async hostConfig(host, cwd) {
-      if (!backend?.hostConfig || !readMemory(store).on) return undefined;
+      if (!backend?.hostConfig || !readMemory(store).on || await gated(cwd)) return undefined;
       const get = backend.hostConfig.bind(backend);
       try { return await within(() => get(host, { cwd }), ROUTE_MS); } catch { return undefined; }
     },
@@ -537,9 +572,10 @@ export function createMemory(o: {
       let health: MemoryHealth | undefined;
       if (at !== undefined) { try { health = await within(() => backend.health({ cwd: at }), ROUTE_MS); } catch { /* the page shows no health */ } }
       // Nothing is running for this folder (idle stop, a restored session, memory switched off and on): start it now; the page polls `starting`.
-      if (at !== undefined && c.on && health?.state === 'stopped') { svc.warm(at); health = { ...health, state: 'starting' }; }
+      const folder: MemoryFolder | undefined = health?.creates ? { creates: health.creates, ...(await answerOf(at!).then((a) => (a ? { answer: a } : {}))) } : undefined;
+      if (at !== undefined && c.on && health?.state === 'stopped' && !(folder && folder.answer !== 'yes')) { svc.warm(at); health = { ...health, state: 'starting' }; }
       try { base.lines = await within(() => backend.settingsLines(at !== undefined ? { cwd: at } : undefined), ROUTE_MS); } catch { /* no lines */ }
-      return redJson({ ...base, ...(health ? { health } : {}), ...(at !== undefined ? { cwd: at } : {}) });
+      return redJson({ ...base, ...(health ? { health } : {}), ...(folder ? { folder } : {}), ...(at !== undefined ? { cwd: at } : {}) });
     },
 
     async putSetting(k, value) {
@@ -644,6 +680,20 @@ export function createMemory(o: {
         if (refused) return { error: refused };
       }
       return redJson(shown);
+    },
+
+    async folder(cwd) {
+      const c = await creates(cwd);
+      const answer = await answerOf(cwd);
+      return { ...(c ? { creates: c } : {}), ...(answer ? { answer } : {}) };
+    },
+
+    async setFolder(cwd, answer) {
+      store.putSetting(await answerKey(cwd), answer);
+    },
+
+    toolText(server, name) {
+      try { return backend?.toolText?.(server, name); } catch { return undefined; }
     },
 
     async stopAll() {
@@ -764,6 +814,7 @@ export function createMemory(o: {
       const c = readMemory(store);
       const began = clock();
       const result = (x: Partial<TidyReport>, items: HideItem[] = []) => ({ report: { at: began, ms: clock() - began, checked: 0, stale: 0, proposed: items.length, ...x }, items });
+      if (await gated(cwd)) return result({ skipped: 'Memory was not ready.' });
       try {
         const h = o.auto ? await within(() => backend!.health({ cwd }), STORE_MS) : await within(() => ensure(cwd), ROUTE_MS);
         if (h.state !== 'ready') return result({ skipped: 'Memory was not ready.' });

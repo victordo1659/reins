@@ -1,5 +1,7 @@
 // REAL group (W4 E1): the write path, the store key, hide and undo and usage over the bundled backend and the real Knowl, in a temp world.
 // It skips cleanly when the package is not installed (REINS_REQUIRE_REAL=1 makes a missing package fail at import).
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createDrafts } from '../src/drafts.js';
@@ -12,6 +14,12 @@ import { bundledEntry, knowlWorld } from './knowl-env.js';
 
 const TITLE = 'Prefer libsql for local stores';
 const TEXT = 'Local stores use libsql; it needs no server and no daemon.';
+// G15: a folder the memory would create is asked about first; these tests answer yes before the first message.
+const answerYes = (db: Store, root: string): void => {
+  const real = fs.realpathSync.native(root);
+  const key = process.platform === 'win32' ? real.toLowerCase() : real;
+  db.putSetting(`growth.folder.${createHash('sha256').update(key).digest('hex').slice(0, 12)}`, 'yes');
+};
 
 describe.skipIf(!bundledEntry)('the write path, the store key and usage over the real Knowl', () => {
   let world: ReturnType<typeof knowlWorld>;
@@ -47,6 +55,7 @@ describe.skipIf(!bundledEntry)('the write path, the store key and usage over the
     const db = openStore(':memory:');
     stores.push(db);
     db.putSetting('memory.timeoutMs', 10_000);
+    answerYes(db, repo);
     const open = [repo, wt];
     let mem = service(db, open);
     mem.warm(repo);

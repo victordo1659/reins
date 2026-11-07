@@ -740,3 +740,31 @@ describe('14 W4 A3: notes, the store key, the durable own set', () => {
     expect(ids.at(-1)).toBe('m5009');
   });
 });
+
+describe('15 W5 B1: the folder it would create, and tool words', () => {
+  it('1 creates is the repo .knowl when there is no config; none with a config; none for a plain folder', async () => {
+    const w = world();
+    const bare = project({ config: false });
+    expect((await w.backend.health({ cwd: bare })).creates).toBe(path.join(bare, '.knowl'));
+    expect(await w.backend.health({ cwd: project() })).not.toHaveProperty('creates');
+    const plain = await w.backend.health({ cwd: tmp() });
+    expect(plain.state).toBe('unsupported');
+    expect(plain).not.toHaveProperty('creates');
+    expect(w.spawns).toHaveLength(0);
+  });
+  it('2 toolText answers its own server from the words file before any start', () => {
+    const w = world();
+    expect(w.backend.toolText?.('knowl', 'knowl_query')).toBe("Search this project's memory");
+    expect(w.spawns).toHaveLength(0);
+    expect(w.backend.toolText?.('claude_ai_knowl', 'knowl_query')).toBeUndefined();
+    expect(w.backend.toolText?.('knowl', 'no_such_tool')).toBeUndefined();
+  });
+  it('3 a tool the words file lacks gets the first line of its tools/list description once the child has started', async () => {
+    const w = world();
+    const first = (TOOLS.find((t) => t.name === 'knowl_drift') as unknown as { description: string }).description.split('\n')[0]!.trim().slice(0, 300);
+    expect(w.backend.toolText?.('knowl', 'knowl_drift')).toBeUndefined();
+    await ready(w, project());
+    expect(w.backend.toolText?.('knowl', 'knowl_drift')).toBe(first);
+    expect(w.backend.toolText?.('claude_ai_knowl', 'knowl_drift')).toBeUndefined();
+  });
+});

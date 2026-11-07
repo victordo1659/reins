@@ -154,6 +154,15 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
   const guardFile = path.join(host.home, 'memory-knowl.json');
 
   const modJson = (): Mod => (mod ??= JSON.parse(fs.readFileSync(new URL('./mod.json', import.meta.url), 'utf8')) as Mod);
+  // Tool words (8.1): the data file answers before any start; the first line of each `tools/list` description fills in after one.
+  let words: Record<string, string> | undefined;
+  const described = new Map<string, string>();
+  const wordsFile = (): Record<string, string> => {
+    if (!words) {
+      try { words = JSON.parse(fs.readFileSync(new URL('./tool-words.json', import.meta.url), 'utf8')) as Record<string, string>; } catch { words = {}; }
+    }
+    return words;
+  };
   const entryPath = (): string => {
     if (!entry) entry = values.program || path.join(path.dirname(createRequire(import.meta.url).resolve('@dat999zx/knowl/package.json')), 'dist', 'index.js');
     return entry;
@@ -311,6 +320,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       if (s.stopping) return bare('stopped');
       const { range, need, use } = modJson().knowl;
       const names = new Set(client.tools.map((t) => t.name));
+      // `Tool` (client.ts) does not type the description the list carries.
+      for (const t of client.tools as Array<{ name: string; description?: unknown }>) { const line = typeof t.description === 'string' ? t.description.split('\n')[0]!.trim().slice(0, 300) : ''; if (line) described.set(t.name, line); }
       const v = client.serverVersion;
       const refuse = (words: string): MemoryHealth => {
         s.state = 'unsupported';
@@ -444,7 +455,13 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       const r = resolve(scope.cwd);
       if ('words' in r) return bare('unsupported', r.words);
       const s = pool.get(r.key);
-      return { ...(s ? view(s) : bare('stopped')), store: r.key };
+      // G15: no config yet means a start would create the store; said here, so nothing has to start to find out.
+      const creates = has(path.join(r.root, '.knowl', 'config.json')) ? undefined : path.join(r.root, '.knowl');
+      return { ...(s ? view(s) : bare('stopped')), store: r.key, ...(creates ? { creates } : {}) };
+    },
+    toolText(server, name) {
+      if (server !== 'knowl') return undefined;
+      return wordsFile()[name] ?? described.get(name);
     },
     async stopUnused(openCwds) {
       const keep = new Set(openCwds.map((c) => resolve(c)).flatMap((r) => ('key' in r ? [r.key] : [])));
