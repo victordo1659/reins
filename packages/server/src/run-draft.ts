@@ -50,7 +50,7 @@ export function safeTask(workflow: Workflow, task: string): string {
   return back(stripped) ? stripped : '';
 }
 
-const slug = (task: string): string => task.toLowerCase().match(/[a-z0-9]+/g)?.join('-').slice(0, MAX_NAME).replace(/-+$/, '') ?? '';
+export const draftSlug = (task: string): string => task.toLowerCase().match(/[a-z0-9]+/g)?.join('-').slice(0, MAX_NAME).replace(/-+$/, '') ?? '';
 
 export function defaults(o: { workflow: Workflow; events: RunEventRecord[]; all: boolean }): { name: string; task: string; keep: string[] } {
   const all = walk(o.workflow.steps);
@@ -58,7 +58,7 @@ export function defaults(o: { workflow: Workflow; events: RunEventRecord[]; all:
   const keep = o.workflow.steps.map((s) => s.id).filter((id) => o.all || all.some((w) => w.top === id && ran.has(w.step.id)));
   const raw = o.workflow.task ?? all.flatMap((w) => (w.step.prompt ?? '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 1))[0] ?? '';
   const task = safeTask(o.workflow, raw.slice(0, MAX_TASK).trim());
-  return { name: slug(task), task, keep };
+  return { name: draftSlug(task), task, keep };
 }
 
 export function lineDiff(a: string, b: string): WorkflowPreview['lines'] {
