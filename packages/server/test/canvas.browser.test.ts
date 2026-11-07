@@ -160,7 +160,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     await page.goto(srv.url);
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${c.id}`)}`);
     await page.reload();
-    await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+    await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     await open(NAME);
     await settled();
     await tab('Code').click();
@@ -473,7 +473,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     await page.goto(srv.url);
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${c.id}`)}`);
     await page.reload();
-    await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+    await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^timed$/ }) }).click();
     await page.locator('.ebar b', { hasText: 'timed.reins.md' }).waitFor();

@@ -285,7 +285,7 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     const wfC = await draftOf('third-flow');
     store.putDraft(noteDraft('d_0000000b', 'Second note'));
     expect((await call('PUT', '/api/memory/settings', { key: 'memory.on', value: false })).status).toBe(200);
-    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await page.getByRole('button', { name: 'Chats', exact: true }).click();
     await page.getByRole('button', { name: 'Memory', exact: true }).click();
     await draftsTab.click();
     await waiting.waitFor();

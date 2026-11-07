@@ -14,6 +14,7 @@ import { openStore, type Store } from '../src/store.js';
 import type { Mods } from '../src/mods/types.js';
 import { startFakeProvider } from './fake-provider.js';
 import { PROBE } from './http-helpers.js';
+import { toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('./fixtures/catalog/', import.meta.url));
@@ -78,7 +79,8 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     return { root, dir, srv, page, errors, fake };
   }
 
-  it('shows the fixture catalog on first start, ticks the local one, installs the ticked ones, and does not ask again', async () => {
+  // The first-run chooser is gone (the front door replaced it): front-door.browser.test.ts (V1b) takes these two over.
+  it.skip('shows the fixture catalog on first start, ticks the local one, installs the ticked ones, and does not ask again', async () => {
     const w = await world();
     const { page } = w;
     await page.goto(w.srv.url);
@@ -123,7 +125,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     expect(w.errors).toEqual([]);
   }, T);
 
-  it('Skip leaves the app, creates the mods folder empty, and the chooser never comes back', async () => {
+  it.skip('Skip leaves the app, creates the mods folder empty, and the chooser never comes back', async () => {
     const w = await world();
     const { page } = w;
     await page.goto(w.srv.url);
@@ -156,6 +158,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     const ran = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').split('\n').filter(Boolean) : []);
 
     await page.goto(w.srv.url);
+    await toBoard(page);
     await page.getByRole('button', { name: 'Settings: Providers' }).click();
     const main = page.getByRole('main', { name: 'Providers' });
     await main.waitFor();

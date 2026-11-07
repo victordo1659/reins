@@ -108,8 +108,7 @@ describe.skipIf(skip)('the file viewer with cursors (W2c D5)', () => {
 
     // 2. a reload mid-run (no run_finished) shows the same cursors
     await page.reload();
-    await page.getByRole('button', { name: 'Changes of Two hands' }).click();
-    await changes.waitFor();
+    await changes.waitFor();   // the address holds c=: the Changes view comes back by itself
     await twoCursors();
 
     // 3. a file over the cap and a binary one say so in words

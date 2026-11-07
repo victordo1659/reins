@@ -849,6 +849,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   async function memoryApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
     if (req.method === 'GET' && p === '/api/memory/on') return ok({ on: !!memory?.on() });
     if (req.method === 'GET' && p === '/api/memory/cost') return ok(memory ? memoryCost() : { tokens: 0, sessions: 0, unpriced: 0 });
+    if (!memory && req.method === 'GET' && p === '/api/memory/folder') return ok({});   // no memory, no question: the start panel asks on every chat
     if (!memory) return req.method === 'GET' && p === '/api/memory' ? ok({ on: false, backend: null, words: MEMORY_OFF, core: readMemory(o.store), settings: [], actions: [], lines: [] }) : fail(404, MEMORY_OFF);
     const reply = (words: string | undefined): Reply => (words ? fail(400, words) : ok());
     const asked = url.searchParams.get('cwd');

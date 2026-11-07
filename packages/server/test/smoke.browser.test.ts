@@ -10,6 +10,7 @@ import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
+import { toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -64,14 +65,14 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     const box = page.getByRole('textbox', { name: 'Message' });
     const nameA = path.basename(folderA);
     const nameB = path.basename(folderB);
-    const rail = page.getByRole('navigation', { name: 'Sessions' });
+    const rail = page.getByRole('navigation', { name: 'Chats' });
     const sendText = async (text: string) => { await box.fill(text); await box.press('Enter'); };
     const idle = () => page.locator('.statusbar [data-status="idle"]').waitFor();
 
     // 1. the token is gone from the address bar
     await page.goto(srv.url);
-    await page.getByRole('main', { name: 'Agents' }).waitFor();   // no session in the address: the board
-    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await toBoard(page);   // no chat in the address: the front door, then the board once a chat exists
+    await page.getByRole('button', { name: 'Chats', exact: true }).click();
     await rail.waitFor();
     expect(page.url()).not.toContain('token');
     expect(page.url()).not.toContain(srv.token);
@@ -106,7 +107,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     choose();
     await rail.getByText(nameA).waitFor();
     await waiting.waitFor({ state: 'detached' });
-    await rail.getByRole('button', { name: /New chat/ }).waitFor();
+    await rail.getByRole('button', { name: 'New chat', exact: true }).waitFor();
     await box.waitFor();
     const firstUrl = page.url();
     expect(firstUrl).toMatch(/#s=/);
@@ -373,7 +374,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await panel.locator('h3', { hasText: 'model-1' }).waitFor();
     const pick = panel.getByRole('combobox', { name: 'Model', exact: true });
     // the blank Pick a model shows only for an empty model; this step already names one, so the list starts with the session's catalog
-    expect(await pick.locator('option').first().textContent()).toBe('Opus 5.5');
+    expect(await pick.locator('option').first().textContent()).toBe('Opus 5.5 . $4.00 / M input');
     await expect.poll(() => pick.inputValue(), { timeout: W }).toBe('claude-opus-5-5');
     await pick.selectOption('claude-haiku-5-5');
     await textTab.click();

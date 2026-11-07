@@ -111,7 +111,7 @@ describe.skipIf(skip)('W4 shots', () => {
       await page.goto(srv!.url);
       await page.evaluate(`location.hash = ${JSON.stringify(`s=${sid}`)}`);
       await page.reload();
-      await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+      await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     };
     const openMemory = async () => {
       await page.getByRole('button', { name: 'Memory', exact: true }).click();

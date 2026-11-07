@@ -57,7 +57,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await page.goto(srv.url);
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
     await page.reload();
-    await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+    await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     const openSettings = async () => {
       await page.getByRole('button', { name: 'Settings: Providers' }).click();
       await page.getByRole('main', { name: 'Providers' }).waitFor();

@@ -85,7 +85,7 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
     expect(await lastTidy.count()).toBe(0);
     expect(await page.getByText('Hide 3 notes not used lately').count()).toBe(0);
     await press(tidyNow);
-    await expect.poll(() => lastTidy.innerText()).toMatch(/^Last tidy \d{4}-\d{2}-\d{2} \d{2}:\d{2}, [\d.]+ s: 3 checked, 3 notes not used for 14 days, 3 proposed for hiding\.$/);
+    await expect.poll(() => lastTidy.innerText()).toMatch(/^Last tidy \d{2}:\d{2}: looked at 3 notes; 3 were not used for 14 days, so they are proposed for hiding above\.$/);
     const size = (l: Locator) => l.evaluate((el) => (globalThis as unknown as { getComputedStyle(e: unknown): { fontSize: string } }).getComputedStyle(el).fontSize);
     expect(await size(lastTidy)).toBe(await size(page.locator('.memd-item .memp-title').first()));
     const hideRow = waiting.getByRole('listitem').filter({ hasText: 'Hide 3 notes not used lately' });
@@ -163,7 +163,7 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
 
     // 7. Tidy now again: the hidden note is not asked for twice, the kept one and the undone one are not proposed again
     await press(tidyNow);
-    await expect.poll(() => lastTidy.innerText()).toMatch(/, 0 proposed for hiding\.$/);
+    await expect.poll(() => lastTidy.innerText()).toMatch(/: looked at 3 notes; nothing to hide\.$/);
     expect(await waiting.getByRole('listitem').filter({ hasText: 'Hide' }).count()).toBe(0);
     expect(store.listDrafts('fake-store', ['open'])).toEqual([] as Draft[]);
     expect(errors).toEqual([]);

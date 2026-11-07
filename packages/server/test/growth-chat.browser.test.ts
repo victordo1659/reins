@@ -59,13 +59,13 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     const focused = (l: Locator) => l.evaluate((el) => (el as unknown as { matches(s: string): boolean }).matches(':focus'));
-    const sessions = page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Sessions', exact: true });
+    const sessions = page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Chats', exact: true });
     const prefer = page.getByRole('button', { name: 'Make this a preference' });
     const load = async () => {
       await page.goto(srv!.url);
       await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
       await page.reload();
-      await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+      await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     };
     await load();
 

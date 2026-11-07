@@ -261,8 +261,8 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     f.health = { state: 'ready', can: ['pack', 'recall', 'write', 'edit', 'hide', 'feedback', 'history'], kinds: ['alpha', 'beta'], statuses: ['active', 'archived'] };
 
     // 6. an old playbook opens with no recall node, says why, and leaving it writes nothing
-    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
-    await page.getByRole('navigation', { name: 'Sessions' }).locator(`section.group:has-text("${path.basename(folderA)}") button.item`).first().click();
+    await page.getByRole('button', { name: 'Chats', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Chats' }).locator(`section.group:has-text("${path.basename(folderA)}") button.item`).first().click();
     const flow = async (name: string) => {
       await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
       await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: new RegExp(`^${name}$`) }) }).click();
@@ -306,7 +306,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await open('Alpha renamed');
     await press(page.getByRole('button', { name: 'Open session', exact: true }));
     await page.getByRole('textbox', { name: 'Message' }).waitFor();
-    await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+    await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     expect(await page.getByRole('heading', { name: 'What Reins remembers' }).count()).toBe(0);
     expect(puts).toEqual([]);
     expect(errors).toEqual([]);

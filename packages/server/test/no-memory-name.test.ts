@@ -25,6 +25,9 @@ const MEMORY_FILES = [
   'packages/app/src/DraftsTab.tsx',
   'packages/app/src/DraftPlaybook.tsx',
   'packages/app/src/rows/draft.tsx',
+  'packages/server/src/chat-draft.ts',
+  'packages/server/src/tool-words.ts',
+  'packages/app/src/StartPanel.tsx',
 ];
 
 // Exact trimmed text per line; a stale entry fails.
