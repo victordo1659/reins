@@ -22,7 +22,6 @@ const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const T = 180_000;
 const W = 15_000;
-const BUILT_IN_LINE = 'Claude Code is built in and ready if it is installed.';
 // Spec 7.7, word for word.
 const CODE_PROMPT = 'This mod runs its own code inside Reins, with your rights: it can read your files and your keys, and use the network. Reins cannot limit what it does. Trust it only if you trust its author.';
 
@@ -78,68 +77,6 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     return { root, dir, srv, page, errors, fake };
   }
-
-  // The first-run chooser is gone (the front door replaced it): front-door.browser.test.ts (V1b) takes these two over.
-  it.skip('shows the fixture catalog on first start, ticks the local one, installs the ticked ones, and does not ask again', async () => {
-    const w = await world();
-    const { page } = w;
-    await page.goto(w.srv.url);
-    const first = page.getByRole('main', { name: 'First run' });
-    await first.getByRole('heading', { name: 'Choose your providers' }).waitFor();
-    await first.getByText(BUILT_IN_LINE, { exact: true }).waitFor();
-    // both fixture cards, and no card for claude-code
-    const cards = first.locator('li.card');
-    await cards.first().waitFor();
-    expect(await Promise.all([0, 1].map((i) => cards.nth(i).getAttribute('data-id')))).toEqual(['alpha', 'beta']);
-    expect(await cards.count()).toBe(2);
-    expect(await first.locator('li[data-id="claude-code"]').count()).toBe(0);
-    // each card says its host, what it needs, and the untested badge
-    const alpha = first.locator('li[data-id="alpha"]');
-    const beta = first.locator('li[data-id="beta"]');
-    await alpha.getByText(`127.0.0.1:${new URL(w.fake.url).port} · needs no key`).waitFor();
-    await beta.getByText(`127.0.0.1:${new URL(w.fake.url).port} · needs BETA_API_KEY`).waitFor();
-    await alpha.locator('.badge', { hasText: 'untested' }).waitFor();
-    await beta.locator('.badge', { hasText: 'untested' }).waitFor();
-    // the local program answered the probe: ticked. The one with a key: not.
-    expect(await alpha.getByRole('checkbox').isChecked()).toBe(true);
-    expect(await beta.getByRole('checkbox').isChecked()).toBe(false);
-    // the probe was one plain GET of the model list, with no key
-    expect(w.fake.listRequests().length).toBeGreaterThan(0);
-    expect(w.fake.requests.every((r) => r.path === '/v1/models' && !r.headers.authorization && !r.headers.cookie)).toBe(true);
-
-    await beta.getByRole('checkbox').check();
-    await first.getByRole('button', { name: 'Install' }).click();
-    await first.waitFor({ state: 'detached' });
-    expect(fs.readdirSync(path.join(w.dir, 'mods')).sort()).toEqual(['alpha', 'beta']);
-    expect(fs.existsSync(path.join(w.dir, 'first-run-done'))).toBe(true);
-
-    await page.getByRole('button', { name: 'Settings: Providers' }).click();
-    const main = page.getByRole('main', { name: 'Providers' });
-    await main.locator('li.prow[data-id="alpha"]').waitFor();
-    await main.locator('li.prow[data-id="beta"]').getByText('key missing: set BETA_API_KEY or add a key').waitFor();
-
-    // a second visit shows no chooser
-    await page.reload();
-    await page.getByRole('button', { name: 'Settings: Providers' }).waitFor();
-    expect(await page.getByRole('main', { name: 'First run' }).count()).toBe(0);
-    expect(w.errors).toEqual([]);
-  }, T);
-
-  it.skip('Skip leaves the app, creates the mods folder empty, and the chooser never comes back', async () => {
-    const w = await world();
-    const { page } = w;
-    await page.goto(w.srv.url);
-    const first = page.getByRole('main', { name: 'First run' });
-    await first.getByRole('button', { name: 'Skip' }).click();
-    await first.waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: 'Settings: Providers' }).waitFor();
-    expect(fs.readdirSync(path.join(w.dir, 'mods'))).toEqual([]);
-    expect(fs.existsSync(path.join(w.dir, 'first-run-done'))).toBe(true);
-    await page.reload();
-    await page.getByRole('button', { name: 'Settings: Providers' }).waitFor();
-    expect(await page.getByRole('main', { name: 'First run' }).count()).toBe(0);
-    expect(w.errors).toEqual([]);
-  }, T);
 
   it('import: the summary as text, the code prompt with its two choices, the built-in confirm, a refusal, and export', async () => {
     const w = await world({ done: true });
