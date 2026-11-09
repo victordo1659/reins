@@ -122,7 +122,7 @@ describe('providers in one picker', () => {
     expect(groupOptions(modelGroups(providers.slice(0, 1), 'alpha', all))[0]!.label).toBeUndefined();
   });
   it('usableProvider: not installed or disabled (absent from the server list) is out; a failed probe is out; no probe entry is in', () => {
-    const e = [{ id: 'beta', installed: true, loggedIn: false }, { id: 'gamma', installed: true, loggedIn: 'a warning' }];
+    const e = [{ id: 'beta', ready: false }, { id: 'gamma', ready: true }];
     expect(usableProvider('alpha', ['alpha'], e)).toBe(true);
     expect(usableProvider('beta', ['alpha', 'beta'], e)).toBe(false);
     expect(usableProvider('gamma', ['alpha', 'gamma'], e)).toBe(true);

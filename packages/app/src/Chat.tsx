@@ -17,10 +17,9 @@ import { mergeOutput, openQuestions, type Sess } from './state.js';
 import { OptionPicker } from './OptionPicker.js';import { TitleBar } from './TitleBar.js';
 import { problemOf } from './shell.js';
 import { shareName } from './ShareWorkflow.js';
-import type { Engines } from './ProviderBanner.js';
 import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pickerBlock, shownEffort, shownModel, tokens, usableProvider, usageOf } from './usage.js';
 
-export type Provider = { id: string; label: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string; hint?: string }>; models: Array<{ id: string; label: string; window?: number; price?: { input: number }; released?: string; hint?: string }> };
+export type Provider = { id: string; label: string; ready?: boolean; words?: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string; hint?: string }>; models: Array<{ id: string; label: string; window?: number; price?: { input: number }; released?: string; hint?: string }> };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** One line under the pickers: the chosen model's hint, window and release month, then the chosen effort's hint. The price is on the model button. */
@@ -32,8 +31,8 @@ export function pickedWords(m: Provider['models'][number] | undefined, e: Provid
   return all.length ? all.join(' . ') : undefined;
 }
 
-export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, memoryOn, onPrefer, onOpenDraft, start, changes, onChanges }: {
-  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; engines?: Engines; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
+export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, memoryOn, onPrefer, onOpenDraft, start, changes, onChanges }: {
+  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
   memoryOn?: boolean; onPrefer?: (text: string, from: { sessionId: string; seq: number }) => void; onOpenDraft?: (id: string) => void;
@@ -77,7 +76,7 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
   const sessionEffort = { id: level, label: `${efforts.find((e) => e.id === level)?.label ?? level} (session)` };
   const asking = openQuestions(sess).some((r) => (r.data as { kind?: string }).kind === 'switch');
   // every working provider's models, the session's first: `provider:model` here; the Blocks tab keeps the session's own models as plain ids
-  const usable = (id: string) => usableProvider(id, sess.installed, engines);
+  const usable = (id: string) => usableProvider(id, sess.installed, providers);
   const modelList = modelGroups(providers, sess.engine, usable);
   const stepModels = modelGroups(providers, sess.engine, usable, true);
   const block = sess.missing ?? pickerBlock({ busy, detached: sess.detached.length, asking });
@@ -192,7 +191,7 @@ export function Chat({ sess, catalogue, providers, engines = [], takeRefill, tab
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed memoryOn={memoryOn} runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(engines, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <Feed memoryOn={memoryOn} runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;

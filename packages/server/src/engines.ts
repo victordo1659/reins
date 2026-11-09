@@ -334,6 +334,13 @@ export interface ProviderView {
 export const defaultProviderOf = (views: ProviderView[], chosen: string): ProviderView | undefined =>
   views.find((p) => p.id === chosen) ?? views.find((p) => p.default) ?? views[0];
 
+/** Whether a provider can be used now, and the words for it: the one place that decides (the app only shows `words`). A missing key says so first, then the probe's own words. */
+export function readinessOf(probe: EngineProbe | undefined, facts: Pick<ProviderFacts, 'key' | 'keyEnv'> | undefined): { ready: boolean; words: string } {
+  if (facts?.key === 'missing') return { ready: false, words: `key missing: ${facts.keyEnv.length ? `set ${facts.keyEnv.join(' or ')} or add` : 'add'} a key` };
+  if (probe && !(probe.installed && probe.loggedIn)) return { ready: false, words: probe.problems.join(' ') || 'The engine is not ready.' };
+  return { ready: true, words: 'ready' };
+}
+
 /** Every installed provider, by id. */
 export const providerViews = (mods: Mods): ProviderView[] =>
   mods.registry.ids('provider').flatMap((id) => {

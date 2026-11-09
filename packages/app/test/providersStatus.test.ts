@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { AGENTS_LINE, apiProtocols, keysLine, otherMeta, rowInfo, statusOf, stopsLine, usedBy, type ModRow } from '../src/providersStatus.js';
+import { AGENTS_LINE, SETTINGS_SECTIONS, apiProtocols, keysLine, otherMeta, rowInfo, statusOf, stopsLine, usedBy, type ModRow } from '../src/providersStatus.js';
 
 const manifest = { id: 'deep', protocol: 'chat-wire', baseUrl: 'https://api.deep.test/v1', auth: { style: 'bearer', keyEnv: ['DEEP_API_KEY'] }, models: [{ id: 'a' }, { id: 'b' }] };
 const row = (over: Partial<ModRow> = {}): ModRow => ({
@@ -8,24 +8,31 @@ const row = (over: Partial<ModRow> = {}): ModRow => ({
 });
 
 describe('statusOf (spec 7.4 words)', () => {
-  it('has a word for each state', () => {
-    expect(statusOf(row())).toBe('ready');
-    expect(statusOf(row({ key: { state: 'missing' } }))).toBe('key missing: set DEEP_API_KEY or add a key');
-    expect(statusOf(row({ key: { state: 'missing' }, manifest: { ...manifest, auth: { style: 'bearer', keyEnv: ['A_API_KEY', 'B_API_KEY'] } } }))).toBe('key missing: set A_API_KEY or B_API_KEY or add a key');
-    expect(statusOf(row({ key: { state: 'missing' }, manifest: { ...manifest, auth: { style: 'bearer', keyEnv: [] } } }))).toBe('key missing: add a key');
-    expect(statusOf(row({ problems: ['`deep`: `protocol` is `weird`, which is not installed. Installed: chat-wire.'], manifest: { ...manifest, protocol: 'weird' } }))).toBe('needs protocol weird');
-    expect(statusOf(row({ enabled: false }))).toBe('disabled');
-    expect(statusOf(row({ problems: ['`deep`: `baseUrl` is wrong.', 'second'] }))).toBe('invalid: `deep`: `baseUrl` is wrong. second');
-    expect(statusOf(row({ trust: 'needs-trust' }))).toBe('needs trust');
-    expect(statusOf(row({ trust: 'restart', problems: ['`deep`: restart to run the new code.'] }))).toBe('restart to run the new code');
+  const ready = { ready: true, words: 'ready' };
+  it('has a word for each state of the mod itself', () => {
+    expect(statusOf(row(), ready)).toBe('ready');
+    expect(statusOf(row({ problems: ['`deep`: `protocol` is `weird`, which is not installed. Installed: chat-wire.'], manifest: { ...manifest, protocol: 'weird' } }), ready)).toBe('needs protocol weird');
+    expect(statusOf(row({ enabled: false }), ready)).toBe('disabled');
+    expect(statusOf(row({ problems: ['`deep`: `baseUrl` is wrong.', 'second'] }), ready)).toBe('invalid: `deep`: `baseUrl` is wrong. second');
+    expect(statusOf(row({ trust: 'needs-trust' }), ready)).toBe('needs trust');
+    expect(statusOf(row({ trust: 'restart', problems: ['`deep`: restart to run the new code.'] }), ready)).toBe('restart to run the new code');
   });
 
-  it('says disabled before anything else, and no key word for a keyless provider', () => {
-    expect(statusOf(row({ enabled: false, key: { state: 'missing' } }))).toBe('disabled');
-    expect(statusOf(row({ key: { state: 'none' }, manifest: { ...manifest, auth: { style: 'none', keyEnv: [] } } }))).toBe('ready');
+  it('a provider is ready or not by the words the server served, never by the key state of its row', () => {
+    expect(statusOf(row({ key: { state: 'missing' } }), ready)).toBe('ready');
+    expect(statusOf(row(), { ready: false, words: 'key missing: set DEEP_API_KEY or add a key' })).toBe('key missing: set DEEP_API_KEY or add a key');
+    expect(statusOf(row(), { ready: false, words: 'The program is not installed.' })).toBe('The program is not installed.');
+    expect(statusOf(row())).toBe('');
+  });
+
+  it('says disabled before anything else', () => {
+    expect(statusOf(row({ enabled: false }), { ready: false, words: 'The program is not installed.' })).toBe('disabled');
+  });
+
+  it('a row that is not a provider has no served words: ready when nothing is wrong with the mod', () => {
+    expect(statusOf(row({ kind: 'protocol' }))).toBe('ready');
   });
 });
-
 describe('rowInfo', () => {
   it('shows the host, the model count, the untested badge and the shadow line', () => {
     const i = rowInfo(row({ manifest: { ...manifest, untested: true }, replaces: 'bundled' }));
@@ -103,5 +110,11 @@ describe('the two fixed lines', () => {
     expect(keysLine('C:\\Users\\me\\.reins\\secrets.json')).toBe('Keys you type here are saved in C:\\Users\\me\\.reins\\secrets.json. The file is not encrypted, so a program you run could read it. Safer: set the key as an environment variable instead and leave the box empty.');
     expect(keysLine('/home/me/.reins/secrets.json')).not.toContain('<home>');
     expect(AGENTS_LINE).toBe('Sessions on API providers do not read CLAUDE.md; put shared rules in AGENTS.md.');
+  });
+});
+
+describe('the order of Settings', () => {
+  it('is one list: the AI and its keys first, then restore points and the check, then Memory, then everything else', () => {
+    expect([...SETTINGS_SECTIONS]).toEqual(['providers', 'restore', 'memory', 'other']);
   });
 });

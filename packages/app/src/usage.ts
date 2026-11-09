@@ -97,11 +97,10 @@ export function modelGroups(
     p.models.map((m) => ({ id: plainOwn && p.id === own ? m.id : `${p.id}:${m.id}`, label: modelWords(m, p.models), group: p.label })));
 }
 
-/** Whether a provider may be offered in a picker: the server lists it as installed and enabled for the session, and its probe (if it has one) is well. */
-export function usableProvider(id: string, installed: string[] | undefined, engines: Array<{ id: string; installed: boolean; loggedIn: boolean | string }>): boolean {
+/** Whether a provider may be offered in a picker: the server lists it as installed and enabled for the session, and the server did not serve it as not ready. */
+export function usableProvider(id: string, installed: string[] | undefined, providers: Array<{ id: string; ready?: boolean }>): boolean {
   if (installed && !installed.includes(id)) return false;
-  const e = engines.find((x) => x.id === id);
-  return !e || (e.installed && !!e.loggedIn);
+  return providers.find((x) => x.id === id)?.ready !== false;
 }
 
 /**

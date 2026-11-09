@@ -209,6 +209,7 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
         { id: 'claude-opus-5-5', label: 'Opus 5.5', price: { input: 4 } }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', price: { input: 2 } },
         { id: 'claude-haiku-5-5', label: 'Haiku 5.5', price: { input: 0.1 } }, { id: 'claude-fable-5-1', label: 'Fable 5.1', price: { input: 10 } },
       ],
+      ready: true, words: 'ready',
     }]);
   });
 

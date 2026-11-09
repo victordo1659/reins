@@ -1,6 +1,5 @@
 import type { LogRow } from '@reins/server/store.js';
 import { duration } from './elapsed.js';
-import type { Engines } from './ProviderBanner.js';
 import { costWords, money, UNKNOWN_TITLE } from './unknown.js';
 import type { Sess } from './state.js';
 
@@ -45,9 +44,11 @@ export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> 
   return { left, right };
 }
 
-/** The selected session's provider problems (spec 9.5): nothing when no session is selected or its provider is fine. */
-export function problemOf(engines: Engines, engine: string | undefined): string | undefined {
-  const p = engine === undefined ? undefined : engines.find((e) => e.id === engine);
-  if (!p || (p.installed && p.loggedIn)) return undefined;
-  return p.problems.join(' ') || 'The engine is not ready.';
+/** What the server serves for a provider: ready or not, and the words. The app only shows them. */
+export interface ServedProvider { id: string; ready?: boolean; words?: string }
+
+/** The selected session's provider problem (spec 9.5): the words the server gave, or nothing when no session is selected or its provider is ready. */
+export function problemOf(providers: ServedProvider[], engine: string | undefined): string | undefined {
+  const p = engine === undefined ? undefined : providers.find((x) => x.id === engine);
+  return p?.ready === false ? p.words || 'The engine is not ready.' : undefined;
 }

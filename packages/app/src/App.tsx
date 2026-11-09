@@ -14,9 +14,9 @@ import { Chat, type Provider } from './Chat.js';
 import { FrontDoor, recentFolders } from './FrontDoor.js';
 import { StartPanel } from './StartPanel.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
-import type { Engines } from './ProviderBanner.js';
 import { MemoryPage, projectFirst } from './MemoryPage.js';
 import { Providers } from './Providers.js';
+import { changesPick } from './JobChanges.js';
 import { Rail } from './Rail.js';
 import { Agents, AgentsSide } from './AgentBoard.js';
 import { ParallelGroup } from './ParallelGroup.js';
@@ -44,7 +44,8 @@ export function App() {
   const [token, setToken] = useState(() => initToken());
   const [st, setSt] = useState<State>(initial);
   const stRef = useRef<State>(st);
-  const [engines, setEngines] = useState<Engines>([]);
+  // Which provider new chats use, as the server says (/api/state); the app never works it out.
+  const [defaultProvider, setDefaultProvider] = useState('');
   const [providers, setProviders] = useState<Provider[]>([]);
   const [catalogue, setCatalogue] = useState<TagEntry[]>([]);
   const [ready, setReady] = useState(false);
@@ -114,10 +115,10 @@ export function App() {
 
     async function connect() {
       try {
-        const r = await get<{ sessions: SessionView[]; engines: Engines; providers?: Provider[] }>('/api/state');
+        const r = await get<{ sessions: SessionView[]; defaultProvider?: string; providers?: Provider[] }>('/api/state');
         if (stopped) return;
         commit(dropSessions(loadSessions(stRef.current, r.sessions), Object.keys(stRef.current.sessions).filter((id) => !r.sessions.some((v) => v.id === id))));
-        setEngines(r.engines);
+        setDefaultProvider(r.defaultProvider ?? '');
         setProviders(r.providers ?? []);
         setReady(true);
       } catch (e) {
@@ -156,9 +157,9 @@ export function App() {
   useEffect(() => {
     if (settings || !ready) return;
     void readKinds();
-    get<{ sessions: SessionView[]; engines: Engines; providers?: Provider[] }>('/api/state').then((r) => {
+    get<{ sessions: SessionView[]; defaultProvider?: string; providers?: Provider[] }>('/api/state').then((r) => {
       commit(loadSessions(stRef.current, r.sessions));
-      setEngines(r.engines);
+      setDefaultProvider(r.defaultProvider ?? '');
       setProviders(r.providers ?? []);
     }).catch(() => {});
   }, [settings]);
@@ -243,14 +244,15 @@ export function App() {
     if (r.kept.length) flash(`Kept: ${r.kept.map((k) => `${k.name} (${k.why})`).join(', ')}.`);
   });
   const leave = () => !dirty.current || window.confirm('Discard unsaved changes?');
-  const select = (id: string) => {
-    if (id !== selected && !leave()) return;
+  const select = (id: string): boolean => {
+    if (id !== selected && !leave()) return false;
     setSettings(false);
     setDoor(false);
     setChanged(null);
     setSide('sessions');
     setSelected(id);
     setTab('chat');
+    return true;
   };
 
   // The address follows the side and the session. A new side is a new history entry (Back returns to the one before); the first write and a change of session alone only replace.
@@ -426,7 +428,7 @@ export function App() {
         onSettings={() => { if (leave()) setSettings(true); }}
         onTheme={flip} />
       {lone ? null : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
-        start={<Pop icon="plus" label="Run in parallel" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
+        start={<Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
       /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a chat first.</p>}</aside> : (
         <Rail
           state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar}
@@ -444,12 +446,12 @@ export function App() {
         />
       )}
       {settings ? <Providers onClose={() => setSettings(false)} /> : front ? (
-        <FrontDoor recent={recentFolders(Object.values(st.sessions), Date.now())} engines={engines} providers={providers}
+        <FrontDoor recent={recentFolders(Object.values(st.sessions), Date.now())} defaultProvider={defaultProvider} providers={providers}
           onOpen={() => void newSession()} onStart={(c) => start(c, true)}
           onSettings={() => { if (leave()) setSettings(true); }}
-          onUse={async (id) => { await put('/api/providers/default', { id }); }} />
+          onUse={async (id) => { await put('/api/providers/default', { id }); setDefaultProvider((await get<{ defaultProvider?: string }>('/api/state')).defaultProvider ?? ''); }} />
       ) : side === 'agents' ? (
-        <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => { if (leave()) setDoor(true); }} onError={flash} changes={changed} onChanges={setChanged}
+        <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => { if (leave()) setDoor(true); }} onError={flash} changes={changed} onChanges={setChanged} onChatChanges={(id) => { if (select(id)) setChanged(changesPick(st.sessions[id]?.rows ?? [])); }}
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'memory' ? (
@@ -457,7 +459,7 @@ export function App() {
           {...(grow ? { tab: grow.tab, ...(grow.fill ? { fill: grow.fill } : {}), ...(grow.draft ? { draft: grow.draft } : {}) } : {})} onSettings={() => { if (leave()) setSettings(true); }} onOpen={select} onOpenPlaybook={openPlaybook} />
       ) : sess ? (
         <Chat
-          key={sess.id} sess={sess} catalogue={catalogue} providers={providers} engines={engines} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
+          key={sess.id} sess={sess} catalogue={catalogue} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
           onTab={toTab} slot={slot} problems={probSlot} changes={changed} onChanges={setChanged}
           start={(o) => <StartPanel cwd={sess.cwd} sessionId={sess.id} pick={o.pick} />}
           restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
@@ -474,7 +476,7 @@ export function App() {
       ) : (
         <main className="chat empty"><p className="hint">Select a chat.</p></main>
       )}
-      <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} engines={engines} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} />
+      <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} />
       {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
       {notice && <div className="toast" role="alert">{notice}</div>}

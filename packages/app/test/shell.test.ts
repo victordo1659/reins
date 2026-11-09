@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { problemOf, statusItems, STATUS_WORD } from '../src/shell.js';
 import { UNKNOWN_TITLE } from '../src/unknown.js';
 
-const caps = { midTurnSteer: 'none', preToolDeny: false, resume: false } as const;
 const sess = (more: object = {}) => ({ status: 'idle', cost: 0.31, costUnknown: false, ...more }) as any;
 const keys = (a: Array<{ key: string }>) => a.map((i) => i.key);
 
@@ -44,20 +43,18 @@ describe('the status bar', () => {
 });
 
 describe('the provider problem', () => {
-  const engines = [
-    { id: 'a', installed: false, loggedIn: false, capabilities: caps, problems: ['a is broken', 'second'] },
-    { id: 'b', installed: true, loggedIn: true, capabilities: caps, problems: [] },
-    { id: 'c', installed: true, loggedIn: false, capabilities: caps, problems: [] },
+  const providers = [
+    { id: 'a', ready: false, words: 'a is broken second' },
+    { id: 'b', ready: true, words: 'ready' },
+    { id: 'c', ready: false, words: 'The engine is not ready.' },
   ];
-  it('is the problems of the session\'s provider, joined', () => {
-    expect(problemOf(engines, 'a')).toBe('a is broken second');
+  it('is the words the server gave for the session\'s provider', () => {
+    expect(problemOf(providers, 'a')).toBe('a is broken second');
+    expect(problemOf(providers, 'c')).toBe('The engine is not ready.');
   });
-  it('says so when the provider has no words of its own', () => {
-    expect(problemOf(engines, 'c')).toBe('The engine is not ready.');
-  });
-  it('is nothing for a healthy, unknown or absent provider', () => {
-    expect(problemOf(engines, 'b')).toBeUndefined();
-    expect(problemOf(engines, 'zzz')).toBeUndefined();
-    expect(problemOf(engines, undefined)).toBeUndefined();
+  it('is nothing for a ready, unknown or absent provider', () => {
+    expect(problemOf(providers, 'b')).toBeUndefined();
+    expect(problemOf(providers, 'zzz')).toBeUndefined();
+    expect(problemOf(providers, undefined)).toBeUndefined();
   });
 });

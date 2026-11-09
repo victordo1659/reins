@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { Icon, type IconName } from './icons.js';
 
 // One anchored popover with its own opener (an icon button, or a text button when 	ext is given). Outside click closes it; Escape closes it and returns the focus to the opener. `children` gets `close`.
-export function Pop({ icon, label, text, role = 'menu', children }: { icon: IconName; label: string; text?: string; role?: 'menu' | 'dialog'; children: (close: () => void) => ReactNode }) {
+export function Pop({ icon, label, title, text, role = 'menu', children }: { icon: IconName; label: string; title?: string; text?: string; role?: 'menu' | 'dialog'; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -23,7 +23,7 @@ export function Pop({ icon, label, text, role = 'menu', children }: { icon: Icon
   };
   return (
     <div className="anchor" ref={wrap} onKeyDown={key}>
-      <button ref={opener} className={text ? undefined : 'ibtn'} aria-label={label} title={label} aria-haspopup={role} aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name={icon} />{text}</button>
+      <button ref={opener} className={text ? undefined : 'ibtn'} aria-label={label} title={title ?? label} aria-haspopup={role} aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name={icon} />{text}</button>
       {open && <div className="pop" role={role} aria-label={label}>{children(close)}</div>}
     </div>
   );

@@ -126,4 +126,71 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     expect(errors).toEqual([]);
     expect(bad).toEqual([]);
   }, T);
-});
+
+  it('the program is missing and an API-key provider is ready: the door and Settings say the same, Use it moves the default, and Settings starts with the AI', async () => {
+    const fake = await startFakeProvider();
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-door2-')));
+    const dir = path.join(root, '.reins');
+    const MISSING = 'The program is not installed.';
+    const shown = {
+      reins: 1, id: 'shown', kind: 'provider', version: '1.0.0', label: 'Shown', protocol: 'openai-chat', untested: true, baseUrl: `${fake.url}/v1`,
+      auth: { style: 'bearer', keyEnv: ['SHOWN_API_KEY'] }, defaultModel: 'sm', models: [{ id: 'sm', price: { input: 1, output: 2 } }],
+    };
+    fs.mkdirSync(path.join(dir, 'mods', 'shown'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'mods', 'shown', 'mod.json'), JSON.stringify(shown, null, 2));
+    const env = { SHOWN_API_KEY: 'sk-shown-0123456789abcdef' };
+    const mods: Mods = await startMods({ dir, env });
+    const store: Store = openStore(':memory:');
+    const srv: Server = await startServer({
+      store, dir, appDir: APP, mods, env, catalogDir: path.join(root, 'no-catalog'),
+      probe: async (id) => (id === 'claude-code' ? { ...PROBE, installed: false, loggedIn: false, problems: [MISSING] } : PROBE),
+      makeEngine: ({ model, effort, onApprove, onLive }) =>
+        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
+    });
+    const browser: Browser = await chromium.launch();
+    opened.push(async () => {
+      await browser.close();
+      await srv.close();
+      store.close();
+      mods.dispose();
+      await fake.close();
+      try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
+    });
+    const page: Page = await (await browser.newContext()).newPage();
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    const served = async () => (await (await fetch(new URL('/api/state', srv.url), { headers: { Authorization: `Bearer ${srv.token}` } })).json()) as { defaultProvider: string; providers: Array<{ id: string; ready: boolean; words: string }> };
+
+    // 1. the door says the served default is not ready, with the probe's words, and offers the ready provider
+    await page.goto(srv.url);
+    const door = page.getByRole('main', { name: 'Front door' });
+    await door.waitFor();
+    await door.getByText(MISSING, { exact: false }).waitFor();
+    await door.getByRole('button', { name: 'Open Settings' }).waitFor();
+    expect((await served()).defaultProvider).toBe('claude-code');
+    await page.screenshot({ path: path.join(SHOTS, 'front-door-05-no-ai-api-key.png') });
+
+    // 2. Settings: the same words for the same provider, and the AI comes first, then restore points, then memory
+    await door.getByRole('button', { name: 'Open Settings' }).click();
+    const main = page.getByRole('main', { name: 'Providers' });
+    await main.waitFor();
+    await main.locator('li.prow[data-id="claude-code"]').getByText(MISSING, { exact: false }).waitFor();
+    await main.locator('li.prow[data-id="shown"] .pstatus', { hasText: 'ready' }).waitFor();
+    await main.getByRole('region', { name: 'Memory' }).waitFor();
+    const heads = (await main.locator('h3').allInnerTexts()).slice(0, 3);
+    expect(heads).toEqual(['Providers and keys', 'Restore points', 'Memory']);
+    await page.screenshot({ path: path.join(SHOTS, 'front-door-06-settings-order.png'), fullPage: true });
+    await main.getByRole('button', { name: 'Close' }).click();
+
+    // 3. Use Shown for new chats: the server's default moves, and the door has no No-AI line any more
+    await door.getByRole('button', { name: 'Use Shown for new chats' }).click();
+    await door.getByText('New chats use Shown.', { exact: true }).waitFor();
+    expect((await served()).defaultProvider).toBe('shown');
+    await page.reload();
+    await door.waitFor();
+    await door.getByRole('button', { name: 'Open a project folder' }).waitFor();
+    expect(await door.getByRole('button', { name: 'Open Settings' }).count()).toBe(0);
+    expect(errors).toEqual([]);
+  }, T);});

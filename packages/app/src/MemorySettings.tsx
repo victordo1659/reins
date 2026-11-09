@@ -85,16 +85,17 @@ export function MemorySettings() {
       {problem && <p className="ferr" role="alert">{problem}</p>}
       {view.on && (
         <>
-          <div className="mset-fields">
-            {NUMBERS.map(numberField)}
-          </div>
           <label><input type="checkbox" checked={view.core.storeRuns} onChange={(e) => void save('memory.storeRuns', e.target.checked)} /> Write a note when a playbook finishes well</label>
           <label><input type="checkbox" checked={view.core.draftRuns} onChange={(e) => void save('memory.draftRuns', e.target.checked)} /> Offer a draft playbook after a chat run that passed a check</label>
           <fieldset className="mset-tidy">
             <legend>Tidy</legend>
             <label><input type="checkbox" checked={view.core.curator} onChange={(e) => void save('memory.curator', e.target.checked)} /> Tidy on its own</label>
-            <div className="mset-fields">{TIDY.map(numberField)}</div>
           </fieldset>
+          <details className="mset-adv">
+            <summary>Advanced</summary>
+            <div className="mset-fields">{NUMBERS.map(numberField)}</div>
+            <div className="mset-fields">{TIDY.map(numberField)}</div>
+          </details>
           {cost && cost.tokens > 0 && <div className="mset-costrow"><span className="mset-costlabel">Cost</span><p className="mset-cost">{costText(cost)}</p></div>}
           <div className="mset-backend">
             <div className="mset-bhead">{header}</div>

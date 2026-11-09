@@ -184,7 +184,9 @@
           "released": "2026-08-01",
           "window": 400000
         }
-      ]
+      ],
+      "ready": true,
+      "words": "ready"
     }
   ]
 }

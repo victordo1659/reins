@@ -35,6 +35,7 @@ const SHOTS = [
   '06-tool-question-long', '07-tool-group', '08-job-card-passed', '09-job-card-skipped', '10-restore-preview', '11-restored', '12-changes-job-picker',
   '13-chat-draft', '14-model-picker', '15-settings-keys-add-provider', '16-activity-bar-rail', '17-settings-restore-points', '18-memory-folder-question',
   '19-agents-changes-link', '19b-agents-changes-open', '20-front-door-api-key-providers', '20b-settings-add-provider-open', '15b-settings-add-provider-closed',
+  '21-settings-order', '21b-settings-memory-advanced-closed', '21c-settings-memory-advanced-open',
 ];
 
 describe.skipIf(skip)('W5 shots', () => {
@@ -126,7 +127,7 @@ describe.skipIf(skip)('W5 shots', () => {
     const mods: Mods = await startMods({ dir, env: {} });
     const store: Store = openStore(':memory:');
     const srv: Server = await startServer({
-      store, dir, appDir: APP, mods, env: {}, catalogDir, probe: async () => NO_AI, machine: idleMachine,
+      store, dir, appDir: APP, mods, env: {}, catalogDir, probe: async (id) => (id === 'claude-code' ? NO_AI : PROBE), machine: idleMachine,
       makeEngine: ({ model, effort, onApprove, onLive }) =>
         claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
     });
@@ -245,6 +246,7 @@ describe.skipIf(skip)('W5 shots', () => {
     await idle(page);
     await cards.first().getByText(/^Check passed: npm test/).waitFor();
     await cards.first().scrollIntoViewIfNeeded();
+    expect(await page.locator('[data-state="stopped"]').count()).toBe(0);   // the run finished by its condition: no step reads stopped
     await p.shoot('08-job-card-passed');
     await cards.first().getByRole('button', { name: 'See changes' }).click();
     const changes = page.getByRole('main', { name: 'Changes' });
@@ -312,6 +314,19 @@ describe.skipIf(skip)('W5 shots', () => {
     await main.waitFor();
     const keys = main.getByText(/^Keys you type here are saved in /);
     await keys.waitFor();
+    // 21: the order of Settings: the AI and its keys, restore points, memory (the numbers in a closed Advanced group)
+    expect((await main.locator('h3').allInnerTexts()).slice(0, 3)).toEqual(['Providers and keys', 'Restore points', 'Memory']);
+    await main.evaluate('(e) => { e.scrollTop = 0; }');
+    await p.shoot('21-settings-order');
+    const memory = main.getByRole('region', { name: 'Memory' });
+    await memory.waitFor();
+    await memory.scrollIntoViewIfNeeded();
+    expect(await memory.locator('details.mset-adv').getAttribute('open')).toBeNull();
+    await p.shoot('21b-settings-memory-advanced-closed');
+    await memory.locator('details.mset-adv > summary').click();
+    await memory.getByRole('spinbutton', { name: 'Tokens per reply', exact: true }).waitFor();
+    await memory.scrollIntoViewIfNeeded();
+    await p.shoot('21c-settings-memory-advanced-open');
     await keys.scrollIntoViewIfNeeded();
     await p.shoot('15-settings-keys-add-provider');
     const restore = main.getByRole('region', { name: 'Restore points' });

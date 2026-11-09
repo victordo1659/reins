@@ -232,10 +232,18 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     expect(await changes.locator('.dl.del').count()).toBe(0);
     await changes.getByRole('button', { name: 'Back' }).click();
     await board.waitFor();
-    // from the row, and Escape goes back too
+    // from the row: that chat's own Changes view (its jobs picker, the address holds c=), not the whole folder's; Escape closes it and leaves the chat
     await working.getByRole('button', { name: 'Changes of Refactor the rail' }).click();
     await changes.waitFor();
+    expect(await changes.getByRole('combobox', { name: 'Show' }).inputValue()).toBe('folder');
+    expect(page.url()).toMatch(/s=[0-9a-f]+/);
+    expect(page.url()).toContain('c=folder');
+    await changes.locator('h2', { hasText: 'Changes' }).waitFor();
     await page.keyboard.press('Escape');
+    await changes.waitFor({ state: 'detached' });
+    expect(page.url()).not.toContain('c=');
+    await page.getByRole('textbox', { name: 'Message' }).waitFor();
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: /^Agents/ }).click();
     await board.waitFor();
     await panel.waitFor();   // the panel was open and still is
     // the question sits in the panel of the waiting row, and Allow there answers it
@@ -267,6 +275,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await side.getByRole('button', { name: /^All agents/ }).click();   // the filter back to all, for the rows below
 
     // 8. Run in parallel opens the start form in a popover, aimed at the project filter
+    expect(await side.getByRole('button', { name: 'Run in parallel' }).getAttribute('title')).toBe('Split one job into tasks and run them at the same time');
     await side.getByRole('button', { name: 'Run in parallel' }).click();
     const form = page.getByRole('dialog', { name: 'Run in parallel' });
     await form.getByRole('textbox', { name: 'Tasks file' }).waitFor();

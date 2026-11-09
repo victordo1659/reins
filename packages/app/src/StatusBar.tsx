@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { Provider } from './Chat.js';
 import { Icon } from './icons.js';
-import { ProviderBanner, type Engines } from './ProviderBanner.js';
+import { ProviderBanner } from './ProviderBanner.js';
 import { busySince, statusItems, withElapsed, type StatusItem } from './shell.js';
 import type { Sess } from './state.js';
 import { useTick } from './timeChips.js';
@@ -14,8 +14,8 @@ const item = (i: StatusItem) => (
 );
 
 /** `bell`: the opt-in for notifications; absent where the browser has none. `totals`: the board's numbers, shown while no session is. `problems`: gets the place for the open playbook's problem count. */
-export function StatusBar({ sess, providers, engines, reconnecting, bell, totals, problems }: {
-  sess: Sess | undefined; providers: Provider[]; engines: Engines; reconnecting: boolean; bell?: { on: boolean; toggle: () => void };
+export function StatusBar({ sess, providers, reconnecting, bell, totals, problems }: {
+  sess: Sess | undefined; providers: Provider[]; reconnecting: boolean; bell?: { on: boolean; toggle: () => void };
   totals?: { need: number; running: number; spentToday: number }; problems?: (el: HTMLElement | null) => void;
 }) {
   const usage = useMemo(() => (sess ? usageOf(sess.rows) : undefined), [sess?.rows, sess?.lastSeq]);
@@ -35,7 +35,7 @@ export function StatusBar({ sess, providers, engines, reconnecting, bell, totals
       <span className="grow" />
       {bell && <button className="ibtn bell" aria-label="Notifications" title={bell.on ? 'Notifications are on' : 'Tell me when an agent needs me or ends'} aria-pressed={bell.on} onClick={bell.toggle}><Icon name="bell" /></button>}
       {right.filter((i) => i.key !== 'model').map(item)}
-      <ProviderBanner engines={engines} engine={sess?.engine} />
+      <ProviderBanner providers={providers} engine={sess?.engine} />
       {right.filter((i) => i.key === 'model').map(item)}
     </footer>
   );

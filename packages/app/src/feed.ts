@@ -288,8 +288,9 @@ export function feed(rows: LogRow[], view: RunView, openQuestions: ReadonlySet<s
     const key = row.type === 'engine' ? `engine:${x.type}` : row.type;
     const s = row.runId !== undefined ? strandOf(w, row) : undefined;
     const role: Fold | undefined = Object.hasOwn(ROLE, key) ? ROLE[key] : kindRole(row.type);   // own entries only: a type like `__proto__` is no role
-    // a later row of the same run id (a resume's note, the next step) clears the strand's end; the receipt hangs after it
-    if (s?.ended && row.type !== 'receipt' && (role !== undefined || drawable(row))) s.ended = undefined;
+    // a later row of the same run id (a resume's note, the next step) clears the strand's end; the receipt hangs after it.
+    // A run that finished (its end state is not an open one) is final: the draft and memory rows it leaves behind carry its id but are not the run going on.
+    if (s?.ended && KNOT[ENDED[s.ended.state]].open && row.type !== 'receipt' && (role !== undefined || drawable(row))) s.ended = undefined;
     if (role?.(w, row, x, s)) continue;
     if (!drawable(row)) continue;
     place(w, row, s);

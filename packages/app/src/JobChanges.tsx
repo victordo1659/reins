@@ -19,6 +19,9 @@ export const jobsOf = (rows: LogRow[]): Array<{ id: string; label: string; files
     return [{ id: p.id, label: `Job ${two(at.getHours())}:${two(at.getMinutes())}, ${plural(p.files.length)}`, files: p.files }];
   });
 
+/** The Changes view a chat opens from the board: its latest job that changed files, else the whole folder. */
+export const changesPick = (rows: LogRow[]): string => jobsOf(rows).at(-1)?.id ?? 'folder';
+
 const Counts = ({ f }: { f: PointFile }) => f.add === null ? <span className="num t3">binary</span> : <><span className="add num">+{f.add}</span><span className="del num">-{f.del}</span></>;
 
 /** The files one job changed and one file's patch (before to after of that job), read from the points route. Read only. */

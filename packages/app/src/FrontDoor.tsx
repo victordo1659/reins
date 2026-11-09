@@ -1,11 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { problemOf } from './shell.js';
 import { folderName } from './state.js';
-import type { Engines } from './ProviderBanner.js';
 import './front-door.css';
 
 export interface Recent { cwd: string; name: string; chats: number; words: string }
-export interface ProviderLabel { id: string; label: string }
+export interface ProviderLabel { id: string; label: string; ready?: boolean; words?: string }
 export interface AiLine { words: string; use?: ProviderLabel }
 
 export const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
@@ -29,24 +27,23 @@ export function recentFolders(sessions: Array<{ cwd: string; lastTs: number }>, 
   return [...by].sort((a, b) => b[1].last - a[1].last).slice(0, 5).map(([cwd, v]) => ({ cwd, name: folderName(cwd), chats: v.chats, words: `${v.chats} chat${v.chats === 1 ? '' : 's'} . ${ageWords(v.last, at)}` }));
 }
 
-/** "No AI ready": the first provider is the one new chats use here (the app is not told the setting); its probe words, and another provider whose probe is well. */
-export function aiLine(engines: Engines, providers: ProviderLabel[]): AiLine | undefined {
-  const first = providers[0];
-  const words = first && problemOf(engines, first.id);
-  if (!first || words === undefined) return undefined;
-  const use = providers.slice(1).find((p) => problemOf(engines, p.id) === undefined && engines.some((e) => e.id === p.id));
-  return { words, ...(use ? { use } : {}) };
+/** "No AI ready": the default is the one the server names, and it is ready or not as the server says; its words, and another provider the server calls ready. */
+export function aiLine(defaultProvider: string, providers: ProviderLabel[]): AiLine | undefined {
+  const def = providers.find((p) => p.id === defaultProvider);
+  if (!def || def.ready !== false) return undefined;
+  const use = providers.find((p) => p.id !== def.id && p.ready === true);
+  return { words: def.words ?? '', ...(use ? { use: { id: use.id, label: use.label } } : {}) };
 }
 
 /** The first screen (spec 6.1). `onStart` answers the server's words when a folder is refused. */
-export function FrontDoor({ recent, engines, providers, line, onOpen, onStart, onSettings, onUse }: {
-  recent: Recent[]; engines: Engines; providers: ProviderLabel[]; line?: ReactNode;
+export function FrontDoor({ recent, defaultProvider, providers, line, onOpen, onStart, onSettings, onUse }: {
+  recent: Recent[]; defaultProvider: string; providers: ProviderLabel[]; line?: ReactNode;
   onOpen(): void; onStart(cwd: string): Promise<string | undefined>; onSettings(): void; onUse(id: string): Promise<void>;
 }) {
   const [path, setPath] = useState('');
   const [problem, setProblem] = useState('');
   const [chose, setChose] = useState('');
-  const ai = aiLine(engines, providers);
+  const ai = aiLine(defaultProvider, providers);
   const open = async (cwd: string) => {
     const refused = typedPathRefusal(cwd);
     setProblem(refused ?? '');
@@ -59,11 +56,11 @@ export function FrontDoor({ recent, engines, providers, line, onOpen, onStart, o
     <main className="chat fdoor" aria-label="Front door">
       <p>Reins lets an AI work in a folder on your computer.</p>
       <p>You watch each step, see every change, and can put files back.</p>
-      {ai && (
+      {(ai || chose) && (
         <p className="fd-ai" role="status">
-          {chose || ai.words}
+          {chose || ai?.words}
           {!chose && <button onClick={onSettings}>Open Settings</button>}
-          {!chose && ai.use && <button onClick={() => void use(ai.use!)}>Use {ai.use.label} for new chats</button>}
+          {!chose && ai?.use && <button onClick={() => void use(ai.use!)}>Use {ai.use.label} for new chats</button>}
         </p>
       )}
       <button className="primary fd-open" onClick={onOpen}>Open a project folder</button>

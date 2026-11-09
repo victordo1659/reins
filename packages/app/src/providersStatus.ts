@@ -23,36 +23,37 @@ export interface ModRow {
 
 /** `secretsPath` is the real file, from the list reply. */
 export const keysLine = (secretsPath: string) => `Keys you type here are saved in ${secretsPath}. The file is not encrypted, so a program you run could read it. Safer: set the key as an environment variable instead and leave the box empty.`;
+/** The sections of Settings, in the order a person needs them: the AI and its keys, restore points and the check, Memory, the rest. */
+export const SETTINGS_SECTIONS = ['providers', 'restore', 'memory', 'other'] as const;
 export const AGENTS_LINE = 'Sessions on API providers do not read CLAUDE.md; put shared rules in AGENTS.md.';
 
-const keyNames = (r: ModRow): string[] => (Array.isArray(r.manifest?.auth?.keyEnv) ? r.manifest!.auth.keyEnv.filter((n: unknown) => typeof n === 'string') : []);
 export const usesKey = (r: ModRow) => r.manifest?.auth?.style === 'bearer' || r.manifest?.auth?.style === 'header';
 
-/** The status words of spec 7.4. The first that applies wins. */
-export function statusOf(r: ModRow): string {
+/** What the server says of a provider: ready or not, and the words. The same fields the front door and the pickers read. */
+export interface Served { ready: boolean; words: string }
+
+/** The status words of spec 7.4. The first that applies wins; a provider that is on and well is as the server served it (its key, its program), so nothing here decides it. */
+export function statusOf(r: ModRow, served?: Served): string {
   if (!r.enabled) return 'disabled';
   if (r.trust === 'restart') return 'restart to run the new code';
   if (r.trust === 'needs-trust') return 'needs trust';
   const proto = r.problems.some((p) => /`protocol` is `[^`]*`, which is not installed/.test(p)) ? r.manifest?.protocol : undefined;
   if (typeof proto === 'string') return `needs protocol ${proto}`;
   if (r.problems.length) return `invalid: ${r.problems.join(' ')}`;
-  if (usesKey(r) && r.key?.state === 'missing') {
-    const names = keyNames(r);
-    return `key missing: ${names.length ? `set ${names.join(' or ')} or add` : 'add'} a key`;
-  }
+  if (r.kind === 'provider') return served?.words ?? '';
   return 'ready';
 }
 
 /** A copy of a built-in that has fallen behind it (the server compares the versions). */
 const newerLine = (r: ModRow) => (r.newer ? `the built-in is newer${r.builtinVersion ? ` (${r.builtinVersion})` : ''}` : undefined);
 
-export function rowInfo(r: ModRow) {
+export function rowInfo(r: ModRow, served?: Served) {
   const m = r.manifest ?? {};
   let host = r.host;
   if (!host) try { host = new URL(String(m.baseUrl)).host; } catch { /* a bundled row with no address */ }
   const key = usesKey(r);
   return {
-    status: statusOf(r),
+    status: statusOf(r, served),
     host,
     models: Array.isArray(m.models) ? m.models.length : 0,
     untested: m.untested === true,

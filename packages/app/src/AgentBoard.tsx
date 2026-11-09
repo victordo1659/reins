@@ -83,10 +83,12 @@ function Row({ r, st, busy, open, onOpen, onAnswer, onStop, onChanges }: { r: Ag
 }
 
 /** The Agents board: the summary and one row per agent, a subagent nested under its session. */
-export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, onError, group: groupPanel, changes, onChanges }: {
+export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, onError, group: groupPanel, changes, onChanges, onChatChanges }: {
   st: State; rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; panel: string | null; onPanel: (key: string | null) => void; onChat: (sessionId: string) => void; onNew: () => void; onError: (message: string) => void;
   group?: ReactNode;   // the panel of the run the filter picks, above its tasks
   changes?: string | null; onChanges?: (c: string | null) => void;   // the address's `c` (a row key) drives the Changes view when given, so Back closes it
+  /** The row's Changes link opens that chat's own Changes view (its jobs) when given, in place of the whole folder's. */
+  onChatChanges?: (sessionId: string) => void;
 }) {
   const [busy, setBusy] = useState<string>();
   const [own, setOwn] = useState<{ key: string; file?: string }>();   // the Changes view of one row, in place of the board
@@ -123,7 +125,7 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
             return (
               <div key={r.key} className={r.role === 'sub' ? 'agsub' : undefined}>
                 {head !== undefined && <div className="aggroup"><span>{head}</span><span className="t3">parallel</span></div>}
-                <Row r={r} st={st} busy={busy === r.key} open={r.key === panel} onOpen={() => onPanel(r.key === panel ? null : r.key)} onChanges={() => setDiff({ key: r.key })}
+                <Row r={r} st={st} busy={busy === r.key} open={r.key === panel} onOpen={() => onPanel(r.key === panel ? null : r.key)} onChanges={() => (onChatChanges ? onChatChanges(r.sessionId) : setDiff({ key: r.key }))}
                   onAnswer={(q, a) => { setBusy(r.key); answerQuestion(r.sessionId, q, a).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }}
                   onStop={() => { setBusy(r.key); sendCard(r.sessionId, 'stop').catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />
               </div>

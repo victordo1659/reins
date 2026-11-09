@@ -63,11 +63,16 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
       await page.getByRole('main', { name: 'Providers' }).waitFor();
     };
 
-    // 1. the section: first on the page, every control from the served view
+    // 1. the section: third on the page (the AI, then restore points, then memory), every control from the served view
     await openSettings();
     const mem = page.getByRole('region', { name: 'Memory' });
     await mem.waitFor();
-    expect(await page.evaluate(`[...document.querySelector('main.providers').children].findIndex((e) => e.getAttribute('aria-label') === 'Memory')`)).toBeLessThan(3);
+    expect(await page.evaluate(`[...document.querySelector('main.providers').children].map((e) => e.getAttribute('aria-label')).filter(Boolean).slice(0, 3)`)).toEqual(['Providers and keys', 'Restore points', 'Memory']);
+    // the token and hour numbers are in a closed Advanced group
+    const adv = mem.locator('details.mset-adv');
+    expect(await adv.getAttribute('open')).toBeNull();
+    const openAdv = async () => { if ((await adv.getAttribute('open')) === null) await adv.locator('summary').click(); };
+    await openAdv();
     const sw = mem.getByRole('checkbox', { name: 'Remember and recall for me' });
     await sw.waitFor();
     expect(await sw.isChecked()).toBe(true);
@@ -146,6 +151,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await page.reload();
     await openSettings();
     await seen;
+    await openAdv();
     const pref = mem.getByRole('spinbutton', { name: 'Preference tokens per reply' });
     await pref.waitFor();
     await page.evaluate('new Promise((r) => requestAnimationFrame(() => r(0)))');
@@ -174,7 +180,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
       ['At most every (hours)', 'tidyHours', 24, 1, 720],
     ];
     for (const [label, key, dflt, lo, hi] of TIDY) {
-      const box = tidy.getByRole('spinbutton', { name: label });
+      const box = adv.getByRole('spinbutton', { name: label });
       expect(await box.inputValue()).toBe(String(dflt));
       await box.fill(String(hi + 1));
       await box.blur();
