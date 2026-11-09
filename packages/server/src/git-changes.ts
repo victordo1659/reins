@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 export interface FileChange { path: string; add: number | null; del: number | null; untracked?: true }
 export interface Changes { base: string; files: FileChange[]; truncated?: true }
 
-const MAX = 2 * 1024 * 1024;
+export const MAX =2 * 1024 * 1024;
 // A repo's config must not run a program from a read route: no fsmonitor hook, no external diff, no textconv filter.
 const SAFE = ['-c', 'core.fsmonitor=false'];
 const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--relative'];

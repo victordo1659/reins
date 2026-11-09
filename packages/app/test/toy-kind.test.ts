@@ -4,8 +4,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Step, Workflow, Receipt } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
-import { BlocksPane } from '../src/BlocksPane.js';
+import { flatSteps } from '../src/canvas.js';
 import { KINDS, registerView } from '../src/canvasKinds.js';
+import { graphOf } from '../src/graph.js';
+import { NodeFace } from '../src/NodeFace.js';
 import { applyField } from '../src/panelEdit.js';
 import { receiptFields } from '../src/rows/receipt.js';
 import { renderRow, rowTypes } from '../src/rows.js';
@@ -16,11 +18,11 @@ const disposers: Array<() => void> = [];
 afterEach(() => { for (const d of disposers.splice(0).reverse()) d(); });
 
 const step = { id: 'beep-1', kind: 'beep', attrs: { times: '2' }, cards: [], links: [] } as unknown as Step;
-const face = () => renderToStaticMarkup(createElement(BlocksPane, {
-  w: { name: 't', budget: { turns: 10, minutes: 30 }, always: [], steps: [step] } as unknown as Workflow, steps: [{ id: step.id }], diags: [], text: '',
-  sel: new Set<string>(), rev: 0, at: { x: 0, y: 0 }, models: [], sessionModel: { id: 'm', label: 'M' }, efforts: [], sessionEffort: { id: 'e', label: 'E' },
-  onEdit: () => true, onSelect: () => {},
-} as never));
+const face = () => {
+  const w = { name: 't', budget: { turns: 10, minutes: 30 }, always: [], steps: [step] } as unknown as Workflow;
+  const n = graphOf(w).nodes.find((x) => x.key === step.id)!;
+  return renderToStaticMarkup(createElement(NodeFace, { n, step: flatSteps(w.steps)[0], sel: false }));
+};
 const row = (type: string, data: unknown = {}) => ({ sessionId: 's', seq: 1, ts: 1, type, data }) as LogRow;
 
 describe('a toy block view: one registerView call', () => {
@@ -36,9 +38,9 @@ describe('a toy block view: one registerView call', () => {
 
   it('the face draws its tokens', () => {
     const html = face();
-    expect(html).toContain('data-kind="beep"');
-    expect(html).toContain('beep');
-    expect(html).toContain('2');
+    expect(html).toContain('data-id="beep-1"');
+    expect(html).toContain('data-colour="soft"');
+    expect(html).toContain('>beep<');
   });
 
   it('the field is checked', () => {

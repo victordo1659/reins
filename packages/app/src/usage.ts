@@ -36,17 +36,15 @@ export function tokens(n: number): string {
   return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
 }
 
-const num = (n: number) => n.toLocaleString('en-US');
-
 /** `fallback` is the catalog's window for the model; the usage row's own window (the stream's) wins. */
 export function contextWords(u?: Usage, fallback?: number): { text: string; title: string } {
-  if (!u) return { text: `Context 0 / ${fallback === undefined ? '?' : tokens(fallback)}`, title: 'Measured after the first reply.' };
+  if (!u) return { text: `Chat size 0 of ${fallback === undefined ? '?' : tokens(fallback)} tokens`, title: 'Measured after the first reply.' };
   const window = u.window ?? fallback;
-  if (u.unknown) return { text: `Context ? / ${window === undefined ? '?' : tokens(window)}`, title: 'The provider did not report the size of the last reply.' };
-  const text = `Context ${u.stale ? '≥' : ''}${tokens(u.used)} / ${window === undefined ? '?' : tokens(window)}`;
+  if (u.unknown) return { text: `Chat size ? of ${window === undefined ? '?' : tokens(window)} tokens`, title: 'The provider did not report the size of the last reply.' };
+  const text = `Chat size ${u.stale ? '≥' : ''}${tokens(u.used)} of ${window === undefined ? '?' : tokens(window)} tokens`;
   if (u.compressed) return { text, title: "At least this: the provider's figure after compressing. The next reply measures it again." };
   if (u.stale) return { text, title: 'At least this: measured before the latest activity.' };
-  return { text, title: `${u.model}: ${num(u.used)}${window === undefined ? '' : ` of ${num(window)}`} tokens after the last reply.` };
+  return { text, title: "How much of the AI's working memory this chat fills. Near the end, Reins compresses it." };
 }
 
 /** One picker entry; `group` is the provider's label (set when the list spans providers). */
@@ -66,6 +64,16 @@ export function groupOptions(options: PickOption[]): Array<{ label?: string; opt
   return labels.map((label) => ({ ...(label !== undefined ? { label } : {}), options: options.filter((o) => o.group === label) }));
 }
 
+/** The words of one model option: label, price per million input tokens, and the rank among the priced options. */
+export function modelWords(m: { label: string; price?: { input: number } }, all: Array<{ price?: { input: number } }>): string {
+  if (!m.price) return m.label;
+  const prices = all.flatMap((o) => (o.price ? [o.price.input] : []));
+  const lo = Math.min(...prices);
+  const hi = Math.max(...prices);
+  const rank = prices.length < 3 || lo === hi ? '' : m.price.input === lo ? ' . lowest price' : m.price.input === hi ? ' . highest price' : '';
+  return `${m.label} . $${m.price.input.toFixed(2)} / M input${rank}`;
+}
+
 /** The words of the last option of a model picker, and the value it carries (never a model id). */
 export const OTHER = { id: '__other__', label: 'Other model...' };
 
@@ -81,19 +89,18 @@ export function typedModel(text: string, own?: string): string | undefined {
  * models keep their plain id (a step's `model:` field names its own provider's models that way). `usable` says which other providers may be offered.
  */
 export function modelGroups(
-  providers: Array<{ id: string; label: string; models: Array<{ id: string; label: string }> }>, own: string | undefined,
+  providers: Array<{ id: string; label: string; models: Array<{ id: string; label: string; price?: { input: number } }> }>, own: string | undefined,
   usable: (id: string) => boolean, plainOwn = false,
 ): PickOption[] {
   const list = providers.filter((p) => p.id === own || usable(p.id));
   return [...list.filter((p) => p.id === own), ...list.filter((p) => p.id !== own)].flatMap((p) =>
-    p.models.map((m) => ({ id: plainOwn && p.id === own ? m.id : `${p.id}:${m.id}`, label: m.label, group: p.label })));
+    p.models.map((m) => ({ id: plainOwn && p.id === own ? m.id : `${p.id}:${m.id}`, label: modelWords(m, p.models), group: p.label })));
 }
 
-/** Whether a provider may be offered in a picker: the server lists it as installed and enabled for the session, and its probe (if it has one) is well. */
-export function usableProvider(id: string, installed: string[] | undefined, engines: Array<{ id: string; installed: boolean; loggedIn: boolean | string }>): boolean {
+/** Whether a provider may be offered in a picker: the server lists it as installed and enabled for the session, and the server did not serve it as not ready. */
+export function usableProvider(id: string, installed: string[] | undefined, providers: Array<{ id: string; ready?: boolean }>): boolean {
   if (installed && !installed.includes(id)) return false;
-  const e = engines.find((x) => x.id === id);
-  return !e || (e.installed && !!e.loggedIn);
+  return providers.find((x) => x.id === id)?.ready !== false;
 }
 
 /**

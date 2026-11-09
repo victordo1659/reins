@@ -1,0 +1,10 @@
+{
+  "reins": 1,
+  "id": "template-explain",
+  "kind": "template",
+  "version": "1.0.0",
+  "label": "Explain this project",
+  "description": "Reads the project and explains how it is built, how to run it and how to test it. Changes nothing.",
+  "order": 40,
+  "file": "explain.reins.md"
+}

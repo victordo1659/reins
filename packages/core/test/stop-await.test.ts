@@ -43,22 +43,6 @@ describe('a stop during each await of a step', () => {
   });
 
   // KEEP-AS-IS: no status check after this await today (spec 4.8)
-  it('STORE ensureSession: the turn is still sent, then runTurn sees the stop and the step stays put', async () => {
-    expect(await stopDuring('A2', '## store\nknowl: decision', 'open')).toEqual({
-      ...stopped, programCounter: 0, receivedTexts: 1, stored: [],
-      events: ['run_started', 'step_started', 'run_stopped', 'turn_started', 'turn_ended'],
-    });
-  });
-
-  // KEEP-AS-IS: no status check after this await today (spec 4.8)
-  it('STORE storeFn: the store is still written and the program counter moves on', async () => {
-    expect(await stopDuring('A3', '## store\nknowl: decision', 'store')).toEqual({
-      ...stopped, programCounter: 1, receivedTexts: 1, stored: ['decision'],
-      events: ['run_started', 'step_started', 'turn_started', 'turn_ended', 'run_stopped', 'store'],
-    });
-  });
-
-  // KEEP-AS-IS: no status check after this await today (spec 4.8)
   it('VERIFY ensureSession: the turn is still sent, then runTurn sees the stop and the step stays put', async () => {
     expect(await stopDuring('A4', '## verify\nagainst: plan', 'open')).toEqual({
       ...stopped, programCounter: 0, receivedTexts: 1, stored: [],
@@ -71,14 +55,6 @@ describe('a stop during each await of a step', () => {
     expect(await stopDuring('A5', '## verify\nagainst: plan', 'turn')).toEqual({
       ...stopped, programCounter: 0, receivedTexts: 1, stored: [],
       events: ['run_started', 'step_started', 'turn_started', 'run_stopped', 'turn_ended'],
-    });
-  });
-
-  // KEEP-AS-IS: no status check after this await today (spec 4.8)
-  it('RECALL recall: the recall event is logged and the program counter moves on', async () => {
-    expect(await stopDuring('A6', '## recall\nknowl: upload', 'recall')).toEqual({
-      ...stopped, programCounter: 1, receivedTexts: 0, stored: [],
-      events: ['run_started', 'step_started', 'run_stopped', 'recall'],
     });
   });
 });

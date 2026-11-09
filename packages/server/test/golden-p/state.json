@@ -108,22 +108,27 @@
       "defaultModel": "claude-sonnet-5-5",
       "efforts": [
         {
+          "hint": "Thinks less: faster and cheaper",
           "id": "low",
           "label": "Low"
         },
         {
+          "hint": "The usual balance",
           "id": "medium",
           "label": "Medium"
         },
         {
+          "hint": "Thinks more on hard steps",
           "id": "high",
           "label": "High"
         },
         {
+          "hint": "Thinks the most: slowest and dearest",
           "id": "xhigh",
           "label": "Extra high"
         },
         {
+          "hint": "Thinks the most: slowest and dearest",
           "id": "max",
           "label": "Max"
         }
@@ -134,32 +139,54 @@
         {
           "id": "claude-opus-5-5",
           "label": "Opus 5.5",
+          "price": {
+            "input": 4
+          },
+          "released": "2026-06-01",
           "window": 200000
         },
         {
           "id": "claude-sonnet-5-5",
-          "label": "Sonnet 5.5"
+          "label": "Sonnet 5.5",
+          "price": {
+            "input": 2
+          }
         },
         {
           "id": "claude-haiku-5-5",
-          "label": "Haiku 5.5"
+          "label": "Haiku 5.5",
+          "price": {
+            "input": 0.1
+          }
         },
         {
           "id": "claude-fable-5-1",
           "label": "Fable 5.1",
+          "price": {
+            "input": 10
+          },
+          "released": "2026-09-01",
           "window": 1000000
         },
         {
           "id": "claude-extra-9",
           "label": "Extra 9",
+          "price": {
+            "input": 3,
+            "output": 15
+          },
+          "released": "2026-10-01",
           "window": 500000
         },
         {
           "id": "claude-extra-8",
           "label": "Extra 8",
+          "released": "2026-08-01",
           "window": 400000
         }
-      ]
+      ],
+      "ready": true,
+      "words": "ready"
     }
   ]
 }

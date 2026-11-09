@@ -1,56 +1,15 @@
-// M3 Task 1 (the app half): the first-run pack line cannot switch a required mod off; a Settings row of a required mod has no Disable button; a built-in pack
-// mod offers Customize; a copy that has fallen behind the built-in says so. Rendered with react-dom/server (no browser), the rows are the server's JSON.
+// M3 Task 1 (the app half): a Settings row of a required mod has no Disable button; a built-in pack mod offers Customize; a copy that has fallen behind the built-in
+// says so. Rendered with react-dom/server (no browser), the rows are the server's JSON.
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { FirstRun } from '../src/FirstRun.js';
 import { ImportPanel } from '../src/ImportSummary.js';
-import { PACK_LINE, packRows, type ChooserEntry, type PackRow } from '../src/firstRunCards.js';
 import { Row, type KindRow } from '../src/Providers.js';
 import { otherMeta, rowInfo } from '../src/providersStatus.js';
 
-const card: ChooserEntry = { id: 'alpha', label: 'Alpha', description: 'The alpha provider', protocol: 'openai-chat', host: 'api.alpha.test', keyEnv: ['ALPHA_KEY'], untested: false, local: false };
-const pack: PackRow[] = [
-  { id: 'say', label: 'Say', enabled: true, required: false },
-  { id: 'end', label: 'End', enabled: true, required: true },
-  { id: 'gate', label: 'Gate', enabled: false, required: false },
-];
 const row = (over: Partial<KindRow> = {}): KindRow => ({ id: 'say', kind: 'block', label: 'Say', enabled: true, bundled: true, source: 'bundled', pack: 'default', problems: [], ...over });
 const render = (r: KindRow) => renderToStaticMarkup(createElement(Row, { row: r, used: [], reload: async () => {}, edit: () => {}, customize: () => {} }));
 const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
-
-describe('the first-run pack line', () => {
-  it('rows: a required mod is shown on and locked, whatever the server said', () => {
-    expect(packRows(pack).map((p) => [p.id, p.enabled, p.locked])).toEqual([['say', true, false], ['end', true, true], ['gate', false, false]]);
-    expect(packRows([{ id: 'end', label: 'End', enabled: false, required: true }])).toEqual([{ id: 'end', label: 'End', enabled: true, required: true, locked: true }]);
-    expect(packRows([])).toEqual([]);
-  });
-
-  it('shows the line and a switch per mod; the switch of a required mod is disabled', () => {
-    const html = renderToStaticMarkup(createElement(FirstRun, { cards: [card], pack, onLeave: () => {} }));
-    expect(html).toContain('aria-label="Default pack"');
-    expect(html).toContain(PACK_LINE);
-    const boxes = [...html.matchAll(/<li class="prow" data-id="([^"]+)"><label class="phead"><input type="checkbox"([^>]*)\/>/g)].map((m) => [m[1], m[2]!]);
-    expect(boxes.map((b) => b[0])).toEqual(['say', 'end', 'gate']);
-    const by = Object.fromEntries(boxes.map(([id, attrs]) => [id, attrs]));
-    expect(by.say).toContain('checked=""');
-    expect(by.say).not.toContain('disabled');
-    expect(by.end).toContain('checked=""');
-    expect(by.end).toContain('disabled=""');
-    expect(by.gate).not.toContain('checked');
-    expect(html).toContain('<span class="badge">required</span>');
-    expect(html.match(/class="badge">required/g)).toHaveLength(1);
-  });
-
-  it('shows no pack line when the pack is empty (today) or not sent', () => {
-    for (const p of [[], undefined]) {
-      const html = renderToStaticMarkup(createElement(FirstRun, { cards: [card], ...(p ? { pack: p } : {}), onLeave: () => {} }));
-      expect(html).not.toContain('Default pack');
-      expect(html).not.toContain(PACK_LINE);
-      expect(html).toContain('Choose your providers');
-    }
-  });
-});
 
 describe('Customize in the import dialog', () => {
   it('opens on the copy of the built-in: the file text is already in the dialog, and nothing else changes', () => {

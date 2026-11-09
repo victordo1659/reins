@@ -1,128 +1,4 @@
 {
- "mem": {
-  "diagnostics": [],
-  "steps": [
-   {
-    "id": "recall-1",
-    "kind": "recall",
-    "attrs": {
-     "knowl": "upload, retry ,, deploy"
-    },
-    "cards": [],
-    "links": [],
-    "pos": {
-     "line": 8,
-     "col": 1
-    }
-   },
-   {
-    "id": "plan",
-    "kind": "phase",
-    "attrs": {},
-    "cards": [],
-    "links": [],
-    "pos": {
-     "line": 11,
-     "col": 1
-    },
-    "title": "plan",
-    "prompt": "plan it"
-   },
-   {
-    "id": "store-1",
-    "kind": "store",
-    "attrs": {
-     "knowl": "decision"
-    },
-    "cards": [],
-    "links": [],
-    "pos": {
-     "line": 14,
-     "col": 1
-    }
-   },
-   {
-    "id": "recall-2",
-    "kind": "recall",
-    "attrs": {},
-    "cards": [],
-    "links": [],
-    "pos": {
-     "line": 17,
-     "col": 1
-    }
-   },
-   {
-    "id": "store-2",
-    "kind": "store",
-    "attrs": {},
-    "cards": [],
-    "links": [],
-    "pos": {
-     "line": 19,
-     "col": 1
-    }
-   }
-  ],
-  "printed": "---\nreins: 1\nname: pin4-mem\nbudget: { turns: 30, minutes: 9 }\nalways: []\n---\n\n## recall\nknowl: upload, retry ,, deploy\n\n## phase plan\n> plan it\n\n## store\nknowl: decision\n\n## recall\n\n## store\n",
-  "validate": [],
-  "program": [
-   {
-    "op": "RECALL",
-    "step": "recall-1",
-    "topics": [
-     "upload",
-     "retry",
-     "deploy"
-    ],
-    "top": 0
-   },
-   {
-    "op": "TURN",
-    "step": "plan",
-    "policy": {
-     "mode": "write",
-     "guards": [],
-     "allowShell": true
-    },
-    "src": {
-     "id": "plan",
-     "kind": "phase",
-     "attrs": {},
-     "cards": [],
-     "links": [],
-     "pos": {
-      "line": 11,
-      "col": 1
-     },
-     "title": "plan",
-     "prompt": "plan it"
-    },
-    "top": 1
-   },
-   {
-    "op": "STORE",
-    "step": "store-1",
-    "what": "decision",
-    "top": 2
-   },
-   {
-    "op": "RECALL",
-    "step": "recall-2",
-    "topics": [],
-    "top": 3
-   },
-   {
-    "op": "STORE",
-    "step": "store-2",
-    "what": "decisions",
-    "top": 4
-   },
-   {
-    "op": "END"
-   }
-  ]
- },
  "gates": {
   "diagnostics": [],
   "steps": [
@@ -683,40 +559,13 @@
     }
    },
    {
-    "id": "recall-1",
-    "kind": "recall",
-    "attrs": {
-     "knowl": "a",
-     "mode": "write"
-    },
-    "cards": [],
-    "links": [],
-    "pos": {
-     "line": 17,
-     "col": 1
-    }
-   },
-   {
-    "id": "store-1",
-    "kind": "store",
-    "attrs": {
-     "max": "3"
-    },
-    "cards": [],
-    "links": [],
-    "pos": {
-     "line": 21,
-     "col": 1
-    }
-   },
-   {
     "id": "gate-3",
     "kind": "gate",
     "attrs": {},
     "cards": [],
     "links": [],
     "pos": {
-     "line": 24,
+     "line": 17,
      "col": 1
     },
     "prompt": "text on a gate",
@@ -725,7 +574,7 @@
     }
    }
   ],
-  "printed": "---\nreins: 1\nname: pin4-bad\nbudget: { turns: 30, minutes: 9 }\nalways: []\n---\n\n## gate\n\n## if\n\n### phase a\n> a\n\n## gate\n\n## recall\nmode: write\nknowl: a\n\n## store\nmax: 3\n\n## gate\nuntil: you approve\n> text on a gate\n",
+  "printed": "---\nreins: 1\nname: pin4-bad\nbudget: { turns: 30, minutes: 9 }\nalways: []\n---\n\n## gate\n\n## if\n\n### phase a\n> a\n\n## gate\n\n## gate\nuntil: you approve\n> text on a gate\n",
   "validate": [
    {
     "severity": "error",
@@ -794,526 +643,17 @@
     "top": 2
    },
    {
-    "op": "RECALL",
-    "step": "recall-1",
-    "topics": [
-     "a"
-    ],
-    "top": 3
-   },
-   {
-    "op": "STORE",
-    "step": "store-1",
-    "what": "decisions",
-    "top": 4
-   },
-   {
     "op": "GATE",
     "step": "gate-3",
     "cond": {
      "t": "approve"
     },
-    "top": 5
+    "top": 3
    },
    {
     "op": "END"
    }
   ]
- },
- "runMemNone": {
-  "status": "done",
-  "texts": [
-   "[Reins · playbook \"pin4-mem\" · step 2 of 5: plan]\n\nplan it\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-   "[Reins · playbook \"pin4-mem\" · step 3 of 5: store]\n\nProvide a one-paragraph decision summary for \"decision\".\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-   "[Reins · playbook \"pin4-mem\" · step 5 of 5: store]\n\nProvide a one-paragraph decision summary for \"decisions\".\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n"
-  ],
-  "events": [
-   {
-    "id": "ev-1",
-    "timestamp": 1000,
-    "type": "run_started",
-    "data": {
-     "workflow": "pin4-mem",
-     "steps": [
-      {
-       "id": "recall-1",
-       "kind": "recall"
-      },
-      {
-       "id": "plan",
-       "kind": "phase",
-       "title": "plan"
-      },
-      {
-       "id": "store-1",
-       "kind": "store"
-      },
-      {
-       "id": "recall-2",
-       "kind": "recall"
-      },
-      {
-       "id": "store-2",
-       "kind": "store"
-      }
-     ]
-    }
-   },
-   {
-    "id": "ev-2",
-    "timestamp": 2000,
-    "type": "step_started",
-    "data": {
-     "step": "recall-1",
-     "parents": []
-    }
-   },
-   {
-    "id": "ev-3",
-    "timestamp": 3000,
-    "type": "recall",
-    "data": {
-     "topics": [
-      "upload",
-      "retry",
-      "deploy"
-     ],
-     "skipped": "no recall function"
-    }
-   },
-   {
-    "id": "ev-4",
-    "timestamp": 4000,
-    "type": "step_started",
-    "data": {
-     "step": "plan",
-     "parents": []
-    }
-   },
-   {
-    "id": "ev-5",
-    "timestamp": 5000,
-    "type": "turn_started",
-    "data": {
-     "step": "plan"
-    }
-   },
-   {
-    "id": "ev-6",
-    "timestamp": 6000,
-    "type": "engine_cost",
-    "data": {
-     "usd": 0.01
-    }
-   },
-   {
-    "id": "ev-7",
-    "timestamp": 7000,
-    "type": "turn_ended",
-    "data": {
-     "step": "plan",
-     "text": "reply 1\nREINS: done",
-     "cost": 0.01
-    }
-   },
-   {
-    "id": "ev-8",
-    "timestamp": 8000,
-    "type": "step_started",
-    "data": {
-     "step": "store-1",
-     "parents": []
-    }
-   },
-   {
-    "id": "ev-9",
-    "timestamp": 9000,
-    "type": "turn_started",
-    "data": {
-     "step": "store-1"
-    }
-   },
-   {
-    "id": "ev-10",
-    "timestamp": 10000,
-    "type": "engine_cost",
-    "data": {
-     "usd": 0.01
-    }
-   },
-   {
-    "id": "ev-11",
-    "timestamp": 11000,
-    "type": "turn_ended",
-    "data": {
-     "step": "store-1",
-     "text": "reply 2\nREINS: done",
-     "cost": 0.01
-    }
-   },
-   {
-    "id": "ev-12",
-    "timestamp": 12000,
-    "type": "store",
-    "data": {
-     "what": "decision",
-     "skipped": "no store function"
-    }
-   },
-   {
-    "id": "ev-13",
-    "timestamp": 13000,
-    "type": "step_started",
-    "data": {
-     "step": "recall-2",
-     "parents": []
-    }
-   },
-   {
-    "id": "ev-14",
-    "timestamp": 14000,
-    "type": "recall",
-    "data": {
-     "topics": [],
-     "skipped": "no recall function"
-    }
-   },
-   {
-    "id": "ev-15",
-    "timestamp": 15000,
-    "type": "step_started",
-    "data": {
-     "step": "store-2",
-     "parents": []
-    }
-   },
-   {
-    "id": "ev-16",
-    "timestamp": 16000,
-    "type": "turn_started",
-    "data": {
-     "step": "store-2"
-    }
-   },
-   {
-    "id": "ev-17",
-    "timestamp": 17000,
-    "type": "engine_cost",
-    "data": {
-     "usd": 0.01
-    }
-   },
-   {
-    "id": "ev-18",
-    "timestamp": 18000,
-    "type": "turn_ended",
-    "data": {
-     "step": "store-2",
-     "text": "reply 3\nREINS: done",
-     "cost": 0.01
-    }
-   },
-   {
-    "id": "ev-19",
-    "timestamp": 19000,
-    "type": "store",
-    "data": {
-     "what": "decisions",
-     "skipped": "no store function"
-    }
-   },
-   {
-    "id": "ev-20",
-    "timestamp": 20000,
-    "type": "run_finished",
-    "data": {}
-   }
-  ],
-  "receipt": {
-   "workflow": "pin4-mem",
-   "status": "done",
-   "totalTurns": 3,
-   "totalTimeMs": 19000,
-   "totalCostUsd": 0.03,
-   "gatesHeld": 0,
-   "guardRefusals": 0,
-   "readOnlyRefusals": 0,
-   "totalRefusals": 0,
-   "loopAttempts": 0,
-   "autoCardsFired": 0,
-   "liveCardsDelivered": 0,
-   "verifyResults": {
-    "passed": 0,
-    "failed": 0
-   },
-   "knowlRecalls": 0,
-   "knowlStores": 0,
-   "knowlSkipped": 4
-  },
-  "counter": 5,
-  "calls": [],
-  "seen": []
- },
- "runMemBoth": {
-  "status": "done",
-  "texts": [
-   "[Reins · playbook \"pin4-mem\" · step 2 of 5: plan]\n\nContext from Knowl:\n- ctx upload\n- ctx retry\n- ctx deploy\n\nplan it\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-   "[Reins · playbook \"pin4-mem\" · step 3 of 5: store]\n\nProvide a one-paragraph decision summary for \"decision\".\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-   "[Reins · playbook \"pin4-mem\" · step 5 of 5: store]\n\nProvide a one-paragraph decision summary for \"decisions\".\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n"
-  ],
-  "events": [
-   {
-    "id": "ev-1",
-    "timestamp": 1000,
-    "type": "run_started",
-    "data": {
-     "workflow": "pin4-mem",
-     "steps": [
-      {
-       "id": "recall-1",
-       "kind": "recall"
-      },
-      {
-       "id": "plan",
-       "kind": "phase",
-       "title": "plan"
-      },
-      {
-       "id": "store-1",
-       "kind": "store"
-      },
-      {
-       "id": "recall-2",
-       "kind": "recall"
-      },
-      {
-       "id": "store-2",
-       "kind": "store"
-      }
-     ]
-    }
-   },
-   {
-    "id": "ev-2",
-    "timestamp": 2000,
-    "type": "step_started",
-    "data": {
-     "step": "recall-1",
-     "parents": []
-    }
-   },
-   {
-    "id": "ev-3",
-    "timestamp": 3000,
-    "type": "recall",
-    "data": {
-     "topics": [
-      "upload",
-      "retry",
-      "deploy"
-     ],
-     "context": [
-      "ctx upload",
-      "ctx retry",
-      "ctx deploy"
-     ]
-    }
-   },
-   {
-    "id": "ev-4",
-    "timestamp": 4000,
-    "type": "step_started",
-    "data": {
-     "step": "plan",
-     "parents": []
-    }
-   },
-   {
-    "id": "ev-5",
-    "timestamp": 5000,
-    "type": "turn_started",
-    "data": {
-     "step": "plan"
-    }
-   },
-   {
-    "id": "ev-6",
-    "timestamp": 6000,
-    "type": "engine_cost",
-    "data": {
-     "usd": 0.01
-    }
-   },
-   {
-    "id": "ev-7",
-    "timestamp": 7000,
-    "type": "turn_ended",
-    "data": {
-     "step": "plan",
-     "text": "reply 1\nREINS: done",
-     "cost": 0.01
-    }
-   },
-   {
-    "id": "ev-8",
-    "timestamp": 8000,
-    "type": "step_started",
-    "data": {
-     "step": "store-1",
-     "parents": []
-    }
-   },
-   {
-    "id": "ev-9",
-    "timestamp": 9000,
-    "type": "turn_started",
-    "data": {
-     "step": "store-1"
-    }
-   },
-   {
-    "id": "ev-10",
-    "timestamp": 10000,
-    "type": "engine_cost",
-    "data": {
-     "usd": 0.01
-    }
-   },
-   {
-    "id": "ev-11",
-    "timestamp": 11000,
-    "type": "turn_ended",
-    "data": {
-     "step": "store-1",
-     "text": "reply 2\nREINS: done",
-     "cost": 0.01
-    }
-   },
-   {
-    "id": "ev-12",
-    "timestamp": 12000,
-    "type": "store",
-    "data": {
-     "what": "decision",
-     "summary": "reply 2"
-    }
-   },
-   {
-    "id": "ev-13",
-    "timestamp": 13000,
-    "type": "step_started",
-    "data": {
-     "step": "recall-2",
-     "parents": []
-    }
-   },
-   {
-    "id": "ev-14",
-    "timestamp": 14000,
-    "type": "recall",
-    "data": {
-     "topics": [],
-     "context": []
-    }
-   },
-   {
-    "id": "ev-15",
-    "timestamp": 15000,
-    "type": "step_started",
-    "data": {
-     "step": "store-2",
-     "parents": []
-    }
-   },
-   {
-    "id": "ev-16",
-    "timestamp": 16000,
-    "type": "turn_started",
-    "data": {
-     "step": "store-2"
-    }
-   },
-   {
-    "id": "ev-17",
-    "timestamp": 17000,
-    "type": "engine_cost",
-    "data": {
-     "usd": 0.01
-    }
-   },
-   {
-    "id": "ev-18",
-    "timestamp": 18000,
-    "type": "turn_ended",
-    "data": {
-     "step": "store-2",
-     "text": "reply 3\nREINS: done",
-     "cost": 0.01
-    }
-   },
-   {
-    "id": "ev-19",
-    "timestamp": 19000,
-    "type": "store",
-    "data": {
-     "what": "decisions",
-     "summary": "reply 3"
-    }
-   },
-   {
-    "id": "ev-20",
-    "timestamp": 20000,
-    "type": "run_finished",
-    "data": {}
-   }
-  ],
-  "receipt": {
-   "workflow": "pin4-mem",
-   "status": "done",
-   "totalTurns": 3,
-   "totalTimeMs": 19000,
-   "totalCostUsd": 0.03,
-   "gatesHeld": 0,
-   "guardRefusals": 0,
-   "readOnlyRefusals": 0,
-   "totalRefusals": 0,
-   "loopAttempts": 0,
-   "autoCardsFired": 0,
-   "liveCardsDelivered": 0,
-   "verifyResults": {
-    "passed": 0,
-    "failed": 0
-   },
-   "knowlRecalls": 2,
-   "knowlStores": 2,
-   "knowlSkipped": 0
-  },
-  "counter": 5,
-  "calls": [
-   [
-    "recall",
-    [
-     "upload",
-     "retry",
-     "deploy"
-    ]
-   ],
-   [
-    "store",
-    "decision",
-    "reply 2"
-   ],
-   [
-    "recall",
-    []
-   ],
-   [
-    "store",
-    "decisions",
-    "reply 3"
-   ]
-  ],
-  "seen": []
  },
  "runGates": {
   "status": "paused",
@@ -2082,14 +1422,6 @@
   {
    "ok": false,
    "error": "unknown tag \"if\""
-  },
-  {
-   "ok": false,
-   "error": "unknown tag \"recall\""
-  },
-  {
-   "ok": false,
-   "error": "unknown tag \"store\""
   }
  ],
  "catalogue": [
@@ -2139,8 +1471,6 @@
   "repeat",
   "if",
   "verify",
-  "recall",
-  "store",
   "model",
   "subagent",
   "end",
@@ -2150,6 +1480,17 @@
  "views": [
   {
    "kind": "gate",
+   "node": {
+    "family": "gate",
+    "menu": {
+     "label": "Check",
+     "hint": "Go on only when something is true"
+    },
+    "ports": {
+     "yes": "yes",
+     "no": "pauses for you"
+    }
+   },
    "order": 40,
    "colour": "gate",
    "fields": [],
@@ -2177,6 +1518,13 @@
   },
   {
    "kind": "if",
+   "node": {
+    "family": "gate",
+    "ports": {
+     "yes": "yes",
+     "no": "not yet"
+    }
+   },
    "order": 60,
    "colour": "loop",
    "group": "kids+else",
@@ -2194,54 +1542,6 @@
      "t": "approve"
     }
    }
-  },
-  {
-   "kind": "recall",
-   "order": 80,
-   "colour": "mem",
-   "icon": "round",
-   "fields": [
-    {
-     "key": "knowl",
-     "label": "Knowl",
-     "input": "text"
-    }
-   ],
-   "line": [
-    "recall from Knowl",
-    {
-     "field": "knowl"
-    }
-   ],
-   "card": {
-    "label": "recall",
-    "section": "Memory"
-   },
-   "fresh": {}
-  },
-  {
-   "kind": "store",
-   "order": 90,
-   "colour": "mem",
-   "icon": "round",
-   "fields": [
-    {
-     "key": "knowl",
-     "label": "Knowl",
-     "input": "text"
-    }
-   ],
-   "line": [
-    "store to Knowl",
-    {
-     "field": "knowl"
-    }
-   ],
-   "card": {
-    "label": "store",
-    "section": "Memory"
-   },
-   "fresh": {}
   }
  ]
 }

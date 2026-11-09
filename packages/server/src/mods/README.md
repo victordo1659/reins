@@ -386,3 +386,17 @@ This walks through `packages/server/test/fixtures/mods/toy-beep`, from install t
 7. **Import elsewhere.** On another machine, or with another `REINS_HOME`, open Settings > Providers and choose Import. The preview shows the same lines and the same hash, and nothing is registered yet. Press "Import without running its code" to install it as "needs trust", or "Trust and import" to run it at once.
 
 A data block needs the same steps, except the trust. `toy-ask` runs no code, so it has no prompt.
+
+## Agent look (agent-style mods)
+
+An `agent-style` mod is data only (no `main`; a manifest with code is refused). It says how agents are named and drawn:
+
+```json
+{ "reins": 1, "id": "my-look", "kind": "agent-style", "version": "1.0.0", "label": "My look",
+  "style": { "name": "{slug}-{n}", "palette": ["#5b8def", "#e0795a"], "cursor": { "shape": "M3 2L3 19L8 14Z", "label": "{name}" } } }
+```
+
+- `name` may use `{slug}` (the model, such as `sonnet-5-5`) and `{n}` (the agent's number). Nothing else in braces.
+- `palette` is 1 to 32 colours written `#rrggbb`. Agents take them in start order and wrap around.
+- `cursor.shape` is SVG path data in a 24 by 24 box; `cursor.label` may use `{name}`.
+- One style is in force. A mod you installed beats a bundled one; with two of the same source the lowest id wins. A mod with the id `agent-style-default` replaces the bundled look.

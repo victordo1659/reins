@@ -317,9 +317,9 @@ export interface ProviderView {
   label: string;
   defaultModel: string;
   defaultEffort: string;
-  efforts: Array<{ id: string; label: string }>;
+  efforts: Array<{ id: string; label: string; hint?: string }>;
   /** The curated models, in picker order. */
-  models: Array<{ id: string; label: string }>;
+  models: Array<{ id: string; label: string; hint?: string }>;
   catalog?: string;
   /** The manifest asks to be the default provider. */
   default?: boolean;
@@ -334,6 +334,13 @@ export interface ProviderView {
 export const defaultProviderOf = (views: ProviderView[], chosen: string): ProviderView | undefined =>
   views.find((p) => p.id === chosen) ?? views.find((p) => p.default) ?? views[0];
 
+/** Whether a provider can be used now, and the words for it: the one place that decides (the app only shows `words`). A missing key says so first, then the probe's own words. */
+export function readinessOf(probe: EngineProbe | undefined, facts: Pick<ProviderFacts, 'key' | 'keyEnv'> | undefined): { ready: boolean; words: string } {
+  if (facts?.key === 'missing') return { ready: false, words: `key missing: ${facts.keyEnv.length ? `set ${facts.keyEnv.join(' or ')} or add` : 'add'} a key` };
+  if (probe && !(probe.installed && probe.loggedIn)) return { ready: false, words: probe.problems.join(' ') || 'The engine is not ready.' };
+  return { ready: true, words: 'ready' };
+}
+
 /** Every installed provider, by id. */
 export const providerViews = (mods: Mods): ProviderView[] =>
   mods.registry.ids('provider').flatMap((id) => {
@@ -341,8 +348,8 @@ export const providerViews = (mods: Mods): ProviderView[] =>
     if (!m) return [];
     return [{
       id: m.id, label: m.label, defaultModel: m.defaultModel, defaultEffort: m.defaultEffort ?? '',
-      efforts: (m.efforts ?? []).map((e) => ({ id: e.id, label: e.label })),
-      models: m.models.map((x) => ({ id: x.id, label: x.label ?? x.id })),
+      efforts: (m.efforts ?? []).map((e) => ({ id: e.id, label: e.label, ...(e.hint ? { hint: e.hint } : {}) })),
+      models: m.models.map((x) => ({ id: x.id, label: x.label ?? x.id, ...(x.hint ? { hint: x.hint } : {}) })),
       ...(m.catalog ? { catalog: m.catalog } : {}),
       ...(m.default ? { default: true } : {}),
       prices: Object.fromEntries(m.models.flatMap((x) => (x.price ? [[x.id, { input: x.price.input, ...(x.price.cacheWrite !== undefined ? { cacheWrite: x.price.cacheWrite } : {}) }]] : []))),

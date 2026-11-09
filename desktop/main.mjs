@@ -33,8 +33,12 @@ async function start() {
   if (smoke) win.webContents.once('did-finish-load', async () => {
     const ok = await win.webContents.executeJavaScript(
       `new Promise((r) => { let n = 0; const t = setInterval(() => { if (document.querySelector('#root')?.children.length || ++n > 100) { clearInterval(t); r(n <= 100); } }, 200); })`);
-    console.log(ok ? 'SMOKE OK' : 'SMOKE FAIL: the UI did not render');
-    app.exit(ok ? 0 : 1);
+    let memory = ok;
+    if (ok) memory = await win.webContents.executeJavaScript(
+      `fetch('/api/memory', { headers: { authorization: 'Bearer ' + new URLSearchParams(location.hash.slice(1)).get('token') } })
+        .then((r) => r.json()).then((m) => !!m.backend && (m.lines ?? []).some((l) => /^Knowl used by Reins: bundled \\d+\\.\\d+\\.\\d+/.test(l.text))).catch(() => false)`);
+    console.log(!ok ? 'SMOKE FAIL: the UI did not render' : memory ? 'SMOKE OK' : 'SMOKE FAIL: memory');
+    app.exit(ok && memory ? 0 : 1);
   });
   win.on('closed', () => { win = undefined; stop(); });
   const code = await main([], {

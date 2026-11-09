@@ -18,8 +18,9 @@ export interface AgentRow {
   word?: string;   // a parallel task's state in a word: queued, running, needs you, done
 }
 
+const branchWords = (b: string | undefined) => (b ? `branch ${b}` : '');
 /** The second line of a row: where it works. A task is its own folder and branch, so the branch alone. */
-export const whereOf = (r: AgentRow): string => (r.role === 'task' ? [r.branch] : [folderName(r.project), r.branch, r.playbook]).filter(Boolean).join(' · ');
+export const whereOf = (r: AgentRow): string => (r.role === 'task' ? [branchWords(r.branch)] : [folderName(r.project), branchWords(r.branch), r.playbook]).filter(Boolean).join(' · ');
 
 const views = new WeakMap<Sess, RunView>();
 /** The run view of a session, worked out once per Sess object (a new row makes a new object). */

@@ -271,14 +271,4 @@ describe('decisions after Phase 2 review', () => {
     }
     expect(eng.receivedTexts.some((t) => /step 2 of 3/.test(t))).toBe(true); // the inner step reports its repeat
   });
-
-  it('a recall or store that could not run is a skip in the receipt, not a Knowl recall', async () => {
-    const eng = new FakeEngine([{ text: 'REINS: done' }, { text: 'decision text\nREINS: done' }]);
-    const run = new Run({ workflow: wf('## recall\nknowl: upload\n\n## store\nknowl: decision'), engine: eng });
-    await drive(run);
-    const r = receipt(run.getEvents());
-    expect(r.knowlRecalls).toBe(0);
-    expect(r.knowlStores).toBe(0);
-    expect(r.knowlSkipped).toBe(2);
-  });
 });

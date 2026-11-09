@@ -1,5 +1,5 @@
 // app.css is the design tokens' one home: the two themes, their contrast, and no colour typed outside them.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -84,10 +84,24 @@ describe('contrast', () => {
   }
 });
 
+// Every stylesheet of the app, not only app.css: a new component brings its own .css (plan D22).
+const sheets = (extra: Record<string, string> = {}): Record<string, string> => {
+  const dir = new URL('../src/', import.meta.url);
+  const out: Record<string, string> = {};
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.css'))) out[f] = readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  return { ...out, ...extra };
+};
+const leaks = (list: Record<string, string>) =>
+  Object.entries(list).flatMap(([file, text]) => rules(text).filter((r) => !isToken(r) && /#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(r.body)).map((r) => `${file}: ${r.sel}`));
+
 describe('no colour outside the tokens', () => {
-  it('has no hex or rgb() in a rule that is not a token block', () => {
-    const bad = all.filter((r) => !isToken(r) && /#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(r.body)).map((r) => r.sel);
-    expect(bad).toEqual([]);
+  it('has no hex or rgb() in a rule that is not a token block, in any stylesheet', () => {
+    expect(Object.keys(sheets())).toContain('app.css');
+    expect(leaks(sheets())).toEqual([]);
+  });
+  it('sees a colour typed in a stylesheet that is not app.css', () => {
+    expect(leaks(sheets({ 'planted.css': '.x { fill: #123456 }' }))).toEqual(['planted.css: .x']);
+    expect(leaks(sheets({ 'planted.css': ':root { --x: #123456 }' }))).toEqual([]);
   });
   it('has no hard-coded dark shade left behind', () => {
     for (const hex of ['#16171a', '#0e0f11', '#3a2f14', '#3a1a1a', '#2a2c31', '#2a2c32', '#50545f']) expect(css, hex).not.toContain(hex);

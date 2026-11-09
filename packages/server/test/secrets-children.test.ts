@@ -1,6 +1,7 @@
 // Spawn sites that do not belong to the Claude CLI child get the cleaned env (spec 8.4). child_process is wrapped so each call's options are seen.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeEngine, type Workflow } from '@reins/core';
+import type { MemoryFactory, Mods } from '../src/mods/types.js';
 
 const calls = vi.hoisted(() => [] as Array<{ fn: string; command: string; env: NodeJS.ProcessEnv | undefined; cwd?: string }>);
 vi.mock('node:child_process', async (orig) => {
@@ -23,6 +24,7 @@ const { pickFolder } = await import('../src/picker.js');
 const { killTree } = await import('../src/proc.js');
 const { Registry } = await import('../src/mods/registry.js');
 const { childEnv } = await import('../src/secrets.js');
+const { fakeMemory } = await import('./memory-fake.js');
 
 const KEY = 'sk-test-0123456789abcdef';
 const full = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DISPLAY: ':0', X_API_KEY: KEY, REINS_HOME: '/h' };
@@ -47,13 +49,24 @@ describe('spawn sites get the cleaned env', () => {
     for (const c of git) noKey(c.env);
   });
 
-  it('doctor.ts: the knowl check', async () => {
-    const mods = { mods: [], registry: new Registry(), problems: [], dispose() {} };
+  it("doctor.ts: the memory backend's helpers get the scrubbed env", async () => {
+    const mods = { mods: [{ id: 'fake', kind: 'memory', source: 'bundled', enabled: true }], registry: new Registry(), problems: [], dispose() {} } as unknown as Mods;
     mods.registry.register('provider', 'keyed', { manifest: { id: 'keyed', label: 'K', defaultModel: 'm', models: [], auth: { style: 'bearer', keyEnv: ['X_API_KEY'] } } });
-    await doctor(() => {}, mods, { env: full, home: process.cwd() });
-    const knowl = calls.filter((c) => c.command.startsWith('knowl'));
-    expect(knowl).toHaveLength(1);
-    noKey(knowl[0]!.env);
+    const factory: MemoryFactory = (host) => ({
+      ...fakeMemory().factory(host),
+      doctor: async () => {
+        host.spawnNode(['-e', '0'], { cwd: process.cwd(), env: host.helperEnv() }).on('error', () => {});
+        return ['fake ok'];
+      },
+    });
+    mods.registry.register('memory-impl', 'fake', factory);
+    const said: string[] = [];
+    await doctor((s) => said.push(s), mods, { env: full, home: process.cwd() });
+    expect(said.some((s) => /^memory\s+fake ok$/.test(s))).toBe(true);
+    const spawned = calls.filter((c) => c.fn === 'spawn');
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]!.command).toBe(process.execPath);
+    noKey(spawned[0]!.env);
   });
 
   it('picker.ts: the dialog process', async () => {

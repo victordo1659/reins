@@ -52,7 +52,7 @@ describe('feed: plain thread', () => {
     const k = (f.pieces[1] as Extract<Piece, { type: 'turn' }>).knot;
     expect(k).toMatchObject({ state: 'failed', why: 'x' });
     expect(k.beads.map((r) => r.type)).toEqual(['engine']);
-    expect(knotLine(k)).toBe('Turn 1 · failed (x)');
+    expect(knotLine(k)).toBe('Turn 1 · failed (x) · 1 s');
   });
 
   it('a question never opens a turn: loose with no open turn, a bead of the open turn otherwise', () => {
@@ -246,6 +246,32 @@ describe('feed: cards', () => {
   });
 });
 
+describe('feed: a run that finished stays done', () => {
+  const steps = [{ id: 'repeat-1', kind: 'repeat' }, { id: 'fix', kind: 'phase', title: 'fix' }, { id: 'try', kind: 'phase', title: 'try' }];
+  const finished = () => [started(steps), ss('repeat-1'), ss('fix', ['repeat-1']), row('turn_ended', { step: 'fix', cost: 0.01 }), ss('try', ['repeat-1']), row('turn_ended', { step: 'try', cost: 0.01 }), row('run_finished', {}), row('receipt', { status: 'done' })];
+  const states = (f: Feed) => knots(lone(f)).map((k) => [k.step, k.state]);
+
+  it('a draft row the finished run leaves behind (it carries the run id) does not reopen it: every step is done', () => {
+    reset();
+    const f = run([...finished(), row('draft', { id: 'd_1', what: 'workflow', title: 'fix-the-discount', by: 'auto' })]);
+    expect(states(f)).toEqual([['repeat-1', 'done'], ['fix', 'done'], ['try', 'done']]);
+    expect(lone(f).state).toBe('done');
+  });
+
+  it('the same without the extra row, and a run that was stopped still ends stopped', () => {
+    reset();
+    expect(states(run(finished()))).toEqual([['repeat-1', 'done'], ['fix', 'done'], ['try', 'done']]);
+    reset();
+    const stopped = [started(steps), ss('repeat-1'), ss('fix', ['repeat-1']), row('run_stopped', {}), row('receipt', { status: 'stopped' })];
+    expect(states(run(stopped)).at(-1)).toEqual(['fix', 'stopped']);
+  });
+
+  it('a later step of a stopped run (a resume) still reopens it', () => {
+    reset();
+    const resumed = [started(steps), ss('repeat-1'), ss('fix', ['repeat-1']), row('run_stopped', {}), row('run_resumed', {}), ss('try', ['repeat-1'])];
+    expect(states(run(resumed)).at(-1)).toEqual(['try', 'stopped']);
+  });
+});
 describe('feed: words', () => {
   it('knotLine', () => {
     expect(knotLine(knot())).toBe('plan · done in 12 s · $0.0641 · used Read');
@@ -254,7 +280,7 @@ describe('feed: words', () => {
     expect(knotLine(knot({ end: 65_000, cost: 0, tools: { count: 0 }, state: 'failed' }))).toBe('plan · failed · 1m 05s');
     expect(knotLine(knot({ pass: 2 }))).toBe('plan · done in 12 s · $0.0641 · used Read · 2nd time');
     expect(knotLine(knot({ state: 'running', end: undefined, cost: 0, tools: { count: 0 } }))).toBe('plan · running');
-    expect(knotLine(knot({ type: 'turn', title: 'Turn 1', step: undefined, cost: 0.0641 }))).toBe('Turn 1 · done · $0.0641');
+    expect(knotLine(knot({ type: 'turn', title: 'Turn 1', step: undefined, cost: 0.0641 }))).toBe('Turn 1 · done · 12 s · $0.0641');
   });
 
   it('knotName carries the id when the title differs, the earlier-run suffix, and is unique inside a strand', () => {

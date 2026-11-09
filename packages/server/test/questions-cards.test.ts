@@ -270,9 +270,9 @@ describe('the served conditions and cards', () => {
       const { t, ...view } = c;
       expect(view, t).toEqual(JSON.parse(JSON.stringify(mods.registry.get('cond-view', t))));
     }
-    expect(s.conds.find((c) => c.t === 'cmd')).toEqual({ t: 'cmd', label: 'command passes', fresh: { t: 'cmd', cmd: 'npm run lint' }, param: { key: 'cmd', look: 'code' } });
+    expect(s.conds.find((c) => c.t === 'cmd')).toEqual({ t: 'cmd', label: 'command passes', menu: { label: 'A command passes', hint: 'Like your tests', top: true }, fresh: { t: 'cmd', cmd: 'npm run lint' }, param: { key: 'cmd', look: 'code' } });
     expect(s.conds.find((c) => c.t === 'review')?.param).toEqual({ key: 'q', look: 'str', optional: true });
-    expect(s.conds.find((c) => c.t === 'approve')).toEqual({ t: 'approve', label: 'you approve', fresh: { t: 'approve' } });
+    expect(s.conds.find((c) => c.t === 'approve')).toEqual({ t: 'approve', label: 'you approve', menu: { label: 'You approve', hint: 'It pauses and shows you the result', top: true }, gateOnly: true, fresh: { t: 'approve' } });
     expect(s.cards).toEqual([{ kind: 'guard', section: 'Guards', add: 'Add guard' }]);
     expect(s.problems).toEqual([]);
   });

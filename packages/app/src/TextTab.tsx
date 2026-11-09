@@ -1,29 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Diagnostic, StepKind, Workflow } from '@reins/core';
-import { addStep, deleteSteps, newId, setCond } from './blocks.js';
+import type { TemplateInfo } from '@reins/server/safety-types.js';
+import { addStep, newId } from './blocks.js';
+import { deleteKeeping } from './checkKind.js';
 import { stepHook } from './commandBar.js';
 import { FULL, pruneLayout, removeLoose, STATE_MAX, stateBytes } from './arrange.js';
 import { stepIds, stepKey, withoutNested, type Key } from './selection.js';
-import { freshCond } from './condKinds.js';
 import { ApiError, get, post, put } from './api.js';
-import type { Density } from './fold.js';
-import { restoreFile, restoreStep, type CanvasView, type EditorState, type Layout, type Tab } from './editorState.js';
+import { stopSession } from './RunLine.js';
+import { TimingCtx } from './timeChips.js';
+import { CODE_TAB, restoreFile, restoreStep, skipPreview, type CanvasView, type EditorState, type Got, type Layout, type Tab } from './editorState.js';
 import { headingColour, highlight, lineOffset } from './highlight.js';
 import { emptyHistory, push, redo, undo } from './history.js';
 import type { Sess } from './state.js';
 import { firstRowOf, PHASE, sameSteps, type RunView } from './runState.js';
 import type { Actions } from './rows.js';
-import { BlockPanel, WorkflowPanel } from './BlockPanel.js';
+import { Inspector } from './Inspector.js';
+import { blocked, newErrors, newWarnings } from './safety.js';
 import { flatSteps } from './canvas.js';
-import { KINDS } from './canvasKinds.js';
-import { Workspace, type EditOpts } from './Workspace.js';
-import { Palette } from './Palette.js';
-import { Pop } from './Pop.js';
+import { Canvas } from './CanvasView.js';
+import { DiscCtx } from './NodeFace.js';
 import { endedLine, lineStates, scopeGroups } from './playbookShell.js';
 import { Icon } from './icons.js';
 import { ShareButton, shareName } from './ShareWorkflow.js';
-import type { Start } from './useDrag.js';
 import { ENDED, StatusCtx } from './StepChips.js';
 import { asked } from './liveLog.js';
 import { EARLIER } from './FeedView.js';
@@ -36,14 +36,19 @@ interface Preview {
   for?: string; // the text this preview was made for
 }
 
+export type EditOpts = { lay?: (l: Layout) => Layout; then?: (applied: boolean) => void; structural?: true };
+
+/** The templates New playbook offers: all of them, Blank (order 0) first. A broken one is listed and cannot be picked. */
+export const templateChoices = (list: TemplateInfo[]): Array<{ id: string; label: string; title: string; disabled: boolean }> =>
+  [...list].sort((a, b) => a.order - b.order).map((t) => ({ id: t.id, label: t.label, title: t.broken ?? t.description, disabled: t.broken !== undefined }));
+export const templateUrl = (id: string, name: string): string => `/api/templates/${encodeURIComponent(id)}?name=${encodeURIComponent(name)}`;
+const BLANK = 'template-blank';
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const WAIT = 'Still applying the last change. Try again.';
 // the panel's Delete button goes away with the block, so the focus goes back to the workspace
 const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElement>('.sx-view')?.focus({ preventScroll: true }); };
-const template = (name: string) =>
-  `---\nreins: 1\nname: ${name}\nbudget: { turns: 10, minutes: 30 }\nalways: []\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n`;
 
-export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss }: {
+export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss, modelPicker }: {
   slot: HTMLElement | null; // the Playbooks sidebar: the list of playbooks is drawn into it
   problems?: HTMLElement | null; // the status bar's place for the problem count
   view: Exclude<Tab, 'chat'>; onView: (t: Exclude<Tab, 'chat'>) => void;
@@ -51,6 +56,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   reveal?: { runId: string; id: string; n: number }; onRevealed: () => void; onChat: (step?: string) => void;
   starting?: string; following: boolean; setFollowing(on: boolean): void; // Chat holds both: the words of a Run in flight or refused, and Follow, so neither is lost on a trip to Chat to answer
   dismissed?: string; onDismiss(runId?: string): void;
+  modelPicker?: ReactNode; // Chat's own model picker, drawn as the first row of Start's panel
 }) {
   const base = `/api/sessions/${sess.id}`;
   const [list, setList] = useState<Listed[]>([]);
@@ -61,8 +67,6 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   const [stepId, setStepId] = useState<string | undefined>();
   const [lay, setLay] = useState<Layout>({});
   const [sels, setSels] = useState<Set<Key>>(new Set());
-  const [density, setDensity] = useState(restore?.density); // saved per project; neither Compact nor Expanded is the normal look
-  const dense = (d: Density) => { const n = density === d ? undefined : d; setDensity(n); onState({ density: n }); };
   const [titleSel, setTitleSel] = useState(false); // the stack's title is selected: its panel (task, budget, always) shows
   // the selection follows the primary step; a multi-selection survives edits, minus steps that no longer exist
   useEffect(() => {
@@ -76,6 +80,13 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   }, [stepId, prev?.workflow, lay.loose]);
   const [name, setName] = useState('');
   const [naming, setNaming] = useState(false);   // the New playbook row is an input while a name is typed
+  const [templates, setTemplates] = useState<TemplateInfo[]>([]);
+  const [tpl, setTpl] = useState(BLANK);
+  useEffect(() => {
+    if (!naming) return;
+    setTpl(BLANK);
+    get<{ templates: TemplateInfo[] }>('/api/templates').then((r) => setTemplates(r.templates), () => undefined);
+  }, [naming]);
   const [probOpen, setProbOpen] = useState(false);   // the problems list hangs under the toolbar (always in Code)
   const [msg, setMsg] = useState('');
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -94,7 +105,6 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   // The stored per-workflow view. A ref, so two writes in one tick (a camera and a layout) never overwrite each other.
   const canvas = useRef(restore?.canvas);
   const hist = useRef(emptyHistory()); // lives here, so it is gone after a reload and after the Chat tab unmounts this
-  const press = useRef<Start | undefined>(undefined); // the workspace's drag engine, for the palette beside it
   const setView = (path: string, patch: Partial<CanvasView>) => {
     canvas.current = { ...canvas.current, [path]: { ...canvas.current?.[path], ...patch } };
     onState({ canvas: canvas.current });
@@ -144,7 +154,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     if (file === null) return;
     let stale = false;
     // an edit's own reply was this text's preview already; asking again would only re-sync every draft field under the user's typing
-    if (got.current?.file === file && got.current.text === text && got.current.step === stepId) return;
+    if (skipPreview(got.current, file, text, stepId, prev?.for)) return;
     const t = setTimeout(() => {
       post<Preview>(`${base}/preview`, { text, path: file, ...(stepId ? { stepId } : {}) }).then((p) => {
         if (stale) return;
@@ -169,7 +179,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   textRef.current = text;
   layRef.current = lay;
   const busy = useRef(false);
-  const got = useRef<{ file: string; text: string; step?: string }>(undefined); // what the last edit reply already previewed
+  const got = useRef<Got>(undefined); // what the last edit reply already previewed
   const saveAfter = useRef(false); // Ctrl+S while a draft was committing: save the text that edit produces
   const confirmed = useRef(new Set<string>());
   // Canvas edits go model -> server print -> this same buffer. One at a time; a reply for another file or text is dropped.
@@ -178,6 +188,8 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     const sent = (() => {
       if (file === null || !prev?.workflow) return false;
       if (busy.current || prev.for !== text) { setMsg(WAIT); return false; }
+      const stop = o?.structural ? blocked(prev.diagnostics) : undefined; // a file that already has an error takes no structural edit
+      if (stop) { setMsg(stop); return false; }
       if (prev.reformats && !confirmed.current.has(file)) {
         if (!window.confirm('Editing in Visual or with the Budget form reformats this playbook file. Comments, unknown lines, frontmatter comments and unknown keys, and custom order are not kept. Continue?')) return false;
         confirmed.current.add(file);
@@ -186,10 +198,15 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
       if (next === prev.workflow) return false; // a no-op edit sends nothing
       if (o?.lay && tooBig(o.lay(lay))) { setMsg(FULL); return false; }
       busy.current = true;
-      const at = { file, text, lay, prev };
+      if (o?.structural) setMsg('');
+      const at ={ file, text, lay, prev };
       post<Preview>(`${base}/preview`, { path: file, workflow: next, ...(stepId ? { stepId } : {}) })
         .then((r) => {
           if (fileRef.current !== at.file || textRef.current !== at.text || r.text === undefined) { saveAfter.current = false; return o?.then?.(false); }
+          if (o?.structural) { // only a new error refuses; a new warning applies and its words go in the note
+            const bad = newErrors(at.prev.diagnostics, r.diagnostics);
+            if (bad.length) { saveAfter.current = false; setMsg(`Not applied: ${bad[0]}`); return o.then?.(false); }
+          }
           const laid = o?.lay ? o.lay(layRef.current) : layRef.current;
           const after = r.workflow ? pruneLayout(laid, r.workflow) : laid; // the place of a step that is no longer free goes
           hist.current = push(hist.current, { before: { text: at.text, lay: at.lay, prev: at.prev }, after: { text: r.text, lay: after, prev: { ...r, for: r.text } } });
@@ -197,6 +214,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
           setText(r.text);
           setPrev({ ...r, for: r.text });
           setLay(after);
+          if (o?.structural) { const warned = newWarnings(at.prev.diagnostics, r.diagnostics); if (warned.length) setMsg((m) => [m, ...warned].filter(Boolean).join(' ')); }
           o?.then?.(true);
           if (saveAfter.current) { saveAfter.current = false; void save(r.text); }
         })
@@ -235,7 +253,19 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   const del = (keys: Key[], then?: (applied: boolean) => void) => {
     const ids = stepIds(keys), parked = keys.filter((k) => k.startsWith('l:')).map((k) => k.slice(2));
     if (!ids.length) { then?.(setLayout((l) => removeLoose(l, parked))); return; }
-    if (edit((w) => deleteSteps(w, ids), { lay: (l) => removeLoose(l, parked), then }) && stepId !== undefined && ids.includes(stepId)) setStepId(undefined);
+    // a Check that holds steps is unwrapped (its steps stay); what stays and what links went is said in the note, a refusal in the same place
+    let said = '', refused = false;
+    const sent = edit((w) => {
+      const r = deleteKeeping(w, ids);
+      if ('refused' in r) { said = r.refused; refused = true; return w; }
+      said = r.note;
+      return r.w;
+    }, { lay: (l) => removeLoose(l, parked), structural: true, then: (ok) => {
+      then?.(ok);
+      if (ok && said) setMsg((m) => [m, said].filter(Boolean).join(' '));
+      else if (refused) setMsg(said);
+    } });
+    if (sent && stepId !== undefined && ids.includes(stepId)) setStepId(undefined);
   };
   useEffect(() => {
     if (sels.size > 1) setMsg((m) => (m === '' || /blocks selected\.$/.test(m) ? `${sels.size} blocks selected.` : m));
@@ -266,7 +296,8 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     const rel = `.reins/workflows/${name}.reins.md`;
     try {
       if (!leave()) return;
-      await put(`${base}/workflow`, { path: rel, text: template(name), create: true });
+      const made = await get<{ text: string }>(templateUrl(tpl, name));
+      await put(`${base}/workflow`, { path: rel, text: made.text, create: true });
       setName('');
       setNaming(false);
       await refresh();
@@ -344,14 +375,6 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   const visual = view !== 'text';
   const sel = stepId && prev?.workflow ? flatSteps(prev.workflow.steps).find((s) => s.id === stepId) : undefined;
 
-  // The slot is checked before edit(): a declined rewrite confirm or a busy editor must not show this note.
-  const cond = (t: string) => {
-    if (!sel || !KINDS[sel.kind]?.line.includes('cond')) return setMsg('Select a wait until, repeat until or if block first.');
-    if (sel.cond && 'a' in sel.cond) return setMsg('This condition has and / or / not: drop a card on one part of it, or edit it in Code.');
-    const fresh = freshCond(t);
-    if (fresh) edit((w) => setCond(w, sel.id, [], fresh));
-  };
-
   const fileName = file === null ? '' : file.split(/[\\/]/).at(-1);
   // clean: a short word in the toolbar; with problems: the list hangs under the toolbar (css)
   const diagnostics = (
@@ -363,7 +386,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     </ul>
   );
   const states = useMemo(() => (showStatus && prev?.workflow ? lineStates(flatSteps(prev.workflow.steps), run.steps) : new Map<number, string>()), [showStatus, prev?.workflow, run.steps]);
-  const onTitle = (e: SyntheticEvent) => e.target instanceof Element && e.target.closest('.sx-hat > b') !== null;
+  const onTitle = (e: SyntheticEvent) => e.target instanceof Element && e.target.closest('.cv-start') !== null;
   const pickTitle = () => { setSels(new Set()); setStepId(undefined); setTitleSel(true); };
 
   const problemCount = file !== null ? prev?.diagnostics.length ?? 0 : 0;
@@ -378,7 +401,12 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
           {naming ? (
             <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
               <input aria-label="Playbook name" placeholder="name" autoFocus value={name} onChange={(e) => setName(e.target.value)}
-                onBlur={() => { if (!name) setNaming(false); }} onKeyDown={(e) => { if (e.key === 'Escape') { setName(''); setNaming(false); } }} />
+                onBlur={(e) => { if (!name && !(e.relatedTarget instanceof HTMLSelectElement)) setNaming(false); }} onKeyDown={(e) => { if (e.key === 'Escape') { setName(''); setNaming(false); } }} />
+              {templates.length > 1 && (
+                <select aria-label="Template" value={tpl} onChange={(e) => setTpl(e.target.value)}>
+                  {templateChoices(templates).map((c) => <option key={c.id} value={c.id} disabled={c.disabled} title={c.title}>{c.label}</option>)}
+                </select>
+              )}
             </form>
           ) : <button className="item" onClick={() => setNaming(true)}><Icon name="plus" />New playbook</button>}
           {scopeGroups(list).map((g) => (
@@ -399,19 +427,10 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
         </div>, slot)}
       <section className="editor">
         <div className="ebar">
-          {file !== null && visual && prev?.workflow && (
-            <Pop icon="plus" text="Add step" label="Add step" role="dialog">{(close) => <Palette onAdd={add} onCond={cond} press={press} close={close} />}</Pop>
-          )}
           <div className="seg" role="tablist" aria-label="Playbook view">
             <button role="tab" aria-selected={view === 'blocks'} onClick={() => onView('blocks')}>Visual</button>
-            <button role="tab" aria-selected={view === 'text'} onClick={() => onView('text')}>Code</button>
+            <button role="tab" aria-selected={view === 'text'} onClick={() => onView('text')}>{CODE_TAB}</button>
           </div>
-          {visual && (
-            <div className="seg" role="group" aria-label="How much each step shows">
-              <button aria-pressed={density === 'compact'} onClick={() => dense('compact')}>Compact</button>
-              <button aria-pressed={density === 'full'} onClick={() => dense('full')}>Expanded</button>
-            </div>
-          )}
           {file !== null && <><b className="sx-wfname" title={fileName}>{fileName}</b>{dirty && <span className="dirty" title="Unsaved changes" role="img" aria-label="unsaved changes"> ●</span>}</>}
           <span className="grow" />
           {words && <span className="sx-ended-words" role={run.live || run.open.length > 0 ? undefined : 'status'} title={words}>{words}</span>}
@@ -440,20 +459,23 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                 }}>
                 <StatusCtx.Provider value={{ status: run.steps, show: showStatus, ended, ...(run.thinking !== undefined ? { thinking: run.thinking } : {}),
                   ...(showStatus && run.live ? { live: { stepOf: run.stepOf, open: run.open, current: run.current, asking: asked(run.open, run.current), sess, answer: act.answer, onChat } } : {}) }}>
-                  <Workspace key={file} density={density} w={prev.workflow} steps={prev.steps} diags={prev.diagnostics} text={prev.for ?? text} sel={sels} primary={stepId}
-                    rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} press={press} cam={canvas.current?.[file]?.cam} lay={lay}
-                    onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onLayout={setLayout} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
+                  <DiscCtx.Provider value={sessionModel?.label.replace(/ \(session\)$/, '')}>
+                  <TimingCtx.Provider value={{ rows: sess.rows, live: run.live }}>
+                  <Canvas key={file} w={prev.workflow} sel={sels} primary={stepId} cam={canvas.current?.[file]?.cam} lay={lay}
+                    onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
                     onFollow={showStatus && run.live ? setFollowing : undefined} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
+                  </TimingCtx.Provider>
+                  </DiscCtx.Provider>
                 </StatusCtx.Provider>
                 {sels.size > 1 ? (
                   <aside className="bpanel" aria-label="Selection panel">
                     <h3>{sels.size} blocks selected</h3>
                     <button className="danger" onClick={() => del([...withoutNested(prev.workflow!, sels)], toWorkspace)}>Delete</button>
                   </aside>
-                ) : sel ? <BlockPanel key={sel.id} step={sel} all={flatSteps(prev.workflow.steps)} cond={prev.steps.find((s) => s.id === sel.id)?.cond}
-                  turn={prev.turn} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onShowInChat={ran(sel.id) ? () => onChat(sel.id) : undefined} onDelete={() => del([stepKey(sel.id)], toWorkspace)} onEditInText={() => { pendingLine.current = sel.pos?.line ?? 1; onView('text'); }} />
-                  : [...sels].some((k) => k.startsWith('l:')) ? <aside className="bpanel" aria-label="Loose block"><p className="hint">Loose block: not part of the playbook, never runs. Drag it into the script to use it.</p></aside>
-                  : titleSel ? <WorkflowPanel w={prev.workflow} rev={prev} onEdit={edit} /> : null}
+                ) : sel ? <Inspector key={sel.id} w={prev.workflow} onNote={setMsg} step={sel} all={flatSteps(prev.workflow.steps)} cond={prev.steps.find((s) => s.id === sel.id)?.cond}
+                  turn={prev.turn} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} sess={sess} onStop={() => { stopSession(sess, setMsg); }} onEdit={edit} onShowInChat={ran(sel.id) ? () => onChat(sel.id) : undefined} onDelete={() => del([stepKey(sel.id)], toWorkspace)} onEditInText={() => { pendingLine.current = sel.pos?.line ?? 1; onView('text'); }} />
+                  : [...sels].some((k) => k.startsWith('l:')) ? <aside className="bpanel" aria-label="Loose block"><p className="hint">Not connected: this block is not part of the playbook and never runs. Ctrl+Z puts it back; Delete removes it.</p></aside>
+                  : titleSel ? <Inspector w={prev.workflow} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onNote={setMsg} modelPicker={modelPicker} onEditInText={() => { pendingLine.current = 1; onView('text'); }} /> : null}
               </div>
             )}
             {view === 'text' && <div className="ed">

@@ -1,7 +1,7 @@
 import { hasHiddenChars, showText } from '@reins/core';
 import type { CatalogModel } from './catalog.js';
 
-export interface PickerModel { id: string; label: string; window?: number }
+export interface PickerModel { id: string; label: string; window?: number; price?: { input: number; output?: number }; released?: string; hint?: string }
 
 export type ParsedModel = { provider: string; model: string };
 
@@ -33,16 +33,24 @@ export function parseModel(name: string, sessionProvider: string, installed: (id
  * then catalog extras: tool-call models, no dated ids (`-YYYYMMDD`), newest first, the whole list at most `limit` long
  * (the provider's own models are never cut). `window` is the catalog's context size.
  * `live` is the provider's own list (spec 7.2): its ids not already curated come after the curated models, before the catalog extras, all cut to `limit`.
+ * A price is the provider table's input price, else the catalog's input and output price; `released` is the catalog's; `hint` is the manifest's (spec 8.4).
  * ponytail: the picker can list an id the CLI rejects; a switch whose first reply fails is undone (session.ts).
  */
-export function listModels(provider: { models: Array<{ id: string; label?: string }> }, catalog: CatalogModel[], limit: number, live: readonly string[] = []): PickerModel[] {
+export function listModels(provider: { models: Array<{ id: string; label?: string; hint?: string }>; prices?: Record<string, { input: number }> }, catalog: CatalogModel[], limit: number, live: readonly string[] = []): PickerModel[] {
   // A catalog entry whose id holds a hidden character is not listed; every label shown is written out (the one escape, `showText`).
   catalog = catalog.filter((m) => !hasHiddenChars(m.id));
   const known = new Map(catalog.map((m) => [m.id, m]));
-  const withWindow = (id: string, label: string): PickerModel => {
-    const window = known.get(id)?.context;
-    const shown = showText(label);
-    return window === undefined ? { id, label: shown } : { id, label: shown, window };
+  const shape = (id: string, label: string, hint?: string): PickerModel => {
+    const k = known.get(id);
+    const table = provider.prices?.[id];
+    const price = table ? { input: table.input } : k?.price ? { input: k.price.input, output: k.price.output } : undefined;
+    return {
+      id, label: showText(label),
+      ...(k?.context === undefined ? {} : { window: k.context }),
+      ...(price ? { price } : {}),
+      ...(k?.released ? { released: k.released } : {}),
+      ...(hint ? { hint: showText(hint) } : {}),
+    };
   };
   const have = new Set(provider.models.map((m) => m.id));
   const fromLive = live.filter((id) => !have.has(id)).slice(0, Math.max(0, limit - provider.models.length));
@@ -51,5 +59,5 @@ export function listModels(provider: { models: Array<{ id: string; label?: strin
     .filter((m) => m.toolCall === true && !/-\d{8}$/.test(m.id) && !have.has(m.id))
     .sort((a, b) => (b.released ?? '').localeCompare(a.released ?? ''))
     .slice(0, Math.max(0, limit - provider.models.length - fromLive.length));
-  return [...provider.models.map((m) => withWindow(m.id, m.label ?? m.id)), ...fromLive.map((id) => withWindow(id, id)), ...extras.map((m) => withWindow(m.id, m.label))];
+  return [...provider.models.map((m) => shape(m.id, m.label ?? m.id, m.hint)), ...fromLive.map((id) => shape(id, id)), ...extras.map((m) => shape(m.id, m.label))];
 }

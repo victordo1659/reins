@@ -1,4 +1,5 @@
 import type { JobState } from '@reins/server/job-queue.js';
+import type { PointChoice, RestorePreview } from '@reins/server/safety-types.js';
 import type { Changes } from './changes.js';
 import type { ParallelView, RunSpec } from './parallel.js';
 
@@ -45,8 +46,18 @@ export const answerQuestion = (id: string, questionId: string, answer: string) =
 export const readBranch = (id: string) => get<{ branch?: string }>(`/api/sessions/${id}/branch`).then((r) => r.branch);
 export const readChanges = (id: string) => get<Changes>(`/api/sessions/${id}/changes`);
 export const readDiff = (id: string, file: string) => get<{ diff: string; truncated?: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}`);
+export const readFileText = (id: string, file: string) => get<{ text: string } | { over: true; size: number } | { binary: true } | { gone: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}&text=1`);
 export const parallelRuns =() => get<{ runs: ParallelView[] }>('/api/parallel').then((r) => r.runs);
 export const jobState = () => get<JobState>('/api/jobs');
+export const choosePoint = (id: string, point: string, to: 'kept' | 'revised') => post(`/api/sessions/${id}/choose`, { point, to });
+export const previewRestore = (id: string, point: string, to: 'before' | 'undo') => get<RestorePreview>(`/api/sessions/${id}/restore?point=${encodeURIComponent(point)}&to=${to}`);
+/** One file of a preview, as it changed since the target (Restore reverses it). */
+export const restorePatch = (id: string, point: string, to: 'before' | 'undo', file: string) => get<{ patch: string; truncated?: true }>(`/api/sessions/${id}/restore?point=${encodeURIComponent(point)}&to=${to}&file=${encodeURIComponent(file)}`);
+export const applyRestore = (id: string, b: { point: string; to: 'before' | 'undo'; current: string }) => post<{ choice: PointChoice; words?: string }>(`/api/sessions/${id}/restore`, b);
+export const pointPatch = (id: string, point: string, file: string) => get<{ patch: string; truncated?: true }>(`/api/sessions/${id}/points?point=${encodeURIComponent(point)}&file=${encodeURIComponent(file)}`);
+export const checkNow = (id: string, point: string) => post(`/api/sessions/${id}/check`, { point });
+export const saveChatDraft = (cwd: string, sessionId: string, upTo: number) => post<{ draft: { id: string } }>('/api/drafts', { cwd, sessionId, upTo });
+export const noteDraft = (cwd: string, sessionId: string, noteFrom: number) => post<{ draft: { id: string } }>('/api/drafts', { cwd, sessionId, noteFrom });
 export const answerJob = (id: string, answer: 'start' | 'wait') => post('/api/jobs/answer', { id, answer });
 export const stopAll = (id: string) => post<{ stopped: string[]; idle: string[] }>(`/api/parallel/${id}/stop`);
 export const resumeAll = (id: string) => post<{ results: unknown }>(`/api/parallel/${id}/resume`);

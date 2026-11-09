@@ -1,0 +1,8 @@
+{
+  "Bash": "Run a command: {command}",
+  "PowerShell": "Run a command: {command}",
+  "Edit": "Change the file {file_path}",
+  "Write": "Write the file {file_path}",
+  "WebFetch": "Read the web page {url}",
+  "WebSearch": "Search the web for {query}"
+}

@@ -1,9 +1,27 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { showText } from '../../core/src/display.js';
+import type { ParallelTiming } from '../../server/src/timings.js';
+import { get } from './api.js';
+import { clock } from './liveLog.js';
 import { PHASE_BADGE, countWords, groupControls, mergeWords, parallelGroups, waveLines, type ParallelView } from './parallel.js';
 import type { Sess, State } from './state.js';
+import { money } from './unknown.js';
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
+
+/** Wall time against the work in it, and the wait for free slots. The route spans sessions, so it is fetched again when any task's rows move (`seen`). */
+export const timeWords = (t: ParallelTiming): string =>
+  [`${clock(t.wallMs)} wall`, `${clock(t.workMs)} of work`, t.queuedMs > 0 ? `waited ${Math.round(t.queuedMs / 1000)} s for a free slot` : ''].filter(Boolean).join(', ');
+
+function GroupTime({ id, seen }: { id: string; seen: number }) {
+  const [t, setT] = useState<ParallelTiming>();
+  useEffect(() => {
+    let live = true;
+    get<ParallelTiming>(`/api/parallel/${encodeURIComponent(id)}/timings`).then((r) => { if (live) setT(r); }, () => {});
+    return () => { live = false; };
+  }, [id, seen]);
+  return t && t.started !== undefined ? <p className="counts" title="Wall time and the work in it">{timeWords(t)}</p> : null;
+}
 
 /** The panel of a parallel run, above its tasks on the Agents board: its counts, cost, group controls and cap. `item` (optional) lists the tasks' sessions under it. */
 export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, onCap, onMerge, onClean }: {
@@ -21,8 +39,9 @@ export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, o
             {g.run.approve === 'fence' && <p className="approve">auto-approve: fence</p>}
             {g.run.job && g.run.job.words !== '' && <pre className="words">{showText(g.run.job.words, { lines: true })}</pre>}
             {counts !== '' && <p className="counts">{counts}</p>}
+            <GroupTime id={g.run.id} seen={g.sessions.reduce((n, s) => n + s.lastSeq, 0)} />
             {waveLines(g.run).map((l) => <p key={l} className="counts">{showText(l)}</p>)}
-            <p className={g.over ? 'cost over' : 'cost'}>{`${g.costUnknown ? 'at least ' : ''}${usd(g.cost)}${g.cap !== undefined ? ` of ${usd(g.cap)}` : ''}`}</p>
+            <p className={g.over ? 'cost over' : 'cost'}>{`${g.costUnknown ? 'at least ' : ''}${money(g.cost)}${g.cap !== undefined ? ` of ${usd(g.cap)}` : ''}`}</p>
             {Object.values(c).some(Boolean) && (
               <div className="actions">
                 {c.stop && <button onClick={() => { if (window.confirm(`Stop all ${g.sessions.length} tasks? Their worktrees are kept.`)) onStopAll(g.run.id); }}>Stop all</button>}

@@ -12,6 +12,7 @@
   "provides": { "kinds": ["phase"], "attrs": ["mode"] },
   "view": {
     "kind": "phase",
+    "node": { "family": "phase", "menu": { "label": "Ask AI", "hint": "Tell an AI what to do" }, "variant": "Main model", "disc": true },
     "order": 10,
     "colour": "soft",
     "fields": [

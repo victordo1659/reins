@@ -118,20 +118,6 @@ describe('the guard in runTurn: an error reply while the USD limit is reached is
     expect(run.status).toBe('done');
   });
 
-  it('STORE: calls no store function; after Allow it saves the summary once', async () => {
-    const store = vi.fn(async () => {});
-    const eng = new FakeEngine([reply('the plan', 0.01), { text: 'a half summary', cost: 0.2, isError: true }, reply('The summary.\nREINS: done', 0.01)]);
-    const run = new Run({ workflow: wf('## phase plan\n> plan\n\n## store\nknowl: decisions'), engine: eng, store });
-    await go(run);
-    expect(run.status).toBe('paused');
-    expect(store).not.toHaveBeenCalled();
-    expect(named(run, 'store')).toEqual([]);
-    expect(run.allowUsd(1)).toBeUndefined();
-    await go(run);
-    expect(store).toHaveBeenCalledTimes(1);
-    expect(store).toHaveBeenCalledWith('decisions', 'The summary.');
-  });
-
   // Fix round (review should-fix 2): a capped change request is sent again after Allow, before the gate asks; the old test ended at the gate
   // with the request never finished.
   it('requestChanges: keeps the step output; after Allow the note is sent again, and only then does the gate ask', async () => {
@@ -271,19 +257,6 @@ describe('budgetStop: the engine says it cannot hold the budget (fix round, revi
     expect(run.allowUsd(1)).toBeUndefined();
     await go(run);
     expect(named(run, 'verify_result').map((e) => e.data)).toEqual([{ pass: true }]);
-  });
-
-  it('STORE: calls no store function', async () => {
-    const store = vi.fn(async () => {});
-    const eng = new FakeEngine([reply('the plan', 0.01), refused('The USD budget is used up.'), reply('The summary.\nREINS: done', 0.01)]);
-    const run = new Run({ workflow: wf('## phase plan\n> plan\n\n## store\nknowl: decisions', 5), engine: eng, store });
-    await go(run);
-    expect(run.status).toBe('paused');
-    expect(store).not.toHaveBeenCalled();
-    expect(named(run, 'store')).toEqual([]);
-    expect(run.allowUsd(1)).toBeUndefined();
-    await go(run);
-    expect(store).toHaveBeenCalledWith('decisions', 'The summary.');
   });
 
   it('requestChanges: keeps the gate\'s output and the request is replayed after Allow', async () => {

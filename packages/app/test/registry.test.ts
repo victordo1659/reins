@@ -44,6 +44,8 @@ describe('row registry', () => {
     // the say line, the notes and the chips already tell these; a generic details row would repeat them as JSON
     for (const type of ['model_switched', 'budget_reached']) expect(hidden.has(type), type).toBe(true);
     expect(hidden.has('command_result')).toBe(true);
+    // the agent rows feed the cursor and the timings; a generic details row would only repeat them as JSON
+    for (const type of ['agent_started', 'agent_edit', 'queue_ended']) expect(hidden.has(type), type).toBe(true);
     expect(renderRow(row('command_result', { step: 'run-1', exitCode: 1 }), ctx)).toBeNull();
   });
 
@@ -94,11 +96,11 @@ describe('thinking row', () => {
     const done = renderToStaticMarkup(renderRow(r, { ...ctx, thinking: { heads } }) as never);
     expect(live).toMatch(/<details class="row think" open="">/);
     expect(done).toMatch(/<details class="row think">/);
-    expect(done).toContain('<summary>Reasoning ~210 tokens</summary>');
+    expect(done).toContain('<summary>How the AI reasoned (about 210 tokens)</summary>');
     expect(done).toContain('it is 17 x 23');
     expect(renderRow(r, { ...ctx, thinking: { heads: new Set() } })).toBeNull();
     const noCount = { ...row('engine', { type: 'thinking', text: 'why' }), seq: 2 };
-    expect(renderToStaticMarkup(renderRow(noCount, { ...ctx, thinking: { heads } }) as never)).toContain('<summary>Reasoning</summary>');
+    expect(renderToStaticMarkup(renderRow(noCount, { ...ctx, thinking: { heads } }) as never)).toContain('<summary>How the AI reasoned</summary>');
   });
 });
 describe('drawable and card words', () => {
@@ -177,12 +179,12 @@ describe('subagent rows and the titled card', () => {
     expect(open).toContain('<div class="qtitle">Subagent research (`subagent-1`)</div>');
     expect(open).toContain('aria-label="tool question: Subagent research (`subagent-1`)"');
     expect(text(createElement(QuestionCard, { row: row('question', q), sess: { ...sess, answers: { q1: 'y' } }, answer: async () => {} })))
-      .toBe('Subagent research (`subagent-1`) · tool · answered: y');
+      .toBe('Subagent research (`subagent-1`) · you allowed it');
     expect(draw(q, { ...sess, closed: { q1: 'the run stopped' } })).toContain('Subagent research (`subagent-1`) · tool · closed: the run stopped');
     const plain = draw({ id: 'q2', kind: 'tool', prompt: 'p' });
     expect(plain).not.toContain('qtitle');
     expect(plain).toContain('aria-label="tool question"');
     expect(text(createElement(QuestionCard, { row: row('question', { id: 'q2', kind: 'tool', prompt: 'p' }), sess: { ...sess, answers: { q2: 'n' } }, answer: async () => {} })))
-      .toBe('tool · answered: n');
+      .toBe('you said no');
   });
 });

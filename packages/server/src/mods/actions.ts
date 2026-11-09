@@ -350,7 +350,7 @@ function summary(env: ModEnv, m: LoadedMod) {
   return {
     ...(trust ? { trust } : {}),
     // A user mod with code: the hash the Trust button must name and the prompt that is shown first (see `trustMod`).
-    ...(trust && trust !== 'none' && m.hash !== undefined ? { hash: m.hash, codePrompt: CODE_PROMPT } : {}),
+    ...(trust && trust !== 'none' && m.hash !== undefined ? { hash: m.hash, codePrompt: m.kind === 'memory' ? `${CODE_PROMPT} ${MEMORY_LINE}` : CODE_PROMPT } : {}),
     ...(m.kind === 'provider' ? providerStatus(env, m.id) : {}),
     // The manifest holds env var NAMES, never a key value (keys live in secrets.json); the settings page reads protocol, auth, models and untested from it.
     ...(m.kind === 'provider' && m.manifest !== undefined ? { manifest: m.manifest } : {}),
@@ -832,6 +832,8 @@ const NAME_OK = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 export const CODE_PROMPT = 'This mod runs its own code inside Reins, with your rights: it can read your files and your keys, and use the network. Reins cannot limit what it does. Trust it only if you trust its author.';
 /** One more line under the code prompt for a block whose ops may start tracks (spec 9: `starts`, `share`, `usd`). */
 export const TRACKS_LINE = 'This mod may run several sessions at once and spend money on them.';
+/** One more line under the code prompt for a memory mod (spec 3.1). */
+export const MEMORY_LINE = 'It will see the text of every reply Reins sends.';
 /**
  * Whether a block mod says its ops start tracks (`tracks: true` in the manifest), or its code text calls `tracks.start`. The code is read as text, never run.
  * ponytail: a mod that hides the call (a computed name) and leaves the manifest silent gets no line; the fence at run time is what stops it, not this.
@@ -1010,7 +1012,7 @@ function checkImport(env: ModEnv, input: unknown): Checked {
     headers: isObj(raw.headers) ? Object.keys(raw.headers) : [],
     adds: addsOf(raw),
     hasCode,
-    ...(hasCode ? { codePrompt: CODE_PROMPT, hash: hash!, trusted: modTrusted(env.home, id, hash!) } : {}),
+    ...(hasCode ? { codePrompt: raw.kind === 'memory' ? `${CODE_PROMPT} ${MEMORY_LINE}` : CODE_PROMPT, hash: hash!, trusted: modTrusted(env.home, id, hash!) } : {}),
     ...(startsTracks(raw, files) ? { tracksLine: TRACKS_LINE } : {}),
     files: [...files].sort((a, b) => (a.rel < b.rel ? -1 : 1)).map((f) => ({ name: f.rel, bytes: f.bytes.length })),
     warnings: [

@@ -7,7 +7,7 @@ import { Icon } from './icons.js';
 import type { ParallelView } from './parallel.js';
 import { actionsFor } from './questions.js';
 import { folderName, openQuestions, type State } from './state.js';
-import { dollars } from './unknown.js';
+import { costWords, money } from './unknown.js';
 
 const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };
 const DOT: Record<AgentState, string> = { need: 'waiting', running: 'running', over: '' };
@@ -17,10 +17,10 @@ const same = (a: AgentFilter, b: AgentFilter) => JSON.stringify(a) === JSON.stri
 export function AgentsSide({ rows, runs, filter, onFilter, start, groups }: { rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; onFilter: (f: AgentFilter) => void; start?: ReactNode; groups?: ReactNode }) {
   const n = agentCounts(rows);
   const top = rows.filter((r) => r.role !== 'sub');
-  const item = (f: AgentFilter, words: string, count?: number, dot?: string) => (
+  const item = (f: AgentFilter, words: string, count?: number, dot?: string, hint?: string) => (
     <button key={JSON.stringify(f)} className="item" aria-current={same(filter, f) ? 'true' : undefined} onClick={() => onFilter(f)}>
       {dot !== undefined && <span className={`st ${dot}`} aria-hidden="true" />}
-      <span className="ititle" title={words}>{words}</span>{count !== undefined && <span className="ago">{count}</span>}
+      <span className="ititle" title={hint ?? words}>{words}</span>{count !== undefined && <span className="ago">{count}</span>}
     </button>
   );
   const projects = [...new Set(top.map((r) => r.project))];
@@ -29,7 +29,7 @@ export function AgentsSide({ rows, runs, filter, onFilter, start, groups }: { ro
       <div className="sidehead"><b>Agents</b><span className="grow" />{start}</div>
       <section className="group"><header><span>Show</span></header>
         {item({ show: 'all' }, 'All agents', n.all)}
-        {item({ show: 'need' }, 'Needs you', n.need, 'waiting')}
+        {item({ show: 'need' }, 'Needs you', n.need, 'waiting', 'Chats waiting for your answer')}
         {item({ show: 'running' }, 'Running', n.running, 'running')}
         {item({ show: 'over' }, 'Done', n.over, '')}
       </section>
@@ -41,7 +41,7 @@ export function AgentsSide({ rows, runs, filter, onFilter, start, groups }: { ro
 }
 
 function Meter({ r }: { r: AgentRow }) {
-  const words = `${r.turns === undefined ? '' : `${r.turns} turn${r.turns === 1 ? '' : 's'} · `}${dollars(r.cost, 2, r.costUnknown)}${r.budgetUsd === undefined ? '' : ` of $${r.budgetUsd}`}`;
+  const words = `${r.turns === undefined ? '' : `${r.turns} turn${r.turns === 1 ? '' : 's'} · `}${costWords(r.cost, r.costUnknown)}${r.budgetUsd === undefined ? '' : ` of $${r.budgetUsd}`}`;
   const used = r.budgetUsd ? r.cost / r.budgetUsd : undefined;
   return (
     <div className="agmeter">{words}
@@ -83,12 +83,17 @@ function Row({ r, st, busy, open, onOpen, onAnswer, onStop, onChanges }: { r: Ag
 }
 
 /** The Agents board: the summary and one row per agent, a subagent nested under its session. */
-export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, onError, group: groupPanel }: {
+export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, onError, group: groupPanel, changes, onChanges, onChatChanges }: {
   st: State; rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; panel: string | null; onPanel: (key: string | null) => void; onChat: (sessionId: string) => void; onNew: () => void; onError: (message: string) => void;
   group?: ReactNode;   // the panel of the run the filter picks, above its tasks
+  changes?: string | null; onChanges?: (c: string | null) => void;   // the address's `c` (a row key) drives the Changes view when given, so Back closes it
+  /** The row's Changes link opens that chat's own Changes view (its jobs) when given, in place of the whole folder's. */
+  onChatChanges?: (sessionId: string) => void;
 }) {
   const [busy, setBusy] = useState<string>();
-  const [diff, setDiff] = useState<{ key: string; file?: string }>();   // the Changes view of one row, in place of the board
+  const [own, setOwn] = useState<{ key: string; file?: string }>();   // the Changes view of one row, in place of the board
+  const diff = onChanges ? (changes ? { key: changes } : undefined) : own;
+  const setDiff = (v: { key: string; file?: string } | undefined) => (onChanges ? onChanges(v?.key ?? null) : setOwn(v));
   const sum = summary(st, Date.now());
   const shown = filterRows(rows, filter);
   const open = rows.find((r) => r.key === panel);
@@ -101,18 +106,18 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
       <header className="titlebar">
         <div className="crumb"><h2 className="s">Agents</h2></div>
         <span className="grow" />
-        <button className="primary" onClick={onNew}><Icon name="plus" />New agent</button>
+        <button className="primary" onClick={onNew}><Icon name="plus" />New chat</button>
       </header>
       <div className="agsplit">
       <div className="agboard"><div className="agwrap">
         <div className="agsum">
-          <div className="need"><div className="n">{sum.need}</div><div className="l">Needs you</div></div>
+          <div className="need" title="Chats waiting for your answer"><div className="n">{sum.need}</div><div className="l">Needs you</div></div>
           <div className="runn"><div className="n">{sum.running}</div><div className="l">Running</div></div>
           <div><div className="n">{sum.doneToday}</div><div className="l">Done today</div></div>
-          <div><div className="n">{dollars(sum.spentToday, 2)}</div><div className="l">Spent today</div></div>
+          <div><div className="n">{money(sum.spentToday)}</div><div className="l">Spent today</div></div>
         </div>
         {groupPanel}
-        {shown.length === 0 && <p className="hint">{rows.length ? 'Nothing here.' : 'No agents yet. New agent, or Ctrl+O'}</p>}
+        {shown.length === 0 && <p className="hint">{rows.length ? 'Nothing here.' : 'No agents yet. New chat, or Ctrl+O'}</p>}
         <div className="agents">
           {shown.map((r) => {
             const head = r.runGroup !== group && r.runGroup !== undefined ? runs.find((p) => p.id === r.runGroup)?.title : undefined;
@@ -120,7 +125,7 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
             return (
               <div key={r.key} className={r.role === 'sub' ? 'agsub' : undefined}>
                 {head !== undefined && <div className="aggroup"><span>{head}</span><span className="t3">parallel</span></div>}
-                <Row r={r} st={st} busy={busy === r.key} open={r.key === panel} onOpen={() => onPanel(r.key === panel ? null : r.key)} onChanges={() => setDiff({ key: r.key })}
+                <Row r={r} st={st} busy={busy === r.key} open={r.key === panel} onOpen={() => onPanel(r.key === panel ? null : r.key)} onChanges={() => (onChatChanges ? onChatChanges(r.sessionId) : setDiff({ key: r.key }))}
                   onAnswer={(q, a) => { setBusy(r.key); answerQuestion(r.sessionId, q, a).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }}
                   onStop={() => { setBusy(r.key); sendCard(r.sessionId, 'stop').catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />
               </div>

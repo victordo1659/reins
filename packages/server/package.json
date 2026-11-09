@@ -4,7 +4,7 @@
   "description": "Scratch for agent loops: workflows with gates, loops and live cards for Claude Code.",
   "license": "MIT",
   "repository": "github:dat999zx/reins",
-  "files": ["dist", "app", "catalog", "CHANGELOG.md"],
+  "files": ["dist", "app", "catalog", "CHANGELOG.md", "THIRD-PARTY-NOTICES.md"],
   "bundleDependencies": ["@reins/core", "picomatch", "yaml"],
   "type": "module",
   "engines": {
@@ -19,6 +19,7 @@
     "postpack": "node pack.mjs post"
   },
   "dependencies": {
+    "@dat999zx/knowl": "5.28.1",
     "@reins/core": "0.1.0",
     "picomatch": "^4.0.2",
     "yaml": "^2.7.0"

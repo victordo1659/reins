@@ -12,6 +12,7 @@
   "provides": { "kinds": ["fork"], "ops": ["FORK"], "events": ["fork_started", "fork_done"] },
   "view": {
     "kind": "fork",
+    "node": { "family": "fork", "menu": { "label": "At the same time", "hint": "Run steps side by side, then meet" } },
     "order": 135,
     "colour": "loop",
     "manyNext": true,

@@ -1,0 +1,14 @@
+.memp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line2); }
+.memp-tab { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 12px; color: var(--t2); cursor: pointer; }
+.memp-tab:hover { color: var(--t1); }
+.memp-tab[aria-selected="true"] { color: var(--t1); border-bottom-color: var(--mem); }
+.memp-tab:focus-visible { outline: 2px solid var(--t2); outline-offset: -2px; }
+.memp-panel { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+.memp-prefs { display: grid; gap: 10px; align-content: start; }
+.memp-add { display: flex; gap: 8px; }
+.memp-add input { flex: 1; min-width: 0; }
+.memp-preflist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line2); border-radius: 6px; }
+.memp-pref { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.memp-pref-text { flex: 1; color: var(--t1); overflow-wrap: anywhere; }
+.memp-pref-edit { flex: 1; min-width: 0; }
+.memp-add button:disabled { opacity: 1; color: var(--t3); border-color: var(--t3); background: transparent; cursor: default; }

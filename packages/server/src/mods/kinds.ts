@@ -1,4 +1,5 @@
-import { CARDS, COND_PARAM_KEYS, COND_PARAM_LOOKS, CONDS, dataBlock, hasHiddenChars, ROW_CLASSES, turnNames, viewShapeProblem } from '@reins/core';
+import { CARDS, COND_PARAM_KEYS, COND_PARAM_LOOKS, CONDS, dataBlock, hasHiddenChars, menuProblem, ROW_CLASSES, turnNames, viewShapeProblem } from '@reins/core';
+import { styleProblems } from '../agents.js';
 import { RESERVED_BODY } from '../loop/wire-util.js';
 import { questionRefusal } from '../questions/index.js';
 import { Registry } from './registry.js';
@@ -170,7 +171,12 @@ registerKind({
     if (Array.isArray(raw.efforts)) {
       for (const e of raw.efforts) {
         if (full()) break;
-        if (isObj(e)) { shown('efforts.id', e.id); shown('efforts.label', e.label); checkBody(`efforts.${typeof e.id === 'string' ? cap(e.id) : '?'}.body`, e.body); }
+        if (isObj(e)) {
+          shown('efforts.id', e.id);
+          shown('efforts.label', e.label);
+          shown('efforts.hint', e.hint);
+          checkBody(`efforts.${typeof e.id === 'string' ? cap(e.id) : '?'}.body`, e.body);
+        }
       }
     }
 
@@ -185,6 +191,7 @@ registerKind({
           ids.add(m.id);
           shown('models.id', m.id);
           shown('models.label', m.label);
+          shown('models.hint', m.hint);
           checkBody(`models.${cap(m.id)}.body`, m.body);
           if (m.price !== undefined) checkPrice(`models.${cap(m.id)}.price`, m.price, false);
         }
@@ -302,8 +309,10 @@ const words = (v: unknown, n: number) => isStr(v) && v.length <= n;
 
 /** The editor data of a condition: `{ label, fresh, param? }`. `param.key` is one of the four fields the editor knows how to set. */
 const condEntry = (name: string, e: Record<string, unknown>): string | undefined => {
-  const extra = entryKeys(e, ['label', 'fresh', 'param']);
-  if (extra !== undefined) return `has \`${plain(extra)}\`, which is not part of a condition's view (label, fresh, param).`;
+  const extra = entryKeys(e, ['label', 'fresh', 'param', 'menu', 'gateOnly']);
+  if (extra !== undefined) return `has \`${plain(extra)}\`, which is not part of a condition's view (label, fresh, param, menu, gateOnly).`;
+  if (e.menu !== undefined) { const p = menuProblem(e.menu, 'has a `menu` that', true); if (p) return p; }
+  if (e.gateOnly !== undefined && e.gateOnly !== true) return 'has a `gateOnly` that is not true.';
   if (!words(e.label, MAX_WORDS)) return `needs a \`label\` of at most ${MAX_WORDS} characters.`;
   const f = e.fresh;
   if (!isObj(f) || f.t !== name || !Object.values(f).every((x) => typeof x === 'string' || typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x)))) {
@@ -361,6 +370,8 @@ registerKind({
   validate: (raw, { id }) => codeProblems(raw, id),
   activate: record,
 });
+
+registerKind({ id: 'memory', validate: (raw, { id }) => codeProblems(raw, id), activate: record });
 
 const BLOCK_KEYS = ['kinds', 'ops', 'attrs', 'events'];
 const MAX_TURN = 4 * 1024; // bytes
@@ -445,5 +456,59 @@ registerKind({
       throw e;
     }
     return () => { undoView(); undoMod(); };
+  },
+});
+
+// How agents are named and drawn. Data only (no code): the style sits in the manifest; the registry holds the mod, activeStyle picks one.
+registerKind({
+  id: 'agent-style',
+  validate: (raw, { id }) => (raw.main !== undefined ? [`\`${id}\`: an agent-style mod is data only; it cannot have code (\`main\`).`] : styleProblems(raw.style).map((p) => `\`${id}\`: ${p}`)),
+  activate: record,
+});
+// W5: data-only kinds. A `check` mod says how to find a project's test command; a `template` mod is a playbook text a new chat can start from.
+const oneLine = (v: unknown, max: number): v is string => isStr(v) && v.length <= max && !hasHiddenChars(v);
+const DOT_PATH = /^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$/;
+const TEMPLATE_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.reins\.md$/;
+/** A path inside the project: not absolute, no drive, no `..` part. (`check.ts` confines it again when it reads.) */
+const insidePath = (v: unknown): v is string => isStr(v) && v.length <= 200 && !hasHiddenChars(v) && !/^[\\/]|^[A-Za-z]:/.test(v) && !v.split(/[\\/]/).includes('..');
+
+function dataOnly(raw: Record<string, unknown>, id: string, what: string): Problem[] {
+  const out: Problem[] = [];
+  if (raw.main !== undefined) out.push(`\`${id}\`: ${what} mod is data only; it cannot have code (\`main\`).`);
+  if (typeof raw.order !== 'number' || !Number.isFinite(raw.order)) out.push(`\`${id}\`: \`order\` must be a number.`);
+  return out;
+}
+
+registerKind({
+  id: 'check',
+  activate: record,
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a check');
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    const rules = raw.detect;
+    if (!Array.isArray(rules) || rules.length < 1 || rules.length > 20) return [...out, `\`${id}\`: \`detect\` must be a list of 1 to 20 rules.`];
+    rules.forEach((r, i) => {
+      const at = `rule ${i + 1}:`;
+      if (!isObj(r)) return bad(`${at} a rule must be an object.`);
+      if (!insidePath(r.file)) bad(`${at} \`file\` must be a path inside the project, with no \`..\`.`);
+      for (const k of ['command', 'why'] as const) if (!oneLine(r[k], 200)) bad(`${at} \`${k}\` must be one line of 1 to 200 characters.`);
+      if (r.json !== undefined && !(typeof r.json === 'string' && r.json.length <= 200 && DOT_PATH.test(r.json))) bad(`${at} \`json\` must be a dot path such as scripts.test.`);
+      for (const k of ['has', 'not'] as const) if (r[k] !== undefined && !(typeof r[k] === 'string' && r[k].length >= 1 && r[k].length <= 200)) bad(`${at} \`${k}\` must be 1 to 200 characters.`);
+    });
+    return out;
+  },
+});
+
+registerKind({
+  id: 'template',
+  activate: record,
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a template');
+    const bad = (msg: string) => out.push(`\`${id}\`: ${msg}`);
+    if (typeof raw.file !== 'string' || !TEMPLATE_FILE.test(raw.file)) bad('`file` must be the name of a .reins.md file inside the mod folder.');
+    if (!oneLine(raw.label, 100)) bad('`label` must be one line of 1 to 100 characters.');
+    if (!oneLine(raw.description, 300)) bad('`description` must be one line of 1 to 300 characters.');
+    if (raw.needs !== undefined && raw.needs !== 'check') bad('`needs` can only be "check".');
+    return out;
   },
 });

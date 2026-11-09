@@ -5,7 +5,7 @@ import { ChangeFiles, ChangesHead, useChanges } from './ChangesView.js';
 import { Icon } from './icons.js';
 import { QuestionCard } from './QuestionCard.js';
 import { openQuestions, type Sess } from './state.js';
-import { dollars } from './unknown.js';
+import { costWords } from './unknown.js';
 
 const WORDS = { need: 'needs you', running: 'running', over: 'done' } as const;
 
@@ -35,7 +35,7 @@ export function AgentPanel({ row, sess, now, onChat, onChanges, onClose, onError
         <div className="sect facts">
           <span className="agtag">{row.word ?? WORDS[row.state]}</span>
           {row.branch && <span className="mono">{row.branch}</span>}
-          <span className="num">{dollars(row.cost, 2, row.costUnknown)}</span>
+          <span className="num">{costWords(row.cost, row.costUnknown)}</span>
           {row.line && <div className="agline" title={row.line}>{row.line}</div>}
         </div>
       )}

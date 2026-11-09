@@ -217,10 +217,9 @@ describe('Q8: the snapshot keys at the end of every scenario of m1-behaviour.tes
     const all: Record<string, unknown> = {};
 
     {
-      const body = '## phase one\nguard: migrations/**\n> first\n\n## say\n> hello\n\n## recall\nknowl: upload\n\n## phase use\n> use it\n\n## phase after\n> after\n\n## store\nknowl: decision';
-      const script = [fin('one'), fin('say'), fin('used'), fin('after'), { text: 'decision text\nREINS: done' }];
+      const body = '## phase one\nguard: migrations/**\n> first\n\n## say\n> hello\n\n## phase use\n> use it\n\n## phase after\n> after';
+      const script = [fin('one'), fin('say'), fin('used'), fin('after')];
       const h = harness('S1', script);
-      h.hold('recall').release(['PRIOR: upload retries']);
       const withFns = new Run({ ...base(h, wf(body)), recall: h.recall, store: h.store });
       await drive(withFns);
       const g = harness('S1', script);
@@ -411,7 +410,7 @@ describe('Q14: the registry after start', () => {
       conds: [...CONDS.keys()],
       cards: [...CARDS.keys()],
     });
-    expect([...NODES.keys()]).toEqual(['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'recall', 'store', 'model', 'subagent', 'end', 'fork', 'playbook']);
+    expect([...NODES.keys()]).toEqual(['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'fork', 'playbook']);
     expect([...CONDS.keys()]).toEqual(['approve', 'tests', 'cmd', 'llm', 'review', 'done', 'diff', 'touches', 'attempts', 'same', 'drift']);
     expect([...CARDS.keys()]).toEqual(['guard', 'now', 'stop']);
   });

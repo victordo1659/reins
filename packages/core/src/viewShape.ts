@@ -37,7 +37,7 @@ export function copyViewProblem(v: { stops?: unknown; coreRows?: unknown }, was:
 export const MAX_VIEW_LIST = 50;
 export const MAX_ROW_TEXT = 200;
 export const MAX_ROW_DETAILS = 400;
-const VIEW_KEYS = ['kind', 'order', 'colour', 'icon', 'slice', 'group', 'fails', 'manyNext', 'stops', 'coreRows', 'against', 'cards', 'fields', 'line', 'card', 'sub', 'fresh', 'rows', 'status', 'hidden'];
+const VIEW_KEYS = ['kind', 'order', 'colour', 'icon', 'slice', 'group', 'fails', 'manyNext', 'stops', 'coreRows', 'against', 'cards', 'fields', 'line', 'card', 'sub', 'fresh', 'rows', 'status', 'hidden', 'node'];
 const STATES: Record<StatusState, 1> = { active: 1, done: 1, waiting: 1, stuck: 1, failed: 1 };
 const RULE_KEYS = ['when', 'step', 'state', 'why', 'attempts', 'cursor', 'gate', 'opens', 'label'];
 const MAX_WORDS = 8;
@@ -92,6 +92,41 @@ function ruleProblem(r: unknown, at: string): string | undefined {
     if (!isObj(l) || extraKey(l, ['model', 'name', 'when']) !== undefined || !goodName(l.model) || !goodName(l.name)) return `${at}.label must be { "model": a data name, "name": a data name }.`;
     if (l.when !== undefined) { const p = when(l.when, `${at}.label.when`); if (p) return p; }
   }
+  return undefined;
+}
+
+const NODE_KEYS = ['family', 'menu', 'variant', 'ports', 'leavesLoop', 'disc'];
+const PORT_KEYS = ['out', 'yes', 'no', 'fail', 'back'];
+const MAX_NODE_TEXT = 60;
+
+/** What is wrong with an add-menu entry `{ label, hint }` (a condition's may also hold `top: true`), or undefined. The one rule for a block's `node.menu` and a condition's `menu`. */
+export function menuProblem(m: unknown, at: string, top = false): string | undefined {
+  if (!isObj(m) || extraKey(m, top ? ['label', 'hint', 'top'] : ['label', 'hint']) !== undefined) return `${at} must be { "label": text, "hint": text${top ? ', "top": true' : ''} }.`;
+  for (const k of ['label', 'hint'] as const) if (!isText(m[k], MAX_NODE_TEXT)) return `${at} needs a \`${k}\` of 1 to ${MAX_NODE_TEXT} characters.`;
+  if (m.top !== undefined && m.top !== true) return `${at}.top must be true, or left out.`;
+  return undefined;
+}
+
+/** What is wrong with a view's `node` (where the kind sits on the canvas), or undefined. Only a pack view (`packed`) may name a family other than its own kind. */
+function nodeProblem(n: unknown, kind: string, packed: boolean): string | undefined {
+  if (!isObj(n)) return '`view.node` must be an object.';
+  const bad = extraKey(n, NODE_KEYS);
+  if (bad !== undefined) return `\`view.node\` has ${name(bad)}, which is not part of a node (${NODE_KEYS.join(', ')}).`;
+  if (typeof n.family !== 'string' || !NAME.test(n.family)) return '`view.node.family` must be a name.';
+  if (n.family !== kind && !packed) return '`view.node.family` is only another kind for a block of the default pack; a mod\'s block names itself.';
+  if (n.menu !== undefined) {
+    if (n.family !== kind) return '`view.node.menu` is only for the kind that is its own family.';
+    const p = menuProblem(n.menu, '`view.node.menu`');
+    if (p) return p;
+  }
+  if (n.variant !== undefined && !isText(n.variant, MAX_NODE_TEXT)) return `\`view.node.variant\` must be text of 1 to ${MAX_NODE_TEXT} characters.`;
+  if (n.ports !== undefined) {
+    if (!isObj(n.ports)) return '`view.node.ports` must be an object.';
+    const port = extraKey(n.ports, PORT_KEYS);
+    if (port !== undefined) return `\`view.node.ports\` has ${name(port)}, which is not a port (${PORT_KEYS.join(', ')}).`;
+    for (const [k, w] of Object.entries(n.ports)) if (!isText(w, MAX_NODE_TEXT)) return `\`view.node.ports.${k}\` must be text of 1 to ${MAX_NODE_TEXT} characters.`;
+  }
+  for (const k of ['leavesLoop', 'disc'] as const) if (n[k] !== undefined && n[k] !== true) return `\`view.node.${k}\` must be true, or left out.`;
   return undefined;
 }
 
@@ -182,6 +217,10 @@ export function viewShapeProblem(v: unknown, scope: ViewScope = {}): string | un
       const p = eventProblem(type, at, mod) ?? ruleProblem(r, at);
       if (p) return p;
     }
+  }
+  if (v.node !== undefined) {
+    const p = nodeProblem(v.node, v.kind, packed);
+    if (p) return p;
   }
   if (v.hidden !== undefined) {
     if (!Array.isArray(v.hidden) || v.hidden.length > MAX_VIEW_LIST) return `\`view.hidden\` must be a list of at most ${MAX_VIEW_LIST} event types.`;

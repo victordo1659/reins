@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "check-go",
+  "kind": "check",
+  "version": "1.0.0",
+  "label": "go test",
+  "description": "Finds a Go module",
+  "order": 40,
+  "detect": [
+    { "file": "go.mod", "command": "go test ./...", "why": "go.mod is in the project" }
+  ]
+}

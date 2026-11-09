@@ -54,7 +54,7 @@ Put playbooks in `<project>/.reins/workflows/` or `~/.reins/workflows/`. More in
 
 | | |
 |---|---|
-| **Steps** | `phase`, `say`, `run` (a shell command), `gate`, `verify`, `if` / `else`, `repeat`, `recall`, `store`, `model` (switch the model, open a USD budget), `subagent` (a step in a session of its own), `end` (stops the playbook), `fork` (runs branches at the same time), `playbook` (runs another playbook file from the `blocks/` folder, with inputs) |
+| **Steps** | `phase`, `say`, `run` (a shell command), `gate`, `verify`, `if` / `else`, `repeat`, `model` (switch the model, open a USD budget), `subagent` (a step in a session of its own), `end` (stops the playbook), `fork` (runs branches at the same time), `playbook` (runs another playbook file from the `blocks/` folder, with inputs) |
 | **Conditions** | `tests`, `cmd`, `diff`, `touches`, `same`, `attempts`, `drift`, `done`, `approve`, `llm`, `review`, joined with `and` / `or` / `not` |
 | **Wires** | `next` from a `fork` starts a branch (only the fork has the `next` handle), `on-fail` goes back and retries (with a max) |
 | **Auto cards** | `## whenever <condition>` fires a `now:` or `stop:` card by itself, e.g. `whenever attempts > 3` |

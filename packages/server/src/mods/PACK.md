@@ -6,9 +6,9 @@ Every example below was run: `packages/server/test/m3-fix-c-guide-examples.test.
 
 ## The default pack
 
-Reins core registers no block, no condition and no card. Everything you see in the palette comes from mods that ship with Reins. 28 of them say `"pack": "default"` in their `mod.json`; together they are the **default pack**:
+Reins core registers no block, no condition and no card. Everything you see in the palette comes from mods that ship with Reins. 26 of them say `"pack": "default"` in their `mod.json`; together they are the **default pack**:
 
-- 14 blocks: `phase`, `say`, `run`, `gate`, `repeat`, `if`, `verify`, `recall`, `store`, `model`, `subagent`, `end`, `fork`, `playbook`.
+- 12 blocks: `phase`, `say`, `run`, `gate`, `repeat`, `if`, `verify`, `model`, `subagent`, `end`, `fork`, `playbook`.
 - 11 conditions, one folder each: `cond-approve`, `cond-attempts`, `cond-cmd`, `cond-diff`, `cond-done`, `cond-drift`, `cond-llm`, `cond-review`, `cond-same`, `cond-tests`, `cond-touches`.
 - 3 cards, one folder each: `card-guard`, `card-now`, `card-stop`.
 
@@ -116,7 +116,7 @@ What happens, step by step:
 
 1. The folder name and the `id` are the same. Reins reads the folder when it starts and after every change in Settings. The row says "needs trust" because the mod has code.
 2. Press Trust (or import the mod with "Trust and import"). Reins shows what the mod adds (the block `ping`, the attribute `mode`, its place under "Flow") before any of its code runs.
-3. `ping` is now in the palette, under Flow. The block list is built from the `view` in the manifest. The `order` of 200 puts it after the 14 blocks of the pack (they use 10 to 150).
+3. `ping` is now in the palette, under Flow. The block list is built from the `view` in the manifest. The `order` of 200 puts it after the 12 blocks of the pack (they use 10 to 150).
 4. The file parses, prints back byte for byte, and its check is clean. `compile` pushes one `TURN` instruction. `turnInstr(step)` is what builds it: a turn under the step's mode and cards. Here the step is copied with a longer prompt, and the run sends `Ping: look at the logs` (with the usual lines Reins adds to every turn).
 5. `mode: sideways` is the error `mode must be read-only or write`, because `validate.early` is `checkMode`.
 

@@ -75,42 +75,6 @@ describe('review round 1: budgets', () => {
 });
 
 describe('review round 1: Knowl and I/O go through injected functions (plan 4, 10)', () => {
-  it('F: recall never invents context; without an injected recall nothing is added', async () => {
-    const eng = new FakeEngine();
-    const run = new Run({ workflow: wf('## recall\nknowl: upload\n\n## phase one\n> first'), engine: eng });
-    await drive(run);
-    expect(eng.receivedTexts[0]).not.toContain('Context from Knowl');
-  });
-
-  it('F2: injected recall results go into the NEXT turn only, not every turn after', async () => {
-    const eng = new FakeEngine();
-    const topicsSeen: string[][] = [];
-    const run = new Run({
-      workflow: wf('## recall\nknowl: upload, retry\n\n## phase one\n> first\n\n## phase two\n> second'),
-      engine: eng,
-      recall: async (topics) => { topicsSeen.push(topics); return ['Uploads use S3 multipart.']; },
-    });
-    await drive(run);
-    expect(topicsSeen).toEqual([['upload', 'retry']]);
-    expect(eng.receivedTexts[0]).toContain('Uploads use S3 multipart.');
-    expect(eng.receivedTexts[1]).not.toContain('Uploads use S3 multipart.');
-  });
-
-  it('K: store asks the agent for a decision summary and passes it to the injected store', async () => {
-    const eng = new FakeEngine([{ text: 'REINS: done' }, { text: 'Decided: max 5 retries.\nREINS: done' }]);
-    const stored: Array<[string, string]> = [];
-    const run = new Run({
-      workflow: wf('## phase one\n> first\n\n## store\nknowl: decisions'),
-      engine: eng,
-      store: async (what, summary) => { stored.push([what, summary]); },
-    });
-    await drive(run);
-    expect(eng.receivedTexts.length).toBe(2);
-    expect(stored).toHaveLength(1);
-    expect(stored[0]![0]).toBe('decisions');
-    expect(stored[0]![1]).toContain('max 5 retries');
-  });
-
   it('G: whenever diff > N fires using the injected diffLines', async () => {
     const eng = new FakeEngine([{ text: 'REINS: done' }, { text: 'REINS: done' }]);
     const run = new Run({

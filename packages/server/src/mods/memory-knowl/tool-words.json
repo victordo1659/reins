@@ -1,0 +1,15 @@
+{
+  "knowl_query": "Search this project's memory",
+  "knowl_store": "Save a note in this project's memory",
+  "knowl_update": "Change a note in this project's memory",
+  "knowl_recent": "Read what happened recently in this project",
+  "knowl_state": "Read the current picture of this project",
+  "knowl_decide": "Record a decision in this project's memory",
+  "knowl_context": "Read the standing notes of this project",
+  "knowl_timeline": "Read the history of one note",
+  "knowl_conflicts": "List notes that contradict each other",
+  "knowl_feedback": "Say whether a recalled note helped",
+  "knowl_handoff": "Leave a hand-over note for the next chat",
+  "knowl_park": "Park a piece of work to come back to",
+  "knowl_resume": "Pick up a parked piece of work"
+}

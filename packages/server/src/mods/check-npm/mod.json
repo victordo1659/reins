@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "check-npm",
+  "kind": "check",
+  "version": "1.0.0",
+  "label": "npm test script",
+  "description": "Finds the test script in package.json",
+  "order": 10,
+  "detect": [
+    { "file": "package.json", "json": "scripts.test", "not": "no test specified", "command": "npm test", "why": "package.json has a test script" }
+  ]
+}

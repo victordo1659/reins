@@ -4,7 +4,7 @@ import { flatSteps } from './canvas.js';
 import type { LogRow } from '@reins/server/store.js';
 import { openQuestions, type Sess } from './state.js';
 import { runRows, stepStatus, type StepMap } from './stepStatus.js';
-import { dollars } from './unknown.js';
+import { money } from './unknown.js';
 import { trackTitle } from './stepStatus.js';
 import { offersStop } from './questions.js';
 import { statusOf } from './viewEvents.js';
@@ -47,7 +47,7 @@ const clock = (ms: number) => {
 const tail = (v: RunView) => [
   `${v.turns} turn${v.turns === 1 ? '' : 's'}`,
   ...(v.startedAt !== undefined && v.endedTs !== undefined ? [clock(v.endedTs - v.startedAt)] : []),
-  dollars(v.cost, 4, v.costUnknown),
+  money(v.cost, v.costUnknown),
 ];
 export const thinkingWords = (tokens: number) => `thinking… ~${tokens.toLocaleString('en-US')} tokens`;
 const where = (word: string, v: RunView) => (v.endedAt ? `${word} at \`${v.endedAt}\`` : word);
@@ -280,8 +280,8 @@ export function meter(v: RunView, budget: Workflow['budget'], now: number): Mete
   const values: Array<{ key: MeterItem['key']; used: number; limit: number; text: string }> = [
     { key: 'turns', used: v.turns, limit: budget.turns, text: `${v.turns} / ${budget.turns} turns` },
     { key: 'minutes', used: ms / 60_000, limit: budget.minutes, text: `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s / ${budget.minutes}m` },
-    ...(budget.usd === undefined ? [] : [{ key: 'usd' as const, used: v.cost, limit: usd, text: `${dollars(v.cost, 2, v.costUnknown)} / $${usd.toFixed(2)}` }]),
-    ...(v.slice ? [{ key: 'block' as const, used: v.slice.spent, limit: v.slice.usd, text: `${v.slice.step}: $${v.slice.spent.toFixed(2)} / $${v.slice.usd.toFixed(2)}` }] : []),
+    ...(budget.usd === undefined ? [] : [{ key: 'usd' as const, used: v.cost, limit: usd, text: `${money(v.cost, v.costUnknown)} / $${usd.toFixed(2)}` }]),
+    ...(v.slice ? [{ key: 'block' as const, used: v.slice.spent, limit: v.slice.usd, text: `${v.slice.step}: ${money(v.slice.spent)} / $${v.slice.usd.toFixed(2)}` }] : []),
   ];
   return values.map(({ key, used, limit, text }) => {
     const level = used >= limit ? 'over' : used >= limit * 0.8 ? 'near' : 'ok';
@@ -317,7 +317,7 @@ export function runLineOf(v: RunView, now: number): RunLineView | undefined {
     ...(i < 0 ? {} : { pos: `step ${i + 1} of ${total}`, progress: (i + 1) / total }),
     ...(attempts === undefined ? {} : { attempt: `attempt ${attempts}` }),
     tail: [`${v.turns} turn${v.turns === 1 ? '' : 's'}`, ...(v.startedAt === undefined ? [] : [clock(now - v.startedAt)]),
-      dollars(v.cost, 2, v.costUnknown) + (usd === undefined ? '' : ` of $${usd}`)].join(' · '),
+      money(v.cost, v.costUnknown) + (usd === undefined ? '' : ` of $${usd}`)].join(' · '),
     ...(cue ? { cue } : {}),
     asking,
   };

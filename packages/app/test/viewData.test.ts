@@ -7,12 +7,12 @@ import { KINDS } from '../src/canvasKinds.js';
 import { fill } from '../src/template.js';
 
 const HEAD_FRESH: Record<string, unknown> = {
-  phase: {}, say: {}, run: { attrs: { cmd: 'npm test' } }, gate: { cond: { t: 'approve' } }, repeat: { attrs: { max: '3' }, cond: { t: 'approve' } },
-  if: { cond: { t: 'approve' } }, verify: {}, recall: {}, store: {}, model: {}, subagent: {}, end: {}, fork: {}, playbook: {},   // fork and playbook: pack blocks added in M3 (Tasks 9 and 10), not ones of HEAD's
+  phase: {}, say: {}, run: { attrs: { cmd: 'npm test' } }, gate: { cond: { t: 'approve' } }, repeat: { attrs: { max: '3' }, cond: { t: 'tests' } },
+  if: { cond: { t: 'approve' } }, verify: {}, model: {}, subagent: {}, end: {}, fork: {}, playbook: {},   // fork and playbook: pack blocks added in M3 (Tasks 9 and 10), not ones of HEAD's
 };
 
 describe('built-in fresh', () => {
-  it('is the object HEAD\'s function returned, for each of the 14 kinds that have one (every kind)', () => {
+  it('is the object HEAD\'s function returned, for each of the 12 kinds that have one (every kind)', () => {
     const have = Object.keys(KINDS).filter((k) => KINDS[k as StepKind].fresh !== undefined).sort();
     expect(have).toEqual(Object.keys(HEAD_FRESH).sort());
     for (const [k, want] of Object.entries(HEAD_FRESH)) expect(KINDS[k as StepKind].fresh, k).toEqual(want);

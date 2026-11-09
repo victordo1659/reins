@@ -102,10 +102,10 @@ describe('a condition from a user mod', () => {
     expect(r.ids).toEqual(['cond-done']);
   });
   it('a condition named like a block kind is not that block (the lists are kept apart), and the other way round', async () => {
-    const w = await world((h) => [put(h, 'cm-store', condMod('cm-store', 'store', 'store is ready'))]);
-    // the user mod brings the condition `store`; the workflow's STEP `store` is the pack block, which needs nothing from the file
-    expect(sent(w, wf('## store\nstore: some notes\n')).ids).toEqual([]);
-    expect(sent(w, wf('## repeat\nmax: 2\nuntil: store is ready\n\n### phase a\n> a\n')).ids).toEqual(['cm-store']);
+    const w = await world((h) => [put(h, 'cm-say', condMod('cm-say', 'say', 'say is ready'))]);
+    // the user mod brings the condition `say`; the workflow's STEP `say` is the pack block, which needs nothing from the file
+    expect(sent(w, wf('## say\nsay: some notes\n')).ids).toEqual([]);
+    expect(sent(w, wf('## repeat\nmax: 2\nuntil: say is ready\n\n### phase a\n> a\n')).ids).toEqual(['cm-say']);
   });
 });
 

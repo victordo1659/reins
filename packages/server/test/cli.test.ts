@@ -58,7 +58,7 @@ describe('reins print', () => {
 });
 
 describe('reins doctor', () => {
-  it('reports node, sqlite, each installed provider with its version and login, and knowl', async () => {
+  it('reports node, sqlite, each installed provider with its version and login, and memory', async () => {
     fakeSetup([]);
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-home-'));
     const r = await cli(['doctor'], { REINS_CLAUDE: FAKE_CLAUDE, REINS_HOME: home });
@@ -67,7 +67,7 @@ describe('reins doctor', () => {
     expect(r.out).toMatch(/provider\s+claude-code/);
     expect(r.out).toMatch(/version\s+2\.1\.281/);
     expect(r.out).toMatch(/login\s+logged in/);
-    expect(r.out).toMatch(/knowl/);
+    expect(r.out).toMatch(/memory\s+\S/);
     expect(r.out).not.toMatch(/codex/);
   }, 60_000);
 });

@@ -3,6 +3,7 @@ import { QuestionCard } from './QuestionCard.js';
 import { StatusCtx } from './StepChips.js';
 import { clock, liveLines, stepSince, stepTurns } from './liveLog.js';
 import { cx } from './generic.js';
+import { money } from './unknown.js';
 
 // The badge on the running block, inside its cue. It owns the one 1 s timer of the canvas.
 export function RunBadge({ step, needs }: { step: string; needs: boolean }) {
@@ -39,7 +40,7 @@ export function LiveLog({ step, zone }: { step: string; zone: HTMLAttributes<HTM
   if (!live) return null;
   const ask = live.asking === step ? live.open.find((q) => !(q.data as { owner?: unknown }).owner) : undefined;
   const info = status[step];
-  const meta = [info?.attempts === undefined ? undefined : `attempt ${info.attempts + 1}`, `${stepTurns(live.sess.rows, live.stepOf, step)} turns`, info && info.cost > 0 ? `$${info.cost.toFixed(4)}` : undefined].filter(Boolean);
+  const meta = [info?.attempts === undefined ? undefined : `attempt ${info.attempts + 1}`, `${stepTurns(live.sess.rows, live.stepOf, step)} turns`, info && info.cost > 0 ? money(info.cost) : undefined].filter(Boolean);
   const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
   return (
     <div {...zone} ref={ref} className={cx('sx-livelog', ask && 'ask', zone.className)} onPointerDown={stop} onClick={stop} onKeyDown={stop}>

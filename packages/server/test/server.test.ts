@@ -132,7 +132,8 @@ describe('body cap, errors and headers (3b.6 1520-1521, 1552)', () => {
   it('bad input is 400, an unknown session or route is 404, and nothing is logged for them', async () => {
     const w = await boot();
     const id = await w.session();
-    const file = path.join(w.cwd, '.fake-script.json');
+    const file = path.join(w.cwd, 'plain.txt');
+    fs.writeFileSync(file, 'x');
     const create = (body: unknown) => w.api('POST', '/api/sessions', { body });
     const cases: Array<[string, number, Promise<{ status: number }>]> = [
       ['no cwd', 400, create({ engine: 'claude-code' })],
@@ -180,7 +181,7 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
     expect(w.probes()).toBe(1);
     const id = await w.session({ model: 'sonnet', title: 't' });
     await w.say(id, 'hello');
-    await until(() => w.rows(id, 'turn_ended').length === 1);
+    await w.settled(id, 1);
     expect(w.store.getSession(id)!.engineSessionId).toEqual(expect.any(String));
     const s = await w.api('GET', '/api/state');
     expect(s.json.engines).toEqual([{ id: 'claude-code', ...PROBE }]);
@@ -200,13 +201,15 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
     expect(s.json.providers).toEqual([{
       id: 'claude-code', label: 'Claude', defaultModel: 'claude-sonnet-5-5', defaultEffort: 'medium',
       efforts: [
-        { id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' },
-        { id: 'xhigh', label: 'Extra high' }, { id: 'max', label: 'Max' },
+        { id: 'low', label: 'Low', hint: 'Thinks less: faster and cheaper' }, { id: 'medium', label: 'Medium', hint: 'The usual balance' },
+        { id: 'high', label: 'High', hint: 'Thinks more on hard steps' }, { id: 'xhigh', label: 'Extra high', hint: 'Thinks the most: slowest and dearest' },
+        { id: 'max', label: 'Max', hint: 'Thinks the most: slowest and dearest' },
       ],
       models: [
-        { id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
-        { id: 'claude-haiku-5-5', label: 'Haiku 5.5' }, { id: 'claude-fable-5-1', label: 'Fable 5.1' },
+        { id: 'claude-opus-5-5', label: 'Opus 5.5', price: { input: 4 } }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', price: { input: 2 } },
+        { id: 'claude-haiku-5-5', label: 'Haiku 5.5', price: { input: 0.1 } }, { id: 'claude-fable-5-1', label: 'Fable 5.1', price: { input: 10 } },
       ],
+      ready: true, words: 'ready',
     }]);
   });
 
@@ -318,8 +321,10 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
       const w = await boot([], { catalog: createCatalog({ file: catalogFile() }) });
       const models = (await w.api('GET', '/api/state')).json.providers[0].models;
       expect(models).toEqual([
-        { id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
-        { id: 'claude-fable-5-1', label: 'Fable 5.1', window: 1_000_000 }, { id: 'claude-extra-9', label: 'Extra 9', window: 500_000 },
+        { id: 'claude-opus-5-5', label: 'Opus 5.5', price: { input: 4 } }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', price: { input: 2 } },
+        { id: 'claude-haiku-5-5', label: 'Haiku 5.5', price: { input: 0.1 } },
+        { id: 'claude-fable-5-1', label: 'Fable 5.1', window: 1_000_000, price: { input: 10 }, released: '2026-09-01' },
+        { id: 'claude-extra-9', label: 'Extra 9', window: 500_000, price: { input: 1, output: 5 }, released: '2026-10-01' },
       ]);
     });
 
@@ -379,7 +384,7 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
     const again = await w.answer(id, q.id, 'n');
     expect(again.status).toBe(409);
     expect(again.json.error).toEqual(expect.any(String));
-    await until(() => w.rows(id, 'turn_ended').length === 1);
+    await w.settled(id, 1);
     expect(w.fake.log().filter((e) => e.kind === 'approve').map((e) => e.decision.behavior)).toEqual(['allow']);
   }, 20_000);
 
@@ -387,11 +392,11 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
     const w = await boot();
     const id = await w.session();
     await w.say(id, 'one');
-    await until(() => w.rows(id, 'turn_ended').length === 1);
+    await w.settled(id, 1);
     expect((await w.post(id, 'close')).status).toBe(200);
     expect((await w.api('GET', '/api/state')).json.sessions[0].status).toBe('closed');
     await w.say(id, 'two');
-    await until(() => w.rows(id, 'turn_ended').length === 2);
+    await w.settled(id, 2);
     const args = w.fake.log().filter((e) => e.kind === 'args').map((e) => e.args as string[]);
     expect(args).toHaveLength(2);
     expect(args[0]).toContain('--session-id');
@@ -421,7 +426,7 @@ describe('the SSE stream (3b.6 1539, 1553)', () => {
     const w = await boot();
     const id = await w.session();
     await w.say(id, 'hello');
-    await until(() => w.rows(id, 'turn_ended').length === 1);
+    await w.settled(id, 1);
     const all = w.store.readLog(id);
 
     const a = openStream(w.srv, { after: `${id}:${all.length - 2}` });

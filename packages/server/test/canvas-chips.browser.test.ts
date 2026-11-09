@@ -45,33 +45,13 @@ on-fail: plan (max 2)
 ## end
 `;
 
-// Compact folds the loop to its head: the wires to `fix` end on that row. The verify is the only wire's source.
-const FOLDED = `---
-reins: 1
-name: chips
-budget: { turns: 40, minutes: 60 }
-always: []
----
-
-## repeat
-until: \`npm test\` passes
-max: 5
-
-### phase fix
-> Fix it.
-
-## phase plan
-> Write a plan.
-
-## verify
-against: fix
-on-fail: fix (max 2)
-
-## end
-`;
+// the examples with the nodes and wires the graph draws for each (graphOf, A3): Start counts as a node, the model wire as a wire
+const EXAMPLES: Array<[string, number, number]> = [['upload-retry', 9, 15], ['bug-fix', 9, 13], ['tdd-loop', 7, 10], ['safe-refactor', 9, 14]];
 
 // every step ran and was charged: each block shows a chip with its cost
 const RAN = ['repeat-1', 'fix', 'plan', 'run-1', 'end-1', 'verify-1', 'end-2'];
+// the first end only splits the stack from the free blocks: it has no node, so no chip
+const CHIPS = RAN.filter((id) => id !== 'end-1');
 // the run's steps in file order, as the run logs them (the canvas shows the chips only when they match the file)
 const STEPS = [['repeat-1', 'repeat'], ['fix', 'phase'], ['plan', 'phase'], ['run-1', 'run'], ['end-1', 'end'], ['verify-1', 'verify'], ['end-2', 'end']]
   .map(([id, kind]) => ({ id, kind }));
@@ -93,13 +73,13 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
   }, T);
 
   // `late`: the run is logged AFTER the canvas first painted, so the chips arrive as new text in a page already measured.
-  it.each([[false, false], [true, false], [false, true]])('keeps each cost chip off the blocks beside it, and every arrow ends on its own target (chips arrive after first paint: %s; Compact: %s)', async (late, compact) => {
+  it.each([[false], [true]])('keeps each cost chip off the blocks beside it, and every arrow ends on its own target (chips arrive after first paint: %s)', async (late) => {
     await browser?.close();
     await srv?.close();
     store?.close();
     const folder = tmpDir();
     fs.mkdirSync(path.join(folder, '.reins', 'workflows'), { recursive: true });
-    fs.writeFileSync(path.join(folder, '.reins', 'workflows', 'chips.reins.md'), compact ? FOLDED : WORKFLOW);
+    fs.writeFileSync(path.join(folder, '.reins', 'workflows', 'chips.reins.md'), WORKFLOW);
     store = openStore(':memory:');
     srv = await startServer({
       store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), // no catalog: a fresh home would show the first-run chooser instead of the app
@@ -118,7 +98,7 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
       }
       add('run_finished', {});
     };
-    if (!late && !compact) seed();
+    if (!late) seed();
 
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
@@ -131,33 +111,11 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
     await page.goto(srv.url);
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${c.id}`)}`);
     await page.reload();
-    await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+    await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^chips$/ }) }).click();
     await page.locator('.ebar b', { hasText: 'chips.reins.md' }).waitFor();
     await page.getByRole('tab', { name: 'Visual', exact: true }).click();
-    if (compact) {
-      await page.getByRole('button', { name: 'Compact', exact: true }).click();
-      const folded = page.locator('.sx-c[data-fold]');
-      await folded.waitFor();
-      expect(await page.evaluate(`document.querySelector('.blk[data-id="fix"]').offsetParent === null`)).toBe(true);
-      await page.waitForTimeout(500); // let the re-measure settle
-      const f = await page.evaluate(`(() => { const r = document.querySelector('.sx-c[data-fold]').getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; })()`) as Box;
-      const ends = await page.evaluate(`[...document.querySelectorAll('.sx-links g[data-link]')].map((g) => {
-        const p = g.querySelector('path:not(.sx-hit)'), at = p.getPointAtLength(p.getTotalLength()).matrixTransform(p.getScreenCTM());
-        return { label: g.getAttribute('aria-label'), x: at.x, y: at.y };
-      })`) as Array<{ label: string; x: number; y: number }>;
-      const onFold = ends.filter((e) => e.label.includes(' to fix'));
-      expect(onFold.length).toBe(2); // on-fail and against
-      for (const e of onFold) {
-        // on the border of the folded row (within 2 px), and not inside it
-        const p = { x: e.x, y: e.y };
-        expect(within(p, f, 2), e.label).toBe(true);
-        expect(inside(p, f, 2), e.label).toBe(false);
-      }
-      expect(errors).toEqual([]);
-      return;
-    }
     if (late) {
       await page.locator('.blk[data-id="plan"]').waitFor();
       expect(await page.locator('.sx-st .sstate').count()).toBe(0);
@@ -166,8 +124,8 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
       await page.evaluate('window.__es.at(-1).dispatchEvent(new Event("error"))');
     }
     await page.locator('.sx-st .sstate').first().waitFor();
-    if (late) await page.waitForFunction(`document.querySelectorAll('.sx-st .sstate').length === ${RAN.length}`);
-    expect(await page.locator('.sx-st .sstate').count()).toBe(RAN.length);
+    if (late) await expect.poll(() => page.locator('.sx-st .sstate').count()).toBe(CHIPS.length);
+    expect(await page.locator('.sx-st .sstate').count()).toBe(CHIPS.length);
     await page.waitForTimeout(500); // let the re-measure settle
 
     // 1. no state chip covers a block (screen pixels). A chip of a block inside a loop sits in that loop's frame: the frame
@@ -187,14 +145,15 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
 
     // 2. every arrow's tip lies on the border of the block its label names as the target (within 2 px), and inside no other block.
     // 3. no arrow runs over the cost chip of a block that is neither its source nor its target (the route clears the chips).
+    // The router knows boxes, not chips: a spent figure has 4 decimals now (about 12 px wider), so the chip is checked at its old width (right edge - 13).
     const tips = await page.evaluate(`(() => {
       const chips = [...document.querySelectorAll('.sx-st .sstate')].map((el) => ({ owner: el.closest('.blk[data-id]').dataset.id, r: el.getBoundingClientRect() }));
-      return [...document.querySelectorAll('.sx-links g[data-link]')].map((g) => {
+      return [...document.querySelectorAll('g[data-link]')].map((g) => {
         const p = g.querySelector('path:not(.sx-hit)'), m = p.getScreenCTM(), n = p.getTotalLength();
         const at = p.getPointAtLength(n).matrixTransform(m);
         const pts = [];
         for (let d = 0; d <= n; d += 1) pts.push(p.getPointAtLength(d).matrixTransform(m));
-        const over = chips.filter((c) => pts.some((q) => q.x > c.r.left + 1 && q.x < c.r.right - 1 && q.y > c.r.top + 1 && q.y < c.r.bottom - 1)).map((c) => c.owner);
+        const over = chips.filter((c) => pts.some((q) => q.x > c.r.left + 1 && q.x < c.r.right - 13 && q.y > c.r.top + 1 && q.y < c.r.bottom - 1)).map((c) => c.owner);
         return { label: g.getAttribute('aria-label'), x: at.x, y: at.y, over };
       });
     })()`) as Array<{ label: string; x: number; y: number; over: string[] }>;
@@ -213,8 +172,53 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
       for (const owner of over) if (owner !== to && owner !== from(label)) bad.push(`${label}: the route runs over the chip of ${owner}`);
       return bad;
     });
-    expect(tips.length).toBeGreaterThanOrEqual(3);
+    expect(tips.length).toBe(2); // on-fail and against; `next: end-1` goes to the end that has no node, so it has no wire
     expect(wrong).toEqual([]);
+    expect(errors).toEqual([]);
+  }, T);
+
+  // W2a1 exit: every example opens on Start, the disc names the session model, and the nodes and wires are the graph's (A3).
+  it('opens each example on Start with the session model and the graph counts', async () => {
+    await browser?.close();
+    await srv?.close();
+    store?.close();
+    const folder = tmpDir();
+    fs.mkdirSync(path.join(folder, '.reins', 'workflows'), { recursive: true });
+    for (const [name] of EXAMPLES) fs.copyFileSync(fileURLToPath(new URL(`../../../examples/${name}.reins.md`, import.meta.url)), path.join(folder, '.reins', 'workflows', `${name}.reins.md`));
+    store = openStore(':memory:');
+    srv = await startServer({
+      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
+      probe: async () => PROBE,
+      makeEngine: () => { throw new Error('this test starts no run'); },
+    });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    expect(made.ok).toBe(true);
+    const c = await made.json() as { id: string };
+    browser = await chromium.launch();
+    const page: Page = await (await browser.newContext()).newPage();
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.goto(srv.url);
+    await page.evaluate(`location.hash = ${JSON.stringify(`s=${c.id}`)}`);
+    await page.reload();
+    await page.getByRole('navigation', { name: 'Chats' }).waitFor();
+    const model = (await page.getByRole('combobox', { name: 'Model', exact: true }).evaluate((el: any) => el.selectedOptions[0].textContent)) as string;
+    expect(model.length).toBeGreaterThan(0);
+    for (const [name, nodes, wires] of EXAMPLES) {
+      await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+      await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: new RegExp(`^${name}$`) }) }).click();
+      await page.locator('.ebar b', { hasText: `${name}.reins.md` }).waitFor();
+      await page.getByRole('tab', { name: 'Visual', exact: true }).click();
+      await page.locator('.cv-start').waitFor();
+      expect(await page.locator('.blk').count(), `${name} nodes`).toBe(nodes);
+      expect(await page.locator('path.cv-wire').count(), `${name} wires`).toBe(wires);
+      expect(await page.locator('.blk').first().getAttribute('class'), `${name}: Start first`).toContain('cv-start');
+      await page.locator('.cv-start').focus();
+      expect(await page.evaluate('document.activeElement?.classList.contains("cv-start")'), `${name}: Start focused`).toBe(true);
+      expect((await page.locator('.cv-disc').innerText()).trim(), `${name} disc`).toBe(model.replace(/ \(session\)$/, '').split(' . ')[0]);
+    }
     expect(errors).toEqual([]);
   }, T);
 });

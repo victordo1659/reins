@@ -8,18 +8,6 @@
     }
   },
   {
-    "id": "ev-2",
-    "timestamp": 1790658968100,
-    "type": "recall",
-    "data": {
-      "topics": [
-        "upload",
-        "retry"
-      ],
-      "skipped": "no recall function"
-    }
-  },
-  {
     "id": "ev-3",
     "timestamp": 1790658968136,
     "type": "turn_started",

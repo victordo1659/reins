@@ -107,7 +107,6 @@ describe('Task 1.8: Drift Rules and Receipt', () => {
     it('counts match a hand-counted event log for the full upload-retry run', () => {
       const events: RunEventRecord[] = [
         { id: '1', timestamp: 1000, type: 'run_started', data: { workflow: 'upload-retry' } },
-        { id: '2', timestamp: 1100, type: 'recall', data: { topics: ['upload', 'retry'] } },
         { id: '3', timestamp: 1200, type: 'turn_started', data: { step: 'plan' } },
         { id: '4', timestamp: 1300, type: 'refusal', data: { reason: 'Blocked by Reins: step is read-only.' } },
         { id: '5', timestamp: 1400, type: 'turn_ended', data: { step: 'plan' } },
@@ -125,7 +124,6 @@ describe('Task 1.8: Drift Rules and Receipt', () => {
         { id: '17', timestamp: 2600, type: 'turn_ended', data: { step: 'verify' } },
         { id: '18', timestamp: 2700, type: 'verify_result', data: { pass: true } },
         { id: '19', timestamp: 2800, type: 'card_queued', data: { card: 'same error auto' } },
-        { id: '20', timestamp: 2900, type: 'store', data: { what: 'decisions' } },
         { id: '21', timestamp: 3000, type: 'engine_cost', data: { usd: 0.15 } },
         { id: '22', timestamp: 3100, type: 'run_finished', data: {} },
       ];
@@ -142,8 +140,8 @@ describe('Task 1.8: Drift Rules and Receipt', () => {
       expect(r.liveCardsDelivered).toBe(1);
       expect(r.autoCardsFired).toBe(1);
       expect(r.verifyResults).toEqual({ passed: 1, failed: 0 });
-      expect(r.knowlRecalls).toBe(1);
-      expect(r.knowlStores).toBe(1);
+      expect(r.knowlRecalls).toBe(0);
+      expect(r.knowlStores).toBe(0);
       expect(r.totalTurns).toBe(4);
       expect(r.totalCostUsd).toBe(0.15);
       expect(r.totalTimeMs).toBe(2100);

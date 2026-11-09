@@ -1,0 +1,15 @@
+.sx-card { display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: 5px; background: var(--raised); border: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
+.sx-card:hover { border-color: var(--c); }
+.sx-card i { width: 14px; height: 14px; border-radius: 4px; display: grid; place-items: center; background: var(--c); color: var(--on-c); flex: none; }
+.sx-card i .ico { width: 9px; height: 9px; stroke-width: 2.2; }
+[data-icon='round'].sx-card i { border-radius: 50%; }
+.cv-add { position: absolute; z-index: 70; width: 270px; display: flex; flex-direction: column; gap: 2px; padding: 6px; background: var(--pop); border: 1px solid var(--line2); border-radius: 10px; box-shadow: var(--pop-shadow); cursor: default; transform-origin: top left; }
+.cv-add h4 { margin: 6px 4px 2px; font-size: 11px; font-weight: 500; color: var(--t2); }
+.cv-add .sx-card { display: grid; grid-template-columns: 14px 1fr; column-gap: 8px; align-items: center; padding: 6px 8px; text-align: left; border-color: transparent; background: transparent; white-space: normal; }
+.cv-add .sx-card small { grid-column: 2; font-size: 11px; color: var(--t2); }
+.cv-add .sx-card:hover, .cv-add .sx-card:focus-visible { background: var(--raised); border-color: var(--c); }
+.cv-add .sx-card[data-untrusted] { opacity: .7; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes cv-add-pop { from { opacity: 0; transform: scale(.94); } }
+  .cv-add { animation: cv-add-pop .14s ease-out; }
+}

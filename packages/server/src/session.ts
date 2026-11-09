@@ -3,12 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  Run, receipt, showText,
+  Run, parseWorkflow, receipt, showText, validate,
   type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Policy,
   type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
 import { askTool, driveRun, questionId, runOptions, type DriveIo, type Question } from './drive.js';
-import { contextSize, contextWindow, detachedRuns, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
+import { contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
+import { lookOf, slugOf, type AgentStyleData } from './agents.js';
+import { editOf } from './edits.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type SessionRow, type Store } from './store.js';
 import { KEY_IN_WORKFLOW, StreamRedactor, type Redactor } from './secrets.js';
 import { ProviderChanged } from './send.js';
@@ -18,7 +20,11 @@ import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
 import { DENY_OFF, fenceAnswer, fenceTrusts } from './approve-fence.js';
-import type { FolderTrust } from './mods/types.js';
+import type { EngineHost, FolderTrust, HostConfig } from './mods/types.js';
+import type { Drafts } from './growth-types.js';
+import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
+import { fillTemplate } from './templates.js';
+import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } from './memory.js';
 import { parseModel } from './models.js';
 import { crossWords, missingProviderWords, noKeyWords, providerStatus, resolveSubagent, runChecks, type CheckEnv } from './run-checks.js';
 import { commandsOf, hashCommands } from './trust.js';
@@ -40,6 +46,10 @@ export type MakeEngine = (o: {
   onLive: (e: EngineEvent) => void;
   /** The API agent loop's settings, read live (a getter); none = the defaults. */
   settings?: { maxCallsPerTurn: number };
+  /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
+  beforeTool?: (tool: string, input: unknown, id?: string) => void;
+  hostConfig?: (host: string) => Promise<HostConfig | undefined>;
+  propose?: EngineHost['propose'];
 }) => Engine;
 /** The provider's view of a model, for a switch: whether its list has it, its label, and the cost estimate of switching to it at `used` tokens. */
 export type DescribeModel = (engine: string, model: string, used: number | undefined) =>
@@ -68,6 +78,26 @@ export interface SessionDeps {
   generation?: (provider: string) => string | undefined;
   /** The session's parallel run, if any (M5): its writes stay in its folder, and no new model call starts once the run's USD cap is reached. approve: the run's auto-approve mode (M7); none = every question is a card. */
   parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined; hold?(sessionId: string, work: () => Promise<void>, signal: AbortSignal): Promise<void> };
+  /** Agent identity (W1). `peers`: the session ids of the parallel run that holds `sessionId`, in task order, itself included; `[sessionId]` when none. None: no look, the provider id as the model, no peers. */
+  agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
+  /** Memory (W3). None: no memory. */
+  memory?: SessionMemory;
+  /** W4 drafts. None: no automatic drafts and no Remember tool. */
+  drafts?: Pick<Drafts, 'fromRun' | 'noteOn' | 'proposeNote'>;
+  /** W5 restore points and the check after a job. None: no point, no check, no card. */
+  safety?: {
+    restore: RestoreService;
+    check(cwd: string): ProjectCheck | undefined;
+    /** Words when a pin of the confirmed check moved since it was confirmed; undefined: unchanged. */
+    pinsMoved(cwd: string): string | undefined;
+    /** Stores the confirmed check's pins as they are now (the user pressed [Run it]). */
+    repin(cwd: string): void;
+    runCheck(command: string, o: { cwd: string; signal: AbortSignal }): Promise<CheckResult>;
+    afterJob(): boolean;
+    on(): boolean;
+  };
+  /** W5 plain words of a tool (G12): `provider` is the session's engine id. None: no plain words. */
+  toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
 }
 /** A provider's consent question: the words, and what a yes records. */
 export interface Consent {
@@ -75,7 +105,7 @@ export interface Consent {
   /** Records the yes. `false` = it was not recorded (the provider's address is no longer the one the question showed), so the question is asked again. */
   grant(): boolean | void;
 }
-export type Ack = { ok: true } | { ok: false; code: 400 | 409; error: string; text?: string; diagnostics?: Diagnostic[] };
+export type Ack = { ok: true } | { ok: false; code: 400 | 404 | 409; error: string; text?: string; diagnostics?: Diagnostic[] };
 export type SessionStatus = 'idle' | 'running' | 'waiting' | 'closed';
 export type Session = ReturnType<typeof openSession>;
 
@@ -84,6 +114,7 @@ const OK: Ack = { ok: true };
 /** How long /close and a server stop wait for the work after the stop: past the 10 minutes a run gives a command and the 11 it gives an op of a copy of a built-in block. */
 const WORKER_WAIT_MS = 12 * 60_000;
 const conflict = (error: string): Ack => ({ ok: false, code: 409, error });
+const notFound = (error: string): Ack => ({ ok: false, code: 404, error });
 const bad = (error: string, diagnostics?: Diagnostic[]): Ack => ({ ok: false, code: 400, error, ...(diagnostics ? { diagnostics } : {}) });
 export const under = (file: string, root: string) => {
   const rel = path.relative(root, file);
@@ -176,6 +207,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let busy = false;
   let closed = false;
   let stopping = false;
+  // A user's Stop was asked since the job began: the check after it does not start (set in stopOpening, cleared in begin).
+  let stopAsked = false;
   let plainActive = false;
   let closingP: Promise<void> | undefined;
   // Processes being closed: a new one is opened, or the server stops, only after these are gone (close() can take 5 s).
@@ -189,6 +222,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let debit = 0;
   // Counts the engines opened: a reply after a compaction on a NEW engine already holds the compaction's cost (its base is the old stored total).
   let opened = 0;
+  let memFresh = true;
+  const memTurns = new Set<AbortController>();
   // A model switch no reply has proved yet: where to go back to (model, provider, reasoning) if the first reply fails.
   let pendingSwitch: { from: string | undefined; to: string; fromEngine: string; fromEffort: string | undefined } | undefined;
   let run: Run | undefined;
@@ -209,6 +244,21 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const r = store.appendLog(id, { type, ...(rid ? { runId: rid } : {}), ...(data !== undefined ? { data } : {}) });
     deps.onRow?.(r);
   };
+  const memLog: MemoryLog = (type, data) => log(type, data, runId);
+  /** One memory wait with its own Stop signal (P3): every stop path aborts every wait in flight; a later turn gets a new one. Undefined: stopped, send nothing. */
+  const withMemory = async (o: Omit<TurnMemory, 'log' | 'signal'>): Promise<string | undefined> => {
+    const ac = new AbortController();
+    memTurns.add(ac);
+    try {
+      const sent = await deps.memory!.beforeTurn({ ...o, log: memLog, signal: ac.signal });
+      return stopping || ac.signal.aborted || run?.stopHeld ? undefined : sent;
+    } finally {
+      memTurns.delete(ac);
+    }
+  };
+  const memAbort = () => { for (const c of memTurns) c.abort(); };
+  /** The plain line of a tool call, for its row: { plain }, or nothing when there are no words. */
+  const plainOf = (provider: string, e: EngineEvent): { plain?: string } => (e.type === 'tool_call' && deps.toolWords ? { plain: deps.toolWords(provider, e.tool, e.input).text } : {});
   if (fresh) log('session_created', row);
 
   const refresh = () => {
@@ -275,6 +325,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const io: DriveIo = {
     ask,
     ...(deps.redactor ? { redact: (s: string) => deps.redactor!.redact(s) } : {}),
+    ...(deps.toolWords ? { words: (tool: string, input: unknown) => deps.toolWords!(store.getSession(id)!.engine, tool, input) } : {}),
     say: (text) => log('say', { text }, runId),
     write: (chunk) => outputRow(cmdOut ? cmdOut.push(chunk) : chunk),
     endOutput: () => { if (cmdOut) outputRow(cmdOut.end()); },
@@ -303,7 +354,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.effort ? { effort: cur.effort } : {}),
       // A request from the CLI's own task child is a card titled with the task, under the subagent approvals setting.
       onApprove: (r) => (r.via !== undefined ? subagentApprove(`Task ${r.via.slice(0, 80).trim()}`, r) : askTool(toolIo(r), r)),
-      onLive: (e) => log('engine', e, runId),
+      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
+      beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
+      ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
+      ...(deps.drafts ? { propose: propose(mainAgent) } : {}),
     }));
   };
 
@@ -316,7 +370,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const s = live;
     if (!s) return;
     live = undefined;
-    log('note', { text: `The provider's session was dropped (${why}); the next message starts it again.` });
+    // A kill after a Stop arrives as the engine's own calm sentence ("Stopped. ..."); any other end of the session names its cause.
+    log('note', { text: `${why.startsWith('Stopped.') ? why : `The AI's session ended (${why}).`} Your next message starts it again.` });
     retire(s);
   }
 
@@ -344,6 +399,58 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   const describe: DescribeModel = deps.describeModel ?? ((_e, m) => ({ listed: false, label: m }));
+
+  // Keys already announced, so an edit does not read the whole log; after a restart the first miss reads it.
+  const announced = new Map<string, string>();
+  const remember = (key: string, agent: string) => { announced.set(key, agent); return agent; };
+  /**
+   * The key of the agent `owner` ('' is the main line, else the step) on `modelId`: its `agent_started` row is logged the first time (W1 D3, D4).
+   * `n` and the colour follow start order over the scope: every peer session of a parallel run, else this session's rows of the same run.
+   */
+  function announce(owner: string, provider: string, modelId: string): string {
+    const step = owner === '' ? undefined : owner;
+    const key = `${runId}|${step}|${modelId}|${provider}`;
+    const seen = announced.get(key);
+    if (seen !== undefined) return seen;
+    const started = (sid: string) => store.readLog(sid).filter((r) => r.type === 'agent_started');
+    const first = started(id).find((r) => r.runId === runId && (r.data as { step?: string }).step === step && (runId !== undefined || ((r.data as { modelId?: string }).modelId === modelId && (r.data as { provider?: string }).provider === provider)));
+    if (first) return remember(key, (first.data as { agent: string }).agent);
+    const peers = deps.agents?.peers(id) ?? [id];
+    // ponytail: a full readLog per peer per start; index the agent_started rows if a long parallel run makes this slow
+    const scope = peers.length > 1 ? peers.flatMap((sid) => started(sid)) : started(id).filter((r) => r.runId === runId);
+    const d = describe(provider, modelId, undefined);
+    const slug = slugOf(modelId, d.listed ? d.label : undefined);
+    const n = scope.filter((r) => (r.data as { slug?: string }).slug === slug).length + 1;
+    const agent = `${slug}-${n}`;
+    const style = deps.agents?.style();
+    const look = style ? lookOf(style, slug, n, scope.length + 1) : undefined;
+    log('agent_started', { agent, slug, name: look?.name ?? agent, provider, modelId, ...(step !== undefined ? { step } : {}), ...(look ? { colour: look.colour, cursor: look.cursor } : {}) }, runId);
+    return remember(key, agent);
+  }
+  const agentOf = (a: string | undefined) => (a === undefined ? {} : { agent: a });
+  /** W4 G12: the Remember tool's seam for one engine; `agent` and the run id are read when the tool is called and when its row is logged. */
+  const propose = (agent: () => string | undefined): EngineHost['propose'] | undefined => deps.drafts ? { on: () => deps.drafts!.noteOn(), send: (d) => deps.drafts!.proposeNote({ sessionId: id, cwd, ...agentOf(agent()), ...d, log: (t, x) => log(t, x, runId) }) } : undefined;
+  /** The main line's agent in a run (announced when the run started); none in plain chat. Never throws. */
+  const mainAgent = (): string | undefined => { if (runId === undefined) return undefined; try { const m = mainLine(); return announce('', m.provider, m.modelId); } catch { return undefined; } };
+  /** The main line's provider and model as announced: the session's model, else the provider's default, else the provider id. */
+  const mainLine = () => {
+    const cur = store.getSession(id)!;
+    return { provider: cur.engine, modelId: cur.model ?? deps.agents?.defaultModel(cur.engine) ?? cur.engine };
+  };
+  // ponytail: two tracks in one cwd can edit the same file, so a range read here can be stale by the time the other write lands; W2 confirms against tool_result.
+  /** A tool is about to run: an edit that passed the guard and was located is logged under its agent. Never throws into the engine. */
+  function onBeforeTool(owner: string, tool: string, input: unknown, call?: string, track?: boolean, known?: string) {
+    try {
+      const e = editOf(cwd, dir, tool, input, editCap(store));
+      if (!e) return;
+      const main = mainLine();
+      const agent = owner === ''
+        ? announce('', main.provider, main.modelId)
+        : known ?? (store.readLog(id).find((r) => r.type === 'agent_started' && r.runId === runId && (r.data as { step?: string }).step === owner)?.data as { agent?: string } | undefined)?.agent;
+      if (agent === undefined) return;
+      log('agent_edit', { agent, ...(owner === '' ? {} : { step: owner }), ...(track ? { track: owner } : {}), ...(call !== undefined ? { call } : {}), ...e }, runId);
+    } catch { /* an edit row is a record; it never blocks the tool */ }
+  }
   const limits = () => ({ tokens: readSetting(store, 'switchApprovalTokens'), usd: readSetting(store, 'switchApprovalUsd') });
 
   /**
@@ -448,10 +555,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** The receipt's models with the provider's label for each, as the header shows it. */
-  function labelled(r: Receipt): Receipt {
-    if (!r.models) return r;
+  function labelled(r: Receipt, rid?: string): Receipt {
+    const extra = rid !== undefined && deps.memory ? memoryCounts(store.readLog(id).filter((x) => x.runId === rid)) : undefined;
+    const out = extra ? { ...r, counts: { ...r.counts, ...extra } } : r;
+    if (!out.models) return out;
     const engine = store.getSession(id)!.engine;
-    return { ...r, models: r.models.map((m) => ({ ...m, label: describe(engine, m.model, undefined).label })) };
+    return { ...out, models: out.models.map((m) => ({ ...m, label: describe(engine, m.model, undefined).label })) };
   }
 
   /** The folder questions open now, by key and hash: tracks that start together share one. */
@@ -520,6 +629,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     });
     live = s;
     opened++;
+    memFresh = !sid;
     return cancelOpen || stopping ? undefined : s;
   }
   /** Retires an engine that was made for another address than the provider has now; the next use opens a new one, which asks first. */
@@ -561,6 +671,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     await allowProvider(provider);
     if (stopping) throw new Error('The session was stopped before the subagent started.');
     const title = `Subagent ${o.title} (\`${shownStep(o.step)}\`)`;
+    let started: string | undefined; // the agent this step announced below; an edit reads it, never the log
     const e = deps.makeEngine({
       provider,
       ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}),
@@ -568,19 +679,34 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // Every question of this session belongs to its step (a track's key): it closes when this session's turn ends, not when another line's does.
       onApprove: (x) => (o.asks && x.via === undefined ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(o.asks && x.via !== undefined ? `Task ${x.via.slice(0, 80).trim()}` : title, x, o.step)),
       // usage, cost, compacted and hook measure or note the parent's context, so they stay out; the rest is kept under the step
-      onLive: (ev) => { if (KEPT.has(ev.type)) log('engine', { ...ev, step: o.step }, runId); },
+      onLive: (ev) => {
+        if (KEPT.has(ev.type)) { const plain = plainOf(provider, ev); log('engine', { ...ev, step: o.step, ...plain }, runId); }
+        if (ev.type === 'tool_call') deps.memory?.noteTool({ tool: ev.tool, ...(started !== undefined ? { agent: started } : {}), step: o.step, log: memLog });
+      },
+      beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
+      ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
+      ...(deps.drafts ? { propose: propose(() => started) } : {}),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process; any other engine keeps `maxUsd`.
     const live = o.usdRoom !== undefined && deps.providers?.facts(provider)?.conversation === 'reins';
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({ ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()) });
+    try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
+    let memFirst = true;
     const session: EngineSession = {
       sessionId: s.sessionId,
       async turn(text) {
         capCheck(); // a track keeps this session across turns
+        let sent = text;
+        if (deps.memory) {
+          const m = await withMemory({ sessionId: id, cwd, owner: o.step, ...(started !== undefined ? { agent: started } : {}), ...(runId !== undefined ? { runId } : {}), step: o.step, ...(o.asks !== undefined ? { track: o.step } : {}), text, fresh: memFirst });
+          memFirst = false;
+          if (m === undefined) throw new Error('The session was stopped before the reply was sent.');
+          sent = m;
+        }
         turnBegan(o.step); // ask() takes this owner's tool questions only while its turn is open
-        try { return await s.turn(text); } finally { turnEnded(o.step); }
+        try { return await s.turn(sent); } finally { turnEnded(o.step); }
       },
       interrupt: () => s.interrupt(),
       events: s.events,
@@ -664,11 +790,24 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (unknown !== undefined && !rows.some((r) => r.type === 'note' && (r.data as { text?: unknown } | null)?.text === text)) log('note', { text }, runId);
       }
     }
+    let sent = text;
+    if (deps.memory) {
+      if (pre) memFresh = true;
+      const fresh = memFresh;
+      memFresh = false;
+      const m = await withMemory({ sessionId: id, cwd, owner: '', ...agentOf(mainAgent()), ...(runId !== undefined ? { runId } : {}), text, fresh });
+      // A Stop during the memory wait: nothing is sent (as after a compaction, above).
+      if (m === undefined) {
+        notSent = true;
+        return pre ? handOver(s, pre, { text: '', events: [] }) : { text: '', events: [] };
+      }
+      sent = m;
+    }
     // The reply is judged with the room that is really left: the compaction's cost is a debit until the Run has it.
     debit = pre?.cost ?? 0;
     let res: TurnResult;
     try {
-      res = await call((x) => x.turn(text));
+      res = await call((x) => x.turn(sent));
     } catch (e) {
       debit = 0;
       // What was spent before the reply failed: the compaction before it (when there was one) and what the engine's own error carries (a paid
@@ -746,7 +885,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   // A stop replaces a pending now, and that now goes to the queue (plan 15d 1293-1297). Returns the interrupt in flight, if this call sent it.
   // Only a stop cancels an engine that is still opening; a now card waits for the turn, so the text it interrupts is never dropped.
-  const stopOpening = () => { if (opening) cancelOpen = true; };
+  const stopOpening = () => { if (opening) cancelOpen = true; stopAsked = true; memAbort(); };
 
   function applyStop(): Promise<void> | undefined {
     stopOpening();
@@ -850,6 +989,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     });
     chose = undefined;   // a resume's `make` puts the saved record back
     const r = make(opts);
+    let agent: string | undefined;
+    try { const main = mainLine(); agent = announce('', main.provider, main.modelId); } catch { /* a record; it never blocks the run */ }
     run = r;
     for (const c of queue.splice(0)) r.queueCard(c, 'steer');
     const save = () => store.saveSnapshot(rid, withChose(r.snapshot()));
@@ -870,7 +1011,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       unsent();
       return undefined;
     }
-    log('receipt', labelled(receipt(r.getEvents())), rid);
+    const rec = labelled(receipt(r.getEvents()), rid);
+    log('receipt', rec, rid);
+    if (deps.memory && !stopping && r.getEvents().some((e) => e.type === 'run_finished')) deps.memory.storeRun({ sessionId: id, cwd, runId: rid, workflow: { name: wf.name, ...(wf.task ? { task: wf.task } : {}) }, receipt: rec, rows: store.readLog(id).filter((x) => x.runId === rid), ...agentOf(agent), log: (type, data) => log(type, data, rid) });
+    if (deps.drafts && !stopping) void deps.drafts.fromRun({ sessionId: id, cwd, runId: rid, by: 'auto', log: (t, d) => log(t, d, rid) }).catch(() => undefined);
     const all = [...cards, ...queue.splice(0)];
     if (r.status === 'done' && !stopping && all.length) return all.join('\n\n');
     if (all.length) log('cards_unsent', { cards: all });
@@ -975,15 +1119,76 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     busy = true;
     closed = false;
     stopping = false;
+    stopAsked = false;
     intent = undefined;
     closeQuestions('work started before it was answered', 'switch'); // after busy: closing it earlier would log an idle between waiting and running
     refresh();
   }
+  /** Runs the confirmed check with a Stop of its own (every stop path aborts it); a stopped check says so. Never throws. */
+  async function runChecked(net: NonNullable<SessionDeps['safety']>, command: string): Promise<CheckResult> {
+    log('check_started', { command });
+    const ac = new AbortController();
+    memTurns.add(ac);
+    try {
+      const r = await net.runCheck(command, { cwd, signal: ac.signal });
+      return ac.signal.aborted ? { ...r, skipped: 'Stopped.' } : r;
+    } catch (e) {
+      return { command, exitCode: -1, passed: false, ms: 0, tail: '', skipped: `The check could not run: ${msg(e)}` };
+    } finally {
+      memTurns.delete(ac);
+    }
+  }
+
+  /** W5: a restore point before the job and another after it, the check after that, and one `point` row (spec 5.2). */
+  async function guarded(work: () => Promise<void>) {
+    const net = deps.safety && deps.safety.on() && !deps.parallel?.fenced(id) ? deps.safety : undefined;
+    if (!net) return work();
+    const pid = `r_${randomBytes(4).toString('hex')}`;
+    const began = Date.now();
+    const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }), 1000);
+    const before = await net.restore.take(cwd, `${pid}-before`).finally(() => clearTimeout(slow));
+    const leave = net.restore.begin(cwd, id);
+    const ms = Date.now() - began;
+    try { await work(); } finally { await endJob(net, { pid, began, ms }, before, leave); unsent(); }
+  }
+
+  async function endJob(net: NonNullable<SessionDeps['safety']>, p: { pid: string; began: number; ms: number }, before: Snap | { why: string }, leave: () => { overlap: boolean }) {
+    const finished = Date.now();
+    const { overlap } = leave();
+    const row = (more: Partial<PointRow>): PointRow => ({ id: p.pid, at: p.began, ms: p.ms, ended: finished, files: [], ...more });
+    try {
+      if ('why' in before) {
+        const again = store.readLog(id).some((r) => r.type === 'point' && (r.data as PointRow).before === undefined && (r.data as PointRow).why === before.why);
+        if (!again) log('point', row({ why: before.why }));
+        return;
+      }
+      const after = await net.restore.take(cwd, `${p.pid}-after`);
+      const found = 'why' in after ? after : await net.restore.changed(cwd, before.commit, after.commit);
+      let why = before.partial ?? ('partial' in after ? after.partial : undefined);
+      if ('why' in found) why = `Reins could not look at the folder after the job: ${found.why}`;
+      else if (!found.files.length) return;
+      const files = 'files' in found ? found.files : [];
+      const command = net.afterJob() && files.length && !stopping && !stopAsked ? net.check(cwd)?.command : undefined;
+      let check: CheckResult | undefined;
+      if (command) {
+        const moved = net.pinsMoved(cwd);
+        check = moved ? { command, exitCode: -1, passed: false, ms: 0, tail: '', skipped: moved, moved: true } : await runChecked(net, command);
+      }
+      log('point', row({
+        before: before.commit, ...('why' in after ? {} : { after: after.commit }), files,
+        ...('truncated' in found && found.truncated ? { truncated: true as const } : {}),
+        ...(why !== undefined ? { why } : {}), ...(overlap ? { shared: true as const } : {}), ...(check ? { check } : {}),
+      }));
+    } catch (e) {
+      log('point', row({ ...('commit' in before ? { before: before.commit } : {}), why: `Reins could not finish the restore point: ${msg(e)}` }));
+    }
+  }
   /** The queue's wait for a slot, while the work of a parallel task has not begun: Stop and close cancel it. */
   let held: AbortController | undefined;
-  function start(work: () => Promise<void>) {
+  function start(work: () => Promise<void>, bare = false) {
     const c = held = new AbortController();
-    const begun = () => { held = undefined; return work(); };
+    let waited = false;
+    const begun = () => { held = undefined; if (waited) log('queue_ended', { queued: false }); return bare ? work() : guarded(work); };
     worker = (deps.parallel?.hold ? deps.parallel.hold(id, begun, c.signal) : begun())
       // A refused identity write is plain words (its text is never repeated); anything else keeps the old note.
       .catch((e) => {
@@ -998,7 +1203,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         closeQuestions('the work ended');
         refresh();
       });
-    if (held) log('note', { text: 'Waiting for a free slot.' });
+    if (held) { waited = true; log('note', { text: 'Waiting for a free slot.', queued: true }); }
   }
 
   const closingAck = () => conflict('The session is closing.');
@@ -1011,9 +1216,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
 
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
-  function startPlain(text: string, fromCards: boolean): Ack {
+  function startPlain(text: string, fromCards: boolean, by?: 'reins'): Ack {
     begin();
-    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}) });
+    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}) });
     start(() => plainLoop(text));
     return OK;
   }
@@ -1032,7 +1237,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return OK;
   }
 
-  function message(text: string, tags: Tag[] = []): Ack {
+  /** by marks a message Reins wrote itself (a fix request, a planner brief): it is not the user's own words. */
+  function message(text: string, tags: Tag[] = [], by?: 'reins'): Ack {
     if (closingP) return closingAck();
     const gone = providerGone();
     if (gone) return gone;
@@ -1045,7 +1251,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // The generated workflow file would hold the key in plain text.
       if (deps.redactor?.has(t.text)) return bad(KEY_IN_WORKFLOW);
       begin();
-      log('message', { role: 'user', text, tags });
+      log('message', { role: 'user', text, tags, ...(by ? { by } : {}) });
       start(async () => {
         const carry = await taggedRun(t);
         if (carry) await plainLoop(carry, true);
@@ -1053,9 +1259,56 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       return OK;
     }
     if (busy) { route(text, 'steer'); return OK; }
-    return startPlain(text, false);
+    return startPlain(text, false, by);
   }
 
+  /** G10: runs a template as a generated run file; `task` is what the user typed. The same refusals as a tagged message. */
+  function template(t: { id: string; label: string; text: string; bundled: boolean }, task: string): Ack {
+    if (closingP) return closingAck();
+    const gone = providerGone();
+    if (gone) return gone;
+    if (busy) return conflict('The session is busy; a template starts a new run, so wait until it is idle.');
+    const test = deps.safety?.check(cwd)?.command;
+    const text = fillTemplate(t.text, { task, ...(test !== undefined ? { test } : {}) });
+    if (deps.redactor?.has(text) || deps.redactor?.has(task)) return bad(KEY_IN_WORKFLOW);
+    const parsed = parseWorkflow(text);
+    const diagnostics = [...parsed.diagnostics, ...(parsed.workflow ? validate(parsed.workflow) : [])];
+    const errors = diagnostics.filter((d) => d.severity === 'error');
+    const workflow = parsed.workflow;
+    if (!workflow || errors.length) return { ok: false, code: 400, error: errors.map((d) => d.message).join('; ') || 'invalid playbook', text, diagnostics };
+    begin();
+    log('message', { role: 'user', text: task, template: t.label });
+    start(async () => {
+      if (!t.bundled && !(await trustedCommands(`template:${t.id}`, workflow, () => undefined))) return;
+      const carry = await taggedRun({ ok: true, text, workflow, warnings: diagnostics.filter((d) => d.severity === 'warning') });
+      if (carry) await plainLoop(carry, true);
+    });
+    return OK;
+  }
+
+  /** 7.6: runs the confirmed check now for one of this chat's points; pressing it is the user's new confirm of what the check runs. */
+  function checkNow(point: string): Ack {
+    if (closingP) return closingAck();
+    if (!store.readLog(id).some((r) => r.type === 'point' && (r.data as PointRow).id === point)) return notFound('No such restore point in this chat.');
+    if (busy) return conflict('The session is busy.');
+    const net = deps.safety;
+    const command = net?.check(cwd)?.command;
+    if (!net || !command) return bad('No check is set for this project.');
+    begin();
+    start(async () => {
+      net.repin(cwd);
+      log('check_ran', { id: point, check: await runChecked(net, command) });
+    }, true);
+    return OK;
+  }
+
+  /** Logs the choice made on a point of this chat. `restored` comes only from the restore flow, which says so with the second argument (P11). */
+  function choose(c: PointChoice, restored?: true): Ack {
+    if (c.to === 'restored' && !restored) return bad('Use Restore to put files back.');
+    if (!store.readLog(id).some((r) => r.type === 'point' && (r.data as PointRow).id === c.id)) return bad('No such restore point in this chat.');
+    log('point_choice', c);
+    return OK;
+  }
   function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {
     if (closingP) return closingAck();
     if (!busy) {
@@ -1154,6 +1407,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (busy) {
       held?.abort();
       stopping = true;
+      memAbort();
       const stopped = run ? run.stop() : applyStop();
       closeQuestions('the session was closed');
       await stopped;
@@ -1166,6 +1420,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     closed = true;
     log('closed', {});
     refresh();
+    deps.memory?.release();
   }
   const close = () => (closingP ??= endSession().finally(() => { closingP = undefined; }));
 
@@ -1176,6 +1431,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function shutdown() {
     if (busy) {
       stopping = true;
+      memAbort();
       // Detach only when nothing is open but detaching questions and no instruction is at work: a track at a gate has none in flight, and a model step
       // waiting on its switch question is the one instruction that question stands for (so it counts as waiting, not working).
       const open = [...pending.values()];
@@ -1195,7 +1451,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     id,
     info: () => store.getSession(id)!,
     status: () => status,
-    message, card, answer, settings, compress, runFile, resume, close, shutdown,
+    message, card, answer, settings, compress, runFile, resume, close, shutdown, template, checkNow, choose,
     /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
     question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),
     /** Spec 9.4: `ok`, `missing` or `gone`, with the words, for the state the UI reads. */

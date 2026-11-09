@@ -19,7 +19,7 @@ import { tempHome } from './mods-harness.js';
 const cleanups: Array<() => void> = [];
 afterEach(() => { for (const c of cleanups.splice(0).reverse()) c(); });
 const head = '---\nreins: 1\nname: t\nbudget: { turns: 5, minutes: 5 }\nalways: []\n---\n\n';
-const OFF = 'Unknown step kind "recall": it comes with the mod recall, which is switched off in Settings';
+const OFF = 'Unknown step kind "verify": it comes with the mod verify, which is switched off in Settings';
 
 async function start(prep: (h: ReturnType<typeof tempHome>) => void = () => {}) {
   const h = tempHome();
@@ -38,34 +38,34 @@ const messages = (text: string) => { const p = parseWorkflow(text); return [...p
 
 describe('a pack mod switched off', () => {
   it('the parse and validate say which mod and why', async () => {
-    await start(off('recall'));
-    expect(NODES.has('recall')).toBe(false);
-    const p = parseWorkflow(`${head}## recall\nrecall: topic\n`);
+    await start(off('verify'));
+    expect(NODES.has('verify')).toBe(false);
+    const p = parseWorkflow(`${head}## verify\nverify: topic\n`);
     expect(p.diagnostics.map((d) => d.message)).toContain(OFF);
     expect(validate(p.workflow!).map((d) => d.message)).toContain(OFF);
-    expect(messages(`${head}## recall\nrecall: topic\n`).every((m) => !/^Unknown step kind "recall"$/.test(m))).toBe(true);   // never the bare line for it
+    expect(messages(`${head}## verify\nverify: topic\n`).every((m) => !/^Unknown step kind "verify"$/.test(m))).toBe(true);   // never the bare line for it
   });
   it('the import preview of a file whose workflow uses it says the same, and a block the file itself brings says that instead', async () => {
-    const { mods, h } = await start(off('recall'));
+    const { mods, h } = await start(off('verify'));
     const env = { home: h.home, catalogDir: path.join(h.home, 'no-catalog'), mods, consent: { has: () => false, grant: () => {}, revoke: () => {} } as never, send: async () => new Response(''), env: {}, redact: (t: string) => t, holdsSecret: () => false };
-    const r = importPreview(env, { reinsMods: 1, mods: {}, workflow: { name: 'w', text: `${head}## recall\nrecall: topic\n\n## ghost\n> x\n` } });
+    const r = importPreview(env, { reinsMods: 1, mods: {}, workflow: { name: 'w', text: `${head}## verify\nverify: topic\n\n## ghost\n> x\n` } });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect((r.body as { summary: { workflow: { diagnostics: string[] } } }).summary.workflow.diagnostics).toEqual([OFF, 'Unknown step kind "ghost"']);
   });
   it('a kind nobody brings keeps the bare line, and a mod that is on has no hint', async () => {
-    await start(off('recall'));
+    await start(off('verify'));
     expect(messages(`${head}## ghost\n> x\n`)).toContain('Unknown step kind "ghost"');
     expect(ABSENT_KINDS.has('ghost')).toBe(false);
     expect(ABSENT_KINDS.has('say')).toBe(false);
-    expect(ABSENT_KINDS.has('store')).toBe(false);
+    expect(ABSENT_KINDS.has('say')).toBe(false);
   });
   it('a mod that is switched on again says nothing, and a stopped load leaves no words behind', async () => {
-    const a = await start(off('recall'));
-    expect(ABSENT_KINDS.get('recall')).toMatch(/switched off in Settings/);
+    const a = await start(off('verify'));
+    expect(ABSENT_KINDS.get('verify')).toMatch(/switched off in Settings/);
     a.mods.dispose();
-    expect(ABSENT_KINDS.has('recall')).toBe(false);
+    expect(ABSENT_KINDS.has('verify')).toBe(false);
     await start();
-    expect(NODES.has('recall')).toBe(true);
+    expect(NODES.has('verify')).toBe(true);
     expect(ABSENT_KINDS.size).toBe(0);
   });
   it('a required mod that a hand-edited list names stays on and has no hint', async () => {
@@ -74,8 +74,8 @@ describe('a pack mod switched off', () => {
     expect(ABSENT_KINDS.has('phase')).toBe(false);
   });
   it('two mods off give two hints, each its own', async () => {
-    await start(off('recall', 'store'));
-    expect(messages(`${head}## recall\nrecall: a\n\n## store\nstore: b\n`)).toEqual(expect.arrayContaining([OFF, 'Unknown step kind "store": it comes with the mod store, which is switched off in Settings']));
+    await start(off('verify', 'say'));
+    expect(messages(`${head}## verify\nverify: a\n\n## say\nsay: b\n`)).toEqual(expect.arrayContaining([OFF, 'Unknown step kind "say": it comes with the mod say, which is switched off in Settings']));
   });
 });
 
@@ -116,11 +116,11 @@ describe('a user mod that is not in force', () => {
 
 describe('the other places that say it', () => {
   it('`reins check` and `reins run` print the words and run nothing', async () => {
-    await start(off('recall'));
+    await start(off('verify'));
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-absent-'));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
     const file = path.join(dir, 'w.reins.md');
-    fs.writeFileSync(file, `${head}## recall\nrecall: topic\n`);
+    fs.writeFileSync(file, `${head}## verify\nverify: topic\n`);
     const { diagnostics } = loadWorkflow(file);
     expect(diagnostics.map((d) => formatDiagnostic(file, d)).some((l) => l.endsWith(`error: ${OFF}`))).toBe(true);
     const output = new PassThrough();
@@ -136,10 +136,10 @@ describe('the other places that say it', () => {
     expect(res.status).not.toBe('done');
   });
   it('the chat tag of a switched-off block says it, and the same tag works when the mod is on', async () => {
-    await start(off('recall'));
-    const r = taggedWorkflow('hello', [{ tag: 'recall' }]);
+    await start(off('verify'));
+    const r = taggedWorkflow('hello', [{ tag: 'verify' }]);
     expect(r.ok).toBe(false);
-    expect((r as { error: string }).error).toBe('unknown tag "recall": it comes with the mod recall, which is switched off in Settings');
+    expect((r as { error: string }).error).toBe('unknown tag "verify": it comes with the mod verify, which is switched off in Settings');
     const nope = taggedWorkflow('hello', [{ tag: 'nothing-here' }]);
     expect((nope as { error: string }).error).toBe('unknown tag "nothing-here"');
   });

@@ -23,7 +23,7 @@ export function TitleBar({ sess, tab, onTab, run, compress, onCompress, onRename
         {(close) => (
           <>
             <button role="menuitem" className="mi" disabled={compress !== undefined} title={compress ?? 'Summarise the conversation so far to free context. It costs one model call.'}
-              onClick={() => { close(); onCompress(); }}>Compress context<small>1 call</small></button>
+              onClick={() => { close(); onCompress(); }}>Compress context<small>shortens what the AI rereads, 1 call</small></button>
             <button role="menuitem" className="mi" onClick={() => { close(); onRename(); }}>Rename</button>
             <div className="sepline" role="separator" />
             <button role="menuitem" className="mi danger" disabled={sess.status === 'closed'} onClick={() => { close(); onClose(); }}>Close</button>

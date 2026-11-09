@@ -1,4 +1,5 @@
 import type { Cond, CondView } from '@reins/core';
+import { menuProblem } from '../../core/src/viewShape.js';
 
 export type CondParam = NonNullable<CondView['param']>;
 export type ServedCond = CondView & { t: string };
@@ -20,7 +21,7 @@ const LOOKS = ['code', 'str', 'num', 'pill'] as const satisfies readonly CondPar
 // The keys are the ones OK knows how to check (core's COND_PARAM_KEYS, which the server holds a mod's view to).
 const okParam = (p: unknown) => p === undefined || (isObj(p) && typeof p.key === 'string' && Object.hasOwn(OK, p.key) && (LOOKS as readonly unknown[]).includes(p.look) && (p.optional === undefined || p.optional === true));
 // An entry that is not a condition view (no label, a fresh atom of another `t`, a param the box cannot set) is left out: the server checks, the app does not trust.
-const okCond = (v: unknown): v is ServedCond => isObj(v) && typeof v.t === 'string' && typeof v.label === 'string' && isObj(v.fresh) && v.fresh.t === v.t && okParam(v.param);
+const okCond = (v: unknown): v is ServedCond => isObj(v) && typeof v.t === 'string' && typeof v.label === 'string' && isObj(v.fresh) && v.fresh.t === v.t && okParam(v.param) && (v.menu === undefined || menuProblem(v.menu, 'menu', true) === undefined) && (v.gateOnly === undefined || v.gateOnly === true);
 
 /** Fills the conditions from the server's list, in its order. Importers hold this object, so it is filled in place. */
 export function setConds(list: unknown): void {

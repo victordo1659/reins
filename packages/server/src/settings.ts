@@ -49,16 +49,94 @@ export const SETTINGS = {
   'jobs.redirects': { default: 2, valid: isCount },
   // Most times a run auto-answers a paused run with resume before it answers stop. Whole number 0 to 10.
   autoResumes: { default: 3, valid: isCount },
+  // Largest file (bytes) the edit-range reader opens before an agent's edit; read through editCap, which clamps it.
+  'edits.maxBytes': { default: 2_097_152, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
   // Programs that, while running, lower the slots to jobs.limited. Empty is off: no limiting and no process list.
   'jobs.limitApps': {
     default: [] as string[],
     valid: (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === 'string' && s !== '' && s.length <= 400 && noControl(s)),
   },
+  // Memory (W3): on by default; numbers are read through readMemory, which clamps.
+  'memory.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'memory.scope': { default: 'project' as const, valid: (v: unknown) => v === 'project' },
+  'memory.alwaysTokens': { default: 500, valid: Number.isInteger },
+  'memory.turnTokens': { default: 1200, valid: Number.isInteger },
+  'memory.recallItems': { default: 3, valid: Number.isInteger },
+  'memory.timeoutMs': { default: 1500, valid: Number.isInteger },
+  'memory.idleMinutes': { default: 30, valid: Number.isInteger },
+  'memory.maxProjects': { default: 4, valid: Number.isInteger },
+  'memory.storeRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  // Memory (W4): preferences, playbook drafts after a chat run, and the tidy pass. Numbers are read through readMemory, which clamps.
+  'memory.prefTokens': { default: 300, valid: Number.isInteger },
+  'memory.draftRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'memory.curator': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'memory.staleDays': { default: 14, valid: Number.isInteger },
+  'memory.hideDays': { default: 30, valid: Number.isInteger },
+  'memory.notUseful': { default: 2, valid: Number.isInteger },
+  'memory.tidyHours': { default: 24, valid: Number.isInteger },
+  // Restore points and the check after a job (W5). Numbers are read through readRestore, which clamps; check.timeoutMs is read as stored.
+  'restore.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'restore.keepDays': { default: 14, valid: Number.isInteger },
+  'restore.maxFiles': { default: 20_000, valid: Number.isInteger },
+  'restore.waitMs': { default: 30_000, valid: Number.isInteger },
+  'restore.skip': {
+    default: ['node_modules/'] as string[],
+    valid: (v: unknown) => Array.isArray(v) && v.length <= 200 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 400 && noControl(s)),
+  },
+  'check.afterJob': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'check.timeoutMs': { default: 600_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 10_000 && (v as number) <= 3_600_000 },
 };
 
 export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: K): (typeof SETTINGS)[K]['default'] {
   const v = store.getSetting(key);
   return SETTINGS[key].valid(v) ? (v as (typeof SETTINGS)[K]['default']) : SETTINGS[key].default;
+}
+
+export const editCap = (db: Store): number => Math.min(Math.max(readSetting(db, 'edits.maxBytes'), 65_536), 16_777_216);
+
+/** Each whole-number memory setting: its smallest and largest value. */
+export const MEMORY_RANGES = {
+  'memory.alwaysTokens': [0, 1000], 'memory.turnTokens': [0, 4000], 'memory.recallItems': [0, 10],
+  'memory.timeoutMs': [200, 10_000], 'memory.idleMinutes': [1, 1440], 'memory.maxProjects': [1, 16],
+  'memory.prefTokens': [0, 1000], 'memory.staleDays': [1, 365], 'memory.hideDays': [2, 730], 'memory.notUseful': [0, 10], 'memory.tidyHours': [1, 720],
+} as const;
+export interface MemoryCore {
+  on: boolean; scope: 'project'; alwaysTokens: number; turnTokens: number; recallItems: number; timeoutMs: number; idleMinutes: number; maxProjects: number; storeRuns: boolean;
+  prefTokens: number; draftRuns: boolean; curator: boolean; staleDays: number; hideDays: number; notUseful: number; tidyHours: number;
+}
+const clampMemory = (store: Store, key: keyof typeof MEMORY_RANGES): number => {
+  const [lo, hi] = MEMORY_RANGES[key];
+  return Math.min(Math.max(readSetting(store, key), lo), hi);
+};
+/** The core memory settings, each number clamped into its range. */
+export function readMemory(db: Store): MemoryCore {
+  return {
+    on: readSetting(db, 'memory.on'), scope: readSetting(db, 'memory.scope'), storeRuns: readSetting(db, 'memory.storeRuns'),
+    alwaysTokens: clampMemory(db, 'memory.alwaysTokens'), turnTokens: clampMemory(db, 'memory.turnTokens'), recallItems: clampMemory(db, 'memory.recallItems'),
+    timeoutMs: clampMemory(db, 'memory.timeoutMs'), idleMinutes: clampMemory(db, 'memory.idleMinutes'), maxProjects: clampMemory(db, 'memory.maxProjects'),
+    prefTokens: clampMemory(db, 'memory.prefTokens'), draftRuns: readSetting(db, 'memory.draftRuns'), curator: readSetting(db, 'memory.curator'),
+    staleDays: clampMemory(db, 'memory.staleDays'), hideDays: clampMemory(db, 'memory.hideDays'), notUseful: clampMemory(db, 'memory.notUseful'), tidyHours: clampMemory(db, 'memory.tidyHours'),
+  };
+}
+export interface RestoreSettings { keepDays: number; maxFiles: number; waitMs: number; skip: string[] }
+const clampRestore = (store: Store, key: 'restore.keepDays' | 'restore.maxFiles' | 'restore.waitMs', lo: number, hi: number): number =>
+  Math.min(Math.max(readSetting(store, key), lo), hi);
+/** The restore settings, each number clamped into its range. */
+export function readRestore(store: Store): RestoreSettings {
+  return {
+    keepDays: clampRestore(store, 'restore.keepDays', 1, 365),
+    maxFiles: clampRestore(store, 'restore.maxFiles', 100, 200_000),
+    waitMs: clampRestore(store, 'restore.waitMs', 2000, 300_000),
+    skip: readSetting(store, 'restore.skip'),
+  };
+}
+/** Undefined when `key` is a core memory setting and `value` is allowed; else the words that refuse it. */
+export function memoryRefusal(key: string, value: unknown): string | undefined {
+  if (key === 'memory.on' || key === 'memory.storeRuns' || key === 'memory.draftRuns' || key === 'memory.curator') return typeof value === 'boolean' ? undefined : `${key} takes true or false.`;
+  if (key === 'memory.scope') return value === 'project' ? undefined : 'memory.scope takes only project.';
+  if (!Object.hasOwn(MEMORY_RANGES, key)) return 'key must be a memory setting.';
+  const [lo, hi] = MEMORY_RANGES[key as keyof typeof MEMORY_RANGES];
+  return Number.isInteger(value) && (value as number) >= lo && (value as number) <= hi ? undefined : `${key} takes a whole number from ${lo} to ${hi}.`;
 }
 
 export const readJobSettings = (store: Store): JobSettings => ({

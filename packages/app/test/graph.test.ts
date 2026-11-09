@@ -1,0 +1,223 @@
+import fs from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { parseWorkflow, type Workflow } from '@reins/core';
+import { stackEnd } from '../src/blocks.js';
+import { flatSteps } from '../src/canvas.js';
+import { KINDS, viewOf } from '../src/canvasKinds.js';
+import { checkFamily, familyOf, forkFamily, members, menuEntries } from '../src/families.js';
+import { COL_GAP, ROW_GAP, graphOf, type GWire, type Graph } from '../src/graph.js';
+
+const read = (rel: string): Workflow => {
+  const p = parseWorkflow(fs.readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+  expect(p.workflow, rel).toBeDefined();
+  return p.workflow!;
+};
+const EXAMPLES = ['upload-retry', 'bug-fix', 'tdd-loop', 'safe-refactor'];
+const files: Array<[string, string]> = [
+  ...EXAMPLES.map((n): [string, string] => [n, `../../../examples/${n}.reins.md`]),
+  ['review-pass', '../../../examples/blocks/review-pass.reins.md'],
+  ['flow', '../../server/test/fixtures/flow.reins.md'],
+];
+const load = (name: string) => read(files.find(([n]) => n === name)![1]);
+const text = (body: string) => parseWorkflow(`---\nreins: 1\nname: t\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n${body}`).workflow!;
+
+const from = (g: Graph, f: string, kind?: GWire['kind']) => g.wires.filter((x) => x.from === f && (kind === undefined || x.kind === kind));
+const one = (g: Graph, f: string, to: string, kind?: GWire['kind']): GWire => {
+  const hit = g.wires.filter((x) => x.from === f && x.to === to && (kind === undefined || x.kind === kind));
+  expect(hit, `${f} -> ${to} ${kind ?? ''}`).toHaveLength(1);
+  return hit[0]!;
+};
+const node = (g: Graph, key: string) => g.nodes.find((n) => n.key === key)!;
+
+describe('coverage', () => {
+  it.each(files)('%s: every step is one node, except the end that only splits the stack from the free blocks', (name, rel) => {
+    const w = read(rel);
+    const g = graphOf(w);
+    const split = w.steps[stackEnd(w)];
+    const want = flatSteps(w.steps).map((s) => s.id).filter((id) => id !== split?.id).sort();
+    const got = g.nodes.map((n) => n.key).filter((k) => k !== '').sort();
+    expect(got, name).toEqual(want);
+    expect(new Set(g.nodes.map((n) => n.key)).size).toBe(g.nodes.length);
+    expect(new Set(g.wires.map((x) => x.key)).size).toBe(g.wires.length);
+    expect(g.wires.every((x) => g.nodes.some((n) => n.key === x.from) && g.nodes.some((n) => n.key === x.to))).toBe(true);
+    expect(g.nodes[0]!.key).toBe('');
+  });
+
+  it('the places are on the grid and no two nodes share one', () => {
+    for (const [, rel] of files) {
+      const g = graphOf(read(rel));
+      for (const n of g.nodes) expect([n.x, n.y]).toEqual([n.col * COL_GAP, n.row * ROW_GAP]);
+      expect(new Set(g.nodes.map((n) => `${n.col}/${n.row}`)).size).toBe(g.nodes.length);
+    }
+  });
+});
+
+describe('the examples as tables', () => {
+  it('upload-retry: the loop Check sits right after the run, exits to verify-1, goes back from fix', () => {
+    const g = graphOf(load('upload-retry'));
+    expect(node(g, 'repeat-1').role).toBe('check');
+    expect(one(g, 'run-1', 'repeat-1', 'next').port).toBe('out');
+    expect(one(g, 'repeat-1', 'verify-1', 'exit').port).toBe('yes');
+    expect(one(g, 'repeat-1', 'fix', 'no').port).toBe('no');
+    expect(one(g, 'fix', 'run-1', 'back')).toMatchObject({ port: 'out', max: 5 });
+    expect(from(g, 'repeat-1')).toHaveLength(2);
+    // the entry of the loop is its first kid, not the Check
+    expect(one(g, 'implement', 'run-1', 'next').port).toBe('out');
+    expect(g.wires.some((x) => x.to === 'repeat-1' && x.from === 'implement')).toBe(false);
+    expect(node(g, 'repeat-1').tries).toBe(5);
+    const fail = one(g, 'verify-1', 'implement', 'fail');
+    expect(fail).toMatchObject({ port: 'fail', max: 2, link: { kind: 'on-fail', index: 0 } });
+    expect(one(g, 'verify-1', 'plan', 'against').link).toEqual({ kind: 'against', index: -1 });
+    expect(node(g, 'verify-1').ports).toContain('fail');
+    expect(node(g, 'run-1').ports).toContain('fail');
+    // the approve gate: a fixed loop that cannot be rewired
+    expect(one(g, 'gate-1', 'gate-1', 'back').fixed).toBe(true);
+    expect(one(g, 'gate-1', 'implement', 'yes').port).toBe('yes');
+    expect(g.nodes.filter((n) => n.never)).toEqual([]);
+  });
+
+  it('safe-refactor: the same loop shape', () => {
+    const g = graphOf(load('safe-refactor'));
+    expect(one(g, 'run-2', 'repeat-1', 'next').port).toBe('out');
+    expect(one(g, 'repeat-1', 'verify-1', 'exit').port).toBe('yes');
+    expect(one(g, 'repeat-1', 'fix', 'no').port).toBe('no');
+    expect(one(g, 'fix', 'run-2', 'back').max).toBe(3);
+    expect(one(g, 'refactor', 'run-2', 'next').port).toBe('out');
+  });
+
+  it('bug-fix: the loop Check after the last kid goes back from the Check; the if Check has yes and no', () => {
+    const g = graphOf(load('bug-fix'));
+    expect(one(g, 'run-1', 'repeat-1', 'next').port).toBe('out');
+    expect(one(g, 'repeat-1', 'if-1', 'exit').port).toBe('yes');
+    expect(one(g, 'repeat-1', 'fix', 'back')).toMatchObject({ port: 'no', max: 4 });
+    expect(one(g, 'gate-1', 'fix', 'yes').port).toBe('yes');   // the gate's yes enters the loop by its first kid
+    expect(node(g, 'if-1').role).toBe('check');
+    expect(node(g, 'if-1').ports).toEqual(['in', 'yes', 'no']);
+    expect(one(g, 'if-1', 'gate-2', 'yes').port).toBe('yes');
+    expect(one(g, 'if-1', 'say-1', 'no').port).toBe('no');
+    expect(node(g, 'gate-1').ports).toEqual(['in', 'yes']);
+  });
+
+  it('tdd-loop: the Check after the first run, an extra exit from the second', () => {
+    const g = graphOf(load('tdd-loop'));
+    expect(one(g, 'run-1', 'repeat-1', 'next').port).toBe('out');
+    expect(one(g, 'repeat-1', 'playbook-1', 'exit').port).toBe('yes');
+    expect(one(g, 'repeat-1', 'green', 'no').port).toBe('no');
+    expect(one(g, 'run-2', 'playbook-1', 'exit').port).toBe('out');
+    expect(one(g, 'run-2', 'red', 'back').max).toBe(8);
+    expect(g.wires.filter((x) => x.kind === 'exit').map((x) => x.from).sort()).toEqual(['repeat-1', 'run-2']);
+    expect(from(g, 'run-1', 'exit')).toEqual([]);
+  });
+
+  it('flow: a split, two joins, a free block by next, an if with else, a nested repeat', () => {
+    const g = graphOf(load('flow'));
+    expect(node(g, 'fork-1').role).toBe('split');
+    const branches = from(g, 'fork-1', 'next');
+    expect(branches.map((x) => x.to)).toEqual(['a', 'b']);
+    expect(branches.map((x) => x.link)).toEqual([{ kind: 'next', index: 0 }, { kind: 'next', index: 1 }]);
+    expect(one(g, 'a', 'end-2', 'next').port).toBe('out');
+    expect(node(g, 'end-2').role).toBe('cap');
+    const joins = g.wires.filter((x) => x.kind === 'join');
+    expect(joins.map((x) => `${x.from}>${x.to}`)).toEqual(['end-2>merge', 'end-3>merge']);
+    expect(joins.every((x) => x.link === undefined)).toBe(true);
+    // the nested repeat: no Check at all (the run leaves the OUTER loop); the inner back wire starts at the last kid
+    expect(node(g, 'repeat-1').role).toBe('step');
+    expect(node(g, 'repeat-2').role).toBe('step');
+    expect(one(g, 'merge', 'repeat-1', 'next').port).toBe('out');
+    expect(one(g, 'repeat-1', 'repeat-2', 'next').port).toBe('out');
+    expect(one(g, 'repeat-2', 'run-1', 'next').port).toBe('out');
+    expect(one(g, 'run-1', 'if-1', 'exit').port).toBe('out');
+    expect(one(g, 'patch', 'run-1', 'back')).toMatchObject({ max: 2, port: 'out' });
+    expect(g.wires.filter((x) => x.kind === 'back')).toHaveLength(1);
+    expect(g.nodes.filter((n) => n.role === 'check').map((n) => n.key)).toEqual(['if-1']);
+    // the if: yes to its first kid, no to its first else step; both lists run on into wrap
+    expect(one(g, 'if-1', 'ship', 'yes').port).toBe('yes');
+    expect(one(g, 'if-1', 'say-1', 'no').port).toBe('no');
+    expect(one(g, 'ship', 'wrap', 'next').port).toBe('out');
+    expect(one(g, 'say-1', 'wrap', 'next').port).toBe('out');
+    // the free block reached by next:
+    expect(one(g, 'wrap', 'shared', 'next').link).toEqual({ kind: 'next', index: 0 });
+    expect(from(g, 'wrap')).toHaveLength(1);
+    expect(one(g, 'shared', 'end-4', 'next').port).toBe('out');
+    expect(g.nodes.filter((n) => n.never)).toEqual([]);
+    // the splitting end has no node
+    expect(g.nodes.some((n) => n.key === 'end-1')).toBe(false);
+  });
+
+  it('review-pass (a block file) draws as a chain', () => {
+    const g = graphOf(load('review-pass'));
+    expect(one(g, 'review', 'fix', 'next').port).toBe('out');
+    expect(one(g, 'fix', 'gate-1', 'next').port).toBe('out');
+    expect(from(g, 'gate-1')).toEqual([]);   // the last step, and not an approve gate: no fixed loop
+  });
+});
+
+describe('special nodes', () => {
+  it('Start is the empty key, first, with no in port, and wires to the first stack step', () => {
+    const g = graphOf(load('bug-fix'));
+    expect(g.nodes[0]).toMatchObject({ key: '', role: 'start', family: expect.any(String), col: 0 });
+    expect(g.nodes[0]!.ports).toEqual(['out']);
+    expect(one(g, '', 'reproduce', 'next').key).toBe('/out/reproduce');
+  });
+
+  it('loose subtrees get l:<key> and role loose and no wire', () => {
+    const w = load('bug-fix');
+    const loose = [{ key: 'l1', at: { x: 5, y: 5 }, step: structuredClone(w.steps[0]!) }];
+    const g = graphOf(w, loose);
+    const n = node(g, 'l:l1');
+    expect(n).toMatchObject({ role: 'loose', kind: w.steps[0]!.kind });
+    expect(g.wires.some((x) => x.from === 'l:l1' || x.to === 'l:l1')).toBe(false);
+    expect(n.row).toBeGreaterThan(Math.max(...g.nodes.filter((m) => m.role !== 'loose').map((m) => m.row)));
+  });
+
+  it('a step skipped by a forward next is never reached', () => {
+    const w = text('## phase a\nnext: c\n\n## phase b\n\n## phase c\n');
+    const g = graphOf(w);
+    expect(g.nodes.filter((n) => n.never).map((n) => n.key)).toEqual(['b']);
+    expect(one(g, 'a', 'c', 'next').link).toEqual({ kind: 'next', index: 0 });
+    expect(one(g, 'b', 'c', 'next').port).toBe('out');
+  });
+
+  it('disc wires go to the nodes whose view has a disc, and stop at a step that opens a slice', () => {
+    const opens = Object.values(KINDS).find((v) => v.slice === 'opens')!;
+    const w = text(`## phase p1\n\n## say\n\n## ${opens.kind} sw\nmodel: m1\n\n## phase p2\n`);
+    const g = graphOf(w);
+    const disc = g.wires.filter((x) => x.kind === 'disc');
+    expect(disc.map((x) => x.to)).toEqual(['p1', 'say-1']);
+    expect(disc.every((x) => x.from === '')).toBe(true);
+    expect(new Set(g.wires.map((x) => x.key)).size).toBe(g.wires.length);
+    expect(node(g, 'p1').family).toBe(familyOf(w.steps[0]!.kind));
+    expect(node(g, 'p1').family).toBe(viewOf(w.steps[0]!.kind).node!.family);
+  });
+
+  it('a kind nobody serves is a plain step, and an empty workflow is Start alone', () => {
+    const w = text('## phase a\n');
+    w.steps.push({ id: 'z', kind: 'nothing-like-it' as never, attrs: {}, cards: [], links: [] });
+    const g = graphOf(w);
+    expect(node(g, 'z')).toMatchObject({ role: 'step', family: 'nothing-like-it' });
+    expect(graphOf({ ...w, steps: [] }).nodes.map((n) => n.key)).toEqual(['']);
+  });
+});
+
+describe('families', () => {
+  it('familyOf follows the served node data, never a literal', () => {
+    const say = Object.values(KINDS).find((v) => v.node && v.node.family !== v.kind)!;
+    expect(familyOf(say.kind)).toBe(say.node!.family);
+    expect(familyOf('nothing-like-it')).toBe('nothing-like-it');
+    expect(members(say.node!.family).map((v) => v.kind)).toContain(say.kind);
+    expect(members(say.node!.family)[0]!.kind).toBe(say.node!.family);   // by order: the default first
+  });
+
+  it('menuEntries are the five families with a menu, in order', () => {
+    const want = Object.values(KINDS).filter((v) => v.node?.menu && v.node.family === v.kind);
+    expect(menuEntries().map((e) => e.family)).toEqual(want.map((v) => v.kind));
+    expect(menuEntries().map((e) => e.label)).toEqual(want.map((v) => v.node!.menu!.label));
+    expect(menuEntries()).toHaveLength(5);
+  });
+
+  it('checkFamily and forkFamily follow the group and manyNext flags', () => {
+    expect(checkFamily()).toBe(familyOf(Object.values(KINDS).find((v) => v.group === 'kids')!.kind));
+    expect(forkFamily()).toBe(Object.values(KINDS).find((v) => v.manyNext)!.kind);
+    expect(members(checkFamily()!).some((v) => v.group === 'kids+else')).toBe(true);
+  });
+});

@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { NODES, type Step, type Workflow } from '@reins/core';
-import { BlocksPane } from '../src/BlocksPane.js';
+import { NODES, type Step } from '@reins/core';
 import { KINDS, registerView } from '../src/canvasKinds.js';
+import type { GNode } from '../src/graph.js';
+import { NodeFace } from '../src/NodeFace.js';
 import { applyField } from '../src/panelEdit.js';
 import { renderRow, rowTypes } from '../src/rows.js';
 import { initial, reduce } from '../src/state.js';
@@ -28,7 +29,7 @@ const viewFiles = () => readdirSync(nodesDir).filter((f) => f.endsWith('.view.ts
 // M3: a kind of the default pack has its view in its mod.json, not in a core file; every other kind keeps its <kind>.view.ts in core.
 const packKinds = new Set(packMods(PACK_DIR).flatMap((p) => (p.manifest as { provides?: { kinds?: string[] } }).provides?.kinds ?? []));
 const inCore = () => [...NODES.keys()].filter((k) => !packKinds.has(k));
-const css = () => readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
+const css = () => ['app.css', 'menu.css'].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')).join('\n');
 
 describe('view files', () => {
   it('(a) every node kind has <kind>.view.ts and the folder holds exactly those', () => {
@@ -56,7 +57,7 @@ describe('view files', () => {
 describe('colour', () => {
   const COLOUR: Record<string, string> = {
     phase: 'soft', say: 'soft', run: 'hard', gate: 'gate', repeat: 'loop', if: 'loop', verify: 'verify', end: 'hand',
-    recall: 'mem', store: 'mem', model: 'mine', subagent: 'mine',
+    model: 'mine', subagent: 'mine',
   };
   // before the move the table is read from the css, after it from the views
   const fromCss = () => Object.fromEntries([...css().matchAll(/^((?:\[data-kind='\w+'\](?:, )?)+) \{ --c: var\(--(\w+)\); \}$/gm)]
@@ -82,22 +83,21 @@ describe('colour', () => {
   it('(d) app.css has no [data-kind= rule', () => { expect(css()).not.toContain('[data-kind='); });
   it('the views carry the icon and slice flags', () => {
     const own = Object.entries(KINDS).filter(([k]) => k in COLOUR);
-    expect(own.filter(([, v]) => v.icon).map(([k]) => k)).toEqual(['recall', 'store']);
+    expect(own.filter(([, v]) => v.icon).map(([k]) => k)).toEqual([]);
     expect(own.filter(([, v]) => v.slice).map(([k, v]) => [k, v.slice])).toEqual([['model', 'opens'], ['subagent', 'own']]);
   });
 });
 
 describe('the block element', () => {
-  const face = (...steps: Step[]) => renderToStaticMarkup(createElement(BlocksPane, {
-    w: { name: 't', budget: { turns: 10, minutes: 30 }, always: [], steps } as unknown as Workflow, steps: steps.map((s) => ({ id: s.id })), diags: [], text: '',
-    sel: new Set<string>(), rev: 0, at: { x: 0, y: 0 }, models: [], sessionModel: { id: 'm', label: 'M' }, efforts: [], sessionEffort: { id: 'e', label: 'E' },
-    onEdit: () => true, onSelect: () => {},
-  } as never));
-  const of = (kind: string) => face({ id: `${kind}-1`, kind, attrs: {}, cards: [], links: [] } as unknown as Step);
-  it('(e) end has data-stops, phase has no data-stops attribute at all', () => {
+  // a lone `end` has no node in the graph (it closes the stack), so the node is made by hand
+  const of = (kind: string) => {
+    const step = { id: `${kind}-1`, kind, attrs: {}, cards: [], links: [] } as unknown as Step;
+    const n: GNode = { key: step.id, role: 'step', kind, family: kind, col: 1, row: 0, x: 0, y: 0, ports: ['in'] };
+    return renderToStaticMarkup(createElement(NodeFace, { n, step, sel: false }));
+  };  it('(e) end has data-stops, phase has no data-stops attribute at all', () => {
     expect(of('end')).toContain('data-stops="true"');
     expect(of('phase')).not.toContain('data-stops');
-    expect(of('end')).toContain('data-kind="end"');
+    expect(of('end')).toContain('data-id="end-1"');
     expect(of('end')).toContain('data-colour="hand"');
   });
 });

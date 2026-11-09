@@ -1832,8 +1832,6 @@
   "repeat",
   "if",
   "verify",
-  "recall",
-  "store",
   "model",
   "subagent",
   "end",
@@ -1843,7 +1841,6 @@
  "registry": [
   "phase",
   "say",
-  "store",
   "model",
   "subagent",
   "end"
@@ -1924,6 +1921,10 @@
   },
   {
    "kind": "subagent",
+   "node": {
+    "family": "phase",
+    "variant": "Another model"
+   },
    "order": 110,
    "colour": "mine",
    "slice": "own",

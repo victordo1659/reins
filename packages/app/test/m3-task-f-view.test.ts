@@ -1,23 +1,24 @@
 // M3 Task 9 (group F), the app side of the fork block: its view comes from the pack mod's manifest, its face reads `fork` and the chip `runs N at once`, it is the only block
-// with the gray `next` handle, the palette offers it in Flow, its feed rows read from the manifest, and the canvas marks it active while its branches run.
+// with the gray `next` handle, its feed rows read from the manifest, and the canvas marks it active while its branches run.
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Step, Workflow } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
-import { BlocksPane } from '../src/BlocksPane.js';
+import { flatSteps } from '../src/canvas.js';
 import { KINDS, wiresOf } from '../src/canvasKinds.js';
-import { Palette } from '../src/Palette.js';
+import { graphOf } from '../src/graph.js';
+import { NodeFace } from '../src/NodeFace.js';
 import { stepStatus } from '../src/stepStatus.js';
 import { fill } from '../src/template.js';
 
 const step = (kind: string, over: Partial<Step> = {}) => ({ id: `${kind}-1`, kind, attrs: {}, cards: [], links: [], ...over }) as Step;
 const next = (...to: string[]) => to.map((t) => ({ kind: 'next', to: t })) as Step['links'];
-const face = (...steps: Step[]) => renderToStaticMarkup(createElement(BlocksPane, {
-  w: { name: 't', budget: { turns: 10, minutes: 30 }, always: [], steps } as unknown as Workflow, steps: steps.map((s) => ({ id: s.id })), diags: [], text: '', sel: new Set<string>(), rev: 0, at: { x: 0, y: 0 },
-  models: [], sessionModel: undefined, efforts: [], sessionEffort: undefined, onEdit: () => true, onSelect: () => {},
-} as never));
-
+const wf = (...steps: Step[]) => ({ name: 't', budget: { turns: 10, minutes: 30 }, always: [], steps }) as unknown as Workflow;
+const face = (...steps: Step[]) => {
+  const w = wf(...steps), flat = flatSteps(w.steps);
+  return graphOf(w).nodes.map((n) => renderToStaticMarkup(createElement(NodeFace, { n, step: flat.find((s) => s.id === n.key), sel: false }))).join('');
+};
 describe('the fork in the served list', () => {
   it('sits after the end, takes several wires, and is coloured as a loop', () => {
     const kinds = Object.keys(KINDS);
@@ -35,38 +36,28 @@ describe('the fork in the served list', () => {
 });
 
 describe('the face', () => {
-  it('says fork and how many it runs at once', () => {
-    expect(face(step('fork', { links: next('a', 'b') }))).toContain('<span class="sx-k">fork</span><span>runs 2 at once</span>');
-    expect(face(step('fork', { links: next('a', 'b', 'c') }))).toContain('runs 3 at once');
-    expect(face(step('fork', { links: next('a') }))).toContain('runs 1 at once');
+  it('says how many it runs at once through the view sub, and the node names the family', () => {
+    expect(fill(KINDS.fork.sub!, { links: next('a', 'b') })).toBe('runs 2 at once');
+    expect(fill(KINDS.fork.sub!, { links: next('a', 'b', 'c') })).toBe('runs 3 at once');
+    expect(fill(KINDS.fork.sub!, { links: next('a') })).toBe('runs 1 at once');
+    expect(face(step('fork', { links: next('a', 'b') }))).toContain('data-family="fork"');
   });
-  it('a fork with no wire yet says 0, and its wire is the one handle it has', () => {
-    const html = face(step('fork'));
-    expect(html).toContain('runs 0 at once');
-    expect([...html.matchAll(/data-lk="([^"]+)"/g)].map((m) => m[1])).toEqual(['next']);
+  it('a fork with no wire yet says 0, and its next wire is the one handle it has', () => {
+    expect(fill(KINDS.fork.sub!, { links: [] })).toBe('runs 0 at once');
+    const g = graphOf(wf(step('fork')));
+    expect(g.nodes.find((n) => n.key === 'fork-1')!.ports).toEqual(['in', 'out']);
   });
   it('a fork is not dressed up: no prompt, no card chips, no pills', () => {
     const html = face(step('fork', { links: next('a', 'b') }));
-    const block = html.slice(html.indexOf('data-id="fork-1"'));   // the hat before it holds the budget pills
-    expect(block).toContain('runs 2 at once');
-    expect(block).not.toContain('sx-pill');
+    expect(html).toContain('data-id="fork-1"');
+    expect(html).not.toContain('sx-pill');
     expect(html).not.toContain('no prompt yet');
   });
   it('a hostile link target cannot change the chip: it counts wires, it does not print them', () => {
-    expect(face(step('fork', { links: next('<script>', '`x`') }))).toContain('runs 2 at once');
+    expect(fill(KINDS.fork.sub!, { links: next('<script>', '`x`') })).toBe('runs 2 at once');
     expect(face(step('fork', { links: next('<script>') }))).not.toContain('<script>');
   });
 });
-
-describe('the palette', () => {
-  it('offers a fork card in the Flow section', () => {
-    const html = renderToStaticMarkup(createElement(Palette, { onAdd: () => {}, onCond: () => {}, press: { current: undefined } }));
-    expect(html).toMatch(/data-kind="fork"/);
-    const at = (s: string) => html.indexOf(s);
-    expect(at('data-kind="fork"')).toBeGreaterThan(at('Flow'));
-  });
-});
-
 describe('the feed rows', () => {
   it('read from the manifest: the fork starting its branches, and every branch done', () => {
     const rows = KINDS.fork.rows!;

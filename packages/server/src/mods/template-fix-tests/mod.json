@@ -1,0 +1,10 @@
+{
+  "reins": 1,
+  "id": "template-fix-tests",
+  "kind": "template",
+  "version": "1.0.0",
+  "label": "Fix failing tests",
+  "description": "Finds why the tests fail, fixes the code, and runs the tests again until they pass.",
+  "order": 20,
+  "file": "fix-tests.reins.md", "needs": "check"
+}

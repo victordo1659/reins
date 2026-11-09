@@ -13,7 +13,7 @@ describe('KINDS', () => {
     expect(Object.keys(KINDS).sort()).toEqual([...NODES.keys()].sort());
   });
   it('lists the kinds in the palette order', () => {
-    expect(Object.keys(KINDS).slice(0, 12)).toEqual(['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'recall', 'store', 'model', 'subagent', 'end']);
+    expect(Object.keys(KINDS).slice(0, 10)).toEqual(['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end']);
     for (const k of Object.keys(KINDS).slice(12)) expect(KINDS[k as StepKind].order, k).toBeGreaterThan(130);
   });
   it('mirrors fails and container from core', () => {
@@ -34,7 +34,7 @@ describe('KINDS', () => {
     expect(CARD_KINDS).toEqual([...CARDS.values()].filter((c) => !c.delivery).map((c) => c.kind));
   });
   it('only end stops the workflow', () => {
-    expect((Object.keys(KINDS) as StepKind[]).slice(0, 12).filter((k) => KINDS[k].stops)).toEqual(['end']);
+    expect((Object.keys(KINDS) as StepKind[]).slice(0, 10).filter((k) => KINDS[k].stops)).toEqual(['end']);
   });
   it('only the fork and the playbook have sub; the playbook\'s is the file name', () => {
     expect((Object.keys(KINDS) as StepKind[]).filter((k) => KINDS[k].sub)).toEqual(['fork', 'playbook']);

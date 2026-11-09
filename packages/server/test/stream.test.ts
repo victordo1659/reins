@@ -84,6 +84,22 @@ describe('stream parser on every recorded fixture', () => {
   });
 });
 
+describe('tool ids', () => {
+  const use = (id: string, name: string) => ({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id, name, input: {} }] } });
+  const back = (id: string, extra: Record<string, unknown> = {}) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'x', ...extra }] } });
+
+  it('the call and its result carry the id; only a failed result says error', () => {
+    const parse = createStreamParser();
+    const ev = [use('t1', 'Read'), back('t1'), use('t2', 'Edit'), back('t2', { is_error: true })].flatMap((m) => parse(m).events);
+    expect(ev).toEqual([
+      { type: 'tool_call', tool: 'Read', input: {}, id: 't1' },
+      { type: 'tool_result', tool: 'Read', output: 'x', id: 't1' },
+      { type: 'tool_call', tool: 'Edit', input: {}, id: 't2' },
+      { type: 'tool_result', tool: 'Edit', output: 'x', id: 't2', error: true },
+    ]);
+  });
+});
+
 describe('usage', () => {
   const init = (model: string) => ({ type: 'system', subtype: 'init', session_id: 's', model });
   const a = (model: string, u: Record<string, unknown>, parent: string | null = null) => ({ type: 'assistant', parent_tool_use_id: parent, message: { model, content: [], usage: u } });

@@ -180,7 +180,7 @@ describe('strict pairing (4.12a)', () => {
     const res = await s.turn('go');
     expect(res.text).toBe('');
     expect(res.isError).toBeUndefined();
-    expect(res.events).toContainEqual({ type: 'tool_result', tool: 'Read', output: INTERRUPTED });
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Read', output: INTERRUPTED }));
     r.host.onLive = (e) => void r.live.push(e);
     const next = await s.turn('again');
     expect(next.text).toBe('ok');
@@ -204,7 +204,7 @@ describe('stubbed tool calls', () => {
     const res = await (await r.open()).turn('go');
     expect(res.text).toBe('done');
     const calls = res.events!.filter((e): e is Extract<EngineEvent, { type: 'tool_call' }> => e.type === 'tool_call');
-    expect(calls[0]).toEqual({ type: 'tool_call', tool: 'Read', input: { file_path: 'x' } });
+    expect(calls[0]).toEqual(expect.objectContaining({ type: 'tool_call', tool: 'Read', input: { file_path: 'x' } }));
     expect(calls[1]).toMatchObject({ tool: 'bash', input: '{"cmd":' });
     const results = res.events!.filter((e): e is Extract<EngineEvent, { type: 'tool_result' }> => e.type === 'tool_result');
     expect(results[0]!.output).toBe('File not found: x');
@@ -212,6 +212,21 @@ describe('stubbed tool calls', () => {
     const sent = toolResults(r.fake.requests[1]!.body);
     expect(sent.map((x) => x.id)).toEqual(['a', 'b']);
     expect(sent[0]!.content).toBe('File not found: x');
+  });
+
+  it.each(WIRES)('a Read\'s call and result carry the call id; an interrupted stub says error, on %s', async (wireId) => {
+    const r = await make(wireId, { strictPairs: true });
+    r.push(toolReply(0), { text: 'ok' }, toolReply(1), { text: 'ok' });
+    const s = await r.open();
+    const first = await s.turn('go');
+    expect(first.events).toContainEqual(expect.objectContaining({ type: 'tool_call', tool: 'Read', id: 'c0' }));
+    expect(first.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Read', id: 'c0' }));
+    r.host.onLive = (e) => {
+      r.live.push(e);
+      if (e.type === 'tool_call') void s.interrupt();
+    };
+    const res = await s.turn('again');
+    expect(res.events).toContainEqual({ type: 'tool_result', tool: 'Read', output: INTERRUPTED, id: 'c1', error: true });
   });
 
   it('a tool call the wire gave no id still gets its result', async () => {

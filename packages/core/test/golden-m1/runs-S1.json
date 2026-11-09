@@ -14,10 +14,6 @@
               "kind": "say"
             },
             {
-              "id": "recall-1",
-              "kind": "recall"
-            },
-            {
               "id": "use",
               "kind": "phase",
               "title": "use"
@@ -26,10 +22,6 @@
               "id": "after",
               "kind": "phase",
               "title": "after"
-            },
-            {
-              "id": "store-1",
-              "kind": "store"
             }
           ],
           "workflow": "t"
@@ -79,22 +71,6 @@
       {
         "data": {
           "parents": [],
-          "step": "recall-1"
-        },
-        "type": "step_started"
-      },
-      {
-        "data": {
-          "skipped": "no recall function",
-          "topics": [
-            "upload"
-          ]
-        },
-        "type": "recall"
-      },
-      {
-        "data": {
-          "parents": [],
           "step": "use"
         },
         "type": "step_started"
@@ -133,33 +109,6 @@
         "type": "turn_ended"
       },
       {
-        "data": {
-          "parents": [],
-          "step": "store-1"
-        },
-        "type": "step_started"
-      },
-      {
-        "data": {
-          "step": "store-1"
-        },
-        "type": "turn_started"
-      },
-      {
-        "data": {
-          "step": "store-1",
-          "text": "decision text\nREINS: done"
-        },
-        "type": "turn_ended"
-      },
-      {
-        "data": {
-          "skipped": "no store function",
-          "what": "decision"
-        },
-        "type": "store"
-      },
-      {
         "data": {},
         "type": "run_finished"
       }
@@ -169,7 +118,7 @@
       "gatesHeld": 0,
       "guardRefusals": 0,
       "knowlRecalls": 0,
-      "knowlSkipped": 2,
+      "knowlSkipped": 0,
       "knowlStores": 0,
       "liveCardsDelivered": 0,
       "loopAttempts": 0,
@@ -177,8 +126,8 @@
       "status": "done",
       "totalCostUsd": 0,
       "totalRefusals": 0,
-      "totalTimeMs": 19000,
-      "totalTurns": 5,
+      "totalTimeMs": 13000,
+      "totalTurns": 4,
       "verifyResults": {
         "failed": 0,
         "passed": 0
@@ -186,11 +135,10 @@
       "workflow": "t"
     },
     "receivedTexts": [
-      "[Reins · playbook \"t\" · step 1 of 6: one]\n\nfirst\n\nFor this step:\n- Do not touch migrations/**. (Enforced: edits there are blocked.)\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-      "[Reins · playbook \"t\" · step 2 of 6: say]\n\nhello\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-      "[Reins · playbook \"t\" · step 4 of 6: use]\n\nuse it\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-      "[Reins · playbook \"t\" · step 5 of 6: after]\n\nafter\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-      "[Reins · playbook \"t\" · step 6 of 6: store]\n\nProvide a one-paragraph decision summary for \"decision\".\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n"
+      "[Reins · playbook \"t\" · step 1 of 4: one]\n\nfirst\n\nFor this step:\n- Do not touch migrations/**. (Enforced: edits there are blocked.)\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
+      "[Reins · playbook \"t\" · step 2 of 4: say]\n\nhello\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
+      "[Reins · playbook \"t\" · step 3 of 4: use]\n\nuse it\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
+      "[Reins · playbook \"t\" · step 4 of 4: after]\n\nafter\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n"
     ],
     "status": "done"
   },
@@ -209,10 +157,6 @@
               "kind": "say"
             },
             {
-              "id": "recall-1",
-              "kind": "recall"
-            },
-            {
               "id": "use",
               "kind": "phase",
               "title": "use"
@@ -221,10 +165,6 @@
               "id": "after",
               "kind": "phase",
               "title": "after"
-            },
-            {
-              "id": "store-1",
-              "kind": "store"
             }
           ],
           "workflow": "t"
@@ -274,24 +214,6 @@
       {
         "data": {
           "parents": [],
-          "step": "recall-1"
-        },
-        "type": "step_started"
-      },
-      {
-        "data": {
-          "context": [
-            "PRIOR: upload retries"
-          ],
-          "topics": [
-            "upload"
-          ]
-        },
-        "type": "recall"
-      },
-      {
-        "data": {
-          "parents": [],
           "step": "use"
         },
         "type": "step_started"
@@ -330,33 +252,6 @@
         "type": "turn_ended"
       },
       {
-        "data": {
-          "parents": [],
-          "step": "store-1"
-        },
-        "type": "step_started"
-      },
-      {
-        "data": {
-          "step": "store-1"
-        },
-        "type": "turn_started"
-      },
-      {
-        "data": {
-          "step": "store-1",
-          "text": "decision text\nREINS: done"
-        },
-        "type": "turn_ended"
-      },
-      {
-        "data": {
-          "summary": "decision text",
-          "what": "decision"
-        },
-        "type": "store"
-      },
-      {
         "data": {},
         "type": "run_finished"
       }
@@ -365,17 +260,17 @@
       "autoCardsFired": 0,
       "gatesHeld": 0,
       "guardRefusals": 0,
-      "knowlRecalls": 1,
+      "knowlRecalls": 0,
       "knowlSkipped": 0,
-      "knowlStores": 1,
+      "knowlStores": 0,
       "liveCardsDelivered": 0,
       "loopAttempts": 0,
       "readOnlyRefusals": 0,
       "status": "done",
       "totalCostUsd": 0,
       "totalRefusals": 0,
-      "totalTimeMs": 19000,
-      "totalTurns": 5,
+      "totalTimeMs": 13000,
+      "totalTurns": 4,
       "verifyResults": {
         "failed": 0,
         "passed": 0
@@ -383,11 +278,10 @@
       "workflow": "t"
     },
     "receivedTexts": [
-      "[Reins · playbook \"t\" · step 1 of 6: one]\n\nfirst\n\nFor this step:\n- Do not touch migrations/**. (Enforced: edits there are blocked.)\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-      "[Reins · playbook \"t\" · step 2 of 6: say]\n\nhello\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-      "[Reins · playbook \"t\" · step 4 of 6: use]\n\nContext from Knowl:\n- PRIOR: upload retries\n\nuse it\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-      "[Reins · playbook \"t\" · step 5 of 6: after]\n\nafter\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-      "[Reins · playbook \"t\" · step 6 of 6: store]\n\nProvide a one-paragraph decision summary for \"decision\".\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n"
+      "[Reins · playbook \"t\" · step 1 of 4: one]\n\nfirst\n\nFor this step:\n- Do not touch migrations/**. (Enforced: edits there are blocked.)\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
+      "[Reins · playbook \"t\" · step 2 of 4: say]\n\nhello\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
+      "[Reins · playbook \"t\" · step 3 of 4: use]\n\nuse it\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
+      "[Reins · playbook \"t\" · step 4 of 4: after]\n\nafter\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n"
     ],
     "status": "done"
   }

@@ -1,5 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanEditorState, cleanStep, makeSaver, restoreFile, restoreStep } from '../src/editorState.js';
+import { cleanEditorState, cleanStep, makeSaver, restoreFile, restoreStep, skipPreview } from '../src/editorState.js';
+
+describe('skipPreview', () => {
+  const got = { file: 'a', text: 'edited', step: 's' };
+  it('skips the text an edit just previewed while that preview is on screen', () => expect(skipPreview(got, 'a', 'edited', 's', 'edited')).toBe(true));
+  it('does not skip it once another text was previewed (typed away and back)', () => expect(skipPreview(got, 'a', 'edited', 's', 'bad line')).toBe(false));
+  it('does not skip another file, text or step, or when no edit was made', () => {
+    expect(skipPreview(got, 'b', 'edited', 's', 'edited')).toBe(false);
+    expect(skipPreview(got, 'a', 'typed', 's', 'edited')).toBe(false);
+    expect(skipPreview(got, 'a', 'edited', undefined, 'edited')).toBe(false);
+    expect(skipPreview(undefined, 'a', 'edited', 's', 'edited')).toBe(false);
+  });
+});
 
 describe('cleanEditorState', () => {
   it('keeps good fields', () => {

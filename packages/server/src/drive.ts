@@ -16,6 +16,8 @@ export interface Question { id: string; kind: 'gate' | 'budget' | 'resume' | 'to
   owner?: string;
   /** The prompt line is not the whole of what is asked (it was cut, or characters in it are shown as escapes): a terminal prints the whole detail under it. */
   long?: true;
+  /** One plain sentence for a person: what the tool would do (G12). The prompt line is unchanged for the terminal. */
+  plain?: string;
   /** Never answered by auto-approve or a fence. */
   human?: true }
 export interface DriveIo {
@@ -24,6 +26,8 @@ export interface DriveIo {
   cancel?(why: string): void;
   /** A command's output is over: whatever `write` was holding back (the start of a possible key) can go out. */
   endOutput?(): void;
+  /** Plain words for a tool and its input; `more`: characters of the detail left out. None: no `plain` line. */
+  words?(tool: string, input: unknown): { text: string; more: number } | undefined;
   /** Hides the keys Reins knows. Text that is cut or escaped for a card goes through it first: a hidden character inside a key would defeat it afterwards. */
   redact?(s: string): string;
 }
@@ -199,7 +203,9 @@ export async function askTool(io: DriveIo, req: ToolRequest, title?: string, ful
   const what = showText(head);
   const long = full === true || chars.length > PROMPT_CHARS || what !== head;
   const more = chars.length > PROMPT_CHARS ? ` (${i.command !== undefined ? 'command' : 'text'} continues, ${chars.length - PROMPT_CHARS} more characters, all shown below)` : '';
-  const a = await io.ask({ id: questionId(), kind: 'tool', prompt: `? Allow ${showText(hide(req.tool))}${req.reason ? ` (${showText(hide(req.reason))})` : ''}: ${what}${more}  [y / n <reason>]`, detail: JSON.stringify(req.input ?? {}), ...(title ? { title } : {}), ...(owner ? { owner } : {}), ...(long ? { long: true as const } : {}) });
+  const w = io.words?.(req.tool, req.input ?? {});
+  const plain = w && hide(w.text) + (w.more > 0 ? ` (${w.more} more characters, see Details)` : long ? ' (see Details)' : '');
+  const a = await io.ask({ id: questionId(), kind: 'tool', ...(plain !== undefined ? { plain } : {}), prompt: `? Allow ${showText(hide(req.tool))}${req.reason ? ` (${showText(hide(req.reason))})` : ''}: ${what}${more}  [y / n <reason>]`, detail: JSON.stringify(req.input ?? {}), ...(title ? { title } : {}), ...(owner ? { owner } : {}), ...(long ? { long: true as const } : {}) });
   if (a !== null && /^(y|yes)$/i.test(a)) return { behavior: 'allow' };
   const reason = a?.replace(/^(n|no)\b\s*/i, '').trim();
   return { behavior: 'deny', message: reason ? `The user said no: ${reason}` : 'The user said no.' };

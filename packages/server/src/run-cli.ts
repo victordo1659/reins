@@ -282,7 +282,7 @@ export function startRunCli(o: RunCliOptions): { done: Promise<RunCliResult>; si
     }
     if (r.subagents) say(`subagents ${r.subagents.map((s) => `${s.title} $${s.usd.toFixed(4)}${s.unknown ? UNKNOWN_MARK : ''} (${s.turns} turn${s.turns === 1 ? '' : 's'})`).join(' · ')}`);
     say(`gates held ${r.gatesHeld} · refusals ${r.totalRefusals} (guard ${r.guardRefusals}, read-only ${r.readOnlyRefusals}) · loop attempts ${r.loopAttempts}`);
-    say(`cards: live delivered ${r.liveCardsDelivered}, auto fired ${r.autoCardsFired} · verify ${r.verifyResults.passed} pass / ${r.verifyResults.failed} fail · Knowl ${r.knowlRecalls} recalls, ${r.knowlStores} stores${r.knowlSkipped ? `, ${r.knowlSkipped} skipped` : ''}`);
+    say(`cards: live delivered ${r.liveCardsDelivered}, auto fired ${r.autoCardsFired} · verify ${r.verifyResults.passed} pass / ${r.verifyResults.failed} fail${r.knowlRecalls || r.knowlStores || r.knowlSkipped ? ` · Knowl ${r.knowlRecalls} recalls, ${r.knowlStores} stores${r.knowlSkipped ? `, ${r.knowlSkipped} skipped` : ''}` : ''}`);
     if (r.counts) say(Object.entries(r.counts).map(([k, n]) => `${k} ${n}`).join(' · '));
     say(`run id ${runId}`);
   }

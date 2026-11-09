@@ -92,9 +92,6 @@
       "packages/server/src/commands.ts": [
         "export function runCommand(cmd: string, o: CommandOptions): Promise<{ exitCode: number; stdout: string; stderr: string }> {"
       ],
-      "packages/server/src/doctor.ts": [
-        "function run(cmd: string, args: string[], env: NodeJS.ProcessEnv): string | undefined {"
-      ],
       "packages/server/src/opener.ts": [
         "command = 'cmd';"
       ],
@@ -201,9 +198,6 @@
         "if (cur.gate && m[cur.gate]) m[cur.gate]!.state = 'done';",
         "run_finished: (m) => retag(m, 'active', 'done'),"
       ],
-      "packages/app/src/Workspace.tsx": [
-        "const track = (move: (m: globalThis.PointerEvent) => void, done: (m: globalThis.PointerEvent) => void, onStop: () => void, esc: boolean) => {"
-      ],
       "packages/core/src/nodes/fields.ts": [
         "export type StatusState = 'active' | 'done' | 'waiting' | 'stuck' | 'failed';"
       ],
@@ -220,6 +214,9 @@
       ],
       "packages/core/src/viewShape.ts": [
         "const STATES: Record<StatusState, 1> = { active: 1, done: 1, waiting: 1, stuck: 1, failed: 1 };"
+      ],
+      "packages/server/src/drafts.ts": [
+        "const finished = (s: RunSnapshot): boolean => s.status === 'done';"
       ],
       "packages/server/src/drive.ts": [
         "if (run.status !== 'stopped' && run.status !== 'done') for (const p of run.pauses()) if (p.track !== undefined) ask(p);",
@@ -289,20 +286,11 @@
       "packages/app/src/blocks.ts": [
         "export type Hit = { block: string; edge: 'before' | 'after' | 'into' | 'else' } | { top: 'start' | 'end' } | { body: string; branch: 'kids' | 'else' };"
       ],
-      "packages/app/src/BlocksPane.tsx": [
-        "const hat = zone({ type: 'hat' }), end = zone({ type: 'end' });",
-        "const { stack: inStack, end: cap, tail } = splitAtEnd(w);"
-      ],
       "packages/app/src/feed.ts": [
         "start: number; end?: number;       // row ts (display only; order is by seq)",
         "end: LogRow[] };                                  // the receipt",
         "const piece: Run = { type: 'run', runId: row.runId!, workflow: '', newest: false, state: 'live', items: [], end: [] };",
         "Object.assign(k, { state, end: ts }, why !== undefined ? { why } : {});"
-      ],
-      "packages/app/src/gesture.ts": [
-        "export type Zone = { type: 'block' | 'cap' | 'chead' | 'body' | 'mid' | 'foot' | 'hat' | 'end' | 'hex' | 'loose' | 'free' | 'surface'; id?: string; branch?: 'kids' | 'else'; path?: string };",
-        "case 'end': return { hit: { top: 'end' } };",
-        "case 'end': return { el: z, cls: 'sx-end' };"
       ],
       "packages/app/src/tags.ts": [
         "export interface Picker { start: number; end: number; matches: TagEntry[] }",
@@ -311,9 +299,6 @@
       ],
       "packages/app/src/TextTab.tsx": [
         "el.setRangeText('  ', el.selectionStart, el.selectionEnd, 'end');"
-      ],
-      "packages/app/src/Workspace.tsx": [
-        "putEnd: () => { const keys = [...sel].filter((k) => k.startsWith('l:')); if (keys.length) unparkTo(keys, { top: 'end' }); },"
       ],
       "packages/core/src/viewShape.ts": [
         "if (v.stops !== undefined && (v.stops !== true || !packed)) return '`view.stops` is only for a block of the default pack (its `end`); no other block can end the playbook.';"
@@ -420,9 +405,6 @@
     "files": {
       "packages/app/src/BlockPanel.tsx": [
         "model: picker,"
-      ],
-      "packages/app/src/BlocksPane.tsx": [
-        "if (f?.input === 'model' || f?.input === 'effort') {"
       ],
       "packages/app/src/Chat.tsx": [
         "onChange={(v) => post(`${base}/settings`, { model: v }).catch((err) => onError(err.message))} />"
@@ -767,24 +749,6 @@
       ]
     }
   },
-  "recall": {
-    "reason": "the `recall` and `store` services (Knowl) core hands a block through vm.services and takes from the host, and the host's `recall` list of a track. Not a lookup of the recall block.",
-    "files": {
-      "packages/core/src/nodes/index.ts": [
-        "readonly services: { recall?: (topics: string[]) => Promise<string[]>; store?: (what: string, summary: string) => Promise<void> };"
-      ],
-      "packages/core/src/run.ts": [
-        "recall: string[];",
-        "recall?: (topics: string[]) => Promise<string[]>;",
-        "recall: string[];",
-        "handback: [...(s.seed ?? [])], policy: { mode: 'write', guards: [], allowShell: true }, recall: [],",
-        "get services() { return { recall: recall(), store: store() }; },",
-        "capped: t.capped, recall: [...t.recall], policy: structuredClone(t.policy),",
-        "policy: structuredClone(s.policy), recall: [...s.recall],",
-        "recall: opts.recall,"
-      ]
-    }
-  },
   "repeat": {
     "reason": "a `repeat` count inside the workflow's `drift:` key. Not the repeat block.",
     "files": {
@@ -797,12 +761,12 @@
     "reason": "the word run: the feed piece type 'run', a `run:` thunk or tool field, the run command. Not the run block. Also a variable holding a parallel run record.",
     "files": {
       "packages/app/src/App.tsx": [
-        "const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New session', hint: 'Ctrl O', run: () => void newSession() }];",
-        "for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Sessions', label: sessionTitle(s), hint: s.cwd.split(/[\\\\/]/).filter(Boolean).pop(), run: () => select(s.id) });",
+        "const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New chat', hint: 'Ctrl O', run: () => void newSession() }];",
+        "for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Chats', label: sessionTitle(s), hint: s.cwd.split(/[\\\\/]/).filter(Boolean).pop(), run: () => select(s.id) });",
         "if (sess?.status === 'idle') for (const w of list) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => { post(`/api/sessions/${sess.id}/run`, { path: w.path }).catch((e) => flash(e.message)); } });",
         "if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }",
         "cmds.push({ id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: flip });",
-        "for (const [s, label] of [['sessions', 'Sessions'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });"
+        "for (const [s, label] of [['sessions', 'Chats'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });"
       ],
       "packages/app/src/Chat.tsx": [
         "const strand = f.pieces.find((p) => p.type === 'run' && p.newest);",
@@ -978,7 +942,7 @@
         "export const offersStop = (kind: string) => actionsFor(kind).some((a) => a.build('') === 'stop');"
       ],
       "packages/app/src/RunLine.tsx": [
-        "sendCard(sess.id, 'stop').catch((e: Error) => (onError ?? setError)(e.message)).finally(() => setSending(false));",
+        "export const stopSession = (sess: Sess, fail: (message: string) => void): Promise<void> => sendCard(sess.id, 'stop').then(() => undefined, (e: Error) => fail(e.message));",
         "{showStop(run, sess) && <button className=\"rlbtn stop\" disabled={sending} onClick={stop}><Icon name=\"stop\" />Stop</button>}"
       ],
       "packages/core/src/cards/index.ts": [
@@ -1095,53 +1059,6 @@
       ],
       "packages/server/src/parallel-wave.ts": [
         "if (p?.t === 'stop') return step(t.name, async () => { answers.delete(sid); failTask(id, t.name, 'failed: stopped by you', d); });"
-      ]
-    }
-  },
-  "store": {
-    "reason": "the conversation and settings store objects (`store:` options) and the Knowl `store` service. Not the store block. Also a `Store` parameter of a function.",
-    "files": {
-      "packages/core/src/nodes/index.ts": [
-        "readonly services: { recall?: (topics: string[]) => Promise<string[]>; store?: (what: string, summary: string) => Promise<void> };"
-      ],
-      "packages/core/src/run.ts": [
-        "store?: (what: string, summary: string) => Promise<void>;",
-        "get services() { return { recall: recall(), store: store() }; },",
-        "store: opts.store,"
-      ],
-      "packages/server/src/engines.ts": [
-        "export function consentFrom(mods: Mods, store: Pick<Store, 'hasConsent' | 'grantConsent'>): NonNullable<SessionDeps['consent']> {"
-      ],
-      "packages/server/src/parallel.ts": [
-        "export function runOfSession(store: Store, sessionId: string): ParallelRow | undefined {",
-        "export function capWords(store: Store, sessionId: string): string | undefined {",
-        "export function parallelSeam(store: Store, queue?: JobQueue, wave?: Wave): NonNullable<SessionDeps['parallel']> {"
-      ],
-      "packages/server/src/recover.ts": [
-        "export function recover(store: Store): void {"
-      ],
-      "packages/server/src/run-cli.ts": [
-        "store: Store;"
-      ],
-      "packages/server/src/server.ts": [
-        "store: Store;",
-        "interface Ctx { store: Store; describe: DescribeModel; describeEffort: DescribeEffort; installed: (provider: string) => boolean }",
-        "return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed });",
-        "const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };",
-        "const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });"
-      ],
-      "packages/server/src/session.ts": [
-        "store: Store; makeEngine: MakeEngine; dir: string; onRow?: (row: LogRow) => void; describeModel?: DescribeModel; describeEffort?: DescribeEffort;"
-      ],
-      "packages/server/src/settings.ts": [
-        "export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: K): (typeof SETTINGS)[K]['default'] {",
-        "export const readJobSettings = (store: Store): JobSettings => ({"
-      ],
-      "packages/server/src/store.ts": [
-        "export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJson' | 'has'>): Store {"
-      ],
-      "packages/server/src/parallel-wave.ts": [
-        "store: Store; deps: (id: string) => RunDeps; endOf(sessionId: string): string | undefined; ended(sessionId: string): boolean;"
       ]
     }
   },

@@ -86,9 +86,9 @@ describe('dock facts', () => {
     expect(v.slice).toEqual(slice);
     const items = meter(v, w.budget, 0);
     expect(items.map((i) => i.key)).toEqual(['turns', 'minutes', 'usd', 'block']);
-    expect(items[3]).toEqual({ key: 'block', text: 'model-1: $0.52 / $0.50 · block budget used: the run pauses', level: 'over', enforced: true });
+    expect(items[3]).toEqual({ key: 'block', text: 'model-1: $0.5200 / $0.50 · block budget used: the run pauses', level: 'over', enforced: true });
     const near = meter({ ...v, slice: { step: 'model-1', spent: 0.4, usd: 0.5 } }, w.budget, 0)[3]!;
-    expect(near).toMatchObject({ text: 'model-1: $0.40 / $0.50 · near', level: 'near', enforced: true });
+    expect(near).toMatchObject({ text: 'model-1: $0.4000 / $0.50 · near', level: 'near', enforced: true });
     const later = view([started(), row('turn_ended', { step: 'plan', cost: 0.52, slice }), row('turn_ended', { step: 'b', cost: 0.1 })]);
     expect(later.slice).toBeUndefined();
     expect(meter(later, w.budget, 0).map((i) => i.key)).toEqual(['turns', 'minutes', 'usd']);
@@ -97,7 +97,7 @@ describe('dock facts', () => {
     reset();
     const v = view([started(), row('turn_ended', { step: 'plan', cost: 5 }), row('run_resumed', { allowUsd: 2, usd: 7 })]);
     expect(v.usdLimit).toBe(7);
-    expect(meter(v, w.budget, 0)[2]).toEqual({ key: 'usd', text: '$5.00 / $7.00', level: 'ok', enforced: true });
+    expect(meter(v, w.budget, 0)[2]).toEqual({ key: 'usd', text: '$5.0000 / $7.00', level: 'ok', enforced: true });
     // a slice's allowance names its step: it is not the workflow's limit
     const s = view([started(), row('run_resumed', { allowUsd: 1, usd: 1.5, step: 'model-1' })]);
     expect(s.usdLimit).toBeUndefined();
@@ -105,7 +105,7 @@ describe('dock facts', () => {
     const slice = { step: 'model-1', spent: 0.52, usd: 0.5 };
     const k = view([started(), row('turn_ended', { step: 'plan', cost: 0.52, slice }), row('run_resumed', { allowUsd: 1, usd: 1.52, step: 'model-1' })]);
     expect(k.slice).toEqual({ step: 'model-1', spent: 0.52, usd: 1.52 });
-    expect(meter(k, w.budget, 0)[3]).toEqual({ key: 'block', text: 'model-1: $0.52 / $1.52', level: 'ok', enforced: true });
+    expect(meter(k, w.budget, 0)[3]).toEqual({ key: 'block', text: 'model-1: $0.5200 / $1.52', level: 'ok', enforced: true });
     // an allowance that names another step leaves this slice alone
     const other = view([started(), row('turn_ended', { step: 'plan', cost: 0.52, slice }), row('run_resumed', { allowUsd: 1, usd: 9, step: 'other' })]);
     expect(other.slice).toEqual(slice);
@@ -445,14 +445,14 @@ describe('a subagent in the run view', () => {
     reset();
     const ok = view([started(steps), row('turn_ended', { step: 'subagent-1', cost: 0.06, slice: { step: 'subagent-1', spent: 0.06, usd: 0.5 } })]);
     expect(ok.cost).toBe(0.06);
-    expect(meter(ok, budget, 0)[3]!.text).toBe('subagent-1: $0.06 / $0.50');
+    expect(meter(ok, budget, 0)[3]!.text).toBe('subagent-1: $0.0600 / $0.50');
     const sub = view([started(steps), row('turn_ended', { step: 'subagent-1', cost: 0.55, slice: slice('subagent-1') })]);
-    expect(meter(sub, budget, 0)[3]).toEqual({ key: 'block', text: 'subagent-1: $0.55 / $0.50 · subagent budget used', level: 'over', enforced: true });
+    expect(meter(sub, budget, 0)[3]).toEqual({ key: 'block', text: 'subagent-1: $0.5500 / $0.50 · subagent budget used', level: 'over', enforced: true });
     const model = view([started(steps), row('turn_ended', { step: 'plan', cost: 0.55, slice: slice('model-1') })]);
-    expect(meter(model, budget, 0)[3]!.text).toBe('model-1: $0.55 / $0.50 · block budget used: the run pauses');
+    expect(meter(model, budget, 0)[3]!.text).toBe('model-1: $0.5500 / $0.50 · block budget used: the run pauses');
     // a capped reply pauses on the usd card: the words are the block's, which name the pause
     const capped = view([started(steps), row('turn_ended', { step: 'subagent-1', cost: 0.55, slice: slice('subagent-1') }), row('question', { id: 'q1', kind: 'usd', prompt: 'x' })]);
-    expect(meter(capped, budget, 0)[3]!.text).toBe('subagent-1: $0.55 / $0.50 · block budget used: the run pauses');
+    expect(meter(capped, budget, 0)[3]!.text).toBe('subagent-1: $0.5500 / $0.50 · block budget used: the run pauses');
     // any other open question (a tool card) does not pause on the money: the subagent words stay
     const tool = view([started(steps), row('turn_ended', { step: 'subagent-1', cost: 0.55, slice: slice('subagent-1') }), row('question', { id: 'q2', kind: 'tool', prompt: 'x' })]);
     expect(meter(tool, budget, 0)[3]!.text).toContain('subagent budget used');

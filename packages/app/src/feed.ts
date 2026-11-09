@@ -2,9 +2,11 @@
 import type { LogRow } from '@reins/server/store.js';
 import { KINDS } from './canvasKinds.js';
 import { drawable, hidden } from './rows/hidden.js';
+import { duration } from './elapsed.js';
 import { holds, statusOf } from './viewEvents.js';
 import type { RunView } from './runState.js';
 import { STATE_WORDS } from './stepStatus.js';
+import { money } from './unknown.js';
 
 export type KnotState = 'running' | 'waiting' | 'done' | 'failed' | 'stuck' | 'stopped' | 'paused';
 export interface Knot {
@@ -61,23 +63,19 @@ export function ordinal(n: number): string {
   return `${n}${t >= 11 && t <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`;
 }
 
-const duration = (ms: number) => {
-  const s = Math.round(ms / 1000);
-  if (s < 1) return '<1 s';
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
-  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
-};
-
-/** The visible words of a knot in three runs, so the component can colour the state: title, ` · state …`, ` · cost · tools · pass`. */
-export function knotParts(k: Knot): { title: string; state: string; rest: string } {
+/** The visible words of a knot in three runs, so the component can colour the state: title, ` · state …`, ` · cost · tools · pass`.
+ *  `at`: the clock, for a plain turn that is running (it has no end yet); an ended turn keeps its duration. */
+export function knotParts(k: Knot, at?: number): { title: string; state: string; rest: string } {
   const words = KNOT[k.state].words + (k.why ? ` (${k.why})` : '');
-  if (k.type === 'turn') return { title: k.title, state: ` · ${words}`, rest: k.cost > 0 ? ` · $${k.cost.toFixed(4)}` : '' };
+  if (k.type === 'turn') {
+    const span = k.end ?? (k.state === 'running' ? at : undefined);
+    return { title: k.title, state: ` · ${words}${span === undefined ? '' : ` · ${duration(Math.max(0, span - k.start))}`}`, rest: k.cost > 0 ? ` · ${money(k.cost)}` : '' };
+  }
   const dur = k.end !== undefined ? duration(k.end - k.start) : undefined;
   const worked = k.cost > 0 || k.tools.count > 0;
   const state = !dur ? words : k.state === 'done' && worked ? `${words} in ${dur}` : `${words} · ${dur}`;
   const rest = [
-    ...(k.cost > 0 ? [`$${k.cost.toFixed(4)}`] : []),
+    ...(k.cost > 0 ? [money(k.cost)] : []),
     ...(k.tools.count === 1 ? [`used ${k.tools.one}`] : k.tools.count > 1 ? [`used ${k.tools.count} tools`] : []),
     ...(k.pass > 1 ? [`${ordinal(k.pass)} time`] : []),
   ];
@@ -85,6 +83,17 @@ export function knotParts(k: Knot): { title: string; state: string; rest: string
 }
 export const knotLine = (k: Knot): string => { const p = knotParts(k); return p.title + p.state + p.rest; };
 const isTool = (r: LogRow) => r.type === 'engine' && data(r).type === 'tool_call';
+/** A tool group's summary: "Ran 2 tools: Search this project's memory, Run a command" (the first two plain lines, cut at the colon); no plain lines: only the count. */
+export function toolGroupWords(tools: LogRow[]): string {
+  const named = tools.map((r) => data(r).plain).filter((p): p is string => typeof p === 'string' && p !== '').slice(0, 2).map((p) => p.split(': ')[0]!);
+  return `Ran ${tools.length} tools${named.length ? `: ${named.join(', ')}` : ''}`;
+}
+/** The working line while a check runs ("Checking: npm test"); undefined: the caller keeps its own words. */
+export function workingWords(rows: LogRow[]): string | undefined {
+  const last = rows.at(-1);
+  const c = last?.type === 'check_started' ? (last.data as { command?: unknown } | undefined)?.command : undefined;
+  return typeof c === 'string' ? `Checking: ${c}` : undefined;
+}
 /** Two or more tool beads in a row become one group (a fold in the feed); a lone one stays bare. Order and rows are kept. */
 export function toolRuns(beads: LogRow[]): Array<{ row: LogRow } | { tools: LogRow[] }> {
   const out: Array<{ row: LogRow } | { tools: LogRow[] }> = [];
@@ -279,8 +288,9 @@ export function feed(rows: LogRow[], view: RunView, openQuestions: ReadonlySet<s
     const key = row.type === 'engine' ? `engine:${x.type}` : row.type;
     const s = row.runId !== undefined ? strandOf(w, row) : undefined;
     const role: Fold | undefined = Object.hasOwn(ROLE, key) ? ROLE[key] : kindRole(row.type);   // own entries only: a type like `__proto__` is no role
-    // a later row of the same run id (a resume's note, the next step) clears the strand's end; the receipt hangs after it
-    if (s?.ended && row.type !== 'receipt' && (role !== undefined || drawable(row))) s.ended = undefined;
+    // a later row of the same run id (a resume's note, the next step) clears the strand's end; the receipt hangs after it.
+    // A run that finished (its end state is not an open one) is final: the draft and memory rows it leaves behind carry its id but are not the run going on.
+    if (s?.ended && KNOT[ENDED[s.ended.state]].open && row.type !== 'receipt' && (role !== undefined || drawable(row))) s.ended = undefined;
     if (role?.(w, row, x, s)) continue;
     if (!drawable(row)) continue;
     place(w, row, s);

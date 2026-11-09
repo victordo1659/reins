@@ -10,6 +10,6 @@
   "pack": "default",
   "provides": { "conditions": ["touches"] },
   "view": {
-    "touches": { "label": "touches files", "fresh": { "t": "touches", "glob": "migrations/**" }, "param": { "key": "glob", "look": "pill" } }
+    "touches": { "label": "touches files", "menu": { "label": "Changes: touches files", "hint": "Limits the place of a change", "top": true }, "fresh": { "t": "touches", "glob": "migrations/**" }, "param": { "key": "glob", "look": "pill" } }
   }
 }

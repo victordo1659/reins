@@ -2,15 +2,21 @@ import type { Cond, LinkKind, Step } from '@reins/core';
 import { get, put } from './api.js';
 import { CARD_KINDS, KINDS } from './canvasKinds.js';
 import { COND_VIEWS } from './condKinds.js';
-import type { Density } from './fold.js';
 import { ZOOM, type Cam, type Pt } from './surface.js';
 
+export type Density = 'compact' | 'full';
 export type { Pt };
 export type Loose = { key: string; at: Pt; step: Step }; // one subtree parked on the surface; never in the file
 export type Layout = { script?: Pt; loose?: Loose[]; free?: Record<string, Pt> }; // free: saved places of the steps behind the end, by step id
 export type CanvasView = Layout & { cam?: Cam };
 export type Tab = 'chat' | 'blocks' | 'text';
 const TABS: readonly Tab[] = ['chat', 'blocks', 'text'];
+export const CODE_TAB = 'Code'; // the words of the tab that shows the playbook's file
+/** What the last canvas edit's reply already previewed (see `skipPreview`). */
+export type Got = { file: string; text: string; step?: string };
+/** Whether asking for a preview of `text` can be skipped: the last edit's reply was this very text's preview and `shown` (what the preview now on screen is for) still is. */
+export const skipPreview = (got: Got | undefined, file: string, text: string, step: string | undefined, shown: string | undefined) =>
+  got?.file === file && got.text === text && got.step === step && shown === text;
 export interface EditorState {
   workflow?: string; tab?: Tab; stepId?: string;
   density?: Density; // neither is the normal look

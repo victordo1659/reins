@@ -89,10 +89,10 @@ describe.skipIf(skip)('live run e2e', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 
-    const rail = page.getByRole('navigation', { name: 'Sessions' });
+    const rail = page.getByRole('navigation', { name: 'Chats' });
     // The Playbook is one tab with Visual and Code inside it (Text is Code, Blocks is Visual); its list of playbooks is the sidebar's Playbooks view.
     const playbooks = () => page.getByRole('button', { name: 'Playbooks', exact: true }).click();
-    const sessions = () => page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    const sessions = () => page.getByRole('button', { name: 'Chats', exact: true }).click();
     const pbView = (name: 'Visual' | 'Code') => ({
       click: async () => { await page.getByRole('tab', { name: 'Playbook', exact: true }).click(); await page.getByRole('tab', { name, exact: true }).click(); },
       getAttribute: (a: string) => page.getByRole('tab', { name, exact: true }).getAttribute(a),
@@ -126,7 +126,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await trust.getByRole('button', { name: 'Trust', exact: true }).click();
     await card('gate').waitFor();
     // L0+ctx. The first turn's parent context (2 + 15,244 + 15,299 + 5 = 30,550 of 1,000,000) is in the header
-    await page.locator('.statusbar').getByText('Context 31k / 1M', { exact: true }).waitFor();
+    await page.locator('.statusbar').getByText('Chat size 31k of 1M tokens', { exact: true }).waitFor();
 
     // LC. The run line in Chat: it says who is waited for (plain text, the feed keeps the one live region); "Go to the question" focuses the card in the log
     await runline.getByText('Waiting for you · gate question').waitFor();
@@ -196,9 +196,10 @@ describe.skipIf(skip)('live run e2e', () => {
     // Blocks ↗: the Blocks tab selects the block and gives it the focus
     await log.getByRole('button', { name: 'Show plan in Playbook' }).click();
     await expect.poll(() => tab('Blocks').getAttribute('aria-selected'), { timeout: W }).toBe('true');
-    await page.locator('.blk[data-id="plan"][aria-current="true"]').waitFor();
+    await page.locator('.blk[data-id="plan"].sx-sel').waitFor(); // aria-current is only for the running node; the reveal selects the node
     await expect.poll(() => page.evaluate('document.activeElement && document.activeElement.dataset.id'), { timeout: W }).toBe('plan');
     // Show in Chat: the block's menu opens that step's knot and focuses its toggle
+    await page.getByRole('button', { name: 'Fit view' }).click(); // the nodes lie side by side now: the whole graph into the view
     await page.locator('.blk[data-id="build"]').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Show in Chat' }).click();
     await expect.poll(() => tab('Chat').getAttribute('aria-selected'), { timeout: W }).toBe('true');
@@ -207,6 +208,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await expect.poll(() => page.evaluate('document.activeElement && document.activeElement.classList.contains("sx-kbtn") && document.activeElement.closest("li").dataset.knot'), { timeout: W })
       .toBe(await buildKnot.locator('xpath=ancestor::li[1]').getAttribute('data-knot'));
     expect(await expanded(buildKnot)).toBe('true');
+    await buildKnot.scrollIntoViewIfNeeded();   // the start panel loads a moment after the tab opens and shrinks the feed, which keeps its end in view (the knot sits within 40 px of it)
     const logBox = await log.boundingBox();
     const buildBox = await buildKnot.boundingBox();
     expect(buildBox!.y).toBeGreaterThanOrEqual(logBox!.y);
@@ -332,10 +334,10 @@ describe.skipIf(skip)('live run e2e', () => {
     await runline.getByRole('status').getByText('Waiting for you · tool question', { exact: false }).waitFor();
     expect(await runBtn().count()).toBe(0); // hidden while a run is going, not disabled
     // B5. Held on a tool question, the running block is amber and its log holds the card; the effects are on the cue and stop under reduced motion
-    const cue = page.locator('.blk[data-id="plan"] > .sx-cue');
+    const cue = page.locator('.blk[data-id="plan"]');
     const onCanvas = (kind: string) => page.locator('.sx-livelog').getByRole('region', { name: `${kind} question` });
     await onCanvas('tool').waitFor();
-    await cue.and(page.locator('.sx-cue-active.sx-cue-ask')).waitFor();
+    await cue.and(page.locator('[data-state="active"]')).waitFor();
     expect(await cue.locator('.sx-livebadge').innerText()).toBe('Needs you');
     const moving = () => cue.evaluate((el: any) => el.getAnimations({ subtree: true }).length);
     expect(await moving()).toBeGreaterThan(1);
@@ -385,9 +387,9 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.reload();
     await runline.getByText('Waiting for you · gate question').waitFor();
     await chip('gate-1', 'waiting').waitFor();
-    expect(await page.locator('.blk[data-id="gate-1"] > .sx-cue.sx-cue-waiting').count()).toBe(1); // the state cue, a child span of the block
-    // B5. The effects never reach measure: five samples over 2.5 s of a held run, the wires and the free column stay where they are
-    const sample = () => page.evaluate("JSON.stringify([[...document.querySelectorAll('.sx-links path[d]')].map((p) => p.getAttribute('d')), document.querySelector('.sx-script').style.getPropertyValue('--chip-over')])") as Promise<string>;
+    expect(await page.locator('.blk[data-id="gate-1"][data-state="waiting"]').count()).toBe(1); // the state, on the node itself
+    // B5. The effects never reach measure: five samples over 2.5 s of a held run, the wires stay where they are
+    const sample = () => page.evaluate("JSON.stringify([...document.querySelectorAll('path.cv-wire')].map((p) => p.getAttribute('d')))") as Promise<string>;
     const first = await sample();
     const badges = new Set<string>();
     for (let i = 0; i < 5; i++) {
@@ -465,8 +467,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await card('gate').getByRole('button', { name: 'Stop', exact: true }).click(); // the gate card has its own Stop
     await tab('Blocks').click();
     await page.locator('.ebar [role="status"]').getByText('Stopped at `gate-2`', { exact: false }).waitFor();
-    await expect.poll(() => page.locator('.blk[data-id="gate-2"] .sx-ended').innerText()).toBe('stopped here');
-    expect(await page.locator('.blk[data-id="gate-2"] > .sx-cue.sx-cue-ended-stopped').count()).toBe(1);
+    await expect.poll(() => page.locator('.blk[data-id="gate-2"][data-ended="stopped"]').count()).toBe(1);
     await page.locator('.ebar').getByRole('button', { name: 'Dismiss', exact: true }).click();
     expect(await page.locator('.blk .sstate').count()).toBe(0);
     expect(await page.locator('.ebar .sx-ended-words').count()).toBe(0);
@@ -650,7 +651,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await tab('Chat').click(); // the pickers are in the composer
     const model = page.getByRole('combobox', { name: 'Model', exact: true });
     expect(await model.inputValue()).toBe('claude-code:claude-sonnet-5-5');
-    expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.1', 'Other model...']);
+    expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'Other model...']);
     await model.selectOption('claude-code:claude-opus-5-5');
     await tab('Chat').click();
     await page.getByText('Model set to Opus 5.5 from the next reply.', { exact: false }).waitFor();
@@ -697,11 +698,12 @@ describe.skipIf(skip)('live run e2e', () => {
     const row = page.locator('.sx-compacted');
     await expect.poll(() => row.count()).toBe(1);
     expect(await row.innerText()).toBe('Compressed: 5k tokens of conversation remain; the next reply measures the full context.');
-    await bar.getByText('Context ≥5k / 1M', { exact: true }).waitFor();
+    await bar.getByText('Chat size ≥5k of 1M tokens', { exact: true }).waitFor();
     await expect.poll(costOf, { timeout: W }).toBeGreaterThan(c1);
     const entries = fake.log();
     expect(entries.filter((e) => e.kind === 'user').at(-1).text).toBe('/compact');
     expect(entries.filter((e) => e.kind === 'args').at(-1).args).toEqual(expect.arrayContaining(['--resume', '--model', 'claude-sonnet-5-5']));
+    await bar.locator('[data-status="idle"]').waitFor();   // the compaction is a job: its restore point and check come before the chat is idle again
     await page.getByRole('textbox', { name: 'Message' }).fill('/compress');
     await page.keyboard.press('Enter');
     await expect.poll(() => row.count()).toBe(2);

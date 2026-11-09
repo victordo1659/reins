@@ -110,11 +110,13 @@ const create = async (engine: string) => {
   return r.json.id as string;
 };
 const turns = (id: string) => w.store.readLog(id).filter((r) => r.type === 'turn_ended');
+// A job ends with its restore point and check, so a turn ending is not yet idle: the last row is `status idle`.
+const idle = (id: string) => { const last = w.store.readLog(id).at(-1); return last?.type === 'status' && (last.data as { status?: string }).status === 'idle'; };
 const say = async (id: string, text: string) => {
   const before = turns(id).length;
   const r = await A().post(`/api/sessions/${id}/message`, { text });
   expect(r.status, r.text).toBe(200);
-  await until(() => turns(id).length === before + 1);
+  await until(() => turns(id).length === before + 1 && idle(id));
 };
 const settings = (id: string, body: unknown) => A().post(`/api/sessions/${id}/settings`, body);
 const state = async () => (await A().get('/api/state')).json as { sessions: StateSession[]; groups: ProviderGroup[]; providers: Array<{ id: string; models: unknown[] }> };
@@ -182,7 +184,7 @@ describe('a switch between two loop providers keeps the conversation (spec 9.3)'
     expect(same.status).toBe(409);
     expect([other.status, other.json.error]).toEqual([same.status, same.json.error]);
     expect([row(id).engine, row(id).model]).toEqual(['p', 'm']);
-    await until(() => turns(id).length === 1);
+    await until(() => turns(id).length === 1 && idle(id));
   });
 
   it('a model of the same name on another provider is still a switch', async () => {

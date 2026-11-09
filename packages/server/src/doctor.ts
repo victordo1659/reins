@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
 import { probeFrom, providerViews, shellEnvFrom } from './engines.js';
+import { activeMemory, memoryHost, openBackend } from './memory.js';
 import type { EngineHost, Mods } from './mods/types.js';
 import type { Redactor } from './secrets.js';
 
@@ -37,8 +37,18 @@ export async function doctor(say: (s: string) => void, mods: Mods, host: Pick<En
     }
   }
 
-  const knowl = run('knowl', ['--version'], shellEnvFrom(mods, host.env, host.holdsSecret ?? (() => false))());
-  say(`knowl      ${knowl ?? 'not found: recall and store steps do nothing'}`);
+  const hide = (s: string) => (redactor ? redactor.redact(s) : s);
+  const b = openBackend(activeMemory(mods), memoryHost({ home: host.home, helperEnv: shellEnvFrom(mods, host.env, host.holdsSecret ?? (() => false)) }));
+  if ('backend' in b) {
+    try {
+      const lines = await b.backend.doctor();
+      for (const line of lines.length > 0 ? lines : [b.backend.label]) say(`memory     ${hide(line)}`);
+    } catch (e) {
+      say(`memory     ${hide(e instanceof Error ? e.message : String(e))}`);
+    }
+  } else {
+    say(`memory     ${b.words}`);
+  }
   return ok;
 }
 
@@ -53,10 +63,4 @@ export function doctorMods(say: (s: string) => void, loaded: Mods): boolean {
   }
   for (const p of loaded.problems) say(`mods       ✗ ${p}`);
   return ok;
-}
-
-function run(cmd: string, args: string[], env: NodeJS.ProcessEnv): string | undefined {
-  // Through the shell so Windows finds knowl.cmd; the words are fixed, never user input.
-  const r = spawnSync([cmd, ...args].join(' '), { encoding: 'utf8', shell: true, windowsHide: true, timeout: 15_000, env });
-  return r.status === 0 ? `${r.stdout}${r.stderr}`.trim().split('\n')[0] : undefined;
 }

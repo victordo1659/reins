@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { boundsOf, clampZoom, edgePan, fitBounds, inside, reveal, toScreen, toWorld, zoomAt, ZOOM, type Cam } from '../src/surface.js';
+import { boundsOf, clampZoom, edgePan, fitBounds, inside, placeMenu, reveal, toScreen, toWorld, zoomAt, ZOOM, type Cam } from '../src/surface.js';
 
 const cam: Cam = { x: 30, y: -20, zoom: 1.5 };
+
+describe('placeMenu', () => {
+  const size = { w: 100, h: 200 }, view = { w: 400, h: 300 };
+  it('stays where it was put when it fits', () => expect(placeMenu({ x: 10, y: 20 }, size, view)).toEqual({ x: 10, y: 20 }));
+  it('flips up and left of the point when it would cross the far edges', () => expect(placeMenu({ x: 350, y: 250 }, size, view)).toEqual({ x: 250, y: 50 }));
+  it('is clamped inside when the flip does not fit either', () => {
+    expect(placeMenu({ x: 30, y: 150 }, size, view)).toEqual({ x: 30, y: 100 });
+    expect(placeMenu({ x: 5, y: 5 }, { w: 500, h: 400 }, view)).toEqual({ x: 0, y: 0 });
+    expect(placeMenu({ x: 900, y: -40 }, size, view)).toEqual({ x: 300, y: 0 });   // a point off the view still gives a menu inside it
+  });
+});
 
 describe('surface', () => {
   it('toWorld inverts toScreen', () => {

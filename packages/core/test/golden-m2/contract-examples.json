@@ -331,19 +331,10 @@
   ],
   "tdd-loop.reins.md": [
     {
-      "op": "RECALL",
-      "step": "recall-1",
-      "top": 0,
-      "topics": [
-        "reports",
-        "csv"
-      ]
-    },
-    {
       "max": 8,
       "op": "LOOP_IN",
       "step": "repeat-1",
-      "top": 1
+      "top": 0
     },
     {
       "op": "TURN",
@@ -360,17 +351,17 @@
         "links": [],
         "pos": {
           "col": 1,
-          "line": 17
+          "line": 14
         },
         "prompt": "Write exactly one failing test for the next requirement.",
         "title": "red"
       },
       "step": "red",
-      "top": 1
+      "top": 0
     },
     {
       "cmd": "npm test",
-      "loopExit": 7,
+      "loopExit": 6,
       "op": "RUN",
       "repeatCond": {
         "a": {
@@ -383,7 +374,7 @@
         "t": "and"
       },
       "step": "run-1",
-      "top": 1
+      "top": 0
     },
     {
       "op": "TURN",
@@ -400,17 +391,17 @@
         "links": [],
         "pos": {
           "col": 1,
-          "line": 22
+          "line": 19
         },
         "prompt": "Write the least code that makes the new test pass.",
         "title": "green"
       },
       "step": "green",
-      "top": 1
+      "top": 0
     },
     {
       "cmd": "npm test",
-      "loopExit": 7,
+      "loopExit": 6,
       "op": "RUN",
       "repeatCond": {
         "a": {
@@ -423,42 +414,33 @@
         "t": "and"
       },
       "step": "run-2",
-      "top": 1
+      "top": 0
     },
     {
       "op": "LOOP_BK",
       "step": "repeat-1",
-      "target": 2,
-      "top": 1
+      "target": 1,
+      "top": 0
     },
     {
-      "after": 8,
+      "after": 7,
       "op": "PLAYBOOK",
       "playbook": "review-pass",
       "session": "inline",
       "step": "playbook-1",
-      "top": 2
+      "top": 1
     },
     {
       "op": "PLAYBOOK_END",
       "playbook": "review-pass",
       "step": "playbook-1",
-      "top": 2
+      "top": 1
     },
     {
       "op": "END"
     }
   ],
   "upload-retry.reins.md": [
-    {
-      "op": "RECALL",
-      "step": "recall-1",
-      "top": 0,
-      "topics": [
-        "upload",
-        "retry"
-      ]
-    },
     {
       "op": "TURN",
       "policy": {
@@ -476,13 +458,13 @@
         "links": [],
         "pos": {
           "col": 1,
-          "line": 14
+          "line": 11
         },
         "prompt": "Write a plan for adding retry to the upload endpoint.\nDo not write code. Output the plan as a numbered list, then stop.",
         "title": "plan"
       },
       "step": "plan",
-      "top": 1
+      "top": 0
     },
     {
       "cond": {
@@ -490,7 +472,7 @@
       },
       "op": "GATE",
       "step": "gate-1",
-      "top": 2
+      "top": 1
     },
     {
       "op": "TURN",
@@ -508,7 +490,7 @@
             "kind": "guard",
             "pos": {
               "col": 7,
-              "line": 23
+              "line": 20
             },
             "text": "migrations/**"
           }
@@ -518,31 +500,31 @@
         "links": [],
         "pos": {
           "col": 1,
-          "line": 22
+          "line": 19
         },
         "prompt": "Implement the approved plan. Do not deviate; if you must, stop and say why.\nExplain each change in one line.",
         "title": "implement"
       },
       "step": "implement",
-      "top": 3
+      "top": 2
     },
     {
       "max": 5,
       "op": "LOOP_IN",
       "step": "repeat-1",
-      "top": 4
+      "top": 3
     },
     {
       "cmd": "npm test",
-      "loopExit": 8,
-      "onPassJump": 8,
+      "loopExit": 7,
+      "onPassJump": 7,
       "op": "RUN",
       "repeatCond": {
         "cmd": "npm test",
         "t": "cmd"
       },
       "step": "run-1",
-      "top": 4
+      "top": 3
     },
     {
       "op": "TURN",
@@ -559,47 +541,41 @@
         "links": [],
         "pos": {
           "col": 1,
-          "line": 33
+          "line": 30
         },
         "prompt": "Read the error output first. Fix the cause, not the symptom.",
         "title": "fix"
       },
       "step": "fix",
-      "top": 4
+      "top": 3
     },
     {
       "op": "LOOP_BK",
       "step": "repeat-1",
-      "target": 5,
-      "top": 4
+      "target": 4,
+      "top": 3
     },
     {
       "against": "plan",
       "linkMax": 2,
-      "onFailJump": 3,
+      "onFailJump": 2,
       "op": "VERIFY",
       "step": "verify-1",
-      "top": 5
+      "top": 4
     },
     {
-      "after": 10,
+      "after": 9,
       "op": "PLAYBOOK",
       "playbook": "review-pass",
       "session": "inline",
       "step": "playbook-1",
-      "top": 6
+      "top": 5
     },
     {
       "op": "PLAYBOOK_END",
       "playbook": "review-pass",
       "step": "playbook-1",
-      "top": 6
-    },
-    {
-      "op": "STORE",
-      "step": "store-1",
-      "top": 7,
-      "what": "decisions"
+      "top": 5
     },
     {
       "op": "END"

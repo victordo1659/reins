@@ -15,7 +15,7 @@ import { confine, type FsLike } from './paths.js';
 import { bodyOf, classify, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
 import { openConversation, type StoreFs } from './store.js';
 import { readAgents, systemPrompt } from './system.js';
-import { checkInput, cutText, noTool, offered, toolSpecs, type Target, type ToolCtx, type ToolOut } from './tools.js';
+import { checkInput, cutText, noTool, offered, toolSpecs, type Target, type ToolCtx, type ToolOut, type ToolsOpt } from './tools.js';
 import type { Block, Extra, ModelRequest, Msg, Usage, WireEvent } from './types.js';
 import { MAX_CALL_MS, MAX_REPLY } from './wire-util.js';
 
@@ -127,6 +127,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const info = p.models.find((m) => m.id === model);
   const platform = deps.platform ?? process.platform;
   const toolsOn = info?.tools !== false;
+  const opt = (): ToolsOpt => ({ propose: !!h.propose?.on() });
   const keyEnv = p.auth?.keyEnv[0] ?? 'a key';
   // The card marker of this session: in its system prompt (trust note) and on every card it is sent.
   const nonce = nonceOf(h.home, sessionId);
@@ -231,7 +232,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const stubUnanswered = () => {
     const r = pairUp(history);
     history = r.msgs;
-    for (const c of r.stubbed) emit({ type: 'tool_result', tool: c.name, output: INTERRUPTED });
+    for (const c of r.stubbed) emit({ type: 'tool_result', tool: c.name, output: INTERRUPTED, id: c.id, error: true });
   };
 
   /** What a failed call says (spec 4.9 table). */
@@ -446,8 +447,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     try {
       if (entry.bad !== undefined) return plain(entry.bad);
       // Only what this platform offers: a model that calls the other platform's shell gets "no such tool", as for any invented name.
-      const tool = toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined;
-      if (!tool) return plain(noTool(c.name, platform, toolsOn), true);
+      const tool = toolsOn ? offered(platform, opt()).find((t) => t.name === c.name) : undefined;
+      if (!tool) return plain(noTool(c.name, platform, toolsOn, opt()), true);
       const wrong = checkInput(tool, entry.input);
       if (wrong) return plain(wrong);
       const args = entry.input as Record<string, unknown>;
@@ -573,7 +574,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     const system = systemPrompt({
       cwd,
       platform,
-      tools: toolsOn ? offered(platform).map((t) => t.name) : [],
+      tools: toolsOn ? offered(platform, opt()).map((t) => t.name) : [],
       nonce,
       agents: readAgents({ cwd, home: h.home, platform, fs: deps.fs, redact: red, redactAll: redAll }),
     });
@@ -626,7 +627,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           model,
           system,
           messages: history,
-          ...(toolsOn ? { tools: toolSpecs(platform) } : {}),
+          ...(toolsOn ? { tools: toolSpecs(platform, opt()) } : {}),
           ...(effort ? { effort } : {}),
           ...(info?.maxOutput !== undefined ? { maxOutput: info.maxOutput } : {}),
         };
@@ -694,12 +695,12 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         if (!asked.length) return finish(said);
 
         // The event shows a redacted copy of the input; the tool is given the arguments as they came.
-        for (const c of asked) emit({ type: 'tool_call', tool: c.name, input: publicInput(parsed.get(c)!.input) });
+        for (const c of asked) emit({ type: 'tool_call', tool: c.name, input: publicInput(parsed.get(c)!.input), id: c.id });
         if (signal.aborted) {
           stubUnanswered();
           return finish('');
         }
-        const ctx: ToolCtx = { cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, ...(deps.fs ? { fs: deps.fs } : {}) };
+        const ctx: ToolCtx = { cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, ...(deps.fs ? { fs: deps.fs } : {}), ...(h.propose ? { propose: h.propose.send } : {}) };
         // Settles when the turn is aborted: a tool that does not look at the signal (a stuck read) is no longer waited for, and its late answer is dropped.
         const aborted = new Promise<'aborted'>((ok) => {
           if (signal.aborted) ok('aborted');
@@ -719,7 +720,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
             emit({ type: 'refusal', reason: shown });
             emit({ type: 'hook', event: 'pre-tool', tool: c.name, decision: 'deny', reason: shown });
           }
-          emit({ type: 'tool_result', tool: c.name, output: shown });
+          emit({ type: 'tool_result', tool: c.name, output: shown, id: c.id, ...(isError ? { error: true as const } : {}) });
           results.push(resultBlock(c.id, shown, isError));
         };
         /**
@@ -774,6 +775,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
                 }
                 r = fresh;
               }
+              try { h.beforeTool?.(asked[i]!.name, parsed.get(asked[i]!)!.input, asked[i]!.id); } catch { /* the host's own problem */ }
               const out = await runIt(r);
               if (!out) break;
               settle(asked[i]!, out.text, out.isError === true);

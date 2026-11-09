@@ -12,6 +12,7 @@
   "provides": { "kinds": ["subagent"], "attrs": ["model", "reasoning", "usd", "mode"] },
   "view": {
     "kind": "subagent",
+    "node": { "family": "phase", "variant": "Another model" },
     "order": 110,
     "colour": "mine",
     "slice": "own",

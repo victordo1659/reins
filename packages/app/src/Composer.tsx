@@ -7,8 +7,13 @@ import { chipsToTags, missingArg, pickerFor, takeTag, type Chip } from './tags.j
 
 interface Listed { path: string; name: string; scope: string }
 
+/** Where Send goes: the template route while a template chip is set, else the message route. */
+export const sendTarget = (template?: { id: string }): 'template' | 'message' => (template ? 'template' : 'message');
+
 /** Chips (model, reasoning, auto-approve) come in as `bar`. `runLine`: the run line shows, so it has the Stop and the words say the run. */
-export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, runLine }: { id: string; cwd: string; busy: boolean; locked?: boolean; catalogue: TagEntry[]; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean }) {
+export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk }: { id: string; cwd: string; busy: boolean; locked?: boolean; catalogue: TagEntry[]; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
+  /** A chip "Template: <label> [x]"; Send posts /template instead of /message. `focusAsk`: a new value focuses the box. */
+  template?: { id: string; label: string }; onTemplate?: (t: undefined) => void; placeholder?: string; focusAsk?: number }) {
   const [text, setText] = useState('');
   const [chips, setChips] = useState<Chip[]>([]);
   const [caret, setCaret] = useState(0);
@@ -21,6 +26,7 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => { box.current?.focus(); }, [id]);
+  useEffect(() => { if (focusAsk) box.current?.focus(); }, [focusAsk]);
   useEffect(() => {
     const t = takeRefill(text);
     if (t !== text) setText(t);
@@ -63,7 +69,10 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
         if (chips.length && busy) return flash('Tags start a new run; wait until the session is idle.');
         const missing = missingArg(chips, catalogue);
         if (missing) return flash(`#${missing} needs an argument`);
-        await post(`/api/sessions/${id}/message`, { text: body, ...(chips.length ? { tags: chipsToTags(chips) } : {}) });
+        if (sendTarget(template) === 'template') {
+          await post(`/api/sessions/${id}/template`, { template: template!.id, task: body });
+          onTemplate?.(undefined);
+        } else await post(`/api/sessions/${id}/message`, { text: body, ...(chips.length ? { tags: chipsToTags(chips) } : {}) });
       }
       sent(body);
       setChips([]);
@@ -118,6 +127,11 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
           ))}
         </ul>
       )}
+      {template && (
+        <div className="chips">
+          <span className="chip tag">Template: {template.label} <button aria-label="Remove the template" onClick={() => onTemplate?.(undefined)}>x</button></span>
+        </div>
+      )}
       {chips.length > 0 && (
         <div className="chips">
           {chips.map((c, i) => {
@@ -138,6 +152,7 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
       <textarea
         ref={box} id="chat-input" aria-label="Message" rows={2} value={text} disabled={locked}
         placeholder={runLine ? 'Steer the run…' : busy ? 'Steer the agent…' : 'Message, #tag, or /run'}
+        {...(placeholder === undefined ? {} : { placeholder })}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(false); }}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onKeyDown={onKey}
@@ -145,7 +160,7 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
       <div className="cfoot">
         {bar}
         <span className="grow" />
-        {busy && <span className="t3 cnote">Sent as a card</span>}
+        {busy && <span className="t3 cnote">Goes to the AI at its next step</span>}
         {busy && text.trim() && <button className="cchip" disabled={sending} onClick={() => void card('now')}>Now</button>}
         {busy && !runLine && <button className="cchip stop" disabled={sending} onClick={() => void card('stop')}><Icon name="stop" />Stop</button>}
         <button className="send" aria-label="Send" title="Send" disabled={locked || sending || !text.trim()} onClick={() => void send()}><Icon name="up" /></button>

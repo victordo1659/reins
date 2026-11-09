@@ -58,18 +58,6 @@
       ]
     },
     {
-      "kind": "recall",
-      "ops": [
-        "RECALL"
-      ]
-    },
-    {
-      "kind": "store",
-      "ops": [
-        "STORE"
-      ]
-    },
-    {
       "kind": "model",
       "ops": []
     },

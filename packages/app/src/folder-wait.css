@@ -1,0 +1,2 @@
+/* The waiting line beside the computer's folder window: calm, so it does not read as an error like the toast it borrows its place from. */
+.toast.calm { margin: 0; color: var(--t1); }

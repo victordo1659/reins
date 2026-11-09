@@ -3,21 +3,26 @@ import http from 'node:http';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { printWorkflow, type EngineProbe, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
-import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, folderTrustFrom, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, shellEnvFrom, startMods, type ProviderView } from './engines.js';
+import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, folderTrustFrom, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
 import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, setEnabled, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import type { Redactor } from './secrets.js';
 import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
 import { servedKinds } from './mods/kinds-view.js';
-import type { Mods, Runner, SendWithKey } from './mods/types.js';
+import type { LoadedMod, MemoryFactory, Mods, Protocol, ProviderManifest, Runner, SendWithKey } from './mods/types.js';
+import { activeMemory, createMemory, memoryHost } from './memory.js';
+import { createDrafts } from './drafts.js';
+import type { DraftFail, DraftPatch, MemoryCost } from './growth-types.js';
 import type { ProviderStatus } from './run-checks.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, usdOf, type RunSpec } from './parallel.js';
 import { lastEnd } from './parallel-fix.js';
+import { activeStyle } from './agents.js';
+import { parallelTimings, sessionTimings } from './timings.js';
 import { createWave, isWave, settled, waitsOn, waveReport, type FixDeps } from './parallel-wave.js';
 import { addWorktrees, cleanRun, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, type GitDeps, type RunDeps } from './parallel-run.js';
 import { createJobQueue } from './job-queue.js';
@@ -27,12 +32,23 @@ import type { MachineSample } from './job-limits.js';
 import { ENDED, recover } from './recover.js';
 import { loadWorkflow } from './run-cli.js';
 import { kindVersions } from './drive.js';
-import { branchOf, changesOf, diffOf, newFileOf } from './git-changes.js';
+import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
+import { binary } from './edits.js';
+import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
+import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
 import { openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, priceFor, readJobSettings, readSetting, SETTINGS, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
+import { detectCheck, movedPins, pinsFor, runCheck } from './check.js';
+import { createRestore } from './restore.js';
+import { apply as applyRestore, preview as previewRestore } from './restore-flow.js';
+import type { PointRow, ProjectCheck } from './safety-types.js';
+import { checkModsOf, fillTemplate, listTemplates, templateText } from './templates.js';
+import { toolWords, type WordSources } from './tool-words.js';
+import { OPTIONAL_TOOLS, TOOLS } from './loop/tools.js';
+import { folderKey } from './growth-types.js';
 
 export interface ServerOptions {
   store: Store;
@@ -64,6 +80,8 @@ export interface ServerOptions {
   userHome?: string;
   /** What the job queue reads of the machine (CPU, memory, running programs). None: the real one (a test passes a fake). */
   machine?: { read(): MachineSample };
+  /** Memory. Absent: off (O3). 'mods': the memory mod in force. A function: a test's backend. */
+  memory?: 'mods' | MemoryFactory;
 }
 export interface Server { port: number; token: string; url: string; close(): Promise<void> }
 
@@ -78,11 +96,16 @@ export interface SessionProviderState {
 }
 
 const MAX_BODY = 1024 * 1024;
+const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
+const POINT_ID = /^r_[0-9a-f]{8}$/;
+const TEMPLATE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs'] as const;
+const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
   text?: unknown; tags?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; dir?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; dir?: unknown; sameAsLast?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -249,7 +272,45 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   });
   // The one env of workflow commands and helpers, worked out at each start: it reads the providers and keys as they are THEN.
   const children = shellEnvFrom(mods, o.env ?? process.env, (t) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t));
-  const machine = o.machine ?? createSampler({
+  const openCwds = () => [...sessions.values()].filter((s) => s.status() !== 'closed').map((s) => s.info().cwd);
+  const memory = o.memory === undefined ? undefined : createMemory({
+    store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children }),
+    ...(o.redactor ? { redactor: o.redactor } : {}), openCwds,
+  });
+  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory, installed: memory.installed } : {}), openCwds });
+  drafts.boot();
+  const redact = (s: string) => (o.redactor ? o.redactor.redact(s) : s);
+  const restore = createRestore({ home: o.dir, env: children, settings: () => readRestore(o.store) });
+  // The project's confirmed check lives in a setting keyed by the folder (a hash, as the memory folder answer is).
+  const checkKey = (cwd: string) => `check.${createHash('sha256').update(folderKey(cwd)).digest('hex').slice(0, 12)}`;
+  const checkMods = () => checkModsOf(mods);
+  const savedCheck = (cwd: string): ProjectCheck | undefined => {
+    const v = o.store.getSetting(checkKey(cwd));
+    return isObject(v) && typeof v.at === 'number' ? v as unknown as ProjectCheck : undefined;
+  };
+  const safety: NonNullable<SessionDeps['safety']> = {
+    restore,
+    check: savedCheck,
+    pinsMoved: (cwd) => { const c = savedCheck(cwd); return c?.pins ? movedPins(cwd, c.pins) : undefined; },
+    repin: (cwd) => { const c = savedCheck(cwd); if (c?.command) o.store.putSetting(checkKey(cwd), { ...c, at: Date.now(), pins: pinsFor(cwd, checkMods(), c.command) }); },
+    runCheck: (command, x) => runCheck(command, { cwd: x.cwd, env: children, timeoutMs: readSetting(o.store, 'check.timeoutMs'), signal: x.signal, redact }),
+    afterJob: () => readSetting(o.store, 'check.afterJob'),
+    on: () => readSetting(o.store, 'restore.on'),
+  };
+  const loopTools = [...TOOLS, ...OPTIONAL_TOOLS];
+  const wordSources: WordSources = {
+    protocolWords: (provider) => {
+      const m = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
+      return (m && mods.registry.get<Protocol>('protocol-impl', m.protocol))?.toolWords;
+    },
+    loopText: (tool) => loopTools.find((x) => x.name === tool)?.description,
+    served: (server, bare) => memory?.toolText(server, bare),
+  };
+  const flowDeps = { restore, store: o.store, keepDays: () => readRestore(o.store).keepDays };
+  /** A throw inside the restore flow is a plain 500, never a hung request. */
+  const flow = async (act: () => Promise<Reply>): Promise<Reply> => {
+    try { return await act(); } catch { return fail(500, 'Reins could not finish that. Look at the folder, then try again.'); }
+  };  const machine = o.machine ?? createSampler({
     clock: Date.now, cpus: realCpus, freeBytes: os.freemem, totalBytes: os.totalmem,
     listApps: () => listRunning(children), wantApps: () => readSetting(o.store, 'jobs.limitApps').length > 0, caseless: process.platform === 'win32',
   });
@@ -291,7 +352,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     send: (sessionId, text) => {
       const s = sessions.get(sessionId);
       if (!s) return 'The task session is gone.';
-      const a = s.message(text);
+      const a = s.message(text, [], 'reins');
       return a.ok ? undefined : a.error;
     },
     plan: (run, t, text, planner) => planOf(run, t, text, planner),
@@ -306,7 +367,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     ask: (sessionId, q) => sessions.get(sessionId)?.question({ kind: 'gate', ...q }) ?? Promise.resolve(null),
   };
   const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
-  const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  if (memory) deps.memory = memory;
+  deps.drafts = drafts;
+  deps.safety = safety;
+  deps.toolWords = (provider, tool, input) => toolWords(wordSources, provider, tool, input, { redact });
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
     if (row.type !== 'status' || (row.data as { status?: string }).status !== 'idle') return;
@@ -366,6 +431,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // A root (a drive, a share, `/`) is refused as text, before the filesystem is asked anything about it (a `stat` of a share root can hang).
     const root = rootFolderWords(b.cwd);
     if (root) return fail(400, root);
+    // A path on a share below its root, typed here: text only, before any stat (a share can hang).
+    if (isNetworkForm(b.cwd)) return fail(400, NETWORK_WORDS);
     if (b.cwd.includes('\0') || !fs.statSync(b.cwd, { throwIfNoEntry: false })?.isDirectory()) return fail(400, 'cwd is not a folder.');
     if (b.engine !== undefined && !str(b.engine)) return fail(400, 'engine must be a string.');
     const provider = b.engine === undefined ? defaultProvider() : providers.find((p) => p.id === b.engine);
@@ -374,6 +441,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const tooWide = projectFolderWords(b.cwd, o.dir, o.userHome);
     if (tooWide) return fail(400, tooWide);
     for (const k of ['model', 'effort', 'title'] as const) if (b[k] !== undefined && !str(b[k])) return fail(400, `${k} must be a string.`);
+    if (b.sameAsLast === true && b.model === undefined) {
+      const here = folderKey(b.cwd);
+      const last = o.store.listSessions().filter((x) => x.engine === provider.id && folderKey(x.cwd) === here).sort((x, y) => y.updatedAt - x.updatedAt)[0];
+      if (last?.model && describeModel(provider.id, last.model, undefined).listed) b.model = last.model;
+      if (last?.effort && b.effort === undefined && describeEffort(provider.id, last.effort).listed) b.effort = last.effort;
+    }
     const row = o.store.createSession({
       id: randomBytes(6).toString('hex'), cwd: b.cwd, engine: provider.id,
       model: str(b.model) ? b.model : provider.defaultModel,
@@ -381,6 +454,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     });
     const s = openSession(deps, row, true);
     sessions.set(row.id, s);
+    memory?.warm(row.cwd);
+    void drafts.tidy(row.cwd, { auto: true }).catch(() => undefined);
     return ok(view(s));
   }
 
@@ -470,7 +545,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
     o.store.updateSession(sessionId, { autoApprove: fresh.approve === 'fence' || !!(task && o.store.getSession(task.sessionId)?.autoApprove) });
     const s = sessions.get(sessionId);
-    const a = s?.message(text, [{ tag: 'read-only' }]);
+    const a = s?.message(text, [{ tag: 'read-only' }], 'reins');
     return a?.ok ? { sessionId } : { error: a?.error ?? 'The planner session is gone.' };
   }
 
@@ -739,6 +814,259 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return reply;
   }
 
+  const MEMORY_OFF = 'Memory is off for this server.';
+  const NOT_OPEN = 'cwd must be the folder of an open session.';
+  const NOTE_ID = /^[A-Za-z0-9_-]{1,80}$/;
+  const ACTION_ID = /^[a-z][a-z0-9-]{0,39}$/;
+  const DRAFT_ID = /^d_[0-9a-f]{8}$/;
+  const PREF_ID = /^p_[0-9a-f]{8}$/;
+  const folded = (d: string): string => {
+    let r = d;
+    try { r = fs.realpathSync.native(d); } catch { /* a folder that is gone is compared as written */ }
+    return process.platform === 'win32' ? r.toLowerCase() : r;
+  };
+  const isOpenFolder = (c: unknown): c is string => str(c) && openCwds().some((x) => folded(x) === folded(c));
+
+  /** The tokens the notes cost the open sessions (spec 9). `usd` counts the input price of the sessions whose model has a price. */
+  function memoryCost(): MemoryCost {
+    let tokens = 0, count = 0, unpriced = 0, usd = 0, priced = false;
+    for (const [id, s] of sessions) {
+      if (s.status() === 'closed') continue;
+      const t = o.store.readLog(id).reduce((n, r) => n + (r.type === 'memory' ? Number((r.data as { tokens?: unknown }).tokens) || 0 : 0), 0);
+      if (t <= 0) continue;
+      tokens += t;
+      count++;
+      const row = o.store.getSession(id);
+      const provider = providers.find((x) => x.id === row?.engine);
+      const m = row?.model ?? provider?.defaultModel;
+      const price = provider && m ? priceFor(provider, catalogOf(provider), m, t) : undefined;
+      if (provider && m && price && (provider.prices[m] || price.source === 'catalog')) { usd += (t * price.input) / 1e6; priced = true; } else unpriced++;
+    }
+    return { tokens, ...(priced ? { usd } : {}), sessions: count, unpriced };
+  }
+
+  /** The memory routes (spec 4.3). Everything a route says is redacted once, in `send`. */
+  async function memoryApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
+    if (req.method === 'GET' && p === '/api/memory/on') return ok({ on: !!memory?.on() });
+    if (req.method === 'GET' && p === '/api/memory/cost') return ok(memory ? memoryCost() : { tokens: 0, sessions: 0, unpriced: 0 });
+    if (!memory && req.method === 'GET' && p === '/api/memory/folder') return ok({});   // no memory, no question: the start panel asks on every chat
+    if (!memory) return req.method === 'GET' && p === '/api/memory' ? ok({ on: false, backend: null, words: MEMORY_OFF, core: readMemory(o.store), settings: [], actions: [], lines: [] }) : fail(404, MEMORY_OFF);
+    const reply = (words: string | undefined): Reply => (words ? fail(400, words) : ok());
+    const asked = url.searchParams.get('cwd');
+    if (req.method === 'GET' && p === '/api/memory') {
+      if (asked !== null && !isOpenFolder(asked)) return fail(400, NOT_OPEN);
+      return ok(await memory.view(asked ?? undefined));
+    }
+    if (req.method === 'GET' && p === '/api/memory/preferences') {
+      if (!str(asked)) return fail(400, NOT_OPEN);
+      const r = await memory.prefs(asked, url.searchParams.get('hidden') === '1');
+      return 'error' in r ? fail(400, r.error) : ok({ preferences: r, max: 50 });
+    }
+    if (req.method === 'POST' && p === '/api/memory/preferences') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { cwd, text, from } = r.b as { cwd?: unknown; text?: unknown; from?: unknown };
+      if (!str(cwd)) return fail(400, NOT_OPEN);
+      if (!str(text)) return fail(400, 'text must be a string.');
+      if (o.redactor?.has(text)) return fail(400, KEY_IN_IDENTITY);
+      const f = isObject(from) && str(from.sessionId) && Number.isInteger(from.seq) ? { sessionId: from.sessionId, seq: from.seq as number } : undefined;
+      if (from !== undefined && !f) return fail(400, 'from must be { sessionId, seq }.');
+      const made = await memory.addPref(cwd, text, f);
+      return 'error' in made ? fail(400, made.error) : ok(made);
+    }
+    if (p === '/api/memory/folder' && req.method === 'GET') return isOpenFolder(asked) ? ok(await memory.folder(asked)) : fail(400, NOT_OPEN);
+    if (p === '/api/memory/folder' && req.method === 'PUT') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { cwd, answer } = r.b as { cwd?: unknown; answer?: unknown };
+      if (!isOpenFolder(cwd)) return fail(400, NOT_OPEN);
+      if (answer !== 'yes' && answer !== 'no') return fail(400, "answer must be 'yes' or 'no'.");
+      await memory.setFolder(cwd, answer);
+      return ok();
+    }
+    const pref = /^\/api\/memory\/preferences\/([^/]+)(?:\/(hide))?$/.exec(p);
+    if (pref && (req.method === 'PUT' || req.method === 'POST')) {
+      if (!PREF_ID.test(pref[1]!)) return fail(400, 'id is not the id of a preference.');
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { cwd, text, hidden } = r.b as { cwd?: unknown; text?: unknown; hidden?: unknown };
+      if (!str(cwd)) return fail(400, NOT_OPEN);
+      // Words that say the preference is not in this store are a 404; any other refusal is a 400.
+      const words = (w: string | undefined): Reply => (w ? fail(/^No such/.test(w) ? 404 : 400, w) : ok());
+      if (req.method === 'PUT' && !pref[2]) {
+        if (!str(text)) return fail(400, 'text must be a string.');
+        if (o.redactor?.has(text)) return fail(400, KEY_IN_IDENTITY);
+        const e = await memory.editPref(cwd, pref[1]!, text);
+        return 'error' in e ? words(e.error) : ok(e);
+      }
+      if (req.method === 'POST' && pref[2] === 'hide') {
+        if (typeof hidden !== 'boolean') return fail(400, 'hidden must be true or false.');
+        return words(await memory.hidePref(cwd, pref[1]!, hidden));
+      }
+    }
+    if (req.method === 'POST' && p === '/api/memory/tidy') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      if (!str(r.b.cwd)) return fail(400, NOT_OPEN);
+      const t = await drafts.tidy(r.b.cwd, { auto: false });
+      return !t ? fail(409, 'A tidy pass is already running.') : 'error' in t ? fail(t.code, t.error) : ok(t);
+    }
+    if (req.method === 'GET' && p === '/api/memory/ledger') {
+      if (!str(asked)) return fail(400, NOT_OPEN);
+      const r = await memory.ledger(asked, 50);
+      return 'error' in r ? fail(400, r.error) : ok({ changes: r });
+    }
+    const undone = /^\/api\/memory\/ledger\/(\d{1,15})\/undo$/.exec(p);
+    if (req.method === 'POST' && undone) {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      if (!str(r.b.cwd)) return fail(400, NOT_OPEN);
+      return reply(await memory.undo(r.b.cwd, Number(undone[1])));
+    }
+    if (req.method === 'PUT' && p === '/api/memory/settings') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { key, value } = r.b as { key?: unknown; value?: unknown };
+      if (!str(key)) return fail(400, 'key must be a string.');
+      if (o.redactor?.has(JSON.stringify(value) ?? '')) return fail(400, KEY_IN_IDENTITY);
+      return reply(await memory.putSetting(key, value));
+    }
+    if (req.method === 'GET' && p === '/api/memory/items') {
+      if (!str(asked)) return fail(400, NOT_OPEN);
+      const text = url.searchParams.get('q');
+      const kind = url.searchParams.get('kind');
+      const n = Number(url.searchParams.get('limit') ?? 25);
+      const r = await memory.items(asked, {
+        ...(text ? { text } : {}), ...(kind ? { kind } : {}), ...(url.searchParams.get('hidden') === '1' ? { hidden: true } : {}), ...(url.searchParams.get('by') === 'reins' ? { byReins: true } : {}),
+        limit: Number.isFinite(n) ? Math.min(25, Math.max(1, Math.floor(n))) : 25,
+      });
+      return 'error' in r ? fail(400, r.error) : ok(r);
+    }
+    const im = /^\/api\/memory\/items\/([^/]+)(?:\/(hide|feedback))?$/.exec(p);
+    if (im) {
+      const id = im[1]!;
+      if (!NOTE_ID.test(id)) return fail(400, 'id is not the id of a note.');
+      if (req.method === 'GET' && !im[2]) {
+        if (!str(asked)) return fail(400, NOT_OPEN);
+        const r = await memory.item(asked, id);
+        if (!r) return fail(404, 'No such note.');
+        return 'error' in r ? fail(400, r.error) : ok(r);
+      }
+      if (req.method === 'PUT' && !im[2]) {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { cwd, title, text, kind } = r.b;
+        if (!str(cwd)) return fail(400, NOT_OPEN);
+        const patch: { title?: string; text?: string; kind?: string } = {};
+        for (const [k, v] of [['title', title], ['text', text], ['kind', kind]] as const) {
+          if (v === undefined) continue;
+          if (!str(v)) return fail(400, `${k} must be a string.`);
+          if (k === 'text' && v.length > 20_000) return fail(400, 'text must be at most 20,000 characters.');
+          if (o.redactor?.has(v)) return fail(400, KEY_IN_IDENTITY);
+          patch[k] = v;
+        }
+        return reply(await memory.edit(cwd, id, patch));
+      }
+      if (req.method === 'POST' && im[2] === 'hide') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { cwd } = r.b;
+        const { hidden } = r.b as { hidden?: unknown };
+        if (!str(cwd)) return fail(400, NOT_OPEN);
+        if (typeof hidden !== 'boolean') return fail(400, 'hidden must be true or false.');
+        return reply(await memory.hide(cwd, id, hidden));
+      }
+      if (req.method === 'POST' && im[2] === 'feedback') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { cwd } = r.b;
+        const { useful, sessionId } = r.b as { useful?: unknown; sessionId?: unknown };
+        if (!str(cwd)) return fail(400, NOT_OPEN);
+        if (typeof useful !== 'boolean') return fail(400, 'useful must be true or false.');
+        if (!str(sessionId) || !sessions.has(sessionId)) return fail(404, 'No such session.');
+        const home = o.store.getSession(sessionId)?.cwd;
+        if (home === undefined || folded(home) !== folded(cwd)) return fail(400, 'That session is not in this folder.');
+        const f = await memory.feedback(cwd, id, useful);
+        if ('error' in f) return fail(400, f.error);
+        const row = o.store.appendLog(sessionId, { type: 'memory', data: { op: 'feedback', by: 'reins', backend: f.backend, useful, items: [{ id, kind: '', title: f.title ?? '' }] } });
+        deps.onRow?.(row);
+        return ok();
+      }
+    }
+    const am = /^\/api\/memory\/actions\/([^/]+)$/.exec(p);
+    if (req.method === 'POST' && am) {
+      if (!ACTION_ID.test(am[1]!)) return fail(400, 'action is not the name of an action.');
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      if (!(r.b.cwd === undefined || str(r.b.cwd))) return fail(400, 'cwd must be a string.');
+      const a = await memory.act(am[1]!, r.b.cwd as string | undefined);
+      return 'error' in a ? fail(400, a.error) : ok(a);
+    }
+    return fail(404, 'Not found.');
+  }
+
+  /** The draft routes (spec 12). Outside `memoryApi`: they work with no memory service, under the folder key. The refusals and their codes are the draft module's. */
+  async function draftsApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
+    const fromDraft = (r: DraftFail | object): Reply => ('error' in r ? fail((r as DraftFail).code, (r as DraftFail).error) : ok(r));
+    const asked = url.searchParams.get('cwd');
+    if (p === '/api/drafts') {
+      if (req.method === 'GET') return str(asked) ? fromDraft(await drafts.list(asked)) : fail(400, NOT_OPEN);
+      if (req.method === 'POST') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { cwd, sessionId, runId, upTo, noteFrom } = r.b as { cwd?: unknown; sessionId?: unknown; runId?: unknown; upTo?: unknown; noteFrom?: unknown };
+        if (!str(cwd)) return fail(400, NOT_OPEN);
+        if (upTo !== undefined || noteFrom !== undefined) {
+          const seq = upTo ?? noteFrom;
+          if (!str(sessionId)) return fail(400, 'sessionId must be a string.');
+          if (upTo !== undefined && noteFrom !== undefined) return fail(400, 'Send upTo or noteFrom, not both.');
+          if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 0) return fail(400, 'upTo and noteFrom must be a row number.');
+          if ([cwd, sessionId].some((v) => o.redactor?.has(v))) return fail(400, KEY_IN_IDENTITY);
+          return fromDraft(upTo !== undefined ? await drafts.fromChat({ cwd, sessionId, upTo: seq }) : await drafts.noteFrom({ cwd, sessionId, upTo: seq }));
+        }
+        if (!str(sessionId) || !str(runId)) return fail(400, 'sessionId and runId must be strings.');
+        if ([cwd, sessionId, runId].some((v) => o.redactor?.has(v))) return fail(400, KEY_IN_IDENTITY);
+        const made = await drafts.fromRun({ sessionId, cwd, runId, by: 'user' });
+        return made ? fromDraft(made) : fail(404, 'No such run in this session.');
+      }
+    }
+    const dm = /^\/api\/drafts\/([^/]+)(?:\/(decide))?$/.exec(p);
+    if (!dm) return fail(404, 'Not found.');
+    if (!DRAFT_ID.test(dm[1]!)) return fail(400, 'id is not the id of a draft.');
+    const id = dm[1]!;
+    if (req.method === 'GET' && !dm[2]) return str(asked) ? fromDraft(await drafts.get(id, asked)) : fail(400, NOT_OPEN);
+    if (req.method !== 'PUT' && req.method !== 'POST') return fail(404, 'Not found.');
+    const r = await parse(req);
+    if ('fail' in r) return r.fail;
+    const b = r.b as Record<string, unknown>;
+    if (!str(b.cwd)) return fail(400, NOT_OPEN);
+    if (req.method === 'POST' && dm[2] === 'decide') {
+      if (b.to !== 'approved' && b.to !== 'discarded') return fail(400, "to must be 'approved' or 'discarded'.");
+      return fromDraft(await drafts.decide(id, b.cwd, b.to));
+    }
+    if (req.method === 'PUT' && !dm[2]) {
+      // The text and the task get the draft module's own key words; every other field is refused here.
+      if (o.redactor?.has(JSON.stringify([b.name, b.title, b.keep, b.picks]))) return fail(400, KEY_IN_IDENTITY);
+      const patch: DraftPatch = {};
+      for (const k of ['name', 'task', 'text', 'title'] as const) {
+        if (b[k] === undefined) continue;
+        if (!str(b[k])) return fail(400, `${k} must be a string.`);
+        patch[k] = b[k];
+      }
+      if (b.scope !== undefined) {
+        if (b.scope !== 'project' && b.scope !== 'user') return fail(400, 'scope must be project or user.');
+        patch.scope = b.scope;
+      }
+      for (const k of ['keep', 'picks'] as const) {
+        if (b[k] === undefined) continue;
+        if (!Array.isArray(b[k]) || !(b[k] as unknown[]).every(str)) return fail(400, `${k} must be a list of strings.`);
+        patch[k] = b[k] as string[];
+      }
+      return fromDraft(await drafts.change(id, b.cwd, patch));
+    }
+    return fail(404, 'Not found.');
+  }
+
   async function dispatch(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<Reply> {
     const p = url.pathname;
     const modsRoute = /^\/api\/mods(?:\/([^/]+)(?:\/([a-z]+))?)?$/.exec(p);
@@ -751,7 +1079,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       // The live lists are asked for here (a keyed provider only with consent); the answer shows in the next state. Never rejects.
       for (const pr of providers) if (deps.providers!.installed(pr.id)) void live.refresh(pr.id);
       // Provider and model names come from manifests and the catalog: text a mod or a provider wrote.
-      return ok(hide({ sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr) })) }));
+      return ok(hide({ sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)) })) }));
     }
     if (req.method === 'POST' && p === '/api/state/probe') { engines = await probeNow(); return ok({ engines }); }
     if (req.method === 'GET' && p === '/api/tags') return ok({ tags: tagCatalogue() });
@@ -804,6 +1132,64 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       o.store.putSetting(key, value);
       return ok();
     }
+    if (req.method === 'GET' && p === '/api/check') {
+      const asked = url.searchParams.get('cwd');
+      if (!isOpenFolder(asked)) return fail(400, NOT_OPEN);
+      const saved = savedCheck(asked);
+      const found = detectCheck(asked, checkMods());
+      return ok({ ...(saved ? { saved } : {}), ...(found ? { found } : {}) });
+    }
+    if (req.method === 'PUT' && p === '/api/check') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { cwd, command } = r.b as { cwd?: unknown; command?: unknown };
+      if (!isOpenFolder(cwd)) return fail(400, NOT_OPEN);
+      if (command !== undefined && (!str(command) || command.length < 1 || command.length > 400 || [...command].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f))) return fail(400, 'command must be one line of 1 to 400 characters.');
+      if (str(command) && o.redactor?.has(command)) return fail(400, KEY_IN_IDENTITY);
+      const saved: ProjectCheck = str(command) ? { command, at: Date.now(), pins: pinsFor(cwd, checkMods(), command) } : { at: Date.now() };
+      o.store.putSetting(checkKey(cwd), saved);
+      return ok({ saved });
+    }
+    if (req.method === 'GET' && p === '/api/templates') return ok({ templates: listTemplates(mods) });
+    const tm = /^\/api\/templates\/([^/]+)$/.exec(p);
+    if (req.method === 'GET' && tm) {
+      let id: string;
+      try { id = decodeURIComponent(tm[1]!); } catch { return fail(400, 'That is not a valid template id.'); }
+      const name = url.searchParams.get('name');
+      if (name !== null && !TEMPLATE_NAME.test(name)) return fail(400, 'name must be lowercase letters, digits and dashes, at most 64.');
+      const t = templateText(mods, id);
+      if ('error' in t) return fail(/^There is no/.test(t.error) ? 404 : 400, t.error);
+      return ok({ text: name === null ? t.text : fillTemplate(t.text, { name }) });
+    }
+    if (p === '/api/restore/settings' && req.method === 'GET') {
+      const rs = readRestore(o.store);
+      return ok({
+        'restore.on': readSetting(o.store, 'restore.on'), 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip,
+        'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
+      });
+    }
+    if (p === '/api/restore/settings' && req.method === 'PUT') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { key, value } = r.b as { key?: unknown; value?: unknown };
+      if (!str(key) || !(RESTORE_KEYS as readonly string[]).includes(key)) return fail(400, 'key must be a restore point or check setting.');
+      const range = RESTORE_RANGES[key];
+      const inRange = !range || (typeof value === 'number' && Number.isInteger(value) && value >= range[0] && value <= range[1]);
+      if (!inRange || !SETTINGS[key as keyof typeof SETTINGS].valid(value)) return fail(400, `${key} does not take that value.`);
+      if (o.redactor?.has(JSON.stringify(value) ?? '')) return fail(400, KEY_IN_IDENTITY);
+      o.store.putSetting(key, value);
+      return ok();
+    }
+    if (req.method === 'PUT' && p === '/api/providers/default') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { id } = r.b as { id?: unknown };
+      if (!str(id) || !providers.some((x) => x.id === id) || !deps.providers!.installed(id)) return fail(400, 'id must be an installed provider.');
+      o.store.putSetting('defaultProvider', id);
+      return ok();
+    }
+    if (p === '/api/drafts' || p.startsWith('/api/drafts/')) return draftsApi(req, url, p);
+    if (p === '/api/memory' || p.startsWith('/api/memory/')) return memoryApi(req, url, p);
     const pm = /^\/api\/parallel(?:\/([0-9a-f]+)\/([a-z]+))?$/.exec(p);
     if (pm) {
       if (!pm[1]) {
@@ -812,6 +1198,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
           const r = await parse(req);
           return 'fail' in r ? r.fail : createParallelRun(r.b);
         }
+      } else if (req.method === 'GET' && pm[2] === 'timings') {
+        const run = o.store.listParallel().find((x) => x.id === pm[1]);
+        if (!run) return fail(404, 'No such parallel run.');
+        const at = Date.now();
+        return ok(parallelTimings(run.tasks.map((t) => sessionTimings(o.store.readLog(t.sessionId), at)), at));
       } else if (req.method === 'POST') {
         const run = o.store.listParallel().find((x) => x.id === pm[1]);
         if (!run) return fail(404, 'No such parallel run.');
@@ -848,6 +1239,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (!/^\d+$/.test(after)) return fail(400, 'after must be a sequence number.');
         return ok({ rows: o.store.readLog(s.id,Number(after)) });
       }
+      if (req.method === 'GET' && m[2] === 'timings') return ok(sessionTimings(o.store.readLog(s.id), Date.now()));
       const cwd = s.info().cwd;
       if (req.method === 'GET' && m[2] === 'branch') return ok({ branch: await branchOf(cwd, children()) });
       if (req.method === 'GET' && m[2] === 'changes') {
@@ -857,6 +1249,21 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (file === null) return ok(list);
         const f = list.files.find((x) => x.path === file);
         if (!f) return fail(400, 'file must be a path of the changed files.');
+        if (url.searchParams.get('text') === '1') {
+          const c = confine(file, { cwd, home: o.dir });
+          if (!c.ok || !c.inside) return fail(400, c.ok ? 'file must be inside the folder.' : c.reason);
+          try {
+            const got = readBoundedSync(c.abs, MAX);
+            if (got === 'notfile' || got === 'stopped') return ok({ gone: true });
+            const home = homeGuard(o.dir)(got.st);
+            if (home !== 'ok') return fail(400, home === 'home' ? HOME_WORDS : HOME_UNKNOWN_WORDS);
+            if (got.over) return ok({ over: true, size: Number(got.st.size) });
+            return ok(binary(got.buf) ? { binary: true } : { text: got.buf.toString('utf8') });
+          } catch (e) {
+            if ((e as { code?: string }).code === 'ENOENT') return ok({ gone: true });
+            throw e;
+          }
+        }
         return ok(f.untracked ? await newFileOf(cwd, children(), file) : await diffOf(cwd, list.base, children(), file));
       }
       if (req.method === 'GET' && m[2] === 'workflow') {
@@ -887,6 +1294,52 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const out = previewWorkflow(cwd, o.dir, p, printed, stepId);
         return out.status === 200 ? { ...out, body: { ...(out.body as object), text: printed } } : out;
       }
+      if (m[2] === 'restore' && req.method === 'GET') {
+        const q = (k: string) => url.searchParams.get(k) ?? undefined;
+        return flow(() => previewRestore(flowDeps, s, { point: q('point'), to: q('to'), file: q('file') }));
+      }
+      if (m[2] === 'restore' && req.method === 'POST') {
+        const r = await parse(req);
+        return 'fail' in r ? r.fail : flow(() => applyRestore(flowDeps, s, r.b as Record<string, unknown>));
+      }
+      if (req.method === 'GET' && m[2] === 'points') {
+        const pid = url.searchParams.get('point');
+        const file = url.searchParams.get('file');
+        if (pid === null || !POINT_ID.test(pid)) return fail(400, 'point must be a restore point id.');
+        const row = o.store.readLog(s.id).find((x) => x.type === 'point' && (x.data as PointRow | null)?.id === pid);
+        if (!row) return fail(404, 'No such restore point in this chat.');
+        const pt = row.data as PointRow;
+        if (!pt.before || !pt.after) return fail(404, 'This job has no restore point.');
+        if (file === null || !pt.files.some((f) => f.path === file)) return fail(400, 'file must be a path of the changed files.');
+        if ((await restore.timeOf(cwd, pt.before)) === undefined) return fail(410, `This restore point was removed after ${readRestore(o.store).keepDays} days.`);
+        const got = await restore.filePatch(cwd, pt.before, pt.after, file);
+        return 'why' in got ? fail(500, got.why) : ok(got);
+      }
+      if (req.method === 'POST' && m[2] === 'choose') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { point, to } = r.b as { point?: unknown; to?: unknown };
+        if (!str(point) || !POINT_ID.test(point)) return fail(400, 'point must be a restore point id.');
+        if (to !== 'kept' && to !== 'revised' && to !== 'restored') return fail(400, "to must be 'kept' or 'revised'.");
+        return fromAck(s.choose({ id: point, to, at: Date.now() }));
+      }
+      if (req.method === 'POST' && m[2] === 'check') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { point } = r.b as { point?: unknown };
+        return str(point) && POINT_ID.test(point) ? fromAck(s.checkNow(point)) : fail(400, 'point must be a restore point id.');
+      }
+      if (req.method === 'POST' && m[2] === 'template') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        const { template, task } = r.b as { template?: unknown; task?: unknown };
+        if (!str(template)) return fail(400, 'template must be a template id.');
+        if (!str(task) || !task.trim() || task.length > 4000) return fail(400, 'task must be 1 to 4,000 characters.');
+        const t = templateText(mods, template);
+        if ('error' in t) return fail(/^There is no/.test(t.error) ? 404 : 400, t.error);
+        return fromAck(s.template({ id: template, ...t }, task));
+      }
+      if (req.method === 'POST' && m[2] === 'message') { memory?.warm(cwd); void drafts.tidy(cwd, { auto: true }).catch(() => undefined); }
       if (req.method === 'POST' && Object.hasOwn(actions, m[2]!)) {
         const r = await parse(req);
         return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed });
@@ -956,10 +1409,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const port = (server.address() as AddressInfo).port;
   host = `127.0.0.1:${port}`;
   origin = `http://${host}`;
-
+  void restore.prune().catch(() => undefined);
+  const pruneTimer = setInterval(() => { void restore.prune().catch(() => undefined); }, 24 * 60 * 60 * 1000);
+  pruneTimer.unref();
   let locked = false;
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= (async () => {
+    clearInterval(pruneTimer);
     subs.clear();
     catalog?.close();
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
@@ -969,6 +1425,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     queue.close();
     await Promise.allSettled(jobs.values());
     await Promise.all([...sessions.values()].map((s) => s.shutdown()));
+    await memory?.stopAll();
     ownMods?.dispose();
     if (locked && o.lockFile) releaseLock(o.lockFile, process.pid);
   })());

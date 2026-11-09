@@ -9,6 +9,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
+import { toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -149,18 +150,18 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     // 1. no session in the address: the board, with the Agents button pressed and a dot for the question
     await page.goto(srv.url);
     const board = page.getByRole('main', { name: 'Agents' });
-    await board.waitFor();
+    await toBoard(page);
     expect(await page.getByRole('button', { name: /^Agents/ }).first().getAttribute('aria-pressed')).toBe('true');
     expect(await page.getByRole('button', { name: 'Agents, needs you' }).count()).toBe(1);
     const rows = board.locator('.ag');
     await expect.poll(() => rows.count(), { timeout: W }).toBe(6);   // 3 sessions, 1 subagent, 2 tasks
     const sum = await board.locator('.agsum').innerText();
-    expect(sum.replace(/\s+/g, ' ')).toMatch(/^1 Needs you 1 Running 0 Done today \$0\.31 Spent today$/);
+    expect(sum.replace(/\s+/g, ' ')).toMatch(/^1 Needs you 1 Running 0 Done today \$0\.3100 Spent today$/);
 
     // 2. the rows: the question is the line, the subagent nests, the group title stands over the tasks
     const asking = rows.filter({ has: page.getByRole('button', { name: 'Uploads over 5 GB fail' }) });
     expect(await asking.locator('.agline').innerText()).toBe('Wants to run npm test');
-    expect(await asking.locator('.agmeter').innerText()).toContain('1 turn · $0.31 of $4');
+    expect(await asking.locator('.agmeter').innerText()).toContain('1 turn · $0.3100 of $4');
     expect(await asking.locator('.agsteps i').count()).toBe(3);
     const sub = board.locator('.agsub .ag');
     expect(await sub.count()).toBe(1);
@@ -205,7 +206,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     expect(await panel.locator('.slist li').count()).toBe(3);
     expect(await panel.locator('.slist li[aria-current="step"]').innerText()).toContain('plan');
     expect(await panel.locator('.tail').innerText()).toContain('› Edit Rail.tsx');
-    expect((await panel.locator('.agmeter').innerText()).replace(/\s+/g, ' ')).toMatch(/^0 \/ 40 turns · 0m \d\ds \/ 60m · \$0\.00 \/ \$3\.00$/);
+    expect((await panel.locator('.agmeter').innerText()).replace(/\s+/g, ' ')).toMatch(/^0 \/ 40 turns · 0m \d\ds \/ 60m · \$0\.0000 \/ \$3\.00$/);
     await shot('6b-panel');
     await panel.getByRole('textbox', { name: 'Steer the agent' }).fill('use BigInt');
     await panel.getByRole('button', { name: 'Send' }).click();
@@ -231,10 +232,18 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     expect(await changes.locator('.dl.del').count()).toBe(0);
     await changes.getByRole('button', { name: 'Back' }).click();
     await board.waitFor();
-    // from the row, and Escape goes back too
+    // from the row: that chat's own Changes view (its jobs picker, the address holds c=), not the whole folder's; Escape closes it and leaves the chat
     await working.getByRole('button', { name: 'Changes of Refactor the rail' }).click();
     await changes.waitFor();
+    expect(await changes.getByRole('combobox', { name: 'Show' }).inputValue()).toBe('folder');
+    expect(page.url()).toMatch(/s=[0-9a-f]+/);
+    expect(page.url()).toContain('c=folder');
+    await changes.locator('h2', { hasText: 'Changes' }).waitFor();
     await page.keyboard.press('Escape');
+    await changes.waitFor({ state: 'detached' });
+    expect(page.url()).not.toContain('c=');
+    await page.getByRole('textbox', { name: 'Message' }).waitFor();
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: /^Agents/ }).click();
     await board.waitFor();
     await panel.waitFor();   // the panel was open and still is
     // the question sits in the panel of the waiting row, and Allow there answers it
@@ -266,6 +275,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await side.getByRole('button', { name: /^All agents/ }).click();   // the filter back to all, for the rows below
 
     // 8. Run in parallel opens the start form in a popover, aimed at the project filter
+    expect(await side.getByRole('button', { name: 'Run in parallel' }).getAttribute('title')).toBe('Split one job into tasks and run them at the same time');
     await side.getByRole('button', { name: 'Run in parallel' }).click();
     const form = page.getByRole('dialog', { name: 'Run in parallel' });
     await form.getByRole('textbox', { name: 'Tasks file' }).waitFor();
@@ -283,7 +293,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     // 10. a row's panel opens the session on Chat and the Sessions list comes back
     await rows.filter({ has: page.getByRole('button', { name: 'Explain the fence' }) }).locator('.agmeter').click();   // this row has no line to click
     await page.getByRole('complementary', { name: 'Agent: Explain the fence' }).getByRole('button', { name: 'Open the chat' }).click();    await page.getByRole('textbox', { name: 'Message' }).waitFor();
-    await page.getByRole('navigation', { name: 'Sessions' }).waitFor();
+    await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     expect(page.url()).toContain(`s=${calm}`);
 
     // 11. unsaved Code text: the Agents button asks first; a dismissed question leaves the text where it was
@@ -315,7 +325,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await page.keyboard.press('Control+k');
     await find.waitFor();
     expect(await page.evaluate("document.activeElement.getAttribute('role')")).toBe('combobox');
-    expect(await options.filter({ hasText: 'New session' }).count()).toBe(1);
+    expect(await options.filter({ hasText: 'New chat' }).count()).toBe(1);
     expect(await options.filter({ hasText: 'Explain the fence' }).count()).toBe(1);
     await shotOpen('8-ctrlk');
     await page.keyboard.press('Escape');
@@ -353,7 +363,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await page.keyboard.press('Escape');
     // the sidebar row opens it too
     await shot('8-search-row');
-    await page.getByRole('navigation', { name: 'Sessions' }).getByRole('button', { name: /^Search/ }).click();
+    await page.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: /^Search/ }).click();
     await find.waitFor();
     await find.fill('theme');
     const before = await page.locator('html').getAttribute('data-theme');
@@ -388,7 +398,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await expect.poll(() => page.evaluate('window.__notes.length'), { timeout: W }).toBe(1);
     expect(await page.evaluate('window.__notes[0].title')).toBe('Explain the fence');
     expect(await page.evaluate('window.__notes[0].tag')).toBe(calm);
-    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await page.getByRole('button', { name: 'Chats', exact: true }).click();
     await page.locator('.rail .item', { hasText: 'Refactor the rail' }).click();
     await expect.poll(() => page.url(), { timeout: W }).toContain(`s=${works}`);
     await page.evaluate('window.Notification.last.onclick()');

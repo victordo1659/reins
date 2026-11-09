@@ -3,11 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { questionRefusal } from '../questions/index.js';
-import { ABSENT_KINDS, NODES, checkMode, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, relPath, turnInstr } from '@reins/core';
+import { ABSENT_KINDS, NODES, RETIRED_KINDS, checkMode, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, relPath, turnInstr } from '@reins/core';
 import type { NodeType } from '@reins/core';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, show } from './kinds.js';
 import { Registry } from './registry.js';
-import type { Carried, LoadedMod, LoadOptions, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, Runner } from './types.js';
+import { retiredKinds } from './retired.js';
+import type { Carried, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, Runner } from './types.js';
+
+for (const [k, w] of Object.entries(retiredKinds)) RETIRED_KINDS.set(k, w);
 
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RESERVED = /^(nul|con|prn|aux|com[1-9]|lpt[1-9])$/i;
@@ -356,7 +359,7 @@ function mayShadow(was: LoadedMod | undefined, id: string): May {
   return (what, name) => {
     const list = OWN_LIST.get(what);
     if (list) return own?.[list]?.includes(name) === true;
-    return what === 'protocol-impl' || what === 'runner-impl' ? name === id : true;
+    return what === 'protocol-impl' || what === 'runner-impl' || what === 'memory-impl' ? name === id : true;
   };
 }
 
@@ -487,6 +490,11 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
       if (kindId !== 'runner') throw new Error(`\`registerRunner\` is for runner mods; this is a ${kindId} mod.`);
       for (const k of ['failed', 'one', 'jobs'] as const) if (typeof r?.[k] !== 'function') throw new Error(`a runner needs \`${k}\`.`);
       return registry.register('runner-impl', String(raw.id), Object.freeze({ ...r }));
+    }),
+    registerMemory: live((f: MemoryFactory) => {
+      if (kindId !== 'memory') throw new Error(`\`registerMemory\` is for memory mods; this is a ${kindId} mod.`);
+      if (typeof f !== 'function') throw new Error('registerMemory needs a function.');
+      return registry.register('memory-impl', String(raw.id), f);
     }),
     ...doors,
     core: Object.freeze({ checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr }),

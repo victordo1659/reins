@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -45,4 +45,9 @@ export function killTree(pid: number | undefined, env?: NodeJS.ProcessEnv): void
       // already gone
     }
   }
+}
+
+/** Runs a Node script with this process's runtime. Inside the desktop app `execPath` is the app, so ELECTRON_RUN_AS_NODE makes it Node. */
+export function spawnNode(args: string[], o: { cwd: string; env: NodeJS.ProcessEnv }): ChildProcessWithoutNullStreams {
+  return spawn(process.execPath, args, { cwd: o.cwd, shell: false, windowsHide: true, stdio: 'pipe', env: { ...o.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) } });
 }

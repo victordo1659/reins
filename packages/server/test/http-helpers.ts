@@ -123,6 +123,7 @@ export interface BootOptions {
   env?: NodeJS.ProcessEnv;                        // the env workflow commands start from (secrets.test.ts); none = this process's
   machine?: ServerOptions['machine'];             // what the job queue reads of the machine; none = idleMachine
   mods?: ServerOptions['mods'];                   // loaded mods (`toyRunnerMods`); none = the bundled ones, loaded by the server
+  memory?: ServerOptions['memory'];               // the memory backend (a fake's factory); none = memory off
 }
 
 const TOY_RUNNER = `export default function (api) { api.registerRunner({
@@ -146,12 +147,12 @@ export const idleMachine: NonNullable<ServerOptions['machine']> = {
   read: () => ({ cores: 64, ramGb: 256, freeGb: 256, busyCores: 0, apps: [], caseless: false }),
 };
 
-/** A server on a free port. Sessions run in `cwd` (the fake's temp folder), so the fake log sits beside them. */
+/** A server on a free port. Sessions run in `cwd` (the fake's temp folder); the fake's log and script sit in `fake.base`, outside it. */
 export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
   const fake = o.fake ?? fakeSetup(turns, o.delayMs);
   const dir = o.dir ?? tmpDir();
   const store = o.store ?? openStore(':memory:');
-  if (!o.fake) undo.push(() => rmTemp(fake.dir));
+  if (!o.fake) undo.push(() => rmTemp(fake.base));
   undo.push(() => { try { store.close(); } catch { /* closed by the test */ } });
   let probes = 0;
   const srv: Server = await startServer({
@@ -162,9 +163,10 @@ export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
     ...(o.redactor ? { redactor: o.redactor } : {}),
     ...(o.env ? { env: o.env } : {}),
     ...(o.mods ? { mods: o.mods } : {}),
+    ...(o.memory ? { memory: o.memory } : {}),
     machine: o.machine ?? idleMachine,
-    makeEngine: ({ model, effort, onApprove, onLive }) =>
-      claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
+    makeEngine: ({ model, effort, onApprove, onLive, beforeTool }) =>
+      claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(beforeTool ? { beforeTool } : {}), onApprove, onLive }),
   });
   undo.push(() => srv.close());
   const api = (method: 'GET' | 'POST' | 'PUT', url: string, r: ReqOptions = {}) => request(srv, method, url, r);

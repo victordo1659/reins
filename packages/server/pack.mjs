@@ -14,5 +14,8 @@ if (process.argv[2] === 'pre') {
 } else {
   for (const f of docs) fs.rmSync(f, { force: true });
   fs.rmSync('app', { recursive: true, force: true });
-  fs.rmSync('node_modules', { recursive: true, force: true });
-}
+  // remove only what prepack wrote: an install npm put under node_modules (the memory backend's) must survive
+  for (const d of ['@reins/core', 'picomatch', 'yaml']) fs.rmSync(`node_modules/${d}`, { recursive: true, force: true });
+  for (const d of ['node_modules/@reins', 'node_modules']) {
+    try { fs.rmdirSync(d); } catch { /* not empty or already gone: leave it */ }
+  }}

@@ -1,10 +1,11 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject, type UIEvent } from 'react';
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
-import { isOpen, KNOT, knotName, knotParts, toolRuns, type Feed as FeedData, type Knot, type Piece } from './feed.js';
+import { isOpen, KNOT, knotName, knotParts, toolGroupWords, toolRuns, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
 import { PHASE, thinkingWords, type RunView } from './runState.js';
 import { isFresh, type Sess } from './state.js';
+import { useTick } from './timeChips.js';
 
 // ponytail: five cues only; ink-in, glow, clip-on, pop and tool icons were cut for v1 (review); history never animates (replay boundary and seq at mount). Open / closed choices live in Chat's memory; a collapsed knot renders no beads, so find-in-page does not see them.
 // Tab stops: one per knot toggle and per "Playbook ↗", plus every open bead's summary and card control (a long open turn has many). "Playbook ↗" works only from the newest run; whether the open buffer still matches is known only on arrival in the Playbook (Chat has no buffer).
@@ -29,9 +30,9 @@ function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadC
   // the live thinking head is itself the indicator ("thinking… ~N tokens"); a past head ("thought") is not
   const thinking = last !== undefined && ctx.thinking?.now === last.seq;
   return <>{toolRuns(rows).map((g) => 'row' in g ? <Bead row={g.row} ctx={ctx} key={g.row.seq} />
-    : <li className="sx-bead" key={g.tools[0]!.seq}><details className="toolrun"><summary>Ran {g.tools.length} tools</summary>
+    : <li className="sx-bead" key={g.tools[0]!.seq}><details className="toolrun"><summary>{toolGroupWords(g.tools)}</summary>
       <ol className="sx-toolrun">{g.tools.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}</ol></details></li>)}
-    {working && !text && !thinking && <li className="sx-bead sx-working"><span className="sx-wave" aria-hidden="true">⌁</span> working…</li>}
+    {working && !text && !thinking && <li className="sx-bead sx-working"><span className="sx-wave" aria-hidden="true">⌁</span> {workingWords(ctx.sess.rows) ?? 'working…'}</li>}
   </>;
 }
 
@@ -73,7 +74,7 @@ const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, 
   && a.k.running === b.k.running && a.k.end === b.k.end && a.k.why === b.k.why && a.k.cost === b.k.cost
   && a.k.tools.count === b.k.tools.count && a.newest === b.newest && a.k.beads.length === b.k.beads.length
   && a.k.beads.every((r, i) => r === b.k.beads[i] && a.ctx.card?.get(r.seq)?.state === b.ctx.card?.get(r.seq)?.state && a.ctx.card?.get(r.seq)?.landed === b.ctx.card?.get(r.seq)?.landed)
-  && a.ctx.thinking?.now === b.ctx.thinking?.now && a.ctx.sess.calls === b.ctx.sess.calls && a.ctx.sess.answers === b.ctx.sess.answers && a.ctx.sess.closed === b.ctx.sess.closed);
+  && a.ctx.thinking?.now === b.ctx.thinking?.now && a.ctx.sess.calls === b.ctx.sess.calls && a.ctx.sess.answers === b.ctx.sess.answers && a.ctx.sess.closed === b.ctx.sess.closed && a.ctx.memoryOn === b.ctx.memoryOn);
 
 function Strand({ s, run, ctx, open, onToggle, onBlock }: {
   s: Run; run: RunView; ctx: BeadCtx; open: Record<string, boolean>; onToggle(key: string, next: boolean): void; onBlock(runId: string, step: string): void;
@@ -97,28 +98,31 @@ function Strand({ s, run, ctx, open, onToggle, onBlock }: {
   );
 }
 
+// A plain turn: its head counts the seconds while it runs (the shared tick), and keeps the duration once it ended.
+function TurnPiece({ k, ctx }: { k: Knot; ctx: BeadCtx }) {
+  const t = knotParts(k, useTick(k.state === 'running'));
+  return (
+    <li className="sx-turn" data-knot={k.key} data-state={k.state}>
+      <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}</span><span className="sx-kstate">{t.state}</span><span className="sx-krest">{t.rest}</span></h3>
+      <ol className="sx-track"><Beads rows={k.beads} ctx={{ ...ctx, running: k.running }} working={k.running} /></ol>
+    </li>
+  );
+}
+
 interface PieceProps { ctx: BeadCtx; run: RunView; open: Record<string, boolean>; onToggle(key: string, next: boolean): void; onBlock(runId: string, step: string): void }
 // One renderer per piece type (feed.ts): a table, not a chain.
 const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceProps) => ReactNode } = {
   note: (p, c) => <li className="sx-note" key={p.row.seq}>{renderRow(p.row, c.ctx)}</li>,
   bead: (p, c) => <Bead row={p.row} ctx={c.ctx} key={p.row.seq} />,
-  turn: ({ knot: k }, c) => {
-    const t = knotParts(k);
-    return (
-      <li className="sx-turn" key={k.key} data-knot={k.key} data-state={k.state}>
-        <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}</span><span className="sx-kstate">{t.state}</span><span className="sx-krest">{t.rest}</span></h3>
-        <ol className="sx-track"><Beads rows={k.beads} ctx={{ ...c.ctx, running: k.running }} working={k.running} /></ol>
-      </li>
-    );
-  },
+  turn: ({ knot: k }, c) => <TurnPiece key={k.key} k={k} ctx={c.ctx} />,
   run: (p, c) => <Strand key={p.runId} s={p} run={c.run} ctx={c.ctx} open={c.open} onToggle={c.onToggle} onBlock={c.onBlock} />,
 };
 
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
-export function Feed({ f, sess, run, act, thinking, calm, runLine, open, onToggle, onBlock, logRef, onScroll }: {
+export function Feed({ f, sess, run, act, thinking, calm, runLine, open, onToggle, onBlock, logRef, onScroll, memoryOn }: {
   f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;
   onBlock(runId: string, step: string): void; calm?: string; runLine?: boolean; // runLine: the run line shows, so the Now button hides (the status stays)
-  logRef: RefObject<HTMLDivElement | null>; onScroll(e: UIEvent<HTMLDivElement>): void;
+  logRef: RefObject<HTMLDivElement | null>; onScroll(e: UIEvent<HTMLDivElement>): void; memoryOn?: boolean | undefined;
 }) {
   const seenSeq = useRef(sess.lastSeq);
   const animated = useRef(new Set<number>());
@@ -127,9 +131,13 @@ export function Feed({ f, sess, run, act, thinking, calm, runLine, open, onToggl
   const stable = useMemo(() => ({
     onToggle: (key: string, next: boolean) => handlers.current.onToggle(key, next),
     onBlock: (runId: string, step: string) => handlers.current.onBlock(runId, step),
-    act: { answer: (qid: string, answer: string) => handlers.current.act.answer(qid, answer), resume: (rid: string) => handlers.current.act.resume(rid) },
+    act: { answer: (qid: string, answer: string) => handlers.current.act.answer(qid, answer), resume: (rid: string) => handlers.current.act.resume(rid),
+      saveRun: (rid: string) => handlers.current.act.saveRun?.(rid), prefer: (text: string, seq: number) => handlers.current.act.prefer?.(text, seq), openDraft: (did: string) => handlers.current.act.openDraft?.(did),
+      choose: (pid: string, to: 'kept' | 'revised') => handlers.current.act.choose?.(pid, to), restore: (pid: string, to: 'before' | 'undo') => handlers.current.act.restore?.(pid, to),
+      changesOf: (pid: string) => handlers.current.act.changesOf?.(pid), saveChat: (upTo: number) => handlers.current.act.saveChat?.(upTo),
+      noteFrom: (upTo: number) => handlers.current.act.noteFrom?.(upTo), checkNow: (pid: string) => handlers.current.act.checkNow?.(pid) },
   }), []);
-  const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
+  const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking, memoryOn: memoryOn === true }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
   const now = f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';
   const count = f.now && run.thinking !== undefined ? ` · ${thinkingWords(run.thinking)}` : ''; // visible only: it changes at every burst, so it stays out of the live region
   const jump = () => {

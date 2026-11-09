@@ -48,7 +48,7 @@ describe('the Model picker', () => {
     expect(seen.Model.value).toBe('beta:b1');
   });
   it('leaves out a provider the server does not list as installed and enabled, and one whose probe is not well', () => {
-    render(sess({ installed: ['alpha', 'beta', 'gamma'] }), { engines: [{ id: 'beta', installed: true, loggedIn: false, problems: [] }] });
+    render(sess({ installed: ['alpha', 'beta', 'gamma'] }), { providers: providers.map((p) => (p.id === 'beta' ? { ...p, ready: false, words: 'Beta needs a login.' } : p)) });
     expect(seen.Model.options.map((o: any) => o.id)).toEqual(['alpha:a1', 'alpha:a2', 'gamma:g1']);
     render(sess());
     expect(seen.Model.options.map((o: any) => o.id)).toEqual(['alpha:a1', 'alpha:a2', 'beta:b1']);
@@ -136,7 +136,7 @@ describe('the title bar', () => {
     expect(html).toContain('aria-label="More"');
   });
   it('shows one calm line, not "Say something to start", when the provider has a problem and the log is empty', () => {
-    const calm = render(sess(), { engines: [{ id: 'alpha', installed: false, loggedIn: false, problems: ['broken'] }] });
+    const calm = render(sess(), { providers: providers.map((p) => (p.id === 'alpha' ? { ...p, ready: false, words: 'broken' } : p)) });
     expect(calm).toContain('The provider is not ready');
     expect(calm).not.toContain('Say something to start');
     expect(render(sess())).toContain('Say something to start');

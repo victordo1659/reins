@@ -3,29 +3,19 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { type Cond, type Step, type Workflow } from '@reins/core';
+import type { Step } from '@reins/core';
 import { served } from './app-pack.js';
 import { BlockPanel } from '../src/BlockPanel.js';
-import { BlocksPane } from '../src/BlocksPane.js';
 import { CARD_KINDS, CARD_LABEL, setCards } from '../src/canvasKinds.js';
 import { applyParam, COND_VIEWS, freshCond, setConds } from '../src/condKinds.js';
 import { cleanStep } from '../src/editorState.js';
-import { Palette } from '../src/Palette.js';
 import { actionsFor, detailFor, GENERIC, offersStop, setQuestions } from '../src/questions.js';
-
-const esc = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 const wire = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const baseline = () => { const s = served(); setConds(s.conds); setCards(s.cards); setQuestions(s.questions); };
 afterEach(baseline); // what the setup file made
 
 const step = (kind: string, over: Partial<Step> = {}) => ({ id: `${kind}-1`, kind, attrs: {}, cards: [], links: [], ...over }) as Step;
-const wf = (...steps: Step[]) => ({ name: 't', budget: { turns: 10, minutes: 30 }, always: [], steps }) as unknown as Workflow;
-const pane = (...steps: Step[]) => renderToStaticMarkup(createElement(BlocksPane, {
-  w: wf(...steps), steps: steps.map((s) => ({ id: s.id })), diags: [], text: '', sel: new Set<string>(), rev: 0, at: { x: 0, y: 0 },
-  models: [], sessionModel: undefined, efforts: [], sessionEffort: undefined, onEdit: () => true, onSelect: () => {},
-} as never));
-const palette = () => renderToStaticMarkup(createElement(Palette, { onAdd: () => {}, onCond: () => {}, press: { current: undefined } }));
 const panel = (s: Step) => renderToStaticMarkup(createElement(BlockPanel, { step: s, all: [s], rev: 0, models: [], efforts: [], onEdit: () => {}, onEditInText: () => {}, onDelete: () => {} }));
 
 /**
@@ -40,40 +30,6 @@ function withMod() {
 }
 
 describe('the condition menu is built from the served list', () => {
-  it('the Blocks pane menu and the palette list the served conditions, in served order', () => {
-    const labels = Object.values(COND_VIEWS).map((c) => c.label);
-    const html = pane(step('if'));
-    const options = [...html.matchAll(/<option value="([a-z]+)"[^>]*>([^<]*)<\/option>/g)].filter((m) => m[1] !== '');
-    expect(options.map((m) => m[2])).toEqual(labels.map(esc));
-    const p = palette();
-    expect([...p.matchAll(/sx-condcard[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual(labels.map(esc));
-  });
-
-  it('a served list with another label shows that label in both places, and a condition left out of it is not offered', () => {
-    const s = withMod();
-    s.conds = s.conds.filter((c) => c.t === 'cmd');
-    setConds(s.conds);
-    expect(Object.keys(COND_VIEWS)).toEqual(['cmd']);
-    expect(pane(step('if'))).toContain('>Beep says so</option>');
-    expect(pane(step('if'))).not.toContain('>tests pass</option>');
-    expect(palette()).toContain('>Beep says so</button>');
-    expect(palette()).not.toContain('>tests pass<');
-  });
-
-  it('an empty list (before the first reply) draws the menu empty and does not throw', () => {
-    setConds(undefined);
-    expect(() => pane(step('if'), step('repeat', { cond: { t: 'tests' } as Cond }))).not.toThrow();
-    expect(() => palette()).not.toThrow();
-    expect(freshCond('tests')).toBeUndefined();
-  });
-
-  it('a condition the app has no entry for draws as its name, and its box does not exist', () => {
-    setConds(wire(served().conds).filter((c: { t: string }) => c.t !== 'tests'));
-    const html = pane(step('repeat', { cond: { t: 'tests' } as Cond }));
-    expect(html).toContain('>tests</span>');
-    expect(applyParam({ t: 'tests' } as Cond, 'x')).toBeUndefined();
-  });
-
   it('names of Object are not conditions', () => {
     for (const t of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
       expect(COND_VIEWS[t], t).toBeUndefined();

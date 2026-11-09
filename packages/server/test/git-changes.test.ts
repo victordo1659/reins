@@ -154,6 +154,43 @@ describe('changes routes', () => {
     expect(r.json.files).toEqual([{ path: 'a.txt', add: 1, del: 0 }]);
   }, T);
 
+  it('text=1 gives the text of a changed file, an untracked one, and says gone, over, binary', async () => {
+    const d = repo();
+    put(d, 'a.txt', 'one\ntwo\n');
+    put(d, 'new.txt', 'hello\n');
+    fs.rmSync(path.join(d, 'b.txt'));
+    put(d, 'img.bin', Buffer.from([0, 9, 9, 9, 9]));
+    put(d, 'big.txt', Buffer.alloc(3 * 1024 * 1024, 97));
+    const w = await boot();
+    const id = await w.session({ cwd: d });
+    const at = (f: string) => w.api('GET', `/api/sessions/${id}/changes?file=${encodeURIComponent(f)}&text=1`);
+    expect((await at('a.txt')).json).toEqual({ text: 'one\ntwo\n' });
+    expect((await at('new.txt')).json).toEqual({ text: 'hello\n' });
+    expect((await at('b.txt')).json).toEqual({ gone: true });
+    expect((await at('img.bin')).json).toEqual({ binary: true });
+    const big = await at('big.txt');
+    expect(big.json.over).toBe(true);
+    expect(big.json.size).toBe(3 * 1024 * 1024);
+    expect(big.json.text).toBeUndefined();
+    expect((await at('other.txt')).status).toBe(400);
+  }, T);
+
+  it('text=1 refuses a hard-linked alias of a file in the Reins home', async () => {
+    const d = repo();
+    const w = await boot();
+    const secret = path.join(w.dir, 'secret.txt');
+    fs.writeFileSync(secret, 'private\n');
+    try {
+      fs.linkSync(secret, path.join(d, 'alias.txt'));
+    } catch {
+      return; // no hard links on this volume
+    }
+    const id = await w.session({ cwd: d });
+    const r = await w.api('GET', `/api/sessions/${id}/changes?file=alias.txt&text=1`);
+    expect(r.status).toBe(400);
+    expect(r.text).not.toContain('private');
+  }, T);
+
   it('a secret in a diff comes back hidden', async () => {
     const redactor = new Redactor({ home: tmpDir(), env: { P_API_KEY: KEY }, keyEnvNames: () => ['P_API_KEY'] });
     const d = repo();
@@ -164,5 +201,20 @@ describe('changes routes', () => {
     expect(r.status).toBe(200);
     expect(r.text).not.toContain(KEY);
     expect(r.json.diff).toContain('token');
+  }, T);
+
+  it('a secret inside the served text of a changed or a new file comes back hidden', async () => {
+    const redactor = new Redactor({ home: tmpDir(), env: { P_API_KEY: KEY }, keyEnvNames: () => ['P_API_KEY'] });
+    const d = repo();
+    put(d, 'a.txt', `token ${KEY}\n`);
+    put(d, 'new.txt', `key=${KEY}\n`);
+    const w = await boot([], { redactor });
+    const id = await w.session({ cwd: d });
+    for (const f of ['a.txt', 'new.txt']) {
+      const r = await w.api('GET', `/api/sessions/${id}/changes?file=${f}&text=1`);
+      expect(r.status).toBe(200);
+      expect(r.text).not.toContain(KEY);
+      expect(r.json.text).toMatch(/^(token|key=)/);
+    }
   }, T);
 });

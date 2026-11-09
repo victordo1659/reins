@@ -433,7 +433,7 @@ describe.each(WIRES)('the loop runs the tools, on %s', (wireId) => {
     expect(asked(r)).toEqual([{ id: 'c1', content: words }]);
     expect(res.events).toContainEqual({ type: 'refusal', reason: words });
     expect(res.events).toContainEqual({ type: 'hook', event: 'pre-tool', tool: 'Patch', decision: 'deny', reason: words });
-    expect(res.events).toContainEqual({ type: 'tool_result', tool: 'Patch', output: words });
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Patch', output: words }));
     expect(fs.existsSync(path.join(cwd, 'a.txt'))).toBe(false);
   });
 
@@ -797,7 +797,7 @@ describe('interrupt (4.10)', () => {
     expect(took).toBeLessThan(1000);
     expect(res.text).toBe('');
     expect(res.isError).toBeUndefined();
-    expect(res.events).toContainEqual({ type: 'tool_result', tool: 'Grep', output: INTERRUPTED });
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Grep', output: INTERRUPTED }));
     expect(r.fake.requests).toHaveLength(1);
     // the history is whole: the next turn is accepted by a strict API
     r.host.onLive = (e) => void r.live.push(e);

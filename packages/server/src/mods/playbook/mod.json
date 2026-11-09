@@ -18,6 +18,7 @@
   },
   "view": {
     "kind": "playbook",
+    "node": { "family": "playbook", "menu": { "label": "Playbook", "hint": "Run a playbook you saved" } },
     "order": 150,
     "colour": "mine",
     "fields": [

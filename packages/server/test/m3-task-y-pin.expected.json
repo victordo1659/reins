@@ -8045,8 +8045,6 @@
   "repeat",
   "if",
   "verify",
-  "recall",
-  "store",
   "model",
   "subagent",
   "end",
@@ -8056,8 +8054,20 @@
  "views": [
   {
    "kind": "run",
+   "node": {
+    "family": "run",
+    "menu": {
+     "label": "Run command",
+     "hint": "Tests, a build, any command"
+    },
+    "ports": {
+     "fail": "If it fails"
+    },
+    "leavesLoop": true
+   },
    "order": 30,
    "colour": "hard",
+   "fails": true,
    "fields": [
     {
      "key": "cmd",
@@ -8071,7 +8081,6 @@
      "field": "cmd"
     }
    ],
-   "fails": true,
    "card": {
     "label": "run command",
     "section": "Flow"
@@ -8084,6 +8093,13 @@
   },
   {
    "kind": "repeat",
+   "node": {
+    "family": "gate",
+    "ports": {
+     "yes": "yes",
+     "back": "not yet: try again"
+    }
+   },
    "order": 50,
    "colour": "loop",
    "group": "kids",
@@ -8112,7 +8128,7 @@
      "max": "3"
     },
     "cond": {
-     "t": "approve"
+     "t": "tests"
     }
    },
    "status": {
@@ -8128,6 +8144,9 @@
    "kind": "verify",
    "order": 70,
    "colour": "verify",
+   "fails": true,
+   "against": true,
+   "cards": true,
    "fields": [
     {
      "key": "prompt",
@@ -8146,9 +8165,6 @@
      "field": "against"
     }
    ],
-   "cards": true,
-   "fails": true,
-   "against": true,
    "card": {
     "label": "verify against",
     "section": "Flow"

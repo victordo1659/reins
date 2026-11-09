@@ -203,6 +203,8 @@ export const NODES = KINDS.map;
  * loader writes it; nothing else reads it but the "Unknown step kind" line (`unknownKind`) and the chat's tags.
  */
 export const ABSENT_KINDS = new Map<string, string>();
+/** Kinds that were shipped once and are gone, with the words a parse says; filled once by the host (the loader, core's test setup). */
+export const RETIRED_KINDS = new Map<string, string>();
 /** The error for a step of a kind nobody registered; when a mod that is not in force would bring it, the line says which. The one place the words are made. */
 export const unknownKind = (kind: string): string => `Unknown step kind "${kind}"${ABSENT_KINDS.has(kind) ? `: ${ABSENT_KINDS.get(kind)}` : ''}`;
 

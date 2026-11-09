@@ -11,6 +11,8 @@ export interface HookServerOptions {
   nonce: string;
   onApprove: (req: ToolRequest) => Promise<Decision>;
   onEvent: (ev: EngineEvent) => void;
+  /** Called after the guard allows a PreToolUse, before the reply. Asked and located; the tool may still be refused or fail, confirm with its tool_result. A throw is ignored. */
+  beforeTool?: (tool: string, input: unknown, id?: string) => void;
 }
 
 // Claude's documented limit for a hook's additionalContext.
@@ -63,6 +65,8 @@ export async function startHookServer(o: HookServerOptions) {
     if (event === 'PreToolUse') {
       const reason = checkTool(o.policy(), tool, msg.tool_input, o.cwd);
       o.onEvent({ type: 'hook', event, tool, decision: reason ? 'deny' : 'allow', ...(reason ? { reason } : {}) });
+      // A throw here would reach the fail-closed catch and deny a tool the guard allowed.
+      if (!reason) try { o.beforeTool?.(tool, msg.tool_input, typeof msg.tool_use_id === 'string' ? msg.tool_use_id : undefined); } catch { /* the host's own problem */ }
       return reason
         ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }
         : {};

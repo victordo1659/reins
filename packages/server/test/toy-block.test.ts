@@ -259,7 +259,7 @@ describe('the api registers only what `provides` lists, and a refusal leaves not
     h.writeMod('bad', blockManifest(), { 'index.js': code('globalThis.__core = api.core; globalThis.__shape = { api: Object.keys(api).sort(), core: Object.keys(api.core).sort(), frozen: [Object.isFrozen(api), Object.isFrozen(api.core)] };') });
     await load();
     expect(g.__shape).toEqual({
-      api: ['core', 'env', 'registerBlock', 'registerCard', 'registerCondition', 'registerProtocol', 'registerRunner'],
+      api: ['core', 'env', 'registerBlock', 'registerCard', 'registerCondition', 'registerMemory', 'registerProtocol', 'registerRunner'],
       core: ['checkMode', 'driftFound', 'globMatcher', 'isValidGlob', 'parseCond', 'policyOf', 'printCond', 'relPath', 'turnInstr'],
       frozen: [true, true],
     });

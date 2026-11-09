@@ -301,11 +301,15 @@ describe('preview (3c.9)', () => {
   it('round trip over the examples: text -> model -> same text and diagnostics', async () => {
     const x = await world();
     const dir = fileURLToPath(new URL('../../../examples/', import.meta.url));
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.reins.md'));
-    expect(files.length).toBeGreaterThan(0);
-    for (const f of files) {
-      const text = fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n');
-      const file = path.join(x.project, f);
+    const files = [
+      ...fs.readdirSync(dir).filter((f) => f.endsWith('.reins.md')).map((f) => path.join(dir, f)),
+      path.join(dir, 'blocks', 'review-pass.reins.md'),
+      fileURLToPath(new URL('./fixtures/flow.reins.md', import.meta.url)),
+    ];
+    expect(files.length).toBeGreaterThan(2);
+    for (const abs of files) {
+      const text = fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+      const file = path.join(x.project, path.basename(abs));
       const first = await x.preview(file, text);
       expect(first.status).toBe(200);
       const second = await x.previewModel(file, first.json.workflow);

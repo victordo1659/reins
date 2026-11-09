@@ -41,11 +41,21 @@ describe('the claude mods', () => {
     expect(mods.problems).toEqual([]);
     // M3 Tasks 3 to 8: the default pack's mods (blocks, conditions, cards) load too; this test is about the engines, so it leaves the pack's rows out
     expect(mods.mods.filter((m) => m.pack !== 'default').map((m) => [m.id, m.kind, m.source, m.problems])).toEqual([
+      ['agent-style-default', 'agent-style', 'bundled', []],
+      ['check-cargo', 'check', 'bundled', []],
+      ['check-go', 'check', 'bundled', []],
+      ['check-npm', 'check', 'bundled', []],
+      ['check-pytest', 'check', 'bundled', []],
+      ['memory-knowl', 'memory', 'bundled', []],
       ['anthropic-messages', 'protocol', 'bundled', []],
       ['claude-code-cli', 'protocol', 'bundled', []],
       ['openai-chat', 'protocol', 'bundled', []],
       ['claude-code', 'provider', 'bundled', []],
       ['vitest', 'runner', 'bundled', []],
+      ['template-add-feature', 'template', 'bundled', []],
+      ['template-blank', 'template', 'bundled', []],
+      ['template-explain', 'template', 'bundled', []],
+      ['template-fix-tests', 'template', 'bundled', []],
     ]);
     expect(mods.registry.has('protocol-impl', 'claude-code-cli')).toBe(true);
     expect(mods.registry.has('provider', 'claude-code')).toBe(true);
