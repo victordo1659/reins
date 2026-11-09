@@ -1,5 +1,11 @@
 # GitLab CI migration notes
 
+## Local runner on D:
+- Linux jobs use the protected, project-locked `dat999zx-local-linux` Docker runner in the dedicated GitLabCI WSL2 distro on D:. One job at a time; no Windows folders or Docker socket mounted into jobs.
+- Only protected branches and same-project MRs with protected source/target can run. Fork pipelines cannot run in the parent project. Hosted/shared and group runners are disabled.
+- Windows is off by default (`RUN_WINDOWS=true` only enables templates, not a local Windows runner). Windows/macOS require separate appropriate runners, or re-enabled eligible hosted runners. This setup supplies Linux only.
+- Identity verification is not needed for these self-managed runners. PC must be on; start/stop with D:\GitLabCI\Start.ps1 or Stop.ps1.
+
 Sources: `.github/workflows/ci.yml` and `desktop.yml` (kept as history). Entry point: `.gitlab-ci.yml`.
 
 ## Triggers
