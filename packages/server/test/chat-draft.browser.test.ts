@@ -113,7 +113,7 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     expect(parseWorkflow(text).diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
     await w.shot('03-approved');
 
-    // 3. Remember something: a note draft with the last paragraph of the job's answer, its first line as the title; Approve writes it as the user's own (not inferred)
+    // 3. Remember something: a note draft with the last paragraph of the job's answer, its first line as the title; Approve writes it as inferred (the AI wrote the text)
     await w.gotoChat();
     await page.getByRole('region', { name: 'Job card' }).nth(1).getByRole('button', { name: 'Remember something', exact: true }).click();
     await page.getByRole('heading', { name: 'Proposed note' }).waitFor();
@@ -123,7 +123,7 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     expect(mem.writes).toEqual([]);   // looking writes nothing
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect.poll(() => mem.writes.length).toBe(1);
-    expect(mem.writes[0]).toMatchObject({ purpose: 'note', title: NOTE, text: NOTE, inferred: false });
+    expect(mem.writes[0]).toMatchObject({ purpose: 'note', title: NOTE, text: NOTE, inferred: true });
 
     expect(w.errors).toEqual([]);
     expect(w.bad).toEqual([]);

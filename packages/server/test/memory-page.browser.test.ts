@@ -118,7 +118,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     // W4 D2: the Drafts tab shows its count (the other tabs show none, so the pair holds)
     await expect.poll(() => tab(/^Drafts/).innerText()).toBe('Drafts 1');
     expect(await tab(/^Notes/).innerText()).toBe('Notes');
-    expect(await tabs.getByRole('tab').count()).toBe(3);
+    expect(await tabs.getByRole('tab').count()).toBe(4);
     expect(await tab(/^Notes/).getAttribute('aria-selected')).toBe('true');
     expect(await tab(/^Preferences/).getAttribute('aria-selected')).toBe('false');
     expect(await tab(/^Notes/).getAttribute('tabindex')).toBe('0');
@@ -301,6 +301,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     expect(asked).toEqual(['Discard unsaved changes?', 'Discard unsaved changes?']);
     // a note that names its session opens that session: the Chat, with the Sessions rail
     gone.clear();   // the note was hidden in step 3
+    for (const i of f.items) delete i.hidden;   // the fake keeps the hidden flag itself since W6 A5: show it again here too
     await folder.selectOption({ value: folderB });
     await folder.selectOption({ value: folderA });
     await open('Alpha renamed');

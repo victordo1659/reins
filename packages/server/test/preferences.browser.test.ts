@@ -15,7 +15,7 @@ const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const T = 180_000;
 const W = 15_000;
-const EMPTY = 'No preferences yet. Add one, or use "Make this a preference" on a message you sent.';
+const EMPTY = 'No preferences yet. Add one here, or tell Reins in a chat ("always ...").';
 const KEPT = 'Preferences are kept per project.';
 const HIDDEN_WORDS = 'Hidden preferences are not sent. Show them again any time.';
 

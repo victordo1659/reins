@@ -28,6 +28,11 @@ const MEMORY_FILES = [
   'packages/server/src/chat-draft.ts',
   'packages/server/src/tool-words.ts',
   'packages/app/src/StartPanel.tsx',
+  'packages/server/src/extract.ts',
+  'packages/server/src/auto-jobs.ts',
+  'packages/server/src/auto-memory.ts',
+  'packages/app/src/rows/auto.tsx',
+  'packages/app/src/AutoTab.tsx',
 ];
 
 // Exact trimmed text per line; a stale entry fails.
