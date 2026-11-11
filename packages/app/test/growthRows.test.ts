@@ -1,6 +1,7 @@
 import { isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
 import type { Actions, Ctx } from '../src/rows.js';
 import type { Sess } from '../src/state.js';
@@ -8,6 +9,14 @@ import { render as renderDraft, type as draftType } from '../src/rows/draft.js';
 import { render as renderMessage } from '../src/rows/message.js';
 import { render as renderReceipt } from '../src/rows/receipt.js';
 import { projectFirst } from '../src/MemoryPage.js';
+import { PreferencesTab } from '../src/PreferencesTab.js';
+
+// Static markup runs no effects, so the tab never loads its rows: while loaded.on, the first state of a render (the rows) starts as an empty list, as the server answers when nothing is saved.
+const loaded = vi.hoisted(() => ({ on: false, seen: 0 }));
+vi.mock('react', async (orig) => {
+  const real = await orig<typeof import('react')>();
+  return { ...real, useState: ((init: unknown) => (loaded.on && loaded.seen++ === 0 ? real.useState([]) : real.useState(init))) as typeof real.useState };
+});
 
 const sess = { id: 's', cwd: '/w' } as Sess;
 const plain = { answer: () => Promise.resolve(), resume: () => undefined };
@@ -46,29 +55,27 @@ describe('receipt: Save as playbook', () => {
   });
 });
 
-describe('message: Make this a preference', () => {
+describe('message row', () => {
   const msg = (data: Record<string, unknown>) => row('message', { text: 'x', ...data });
-  it('shows with memoryOn, not with memoryOff, fromCards or a slash command', () => {
-    const on = html(renderMessage(msg({ text: 'Use vitest' }), ctxOf({ memoryOn: true })));
-    expect(on).toContain('>Make this a preference</button>');
-    expect(on).toContain('data-grow="prefer"');
-    expect(on).toContain('data-seq="7"');
-    expect(html(renderMessage(msg({}), ctxOf({ memoryOn: false })))).not.toContain('preference');
-    expect(html(renderMessage(msg({}), ctxOf()))).not.toContain('preference');
-    expect(html(renderMessage(msg({ fromCards: true }), ctxOf({ memoryOn: true })))).not.toContain('preference');
-    expect(html(renderMessage(msg({ text: '/compress' }), ctxOf({ memoryOn: true })))).not.toContain('preference');
+  it('a user message row has no button and no data-grow', () => {
+    const h = html(renderMessage(msg({ text: 'Use vitest' }), { ...ctxOf(), memoryOn: true } as Ctx));
+    expect(h).not.toContain('<button');
+    expect(h).not.toContain('data-grow');
   });
-  it('a message Reins wrote (marked by) has no button, a user message does', () => {
-    expect(html(renderMessage(msg({ by: 'reins' }), ctxOf({ memoryOn: true })))).not.toContain('preference');
-    expect(html(renderMessage(msg({ by: 'reins', tags: [{ tag: 'read-only' }] }), ctxOf({ memoryOn: true })))).not.toContain('preference');
+  it('the message text and chips still show', () => {
+    const h = html(renderMessage(msg({ text: 'Use vitest', fromCards: true }), ctxOf()));
+    expect(h).toContain('Use vitest');
+    expect(h).toContain('from your cards');
   });
-  it('the click passes the first line cut to 300 and the seq', () => {
-    const calls: Array<[string, number]> = [];
-    const act: Actions = { ...plain, prefer: (t, s) => { calls.push([t, s]); } };
-    buttons(renderMessage(msg({ text: 'first line\nsecond' }), ctxOf({ memoryOn: true }, act)))[0]!.props.onClick!();
-    buttons(renderMessage(msg({ text: 'a'.repeat(400) }), ctxOf({ memoryOn: true }, act)))[0]!.props.onClick!();
-    expect(calls).toEqual([['first line', 7], ['a'.repeat(300), 7]]);
-    expect(() => buttons(renderMessage(msg({}), ctxOf({ memoryOn: true })))[0]!.props.onClick!()).not.toThrow();
+});
+
+describe('Preferences tab, nothing saved yet', () => {
+  it('says to add one here or tell Reins in a chat, and has no "From your message" hint', () => {
+    loaded.on = true; loaded.seen = 0;
+    const h = html(createElement(PreferencesTab, { cwd: '/w' }));
+    loaded.on = false;
+    expect(h).toContain('No preferences yet. Add one here, or tell Reins in a chat (&quot;always ...&quot;).');
+    expect(h).not.toContain('From your message');
   });
 });
 

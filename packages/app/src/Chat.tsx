@@ -31,11 +31,11 @@ export function pickedWords(m: Provider['models'][number] | undefined, e: Provid
   return all.length ? all.join(' . ') : undefined;
 }
 
-export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, memoryOn, onPrefer, onOpenDraft, start, changes, onChanges }: {
+export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, start, changes, onChanges }: {
   slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
-  memoryOn?: boolean; onPrefer?: (text: string, from: { sessionId: string; seq: number }) => void; onOpenDraft?: (id: string) => void;
+  onOpenDraft?: (id: string) => void;
   /** Drawn above the message box while the chat has no 'message' row (the start panel). `pick` puts a template chip in the composer. */
   start?: (o: { pick(t: { id: string; label: string }): void }) => ReactNode;
   /** The `c=` part of the address: a point id or 'folder' shows Changes in the chat; null: none. And its writer. */
@@ -117,7 +117,6 @@ export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRen
     answer: async (questionId, answer) => { await post(`${base}/answer`, { questionId, answer }); },
     resume: (runId) => { post(`${base}/resume`, { runId }).catch((e) => onError(e.message)); },
     saveRun: (runId) => { post<{ draft: { id: string } }>('/api/drafts', { cwd: sess.cwd, sessionId: sess.id, runId }).then((r) => onOpenDraft?.(r.draft.id)).catch((e) => onError(e.message)); },
-    prefer: (text, seq) => onPrefer?.(text, { sessionId: sess.id, seq }),
     openDraft: (id) => onOpenDraft?.(id),
     changesOf: (point) => onChanges?.(point),
     choose: (point, to) => {
@@ -191,7 +190,7 @@ export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRen
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed memoryOn={memoryOn} runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <Feed runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;

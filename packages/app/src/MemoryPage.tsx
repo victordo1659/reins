@@ -61,16 +61,14 @@ export function projectFirst<T extends { cwd: string }>(sessions: T[], taskDirs:
 }
 
 /** "What Reins remembers" (spec 6.1). Every kind, status and store word comes from the served data; none is written here. */
-export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, draft, onOpenPlaybook }: {
+export function MemoryPage({ sessions, onSettings, onOpen, tab: first, draft, onOpenPlaybook }: {
   sessions: Array<{ id: string; cwd: string }>; onSettings: () => void; onOpen: (sessionId: string) => void;
   tab?: 'notes' | 'preferences' | 'drafts';
-  fill?: { text: string; from: { sessionId: string; seq: number } };
   draft?: string;
   onOpenPlaybook?: (path: string) => void;
 }) {
   const folders = [...new Set(sessions.map((s) => s.cwd))];
-  const [tab, setTab] = useState<TabId>(draft ? 'drafts' : fill ? 'preferences' : TABS.find((t) => t.id === first)?.id ?? 'notes');
-  useEffect(() => { if (fill) setTab('preferences'); }, [fill]);
+  const [tab, setTab] = useState<TabId>(draft ? 'drafts' : TABS.find((t) => t.id === first)?.id ?? 'notes');
   useEffect(() => { if (draft) setTab('drafts'); }, [draft]);
   const [draftCount, setDraftCount] = useState(0);
   const [draftTick, setDraftTick] = useState(0);
@@ -367,7 +365,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, fill, dra
           </>
         ) : tab === 'drafts' ? (
           cwd === '' ? state(OPEN_A_CHAT) : <DraftsTab key={cwd} cwd={cwd} {...(draft ? { open: draft } : {})} {...(onOpenPlaybook ? { onOpenPlaybook } : {})} onDone={() => setDraftTick((k) => k + 1)} />
-        ) : gate ?? <PreferencesTab key={cwd} cwd={cwd} {...(fill ? { fill } : {})} onDone={() => setPrefTick((k) => k + 1)} />}
+        ) : gate ?? <PreferencesTab key={cwd} cwd={cwd} onDone={() => setPrefTick((k) => k + 1)} />}
       </div>
     </main>
   );
