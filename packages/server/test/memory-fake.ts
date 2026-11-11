@@ -83,7 +83,7 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
       return earlier ? { ...f.writeResult, replaced: earlier } : f.writeResult;
     }),
     edit: (scope, id, patch) => call('edit', [scope, id, patch], () => { own(id); }),
-    hide: (scope, id, hidden) => call('hide', [scope, id, hidden], () => { own(id); const it = f.items.find((i) => i.id === id); if (it) it.hidden = hidden; }),
+    hide: (scope, id, hidden) => call('hide', [scope, id, hidden], () => { own(id); f.items = f.items.map((i) => (i.id === id ? { ...i, hidden } : i)); }),
     feedback: (scope, id, fb) => call('feedback', [scope, id, fb], () => undefined),
     toolText: (server, name) => f.toolText?.(server, name),
     writeTools: ['fake_write', 'mcp__fake__fake_write'],
