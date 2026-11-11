@@ -295,7 +295,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
             else words = `A playbook named ${b.name} already exists in ${path.dirname(file)}. Pick another name.`;
           } else words = (w.body as { error?: string }).error ?? 'Cannot write the file.';
         } else if (b.what === 'note') {
-          const w = await d.memory!.remember(cwd, { purpose: 'note', title: b.title, text: b.text, inferred: r.by !== 'user', by: { session: r.sessionId ?? '', ...(b.agent ? { agent: b.agent } : {}) } }, { by: 'draft', draftId: id });
+          const w = await d.memory!.remember(cwd, { purpose: 'note', title: b.title, text: b.text, inferred: true, by: { session: r.sessionId ?? '', ...(b.agent ? { agent: b.agent } : {}) } }, { by: 'draft', draftId: id });
           if ('id' in w) { next = 'approved'; words = 'Saved to memory.'; }
           else words = 'skipped' in w ? w.skipped : w.error;
         } else {

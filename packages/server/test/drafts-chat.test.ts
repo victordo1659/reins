@@ -158,13 +158,13 @@ describe('noteFrom', () => {
     expect(fail(await s.d.noteFrom({ cwd: A, sessionId: 's1', upTo: p2 })).code).toBe(400);
   });
 
-  it('approve sends inferred false for a note of the user, true for one an agent proposed', async () => {
+  it("a note draft's AI text is inferred", async () => {
     const s = setup();
     const { point } = chat(s);
     const mine = made(await s.d.noteFrom({ cwd: A, sessionId: 's1', upTo: point }));
     made(await s.d.decide(mine.id, A, 'approved'));
     expect(s.remember).toHaveBeenCalledTimes(1);
-    expect(s.remember.mock.calls[0]?.[1]).toMatchObject({ purpose: 'note', inferred: false });
+    expect(s.remember.mock.calls[0]?.[1]).toMatchObject({ purpose: 'note', inferred: true });
     const proposed = await s.d.proposeNote({ sessionId: 's1', cwd: A, title: 'T', text: 'body', log: () => undefined });
     expect(proposed.isError).toBeUndefined();
     const agent = (await s.d.list(A) as { drafts: Draft[] }).drafts.find((x) => x.by === 'agent')!;

@@ -484,7 +484,9 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     },
     async list(scope, q) {
       const { s, c } = await ready(scope);
-      const ask = (status?: string) => query(c, { ...(q.text ? { query: q.text.slice(0, 500) } : {}), ...(q.byReins ? { tags: ['reins'] } : {}), ...(status ? { status } : {}), limit: Math.min(25, q.limit) });
+      const notReins = q.byReins === false;
+      // ponytail: "not by Reins" looks at the newest 25 items only (the cap of knowl_query); a negative tag filter in query() lifts it.
+      const ask = (status?: string) => query(c, { ...(q.text ? { query: q.text.slice(0, 500) } : {}), ...(q.byReins ? { tags: ['reins'] } : {}), ...(status ? { status } : {}), limit: notReins ? 25 : Math.min(25, q.limit) });
       let rows = await ask();
       const hidden = new Set<string>();
       if (q.hidden) {
@@ -494,6 +496,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
         rows = [...rows, ...more];
       }
       if (q.kind) rows = rows.filter((r) => r.category === q.kind);
+      if (notReins) rows = rows.filter((r) => !r.tags?.includes('reins')).slice(0, Math.min(25, q.limit));
       return ownIds(s, rows).map((i) => ({ ...i, status: hidden.has(i.id) ? 'archived' : 'active' }));
     },
     async get(scope, id) {
@@ -524,23 +527,26 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       const { s, c } = await ready(scope);
       if (w.purpose === 'note') {
         if (!s.kinds.includes(NOTE_KIND)) return { skipped: 'This Knowl has no kind for notes.' };
+        const earlier = w.key ? (await query(c, { tags: ['reins', `key:${w.key}`], limit: 1 })).find(isOwn) : undefined;
         const n = await store(c, {
           category: NOTE_KIND, title: w.title, content: w.text,
-          tags: ['reins', `session:${w.by.session}`, ...(w.by.agent ? [`agent:${w.by.agent.slice(0, 80)}`] : [])],
-          source: 'reins', provenance: 'inferred', local: true,
+          tags: ['reins', `session:${w.by.session}`, ...(w.by.agent ? [`agent:${w.by.agent.slice(0, 80)}`] : []), ...(w.key ? [`key:${w.key}`] : [])],
+          source: 'reins', provenance: w.inferred ? 'inferred' : 'user_stated', local: true,
           ...(w.paths?.length ? { affectedPaths: w.paths } : {}),
+          ...(w.key ? { conflictKey: `reins/${w.key}`, conflictExclusive: true } : {}),
+          ...(earlier ? { supersedes: earlier.id } : {}),
         });
         if ('conflict' in n) return { skipped: 'Memory refused this note.' };
         remember(s.key, [n.id]);
-        return { id: n.id, kind: NOTE_KIND, ...(n.duplicate ? { duplicate: true as const } : {}) };
+        return { id: n.id, kind: NOTE_KIND, ...(n.duplicate ? { duplicate: true as const } : {}), ...(earlier ? { replaced: earlier.id } : {}) };
       }
       if (w.purpose !== 'outcome') return { skipped: 'This memory does not take that kind of note.' };
       if (!s.kinds.includes(OUTCOME_KIND)) return { skipped: 'This Knowl has no kind for run notes.' };
-      const name = w.by.workflow;
-      const before = (await query(c, { tags: ['reins', `playbook:${name}`], limit: 1 })).find(isOwn);
+      const name = w.key ?? w.by.workflow;
+      const before = (await query(c, { tags: ['reins', w.key ? `key:${w.key}` : `playbook:${name}`], limit: 1 })).find(isOwn);
       const r = await store(c, {
         category: OUTCOME_KIND, title: w.title, content: w.text,
-        tags: ['reins', ...(w.by.runId ? [`run:${w.by.runId}`] : []), `session:${w.by.session}`, ...(w.by.agent ? [`agent:${w.by.agent.slice(0, 80)}`] : []), `playbook:${name}`],
+        tags: ['reins', ...(w.by.runId ? [`run:${w.by.runId}`] : []), `session:${w.by.session}`, ...(w.by.agent ? [`agent:${w.by.agent.slice(0, 80)}`] : []), ...(w.by.workflow ? [`playbook:${w.by.workflow}`] : []), ...(w.key ? [`key:${w.key}`] : [])],
         source: 'reins', provenance: w.inferred ? 'inferred' : 'observed',
         conflictKey: `reins/${name}`, conflictExclusive: true, local: true,   // local: a run note holds task and files; in a cloud-connected repo it must not be staged for the team
         ...(w.paths?.length ? { affectedPaths: w.paths } : {}),
@@ -548,7 +554,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       });
       if ('conflict' in r) return { skipped: 'Another run of this playbook wrote its note first.' };
       remember(s.key, [r.id]);
-      return { id: r.id, kind: OUTCOME_KIND, ...(r.duplicate ? { duplicate: true as const } : {}) };
+      return { id: r.id, kind: OUTCOME_KIND, ...(r.duplicate ? { duplicate: true as const } : {}), ...(w.key && before ? { replaced: before.id } : {}) };
     },
     async edit(scope, id, patch) {
       const { s, c } = await ready(scope);
