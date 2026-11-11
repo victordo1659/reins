@@ -27,7 +27,7 @@ export default function activate(api: Pick<ModApi, 'env' | 'registerProtocol'>):
     conversation: 'own',
     capabilities: { ...CAPABILITIES },
     ...(toolWords ? { toolWords } : {}),
-    engine: (_p, host) => claudeEngine({
+    engine: (p, host) => claudeEngine({
       bin: findClaude(host.env)?.path ?? '',
       ...(host.helperEnv ? { helperEnv: host.helperEnv } : {}),
       home: host.home,
@@ -35,6 +35,7 @@ export default function activate(api: Pick<ModApi, 'env' | 'registerProtocol'>):
       onApprove: host.onApprove, onLive: host.onLive,
       ...(host.beforeTool ? { beforeTool: host.beforeTool } : {}),
       ...(host.hostConfig ? { hostConfig: host.hostConfig } : {}),
+      ...(p.lean ? { lean: p.lean } : {}),
     }),
     probe: (_p, host) => probeClaude(findClaude(host.env)?.path ?? '', host.helperEnv),
     folderTrust: (cwd): FolderTrust | undefined => {
