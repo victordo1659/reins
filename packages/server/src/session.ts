@@ -21,7 +21,7 @@ import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
 import { DENY_OFF, fenceAnswer, fenceTrusts } from './approve-fence.js';
 import type { EngineHost, FolderTrust, HostConfig } from './mods/types.js';
-import type { Drafts } from './growth-types.js';
+import type { AutoLane, Drafts } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
 import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } from './memory.js';
@@ -84,6 +84,8 @@ export interface SessionDeps {
   memory?: SessionMemory;
   /** W4 drafts. None: no automatic drafts and no Remember tool. */
   drafts?: Pick<Drafts, 'fromRun' | 'noteOn' | 'proposeNote'>;
+  /** W6 automatic memory: told when a job ends; nothing awaits it. None: no automatic memory. */
+  auto?: Pick<AutoLane, 'idle'>;
   /** W5 restore points and the check after a job. None: no point, no check, no card. */
   safety?: {
     restore: RestoreService;
@@ -1202,6 +1204,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         runId = undefined;
         closeQuestions('the work ended');
         refresh();
+        try { deps.auto?.idle({ sessionId: id, cwd, provider: store.getSession(id)!.engine, fenced: !!deps.parallel?.fenced(id), log: (t, d) => log(t, d) }); } catch { /* automatic memory never breaks a session */ }
       });
     if (held) { waited = true; log('note', { text: 'Waiting for a free slot.', queued: true }); }
   }
