@@ -229,6 +229,18 @@ describe('auto-memory: reading', () => {
     expect(JSON.stringify(t.logged)).not.toContain(KEY);
   });
 
+  it('a password sentence the model picks is refused, not stored', async () => {
+    const t = setup({
+      log: [msg(1, 'remember that my password is hunter2')],
+      reply: () => take({ msg: 1, quote: 'my password is hunter2', as: 'told', key: 'password' }),
+    });
+    t.idle();
+    await pass();
+    expect(t.memory.addPref).not.toHaveBeenCalled();
+    expect(t.memory.remember).not.toHaveBeenCalled();
+    expect(t.rows()).toEqual([{ at: NOON + 2000, words: 'Not remembered: it looked like a password or key.' }]);
+  });
+
   it("what is stored is the user's words", async () => {
     const t = setup({
       log: [msg(1, 'from now on always use two decimals')],
