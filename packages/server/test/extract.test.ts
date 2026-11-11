@@ -34,7 +34,7 @@ describe('clean', () => {
   });
 
   it('a quoted block is removed', () => {
-    expect(clean(`${SENTENCE}\n> quoted\n   > quoted after spaces`, 600)).toBe(SENTENCE);
+    expect(clean(`${SENTENCE}\n> quoted\n   > quoted after spaces\n>quoted with no space`, 600)).toBe(SENTENCE);
   });
 
   it('each log-line pattern is removed', () => {
