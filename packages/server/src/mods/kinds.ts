@@ -84,6 +84,10 @@ registerKind({
   activate: record,
 });
 
+// W6: the flags of a provider's lean call. They only take things away; a manifest cannot name another one.
+const LEAN_FLAGS = ['--strict-mcp-config', '--setting-sources', '--no-session-persistence', '--disable-slash-commands', '--tools'];
+const MAX_LEAN = 10;
+
 registerKind({
   id: 'provider',
   after: ['protocol'],
@@ -199,6 +203,17 @@ registerKind({
       if (isStr(raw.defaultModel) && !ids.has(raw.defaultModel)) bad(`\`defaultModel\` \`${cap(raw.defaultModel)}\` is not in \`models\`.`);
     }
     if (!isStr(raw.defaultModel)) bad('`defaultModel` is missing.');
+    if (raw.lean !== undefined) {
+      if (!Array.isArray(raw.lean) || raw.lean.length > MAX_LEAN) bad(`\`lean\` must be a list of at most ${MAX_LEAN} entries.`);
+      else {
+        for (const a of raw.lean) {
+          if (full()) break;
+          if (!isObj(a) || typeof a.flag !== 'string' || !LEAN_FLAGS.includes(a.flag)) bad(`\`lean\` entries need a \`flag\` from: ${LEAN_FLAGS.join(', ')}.`);
+          else if (a.value !== undefined && !(typeof a.value === 'string' && a.value.length <= 100 && !hasHiddenChars(a.value))) bad(`\`lean\` \`${a.flag}\` \`value\` must be one line of 0 to 100 characters.`);
+          else if (a.need !== undefined && a.need !== true) bad(`\`lean\` \`${a.flag}\` \`need\` can only be true.`);
+        }
+      }
+    }
     return out;
   },
 });
@@ -509,6 +524,26 @@ registerKind({
     if (!oneLine(raw.label, 100)) bad('`label` must be one line of 1 to 100 characters.');
     if (!oneLine(raw.description, 300)) bad('`description` must be one line of 1 to 300 characters.');
     if (raw.needs !== undefined && raw.needs !== 'check') bad('`needs` can only be "check".');
+    return out;
+  },
+});
+
+// W6: what Reins asks the AI when it looks for rules and facts. Data only: the prompt is a .md file in the mod folder (read, and cut to 8 KB, by `extractModOf`).
+const EXTRACT_PROMPT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md$/;
+
+registerKind({
+  id: 'extract',
+  activate: record,
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'an extract');
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    if (typeof raw.prompt !== 'string' || !EXTRACT_PROMPT.test(raw.prompt)) bad('`prompt` must be the name of a .md file inside the mod folder.');
+    if (typeof raw.maxItems !== 'number' || !Number.isInteger(raw.maxItems) || raw.maxItems < 1 || raw.maxItems > 10) bad('`maxItems` must be a whole number from 1 to 10.');
+    for (const [k, max] of [['hints', 120], ['refuse', 60], ['danger', 60]] as const) {
+      const l = raw[k];
+      if (!Array.isArray(l) || l.length > 100) bad(`\`${k}\` must be a list of 0 to 100 entries.`);
+      else if (!l.every((x) => oneLine(x, max))) bad(`\`${k}\` entries must each be one line of 1 to ${max} characters.`);
+    }
     return out;
   },
 });

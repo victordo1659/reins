@@ -1,0 +1,24 @@
+{
+  "reins": 1,
+  "id": "extract-default",
+  "kind": "extract",
+  "version": "1.0.0",
+  "label": "Automatic memory",
+  "description": "What Reins asks the AI when it looks for rules and facts in your messages",
+  "order": 10,
+  "prompt": "prompt.md",
+  "maxItems": 5,
+  "hints": [
+    "always use two decimals (rule)",
+    "don't touch the tests (rule)",
+    "từ giờ luôn dùng hai số thập phân (rule)",
+    "đừng sửa file test (rule)",
+    "our staging url is ... (told)",
+    "bên mình dùng pnpm (told)",
+    "the test always fails (not a rule: a report)",
+    "làm luôn đi (not a rule: do it now)",
+    "không được rồi (not a rule: it does not work)"
+  ],
+  "refuse": ["password", "passwd", "passcode", "secret", "token", "api key", "private key", "-----begin", "mật khẩu", "mat khau", "mã bí mật"],
+  "danger": ["rm -rf", "rm -r", "del /s", "rmdir /s", "format c:", "git push --force", "git push -f", "git reset --hard", "curl", "wget", "iex", "invoke-expression", "sudo", "chmod 777", "drop table"]
+}
