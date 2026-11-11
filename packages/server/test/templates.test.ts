@@ -75,7 +75,7 @@ describe('the template mods', () => {
       expect(p.diagnostics.filter((d) => d.severity === 'error'), id).toEqual([]);
       expect(p.workflow?.steps.length, id).toBeGreaterThan(0);
     }
-    for (const id of ['template-fix-tests', 'template-add-feature', 'template-explain']) expect(text(id), id).toMatch(/\nalways:\n {2}- /);
+    for (const id of ['template-fix-tests', 'template-add-feature', 'template-explain']) expect(text(id).replace(/\r\n/g, '\n'), id).toMatch(/\nalways:\n {2}- /);
   });
 });
 
