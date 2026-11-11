@@ -39,7 +39,7 @@ export async function runServe(o: ServeOptions): Promise<number> {
   const store = redactingStore(openStore(path.join(dir, 'reins.db')), redactor);
   try {
     const server = await startServer({
-      store, dir, mods: o.mods, env, redactor, memory: 'mods', makeEngine: o.makeEngine((id, origin) => store.hasConsent(id, origin)), probe: o.probe, lockFile: path.join(dir, 'serve.lock'),
+      store, dir, mods: o.mods, env, redactor, memory: 'mods', autoMemory: true, makeEngine: o.makeEngine((id, origin) => store.hasConsent(id, origin)), probe: o.probe, lockFile: path.join(dir, 'serve.lock'),
       catalog: createCatalog({ file: path.join(dir, 'models-dev-cache.json'), ...(o.fetch ? { fetch: o.fetch } : {}) }),
       ...(o.port !== undefined ? { port: o.port } : {}),
       ...(o.appDir ? { appDir: o.appDir } : {}), ...(o.pickFolder ? { pickFolder: o.pickFolder } : {}),

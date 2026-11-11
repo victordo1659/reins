@@ -340,6 +340,26 @@ describe('GET /api/memory/cost', () => {
   });
 });
 
+describe('GET /api/memory/ledger by (W6)', () => {
+  const seed = (w: { store: Store }, by: 'user' | 'auto') => w.store.addLedger({ at: Date.now(), store: 'fake-store', op: 'hide', id: `k_${by}`, title: `By ${by}`, by });
+
+  it('by=auto answers only the automatic rows; no by answers both', async () => {
+    const { w, q } = await world();
+    seed(w, 'user');
+    seed(w, 'auto');
+    const auto = await w.api('GET', `/api/memory/ledger?cwd=${q}&by=auto`);
+    expect(auto.status).toBe(200);
+    expect(auto.json.changes.map((c: { by: string }) => c.by)).toEqual(['auto']);
+    expect((await w.api('GET', `/api/memory/ledger?cwd=${q}`)).json.changes.map((c: { by: string }) => c.by).sort()).toEqual(['auto', 'user']);
+  });
+
+  it('a by that is not one of the five is 400 with the words', async () => {
+    const { w, q } = await world();
+    const r = await w.api('GET', `/api/memory/ledger?cwd=${q}&by=robot`);
+    expect([r.status, r.json.error]).toEqual([400, 'by must be one of: user, reins, draft, curator, auto.']);
+  });
+});
+
 describe('GET /api/memory/items/<id> usage', () => {
   it('a note with usage rows has `usage`; one without has none', async () => {
     const { w, q } = await world({ items: [{ ...OWN }, { ...OWN, id: 'n_3', title: 'Third' }] });

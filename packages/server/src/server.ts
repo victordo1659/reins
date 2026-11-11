@@ -45,10 +45,12 @@ import { detectCheck, movedPins, pinsFor, runCheck } from './check.js';
 import { createRestore } from './restore.js';
 import { apply as applyRestore, preview as previewRestore } from './restore-flow.js';
 import type { PointRow, ProjectCheck } from './safety-types.js';
-import { checkModsOf, fillTemplate, listTemplates, templateText } from './templates.js';
+import { checkModsOf, extractModOf, fillTemplate, listTemplates, templateText } from './templates.js';
+import { createAutoJobs } from './auto-jobs.js';
+import { createAutoMemory, type AutoMemory } from './auto-memory.js';
 import { toolWords, type WordSources } from './tool-words.js';
 import { OPTIONAL_TOOLS, TOOLS } from './loop/tools.js';
-import { folderKey } from './growth-types.js';
+import { folderKey, type AutoLane, type LedgerBy } from './growth-types.js';
 
 export interface ServerOptions {
   store: Store;
@@ -82,6 +84,8 @@ export interface ServerOptions {
   machine?: { read(): MachineSample };
   /** Memory. Absent: off (O3). 'mods': the memory mod in force. A function: a test's backend. */
   memory?: 'mods' | MemoryFactory;
+  /** W6: the automatic memory lanes (job notes, rules and facts). Absent: none (tests). Needs `memory`. */
+  autoMemory?: boolean;
 }
 export interface Server { port: number; token: string; url: string; close(): Promise<void> }
 
@@ -371,6 +375,19 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   if (memory) deps.memory = memory;
   deps.drafts = drafts;
   deps.safety = safety;
+  // The lanes: built only when asked for and a memory service exists. Each pass is nobody's reply to wait for (`SessionDeps.auto`).
+  let said: AutoMemory | undefined;
+  let lanes: AutoLane[] = [];
+  if (o.autoMemory && memory) {
+    const jobs = createAutoJobs({ store: o.store, memory, core: () => readMemory(o.store), red: redact });
+    said = createAutoMemory({
+      store: o.store, memory, core: () => readMemory(o.store), extractMod: () => extractModOf(mods), makeEngine: deps.makeEngine,
+      provider: (id) => mods.registry.get<LoadedMod>('provider', id)?.manifest as ProviderManifest | undefined,
+      allowed: (p) => asks(p) === undefined, home: o.dir, red: redact, has: (s) => !!o.redactor?.has(s),
+    });
+    lanes = [jobs, said];
+    deps.auto = { idle: (i) => { for (const l of lanes) l.idle(i); } };
+  }
   deps.toolWords = (provider, tool, input) => toolWords(wordSources, provider, tool, input, { redact });
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
@@ -816,6 +833,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
 
   const MEMORY_OFF = 'Memory is off for this server.';
   const NOT_OPEN = 'cwd must be the folder of an open session.';
+  const LEDGER_BY: LedgerBy[] = ['user', 'reins', 'draft', 'curator', 'auto'];
   const NOTE_ID = /^[A-Za-z0-9_-]{1,80}$/;
   const ACTION_ID = /^[a-z][a-z0-9-]{0,39}$/;
   const DRAFT_ID = /^d_[0-9a-f]{8}$/;
@@ -849,6 +867,15 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   async function memoryApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
     if (req.method === 'GET' && p === '/api/memory/on') return ok({ on: !!memory?.on() });
     if (req.method === 'GET' && p === '/api/memory/cost') return ok(memory ? memoryCost() : { tokens: 0, sessions: 0, unpriced: 0 });
+    // The Memory page asks for every open folder: memory off, or no lanes, is an answer, not a refusal.
+    if (req.method === 'GET' && p === '/api/memory/auto') {
+      const cwd = url.searchParams.get('cwd');
+      if (!isOpenFolder(cwd)) return fail(400, NOT_OPEN);
+      const none = { changes: [], today: { calls: 0, usd: 0, usdCap: readMemory(o.store).autoCentsDay / 100 }, on: false };
+      if (!memory || !said || !memory.on()) return ok(none);
+      const changes = await memory.ledger(cwd, 50, 'auto');
+      return 'error' in changes ? ok(none) : ok({ changes, today: said.today(), on: readMemory(o.store).auto });
+    }
     if (!memory && req.method === 'GET' && p === '/api/memory/folder') return ok({});   // no memory, no question: the start panel asks on every chat
     if (!memory) return req.method === 'GET' && p === '/api/memory' ? ok({ on: false, backend: null, words: MEMORY_OFF, core: readMemory(o.store), settings: [], actions: [], lines: [] }) : fail(404, MEMORY_OFF);
     const reply = (words: string | undefined): Reply => (words ? fail(400, words) : ok());
@@ -913,7 +940,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
     if (req.method === 'GET' && p === '/api/memory/ledger') {
       if (!str(asked)) return fail(400, NOT_OPEN);
-      const r = await memory.ledger(asked, 50);
+      const who = url.searchParams.get('by');
+      if (who !== null && !LEDGER_BY.includes(who as LedgerBy)) return fail(400, `by must be one of: ${LEDGER_BY.join(', ')}.`);
+      const r = await memory.ledger(asked, 50, (who ?? undefined) as LedgerBy | undefined);
       return 'error' in r ? fail(400, r.error) : ok({ changes: r });
     }
     const undone = /^\/api\/memory\/ledger\/(\d{1,15})\/undo$/.exec(p);
@@ -935,9 +964,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (!str(asked)) return fail(400, NOT_OPEN);
       const text = url.searchParams.get('q');
       const kind = url.searchParams.get('kind');
+      const who = url.searchParams.get('by');
       const n = Number(url.searchParams.get('limit') ?? 25);
       const r = await memory.items(asked, {
         ...(text ? { text } : {}), ...(kind ? { kind } : {}), ...(url.searchParams.get('hidden') === '1' ? { hidden: true } : {}), ...(url.searchParams.get('by') === 'reins' ? { byReins: true } : {}),
+        // W6: `by=memory` is the items the memory program kept itself (not Reins' own).
+        ...(who === 'memory' ? { byReins: false } : {}),
         limit: Number.isFinite(n) ? Math.min(25, Math.max(1, Math.floor(n))) : 25,
       });
       return 'error' in r ? fail(400, r.error) : ok(r);
@@ -1425,6 +1457,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     queue.close();
     await Promise.allSettled(jobs.values());
     await Promise.all([...sessions.values()].map((s) => s.shutdown()));
+    await Promise.allSettled(lanes.map((l) => l.settle()));
     await memory?.stopAll();
     ownMods?.dispose();
     if (locked && o.lockFile) releaseLock(o.lockFile, process.pid);
