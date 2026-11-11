@@ -87,6 +87,7 @@ export interface Preference {
   updatedAt: number;
   hidden: boolean;
   from?: { sessionId: string; seq: number };
+  by?: 'auto';
 }
 
 export interface UsageRow {
@@ -97,7 +98,9 @@ export interface UsageRow {
 }
 
 export type LedgerOp = 'write' | 'edit' | 'hide' | 'show';
-export type LedgerBy = 'user' | 'reins' | 'draft' | 'curator';
+export type LedgerBy = 'user' | 'reins' | 'draft' | 'curator' | 'auto';
+/** What an automatic write kept: a preference the user typed, a fact the user told, or the note of a finished job. */
+export type AutoWhat = 'rule' | 'told' | 'job';
 export interface LedgerRow {
   seq: number; at: number; store: StoreKey;
   op: LedgerOp; id: string; title: string;
@@ -105,7 +108,39 @@ export interface LedgerRow {
   by: LedgerBy;
   draftId?: string;
   undone?: number;
+  /** W6: the row the write came from (a user message, or a job's point row). */
+  from?: { sessionId: string; seq: number };
+  /** W6: the preference or note this write hid; Undo shows it again. */
+  replaced?: string;
+  /** W6: set on rows `by: 'auto'`. */
+  what?: AutoWhat;
 }
+
+/** Session row 'auto' (drawn): a kept rule or told fact, or one calm line. */
+export interface AutoRow {
+  at: number;
+  /** The ledger row of what was kept; Undo posts to /api/memory/ledger/<seq>/undo. */
+  seq?: number;
+  what?: 'rule' | 'told';
+  title?: string;
+  /** The text of the preference or note it replaced. */
+  replacedTitle?: string;
+  /** Why something was not kept, or why no check ran. */
+  words?: string;
+}
+/** Session row 'auto_job' (not drawn; the job card shows a mark): a job note written, or hidden after a restore. */
+export interface AutoJobRow { at: number; point: string; seq?: number; hid?: true }
+/** Session row 'auto_spent' (not drawn; "Spent today" adds it): one model call. */
+export interface AutoSpentRow { at: number; usd?: number; ms: number; kept: number; dropped: number }
+export interface AutoCall { at: number; store: StoreKey; usd?: number; ms: number; ok: boolean }
+export interface AutoToday { calls: number; usd: number; usdCap: number; pausedUntil?: number }
+export type AutoRowType = 'auto' | 'auto_job' | 'auto_spent';
+export interface AutoIdle {
+  sessionId: string; cwd: string; provider: string; fenced: boolean;
+  log: (type: AutoRowType, data: AutoRow | AutoJobRow | AutoSpentRow) => void;
+}
+/** One automatic lane (job notes, or rules and facts). `idle` returns at once and never throws. */
+export interface AutoLane { idle(o: AutoIdle): void; settle(): Promise<void> }
 
 export interface TidyReport { at: number; ms: number; checked: number; stale: number; proposed: number; skipped?: string }
 export interface MemoryCost { tokens: number; usd?: number; sessions: number; unpriced: number }
@@ -119,18 +154,18 @@ export interface GrowthMemory {
   /** G8: `health({ cwd }).store` (never starts a child), cached per cwd once served; else `folderKey(cwd)`, not cached. */
   storeOf(cwd: string): Promise<StoreKey>;
   /** G2, the ONE write path: memory on, the backend's `can` has the purpose (`write` for outcome, `note` for note), `backend.write`, usage `seen`, one ledger `write` unless `duplicate`. */
-  remember(cwd: string, w: MemoryWrite, o: { by: LedgerBy; draftId?: string }): Promise<{ id: string; kind: string; duplicate?: true } | { skipped: string } | Refused>;
+  remember(cwd: string, w: MemoryWrite, o: { by: LedgerBy; draftId?: string; from?: { sessionId: string; seq: number }; what?: AutoWhat }): Promise<{ id: string; kind: string; duplicate?: true; replaced?: string; seq?: number } | { skipped: string } | Refused>;
   /** W3's hide plus a ledger row (`o` defaults to `{ by: 'user' }`). Undefined, or the words that refused. */
-  hide(cwd: string, id: string, hidden: boolean, o?: { by: LedgerBy; draftId?: string }): Promise<string | undefined>;
+  hide(cwd: string, id: string, hidden: boolean, o?: { by: LedgerBy; draftId?: string; from?: { sessionId: string; seq: number }; what?: AutoWhat }): Promise<string | undefined>;
   /** B8: `kept_at = now` and `not_useful = 0` for these ids of the cwd's store. */
   keepUsage(cwd: string, ids: string[]): Promise<void>;
   /** 8.2: the rule over the store's usage rows, each candidate confirmed with `get`. `auto`: a backend not `ready` gives `report.skipped`, nothing is started. Writes no draft. */
   tidy(cwd: string, o: { auto: boolean }): Promise<{ report: TidyReport; items: HideItem[] } | Refused>;
   prefs(cwd: string, hidden: boolean): Promise<Preference[] | Refused>;
-  addPref(cwd: string, text: string, from?: Preference['from']): Promise<{ preference: Preference } | Refused>;
+  addPref(cwd: string, text: string, from?: Preference['from'], o?: { by: 'auto'; replaces?: string }): Promise<{ preference: Preference; seq?: number } | Refused>;
   editPref(cwd: string, id: string, text: string): Promise<{ preference: Preference } | Refused>;
   hidePref(cwd: string, id: string, hidden: boolean): Promise<string | undefined>;
-  ledger(cwd: string, limit: number): Promise<LedgerRow[] | Refused>;
+  ledger(cwd: string, limit: number, by?: LedgerBy): Promise<LedgerRow[] | Refused>;
   undo(cwd: string, seq: number): Promise<string | undefined>;
 }
 

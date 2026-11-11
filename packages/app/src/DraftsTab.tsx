@@ -9,11 +9,11 @@ const OFF = 'Memory is off. Turn it on in Settings.';
 const ASK = 'Put back the text from before this change? A later change to this note is replaced.';
 const KIND: Record<Draft['body']['what'], string> = { workflow: 'Playbook', note: 'Note', hide: 'Hide' };
 const OP: Record<LedgerOp, string> = { write: 'saved', edit: 'edited', hide: 'hidden', show: 'shown' };
-const BY: Record<LedgerRow['by'], string> = { user: 'you', reins: 'Reins', draft: 'an approved draft', curator: 'tidy pass' };
+const BY: Record<LedgerRow['by'], string> = { user: 'you', reins: 'Reins', draft: 'an approved draft', curator: 'tidy pass', auto: 'Reins, automatically' };
 const pad = (n: number) => String(n).padStart(2, '0');
 const clock = (at: number) => { const d = new Date(at); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-const GROUP: Record<LedgerRow['by'], string> = { user: 'Your changes', draft: 'Your changes', reins: 'By Reins', curator: 'By the tidy pass' };
-const GROUPS = ['Your changes', 'By Reins', 'By the tidy pass'];
+const GROUP: Record<LedgerRow['by'], string> = { user: 'Your changes', draft: 'Your changes', reins: 'By Reins', curator: 'By the tidy pass', auto: 'Added automatically' };
+const GROUPS = ['Your changes', 'By Reins', 'By the tidy pass', 'Added automatically'];
 /** A control that cannot work now: dimmed and marked, with the reason as its title. Pressing it still says why. */
 const unavailable = (on: boolean) => (on ? {} : { 'aria-disabled': true, title: OFF });
 export const CHANGES_EMPTY = 'No note or playbook has been changed here yet.';

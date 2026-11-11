@@ -30,6 +30,8 @@ export interface MemoryRow {
   prefs?: number;
   /** Preferences left out: over `memory.prefTokens`; set only when non-zero. */
   prefsLeft?: number;
+  /** The preferences sent with this reply (titles redacted, cut to 120). */
+  prefItems?: Array<{ id: string; title: string }>;
 }
 export interface TurnMemory {
   sessionId: string; cwd: string;

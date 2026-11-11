@@ -168,7 +168,11 @@ export interface MemoryWrite {
   title: string; text: string; paths?: string[];
   inferred: boolean;
   by: { session: string; agent?: string; runId?: string; workflow?: string };
+  /** W6: one live note per key in a store: a write with a key supersedes the backend's own earlier note of that key. 1 to 60 of [a-z0-9-]. */
+  key?: string;
 }
+/** W6: one argument of a provider's lean call; used only when the CLI's help lists `flag`. */
+export interface LeanArg { flag: string; value?: string; need?: true }
 export type MemoryCan = 'pack' | 'recall' | 'write' | 'edit' | 'hide' | 'feedback' | 'history' | 'note';
 export interface MemoryHealth {
   state: 'starting' | 'ready' | 'error' | 'unsupported' | 'stopped';
@@ -217,7 +221,7 @@ export interface MemoryBackend {
   recall(scope: MemoryScope, q: { text: string; limit: number }, signal: AbortSignal): Promise<MemoryItem[]>;
   list(scope: MemoryScope, q: { text?: string; kind?: string; hidden?: boolean; byReins?: boolean; limit: number }): Promise<MemoryItem[]>;
   get(scope: MemoryScope, id: string): Promise<(MemoryItem & { history?: Array<{ at: string; text: string }> }) | undefined>;
-  write(scope: MemoryScope, w: MemoryWrite): Promise<{ id: string; kind: string; duplicate?: true } | { skipped: string }>;
+  write(scope: MemoryScope, w: MemoryWrite): Promise<{ id: string; kind: string; duplicate?: true; replaced?: string } | { skipped: string }>;
   edit(scope: MemoryScope, id: string, patch: { title?: string; text?: string; kind?: string }): Promise<void>;
   hide(scope: MemoryScope, id: string, hidden: boolean): Promise<void>;
   feedback?(scope: MemoryScope, id: string, f: { useful: boolean }): Promise<void>;
@@ -338,6 +342,7 @@ export interface ProviderManifest extends Manifest {
   /** What the provider bills a cache write at, as a multiple of the catalog's input price. */
   cacheWritePerInput?: number;
   untested?: boolean;
+  lean?: LeanArg[];
 }
 
 export interface ProtocolManifest extends Manifest {
