@@ -128,7 +128,7 @@ describe.skipIf(!bundledEntry)('the write path, the store key and usage over the
     if (!('items' in all)) throw new Error(all.error);
     const same = all.items.filter((i) => i.title === TITLE);
     // Knowl 5.28.1 answers a same-title note with a new id, not a duplicate, and lists one note with the title afterwards: the new one replaces the old.
-    expect(again).toEqual({ id: expect.any(String), kind: expect.any(String) });
+    expect(again).toEqual({ id: expect.any(String), kind: expect.any(String), seq: expect.any(Number) });
     expect('id' in again && again.id).not.toBe(id);
     expect(same.map((i) => i.id)).toEqual(['id' in again ? again.id : '']);
   });
