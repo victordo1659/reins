@@ -132,7 +132,7 @@ describe('preferences in a turn', () => {
     store.putPref({ id: 'p_00000001', store: folderKey(cwd), text: 'Be brief.', createdAt: 1, updatedAt: 1, hidden: false });
     const out = await mem.beforeTurn(turn());
     expect(out).toBe(`${wrapped('Be brief.')}${TEXT}`);
-    expect(memRows()).toEqual([{ op: 'recall', by: 'reins', backend: '', prefs: 1, tokens: Math.ceil(wrapped('Be brief.').length / 4), ms: expect.any(Number) }]);
+    expect(memRows()).toEqual([{ op: 'recall', by: 'reins', backend: '', prefs: 1, tokens: Math.ceil(wrapped('Be brief.').length / 4), ms: expect.any(Number), prefItems: [{ id: 'p_00000001', title: 'Be brief.' }] }]);
   });
 
   it('5c: unsupported and 5d: nothing recalled and nothing tried each send one row', async () => {
@@ -214,13 +214,13 @@ describe('remember', () => {
     expect(await a.mem.remember(cwd, note(), { by: 'user' })).toEqual({ skipped: 'This memory does not take notes.' });
     expect(a.fake.writes).toEqual([]);
     const b = make(lacking(['note']));
-    expect(await b.mem.remember(cwd, note(), { by: 'user' })).toEqual({ id: 'n_1', kind: 'alpha' });
+    expect(await b.mem.remember(cwd, note(), { by: 'user' })).toEqual({ id: 'n_1', kind: 'alpha', seq: expect.any(Number) });
     expect(b.fake.writes).toHaveLength(1);
     expect(b.fake.writes[0].purpose).toBe('note');
     expect(await b.mem.remember(cwd, note({ purpose: 'outcome' }), { by: 'user' })).toEqual({ skipped: 'This memory does not take notes.' });
     expect(b.fake.writes).toHaveLength(1);
     const c = make(lacking(['write']));
-    expect(await c.mem.remember(cwd, note({ purpose: 'outcome' }), { by: 'reins' })).toEqual({ id: 'n_1', kind: 'alpha' });
+    expect(await c.mem.remember(cwd, note({ purpose: 'outcome' }), { by: 'reins' })).toEqual({ id: 'n_1', kind: 'alpha', seq: expect.any(Number) });
 
     store.putSetting('memory.on', false);
     const off = make();
@@ -232,7 +232,7 @@ describe('remember', () => {
 
   it('10: one ledger write unless duplicate', async () => {
     const { mem, fake } = make();
-    expect(await mem.remember(cwd, note(), { by: 'draft', draftId: 'd_00000001' })).toEqual({ id: 'n_1', kind: 'alpha' });
+    expect(await mem.remember(cwd, note(), { by: 'draft', draftId: 'd_00000001' })).toEqual({ id: 'n_1', kind: 'alpha', seq: expect.any(Number) });
     expect(store.listLedger('fake-store', 10)).toMatchObject([{ op: 'write', id: 'n_1', title: 'A note', by: 'draft', draftId: 'd_00000001' }]);
     fake.writeResult = { id: 'n_2', kind: 'alpha', duplicate: true };
     expect(await mem.remember(cwd, note(), { by: 'user' })).toEqual({ id: 'n_2', kind: 'alpha', duplicate: true });
