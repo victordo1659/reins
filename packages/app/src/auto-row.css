@@ -1,0 +1,4 @@
+.auto-row { color: var(--mem); }
+.auto-row button { margin-left: 4px; }
+.auto-row .hint, .auto-row .auto-done { margin-left: 4px; }
+.auto-row .auto-done { opacity: 0.7; }

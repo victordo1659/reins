@@ -153,6 +153,14 @@ describe('summary', () => {
     ]);
     expect(summary(st, NOON)).toEqual({ need: 1, running: 1, doneToday: 1, spentToday: 0.75 });
   });
+  it('an auto_spent row adds to spent today', () => {
+    seq = 0;
+    const st = state([
+      created('a'), row('a', 'auto_spent', { at: NOON, usd: 0.02, ms: 5, kept: 0, dropped: 0 }, 'r1', NOON - 1000), row('a', 'auto_spent', { at: NOON, usd: 5, ms: 5, kept: 0, dropped: 0 }, 'r0', NOON - 86_400_000),
+      row('a', 'auto_spent', { at: NOON, ms: 5, kept: 0, dropped: 0 }, 'r1', NOON - 500),
+    ]);
+    expect(summary(st, NOON).spentToday).toBeCloseTo(0.02);
+  });
 });
 
 describe('filters', () => {
