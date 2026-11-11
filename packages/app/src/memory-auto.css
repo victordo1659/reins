@@ -1,0 +1,8 @@
+.auto-tab { display: flex; flex-direction: column; gap: 8px; }
+.auto-tab h3 { margin: 8px 0 0; font-size: 13px; color: var(--mem); }
+.auto-tab .hint { margin: 0; padding: 0; }
+.auto-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.auto-change { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.auto-was { color: var(--t2); }
+.auto-edit { display: flex; flex-basis: 100%; gap: 6px; }
+.auto-edit input { flex: 1; min-width: 0; }

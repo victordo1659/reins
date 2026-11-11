@@ -6,13 +6,14 @@ import type { FolderAnswer, MemoryFolder } from '@reins/server/safety-types.js';
 import { get, post, put } from './api.js';
 import { PreferencesTab } from './PreferencesTab.js';
 import { DraftsTab } from './DraftsTab.js';
+import { AutoTab } from './AutoTab.js';
 import './memory-controls.css';
 import './memory-page.css';
 
 type Usage = Pick<UsageRow, 'recalls' | 'lastUsed' | 'useful' | 'notUseful'>;
 type Detail = MemoryItem & { history?: Array<{ at: string; text: string }>; usage?: Usage };
-type TabId = 'notes' | 'preferences' | 'drafts';
-const TABS: Array<{ id: TabId; label: string }> = [{ id: 'notes', label: 'Notes' }, { id: 'preferences', label: 'Preferences' }, { id: 'drafts', label: 'Drafts' }];
+type TabId = 'notes' | 'preferences' | 'drafts' | 'auto';
+const TABS: Array<{ id: TabId; label: string }> = [{ id: 'notes', label: 'Notes' }, { id: 'preferences', label: 'Preferences' }, { id: 'drafts', label: 'Drafts' }, { id: 'auto', label: 'Added automatically' }];
 
 const OPEN_A_CHAT = 'Open a chat to see what Reins remembers in its folder.';
 /** One plain line under the tab row for the open tab. */
@@ -20,6 +21,7 @@ export const TAB_LINES: Record<TabId, string> = {
   notes: 'What the AI may recall in this project.',
   preferences: 'What Reins tells the AI in every new chat of this project.',
   drafts: 'What Reins proposes to keep. Nothing is kept until you approve.',
+  auto: 'What Reins kept by itself from your chats and jobs. Undo hides one.',
 };
 
 /** Memory has not been allowed to make its folder (or was told not to): the question, or the way back. */
@@ -74,6 +76,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, draft, on
   const [draftTick, setDraftTick] = useState(0);
   const [prefCount, setPrefCount] = useState(0);
   const [prefTick, setPrefTick] = useState(0);
+  const [autoCount, setAutoCount] = useState(0);
   const tabEls = useRef<Array<HTMLButtonElement | null>>([]);
   const [picked, setPicked] = useState('');
   const cwd = folders.includes(picked) ? picked : folders[0] ?? '';
@@ -155,6 +158,15 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, draft, on
     get<{ preferences: unknown[] }>(`/api/memory/preferences?${query}`).then((r) => { if (live) setPrefCount(r.preferences.length); }, () => { if (live) setPrefCount(0); });
     return () => { live = false; };
   }, [prefsOn, cwd, prefTick]);
+
+  // The count of the automatic tab is today's rows; it is read again when the tab is left or opened.
+  useEffect(() => {
+    if (!prefsOn) { setAutoCount(0); return; }
+    let live = true;
+    const midnight = new Date().setHours(0, 0, 0, 0);
+    get<{ changes: Array<{ at: number }> }>(`/api/memory/auto?${query}`).then((r) => { if (live) setAutoCount(r.changes.filter((c) => c.at >= midnight).length); }, () => { if (live) setAutoCount(0); });
+    return () => { live = false; };
+  }, [prefsOn, cwd, tab]);
 
   // Drafts are listed with memory off too (a playbook draft needs none), so the count waits for a folder only.
   useEffect(() => {
@@ -335,7 +347,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, draft, on
     );
   }
 
-  const n = (id: TabId) => (id === 'preferences' ? prefCount : id === 'drafts' ? draftCount : 0);
+  const n = (id: TabId) => (id === 'preferences' ? prefCount : id === 'drafts' ? draftCount : id === 'auto' ? autoCount : 0);
   const onTabs = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = TABS.findIndex((t) => t.id === tab);
     const to = e.key === 'ArrowRight' ? (at + 1) % TABS.length : e.key === 'ArrowLeft' ? (at + TABS.length - 1) % TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
@@ -365,6 +377,8 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, draft, on
           </>
         ) : tab === 'drafts' ? (
           cwd === '' ? state(OPEN_A_CHAT) : <DraftsTab key={cwd} cwd={cwd} {...(draft ? { open: draft } : {})} {...(onOpenPlaybook ? { onOpenPlaybook } : {})} onDone={() => setDraftTick((k) => k + 1)} />
+        ) : tab === 'auto' ? (
+          gate ?? <AutoTab key={cwd} cwd={cwd} onOpenNote={(id) => { setSel(id); setTab('notes'); }} />
         ) : gate ?? <PreferencesTab key={cwd} cwd={cwd} onDone={() => setPrefTick((k) => k + 1)} />}
       </div>
     </main>

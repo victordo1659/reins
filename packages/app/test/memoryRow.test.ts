@@ -48,6 +48,18 @@ describe('memory row', () => {
     expect(html).toContain('class="row mem-row"');
   });
 
+  it('the recall row lists the preferences sent', () => {
+    const none = renderToStaticMarkup(render(row({ op: 'recall', backend: 'b', tokens: 9, ms: 1, prefs: 2 }), ctx));
+    expect(none).not.toContain('<details>');
+    const only = renderToStaticMarkup(render(row({ op: 'recall', backend: 'b', tokens: 9, ms: 1, prefs: 2, prefItems: [{ id: 'p1', title: 'always use two decimals' }, { id: 'p2', title: 'no tabs' }] }), ctx));
+    expect(only).toContain('<details>');
+    expect(only).toContain('always use two decimals');
+    expect(only).toContain('no tabs');
+    const both = renderToStaticMarkup(render(row({ op: 'recall', backend: 'b', items: [{ id: 'a1', kind: 'k', title: 'A note' }], tokens: 9, ms: 1, prefs: 1, prefItems: [{ id: 'p1', title: 'always use two decimals' }] }), ctx));
+    expect(both).toContain('A note');
+    expect(both).toContain('always use two decimals');
+  });
+
   // Served words of Knowl 5.28.1 (plan section 0): none may be a quoted literal in the row file.
   const SERVED = ['fact', 'decision', 'goal', 'constraint', 'architecture', 'state', 'skill', 'active', 'deprecated', 'rejected', 'archived', 'superseded'];
   const bites = (text: string) => /knowl/i.test(text) || SERVED.some((w) => new RegExp(`(['"\`])${w}\\1`).test(text));
