@@ -70,7 +70,16 @@
   },
   {
     "autos": [],
-    "diags": [],
+    "diags": [
+      {
+        "message": "`## else` (line 10) belongs to no step above it, so it and every step after it would never run.",
+        "pos": {
+          "col": 1,
+          "line": 10
+        },
+        "severity": "error"
+      }
+    ],
     "steps": [
       "a"
     ],
