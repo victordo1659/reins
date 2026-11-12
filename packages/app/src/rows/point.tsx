@@ -125,7 +125,6 @@ function cardBody(row: LogRow, ctx: Ctx): ReactNode {
         <div className="pt-line">
           <span>{to === 'kept' ? 'Kept' : 'Revising'} {clock(p.choice!.at)}</span>
           {to === 'kept' && <button type="button" onClick={() => act.saveChat?.(row.seq)}>Save as playbook</button>}
-          {to === 'kept' && <button type="button" onClick={() => act.noteFrom?.(row.seq)}>Remember something</button>}
           {changes}
           {canRestore && <details className="pt-more"><summary aria-label="More">...</summary>{restore}</details>}
         </div>

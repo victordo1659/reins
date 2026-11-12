@@ -27,6 +27,8 @@ import { ShareButton, shareName } from './ShareWorkflow.js';
 import { ENDED, StatusCtx } from './StepChips.js';
 import { asked } from './liveLog.js';
 import { EARLIER } from './FeedView.js';
+import { DraftPlaybook } from './DraftPlaybook.js';
+import { SuggestedPlaybooks } from './SuggestedPlaybooks.js';
 
 interface Listed { path: string; name: string; scope: 'project' | 'user'; diagnostics: Diagnostic[] }
 interface Step { id: string; kind: string; title?: string; depth: number; cond?: string }
@@ -48,7 +50,7 @@ const WAIT = 'Still applying the last change. Try again.';
 // the panel's Delete button goes away with the block, so the focus goes back to the workspace
 const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElement>('.sx-view')?.focus({ preventScroll: true }); };
 
-export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss, modelPicker }: {
+export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss, modelPicker, draft }: {
   slot: HTMLElement | null; // the Playbooks sidebar: the list of playbooks is drawn into it
   problems?: HTMLElement | null; // the status bar's place for the problem count
   view: Exclude<Tab, 'chat'>; onView: (t: Exclude<Tab, 'chat'>) => void;
@@ -57,8 +59,12 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   starting?: string; following: boolean; setFollowing(on: boolean): void; // Chat holds both: the words of a Run in flight or refused, and Follow, so neither is lost on a trip to Chat to answer
   dismissed?: string; onDismiss(runId?: string): void;
   modelPicker?: ReactNode; // Chat's own model picker, drawn as the first row of Start's panel
+  draft?: { id: string; n: number }; // a draft to show in the editor over this tab; `n` changes on every ask
 }) {
   const base = `/api/sessions/${sess.id}`;
+  const [draftId, setDraftId] = useState<string | undefined>(draft?.id);
+  const [tick, setTick] = useState(0); // a draft changed: the rail's suggestions read again
+  useEffect(() => { if (draft) setDraftId(draft.id); }, [draft?.id, draft?.n]);
   const [list, setList] = useState<Listed[]>([]);
   const [file, setFile] = useState<string | null>(null);
   const [text, setText] = useState('');
@@ -398,6 +404,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
         </button>, problems)}
       {slot && createPortal(
         <div className="wflist">
+          <SuggestedPlaybooks cwd={sess.cwd} tick={tick} onOpen={setDraftId} />
           {naming ? (
             <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
               <input aria-label="Playbook name" placeholder="name" autoFocus value={name} onChange={(e) => setName(e.target.value)}
@@ -426,6 +433,12 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
           {list.length === 0 && <p className="hint">No playbooks yet.</p>}
         </div>, slot)}
       <section className="editor">
+        {draftId !== undefined && (
+          <div role="dialog" aria-label="Suggested playbook" className="draft-over">
+            <DraftPlaybook key={draftId} cwd={sess.cwd} id={draftId} onLeave={() => setDraftId(undefined)}
+              onChanged={() => { setTick((n) => n + 1); void refresh(); }} onOpenPlaybook={(p) => { setDraftId(undefined); void open(p); }} />
+          </div>
+        )}
         <div className="ebar">
           <div className="seg" role="tablist" aria-label="Playbook view">
             <button role="tab" aria-selected={view === 'blocks'} onClick={() => onView('blocks')}>Visual</button>

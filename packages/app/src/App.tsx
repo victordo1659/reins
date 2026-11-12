@@ -14,7 +14,7 @@ import { Chat, type Provider } from './Chat.js';
 import { FrontDoor, recentFolders } from './FrontDoor.js';
 import { StartPanel } from './StartPanel.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
-import { MemoryPage, projectFirst } from './MemoryPage.js';
+import { MemoryPage } from './MemoryPage.js';
 import { Providers } from './Providers.js';
 import { changesPick } from './JobChanges.js';
 import { Rail } from './Rail.js';
@@ -278,7 +278,6 @@ export function App() {
       if (v === h.side && at.start === h.door && at.c === h.changed && (at.t ?? 'chat') === h.tab && (at.s === null || at.s === h.selected)) return;
       if (!leave()) { history.pushState(null, '', hashUrl(h.selected, h.side, moreOf(h))); return; }
       setSettings(false);
-      setGrow(undefined);
       setDoor(at.start);
       setChanged(at.c);
       setSide(v);
@@ -359,23 +358,15 @@ export function App() {
     return () => window.removeEventListener('keydown', on);
   }, []);
 
-  // A chat row's button opens the Memory page on a tab: Preferences, or one draft. `back` remembers the button; once the chat shows again it takes the focus back.
-  const [grow, setGrow] = useState<{ sessionId: string; tab: 'preferences' | 'drafts'; draft?: string }>();
-  const back = useRef<{ sessionId: string; seq: string; which: string } | undefined>(undefined);
-  useEffect(() => {
-    const b = back.current;
-    if (!b || side !== 'sessions' || selected !== b.sessionId || tab !== 'chat' || settings) return;
-    const h = requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(`button[data-grow="${b.which}"][data-seq="${b.seq}"]`);
-      if (el) { el.focus(); back.current = undefined; }
-    });
-    return () => cancelAnimationFrame(h);
-  }, [side, selected, tab, settings]);
+  // A chat row's button opens one draft in the editor on the Playbooks side; `n` makes the same draft open again.
+  const [draftAsk, setDraftAsk] = useState<{ id: string; n: number }>();
 
   if (!token) return <div className="center"><h1>Reins</h1><p>Open the address <code>reins</code> printed.</p></div>;
   if (!ready) return <div className="center"><p>{reconnecting ? 'Reconnecting…' : 'Loading…'}</p></div>;
 
   const sess = selected ? st.sessions[selected] : undefined;
+  // The open chats' folders: the Memory page picks among them, and Settings shows the preferences of one. The selected chat's first.
+  const openSessions = Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd })).sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
   const front = door || (!Object.values(st.sessions).some((s) => s.status !== 'closed') && (side === 'agents' || side === 'sessions'));
   const board = side === 'agents' ? agentRows(st, parallel, Object.fromEntries(Object.values(st.sessions).filter((s) => folderBranch[s.cwd]).map((s) => [s.id, folderBranch[s.cwd]!]))) : [];
   // The front door is the whole screen while the Agents list would be all zeros: no agents, no parallel runs, no chats.
@@ -388,19 +379,8 @@ export function App() {
     if (t !== tab) onState(sess.cwd, { tab: t });
   };
 
-  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(false); setGrow(undefined); setDoor(false); setChanged(null); if (s !== 'sessions') back.current = undefined; setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
-  const openGrow = (g: NonNullable<typeof grow>, key: { seq: string; which: string } | undefined) => {
-    if (!leave()) return;
-    dirty.current = false;
-    back.current = key ? { sessionId: g.sessionId, ...key } : undefined;
-    setSettings(false); setDoor(false); setGrow(g); setSide('memory');
-  };
-  // The button that was pressed carries its own place (D3a's data-grow and data-seq); a Review or Save button does not tell the action its row.
-  const pressed = () => {
-    const b = document.activeElement?.closest<HTMLElement>('button[data-grow]');
-    const seq = b?.getAttribute('data-seq'), which = b?.getAttribute('data-grow');
-    return seq && which ? { seq, which } : undefined;
-  };
+  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(false); setDoor(false); setChanged(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const onOpenDraft = (id: string) => { goSide('playbooks'); setDraftAsk((a) => ({ id, n: (a?.n ?? 0) + 1 })); };
   const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
   // What the command bar offers. What does not apply is left out: a playbook needs an idle session, a step needs the Playbook open.
   const commands = (): Cmd[] => {
@@ -439,7 +419,7 @@ export function App() {
           )}
         />
       )}
-      {settings ? <Providers onClose={() => setSettings(false)} /> : front ? (
+      {settings ? <Providers onClose={() => setSettings(false)} folders={[...new Set(openSessions.map((s) => s.cwd))]} /> : front ? (
         <FrontDoor recent={recentFolders(Object.values(st.sessions), Date.now())} defaultProvider={defaultProvider} providers={providers}
           onOpen={() => void newSession()} onStart={(c) => start(c, true)}
           onSettings={() => { if (leave()) setSettings(true); }}
@@ -449,8 +429,7 @@ export function App() {
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'memory' ? (
-        <MemoryPage sessions={((l) => (grow?.tab === 'drafts' ? projectFirst(l, parallel.flatMap((r) => r.job?.tasks.map((x) => x.dir) ?? [])) : l))(Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd })).sort((a, b) => Number(b.id === grow?.sessionId) - Number(a.id === grow?.sessionId)))}
-          {...(grow ? { tab: grow.tab, ...(grow.draft ? { draft: grow.draft } : {}) } : {})} onSettings={() => { if (leave()) setSettings(true); }} onOpen={select} onOpenPlaybook={openPlaybook} />
+        <MemoryPage sessions={openSessions} onSettings={() => { if (leave()) setSettings(true); }} onOpen={select} />
       ) : sess ? (
         <Chat
           key={sess.id} sess={sess} catalogue={catalogue} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
@@ -458,7 +437,7 @@ export function App() {
           start={(o) => <StartPanel cwd={sess.cwd} sessionId={sess.id} pick={o.pick} />}
           restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
           onDirty={(d) => { dirty.current = d; }} onError={flash}
-          onOpenDraft={(id) => openGrow({ sessionId: sess.id, tab: 'drafts', draft: id }, pressed())}
+          onOpenDraft={onOpenDraft} onOpenPlaybook={openPlaybook} {...(draftAsk ? { draft: draftAsk } : {})}
           takeRefill={(input) => {
             const r = takeRefill(stRef.current, sess.id, input);
             if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));

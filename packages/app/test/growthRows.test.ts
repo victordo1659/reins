@@ -5,11 +5,13 @@ import { describe, expect, it, vi } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
 import type { Actions, Ctx } from '../src/rows.js';
 import type { Sess } from '../src/state.js';
-import { render as renderDraft, type as draftType } from '../src/rows/draft.js';
+import { alwaysOn, draftLine, render as renderDraft, type as draftType } from '../src/rows/draft.js';
 import { render as renderMessage } from '../src/rows/message.js';
 import { render as renderReceipt } from '../src/rows/receipt.js';
-import { projectFirst } from '../src/MemoryPage.js';
 import { PreferencesTab } from '../src/PreferencesTab.js';
+import { post, put } from '../src/api.js';
+
+vi.mock('../src/api.js', async (orig) => ({ ...(await orig<typeof import('../src/api.js')>()), get: vi.fn(() => Promise.resolve({})), post: vi.fn(() => Promise.resolve({})), put: vi.fn(() => Promise.resolve({})) }));
 
 // Static markup runs no effects, so the tab never loads its rows: while loaded.on, the first state of a render (the rows) starts as an empty list, as the server answers when nothing is saved.
 const loaded = vi.hoisted(() => ({ on: false, seen: 0 }));
@@ -80,33 +82,78 @@ describe('Preferences tab, nothing saved yet', () => {
 });
 
 describe('draft row', () => {
-  it('has type draft and says the playbook and the note words, each with a Review button', () => {
-    expect(draftType).toBe('draft');
-    const a = html(renderDraft(row('draft', { id: 'd_0123abcd', what: 'workflow', title: 'csv-export', by: 'auto' }), ctxOf()));
-    expect(a).toContain('Saved as a draft playbook: csv-export.');
-    expect(a).toContain('>Review</button>');
-    expect(a).toContain('data-grow="draft"');
-    expect(a).toContain('data-seq="7"');
-    const b = html(renderDraft(row('draft', { id: 'd_0123abcd', what: 'note', title: 'T', by: 'agent', agent: 'a1' }), ctxOf()));
-    expect(b).toContain('a1 proposed a note: T.');
-    expect(b).toContain('>Review</button>');
-  });
-  it('the click calls act.openDraft with the id; with no member it does not throw', () => {
-    const calls: string[] = [];
-    const act: Actions = { ...plain, openDraft: (id) => { calls.push(id); } };
-    const r = row('draft', { id: 'd_0123abcd', what: 'workflow', title: 'x', by: 'auto' });
-    buttons(renderDraft(r, ctxOf({}, act)))[0]!.props.onClick!();
-    expect(calls).toEqual(['d_0123abcd']);
-    expect(() => buttons(renderDraft(r, ctxOf()))[0]!.props.onClick!()).not.toThrow();
-  });
-});
+  const D = { id: 'd_0123abcd', what: 'workflow' as const, title: 'csv-export', by: 'auto' as const };
+  const reply = (state: string, target?: string) => ({ draft: { id: D.id, state } as never, ...(target ? { preview: { target } as never } : {}) });
+  const hooks = (over: { openPlaybook?: (f: string) => void; refused?: string } = {}) => ({ accept: vi.fn<() => void>(), no: vi.fn<() => void>(), always: vi.fn<() => void>(), ...over });
+  const names = (n: ReactNode) => buttons(n).map((b) => html(b.props.children as never));
+  const click = (n: ReactNode, label: string) => buttons(n).find((b) => html(b.props.children as never) === label)!.props.onClick!();
 
-describe('Drafts folder default', () => {
-  const s = (id: string, cwd: string) => ({ id, cwd });
-  it('a parallel task worktree sorts after an open project folder; order is otherwise kept', () => {
-    const list = [s('t', 'D:\\wt\\task-a'), s('p', 'D:/proj'), s('q', 'D:/other')];
-    expect(projectFirst(list, ['d:/wt/task-a/']).map((x) => x.id)).toEqual(['p', 'q', 't']);
-    expect(projectFirst(list, []).map((x) => x.id)).toEqual(['t', 'p', 'q']);
-    expect(projectFirst([s('t', 'D:/wt/task-a')], ['D:/wt/task-a']).map((x) => x.id)).toEqual(['t']);
+  it('has type draft, no data-grow and no Review button', () => {
+    expect(draftType).toBe('draft');
+    const h = html(renderDraft(row('draft', D), ctxOf()));
+    expect(h).toContain('Suggested playbook: csv-export.');
+    expect(h).not.toContain('data-grow');
+    expect(h).not.toContain('Review');
+  });
+  it('saved: says where it went and has Open, which calls act.openPlaybook with the file', () => {
+    const open = vi.fn();
+    const line = draftLine({ ...D, saved: '/w/.reins/workflows/csv-export.reins.md' }, undefined, hooks({ openPlaybook: open }));
+    expect(html(line)).toContain('Saved as playbook csv-export.');
+    expect(names(line)).toEqual(['Open']);
+    click(line, 'Open');
+    expect(open).toHaveBeenCalledWith('/w/.reins/workflows/csv-export.reins.md');
+    expect(html(renderDraft(row('draft', { ...D, saved: '/f' }), ctxOf()))).toContain('Saved as playbook csv-export.');
+  });
+  it('open: Suggested playbook with Accept, No, Always, each calling its hook', () => {
+    const h = hooks();
+    const line = draftLine(D, reply('open'), h);
+    expect(html(line)).toContain('Suggested playbook: csv-export.');
+    expect(names(line)).toEqual(['Accept', 'No', 'Always']);
+    click(line, 'Accept'); click(line, 'No'); click(line, 'Always');
+    expect([h.accept.mock.calls.length, h.no.mock.calls.length, h.always.mock.calls.length]).toEqual([1, 1, 1]);
+  });
+  it('approved: Saved as playbook with Open on the preview target; discarded: Not saved; neither has Accept', () => {
+    const open = vi.fn();
+    const ok = draftLine(D, reply('approved', '/w/p.reins.md'), hooks({ openPlaybook: open }));
+    expect(html(ok)).toContain('Saved as playbook csv-export.');
+    expect(names(ok)).toEqual(['Open']);
+    click(ok, 'Open');
+    expect(open).toHaveBeenCalledWith('/w/p.reins.md');
+    const no = draftLine(D, reply('discarded'), hooks());
+    expect(html(no)).toContain('Not saved: csv-export.');
+    expect(names(no)).toEqual([]);
+  });
+  it('gone, or not read yet: the suggestion words with no buttons; a refusal after Accept shows its words and keeps the buttons', () => {
+    expect(names(draftLine(D, 'gone', hooks()))).toEqual([]);
+    expect(html(draftLine(D, 'gone', hooks()))).toContain('Suggested playbook: csv-export.');
+    expect(names(draftLine(D, undefined, hooks()))).toEqual([]);
+    const refused = draftLine(D, reply('open'), hooks({ refused: 'A playbook with that name exists.' }));
+    expect(html(refused)).toContain('A playbook with that name exists.');
+    expect(names(refused)).toEqual(['Accept', 'No', 'Always']);
+  });
+  it('an old note row is plain text with no button', () => {
+    const line = draftLine({ id: 'd_0123abcd', what: 'note', title: 'T', by: 'agent', agent: 'a1' }, undefined, hooks());
+    expect(html(line)).toContain('a1 proposed a note: T.');
+    expect(names(line)).toEqual([]);
+    expect(html(draftLine({ id: 'd_0123abcd', what: 'note', title: 'T', by: 'agent' }, undefined, hooks()))).toContain('The agent proposed a note: T.');
+  });
+  it('Always decides approved first, then sends the pinned PUT', async () => {
+    const calls: string[] = [];
+    vi.mocked(post).mockImplementationOnce(((u: string, b: unknown) => { calls.push(`post ${u} ${JSON.stringify(b)}`); return Promise.resolve({ draft: { state: 'approved' } }); }) as never);
+    vi.mocked(put).mockImplementationOnce(((u: string, b: unknown) => { calls.push(`put ${u} ${JSON.stringify(b)}`); return Promise.resolve({}); }) as never);
+    await alwaysOn('/w', 'd_0123abcd');
+    expect(calls).toEqual(['post /api/drafts/d_0123abcd/decide {"cwd":"/w","to":"approved"}', 'put /api/drafts/settings {"key":"drafts.autoSave","value":true}']);
+  });
+  it('a refused decide sends no PUT (pair: an approved one sends one)', async () => {
+    vi.mocked(put).mockClear();
+    vi.mocked(post).mockRejectedValueOnce(new Error('A playbook with that name exists.'));
+    await expect(alwaysOn('/w', 'd_0123abcd')).rejects.toThrow('A playbook with that name exists.');
+    expect(put).toHaveBeenCalledTimes(0);
+    vi.mocked(post).mockResolvedValueOnce({ draft: { state: 'open' } });
+    await alwaysOn('/w', 'd_0123abcd');
+    expect(put).toHaveBeenCalledTimes(0);
+    vi.mocked(post).mockResolvedValueOnce({ draft: { state: 'approved' } });
+    await alwaysOn('/w', 'd_0123abcd');
+    expect(put).toHaveBeenCalledTimes(1);
   });
 });

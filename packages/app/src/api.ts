@@ -57,7 +57,6 @@ export const applyRestore = (id: string, b: { point: string; to: 'before' | 'und
 export const pointPatch = (id: string, point: string, file: string) => get<{ patch: string; truncated?: true }>(`/api/sessions/${id}/points?point=${encodeURIComponent(point)}&file=${encodeURIComponent(file)}`);
 export const checkNow = (id: string, point: string) => post(`/api/sessions/${id}/check`, { point });
 export const saveChatDraft = (cwd: string, sessionId: string, upTo: number) => post<{ draft: { id: string } }>('/api/drafts', { cwd, sessionId, upTo });
-export const noteDraft = (cwd: string, sessionId: string, noteFrom: number) => post<{ draft: { id: string } }>('/api/drafts', { cwd, sessionId, noteFrom });
 export const answerJob = (id: string, answer: 'start' | 'wait') => post('/api/jobs/answer', { id, answer });
 export const stopAll = (id: string) => post<{ stopped: string[]; idle: string[] }>(`/api/parallel/${id}/stop`);
 export const resumeAll = (id: string) => post<{ results: unknown }>(`/api/parallel/${id}/resume`);
