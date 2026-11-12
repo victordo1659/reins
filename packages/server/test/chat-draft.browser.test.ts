@@ -1,5 +1,5 @@
-// W5 V1c (spec 13.3, 9.1, 9.2): Save as playbook from a kept job card opens a chat draft (untick a message, Approve writes the file), and Remember something
-// opens a note draft with the job's last answer in it. Headless Chromium, the built app, a real server, the fake engine and the fake memory backend.
+// W5 V1c (spec 13.3, 9.1), changed by W6-U: Save as playbook from a kept job card opens a chat draft in the editor over the Playbooks rail (untick a message, Approve writes the file).
+// Headless Chromium, the built app, a real server, the fake engine and the fake memory backend.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +21,6 @@ const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
 const T = 180_000;
 const W = 15_000;
 const ANSWER = 'Fixed the discount in cart.js.\n\nThe total now takes ten percent off. Remember that discounts apply before tax.';
-const NOTE = 'The total now takes ten percent off. Remember that discounts apply before tax.';
 const HEAD = 'Draft playbook . from a chat . 2 messages . 2 files changed . check passed';
 
 describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
@@ -84,11 +83,13 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
   }
   const wfFiles = (dir: string) => path.join(dir, '.reins', 'workflows');
 
-  it('Save as playbook opens a chat draft that names the chat, Approve writes the file with both messages; Remember something opens a prefilled note', async () => {
+  it('Save as playbook opens a chat draft that names the chat, Approve writes the file with both messages, and Open in editor shows it', async () => {
     const w = await world('a');
     const { page, dir, mem } = w;
-    // 1. the form opens on Memory > Drafts: heading, steps, name and task
+    // 1. the form opens over the editor on the Playbooks rail: heading, steps, name and task; the rail stays on the left
     await w.second.getByRole('button', { name: 'Save as playbook', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Suggested playbook' }).waitFor();
+    await page.getByRole('button', { name: 'Playbooks', exact: true }).waitFor();
     await page.getByRole('heading', { name: HEAD }).waitFor();
     const steps = page.getByRole('list', { name: 'Steps' });
     await steps.getByRole('listitem').first().waitFor();
@@ -113,18 +114,13 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     expect(parseWorkflow(text).diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
     await w.shot('03-approved');
 
-    // 3. Remember something: a note draft with the last paragraph of the job's answer, its first line as the title; Approve writes it as inferred (the AI wrote the text)
-    await w.gotoChat();
-    await page.getByRole('region', { name: 'Job card' }).nth(1).getByRole('button', { name: 'Remember something', exact: true }).click();
-    await page.getByRole('heading', { name: 'Proposed note' }).waitFor();
-    expect(await page.getByRole('textbox', { name: 'Title' }).inputValue()).toBe(NOTE);
-    expect(await page.getByRole('textbox', { name: 'Text' }).inputValue()).toBe(NOTE);
-    await w.shot('04-note-draft');
-    expect(mem.writes).toEqual([]);   // looking writes nothing
-    await page.getByRole('button', { name: 'Approve', exact: true }).click();
-    await expect.poll(() => mem.writes.length).toBe(1);
-    expect(mem.writes[0]).toMatchObject({ purpose: 'note', title: NOTE, text: NOTE, inferred: true });
-
+    // 3. Open in editor: the overlay closes on the Playbooks rail and the saved file shows in Code
+    await page.getByRole('button', { name: 'Open in editor' }).click();
+    await page.getByRole('dialog', { name: 'Suggested playbook' }).waitFor({ state: 'detached' });
+    await page.locator('.ebar b', { hasText: 'fix-the-discount.reins.md' }).waitFor();
+    await page.getByRole('tab', { name: 'Code', exact: true }).click();
+    await expect.poll(() => page.getByRole('textbox', { name: 'Playbook text' }).inputValue()).toContain('> fix the discount');
+    expect(mem.writes).toEqual([]);   // a playbook draft writes no note to memory
     expect(w.errors).toEqual([]);
     expect(w.bad).toEqual([]);
   }, T);

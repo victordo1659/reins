@@ -88,7 +88,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await mem.getByText('Fake memory 1.0').waitFor();
     await mem.getByRole('button', { name: 'Check', exact: true }).waitFor();
     // grouped: a plain sentence under the switch; the backend block holds its header, fields and actions, not the core fields
-    expect((await mem.locator('.mset-what').innerText()).length).toBeGreaterThan(20);
+    expect((await mem.locator('.mset-what').first().innerText()).length).toBeGreaterThan(20);
     const backend = mem.locator('.mset-backend');
     await backend.getByText('Fake memory . ready').waitFor();
     expect(await backend.getByRole('combobox', { name: 'Mode' }).count()).toBe(1);
@@ -96,6 +96,13 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     expect(await backend.getByRole('button', { name: 'Check', exact: true }).count()).toBe(1);
     expect(await backend.getByRole('spinbutton').count()).toBe(0);
     expect(await backend.getByRole('checkbox', { name: 'Remember and recall for me' }).count()).toBe(0);
+    // W6-U: the Preferences group follows the Tidy group; one open folder, so no Folder choice; the empty words
+    const prefs = mem.getByRole('group', { name: 'Preferences', exact: true });
+    await prefs.getByText('Sent with every message in this project.', { exact: true }).waitFor();
+    await prefs.getByText('No preferences yet. Add one here, or tell Reins in a chat ("always ...").', { exact: true }).waitFor();
+    await prefs.getByRole('textbox', { name: 'Add a preference' }).waitFor();
+    expect(await prefs.getByRole('combobox', { name: 'Folder' }).count()).toBe(0);
+    expect(await mem.locator('fieldset > legend').allInnerTexts()).toContain('Preferences');
 
     // 3. a refused number shows the server's words and keeps the old value
     const turn = mem.getByRole('spinbutton', { name: 'Tokens per reply', exact: true });
@@ -210,6 +217,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await mem.getByRole('checkbox', { name: 'Remember and recall for me' }).uncheck();
     await vi.waitFor(async () => expect((await view()).on).toBe(false));
     await mem.getByText('Off', { exact: true }).waitFor();
+    expect(await mem.getByRole('group', { name: 'Preferences', exact: true }).count()).toBe(0);   // the group is drawn only while memory is on
     expect(errors.filter((e) => !/status of 400/.test(e))).toEqual([]);
   }, T);
 });

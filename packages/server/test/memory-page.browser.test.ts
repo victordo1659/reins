@@ -66,8 +66,6 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     };
     const idA = await make(folderA);
     await make(folderB);
-    // W4 D2: one note draft is waiting in this project's store; the Drafts tab says so
-    store.putDraft({ id: 'd_0000000c', store: 'fake-store', cwd: folderA, by: 'agent', state: 'open', title: 'Waiting note', createdAt: 1, body: { what: 'note', title: 'Waiting note', text: 'x' } });
     f.items.push(
       { id: 'n_1', kind: 'alpha', title: 'Alpha note', text: 'Alpha text', own: true, byReins: true, status: 'active', updated: '2026-11-03', session: idA, runId: 'ab12cd34' },
       { id: 'n_2', kind: 'beta', title: 'Gamma note', text: 'Gamma text', own: true },
@@ -111,28 +109,11 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
     await page.reload();
     await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
-    // 1a. W4 D1: the tab list; Notes is the default, the arrow keys, Home and End move the selection
-    const tabs = page.getByRole('tablist');
-    const tab = (name: RegExp) => tabs.getByRole('tab', { name });
-    await tabs.waitFor();
-    // W4 D2: the Drafts tab shows its count (the other tabs show none, so the pair holds)
-    await expect.poll(() => tab(/^Drafts/).innerText()).toBe('Drafts 1');
-    expect(await tab(/^Notes/).innerText()).toBe('Notes');
-    expect(await tabs.getByRole('tab').count()).toBe(4);
-    expect(await tab(/^Notes/).getAttribute('aria-selected')).toBe('true');
-    expect(await tab(/^Preferences/).getAttribute('aria-selected')).toBe('false');
-    expect(await tab(/^Notes/).getAttribute('tabindex')).toBe('0');
-    expect(await tab(/^Preferences/).getAttribute('tabindex')).toBe('-1');
-    await tab(/^Notes/).focus();
-    await page.keyboard.press('ArrowRight');
-    await expect.poll(() => tab(/^Preferences/).getAttribute('aria-selected')).toBe('true');
-    expect(await page.getByRole('tabpanel').count()).toBe(1);
-    await page.keyboard.press('Home');
-    await expect.poll(() => tab(/^Notes/).getAttribute('aria-selected')).toBe('true');
-    await page.keyboard.press('End');
-    await expect.poll(() => tabs.getByRole('tab').last().getAttribute('aria-selected')).toBe('true');
-    await page.keyboard.press('Home');
-    await expect.poll(() => tab(/^Notes/).getAttribute('aria-selected')).toBe('true');
+    // W6-U: the page is the notes view: no tab list, the one page line, the tidy line row with its button
+    await page.getByText('Notes the memory program keeps for this project. Reins recalls them when they are relevant.', { exact: true }).waitFor();
+    expect(await page.getByRole('tablist').count()).toBe(0);
+    expect(await page.getByRole('tab').count()).toBe(0);
+    await page.locator('.memp-tidy').getByRole('button', { name: 'Tidy now', exact: true }).waitFor();
     const same =(a: string[], b: string[]) => expect(a.map((p) => path.resolve(p).toLowerCase()).sort()).toEqual(b.map((p) => path.resolve(p).toLowerCase()).sort());
     same(await folder.locator('option').allTextContents(), [folderA, folderB]);
     await option('Alpha note').waitFor();
@@ -251,12 +232,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     const now = await folder.inputValue();   // the page was left and opened again: a change of folder reads the view anew
     await folder.selectOption({ value: [folderA, folderB].find((p) => p !== now)! });
     await page.getByText('Memory is off. Turn it on in Settings.', { exact: true }).waitFor();
-    // W4 D1: Preferences says the same; the tab list stays
-    await tab(/^Preferences/).click();
-    await page.getByText('Memory is off. Turn it on in Settings.', { exact: true }).waitFor();
-    expect(await tabs.count()).toBe(1);
-    await tab(/^Notes/).click();
-    await page.getByText('Memory is off. Turn it on in Settings.', { exact: true }).waitFor();
+    expect(await page.getByRole('tablist').count()).toBe(0);
     await fetch(new URL('/api/memory/settings', srv.url), { method: 'PUT', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'memory.on', value: true }) });
     f.health = { state: 'ready', can: ['pack', 'recall', 'write', 'edit', 'hide', 'feedback', 'history'], kinds: ['alpha', 'beta'], statuses: ['active', 'archived'] };
 

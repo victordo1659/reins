@@ -1,5 +1,5 @@
 // W6 V1a (spec 14.3): automatic memory in the built app in headless Chromium, against a real server, the real CLI engine over the fake claude and the
-// fake memory backend. The Remembered row, Undo, the fourth tab, Edit, the job card mark, memory off, and the Settings group.
+// fake memory backend. The Remembered row, Undo, the job card mark, memory off, and the Settings group (W6-U: the tab cases left with the tabs).
 // Each case boots its own server; the browser is shared. The extraction answer is scripted first (plan S4: only prompt.md holds the phrase).
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
@@ -80,14 +80,7 @@ describe.skipIf(skip)('W6 automatic memory in the built app', () => {
       await box.fill(text);
       await box.press('Enter');
     };
-    const memoryTab = async (name: RegExp) => {
-      await page.getByRole('button', { name: 'Memory', exact: true }).click();
-      await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
-      const tab = page.getByRole('tablist').getByRole('tab', { name });
-      await tab.click();
-      return tab;
-    };
-    return { srv, store, f, fake, api, id, q, take, rows, idle, errors, bad, page, open, typeIn, memoryTab };
+    return { srv, store, f, fake, api, id, q, take, rows, idle, errors, bad, page, open, typeIn };
   }
 
   it('a typed rule shows Remembered with the time and Undo, and Undo turns it into Hidden', async () => {
@@ -112,40 +105,6 @@ describe.skipIf(skip)('W6 automatic memory in the built app', () => {
     expect(w.bad).toEqual([]);
   }, T);
 
-  it('Added automatically lists the rule with its message time and the today line; Edit changes the preference; Hide hides an item the memory program kept', async () => {
-    const w = await world({ items: { items: [{ id: 'm_1', kind: 'alpha', title: 'Written by Reins', text: 't', own: true, byReins: true }, { id: 'm_2', kind: 'alpha', title: 'Saved by the program', text: 't', own: true }] } });
-    await w.api('POST', `/api/sessions/${w.id}/message`, { text: RULE });
-    await w.take();
-    await until(() => w.rows('auto').length === 1, 45_000);
-    await w.open();
-    const tab = await w.memoryTab(/^Added automatically/);
-    expect(await tab.innerText()).toBe('Added automatically 1');
-    const mine = w.page.getByRole('list', { name: 'Kept by Reins' });
-    await mine.getByText(/^Preference: "always say done at the end", from your message at \d\d:\d\d$/).waitFor();
-    await w.page.getByText(/^Reins keeps rules and facts you type, and a small note for each job that changes files\. Today: 1 check, \$\d\.\d{4} of \$0\.20\.$/).waitFor();
-    // Edit: the box opens on the rule, Save writes the new text
-    await mine.getByRole('button', { name: 'Edit', exact: true }).click();
-    const box = mine.getByRole('textbox', { name: 'Edit preference' });
-    expect(await box.inputValue()).toBe(RULE);
-    await box.fill('always say finished at the end');
-    await mine.getByRole('button', { name: 'Save', exact: true }).click();
-    await box.waitFor({ state: 'detached' });
-    const texts = async () => ((await w.api('GET', `/api/memory/preferences?cwd=${w.q}`)).json.preferences as Array<{ text: string }>).map((p) => p.text);
-    await expect.poll(texts).toEqual(['always say finished at the end']);
-    // the memory program's own list holds the item no Reins tag marks, and Hide takes it out
-    const itself = w.page.getByRole('list', { name: 'Kept by the memory itself' });
-    await itself.getByText('Saved by the program').waitFor();
-    expect(await itself.getByText('Written by Reins').count()).toBe(0);
-    await itself.getByRole('button', { name: 'Hide', exact: true }).click();
-    await itself.getByText('Saved by the program').waitFor({ state: 'detached' });
-    expect(w.f.calls.filter((c) => c.fn === 'hide').map((c) => [c.args[1], c.args[2]])).toEqual([['m_2', true]]);
-    // Undo from the tab: the row reads Hidden and the count stays a count of today's rows
-    await mine.getByRole('button', { name: 'Undo' }).click();
-    await mine.getByText('Hidden', { exact: true }).waitFor();
-    expect(w.errors).toEqual([]);
-    expect(w.bad).toEqual([]);
-  }, T);
-
   it('a job that changes files shows Noted in memory on its card', async () => {
     const w = await world();
     await w.open();
@@ -163,32 +122,7 @@ describe.skipIf(skip)('W6 automatic memory in the built app', () => {
     expect(w.bad).toEqual([]);
   }, T);
 
-  it('the arrow keys, Home and End cross four tabs, the fourth is Added automatically', async () => {
-    const w = await world();
-    await w.open();
-    await w.page.getByRole('button', { name: 'Memory', exact: true }).click();
-    await w.page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
-    const tabs = w.page.getByRole('tablist');
-    const tab = (name: RegExp) => tabs.getByRole('tab', { name });
-    expect(await tabs.getByRole('tab').count()).toBe(4);
-    expect(await tabs.getByRole('tab').allInnerTexts()).toEqual(['Notes', 'Preferences', 'Drafts', 'Added automatically']);
-    await tab(/^Notes/).focus();
-    for (const next of [/^Preferences/, /^Drafts/, /^Added automatically/, /^Notes/]) {
-      await w.page.keyboard.press('ArrowRight');
-      await expect.poll(() => tab(next).getAttribute('aria-selected')).toBe('true');
-    }
-    await w.page.keyboard.press('ArrowLeft');
-    await expect.poll(() => tab(/^Added automatically/).getAttribute('aria-selected')).toBe('true');
-    await w.page.keyboard.press('Home');
-    await expect.poll(() => tab(/^Notes/).getAttribute('aria-selected')).toBe('true');
-    await w.page.keyboard.press('End');
-    await expect.poll(() => tab(/^Added automatically/).getAttribute('aria-selected')).toBe('true');
-    await w.page.getByText('Nothing kept automatically yet.').waitFor();
-    expect(w.errors).toEqual([]);
-    expect(w.bad).toEqual([]);
-  }, T);
-
-  it('memory off: the tab says automatic remembering is off, no auto row is drawn, and no extraction runs', async () => {
+  it('memory off: no auto row is drawn, and no extraction runs', async () => {
     const w = await world();
     expect((await w.api('PUT', '/api/memory/settings', { key: 'memory.auto', value: false })).status).toBe(200);
     await w.open();
@@ -201,13 +135,10 @@ describe.skipIf(skip)('W6 automatic memory in the built app', () => {
     expect(w.rows('auto_spent')).toHaveLength(0);
     expect(w.fake.log().filter((e) => e.kind === 'args')).toHaveLength(1);
     expect(await w.page.locator('.auto-row').count()).toBe(0);
-    await w.memoryTab(/^Added automatically/);
-    await w.page.getByText('Remembering automatically is off. Turn it on in Settings.', { exact: true }).waitFor();
     // the whole memory off: the page says so instead of listing
     expect((await w.api('PUT', '/api/memory/settings', { key: 'memory.on', value: false })).status).toBe(200);
     await w.open();
     await w.page.getByRole('button', { name: 'Memory', exact: true }).click();
-    await w.page.getByRole('tablist').getByRole('tab', { name: /^Added automatically/ }).click();
     await w.page.getByText('Memory is off. Turn it on in Settings.').first().waitFor();
     expect(w.rows('auto')).toHaveLength(0);
     expect(w.errors).toEqual([]);

@@ -1,4 +1,4 @@
-// W4 D2: the Drafts tab by keyboard, in the built app in headless Chromium against a real server with the fake memory backend.
+// W4 D2, moved by W6-U: the Suggested playbooks of the Playbooks rail by keyboard, in the built app in headless Chromium against a real server with the fake memory backend.
 // One server and one browser boot. Autosave is 300 ms on the page clock, so nothing here waits on the wall clock.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -22,9 +22,8 @@ const WF = '---\nreins: 1\nname: sample\ntask: Add CSV export\nbudget: { turns: 
 // every counter the receipt row reads, so the chat page the editor opens on can draw it
 const COUNTS = Object.fromEntries(['gatesHeld', 'totalRefusals', 'guardRefusals', 'readOnlyRefusals', 'loopAttempts', 'liveCardsDelivered', 'autoCardsFired', 'knowlRecalls', 'knowlStores', 'knowlSkipped'].map((k) => [k, 0]));
 const RECEIPT = { workflow: 'sample', status: FINISHED, totalTurns: 3, totalTimeMs: 1000, totalCostUsd: 0.5, unpricedTurns: 0, verifyResults: { passed: 0, failed: 0 }, ...COUNTS };
-const OFF = 'Memory is off. Turn it on in Settings.';
 
-describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
+describe.skipIf(skip)('W4 D2 the suggested playbooks by keyboard', () => {
   let browser: Browser | undefined;
   let srv: Server | undefined;
   let store: Store | undefined;
@@ -35,7 +34,7 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     await cleanup();
   }, T);
 
-  it('opens, edits, approves and discards drafts; opens the saved file in the editor; speaks memory off', async () => {
+  it('opens, edits, approves and discards suggested playbooks; Accept, No and Always on the rail; opens the saved file in the editor', async () => {
     const folder = tmpDir();
     const home = tmpDir();
     const f = fakeMemory();
@@ -65,8 +64,8 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     };
     const wfA = await draftOf();   // add-csv-export
     const wfB = await draftOf('second-flow');
-    const noteDraft = (id: string, title: string): Draft => ({ id, store: 'fake-store', cwd: folder, by: 'agent', state: 'open', title, createdAt: 1, sessionId, body: { what: 'note', title, text: 'The API allows 50 calls a second.', agent: 'helper' } });
-    store.putDraft(noteDraft('d_0000000a', 'Rate limit'));
+    // an old note draft stays in the store from before W6-U: no screen lists it
+    store.putDraft({ id: 'd_0000000a', store: 'fake-store', cwd: folder, by: 'agent', state: 'open', title: 'Rate limit', createdAt: 1, sessionId, body: { what: 'note', title: 'Rate limit', text: 'The API allows 50 calls a second.', agent: 'helper' } });
 
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -81,33 +80,41 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
 
     const press = async (l: Locator) => { await l.focus(); await page.keyboard.press('Enter'); };
     const focused = (l: Locator) => l.evaluate((el) => (el as unknown as { matches(s: string): boolean }).matches(':focus'));
-    const tabs = page.getByRole('tablist');
-    const draftsTab = tabs.getByRole('tab', { name: /^Drafts/ });
-    const waiting = page.getByRole('list', { name: 'Waiting for you' });
-    const row = (title: string) => waiting.getByRole('listitem').filter({ hasText: title });
-    const open = (title: string) => row(title).getByRole('button', { name: 'Open', exact: true });
-    const heading = page.getByRole('heading', { name: 'Draft playbook' });
+    // W6-U: the drafts are the Suggested section of the Playbooks rail; a title opens the editor over the playbook tab
+    const waiting = page.locator('section.group', { has: page.locator('header', { hasText: /^Suggested$/ }) });
+    const row = (title: string) => waiting.locator('.sugg-row').filter({ hasText: title });
+    const open = (title: string) => row(title).getByRole('button', { name: title, exact: true });
+    const over = page.getByRole('dialog', { name: 'Suggested playbook' });
+    const heading = over.getByRole('heading', { name: 'Draft playbook' });
     const name = page.getByRole('textbox', { name: 'Name', exact: true });
-    const status = page.getByRole('status');
+    const status = over.getByRole('status');
+    const rail = async () => {
+      await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+      await waiting.waitFor();
+    };
+    const openChat = async (p: Page) => {
+      await p.goto(srv!.url);
+      await p.evaluate(`location.hash = ${JSON.stringify(`s=${sessionId}`)}`);
+      await p.reload();
+      await p.getByRole('navigation', { name: 'Chats' }).waitFor();
+    };
     const same = (a: string, b: string) => expect(path.resolve(a).toLowerCase()).toBe(path.resolve(b).toLowerCase());
     const target = async () => (await page.locator('.memd-path').getAttribute('title'))!;
     const saved = (id: string) => page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes(`/api/drafts/${id}`));
 
-    // 1. Memory, Drafts: the count, the waiting list (newest first), a row names its kind
-    await page.goto(srv.url);
-    await page.getByRole('main', { name: 'Agents' }).waitFor();
-    await press(page.getByRole('button', { name: 'Memory', exact: true }));
-    await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
-    await expect.poll(() => draftsTab.innerText()).toBe('Drafts 3');
-    await draftsTab.click();
-    await page.getByRole('heading', { name: 'Waiting for you' }).waitFor();
-    await expect.poll(() => waiting.getByRole('listitem').count()).toBe(3);
-    expect(await waiting.getByRole('listitem').first().innerText()).toContain('second-flow');
-    expect(await row('Rate limit').innerText()).toContain('Note');
-    expect(await row('add-csv-export').innerText()).toContain('Playbook');
+    // 1. the Playbooks rail: the two playbook drafts under Suggested, each with Accept and No; the old note draft is not listed; the switch is on Ask
+    await openChat(page);
+    await rail();
+    await expect.poll(() => waiting.locator('.sugg-row').count()).toBe(2);
+    expect(await row('add-csv-export').innerText()).toMatch(/add-csv-export\s+Accept\s+No/);
+    expect(await waiting.getByText('Rate limit').count()).toBe(0);
+    const switchBox = page.getByRole('group', { name: 'Save suggested playbooks' });
+    expect(await switchBox.getByRole('button', { name: 'Ask', exact: true }).getAttribute('aria-pressed')).toBe('true');
+    expect(await switchBox.getByRole('button', { name: 'Always', exact: true }).getAttribute('aria-pressed')).toBe('false');
 
-    // 2. [Open] by keyboard: focus is on the draft heading; the source line, the steps, the target
+    // 2. a title opens the editor by keyboard: focus is on the draft heading; the source line, the steps, the target
     await press(open('add-csv-export'));
+    await over.waitFor();
     await heading.waitFor();
     await expect.poll(() => focused(heading)).toBe(true);
     await page.getByText(/^from run r1, /).waitFor();
@@ -204,39 +211,35 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     expect(fs.existsSync(path.join(folder, '.reins', 'workflows', 'final-tool.reins.md'))).toBe(true);
     expect(await page.getByRole('button', { name: 'Approve', exact: true }).count()).toBe(0);
 
-    // 6. [Open in editor]: the Playbook side shows that file in Code, with its text
+    // 6. [Open in editor]: the overlay closes and the Playbook side shows that file in Code, with its text
     await press(page.getByRole('button', { name: 'Open in editor', exact: true }));
     await page.locator('.ebar b', { hasText: 'final-tool.reins.md' }).waitFor();
-    expect(await page.getByRole('tab', { name: 'Code', exact: true }).getAttribute('aria-selected')).toBe('true');
+    await over.waitFor({ state: 'detached' });
+    await page.getByRole('tab', { name: 'Code', exact: true }).click();
     await expect.poll(() => page.getByRole('textbox', { name: 'Playbook text' }).inputValue()).toContain('name: final-tool');
+    // the decided draft left the rail (only drafts that wait are listed); the other one stays
+    await expect.poll(() => row('add-csv-export').count()).toBe(0);
+    await expect.poll(() => row('csv-tool').count()).toBe(0);
+    await row('second-flow').waitFor();
 
-    // 7. back on a fresh page (no session picked, the editor state of the folder not loaded): Decided, [Open], [Open in editor]
+    // 7. a fresh page on the same chat: the rail lists the waiting draft and not the saved one; the saved file is in the playbook list
     const fresh = await context.newPage();
     fresh.setDefaultTimeout(W);
     fresh.on('pageerror', (e) => errors.push(e.message));
     fresh.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-    await fresh.goto(srv.url);
-    await fresh.getByRole('main', { name: 'Agents' }).waitFor();
-    await fresh.getByRole('button', { name: 'Memory', exact: true }).click();
-    await fresh.getByRole('tab', { name: /^Drafts/ }).click();
-    await fresh.getByText(/^Decided/).click();
-    await fresh.getByRole('list', { name: 'Decided' }).getByRole('listitem').filter({ hasText: 'final-tool' }).getByRole('button', { name: 'Open', exact: true }).click();
-    await fresh.getByRole('status').getByText('Saved to .reins/workflows/final-tool.reins.md.', { exact: true }).waitFor();
-    await fresh.getByRole('button', { name: 'Open in editor', exact: true }).click();
-    await fresh.locator('.ebar b', { hasText: 'final-tool.reins.md' }).waitFor();
-    expect(await fresh.getByRole('tab', { name: 'Code', exact: true }).getAttribute('aria-selected')).toBe('true');
-    await expect.poll(() => fresh.getByRole('textbox', { name: 'Playbook text' }).inputValue()).toContain('name: final-tool');
+    await openChat(fresh);
+    await fresh.getByRole('button', { name: 'Playbooks', exact: true }).click();
+    await fresh.locator('.sugg-row').filter({ hasText: 'second-flow' }).waitFor();
+    expect(await fresh.locator('.sugg-row').filter({ hasText: 'final-tool' }).count()).toBe(0);
+    await fresh.locator('.wflist button', { has: fresh.locator('.sx-wfname', { hasText: /^final-tool$/ }) }).waitFor();
     await fresh.close();
 
-    // 8. back to Memory on the first page; Escape from an open draft returns focus to its [Open]
-    await press(page.getByRole('button', { name: 'Memory', exact: true }));
-    await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
-    await draftsTab.click();
-    await waiting.waitFor();
+    // 8. Escape from an open draft closes the overlay and the draft still waits in the rail
     await press(open('second-flow'));
     await expect.poll(() => focused(heading)).toBe(true);
     await page.keyboard.press('Escape');
-    await expect.poll(() => focused(open('second-flow'))).toBe(true);
+    await over.waitFor({ state: 'detached' });
+    await row('second-flow').waitFor();
 
     // 9. a draft with an error: hand edit the text, the problem shows, Approve says so and sends nothing
     await press(open('second-flow'));
@@ -258,54 +261,36 @@ describe.skipIf(skip)('W4 D2 the Drafts tab by keyboard', () => {
     expect(decides.length).toBe(1);   // the one Approve of step 5
     expect(await focused(status)).toBe(true);
 
-    // 10. Discard the first of two waiting drafts: focus goes to the next one's [Open]
+    // 10. Discard in the editor: the overlay closes, the rail drops the draft
     await press(page.getByRole('button', { name: 'Discard', exact: true }));
-    await waiting.waitFor();
+    await over.waitFor({ state: 'detached' });
     await expect.poll(() => row('second-flow').count()).toBe(0);
-    await expect.poll(() => focused(open('Rate limit'))).toBe(true);
     expect(store.getDraft(wfB.id)?.state).toBe('discarded');
 
-    // 11. a note draft: title and text are editable (autosave), Approve makes one write with the note purpose
-    await press(open('Rate limit'));
-    const title = page.getByRole('textbox', { name: 'Title', exact: true });
-    const body = page.getByRole('textbox', { name: 'Text', exact: true });
-    await expect.poll(() => title.inputValue()).toBe('Rate limit');
-    expect(await body.inputValue()).toBe('The API allows 50 calls a second.');
-    await title.fill('Rate limit is 50 a second');
-    reply = saved('d_0000000a');
-    await page.clock.runFor(300);
-    await reply;
-    expect((store.getDraft('d_0000000a')!.body as { title: string }).title).toBe('Rate limit is 50 a second');
-    await press(page.getByRole('button', { name: 'Approve', exact: true }));
-    await status.getByText('Saved to memory.', { exact: true }).waitFor();
-    await expect.poll(() => focused(status)).toBe(true);
-    expect(f.writes.map((w) => [w.purpose, w.title])).toEqual([['note', 'Rate limit is 50 a second']]);
-
-    // 12. memory off: the workflow draft still lists and opens; a note draft says why it cannot be approved, and sends nothing
-    const wfC = await draftOf('third-flow');
-    store.putDraft(noteDraft('d_0000000b', 'Second note'));
+    // 11. the rail's own buttons, with memory off (a playbook draft needs no memory): Accept saves the file, No drops a draft, Always saves and turns the switch on
     expect((await call('PUT', '/api/memory/settings', { key: 'memory.on', value: false })).status).toBe(200);
-    await page.getByRole('button', { name: 'Chats', exact: true }).click();
-    await page.getByRole('button', { name: 'Memory', exact: true }).click();
-    await draftsTab.click();
-    await waiting.waitFor();
+    const wfC = await draftOf('third-flow');
+    const wfD = await draftOf('fourth-flow');
+    const wfE = await draftOf('fifth-flow');
+    await page.reload();
+    await rail();
     await row('third-flow').waitFor();
-    await row('Second note').waitFor();
-    const before = decides.length;
-    // polish: the off words are above the list at once, not after a press; Approve and Discard of a note carry them as title and are marked unavailable
-    await page.locator('.memd-off').getByText(OFF, { exact: true }).waitFor();
-    await press(open('Second note'));
-    expect(await page.getByRole('button', { name: 'Approve', exact: true }).getAttribute('aria-disabled')).toBe('true');
-    expect(await page.getByRole('button', { name: 'Approve', exact: true }).getAttribute('title')).toBe(OFF);
-    expect(await page.getByRole('button', { name: 'Discard', exact: true }).getAttribute('aria-disabled')).toBe('true');
-    await press(page.getByRole('button', { name: 'Approve', exact: true }));
-    await expect.poll(() => status.innerText()).toBe(OFF);
-    await page.keyboard.press('Escape');
-    await press(open('third-flow'));
-    await heading.waitFor();
-    expect(decides.length).toBe(before);
-    expect(store.getDraft(wfC.id)?.state).toBe('open');
-    expect(store.getDraft('d_0000000b')?.state).toBe('open');
+    await row('fourth-flow').waitFor();
+    expect(await waiting.getByText('Rate limit').count()).toBe(0);
+    await press(row('third-flow').getByRole('button', { name: 'Accept', exact: true }));
+    await expect.poll(() => row('third-flow').count()).toBe(0);
+    expect(store.getDraft(wfC.id)?.state).toBe('approved');
+    expect(fs.existsSync(path.join(folder, '.reins', 'workflows', 'third-flow.reins.md'))).toBe(true);
+    await press(row('fourth-flow').getByRole('button', { name: 'No', exact: true }));
+    await expect.poll(() => row('fourth-flow').count()).toBe(0);
+    expect(store.getDraft(wfD.id)?.state).toBe('discarded');
+    expect(fs.existsSync(path.join(folder, '.reins', 'workflows', 'fourth-flow.reins.md'))).toBe(false);
+    await press(page.getByRole('group', { name: 'Save suggested playbooks' }).getByRole('button', { name: 'Always', exact: true }));
+    await expect.poll(async () => (await call('GET', `/api/drafts?cwd=${encodeURIComponent(folder)}`)).json.autoSave).toBe(true);
+    await expect.poll(() => page.getByRole('group', { name: 'Save suggested playbooks' }).getByRole('button', { name: 'Always', exact: true }).getAttribute('aria-pressed')).toBe('true');
+    expect(store.getDraft(wfE.id)?.state).toBe('open');   // the switch saves later suggestions; a waiting one still waits
+    expect(store.getDraft('d_0000000a')?.state).toBe('open');   // the old note draft was never touched
+    expect(f.writes).toEqual([]);   // no draft wrote a note to memory
     expect(errors).toEqual([]);
   }, T);
 });
