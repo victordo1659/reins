@@ -1,3 +1,4 @@
+import { downloadChat } from './chat-export.js';
 import type { Tab } from './editorState.js';
 import { Icon } from './icons.js';
 import { Pop } from './Pop.js';
@@ -25,6 +26,7 @@ export function TitleBar({ sess, tab, onTab, run, compress, onCompress, onRename
             <button role="menuitem" className="mi" disabled={compress !== undefined} title={compress ?? 'Summarise the conversation so far to free context. It costs one model call.'}
               onClick={() => { close(); onCompress(); }}>Compress context<small>shortens what the AI rereads, 1 call</small></button>
             <button role="menuitem" className="mi" onClick={() => { close(); onRename(); }}>Rename</button>
+            <button role="menuitem" className="mi" onClick={() => { close(); downloadChat(sess.id, title(sess)).catch(() => {}); }}>Export</button>
             <div className="sepline" role="separator" />
             <button role="menuitem" className="mi danger" disabled={sess.status === 'closed'} onClick={() => { close(); onClose(); }}>Close</button>
           </>
