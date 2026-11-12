@@ -76,7 +76,7 @@ export interface SessionDeps {
   /** The generation of the provider's validated manifest as installed NOW (`generationOf`): an engine opened for another one is dropped, so a changed price, path, header or body is used from the next reply. */
   generation?: (provider: string) => string | undefined;
   /** The session's parallel run, if any (M5): its writes stay in its folder, and no new model call starts once the run's USD cap is reached. approve: the run's auto-approve mode (M7); none = every question is a card. */
-  parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined; hold?(sessionId: string, work: () => Promise<void>, signal: AbortSignal): Promise<void> };
+  parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined; hold?(sessionId: string, work: () => Promise<void>, signal: AbortSignal, slot?: (words?: string) => void): Promise<void> };
   /** Agent identity (W1). `peers`: the session ids of the parallel run that holds `sessionId`, in task order, itself included; `[sessionId]` when none. None: no look, the provider id as the model, no peers. */
   agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
   /** Memory (W3). None: no memory. */
@@ -1186,8 +1186,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function start(work: () => Promise<void>, bare = false) {
     const c = held = new AbortController();
     let waited = false;
+    let granted = false;
+    // The queue gave the task its slot: end the waiting note and say what the folder is getting. `held` stays, so Stop still cancels the folder work.
+    const slot = (words?: string) => { granted = true; if (waited) { waited = false; log('queue_ended', { queued: false }); } if (words) log('note', { text: words }); };
     const begun = () => { held = undefined; if (waited) log('queue_ended', { queued: false }); return bare ? work() : guarded(work); };
-    worker = (deps.parallel?.hold ? deps.parallel.hold(id, begun, c.signal) : begun())
+    worker = (deps.parallel?.hold ? deps.parallel.hold(id, begun, c.signal, slot) : begun())
       // A refused identity write is plain words (its text is never repeated); anything else keeps the old note.
       .catch((e) => {
         if (e instanceof JobCancelled) { log('note', { text: 'Stopped before it started.' }); unsent(); return; }
@@ -1202,7 +1205,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         refresh();
         try { deps.auto?.idle({ sessionId: id, cwd, provider: store.getSession(id)!.engine, fenced: !!deps.parallel?.fenced(id), log: (t, d) => log(t, d) }); } catch { /* automatic memory never breaks a session */ }
       });
-    if (held) { waited = true; log('note', { text: 'Waiting for a free slot.', queued: true }); }
+    if (held && !granted) { waited = true; log('note', { text: 'Waiting for a free slot.', queued: true }); }
   }
 
   const closingAck = () => conflict('The session is closing.');

@@ -56,6 +56,13 @@ export const canAutoLand = (run: ParallelRow): boolean => {
     && job.tasks.every((t) => settled(job, t.name)) && job.notMerged.every((x) => x.why === 'no changes');
 };
 
+/** The note a task logs when it gets its slot and its folder is made ready (a fix try is saved and merged, a first start takes the run branch). */
+export const doingWords = (job: ParallelJob, name: string): string => {
+  const fix = !!job.tasks.find((t) => t.name === name)?.basedOn;
+  const what = fix ? 'Getting the folder ready for the fix: your work saved, the last checked run branch merged in' : 'Getting the folder ready: the latest run branch';
+  return `${what}${job.install ? ', then the install if the code changed' : ''}.`;
+};
+
 export interface Wave {
   kick(runId: string, retry?: boolean): void;
   forTask(run: ParallelRow, name: string, signal: AbortSignal): { files?: string[]; ready?: () => boolean; before?: () => Promise<void> };

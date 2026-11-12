@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { globWords } from './job-files.js';
 import type { JobQueue } from './job-queue.js';
+import { doingWords } from './parallel-wave.js';
 import type { Wave } from './parallel-wave.js';
 import type { SessionDeps } from './session.js';
 import type { LogRow, ParallelRow, Store } from './store.js';
@@ -42,7 +43,7 @@ export function parallelSeam(store: Store, queue?: JobQueue, wave?: Wave): NonNu
     approve: (id) => runOfSession(store, id)?.approve,
     ...(queue ? {
       // Only a parallel task takes a slot; a plain session never waits (D13).
-      hold: (id: string, work: () => Promise<void>, signal: AbortSignal) => {
+      hold: (id: string, work: () => Promise<void>, signal: AbortSignal, slot?: (words?: string) => void) => {
         const run = runOfSession(store, id);
         if (!run) return work();
         const name = run.tasks.find((t) => t.sessionId === id)?.name ?? id;
@@ -50,7 +51,7 @@ export function parallelSeam(store: Store, queue?: JobQueue, wave?: Wave): NonNu
         return queue.add({
           name, signal, auto: () => run.approve === 'fence' || !!store.getSession(id)?.autoApprove,
           ...(w.files ? { files: w.files } : {}), ...(w.ready ? { ready: w.ready } : {}),
-          work: w.before ? async () => { await w.before!(); return work(); } : work,
+          work: async () => { slot?.(w.before ? doingWords(run.job!, name) : undefined); if (w.before) await w.before(); return work(); },
         });
       },
     } : {}),
