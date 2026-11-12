@@ -195,7 +195,7 @@ export async function run(arg, o = {}) {
       const last = rows.reduce((n, r) => Math.max(n, r.seq), 0);
       rows.push(...(await api('GET', `/api/sessions/${t.sessionId}/log?after=${last}`)).rows);
     }
-    if ((await runOf(api, id)).ended) break;
+    if ((s = await runOf(api, id)).ended) break;
     const waiting = s.tasks.flatMap((t) => stuck(rowsBy[t.name], now()).map((q) => [t, q]));
     if (waiting.length) {
       const cut = (v, n) => (typeof v === 'string' ? v : JSON.stringify(v ?? '')).slice(0, n);
