@@ -26,7 +26,8 @@ const WF = '---\nreins: 1\nname: sample\ntask: Add CSV export\nbudget: { turns: 
 // every counter the receipt row reads, so the chat page can draw it
 const COUNTS = Object.fromEntries(['gatesHeld', 'totalRefusals', 'guardRefusals', 'readOnlyRefusals', 'loopAttempts', 'liveCardsDelivered', 'autoCardsFired', 'knowlRecalls', 'knowlStores', 'knowlSkipped'].map((k) => [k, 0]));
 const RECEIPT = { workflow: 'sample', status: FINISHED, totalTurns: 3, totalTimeMs: 61_000, totalCostUsd: 0.5, unpricedTurns: 0, verifyResults: { passed: 1, failed: 0 }, ...COUNTS };
-const SHOTS = ['01-tabs-with-counts', '02-preferences', '03-draft-playbook', '04-draft-problems', '05-draft-hide', '06-recent-changes', '07-chat-draft-row', '08-settings-memory', '09-drafts-memory-off', '10-chat-memory-line'];
+// W6-U: the tabs, the tidy drafts and the note drafts are gone; 03 and 04 are reached from the Playbooks rail, 07 is the suggestion row. The other W4 files are not made any more.
+const SHOTS = ['03-draft-playbook', '04-draft-problems', '07-chat-draft-row', '08-settings-memory', '10-chat-memory-line'];
 
 describe.skipIf(skip)('W4 shots', () => {
   let browser: Browser | undefined;
@@ -39,7 +40,7 @@ describe.skipIf(skip)('W4 shots', () => {
     await cleanup();
   }, T);
 
-  it('saves the tabs, preferences, drafts, tidy, changes, chat rows and settings', async () => {
+  it('saves the editor and its problems from the rail, the suggestion row, the chat memory line and settings', async () => {
     fs.mkdirSync(OUT, { recursive: true });
     const folder = tmpDir();
     const f = fakeMemory();
@@ -70,7 +71,7 @@ describe.skipIf(skip)('W4 shots', () => {
     expect(made.status).toBe(200);
     const sid = made.json.id as string;
 
-    // a finished run with a receipt, two playbook drafts from it, a note draft from an agent, three preferences
+    // a finished run with a receipt, three playbook drafts from it, three preferences
     store.createRun({ id: 'r1', workflowPath: path.join(tmpDir(), 'r1.reins.md'), cwd: folder });
     store.saveSnapshot('r1', { workflow: parseWorkflow(WF).workflow!, status: FINISHED, commandResults: [{ exitCode: 0 }], events: [] } as unknown as RunSnapshot);
     store.appendLog(sid, { type: 'message', data: { text: 'Export the report as CSV.' } });
@@ -86,14 +87,13 @@ describe.skipIf(skip)('W4 shots', () => {
     };
     await draftOf();
     await draftOf('second-flow');
-    const note: Draft = { id: 'd_0000000a', store: 'fake-store', cwd: folder, by: 'agent', state: 'open', title: 'Rate limit', createdAt: Date.now() - 3_600_000, sessionId: sid, body: { what: 'note', title: 'Rate limit', text: 'The API allows 50 calls a second.', agent: 'a1' } };
-    store.putDraft(note);
+    const third = await draftOf('third-flow');
     for (const text of ['Answer in short plain sentences.', 'Commit one change at a time.', 'Say what you could not check.']) {
       expect((await call('POST', '/api/memory/preferences', { cwd: folder, text })).status).toBe(200);
     }
     store.touchUsage('fake-store', f.items.map((i) => ({ id: i.id, title: i.title })), Date.now() - 40 * DAY, 'seen');
-    // the chat goes on: a draft row and a second memory line (it makes the cost line)
-    store.appendLog(sid, { type: 'draft', data: { id: note.id, what: 'note', title: 'Rate limit', by: 'agent', agent: 'a1' } });
+    // the chat goes on: a suggestion row and a second memory line (it makes the cost line)
+    store.appendLog(sid, { type: 'draft', data: { id: third.id, what: 'workflow', title: 'third-flow', by: 'auto' } });
     store.appendLog(sid, { type: 'memory', data: { op: 'recall', by: 'reins', backend: 'fake-memory', query: 'totals', items: [], tokens: 3500, ms: 12 } });
 
     browser = await chromium.launch();
@@ -104,33 +104,18 @@ describe.skipIf(skip)('W4 shots', () => {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     const shoot = (name: string) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
     const press = async (l: Locator) => { await l.focus(); await page.keyboard.press('Enter'); };
-    const tabs = page.getByRole('tablist');
-    const waiting = page.getByRole('list', { name: 'Waiting for you' });
-    const open = (title: string) => waiting.getByRole('listitem').filter({ hasText: title }).getByRole('button', { name: 'Open', exact: true });
+    const waiting = page.locator('section.group', { has: page.locator('header', { hasText: /^Suggested$/ }) });
+    const open = (title: string) => waiting.locator('.sugg-row').filter({ hasText: title }).getByRole('button', { name: title, exact: true });
     const gotoSession = async () => {
       await page.goto(srv!.url);
       await page.evaluate(`location.hash = ${JSON.stringify(`s=${sid}`)}`);
       await page.reload();
       await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     };
-    const openMemory = async () => {
-      await page.getByRole('button', { name: 'Memory', exact: true }).click();
-      await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
-    };
 
-    // 01 and 02: the tabs with their counts, the preference list
+    // 03 and 04: a playbook draft from the Playbooks rail with its diff and target (one step unticked), then one with problems
     await gotoSession();
-    await openMemory();
-    await expect.poll(() => tabs.getByRole('tab', { name: /^Preferences/ }).innerText()).toBe('Preferences 3');
-    await expect.poll(() => tabs.getByRole('tab', { name: /^Drafts/ }).innerText()).toBe('Drafts 3');
-    await page.getByRole('listbox', { name: 'Notes' }).getByRole('option').first().waitFor();
-    await shoot('01-tabs-with-counts');
-    await tabs.getByRole('tab', { name: /^Preferences/ }).click();
-    await page.getByRole('list', { name: 'Preferences' }).getByText('Commit one change at a time.').waitFor();
-    await shoot('02-preferences');
-
-    // 03 and 04: a playbook draft with its diff and target (one step unticked), then one with problems
-    await tabs.getByRole('tab', { name: /^Drafts/ }).click();
+    await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     await waiting.waitFor();
     await press(open('add-csv-export'));
     await page.getByRole('heading', { name: 'Draft playbook' }).waitFor();
@@ -149,31 +134,12 @@ describe.skipIf(skip)('W4 shots', () => {
     await press(page.getByRole('button', { name: 'Save text', exact: true }));
     await page.getByRole('list', { name: 'Problems' }).getByRole('listitem').first().waitFor();
     await shoot('04-draft-problems');
-    await press(page.getByRole('button', { name: 'Discard', exact: true }));
-    await waiting.waitFor();
 
-    // 05 and 06: the tidy pass proposes the three old notes; Hide ticked; Recent changes lists them
-    await press(page.getByRole('button', { name: 'Tidy now', exact: true }));
-    const hideRow = waiting.getByRole('listitem').filter({ hasText: 'Hide 3 notes not used lately' });
-    await hideRow.waitFor();
-    await press(hideRow.getByRole('button', { name: 'Open', exact: true }));
-    const picks = page.getByRole('group', { name: 'Notes to hide' });
-    await picks.getByRole('checkbox').first().waitFor();
-    await expect.poll(() => picks.getByRole('checkbox').count()).toBe(3);
-    await shoot('05-draft-hide');
-    await press(page.getByRole('button', { name: 'Hide ticked', exact: true }));
-    await page.getByRole('status').getByText('Hid 3 notes.', { exact: true }).waitFor();
-    await page.keyboard.press('Escape');
-    const changes = page.getByRole('list', { name: 'Recent changes' });
-    await changes.waitFor();
-    await expect.poll(() => changes.getByRole('listitem').filter({ hasText: 'hidden' }).count()).toBe(3);
-    await changes.scrollIntoViewIfNeeded();
-    await shoot('06-recent-changes');
-
-    // 07 and 10: the draft row and the memory line with a preference in the chat
+    // 07 and 10: the suggestion row and the memory line with a preference in the chat
     await gotoSession();
-    const draftRow = page.locator('.row', { hasText: 'a1 proposed a note: Rate limit.' });
-    await draftRow.getByRole('button', { name: 'Review' }).waitFor();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();   // the editor on the Playbooks rail left the pane on the Blocks tab
+    const draftRow =page.locator('.row', { hasText: 'Suggested playbook: third-flow.' });
+    await draftRow.getByRole('button', { name: 'Accept', exact: true }).waitFor();
     await draftRow.scrollIntoViewIfNeeded();
     await shoot('07-chat-draft-row');
     const line = page.locator('.mem-row').filter({ hasText: '1 preference' });
@@ -189,17 +155,6 @@ describe.skipIf(skip)('W4 shots', () => {
     await region.getByRole('group', { name: 'Tidy' }).waitFor();
     await region.getByText(/^Notes sent in open sessions/).scrollIntoViewIfNeeded();
     await shoot('08-settings-memory');
-
-    // 09: Drafts with memory off; a note draft says why it cannot be approved
-    expect((await call('PUT', '/api/memory/settings', { key: 'memory.on', value: false })).status).toBe(200);
-    await gotoSession();
-    await openMemory();
-    await tabs.getByRole('tab', { name: /^Drafts/ }).click();
-    await waiting.waitFor();
-    await press(open('Rate limit'));
-    await press(page.getByRole('button', { name: 'Approve', exact: true }));
-    await page.getByRole('status').getByText('Memory is off. Turn it on in Settings.', { exact: true }).waitFor();
-    await shoot('09-drafts-memory-off');
 
     expect(errors).toEqual([]);
     for (const s of SHOTS) expect(fs.existsSync(path.join(OUT, `${s}.png`))).toBe(true);

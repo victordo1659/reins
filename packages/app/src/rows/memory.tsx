@@ -42,23 +42,28 @@ function Feedback({ id, cwd, sessionId }: { id: string; cwd: string; sessionId: 
 
 export const render = (row: LogRow, ctx: Ctx) => {
   const d = row.data as MemoryRow;
+  const notes = d.items ?? [];
+  const prefs = d.prefItems ?? [];
   return (
     <div className="row mem-row">
       {memoryText(d)}
-      {d.items && d.items.length > 0 && (
+      {(notes.length > 0 || prefs.length > 0) && (
         <details>
-          <summary>Notes</summary>
-          <ul className="mem-list">
-            {d.items.map((it, i) => {
-              const id = it.id;
-              return (
-                <li key={id ?? i}>
-                  <span className="mem-kind">{it.kind}</span> {it.title}{id !== undefined && <code> {id}</code>}
-                  {d.feedback && id !== undefined && <Feedback id={id} cwd={ctx.sess.cwd} sessionId={ctx.sess.id} />}
-                </li>
-              );
-            })}
-          </ul>
+          <summary>{prefs.length === 0 ? 'Notes' : notes.length === 0 ? 'Preferences' : 'Notes and preferences'}</summary>
+          {prefs.length > 0 && <ul className="mem-list">{prefs.map((p) => <li key={p.id}>{p.title}</li>)}</ul>}
+          {notes.length > 0 && (
+            <ul className="mem-list">
+              {notes.map((it, i) => {
+                const id = it.id;
+                return (
+                  <li key={id ?? i}>
+                    <span className="mem-kind">{it.kind}</span> {it.title}{id !== undefined && <code> {id}</code>}
+                    {d.feedback && id !== undefined && <Feedback id={id} cwd={ctx.sess.cwd} sessionId={ctx.sess.id} />}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </details>
       )}
     </div>

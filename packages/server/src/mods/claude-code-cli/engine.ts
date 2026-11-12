@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { Decision, Engine, EngineEvent, EngineProbe, EngineSession, OpenOptions, ToolRequest, TurnResult } from '@reins/core';
 import { SHELL_TOOLS, WRITE_TOOLS } from '@reins/core';
 import { startHookServer } from './hooks.js';
-import type { HostConfig } from '../types.js';
+import type { HostConfig, LeanArg } from '../types.js';
 import { killTree } from '../../proc.js';
 import { newNonce, nonceOf, trustNote } from '../../cards.js';
 import { claudeCommand } from './find.js';
@@ -31,6 +31,8 @@ export interface ClaudeConfig {
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   /** What the host adds to the settings and MCP config of a session (none: today's files). */
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
+  /** The provider's arguments for a lean call (a background call: `OpenOptions.lean`). */
+  lean?: LeanArg[];
   /** How long an interrupt may take before the process tree is killed (plan: 10 s). */
   interruptTimeoutMs?: number;
 }
@@ -68,6 +70,29 @@ export function mergeHostConfig(ours: Files, theirs: HostConfig | undefined): Fi
   return { hooks, mcpServers: { ...theirs?.mcpServers, ...ours.mcpServers } };
 }
 
+/** The arguments of the entries whose flag `help` lists; or the `need` flags it lacks. Pure. */
+export function leanArgs(help: string, lean: LeanArg[]): { args: string[] } | { missing: string[] } {
+  // Bounded by start, space or comma before; space, comma, `=`, `<`, `[` or end after: `--tools-x` is not `--tools`.
+  const listed = (flag: string) => new RegExp(`(?:^|[\\s,])${flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[\\s,=<\\[])`).test(help);
+  const missing = lean.filter((l) => l.need && !listed(l.flag)).map((l) => l.flag);
+  if (missing.length > 0) return { missing };
+  return { args: lean.filter((l) => listed(l.flag)).flatMap((l) => (l.value === undefined ? [l.flag] : [l.flag, l.value])) };
+}
+
+/** What `--help` said, per binary path and mtime. */
+const seenHelp = new Map<string, string>();
+async function helpOf(cfg: ClaudeConfig): Promise<string> {
+  let at = 0;
+  try { at = fs.statSync(cfg.bin).mtimeMs; } catch { /* no file: the call below tells */ }
+  const key = `${cfg.bin}|${at}`;
+  const hit = seenHelp.get(key);
+  if (hit !== undefined) return hit;
+  const r = await capture(cfg.bin, ['--help'], 30_000, cfg.helperEnv, true);
+  if (r.code !== 0) return '';
+  seenHelp.set(key, r.out);
+  return r.out;
+}
+
 /** One turn's share of a running total; a total that went down means a new count. */
 export const turnCost = (total: number, last: number) => (total >= last ? total - last : total);
 
@@ -86,6 +111,13 @@ export function claudeEngine(cfg: ClaudeConfig): Engine {
 
 async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<EngineSession> {
   if (!cfg.bin) throw new Error('claude was not found. Install Claude Code, or set REINS_CLAUDE to the claude binary.');
+  // Before anything starts, so a CLI without a needed flag leaves nothing behind.
+  let lean: string[] = [];
+  if (opts.lean) {
+    const l = leanArgs(await helpOf(cfg), cfg.lean ?? []);
+    if ('missing' in l) throw new Error(`This Claude Code lacks ${l.missing[0]}, so Reins does not start a lean call.`);
+    lean = l.args;
+  }
   const cwd = opts.cwd ?? process.cwd();
   const sessionId = opts.sessionId ?? randomUUID();
   // Kept with the conversation: the same code on every reopen of this session (a host without a Reins folder, such as a test, gets a fresh one).
@@ -117,7 +149,7 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
   const hook = { type: 'http', url: hooks.hookUrl, timeout: 30 };
   const settingsFile = path.join(dir, 'settings.json');
   let extra: HostConfig | undefined;
-  try { extra = await cfg.hostConfig?.('claude'); } catch { /* the host's additions are optional */ }
+  try { extra = opts.lean ? undefined : await cfg.hostConfig?.('claude'); } catch { /* the host's additions are optional */ }
   const files = mergeHostConfig({
     hooks: {
       PreToolUse: [{ matcher: GUARDED_TOOLS, hooks: [hook] }],
@@ -145,6 +177,7 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
     ...(opts.effort ?? cfg.effort ? ['--effort', (opts.effort ?? cfg.effort)!] : []),
     // The provider's own spending cap on this process (a subagent's room); 0 is a value.
     ...(opts.maxUsd !== undefined ? ['--max-budget-usd', String(opts.maxUsd)] : []),
+    ...lean,
     // Without it the stream's thinking blocks are empty (CLI 2.1.293: hidden flag).
     '--thinking-display', 'summarized',
   ];

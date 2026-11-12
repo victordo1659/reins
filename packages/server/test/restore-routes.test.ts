@@ -218,16 +218,14 @@ describe.skipIf(!git)('restore routes (real git)', () => {
     expect((await w.api('PUT', '/api/memory/folder', { body: { cwd: w.cwd, answer: 'maybe' } })).status).toBe(400);
   });
 
-  it('17: drafts from a chat and a note from a point reach the draft module', async () => {
+  it('17: a draft from a chat reaches the draft module; note drafts are gone', async () => {
     const { w, id } = await world([TURN], { memory: fakeMemory().factory });
     await job(w, id);
     const upTo = rowsOf(w, id).find((r) => r.type === 'point')!.seq;
     const a = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, upTo } });
     expect(a.status).toBe(200);
     expect(a.json.draft.body.from.chat).toBe(true);
-    const n = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, noteFrom: upTo } });
-    expect(n.status).toBe(200);
-    expect(n.json.draft.by).toBe('user');
+    expect((await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, noteFrom: upTo } })).status).toBe(400);
     expect((await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, upTo: 'x' } })).status).toBe(400);
   });
 });

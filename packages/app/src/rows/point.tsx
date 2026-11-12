@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import type { CheckResult, PointChoice, PointFile, PointRow } from '@reins/server/safety-types.js';
+import type { AutoJobRow } from '@reins/server/growth-types.js';
 import { showText } from '../../../core/src/display.js';
 import { get, put } from '../api.js';
 import { duration } from '../elapsed.js';
@@ -29,6 +30,12 @@ export const changedWords = (p: Pick<PointRow, 'files' | 'truncated'>): string =
   const more = p.files.length - LISTED;
   return `Changed ${plural(p.files.length)}: ${shown}${more > 0 ? `, and ${more} more` : ''}${p.truncated ? ', and more' : ''}`;
 };
+
+/** The mark under the job card: from the newest `auto_job` row of this point (a later `hid` row hides it). */
+export function autoMark(rows: LogRow[], pointId: string): 'noted' | 'hidden' | undefined {
+  const last = [...rows].reverse().find((r) => r.type === 'auto_job' && (r.data as AutoJobRow).point === pointId);
+  return last === undefined ? undefined : (last.data as AutoJobRow).hid ? 'hidden' : 'noted';
+}
 
 /** The point `pid` with the last choice about it and the last check that ran for it (a Run it check replaces the one the job ran). */
 export function foldPoint(rows: LogRow[], pid: string): (PointRow & { choice?: PointChoice }) | undefined {
@@ -88,7 +95,17 @@ function checkLine(p: PointRow & { choice?: PointChoice }, ctx: Ctx): ReactNode 
 
 /** The whole card, from the rows of the chat. A pure function of its inputs: the two bits of state live in `ShowOutput` and `SetCheck`. */
 export function cardView(row: LogRow, ctx: Ctx): ReactNode {
-  const p = foldPoint(ctx.sess.rows, (row.data as PointRow).id) ?? { ...(row.data as PointRow) };
+  const mark = autoMark(ctx.sess.rows, (row.data as PointRow).id);
+  return (
+    <>
+      {cardBody(row, ctx)}
+      {mark && <div className="pt-line"><span>{mark === 'noted' ? 'Noted in memory' : 'Note hidden: the job was restored'}</span></div>}
+    </>
+  );
+}
+
+function cardBody(row: LogRow, ctx: Ctx): ReactNode {
+  const p =foldPoint(ctx.sess.rows, (row.data as PointRow).id) ?? { ...(row.data as PointRow) };
   const act = ctx.act;
   const to = p.choice?.to;
   const canRestore = p.before !== undefined;
@@ -108,7 +125,6 @@ export function cardView(row: LogRow, ctx: Ctx): ReactNode {
         <div className="pt-line">
           <span>{to === 'kept' ? 'Kept' : 'Revising'} {clock(p.choice!.at)}</span>
           {to === 'kept' && <button type="button" onClick={() => act.saveChat?.(row.seq)}>Save as playbook</button>}
-          {to === 'kept' && <button type="button" onClick={() => act.noteFrom?.(row.seq)}>Remember something</button>}
           {changes}
           {canRestore && <details className="pt-more"><summary aria-label="More">...</summary>{restore}</details>}
         </div>

@@ -1,10 +1,10 @@
-// W4 D3b: the chat rows reach the Memory page and back, in the built app in headless Chromium, against a real server
+// W4 D3b, changed by W6-U: the chat rows reach the editor on the Playbooks rail, in the built app in headless Chromium, against a real server
 // with scripted engine turns and the fake memory backend. One server and one browser boot.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type Locator, type Page } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import type { Draft } from '../src/growth-types.js';
@@ -32,7 +32,7 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     await cleanup();
   }, T);
 
-  it('saves a run, makes a preference, reviews a draft, and comes back to the button; memory off hides the button', async () => {
+  it('saves a run into the editor, answers a suggested playbook row with Accept and Always, and a sent message has no preference button', async () => {
     const fake = fakeMemory({ packText: '' });
     store = openStore(':memory:');
     srv = await startServer({
@@ -58,9 +58,6 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-    const focused = (l: Locator) => l.evaluate((el) => (el as unknown as { matches(s: string): boolean }).matches(':focus'));
-    const sessions = page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Chats', exact: true });
-    const prefer = page.getByRole('button', { name: 'Make this a preference' });
     const load = async () => {
       await page.goto(srv!.url);
       await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
@@ -69,69 +66,72 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     };
     await load();
 
-    // 1. the receipt of the ended run: [Save as playbook] opens Memory, Drafts, on the draft
+    // 1. the receipt of the ended run: [Save as playbook] opens the editor over the Playbooks rail, on the draft; Escape closes it
     const save = page.getByRole('button', { name: 'Save as playbook' });
     await save.waitFor();
-    const mine = await save.getAttribute('data-seq');
     await save.click();
-    await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
-    expect(await page.getByRole('tab', { name: /^Drafts/ }).getAttribute('aria-selected')).toBe('true');
-    await page.getByRole('heading', { name: 'Draft playbook' }).waitFor();
+    const over = page.getByRole('dialog', { name: 'Suggested playbook' });
+    await over.getByRole('heading', { name: 'Draft playbook' }).waitFor();
+    expect(await page.getByRole('heading', { name: 'What Reins remembers' }).count()).toBe(0);
     const drafts = (await call('GET', `/api/drafts?cwd=${encodeURIComponent(folder)}`)).json.drafts as Draft[];
     expect(drafts.length).toBeGreaterThan(0);
-    // back: focus is on the button that opened it
-    await sessions.click();
-    await expect.poll(() => focused(page.locator(`button[data-grow="save"][data-seq="${mine}"]`))).toBe(true);
+    await page.keyboard.press('Escape');
+    await over.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Chats', exact: true }).click();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();   // Save as playbook took the pane to the Blocks tab
 
-    // 2. [Make this a preference] opens Preferences with the box filled; Add; back to the row; the next reply says 1 preference
-    await prefer.first().waitFor();
-    const seq = await prefer.first().getAttribute('data-seq');
-    await prefer.first().click();
-    expect(await page.getByRole('tab', { name: /^Preferences/ }).getAttribute('aria-selected')).toBe('true');
-    const box = page.getByRole('textbox', { name: 'Add a preference' });
-    await expect.poll(() => box.inputValue()).toBe(SAID);
-    const fromMessage = page.getByText('From your message. Change it if you like, then press Add.', { exact: true });
-    await fromMessage.waitFor();
-    expect(await page.getByRole('status').filter({ hasText: 'Added.' }).count()).toBe(0);
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
-    await page.getByRole('list', { name: 'Preferences' }).getByText(SAID).waitFor();
-    await page.getByRole('status').filter({ hasText: 'Added.' }).waitFor();
-    expect(await fromMessage.count()).toBe(0);
-    await sessions.click();
-    await expect.poll(() => focused(page.locator(`button[data-grow="prefer"][data-seq="${seq}"]`))).toBe(true);
+    // 2. spec 8: a message you sent has no button under it (the receipt's button, found above, proves the selector works)
     const field = page.getByRole('textbox', { name: 'Message' });
     await field.fill('and now the totals');
     await field.press('Enter');
-    await page.locator('.mem-row').filter({ hasText: '1 preference' }).first().waitFor();
+    await page.locator('.msg.user', { hasText: 'and now the totals' }).waitFor();
+    expect(await page.getByRole('button', { name: 'Make this a preference' }).count()).toBe(0);
+    expect(await page.locator('[data-grow="prefer"]').count()).toBe(0);
 
-    // 3. a draft row: [Review] opens that draft; back: focus is on [Review]
-    const note: Draft = { id: 'd_0000000b', store: 'fake-store', cwd: folder, by: 'agent', state: 'open', title: 'Rate limit', createdAt: 1, sessionId: id, body: { what: 'note', title: 'Rate limit', text: 'The API allows 50 calls a second.', agent: 'a1' } };
-    store.putDraft(note);
-    store.appendLog(id, { type: 'draft', data: { id: note.id, what: 'note', title: 'Rate limit', by: 'agent', agent: 'a1' } });
+    // 3. a suggested playbook row: one line with Accept, No and Always; Accept saves it and the line turns into Saved with Open
+    const runId = (store.readLog(id).find((r) => r.type === 'receipt') as { runId?: string }).runId!;
+    const mk = async (name: string) => {
+      const r = await call('POST', '/api/drafts', { cwd: folder, sessionId: id, runId });
+      expect(r.status).toBe(200);
+      expect((await call('PUT', `/api/drafts/${r.json.draft.id}`, { cwd: folder, name })).status).toBe(200);
+      store!.appendLog(id, { type: 'draft', data: { id: r.json.draft.id, what: 'workflow', title: name, by: 'auto' } });
+      return r.json.draft.id as string;
+    };
+    const first = await mk('alpha-flow');
+    const second = await mk('beta-flow');
+    const old = 'd_0000000b';
+    store.putDraft({ id: old, store: 'fake-store', cwd: folder, by: 'agent', state: 'open', title: 'Rate limit', createdAt: 1, sessionId: id, body: { what: 'note', title: 'Rate limit', text: 'The API allows 50 calls a second.', agent: 'a1' } });
+    store.appendLog(id, { type: 'draft', data: { id: old, what: 'note', title: 'Rate limit', by: 'agent', agent: 'a1' } });
     await load();
-    const review = page.locator('button[data-grow="draft"]');
-    const mineRow = page.locator('.row', { hasText: 'a1 proposed a note: Rate limit.' }).getByRole('button', { name: 'Review' });
-    await mineRow.waitFor();
-    expect(await review.count()).toBeGreaterThan(1);
-    const at = await mineRow.getAttribute('data-seq');
-    await mineRow.click();
-    await page.getByRole('heading', { name: 'Proposed note' }).waitFor();
-    await expect.poll(() => page.getByRole('textbox', { name: 'Title' }).inputValue()).toBe('Rate limit');
-    await sessions.click();
-    await expect.poll(() => focused(page.locator(`button[data-grow="draft"][data-seq="${at}"]`))).toBe(true);
-
-    // 4. memory off: the message button is gone (pair with step 2); on again: it is back
-    expect((await call('PUT', '/api/memory/settings', { key: 'memory.on', value: false })).status).toBe(200);
-    await page.getByRole('button', { name: 'Settings: Providers' }).click();
-    await page.getByRole('main', { name: 'Providers' }).waitFor();
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
-    await prefer.first().waitFor({ state: 'detached' });
-    expect(await prefer.count()).toBe(0);
-    expect((await call('PUT', '/api/memory/settings', { key: 'memory.on', value: true })).status).toBe(200);
-    await page.getByRole('button', { name: 'Settings: Providers' }).click();
-    await page.getByRole('main', { name: 'Providers' }).waitFor();
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
-    await prefer.first().waitFor();
+    const line = (words: string) => page.locator('.row', { hasText: words });
+    const alpha = line('Suggested playbook: alpha-flow.');
+    await alpha.waitFor();
+    expect(await alpha.innerText()).toMatch(/^Suggested playbook: alpha-flow\.\s+Accept\s+No\s+Always$/);
+    expect(await page.locator('[data-grow="draft"]').count()).toBe(0);   // no Review button any more
+    // the old note row is plain text with no button
+    const note = line('a1 proposed a note: Rate limit.');
+    await note.waitFor();
+    expect(await note.getByRole('button').count()).toBe(0);
+    await alpha.getByRole('button', { name: 'Accept', exact: true }).click();
+    const saved = line('Saved as playbook alpha-flow.');
+    await saved.waitFor();
+    expect(await saved.getByRole('button', { name: 'Open', exact: true }).count()).toBe(1);
+    expect(fs.existsSync(path.join(folder, '.reins', 'workflows', 'alpha-flow.reins.md'))).toBe(true);
+    await saved.getByRole('button', { name: 'Open', exact: true }).click();
+    await page.locator('.ebar b', { hasText: 'alpha-flow.reins.md' }).waitFor();
+    // Always saves this one and turns the switch on
+    await page.getByRole('button', { name: 'Chats', exact: true }).click();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    const beta = line('Suggested playbook: beta-flow.');
+    await beta.waitFor();
+    expect((await call('GET', `/api/drafts?cwd=${encodeURIComponent(folder)}`)).json.autoSave).toBe(false);
+    await beta.getByRole('button', { name: 'Always', exact: true }).click();
+    await line('Saved as playbook beta-flow.').waitFor();
+    await expect.poll(async () => (await call('GET', `/api/drafts?cwd=${encodeURIComponent(folder)}`)).json.autoSave).toBe(true);
+    expect(fs.existsSync(path.join(folder, '.reins', 'workflows', 'beta-flow.reins.md'))).toBe(true);
+    expect(store.getDraft(first)?.state).toBe('approved');
+    expect(store.getDraft(second)?.state).toBe('approved');
+    expect(store.getDraft(old)?.state).toBe('open');   // a stored note draft is never touched
     expect(errors).toEqual([]);
   }, T);
 });

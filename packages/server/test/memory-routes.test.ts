@@ -31,7 +31,7 @@ describe('GET /api/memory', () => {
     expect(r.status).toBe(200);
     expect(r.json.on).toBe(true);
     expect(r.json.backend).toEqual({ id: 'fake-memory', label: 'Fake memory' });
-    expect(r.json.core).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24 });
+    expect(r.json.core).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, auto: true, storeChats: true, autoCentsDay: 20, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, autoWaitMs: 2000, autoTimeoutMs: 90000 });
     expect(r.json.settings.map((s: { key: string; value: unknown }) => [s.key, s.value])).toEqual([['mode', 'a'], ['extra', false], ['program', '']]);
     expect(r.json.actions).toEqual([{ id: 'check', label: 'Check' }]);
     expect(r.json.lines).toEqual([{ text: 'Fake memory 1.0' }]);
@@ -225,7 +225,7 @@ const NOTES = [1, 2, 3].map((n) => ({ id: `k_${n}`, kind: 'alpha', title: `Note 
 const tidyKey = (store: string) => `growth.tidy.${createHash('sha256').update(store).digest('hex').slice(0, 12)}`;
 const seedUsage = (w: { store: Store }, store: string, at = Date.now() - 40 * DAY) =>
   w.store.touchUsage(store, NOTES.map((n) => ({ id: n.id, title: n.title })), at, 'seen');
-const hideDrafts = (w: { store: Store }, store: string) => w.store.listDrafts(store, ['open']).filter((d) => d.body.what === 'hide');
+const curatorRows = (w: { store: Store }, store: string) => w.store.listLedger(store, 50, 'curator');
 
 describe('preferences routes', () => {
   it('add, list (with max), edit, hide and show; a bad body or a key is 400; the next turn starts with the block', async () => {
@@ -269,14 +269,27 @@ describe('preferences routes', () => {
 });
 
 describe('tidy and ledger routes', () => {
-  it('tidy gives a report and a hide draft; a hide is in the ledger and its undo shows the note again; the undo of a gone note is 400 with the words', async () => {
+  it('tidy hides what it picked: a report and no draft, one curator hide row each, Undo shows a note again and keeps its usage', async () => {
     const { f, w, q } = await world({ items: [...NOTES] });
     seedUsage(w, 'fake-store');
     const t = await w.api('POST', '/api/memory/tidy', { body: { cwd: w.cwd } });
     expect(t.status).toBe(200);
     expect(t.json.tidy).toMatchObject({ checked: 3, proposed: 3 });
-    expect(t.json.draft.body.what).toBe('hide');
-    expect(t.json.draft.body.items).toHaveLength(3);
+    expect(t.json).not.toHaveProperty('draft');
+    expect(w.store.listDrafts('fake-store', ['open'])).toEqual([]);
+    const rows = (await w.api('GET', `/api/memory/ledger?cwd=${q}&by=curator`)).json.changes as Array<{ seq: number; op: string; id: string; by: string; draftId?: string; undone?: number }>;
+    expect(rows.map((r) => [r.op, r.id, r.by]).sort()).toEqual([['hide', 'k_1', 'curator'], ['hide', 'k_2', 'curator'], ['hide', 'k_3', 'curator']]);
+    expect(rows.some((r) => r.draftId !== undefined)).toBe(false);
+    expect(called(f, 'hide').map((c) => c.args.slice(1)).sort()).toEqual([['k_1', true], ['k_2', true], ['k_3', true]]);
+    const first = rows.find((r) => r.id === 'k_1')!;
+    expect((await w.api('POST', `/api/memory/ledger/${first.seq}/undo`, { body: { cwd: w.cwd } })).json).toEqual({});
+    expect(called(f, 'hide').at(-1)!.args.slice(1)).toEqual(['k_1', false]);
+    expect(w.store.listUsage('fake-store').find((u) => u.id === 'k_1')?.keptAt).toEqual(expect.any(Number));
+    expect(w.store.listUsage('fake-store').find((u) => u.id === 'k_2')?.keptAt).toBeUndefined();
+  });
+
+  it('a hide is in the ledger and its undo shows the note again; the undo of a gone note is 400 with the words', async () => {
+    const { f, w, q } = await world({ items: [...NOTES] });
     expect((await w.api('POST', '/api/memory/items/k_1/hide', { body: { cwd: w.cwd, hidden: true } })).status).toBe(200);
     const ledger = await w.api('GET', `/api/memory/ledger?cwd=${q}`);
     expect(ledger.json.changes).toHaveLength(1);
@@ -294,18 +307,18 @@ describe('tidy and ledger routes', () => {
 });
 
 describe('the auto tidy (G18)', () => {
-  it('a new session of a store with old usage makes one pass and one hide draft; the next session of the folder makes none; a backend that is not ready records no report and asks no note', async () => {
+  it('a new session of a store with old usage makes one pass and hides what it picked; the next session of the folder makes none; a backend that is not ready records no report and asks no note', async () => {
     const f = fakeMemory({ items: [...NOTES] });
     const w = await boot([TURN], { memory: f.factory });
     seedUsage(w, 'fake-store');
     await w.session();
-    await until(() => hideDrafts(w, 'fake-store').length === 1);
+    await until(() => curatorRows(w, 'fake-store').length === 3);
     const gets = called(f, 'get').length;
-    expect(gets).toBe(3);
+    expect(gets).toBe(6);   // three reads to confirm the picks, three more as each hide reads its note for the ledger row
     await w.session();
     // the second call finds a good report and answers before any backend call (no I/O between: it has settled when the request returned)
     expect(called(f, 'get')).toHaveLength(gets);
-    expect(hideDrafts(w, 'fake-store')).toHaveLength(1);
+    expect(curatorRows(w, 'fake-store')).toHaveLength(3);
     f.health = { ...f.health, state: 'stopped' };
     f.store = () => 'new-store';
     seedUsage(w, 'new-store');
@@ -317,7 +330,7 @@ describe('the auto tidy (G18)', () => {
     await new Promise((r) => setImmediate(r));
     expect(w.store.getSetting(tidyKey('new-store'))).toBeUndefined();
     expect(called(f, 'get')).toHaveLength(gets);
-    expect(hideDrafts(w, 'new-store')).toHaveLength(0);
+    expect(curatorRows(w, 'new-store')).toHaveLength(0);
   });
 });
 
@@ -337,6 +350,26 @@ describe('GET /api/memory/cost', () => {
     const closed = await w.post(other, 'close');
     expect(closed.status).toBe(200);
     expect((await w.api('GET', '/api/memory/cost')).json).toEqual({ tokens: 3000, usd: 0.006, sessions: 1, unpriced: 0 });
+  });
+});
+
+describe('GET /api/memory/ledger by (W6)', () => {
+  const seed = (w: { store: Store }, by: 'user' | 'auto') => w.store.addLedger({ at: Date.now(), store: 'fake-store', op: 'hide', id: `k_${by}`, title: `By ${by}`, by });
+
+  it('by=auto answers only the automatic rows; no by answers both', async () => {
+    const { w, q } = await world();
+    seed(w, 'user');
+    seed(w, 'auto');
+    const auto = await w.api('GET', `/api/memory/ledger?cwd=${q}&by=auto`);
+    expect(auto.status).toBe(200);
+    expect(auto.json.changes.map((c: { by: string }) => c.by)).toEqual(['auto']);
+    expect((await w.api('GET', `/api/memory/ledger?cwd=${q}`)).json.changes.map((c: { by: string }) => c.by).sort()).toEqual(['auto', 'user']);
+  });
+
+  it('a by that is not one of the five is 400 with the words', async () => {
+    const { w, q } = await world();
+    const r = await w.api('GET', `/api/memory/ledger?cwd=${q}&by=robot`);
+    expect([r.status, r.json.error]).toEqual([400, 'by must be one of: user, reins, draft, curator, auto.']);
   });
 });
 

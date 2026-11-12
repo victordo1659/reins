@@ -292,7 +292,7 @@ describe.skipIf(skip)('W5 shots', () => {
     await cards.first().scrollIntoViewIfNeeded();
     await p.shoot('11-restored');
 
-    // 13: Keep the second job and save the chat as a playbook
+    // 13: Keep the second job and save the chat as a playbook (W6-U: the editor opens over the Playbooks rail)
     await cards.nth(1).getByRole('button', { name: 'Keep', exact: true }).click();
     await cards.nth(1).getByText(/^Kept \d\d:\d\d/).waitFor();
     await cards.nth(1).getByRole('button', { name: 'Save as playbook', exact: true }).click();
@@ -304,7 +304,7 @@ describe.skipIf(skip)('W5 shots', () => {
     // 18: Memory page of the chat's folder, the folder question still open (nobody answered it)
     await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Memory', exact: true }).click();
     await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
-    await page.getByRole('tablist').getByRole('tab', { name: /^Notes/ }).click();   // the draft left the page on its Drafts tab
+    expect(await page.getByRole('tablist').count()).toBe(0);   // W6-U: the page has no tabs
     await page.getByRole('button', { name: 'Keep notes here' }).waitFor();
     await p.shoot('18-memory-folder-question');
 

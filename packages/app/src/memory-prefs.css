@@ -1,9 +1,3 @@
-.memp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line2); }
-.memp-tab { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 12px; color: var(--t2); cursor: pointer; }
-.memp-tab:hover { color: var(--t1); }
-.memp-tab[aria-selected="true"] { color: var(--t1); border-bottom-color: var(--mem); }
-.memp-tab:focus-visible { outline: 2px solid var(--t2); outline-offset: -2px; }
-.memp-panel { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
 .memp-prefs { display: grid; gap: 10px; align-content: start; }
 .memp-add { display: flex; gap: 8px; }
 .memp-add input { flex: 1; min-width: 0; }

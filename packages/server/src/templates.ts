@@ -1,6 +1,7 @@
 // Playbook templates (W5, 7.3) and the check mods' rules. Imports no `session.ts` or `workflow-files.ts`: `session.ts` imports this file.
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ExtractMod } from './extract.js';
 import { loadWorkflowText } from './run-cli.js';
 import type { LoadedMod, Mods } from './mods/types.js';
 import type { CheckRule, TemplateInfo } from './safety-types.js';
@@ -76,6 +77,25 @@ export function fillTemplate(text: string, o: { name?: string; task?: string; te
   }
   if (o.test !== undefined) set('test', JSON.stringify(o.test));
   return [lines[0]!, ...head, ...lines.slice(end)].join(eol);
+}
+
+const MAX_PROMPT = 8 * 1024;
+type ExtractFields = { order?: number; prompt?: string; hints?: string[]; refuse?: string[]; danger?: string[]; maxItems?: number };
+
+/** The enabled `extract` mod with the highest `order`, its prompt read now from a plain .md file of its folder (8 KB at most); undefined when there is none or the prompt cannot be read. */
+export function extractModOf(mods: Mods): ExtractMod | undefined {
+  const top = mods.registry.list<LoadedMod>('extract').map((m) => ({ m, f: (m.manifest ?? {}) as ExtractFields })).sort((a, b) => byOrder({ order: a.f.order ?? 0, id: a.m.id }, { order: b.f.order ?? 0, id: b.m.id })).pop();
+  if (!top) return undefined;
+  try {
+    const dir = fs.realpathSync(top.m.dir);
+    const file = fs.realpathSync(path.join(dir, String(top.f.prompt)));
+    const st = fs.statSync(file);
+    if (path.dirname(file) !== dir || !st.isFile() || st.size > MAX_PROMPT) return undefined;
+    const { f } = top;
+    return { id: top.m.id, generation: 0, prompt: fs.readFileSync(file, 'utf8'), hints: f.hints ?? [], refuse: f.refuse ?? [], danger: f.danger ?? [], maxItems: f.maxItems ?? 5 };
+  } catch {
+    return undefined;
+  }
 }
 
 /** The registry's `check` entries, by `order` then id: what `detectCheck` and `pinsFor` take. */

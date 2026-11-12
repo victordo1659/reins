@@ -11,6 +11,7 @@ import activate, { knowlBackend, ownKnowlHooks } from '../src/mods/memory-knowl/
 import type { MemoryBackend, MemoryHost } from '../src/mods/types.js';
 import { PACK_DIR, packMods } from '../../core/test/pack.js';
 import { checkReal } from './knowl-env.js';
+import { fakeMemory } from './memory-fake.js';
 
 // Every shell line the backend runs goes through exec: the real one still runs, the calls are recorded.
 vi.mock('node:child_process', async (orig) => {
@@ -766,5 +767,81 @@ describe('15 W5 B1: the folder it would create, and tool words', () => {
     await ready(w, project());
     expect(w.backend.toolText?.('knowl', 'knowl_drift')).toBe(first);
     expect(w.backend.toolText?.('claude_ai_knowl', 'knowl_drift')).toBeUndefined();
+  });
+});
+
+describe('16 W6 A5: user words, keyed notes, the not-by-Reins list', () => {
+  const noteW = { purpose: 'note' as const, title: 'Port is 8080', text: 'The dev server listens on 8080.', by: { session: 's1' } };
+  const stored = text('Successfully stored fact n1 (x)');
+  it("a user's words are user_stated", async () => {
+    const w = world({ answers: { knowl_store: [stored] } });
+    await w.backend.write({ cwd: project() }, { ...noteW, inferred: false });
+    expect(w.calls[0]!.arguments.provenance).toBe('user_stated');
+  });
+  it('an AI note stays inferred', async () => {
+    const w = world({ answers: { knowl_store: [stored] } });
+    await w.backend.write({ cwd: project() }, { ...noteW, inferred: true });
+    expect(w.calls[0]!.arguments.provenance).toBe('inferred');
+  });
+  it('a keyed note supersedes the earlier one and answers replaced', async () => {
+    const w = world({ answers: { knowl_query: [text([row('prev1', 'project')])], knowl_store: [stored] } });
+    expect(await w.backend.write({ cwd: project() }, { ...noteW, inferred: true, key: 'port' })).toEqual({ id: 'n1', kind: 'fact', replaced: 'prev1' });
+    expect(w.calls[0]).toMatchObject({ name: 'knowl_query', arguments: { tags: ['reins', 'key:port'], limit: 1 } });
+    expect(w.calls[1]!.arguments).toMatchObject({ supersedes: 'prev1', conflictKey: 'reins/port', conflictExclusive: true, tags: ['reins', 'session:s1', 'key:port'] });
+    const none = world({ answers: { knowl_query: [text([])], knowl_store: [stored] } });
+    expect(await none.backend.write({ cwd: project() }, { ...noteW, inferred: true, key: 'port' })).toEqual({ id: 'n1', kind: 'fact' });
+    expect(none.calls[1]!.arguments).not.toHaveProperty('supersedes');
+  });
+  it('an outcome with a key and no workflow is tagged key and not playbook:undefined', async () => {
+    const w = world({ answers: { knowl_query: [text([])], knowl_store: [text('Successfully stored state o1 (x)')] } });
+    await w.backend.write({ cwd: project() }, { purpose: 'outcome', title: 'job', text: 'It ran.', inferred: true, key: 'job-7', by: { session: 's1' } });
+    expect(w.calls[0]).toMatchObject({ arguments: { tags: ['reins', 'key:job-7'] } });
+    expect(w.calls[1]!.arguments.conflictKey).toBe('reins/job-7');
+    expect(w.calls[1]!.arguments.tags).toEqual(['reins', 'session:s1', 'key:job-7']);
+    expect(JSON.stringify(w.calls)).not.toContain('undefined');
+  });
+  it('a list with no byReins asks for Math.min(25, limit) and keeps every item; byReins true filters by tag', async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({ ...row(`r${i}`, 'project'), tags: i < 2 ? [] : ['reins'] }));
+    const w = world({ answers: { knowl_query: [text(rows)] } });
+    const scope = { cwd: project() };
+    const got = await w.backend.list(scope, { limit: 7 });
+    expect(w.calls[0]!.arguments.limit).toBe(7);
+    expect(w.calls[0]!.arguments).not.toHaveProperty('tags');
+    expect(got.length).toBeGreaterThan(2);   // the stub ignores limit; nothing is dropped by tag
+    await w.backend.list(scope, { limit: 99 });
+    expect(w.calls[1]!.arguments.limit).toBe(25);
+    const was = await w.backend.list(scope, { byReins: false, limit: 7 });   // false is no filter any more
+    expect(w.calls[2]!.arguments.limit).toBe(7);
+    expect(was.length).toBeGreaterThan(2);
+    const by = await w.backend.list(scope, { byReins: true, limit: 25 });
+    expect(by.length).toBeGreaterThan(0);   // the stub ignores limit; Knowl itself cuts to 25
+    expect(w.calls[3]!.arguments).toMatchObject({ tags: ['reins'], limit: 25 });
+  });
+});
+describe('17 W6 A5: the fake backend', () => {
+  const w = { purpose: 'note' as const, title: 'T', text: 'x', inferred: true, by: { session: 's1' } };
+  const scope = { cwd: 'x' };
+  it('a second write with the same key answers replaced', async () => {
+    const fake = fakeMemory();
+    const b = fake.factory({} as never);
+    expect(await b.write(scope, { ...w, key: 'k' })).toEqual({ id: 'n_1', kind: 'alpha' });
+    expect(await b.write(scope, { ...w, key: 'k' })).toEqual({ id: 'n_1', kind: 'alpha', replaced: 'n_1' });
+    expect(fake.writes.map((x) => x.key)).toEqual(['k', 'k']);
+  });
+  it('a hidden item leaves recall', async () => {
+    const fake = fakeMemory({ items: [{ id: 'a', kind: 'alpha', title: 'A', text: 'a', own: true }] });
+    const b = fake.factory({} as never);
+    const sig = new AbortController().signal;
+    expect((await b.recall(scope, { text: 'a', limit: 5 }, sig)).map((i) => i.id)).toEqual(['a']);
+    await b.hide(scope, 'a', true);
+    expect(await b.recall(scope, { text: 'a', limit: 5 }, sig)).toEqual([]);
+    expect(await b.list(scope, { limit: 5 })).toEqual([]);
+    expect((await b.list(scope, { limit: 5, hidden: true })).map((i) => i.id)).toEqual(['a']);
+  });
+  it('list keeps only byReins items for true; no byReins lists every item', async () => {
+    const fake = fakeMemory({ items: [{ id: 'a', kind: 'alpha', title: 'A', text: 'a', own: true, byReins: true }, { id: 'b', kind: 'alpha', title: 'B', text: 'b', own: true }] });
+    const b = fake.factory({} as never);
+    expect((await b.list(scope, { limit: 5, byReins: true })).map((i) => i.id)).toEqual(['a']);
+    expect((await b.list(scope, { limit: 5 })).map((i) => i.id)).toEqual(['a', 'b']);
   });
 });

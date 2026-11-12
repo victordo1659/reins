@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseWorkflow, type RunSnapshot } from '@reins/core';
 import { createDrafts } from '../src/drafts.js';
 import { folderKey, type Draft, type DraftFail, type DraftRow, type GrowthMemory } from '../src/growth-types.js';
+import { offered, toolSpecs } from '../src/loop/tools.js';
 import { KEY_IN_WORKFLOW, Redactor } from '../src/secrets.js';
 import { openStore } from '../src/store.js';
 import { usePack } from './pack-helper.js';
@@ -42,7 +43,7 @@ const fakeMemory = (state: { on: boolean; keys?: Record<string, string>; fns: Fn
   } as unknown as GrowthMemory;
 };
 
-interface Over { id?: string; text?: string; status?: string; results?: Array<{ exitCode: number }>; file?: string; draftRuns?: boolean; memory?: boolean | 'none'; session?: string; at?: number; redact?: boolean }
+interface Over { id?: string; text?: string; status?: string; results?: Array<{ exitCode: number }>; file?: string; draftRuns?: boolean; autoSave?: boolean; memory?: boolean | 'none'; session?: string; at?: number; redact?: boolean }
 function setup(over: Over = {}) {
   const store = openStore(':memory:');
   const mem = { on: over.memory !== false, keys: {} as Record<string, string>, fns: {} as Fns };
@@ -59,6 +60,7 @@ function setup(over: Over = {}) {
   store.saveSnapshot(id, snap);
   store.appendLog(session, { type: 'receipt', runId: id, data: { ...RECEIPT, status: over.status ?? FINISHED } });
   if (over.draftRuns === false) store.putSetting('memory.draftRuns', false);
+  if (over.autoSave !== undefined) store.putSetting('drafts.autoSave', over.autoSave);
   return { store, d, mem, open, t, id, session };
 }
 type S = ReturnType<typeof setup>;
@@ -116,9 +118,7 @@ describe('step 0 changes nothing', () => {
     const before = snapshot(s, a.id);
     expect(fail(await s.d.decide(a.id, path.join(tmp, 'c'), 'approved'))).toEqual({ error: 'cwd must be the folder of an open session.', code: 400 });
     expect(fail(await s.d.decide(a.id, B, 'approved'))).toEqual({ error: 'No such draft.', code: 404 });
-    s.mem.on = false;
-    expect(fail(await s.d.decide(note.id, A, 'approved'))).toEqual({ error: 'Memory is off. Turn it on in Settings.', code: 400 });
-    s.mem.on = true;
+    expect(fail(await s.d.decide(note.id, A, 'approved'))).toEqual({ error: 'No such draft.', code: 404 });
     expect(snapshot(s, a.id)).toBe(before);
     expect(snapshot(s, note.id)).toContain('"state":"open"');
     made(await s.d.change(a.id, A, { text: 'not a playbook' }));
@@ -159,13 +159,11 @@ describe('B1 a change that lands during a decide', () => {
 
   it('two decides at once: exactly one applies', async () => {
     const s = setup();
-    const remember = vi.fn(async () => ({ id: 'n9', kind: 'k' }));
-    s.mem.fns.remember = remember;
-    s.store.putDraft(noteDraft({}, { agent: 'a1' }));
-    const both = await Promise.all([s.d.decide('d_00000001', A, 'approved'), s.d.decide('d_00000001', A, 'approved')]);
+    const a = await make(s);
+    const both = await Promise.all([s.d.decide(a.id, A, 'approved'), s.d.decide(a.id, A, 'approved')]);
     expect(both.filter((x) => 'draft' in x)).toHaveLength(1);
     expect(both.filter((x) => 'error' in x)).toEqual([{ error: 'This draft was already decided.', code: 409 }]);
-    expect(remember).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(target(A, 'add-csv-export'))).toBe(true);
   });
 });
 
@@ -234,12 +232,37 @@ describe('auto draft (G6)', () => {
     return { s, r, log };
   };
 
-  it('the passing base makes one draft and one row', async () => {
+  it('auto fromRun with the switch off (the default) makes one open draft, one row without saved, and no file', async () => {
     const { s, r, log } = await base({});
     expect(made(r)).toMatchObject({ by: 'auto', state: 'open' });
     expect(s.store.countDrafts('k')).toBe(1);
     expect(log).toHaveBeenCalledTimes(1);
-    expect(log.mock.calls[0]).toEqual(['draft', expect.objectContaining({ what: 'workflow', by: 'auto', title: 'add-csv-export' })]);
+    expect(log.mock.calls[0]).toEqual(['draft', { id: made(r).id, what: 'workflow', title: 'add-csv-export', by: 'auto' }]);
+    expect(fs.existsSync(path.join(A, '.reins', 'workflows'))).toBe(false);
+  });
+
+  it('auto fromRun with the switch on writes the file, the draft is approved, and the row has saved', async () => {
+    const { s, r, log } = await base({ autoSave: true });
+    expect(made(r)).toMatchObject({ by: 'auto', state: 'approved' });
+    expect(s.store.getDraft(made(r).id)?.state).toBe('approved');
+    expect(fs.existsSync(target(A, 'add-csv-export'))).toBe(true);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]).toEqual(['draft', { id: made(r).id, what: 'workflow', title: 'add-csv-export', by: 'auto', saved: target(A, 'add-csv-export') }]);
+  });
+
+  it('with the switch on and a name clash the draft stays open and the row has no saved', async () => {
+    const s = setup({ autoSave: true });
+    fs.mkdirSync(path.dirname(target(A, 'add-csv-export')), { recursive: true });
+    const log = noRow();
+    // the run names its file after the stem; plant a different file at the name the draft will get, after the name is picked
+    const real = fs.existsSync;
+    const spy = vi.spyOn(fs, 'existsSync').mockImplementation((p) => (String(p) === target(A, 'add-csv-export') ? false : real(p)));
+    fs.writeFileSync(target(A, 'add-csv-export'), 'something else');
+    const r = await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'auto', log });
+    spy.mockRestore();
+    expect(made(r).state).toBe('open');
+    expect(fs.readFileSync(target(A, 'add-csv-export'), 'utf8')).toBe('something else');
+    expect(log.mock.calls[0]![1]).not.toHaveProperty('saved');
   });
 
   it.each<[string, Over]>([
@@ -291,9 +314,8 @@ describe('hand mode', () => {
 });
 
 describe('no memory', () => {
-  it('keys are the folder key, noteOn is false, and a workflow draft works end to end', async () => {
+  it('keys are the folder key, and a workflow draft works end to end', async () => {
     const s = setup({ memory: 'none' });
-    expect(s.d.noteOn()).toBe(false);
     const a = await make(s);
     expect(a.store).toBe(folderKey(A));
     expect(made(await s.d.decide(a.id, A, 'approved')).state).toBe('approved');
@@ -351,197 +373,123 @@ const hideDraft = (over: Partial<Draft> = {}): Draft => ({
   ] }, ...over,
 });
 const stateOf = (s: S, id: string) => s.store.getDraft(id)?.state;
+const wfDraft = (i: number): Draft => ({
+  id: `d_${i.toString(16).padStart(8, '0')}`, store: 'k', cwd: A, by: 'user', state: 'open', title: `w${i}`, createdAt: 1, sessionId: 's1',
+  body: { what: 'workflow', from: { sessionId: 's1', runId: 'gone', status: 'stopped', workflow: 'sample' }, name: `w${i}`, scope: 'project', task: '', keep: [] },
+});
 
-describe('approve a note (test 6)', () => {
-  it('calls remember once with the note purpose; approved says Saved to memory', async () => {
+describe('stored note and hide drafts (test 3)', () => {
+  it('are not listed; get, change and decide answer 404 and call no hide or remember', async () => {
     const s = setup();
     const remember = vi.fn(async () => ({ id: 'n9', kind: 'k' }));
-    s.mem.fns.remember = remember;
-    s.store.putDraft(noteDraft({}, { agent: 'a1' }));
-    const r = made(await s.d.decide('d_00000001', A, 'approved'));
-    expect(r).toMatchObject({ state: 'approved', words: 'Saved to memory.' });
-    expect(remember).toHaveBeenCalledTimes(1);
-    expect(remember).toHaveBeenCalledWith(A, { purpose: 'note', title: 'T', text: 'x', inferred: true, by: { session: 's1', agent: 'a1' } }, { by: 'draft', draftId: 'd_00000001' });
-  });
-
-  it.each([
-    ['skipped', { skipped: 'This Knowl has no kind for notes.' }, 'This Knowl has no kind for notes.'],
-    ['error', { error: 'Memory is off. Turn it on in Settings.' }, 'Memory is off. Turn it on in Settings.'],
-  ])('%s keeps the draft open with the words', async (_n, answer, words) => {
-    const s = setup();
-    s.mem.fns.remember = vi.fn(async () => answer);
-    s.store.putDraft(noteDraft());
-    const r = made(await s.d.decide('d_00000001', A, 'approved'));
-    expect(r).toMatchObject({ state: 'open', words });
-  });
-});
-
-describe('approve a hide draft (test 7)', () => {
-  it('hides the picked, keeps the unpicked, and says so', async () => {
-    const s = setup();
     const hide = vi.fn(async () => undefined);
-    const keepUsage = vi.fn(async () => undefined);
+    s.mem.fns.remember = remember;
     s.mem.fns.hide = hide;
-    s.mem.fns.keepUsage = keepUsage;
-    s.store.putDraft(hideDraft());
-    const r = made(await s.d.decide('d_00000002', A, 'approved'));
-    expect(r).toMatchObject({ state: 'approved', words: 'Hid 2 notes.' });
-    expect(hide.mock.calls).toEqual([[A, 'n1', true, { by: 'curator', draftId: 'd_00000002' }], [A, 'n2', true, { by: 'curator', draftId: 'd_00000002' }]]);
-    expect(keepUsage.mock.calls).toEqual([[A, ['n3']]]);
-  });
-
-  it('one hide failing is still approved, naming it', async () => {
-    const s = setup();
-    s.mem.fns.hide = vi.fn(async (_c: string, id: string) => (id === 'n2' ? 'Gone.' : undefined));
-    s.mem.fns.keepUsage = vi.fn(async () => undefined);
-    s.store.putDraft(hideDraft());
-    const r = made(await s.d.decide('d_00000002', A, 'approved'));
-    expect(r).toMatchObject({ state: 'approved', words: 'Hid 1 of 2. Not hidden: T2: Gone.' });
-  });
-
-  it('discard keeps every note and calls keepUsage with all ids; a note draft discard calls none', async () => {
-    const s = setup();
-    const keepUsage = vi.fn(async () => undefined);
-    s.mem.fns.keepUsage = keepUsage;
-    s.store.putDraft(hideDraft());
     s.store.putDraft(noteDraft());
-    expect(made(await s.d.decide('d_00000002', A, 'discarded')).state).toBe('discarded');
-    expect(keepUsage.mock.calls).toEqual([[A, ['n1', 'n2', 'n3']]]);
-    made(await s.d.decide('d_00000001', A, 'discarded'));
-    expect(keepUsage).toHaveBeenCalledTimes(1);
+    s.store.putDraft(hideDraft());
+    const a = await make(s);
+    const listed = (await s.d.list(A)) as { drafts: Draft[] };
+    expect(listed.drafts.map((x) => x.id)).toEqual([a.id]);
+    for (const id of ['d_00000001', 'd_00000002']) {
+      expect(fail(await s.d.get(id, A))).toEqual({ error: 'No such draft.', code: 404 });
+      expect(fail(await s.d.change(id, A, { text: 'x' }))).toEqual({ error: 'No such draft.', code: 404 });
+      expect(fail(await s.d.decide(id, A, 'approved'))).toEqual({ error: 'No such draft.', code: 404 });
+      expect(fail(await s.d.decide(id, A, 'discarded'))).toEqual({ error: 'No such draft.', code: 404 });
+      expect(stateOf(s, id)).toBe('open');
+    }
+    expect(remember).not.toHaveBeenCalled();
+    expect(hide).not.toHaveBeenCalled();
   });
-});
 
-describe('a throw in the write (test 8)', () => {
-  it('puts the draft back to open with the words', async () => {
+  it('open note drafts do not count toward the 20 cap (20 of them, still room); 20 workflow drafts do', async () => {
     const s = setup();
-    s.mem.fns.remember = vi.fn(async () => { throw new Error('boom'); });
-    s.store.putDraft(noteDraft());
-    const r = made(await s.d.decide('d_00000001', A, 'approved'));
-    expect(r).toMatchObject({ state: 'open', words: 'Approval failed: boom.' });
-    s.mem.fns.remember = vi.fn(async () => ({ id: 'n1', kind: 'k' }));
-    expect(made(await s.d.decide('d_00000001', A, 'approved')).state).toBe('approved');
+    for (let i = 0; i < 20; i++) s.store.putDraft(noteDraft({ id: `d_1${String(i).padStart(7, '0')}` }));
+    expect(made(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'user' })).state).toBe('open');
+    for (let i = 0; i < 19; i++) s.store.putDraft(wfDraft(i));
+    expect(fail(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'user' })).error).toContain('20');
+    expect(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'auto' })).toBeUndefined();
+  });
+
+  it('list answers autoSave: false by default, true once the switch is on', async () => {
+    const s = setup();
+    expect(await s.d.list(A)).toEqual({ drafts: [], autoSave: false });
+    s.store.putSetting('drafts.autoSave', true);
+    expect(await s.d.list(A)).toEqual({ drafts: [], autoSave: true });
   });
 });
 
 describe('caps (test 10)', () => {
-  const seed = (s: S, n: number, by: 'user' | 'agent') => {
-    for (let i = 0; i < n; i++) s.store.putDraft(noteDraft({ id: `d_${by === 'agent' ? 'a' : 'b'}${String(i).padStart(7, '0')}`.replace('d_a', 'd_0').replace('d_b', 'd_1'), by }));
-  };
-
   it('20 open drafts refuse the 21st; an auto call gets undefined; one discard makes room', async () => {
     const s = setup();
-    seed(s, 20, 'user');
+    for (let i = 0; i < 20; i++) s.store.putDraft(wfDraft(i));
     const f = fail(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'user' }));
     expect(f.error).toContain('20');
     expect(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'auto' })).toBeUndefined();
     expect(s.store.countDrafts('k')).toBe(20);
-    s.mem.fns.keepUsage = vi.fn();
     made(await s.d.decide(s.store.listDrafts('k', ['open'])[0]!.id, A, 'discarded'));
     expect(made(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'user' })).state).toBe('open');
   });
+});
 
-  const TOO_MANY = 'Too many notes are waiting for the user. Ask them to look at Drafts.';
-  it('10 open agent drafts refuse a note; 9 take one', async () => {
-    const s = setup();
-    const log = noRow();
-    seed(s, 9, 'agent');
-    const ok = await s.d.proposeNote({ sessionId: 's1', cwd: A, title: 't', text: 'x', log });
-    expect(ok.isError).toBeUndefined();
-    const no = await s.d.proposeNote({ sessionId: 's1', cwd: A, title: 't', text: 'x', log });
-    expect(no).toEqual({ words: TOO_MANY, isError: true });
-    expect(s.store.countDrafts('k', 'agent')).toBe(10);
-  });
-
-  it('two parallel proposals at 9 make exactly one draft', async () => {
-    const s = setup();
-    seed(s, 9, 'agent');
-    const log = noRow();
-    const both = await Promise.all([1, 2].map(() => s.d.proposeNote({ sessionId: 's1', cwd: A, title: 't', text: 'x', log })));
-    expect(both.filter((x) => !x.isError)).toHaveLength(1);
-    expect(s.store.countDrafts('k', 'agent')).toBe(10);
-    expect(log).toHaveBeenCalledTimes(1);
+describe('no Remember tool (break-it 8)', () => {
+  it('toolSpecs never lists Remember, even when asked for it', () => {
+    const names = (toolSpecs as (p: NodeJS.Platform, o?: unknown) => Array<{ name: string }>)(process.platform, { propose: true }).map((t) => t.name);
+    expect(names.length).toBeGreaterThan(0);
+    expect(names).not.toContain('Remember');
+    expect((offered as (p: NodeJS.Platform, o?: unknown) => Array<{ name: string }>)(process.platform, { propose: true }).map((t) => t.name)).not.toContain('Remember');
   });
 });
 
-describe('proposeNote (test 11)', () => {
-  const ask = (s: S, title: string, text: string, extra: { agent?: string } = {}) => {
-    const log = noRow();
-    return s.d.proposeNote({ sessionId: 's1', cwd: A, title, text, ...extra, log }).then((r) => ({ r, log }));
-  };
-
-  it('memory on makes a note draft and one row; noteOn follows memory', async () => {
-    const s = setup();
-    expect(s.d.noteOn()).toBe(true);
-    const { r, log } = await ask(s, ' Title ', ' body ', { agent: 'a1' });
-    expect(r.isError).toBeUndefined();
-    const id = /\((d_[0-9a-f]{8})\)/.exec(r.words)?.[1];
-    expect(r.words).toBe(`Proposed as a draft (${id}). The user will review it.`);
-    expect(s.store.getDraft(id!)).toMatchObject({ by: 'agent', state: 'open', title: 'Title', sessionId: 's1', cwd: A, store: 'k', body: { what: 'note', title: 'Title', text: 'body', agent: 'a1' } });
-    expect(log.mock.calls).toEqual([['draft', { id, what: 'note', title: 'Title', by: 'agent', agent: 'a1' }]]);
-    s.mem.on = false;
-    expect(s.d.noteOn()).toBe(false);
-  });
-
-  it('N8: memory on but no memory mod installed: not offered, and a proposal is refused', async () => {
-    const store = openStore(':memory:');
-    const mk = (installed: boolean) => createDrafts({ store, home, memory: fakeMemory({ on: true, fns: {} }), installed: () => installed, openCwds: () => [A] });
-    expect(mk(true).noteOn()).toBe(true);
-    const none = mk(false);
-    expect(none.noteOn()).toBe(false);
-    expect(await none.proposeNote({ sessionId: 's1', cwd: A, title: 't', text: 'x', log: noRow() })).toEqual({ words: 'Memory is off.', isError: true });
-    expect(store.countDrafts('k')).toBe(0);
-  });
-
-  it('memory off and no memory refuse with Memory is off.', async () => {
-    const off = setup({ memory: false });
-    expect((await ask(off, 't', 'x')).r).toEqual({ words: 'Memory is off.', isError: true });
-    const none = setup({ memory: 'none' });
-    expect((await ask(none, 't', 'x')).r).toEqual({ words: 'Memory is off.', isError: true });
-    expect(off.store.countDrafts('k')).toBe(0);
-  });
-
-  it('a key in the raw title or text, an empty title, a long text are refused and nothing is stored', async () => {
-    const s = setup({ redact: true });
-    const key = 'That text holds a saved key, so it was not proposed.';
-    expect((await ask(s, `a ${KEY}`, 'x')).r).toEqual({ words: key, isError: true });
-    expect((await ask(s, 't', `a ${KEY}`)).r).toEqual({ words: key, isError: true });
-    expect((await ask(s, '  ', 'x')).r.isError).toBe(true);
-    expect((await ask(s, 't', 'x'.repeat(2_001))).r.isError).toBe(true);
-    expect((await ask(s, 't'.repeat(201), 'x')).r.isError).toBe(true);
-    expect(s.store.countDrafts('k')).toBe(0);
-    expect((await ask(s, 't'.repeat(200), 'x'.repeat(2_000))).r.isError).toBeUndefined();
-    expect(s.store.countDrafts('k')).toBe(1);
-  });
-});
-
-describe('tidy (test 15)', () => {
+describe('tidy hides (test 2)', () => {
   const report = (at: number, over: Partial<{ skipped: string; proposed: number }> = {}) => ({ at, ms: 5, checked: 2, stale: 2, proposed: over.proposed ?? 2, ...(over.skipped ? { skipped: over.skipped } : {}) });
   const items = [{ id: 'n1', kind: 'k', title: 'T1', why: 'Not used for 40 days', pick: true }, { id: 'n2', kind: 'k', title: 'T2', why: 'Not used for 40 days', pick: true }];
   const withUsage = (over: Over = {}) => {
     const s = setup(over);
     s.store.touchUsage('k', [{ id: 'n1', title: 'T1' }, { id: 'n2', title: 'T2' }], 1, 'seen');
     const tidy = vi.fn(async () => ({ report: report(s.t.at), items }));
+    const hide = vi.fn(async (_c: string, _id: string, _h: boolean, _o: unknown): Promise<string | undefined> => undefined);
     s.mem.fns.tidy = tidy;
-    return { s, tidy };
+    s.mem.fns.hide = hide;
+    return { s, tidy, hide };
   };
   const HOUR = 3_600_000;
+  const CURATOR = { by: 'curator' };
 
-  it('a due pass makes one hide draft; a second within the hours is undefined; after them it replaces the draft', async () => {
-    const { s, tidy } = withUsage();
-    const first = (await s.d.tidy(A, { auto: true })) as { tidy: { proposed: number }; draft: Draft };
+  it('a due pass hides each item as the curator, makes no draft; a second within the hours is undefined', async () => {
+    const { s, tidy, hide } = withUsage();
+    const first = (await s.d.tidy(A, { auto: true })) as { tidy: { proposed: number }; draft?: Draft };
     expect(first.tidy.proposed).toBe(2);
-    expect(first.draft).toMatchObject({ by: 'curator', state: 'open', title: 'Hide 2 notes not used lately', store: 'k', cwd: A });
-    expect(first.draft.body).toMatchObject({ what: 'hide', items });
+    expect(first.draft).toBeUndefined();
     expect(tidy).toHaveBeenCalledWith(A, { auto: true });
+    expect(hide.mock.calls).toEqual([[A, 'n1', true, CURATOR], [A, 'n2', true, CURATOR]]);
+    expect(s.store.countDrafts('k')).toBe(0);
     s.t.at += HOUR;
     expect(await s.d.tidy(A, { auto: true })).toBeUndefined();
     expect(tidy).toHaveBeenCalledTimes(1);
     s.t.at += 24 * HOUR;
-    const second = (await s.d.tidy(A, { auto: true })) as { draft: Draft };
+    await s.d.tidy(A, { auto: true });
     expect(tidy).toHaveBeenCalledTimes(2);
-    expect(s.store.getDraft(first.draft.id)).toMatchObject({ state: 'discarded', words: 'Replaced by a newer tidy pass.' });
-    expect(s.store.listDrafts('k', ['open']).map((x) => x.id)).toEqual([second.draft.id]);
+    expect(hide).toHaveBeenCalledTimes(4);
+  });
+
+  it('a hide that throws or refuses does not stop the others and the pass still answers', async () => {
+    const { s, hide } = withUsage();
+    hide.mockImplementation(async (_c, id) => { if (id === 'n1') throw new Error('boom'); return undefined; });
+    const r = (await s.d.tidy(A, { auto: false })) as { tidy: { proposed: number } };
+    expect(r.tidy.proposed).toBe(2);
+    expect(hide.mock.calls.map((c) => c[1])).toEqual(['n1', 'n2']);
+    hide.mockClear();
+    s.t.at += 25 * HOUR;
+    hide.mockImplementation(async (_c, id) => (id === 'n1' ? 'Gone.' : undefined));
+    await s.d.tidy(A, { auto: false });
+    expect(hide.mock.calls.map((c) => c[1])).toEqual(['n1', 'n2']);
+  });
+
+  it('an old open hide draft is left as it was', async () => {
+    const { s } = withUsage();
+    s.store.putDraft(hideDraft());
+    await s.d.tidy(A, { auto: false });
+    expect(stateOf(s, 'd_00000002')).toBe('open');
   });
 
   it('auto is undefined with no usage rows, memory off, no memory (present case: the base above)', async () => {
@@ -553,10 +501,12 @@ describe('tidy (test 15)', () => {
     expect(await off.s.d.tidy(A, { auto: true })).toBeUndefined();
     expect(none.tidy).not.toHaveBeenCalled();
     expect(off.tidy).not.toHaveBeenCalled();
+    expect(none.hide).not.toHaveBeenCalled();
+    expect(off.hide).not.toHaveBeenCalled();
   });
 
-  it('a pass in flight: auto answers undefined, a manual call awaits the same pass', async () => {
-    const { s, tidy } = withUsage();
+  it('a pass in flight: auto answers undefined, a manual call awaits the same pass, the items are hidden once', async () => {
+    const { s, tidy, hide } = withUsage();
     let release!: () => void;
     tidy.mockImplementation(() => new Promise((res) => { release = () => res({ report: report(s.t.at), items }); }));
     const a = s.d.tidy(A, { auto: true });
@@ -565,24 +515,24 @@ describe('tidy (test 15)', () => {
     const m = s.d.tidy(A, { auto: false });
     await new Promise((res) => setTimeout(res, 0)); // let the manual call reach the pass in flight
     release();
-    const [ra, rm] = (await Promise.all([a, m])) as Array<{ draft: Draft }>;
+    const [ra, rm] = (await Promise.all([a, m])) as Array<{ tidy: { at: number } }>;
     expect(tidy).toHaveBeenCalledTimes(1);
-    expect(rm.draft.id).toBe(ra.draft.id);
-    expect(s.store.countDrafts('k')).toBe(1);
+    expect(rm.tidy.at).toBe(ra.tidy.at);
+    expect(hide).toHaveBeenCalledTimes(2);
   });
 
-  it('a skipped report is saved and shown but does not reset the hours; a good one does', async () => {
-    const { s, tidy } = withUsage();
+  it('a skipped report is saved and shown, hides nothing and does not reset the hours; a good one does', async () => {
+    const { s, tidy, hide } = withUsage();
     expect((await s.d.list(A) as { tidy?: unknown }).tidy).toBeUndefined();
     tidy.mockResolvedValueOnce({ report: report(s.t.at, { skipped: 'Memory was not ready.', proposed: 0 }), items: [] });
-    const r = (await s.d.tidy(A, { auto: false })) as { tidy: { skipped?: string }; draft?: Draft };
+    const r = (await s.d.tidy(A, { auto: false })) as { tidy: { skipped?: string } };
     expect(r.tidy.skipped).toBe('Memory was not ready.');
-    expect(r.draft).toBeUndefined();
+    expect(hide).not.toHaveBeenCalled();
     expect((await s.d.list(A) as { tidy?: { skipped?: string } }).tidy?.skipped).toBe('Memory was not ready.');
     s.t.at += HOUR;
-    const good = (await s.d.tidy(A, { auto: true })) as { draft: Draft };
+    await s.d.tidy(A, { auto: true });
     expect(tidy).toHaveBeenCalledTimes(2);
-    expect(good.draft.title).toBe('Hide 2 notes not used lately');
+    expect(hide).toHaveBeenCalledTimes(2);
     expect((await s.d.list(A) as { tidy?: { skipped?: string } }).tidy?.skipped).toBeUndefined();
     s.t.at += HOUR;
     expect(await s.d.tidy(A, { auto: true })).toBeUndefined();
@@ -604,50 +554,25 @@ describe('tidy (test 15)', () => {
     expect((await shown())?.skipped).toBe('Memory was not ready.');
   });
 
-  it('memory.curator false: auto is undefined, a manual pass runs', async () => {
-    const { s, tidy } = withUsage();
+  it('memory.curator false: auto is undefined, a manual pass runs and hides', async () => {
+    const { s, tidy, hide } = withUsage();
     s.store.putSetting('memory.curator', false);
     expect(await s.d.tidy(A, { auto: true })).toBeUndefined();
     expect(tidy).not.toHaveBeenCalled();
-    const m = (await s.d.tidy(A, { auto: false })) as { draft: Draft };
+    await s.d.tidy(A, { auto: false });
     expect(tidy).toHaveBeenCalledTimes(1);
-    expect(m.draft.by).toBe('curator');
+    expect(hide).toHaveBeenCalledTimes(2);
   });
 
-  it('a manual pass with nothing proposed makes no draft and keeps the open one; a refusal is a 400', async () => {
-    const { s, tidy } = withUsage();
-    const first = (await s.d.tidy(A, { auto: false })) as { draft: Draft };
+  it('a manual pass with nothing proposed hides nothing; a refusal is a 400', async () => {
+    const { s, tidy, hide } = withUsage();
     tidy.mockResolvedValueOnce({ report: report(s.t.at, { proposed: 0 }), items: [] });
     const none = (await s.d.tidy(A, { auto: false })) as { tidy: unknown; draft?: Draft };
+    expect(none.tidy).toBeDefined();
     expect(none.draft).toBeUndefined();
-    expect(stateOf(s, first.draft.id)).toBe('open');
+    expect(hide).not.toHaveBeenCalled();
     tidy.mockResolvedValueOnce({ error: 'Memory is off. Turn it on in Settings.' } as never);
     expect(fail(await s.d.tidy(A, { auto: false }))).toEqual({ error: 'Memory is off. Turn it on in Settings.', code: 400 });
     expect(fail(await s.d.tidy(path.join(tmp, 'c'), { auto: false })).code).toBe(400);
-  });
-});
-
-describe('note and hide change (test 18)', () => {
-  it('title 1..200 and text 1..8,000 are taken; outside them, or with the key, refused', async () => {
-    const s = setup({ redact: true });
-    s.store.putDraft(noteDraft());
-    const id = 'd_00000001';
-    expect(fail(await s.d.change(id, A, { title: '' })).code).toBe(400);
-    expect(fail(await s.d.change(id, A, { title: 't'.repeat(201) })).code).toBe(400);
-    expect(fail(await s.d.change(id, A, { text: '' })).code).toBe(400);
-    expect(fail(await s.d.change(id, A, { text: 'x'.repeat(8_001) })).code).toBe(400);
-    expect(fail(await s.d.change(id, A, { title: `k ${KEY}` })).error).toBe('That text holds a saved key, so it was not saved.');
-    expect(fail(await s.d.change(id, A, { text: `k ${KEY}` })).code).toBe(400);
-    expect(s.store.getDraft(id)).toMatchObject({ title: 'T', body: { title: 'T', text: 'x' } });
-    const ok = made(await s.d.change(id, A, { title: 't'.repeat(200), text: 'x'.repeat(8_000) }));
-    expect(ok).toMatchObject({ title: 't'.repeat(200), body: { what: 'note', title: 't'.repeat(200) } });
-    expect((ok.body as { text: string }).text).toHaveLength(8_000);
-  });
-
-  it('picks sets which hide items stay ticked', async () => {
-    const s = setup();
-    s.store.putDraft(hideDraft());
-    const r = made(await s.d.change('d_00000002', A, { picks: ['n2', 'n3'] }));
-    expect((r.body as { items: Array<{ id: string; pick: boolean }> }).items.map((x) => [x.id, x.pick])).toEqual([['n1', false], ['n2', true], ['n3', true]]);
   });
 });

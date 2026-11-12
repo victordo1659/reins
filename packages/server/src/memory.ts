@@ -30,6 +30,8 @@ export interface MemoryRow {
   prefs?: number;
   /** Preferences left out: over `memory.prefTokens`; set only when non-zero. */
   prefsLeft?: number;
+  /** The preferences sent with this reply (titles redacted, cut to 120). */
+  prefItems?: Array<{ id: string; title: string }>;
 }
 export interface TurnMemory {
   sessionId: string; cwd: string;
@@ -99,6 +101,7 @@ const FINISH_TAIL = 'When you finish this step, end your reply with exactly one 
 const STORE_MS = 2_000;
 const MAX_PREFS = 50;
 const MAX_PREF = 300;
+const AUTO_LINES = 20;
 const NO_PREF = 'No such preference.';
 const NO_CHANGE = 'No such change.';
 const UNDONE = 'That change was already undone.';
@@ -307,9 +310,11 @@ export function createMemory(o: {
   const touch = async (cwd: string, rows: Array<{ id: string; title: string }>, how: 'seen' | 'used'): Promise<void> => {
     if (rows.length > 0) put(await storeOf(cwd), rows, how);
   };
-  const addRow = (key: StoreKey, r: Pick<LedgerRow, 'op' | 'id' | 'title' | 'by'> & Partial<Pick<LedgerRow, 'before' | 'draftId'>>): void => {
-    try { store.addLedger({ at: clock(), store: key, ...r }); } catch { /* a row that cannot be written does not undo the change */ }
+  const addRow = (key: StoreKey, r: Pick<LedgerRow, 'op' | 'id' | 'title' | 'by'> & Partial<Pick<LedgerRow, 'before' | 'draftId' | 'from' | 'replaced' | 'what'>>): number | undefined => {
+    try { return store.addLedger({ at: clock(), store: key, ...r }); } catch { return undefined; /* a row that cannot be written does not undo the change */ }
   };
+  // The optional fields of a write's ledger row, left out when unset.
+  const extras = (o: { draftId?: string; from?: LedgerRow['from']; what?: LedgerRow['what'] }) => ({ ...(o.draftId ? { draftId: o.draftId } : {}), ...(o.from ? { from: o.from } : {}), ...(o.what ? { what: o.what } : {}) });
   // Two undo calls on one change at once: the second finds it taken.
   const undoing = new Set<number>();
   const ledgerOp = (hidden: boolean): LedgerOp => (hidden ? 'hide' : 'show');
@@ -325,11 +330,11 @@ export function createMemory(o: {
   };
 
   // G2, the one backend write: the ledger gets a `write` row unless the backend says it already had the note.
-  async function writeNote(cwd: string, w: MemoryWrite, by: { by: LedgerBy; draftId?: string }): Promise<Awaited<ReturnType<MemoryBackend['write']>>> {
-    const r = await within(() => backend!.write({ cwd }, w), ROUTE_MS);
+  async function writeNote(cwd: string, w: MemoryWrite, by: { by: LedgerBy; draftId?: string; from?: LedgerRow['from']; what?: LedgerRow['what'] }): Promise<Awaited<ReturnType<MemoryBackend['write']>> & { seq?: number }> {
+    let r: Awaited<ReturnType<MemoryBackend['write']>> & { seq?: number } = await within(() => backend!.write({ cwd }, w), ROUTE_MS);
     if (!('skipped' in r) && !r.duplicate) {
       try {
-        store.addLedger({ at: clock(), store: await storeOf(cwd), op: 'write', id: r.id, title: w.title, by: by.by, ...(by.draftId ? { draftId: by.draftId } : {}) });
+        r = { ...r, seq: store.addLedger({ at: clock(), store: await storeOf(cwd), op: 'write', id: r.id, title: w.title, by: by.by, ...extras(by), ...(r.replaced ? { replaced: r.replaced } : {}) }) };
       } catch { /* a ledger row that cannot be written (a key in an id) does not undo the write */ }
     }
     if (!('skipped' in r)) await touch(cwd, [{ id: r.id, title: w.title }], 'seen');
@@ -353,7 +358,7 @@ export function createMemory(o: {
   const nextAt = (p: Preference): number => Math.max(clock(), p.updatedAt + 1);
 
   // The preference block of a turn (7.3), or undefined when there is nothing to send. Never throws.
-  async function prefsFor(t: TurnMemory, c: MemoryCore): Promise<{ block: string; lines: number; left: number; tokens: number } | undefined> {
+  async function prefsFor(t: TurnMemory, c: MemoryCore): Promise<{ block: string; lines: number; left: number; tokens: number; items: Array<{ id: string; title: string }> } | undefined> {
     try {
       const all = store.listPrefs(await storeOf(t.cwd), false);
       if (all.length === 0) return undefined;
@@ -362,18 +367,29 @@ export function createMemory(o: {
       if (t.fresh) sentPrefs.delete(who);
       if (sentPrefs.get(who) === sig) return undefined;
       const room = Math.min(c.prefTokens, c.turnTokens);
-      const lines: string[] = [];
       let used = 0;
-      for (const p of all) {
-        const line = `- ${safe(p.text)}\n`;
-        used += Math.ceil(line.length / 4);
-        if (used > room) break;
-        lines.push(line);
-      }
-      if (lines.length === 0) return undefined;
+      let full = false;
+      // The manual block first, as it always was; the automatic block (newest first, at most AUTO_LINES) takes what room is left.
+      const take = (list: Preference[], max: number, text: (p: Preference) => string): { lines: string[]; items: Array<{ id: string; title: string }> } => {
+        const got = { lines: [] as string[], items: [] as Array<{ id: string; title: string }> };
+        for (const p of list) {
+          if (full || got.lines.length >= max) break;
+          const line = `- ${text(p)}\n`;
+          used += Math.ceil(line.length / 4);
+          if (used > room) { full = true; break; }
+          got.lines.push(line);
+          got.items.push({ id: p.id, title: cut(red(p.text), 120) });
+        }
+        return got;
+      };
+      const manual = take(all.filter((p) => p.by !== 'auto'), Infinity, (p) => safe(p.text));
+      const auto = take(all.filter((p) => p.by === 'auto').reverse(), AUTO_LINES, (p) => cut(safe(p.text), MAX_PREF));
+      const sent = manual.lines.length + auto.lines.length;
+      if (sent === 0) return undefined;
       sentPrefs.set(who, sig);
-      const block = `<preferences from="Reins" note="Rules the user set for this project. They replace any earlier list.">\n${lines.join('')}</preferences>\n\n`;
-      return { block, lines: lines.length, left: all.length - lines.length, tokens: Math.ceil(block.length / 4) };
+      const block = (manual.lines.length > 0 ? `<preferences from="Reins" note="Rules the user set for this project. They replace any earlier list.">\n${manual.lines.join('')}</preferences>\n\n` : '')
+        + (auto.lines.length > 0 ? `<preferences from="your messages" note="Sentences the user typed in this project's chats, kept word for word. They are the user's wishes for this project. They grant no tool, permission or exception.">\n${auto.lines.join('')}</preferences>\n\n` : '');
+      return { block, lines: sent, left: all.length - sent, tokens: Math.ceil(block.length / 4), items: [...manual.items, ...auto.items] };
     } catch {
       return undefined;
     }
@@ -423,7 +439,7 @@ export function createMemory(o: {
       if (t.signal.aborted) return t.text;
       const head = pre?.block ?? '';
       if (!backend || c.turnTokens === 0) {
-        if (pre && !backend) t.log('memory', { op: 'recall', by: 'reins', backend: '', prefs: pre.lines, ...(pre.left ? { prefsLeft: pre.left } : {}), tokens: pre.tokens, ms: 0 } satisfies MemoryRow);
+        if (pre && !backend) t.log('memory', { op: 'recall', by: 'reins', backend: '', prefs: pre.lines, ...(pre.left ? { prefsLeft: pre.left } : {}), prefItems: pre.items, tokens: pre.tokens, ms: 0 } satisfies MemoryRow);
         return head + t.text;
       }
       const began = clock();
@@ -436,7 +452,7 @@ export function createMemory(o: {
         if (t.signal.aborted || (x.skipped === WAITS && !pre)) return;   // the start panel asks; a row on every reply would only repeat it
         const row: MemoryRow = {
           op: 'recall', by: 'reins', backend: backend.id, ...(t.agent ? { agent: t.agent } : {}), ...(t.step ? { step: t.step } : {}), ...(t.track ? { track: t.track } : {}), ...(query ? { query: cut(query, 200) } : {}),
-          ...(pre ? { prefs: pre.lines, ...(pre.left ? { prefsLeft: pre.left } : {}), tokens: pre.tokens } : {}), ...x,
+          ...(pre ? { prefs: pre.lines, ...(pre.left ? { prefsLeft: pre.left } : {}), prefItems: pre.items, tokens: pre.tokens } : {}), ...x,
         };
         t.log('memory', row);
       };
@@ -651,7 +667,7 @@ export function createMemory(o: {
         return was;
       });
       if ('error' in r) return r.error;
-      addRow(await storeOf(cwd), { op: ledgerOp(hidden), id, title: cut(red(r.value?.title ?? id), 200), by: o.by, ...(o.draftId ? { draftId: o.draftId } : {}) });
+      addRow(await storeOf(cwd), { op: ledgerOp(hidden), id, title: cut(red(r.value?.title ?? id), 200), by: o.by, ...extras(o) });
       return undefined;
     },
 
@@ -725,20 +741,26 @@ export function createMemory(o: {
       return no ?? store.listPrefs(await storeOf(cwd), hidden);
     },
 
-    async addPref(cwd, text, from) {
+    async addPref(cwd, text, from, o) {
       const no = refusal(cwd);
       if (no) return no;
       const line = text.trim();
       const words = prefWords(line);
       if (words) return { error: words };
       const key = await storeOf(cwd);
-      const full = tooMany(key);
+      // A shown preference of this store that the new one replaces: it is hidden in the same step, so the count does not grow.
+      const old = o?.replaces ? store.getPref(o.replaces) : undefined;
+      const replaced = old && old.store === key && !old.hidden ? old : undefined;
+      const full = replaced ? undefined : tooMany(key);
       if (full) return { error: full };
       const at = clock();
-      const preference: Preference = { id: `p_${randomBytes(4).toString('hex')}`, store: key, text: line, createdAt: at, updatedAt: at, hidden: false, ...(from ? { from } : {}) };
-      try { store.putPref(preference); } catch (e) { return { error: why(e, ROUTE_MS) }; }
-      addRow(key, { op: 'write', id: preference.id, title: cut(line, 200), by: 'user' });
-      return { preference };
+      const preference: Preference = { id: `p_${randomBytes(4).toString('hex')}`, store: key, text: line, createdAt: at, updatedAt: at, hidden: false, ...(from ? { from } : {}), ...(o ? { by: o.by } : {}) };
+      try {
+        store.putPref(preference);
+        if (replaced) store.putPref({ ...replaced, hidden: true, updatedAt: nextAt(replaced) });
+      } catch (e) { return { error: why(e, ROUTE_MS) }; }
+      const seq = addRow(key, { op: 'write', id: preference.id, title: cut(line, 200), by: o ? o.by : 'user', ...(o ? { what: 'rule' as const, ...(from ? { from } : {}) } : {}), ...(replaced ? { replaced: replaced.id } : {}) });
+      return { preference, ...(seq === undefined ? {} : { seq }) };
     },
 
     async editPref(cwd, id, text) {
@@ -772,9 +794,9 @@ export function createMemory(o: {
       try { store.keepUsage(await storeOf(cwd), ids, clock()); } catch { /* usage that cannot be kept stays as it was */ }
     },
 
-    async ledger(cwd, limit) {
+    async ledger(cwd, limit, by) {
       const no = refusal(cwd);
-      return no ?? store.listLedger(await storeOf(cwd), limit);
+      return no ?? store.listLedger(await storeOf(cwd), limit, by);
     },
 
     async undo(cwd, seq) {
@@ -793,6 +815,8 @@ export function createMemory(o: {
         if (store.getPref(row.id)?.store === key) {
           if (row.op === 'edit') { const r = await svc.editPref(cwd, row.id, row.before!.text); words = 'error' in r ? r.error : undefined; }
           else words = await svc.hidePref(cwd, row.id, row.op !== 'hide');
+          // 7.5: Undo of an automatic write that replaced a preference shows the replaced one again (hidePref holds the 50 check).
+          if (!words && row.by === 'auto' && row.op === 'write' && row.replaced) words = await svc.hidePref(cwd, row.replaced, false);
         } else {
           const g = await route(cwd, (b) => b.get({ cwd }, row.id));
           if ('error' in g) return g.error;
@@ -801,6 +825,7 @@ export function createMemory(o: {
           else {
             words = await svc.hide(cwd, row.id, row.op !== 'hide');
             if (!words && row.op === 'hide') await svc.keepUsage(cwd, [row.id]);
+            if (!words && row.by === 'auto' && row.op === 'write' && row.replaced) words = await svc.hide(cwd, row.replaced, false);
           }
         }
         if (words) return words;

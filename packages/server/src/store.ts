@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { RunEventRecord, RunSnapshot } from '@reins/core';
-import type { Draft, DraftBody, DraftBy, DraftState, LedgerRow, Preference, StoreKey, UsageRow } from './growth-types.js';
+import type { AutoCall, Draft, DraftBody, DraftBy, DraftState, LedgerBy, LedgerRow, Preference, StoreKey, UsageRow } from './growth-types.js';
 import { renamedProviders } from './mods/retired.js';
 import type { Redactor } from './secrets.js';
 
@@ -80,6 +80,7 @@ const toDraft = (r: any): Draft => {
 const toPref = (r: any): Preference => ({
   id: r.id, store: r.store, text: r.text, createdAt: r.created_at, updatedAt: r.updated_at, hidden: r.hidden === 1,
   ...(r.from_session != null && r.from_seq != null ? { from: { sessionId: r.from_session, seq: r.from_seq } } : {}),
+  ...(r.by === 'auto' ? { by: 'auto' as const } : {}),
 });
 
 const toUsage = (r: any): UsageRow => ({
@@ -97,8 +98,13 @@ const toLedger = (r: any): LedgerRow => {
     ...(before ? { before } : {}),
     ...(r.draft_id != null ? { draftId: r.draft_id } : {}),
     ...(r.undone != null ? { undone: r.undone } : {}),
+    ...(r.from_session != null && r.from_seq != null ? { from: { sessionId: r.from_session, seq: r.from_seq } } : {}),
+    ...(r.replaced != null ? { replaced: r.replaced } : {}),
+    ...(r.what != null ? { what: r.what } : {}),
   };
 };
+
+const toAutoCall = (r: any): AutoCall => ({ at: r.at, store: r.store, ...(r.usd != null ? { usd: r.usd } : {}), ms: r.ms, ok: r.ok === 1 });
 
 const LEDGER_CAP = 2000;
 const USAGE_CAP = 5000;
@@ -207,7 +213,11 @@ export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJso
     listUsage: (key) => store.listUsage(key).flatMap((u) => (holds(u.id) ? [] : [r(u)])),
     addLedger: (row) => { refuse(row.store, row.id, row.draftId); return store.addLedger(r(row)); },
     getLedger: (seq) => { const l = store.getLedger(seq); return l && !holds(l.store, l.id, l.draftId) ? r(l) : undefined; },
-    listLedger: (key, limit) => store.listLedger(key, limit).flatMap((l) => (holds(l.id, l.draftId) ? [] : [r(l)])),
+    autoSeen: (id, lane) => store.autoSeen(id, lane),
+    putAutoSeen: (id, lane, seq) => { refuse(id); store.putAutoSeen(id, lane, seq); },
+    addAutoCall: (c) => { refuse(c.store); store.addAutoCall(c); },
+    autoCalls: (since) => store.autoCalls(since).flatMap((c) => (holds(c.store) ? [] : [c])),
+    listLedger: (key, limit, by) => store.listLedger(key, limit, by).flatMap((l) => (holds(l.id, l.draftId) ? [] : [r(l)])),
     undoLedger: (seq, at) => store.undoLedger(seq, at),
   };
 }
@@ -272,6 +282,9 @@ export function openStore(file: string) {
       seq integer primary key autoincrement, at integer not null, store text not null, op text not null,
       id text not null, title text not null, before text, by text not null, draft_id text, undone integer
     );
+    create table if not exists auto_seen (session_id text not null, lane text not null, seq integer not null, primary key (session_id, lane));
+    create table if not exists auto_calls (at integer not null, store text not null, usd real, ms integer not null, ok integer not null);
+    create index if not exists auto_calls_at on auto_calls(at);
   `);
   // C: the per-model running totals beside the total (a database made before C has no column).
   if (!(db.prepare('pragma table_info(engine_costs)').all() as Array<{ name: string }>).some((c) => c.name === 'by_model')) {
@@ -286,6 +299,11 @@ export function openStore(file: string) {
     if (!(db.prepare('pragma table_info(parallel_runs)').all() as Array<{ name: string }>).some((c) => c.name === col)) {
       db.exec(`alter table parallel_runs add column ${col} text`);
     }
+  }
+  // W6: the automatic-memory columns (a database made before W6 has none).
+  const hasCol = (table: string, col: string) => (db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col);
+  for (const [table, col, type] of [['memory_ledger', 'from_session', 'text'], ['memory_ledger', 'from_seq', 'integer'], ['memory_ledger', 'replaced', 'text'], ['memory_ledger', 'what', 'text'], ['preferences', 'by', 'text']]) {
+    if (!hasCol(table, col)) db.exec(`alter table ${table} add column "${col}" ${type}`);
   }
   // P: a provider whose id changed keeps its sessions (their CLI session ids resume as before). `sessions.engine` is the only column that holds a
   // provider id. One transaction for all renames; a second open finds nothing to change.
@@ -337,7 +355,7 @@ export function openStore(file: string) {
   const pruneRows = db.prepare("delete from drafts where state in ('approved', 'discarded') and decided_at < ?");
   const listPrefRows = db.prepare('select * from preferences where store = ? and hidden = 0 order by created_at, rowid');
   const listAllPrefRows = db.prepare('select * from preferences where store = ? order by created_at, rowid');
-  const putPrefRow = db.prepare('insert or replace into preferences (id, store, text, created_at, updated_at, hidden, from_session, from_seq) values (?, ?, ?, ?, ?, ?, ?, ?)');
+  const putPrefRow = db.prepare('insert or replace into preferences (id, store, text, created_at, updated_at, hidden, from_session, from_seq, "by") values (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const getPrefRow = db.prepare('select * from preferences where id = ?');
   const anyPrefRow = db.prepare('select 1 as ok from preferences where hidden = 0 limit 1');
   const seenRow = db.prepare('insert into memory_usage (store, id, title, first_seen) values (?, ?, ?, ?) on conflict (store, id) do update set title = excluded.title');
@@ -348,10 +366,15 @@ export function openStore(file: string) {
   const keepRow = db.prepare('update memory_usage set kept_at = ?, not_useful = 0 where store = ? and id = ?');
   const dropRow = db.prepare('delete from memory_usage where store = ? and id = ?');
   const listUsageRows = db.prepare('select * from memory_usage where store = ? order by coalesce(last_used, first_seen) desc, rowid desc');
-  const insLedger = db.prepare('insert into memory_ledger (at, store, op, id, title, "before", "by", draft_id) values (?, ?, ?, ?, ?, ?, ?, ?)');
+  const insLedger = db.prepare('insert into memory_ledger (at, store, op, id, title, "before", "by", draft_id, from_session, from_seq, replaced, what) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const capLedger = db.prepare('delete from memory_ledger where store = ? and seq <= (select seq from memory_ledger where store = ? order by seq desc limit 1 offset ?)');
   const getLedgerRow = db.prepare('select * from memory_ledger where seq = ?');
   const listLedgerRows = db.prepare('select * from memory_ledger where store = ? order by seq desc limit ?');
+  const listLedgerByRows = db.prepare('select * from memory_ledger where store = ? and "by" = ? order by seq desc limit ?');
+  const getAutoSeenRow = db.prepare('select seq from auto_seen where session_id = ? and lane = ?');
+  const putAutoSeenRow = db.prepare('insert or replace into auto_seen (session_id, lane, seq) values (?, ?, ?)');
+  const insAutoCall = db.prepare('insert into auto_calls (at, store, usd, ms, ok) values (?, ?, ?, ?, ?)');
+  const listAutoCallRows = db.prepare('select * from auto_calls where at >= ? order by at, rowid');
   const undoRow = db.prepare('update memory_ledger set undone = ? where seq = ? and undone is null');
   const seqs = new Map<string, number>();
 
@@ -517,7 +540,7 @@ export function openStore(file: string) {
       return (hidden ? listAllPrefRows : listPrefRows).all(key).map(toPref);
     },
     putPref(p: Preference) {
-      putPrefRow.run(p.id, p.store, p.text, p.createdAt, p.updatedAt, p.hidden ? 1 : 0, p.from?.sessionId ?? null, p.from?.seq ?? null);
+      putPrefRow.run(p.id, p.store, p.text, p.createdAt, p.updatedAt, p.hidden ? 1 : 0, p.from?.sessionId ?? null, p.from?.seq ?? null, p.by ?? null);
     },
     getPref(id: string): Preference | undefined {
       const row = getPrefRow.get(id);
@@ -547,7 +570,7 @@ export function openStore(file: string) {
       return listUsageRows.all(key).map(toUsage);
     },
     addLedger(row: Omit<LedgerRow, 'seq'>): number {
-      const seq = Number(insLedger.run(row.at, row.store, row.op, row.id, row.title, row.before ? JSON.stringify(row.before) : null, row.by, row.draftId ?? null).lastInsertRowid);
+      const seq = Number(insLedger.run(row.at, row.store, row.op, row.id, row.title, row.before ? JSON.stringify(row.before) : null, row.by, row.draftId ?? null, row.from?.sessionId ?? null, row.from?.seq ?? null, row.replaced ?? null, row.what ?? null).lastInsertRowid);
       capLedger.run(row.store, row.store, LEDGER_CAP);
       return seq;
     },
@@ -556,8 +579,22 @@ export function openStore(file: string) {
       return row ? toLedger(row) : undefined;
     },
     /** Newest first. */
-    listLedger(key: StoreKey, limit: number): LedgerRow[] {
-      return listLedgerRows.all(key, limit).map(toLedger);
+    listLedger(key: StoreKey, limit: number, by?: LedgerBy): LedgerRow[] {
+      return (by ? listLedgerByRows.all(key, by, limit) : listLedgerRows.all(key, limit)).map(toLedger);
+    },
+    autoSeen(sessionId: string, lane: 'job' | 'said'): number | undefined {
+      const row = getAutoSeenRow.get(sessionId, lane) as { seq: number } | undefined;
+      return row?.seq;
+    },
+    putAutoSeen(sessionId: string, lane: 'job' | 'said', seq: number): void {
+      putAutoSeenRow.run(sessionId, lane, seq);
+    },
+    addAutoCall(c: AutoCall): void {
+      insAutoCall.run(c.at, c.store, c.usd ?? null, c.ms, c.ok ? 1 : 0);
+    },
+    /** Every call at or after `since`, all stores (the cap is per machine). */
+    autoCalls(since: number): AutoCall[] {
+      return listAutoCallRows.all(since).map(toAutoCall);
     },
     /** True only where `undone` was empty. */
     undoLedger(seq: number, at: number): boolean {

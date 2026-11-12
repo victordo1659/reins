@@ -14,7 +14,9 @@ export interface FakeMemory {
   /** Members that throw these words. */
   throws: Map<string, string>;
   writes: MemoryWrite[];
-  writeResult: { id: string; kind: string; duplicate?: true } | { skipped: string };
+  /** The id each key last wrote; a second write with the key answers it as replaced. */
+  keyed: Map<string, string>;
+  writeResult: { id: string; kind: string; duplicate?: true; replaced?: string } | { skipped: string };
   actions: MemoryAction[];
   hostConfig?: HostConfig;
   /** The store key `health` serves for a folder; undefined serves none. Default: 'fake-store'. `start` never serves it. */
@@ -37,6 +39,7 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
     hang: new Set(),
     throws: new Map(),
     writes: [],
+    keyed: new Map(),
     writeResult: { id: 'n_1', kind: 'alpha' },
     actions: [{ id: 'check', label: 'Check' }],
     store: () => 'fake-store',
@@ -70,12 +73,17 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
     stopUnused: (cwds) => call('stopUnused', [cwds], () => undefined),
     stopAll: () => call('stopAll', [], () => undefined),
     pack: (scope, q, signal) => call('pack', [scope, q, signal], () => ({ text: f.packText, tokens: Math.ceil(f.packText.length / 4), titles: [] as string[] })),
-    recall: (scope, q, signal) => call('recall', [scope, q, signal], () => f.items.filter((i) => i.own).slice(0, q.limit)),
-    list: (scope, q) => call('list', [scope, q], () => f.items.slice(0, q.limit)),
+    recall: (scope, q, signal) => call('recall', [scope, q, signal], () => f.items.filter((i) => i.own && !i.hidden).slice(0, q.limit)),
+    list: (scope, q) => call('list', [scope, q], () => f.items.filter((i) => (q.hidden || !i.hidden) && (q.byReins === undefined || !!i.byReins === q.byReins)).slice(0, q.limit)),
     get: (scope, id) => call('get', [scope, id], () => f.items.find((i) => i.id === id)),
-    write: (scope, w) => call('write', [scope, w], () => { f.writes.push(w); return f.writeResult; }),
+    write: (scope, w) => call('write', [scope, w], () => {
+      f.writes.push(w);
+      const earlier = w.key ? f.keyed.get(w.key) : undefined;
+      if (w.key && 'id' in f.writeResult) f.keyed.set(w.key, f.writeResult.id);
+      return earlier ? { ...f.writeResult, replaced: earlier } : f.writeResult;
+    }),
     edit: (scope, id, patch) => call('edit', [scope, id, patch], () => { own(id); }),
-    hide: (scope, id, hidden) => call('hide', [scope, id, hidden], () => { own(id); }),
+    hide: (scope, id, hidden) => call('hide', [scope, id, hidden], () => { own(id); f.items = f.items.map((i) => (i.id === id ? { ...i, hidden } : i)); }),
     feedback: (scope, id, fb) => call('feedback', [scope, id, fb], () => undefined),
     toolText: (server, name) => f.toolText?.(server, name),
     writeTools: ['fake_write', 'mcp__fake__fake_write'],

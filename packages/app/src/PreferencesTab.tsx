@@ -17,12 +17,11 @@ function ago(at: number): string {
 }
 
 /** Preferences of one project (spec 11.2, 7.4): one line each, sent with every reply while memory is on. `onDone` is called after each change that reached the server. */
-export function PreferencesTab({ cwd, fill, onDone }: { cwd: string; fill?: { text: string; from: { sessionId: string; seq: number } }; onDone?: () => void }): JSX.Element {
+export function PreferencesTab({ cwd, onDone }: { cwd: string; onDone?: () => void }): JSX.Element {
   const [rows, setRows] = useState<Preference[]>();
   const [max, setMax] = useState(50);
   const [more, setMore] = useState(false);   // "Hidden too"
-  const [text, setText] = useState(fill?.text ?? '');
-  const [from, setFrom] = useState(fill?.from);
+  const [text, setText] = useState('');
   const [editing, setEditing] = useState<{ id: string; text: string }>();
   const [words, setWords] = useState('');
   const [reload, setReload] = useState(0);
@@ -33,10 +32,6 @@ export function PreferencesTab({ cwd, fill, onDone }: { cwd: string; fill?: { te
     const el = back.current === undefined ? null : back.current === '' ? box.current : document.querySelector<HTMLElement>(`button[data-edit="${back.current}"]`);
     if (el) { el.focus(); back.current = undefined; }
   });
-  useEffect(() => {
-    if (!fill) return;
-    setText(fill.text); setFrom(fill.from); back.current = '';
-  }, [fill]);
 
   useEffect(() => {
     let live = true;
@@ -57,8 +52,8 @@ export function PreferencesTab({ cwd, fill, onDone }: { cwd: string; fill?: { te
   const changed = () => { setReload((n) => n + 1); onDone?.(); };
   const add = async () => {
     try {
-      await post('/api/memory/preferences', { cwd, text, ...(from ? { from } : {}) });
-      setText(''); setFrom(undefined); back.current = ''; setAdded(true); changed();
+      await post('/api/memory/preferences', { cwd, text });
+      setText(''); back.current = ''; setAdded(true); changed();
     } catch (e) { setWords(say(e)); }
   };
   const save = async (p: Preference, next: string) => {
@@ -80,14 +75,13 @@ export function PreferencesTab({ cwd, fill, onDone }: { cwd: string; fill?: { te
   const shown = (rows ?? []).filter((p) => !p.hidden).length;
   return (
     <div className="memp-prefs">
-      {from && <p className="hint">From your message. Change it if you like, then press Add.</p>}
       <form className="memp-add" onSubmit={(e) => { e.preventDefault(); if (text.trim() !== '') void add(); }}>
         <input ref={box} aria-label="Add a preference" placeholder="Add a preference..." maxLength={TEXT_MAX} value={text} onChange={(e) => setText(e.target.value)} />
         <button type="submit" disabled={text.trim() === ''}>Add</button>
       </form>
       {added && <p role="status" className="hint">Added.</p>}
       {words !== '' && <p role="alert" className="bad">{words}</p>}
-      {rows && rows.length === 0 && <p className="hint">No preferences yet. Add one, or use "Make this a preference" on a message you sent.</p>}
+      {rows && rows.length === 0 && <p className="hint">No preferences yet. Add one here, or tell Reins in a chat ("always ...").</p>}
       {rows && rows.length > 0 && (
         <ul aria-label="Preferences" className="memp-preflist">
           {rows.map((p) => (

@@ -33,8 +33,7 @@ export interface ToolCtx {
   maxEntries?: number;
   /** The clock of the one deadline of a Glob or Grep call (tests move it). */
   now?: () => number;
-  /** The Remember tool's sender (`EngineHost.propose.send`). Undefined: the tool answers "Memory is off.". */
-  propose?: ((d: { title: string; text: string }) => Promise<{ words: string; isError?: true }>) | undefined;
+
 }
 
 /** What `confine` decided: the real path the tool opens, and the real cwd that relative paths are shown against. */
@@ -546,43 +545,19 @@ const shell = (name: string, what: string): Tool => ({
   run: (input, ctx) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number }, ctx) : fail(noTool(name, ctx.platform, true))),
 });
 
-const remember: Tool = {
-  name: 'Remember',
-  class: 'read',
-  description: "Propose a short note about this project for its memory. The user reviews it in Drafts; nothing is stored until they approve. Use it for facts that stay true, not for this task's progress.",
-  schema: {
-    type: 'object',
-    properties: {
-      title: { type: 'string', description: 'A short title for the note.' },
-      text: { type: 'string', description: 'The note: one or two sentences.' },
-    },
-    required: ['title', 'text'],
-    additionalProperties: false,
-  },
-  async run(input, ctx) {
-    if (!ctx.propose) return fail('Memory is off.');
-    const r = await ctx.propose({ title: String(input.title), text: String(input.text) });
-    return r.isError ? fail(r.words) : ok(r.words);
-  },
-};
-
 export const TOOLS: readonly Tool[] = [read, write, edit, glob, grep, shell('Bash', 'bash'), shell('PowerShell', 'PowerShell')];
 
 /** A tool of the table, or undefined. Not a property lookup: the name is the model's. */
 export const findTool = (name: string): Tool | undefined => TOOLS.find((t) => t.name === name);
 
-export interface ToolsOpt { propose?: boolean }
-/** Tools offered only with an option; TOOLS is unchanged. */
-export const OPTIONAL_TOOLS: readonly Tool[] = [remember];
+/** What the model is offered: the file tools and this platform's shell. */
+export const offered = (platform: NodeJS.Platform): Tool[] => TOOLS.filter((t) => t.class !== 'shell' || t.name === shellToolName(platform));
 
-/** What the model is offered: the file tools and this platform's shell, and the optional tools the option turns on. */
-export const offered = (platform: NodeJS.Platform, o?: ToolsOpt): Tool[] => [...TOOLS.filter((t) => t.class !== 'shell' || t.name === shellToolName(platform)), ...(o?.propose ? OPTIONAL_TOOLS : [])];
+export const toolSpecs = (platform: NodeJS.Platform): ToolSpec[] => offered(platform).map((t) => ({ name: t.name, description: t.description, schema: t.schema }));
 
-export const toolSpecs = (platform: NodeJS.Platform, o?: ToolsOpt): ToolSpec[] => offered(platform, o).map((t) => ({ name: t.name, description: t.description, schema: t.schema }));
-
-export const noTool = (name: string, platform: NodeJS.Platform, hasTools: boolean, o?: ToolsOpt) =>
+export const noTool = (name: string, platform: NodeJS.Platform, hasTools: boolean) =>
   hasTools
-    ? `Reins has no tool ${name.slice(0, 100)}; use one of: ${offered(platform, o).map((t) => t.name).join(', ')}.`
+    ? `Reins has no tool ${name.slice(0, 100)}; use one of: ${offered(platform).map((t) => t.name).join(', ')}.`
     : `Reins has no tool ${name.slice(0, 100)}; this model works without tools.`;
 
 /** The first thing wrong with `input` for `tool`, naming the field, or undefined. Never throws. */

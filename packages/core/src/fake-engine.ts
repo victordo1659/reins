@@ -47,6 +47,8 @@ export interface OpenOptions {
   maxUsd?: number;
   /** Live: the USD the run still allows now (the workflow's and the open slice's, the smaller), or undefined for no limit. */
   usdRoom?: () => number | undefined;
+  /** W6: a background call: no host additions, the provider's lean arguments. */
+  lean?: true;
 }
 
 export type EngineEvent =

@@ -16,7 +16,6 @@ const KEY = 'sk-test-0123456789abcdef';
 const FINISHED = ['do', 'ne'].join('');
 const WF = '---\nreins: 1\nname: sample\ntask: Add CSV export\nbudget: { turns: 10, minutes: 10 }\n---\n\n## phase plan\n> Plan it.\n\n## phase build\n> Build it.\n';
 const RECEIPT = { workflow: 'sample', status: FINISHED, totalTurns: 3, totalTimeMs: 1000, totalCostUsd: 0.5, unpricedTurns: 0 };
-const OFF = 'Memory is off. Turn it on in Settings.';
 
 /** A stored run of `sessionId` with a snapshot and a receipt row. */
 function seedRun(w: World, sessionId: string, runId: string, snapshot = true) {
@@ -26,6 +25,8 @@ function seedRun(w: World, sessionId: string, runId: string, snapshot = true) {
 }
 const q = (cwd: string) => encodeURIComponent(cwd);
 const target = (cwd: string, name: string) => path.join(cwd, '.reins', 'workflows', `${name}.reins.md`);
+const wfDraft = (id: string, store: string): Draft => ({ id, store, cwd: '/x', by: 'user', state: 'open', title: 'T', createdAt: 1,
+  body: { what: 'workflow', from: { sessionId: 's', runId: 'gone', status: 'stopped', workflow: 'sample' }, name: 'g', scope: 'project', task: '', keep: [] } });
 const noteDraft = (id: string, store: string): Draft => ({ id, store, cwd: '/x', by: 'agent', state: 'open', title: 'T', createdAt: 1, body: { what: 'note', title: 'T', text: 'x' } });
 
 async function world(o: { keys?: (cwd: string) => string; redactor?: Redactor; memory?: boolean } = {}) {
@@ -92,11 +93,57 @@ describe('list, get, change, decide', () => {
     expect((await w.api('GET', `/api/drafts/d_zz?cwd=${q(w.cwd)}`)).status).toBe(400);
     expect((await w.api('PUT', '/api/drafts/d_zz', { body: { cwd: w.cwd } })).status).toBe(400);
     expect((await w.api('PUT', '/api/memory/preferences/p_1234567g', { body: { cwd: w.cwd, text: 'x' } })).status).toBe(400);
-    w.store.putDraft(noteDraft('d_00000001', 'fake-store'));
-    w.store.putDraft(noteDraft('d_00000002', 'other-store'));
+    w.store.putDraft(wfDraft('d_00000001', 'fake-store'));
+    w.store.putDraft(wfDraft('d_00000002', 'other-store'));
     expect((await w.api('GET', `/api/drafts/d_00000001?cwd=${q(w.cwd)}`)).status).toBe(200);
     const far = await w.api('GET', `/api/drafts/d_00000002?cwd=${q(w.cwd)}`);
     expect([far.status, far.json.error]).toEqual([404, 'No such draft.']);
+  });
+
+  it('a stored note draft is 404 on GET, PUT and decide, and is not listed', async () => {
+    const { w } = await world();
+    w.store.putDraft(noteDraft('d_00000005', 'fake-store'));
+    const no = [404, 'No such draft.'];
+    const get = await w.api('GET', `/api/drafts/d_00000005?cwd=${q(w.cwd)}`);
+    const put = await w.api('PUT', '/api/drafts/d_00000005', { body: { cwd: w.cwd, text: 'x' } });
+    const dec = await w.api('POST', '/api/drafts/d_00000005/decide', { body: { cwd: w.cwd, to: 'approved' } });
+    expect([get, put, dec].map((r) => [r.status, r.json.error])).toEqual([no, no, no]);
+    expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.drafts).toEqual([]);
+  });
+
+  it('POST with only noteFrom is 400 with the words', async () => {
+    const { w, id } = await world();
+    const r = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, noteFrom: 3 } });
+    expect([r.status, r.json.error]).toEqual([400, 'sessionId and runId must be strings.']);
+  });
+});
+
+describe('autoSave and PUT /api/drafts/settings', () => {
+  it('GET /api/drafts answers { drafts, autoSave } with false first; the PUT turns it on and off', async () => {
+    const { w } = await world();
+    expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json).toEqual({ drafts: [], autoSave: false });
+    const on = await w.api('PUT', '/api/drafts/settings', { body: { key: 'drafts.autoSave', value: true } });
+    expect([on.status, on.json]).toEqual([200, {}]);
+    expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.autoSave).toBe(true);
+    expect((await w.api('PUT', '/api/drafts/settings', { body: { key: 'drafts.autoSave', value: false } })).status).toBe(200);
+    expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.autoSave).toBe(false);
+  });
+
+  it('refuses any other key and a value that is not a boolean; memory.on is left as it was', async () => {
+    const { w } = await world();
+    const other = await w.api('PUT', '/api/drafts/settings', { body: { key: 'memory.on', value: false } });
+    expect([other.status, other.json.error]).toEqual([400, 'key must be a drafts setting.']);
+    expect((await w.api('GET', '/api/memory/on')).json).toEqual({ on: true });
+    const bad = await w.api('PUT', '/api/drafts/settings', { body: { key: 'drafts.autoSave', value: 'yes' } });
+    expect([bad.status, bad.json.error]).toEqual([400, 'drafts.autoSave takes true or false.']);
+    expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.autoSave).toBe(false);
+  });
+
+  it('works with no memory option too', async () => {
+    const w = await boot([TURN]);
+    await w.session();
+    expect((await w.api('PUT', '/api/drafts/settings', { body: { key: 'drafts.autoSave', value: true } })).status).toBe(200);
+    expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.autoSave).toBe(true);
   });
 });
 
@@ -107,7 +154,7 @@ describe('a server with no memory option', () => {
     seedRun(w, id, 'r1');
     const list = await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`);
     expect(list.status).toBe(200);
-    expect(list.json.drafts).toEqual([]);
+    expect(list.json).toEqual({ drafts: [], autoSave: false });
     const made = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r1' } });
     expect(made.status).toBe(200);
     expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.drafts).toHaveLength(1);
@@ -119,15 +166,12 @@ describe('a server with no memory option', () => {
 });
 
 describe('memory off', () => {
-  it('a workflow draft still approves; a note draft is 400 with the words; /api/memory/on says false', async () => {
+  it('a workflow draft still approves; /api/memory/on says false', async () => {
     const { w, id } = await world();
     expect((await w.api('GET', '/api/memory/on')).json).toEqual({ on: true });
     const a = (await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r1' } })).json.draft as Draft;
-    w.store.putDraft(noteDraft('d_00000003', 'fake-store'));
     expect((await w.api('PUT', '/api/memory/settings', { body: { key: 'memory.on', value: false } })).status).toBe(200);
     expect((await w.api('GET', '/api/memory/on')).json).toEqual({ on: false });
-    const note = await w.api('POST', '/api/drafts/d_00000003/decide', { body: { cwd: w.cwd, to: 'approved' } });
-    expect([note.status, note.json.error]).toEqual([400, OFF]);
     const ok = await w.api('POST', `/api/drafts/${a.id}/decide`, { body: { cwd: w.cwd, to: 'approved' } });
     expect(ok.status).toBe(200);
     expect(ok.json.draft.state).toBe('approved');
@@ -138,7 +182,7 @@ describe('drafts.boot', () => {
   it('an applying draft is open again, with the interrupted words, before the first request', async () => {
     const dir = tmpDir();
     const file = openStore(path.join(dir, 'reins.db'));
-    file.putDraft({ ...noteDraft('d_00000009', 'fake-store'), state: 'applying' });
+    file.putDraft({ ...wfDraft('d_00000009', 'fake-store'), state: 'applying' });
     const f = fakeMemory();
     const w = await boot([TURN], { store: file, memory: f.factory, dir });
     expect(w.store.getDraft('d_00000009')).toMatchObject({ state: 'open', words: 'Approval was interrupted. Check the result and approve again.' });

@@ -1,4 +1,4 @@
-// W4 D1: the Preferences tab of the Memory page by keyboard, in the built app in headless Chromium against a real server with the fake memory backend.
+// W4 D1, moved by W6-U: the Preferences group of Settings > Memory by keyboard, in the built app in headless Chromium against a real server with the fake memory backend.
 // One server and one browser boot. Nothing here waits on a timer: every change is a request and a reply.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -15,11 +15,11 @@ const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const T = 180_000;
 const W = 15_000;
-const EMPTY = 'No preferences yet. Add one, or use "Make this a preference" on a message you sent.';
+const EMPTY = 'No preferences yet. Add one here, or tell Reins in a chat ("always ...").';
 const KEPT = 'Preferences are kept per project.';
 const HIDDEN_WORDS = 'Hidden preferences are not sent. Show them again any time.';
 
-describe.skipIf(skip)('W4 D1 the Preferences tab by keyboard', () => {
+describe.skipIf(skip)('W4 D1 the Preferences group of Settings by keyboard', () => {
   let browser: Browser | undefined;
   let srv: Server | undefined;
   let store: Store | undefined;
@@ -59,40 +59,38 @@ describe.skipIf(skip)('W4 D1 the Preferences tab by keyboard', () => {
 
     const press = async (l: Locator) => { await l.focus(); await page.keyboard.press('Enter'); };
     const focused = (l: Locator) => l.evaluate((el) => (el as unknown as { matches(s: string): boolean }).matches(':focus'));
-    const tabs = page.getByRole('tablist');
-    const prefsTab = tabs.getByRole('tab', { name: /^Preferences/ });
-    const box = page.getByRole('textbox', { name: 'Add a preference' });
-    const add = page.getByRole('button', { name: 'Add', exact: true });
-    const list = page.getByRole('list', { name: 'Preferences' });
+    // W6-U: the preferences live in Settings > Memory > Preferences (a fieldset), with no tab and no count in a label
+    const group = page.getByRole('group', { name: 'Preferences', exact: true });
+    const box = group.getByRole('textbox', { name: 'Add a preference' });
+    const add = group.getByRole('button', { name: 'Add', exact: true });
+    const list = group.getByRole('list', { name: 'Preferences' });
     const row = (text: string) => list.getByRole('listitem').filter({ hasText: text });
-    const hiddenToo = page.getByRole('checkbox', { name: 'Hidden too' });
+    const hiddenToo = group.getByRole('checkbox', { name: 'Hidden too' });
 
-    // 1. Memory, then the Preferences tab by the arrow key from Notes; the empty words and the per-project line
+    // 1. Settings, the Preferences group: the sentence, the empty words and the per-project line; no tab list anywhere
     await page.goto(srv.url);
     await page.getByRole('main', { name: 'Agents' }).waitFor();
-    await press(page.getByRole('button', { name: 'Memory', exact: true }));
-    await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
-    await tabs.getByRole('tab', { name: /^Notes/ }).focus();
-    await page.keyboard.press('ArrowRight');
-    await expect.poll(() => prefsTab.getAttribute('aria-selected')).toBe('true');
-    await page.getByText(EMPTY, { exact: true }).waitFor();
-    await page.getByText(KEPT, { exact: true }).waitFor();
-    expect(await prefsTab.innerText()).toBe('Preferences');
+    await press(page.getByRole('button', { name: 'Settings: Providers' }));
+    await page.getByRole('main', { name: 'Providers' }).waitFor();
+    await group.waitFor();
+    await group.getByText('Sent with every message in this project.', { exact: true }).waitFor();
+    await group.getByText(EMPTY, { exact: true }).waitFor();
+    await group.getByText(KEPT, { exact: true }).waitFor();
+    expect(await page.getByRole('tablist').count()).toBe(0);
 
-    // 2. type and Add: the line shows, the counter says 1 of 50, focus is back in the empty box, the tab label counts
+    // 2. type and Add: the line shows, the counter says 1 of 50, focus is back in the empty box
     // polish: the Add button of an empty box is dimmed by colour but keeps a full-strength border
     expect(await add.isDisabled()).toBe(true);
     expect(await add.evaluate((el) => (globalThis as unknown as { getComputedStyle(e: unknown): { opacity: string } }).getComputedStyle(el).opacity)).toBe('1');
     await box.fill('Run tests with vitest.');
     await press(add);
     await row('Run tests with vitest.').waitFor();
-    await page.getByRole('status').getByText('Added.', { exact: true }).waitFor();
+    await group.getByRole('status').getByText('Added.', { exact: true }).waitFor();
     expect(await page.getByText('From your message. Change it if you like, then press Add.').count()).toBe(0);   // typed by hand: no "from your message" line
-    await page.getByText('1 of 50', { exact: true }).waitFor();
+    await group.getByText('1 of 50', { exact: true }).waitFor();
     await expect.poll(() => focused(box)).toBe(true);
     expect(await box.inputValue()).toBe('');
-    expect(await page.getByText(EMPTY, { exact: true }).count()).toBe(0);
-    await expect.poll(() => prefsTab.innerText()).toBe('Preferences 1');
+    expect(await group.getByText(EMPTY, { exact: true }).count()).toBe(0);
     expect((await served()).map((p) => p.text)).toEqual(['Run tests with vitest.']);
 
     // 3. Edit inline: Enter saves (the next GET shows it); Escape leaves it unchanged and focus goes back to Edit
@@ -123,7 +121,7 @@ describe.skipIf(skip)('W4 D1 the Preferences tab by keyboard', () => {
     const refused = page.getByRole('textbox', { name: 'Edit preference' });
     await refused.fill('A change the server refuses.');
     await page.keyboard.press('Enter');
-    await page.getByRole('alert').getByText('That preference was refused.', { exact: true }).waitFor();
+    await group.getByRole('alert').getByText('That preference was refused.', { exact: true }).waitFor();
     expect(await refused.inputValue()).toBe('A change the server refuses.');
     await expect.poll(() => focused(refused)).toBe(true);
     await page.unroute(prefUrl);
@@ -134,23 +132,21 @@ describe.skipIf(skip)('W4 D1 the Preferences tab by keyboard', () => {
     // 4. Hide: the row is gone; Hidden too shows it with Show again; Show again restores it
     await press(row('then lint').getByRole('button', { name: 'Hide', exact: true }));
     await expect.poll(() => row('then lint').count()).toBe(0);
-    await page.getByText(EMPTY, { exact: true }).waitFor();
-    await expect.poll(() => prefsTab.innerText()).toBe('Preferences');
+    await group.getByText(EMPTY, { exact: true }).waitFor();
     expect(await served()).toEqual([]);
     expect(await served(true)).toHaveLength(1);
     await hiddenToo.focus();
     await page.keyboard.press('Space');
-    await page.getByText(HIDDEN_WORDS, { exact: true }).waitFor();
+    await group.getByText(HIDDEN_WORDS, { exact: true }).waitFor();
     await row('then lint').waitFor();
     await row('then lint').getByText('Hidden', { exact: true }).waitFor();
     expect(await row('then lint').getByRole('button', { name: 'Hide', exact: true }).count()).toBe(0);
     await press(row('then lint').getByRole('button', { name: 'Show again', exact: true }));
     await expect.poll(async () => (await served()).length).toBe(1);
     await expect.poll(() => row('then lint').getByText('Hidden', { exact: true }).count()).toBe(0);
-    await expect.poll(() => prefsTab.innerText()).toBe('Preferences 1');
     await hiddenToo.focus();
     await page.keyboard.press('Space');
-    await expect.poll(() => page.getByText(HIDDEN_WORDS, { exact: true }).count()).toBe(0);
+    await expect.poll(() => group.getByText(HIDDEN_WORDS, { exact: true }).count()).toBe(0);
     await row('then lint').waitFor();
     expect(errors).toEqual([]);
   }, T);

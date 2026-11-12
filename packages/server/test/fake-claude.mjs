@@ -32,6 +32,18 @@ const log = (o) => { if (script.log) fs.appendFileSync(script.log, JSON.stringif
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const out = (line) => process.stdout.write(line + '\n');
 
+// `claude --help`: the lines of the five lean flags as the real 2.1.293 prints them.
+if (argv.includes('--help')) {
+  log({ kind: 'help' });
+  out(['Options:',
+    '  --disable-slash-commands              Disable all skills',
+    '  --no-session-persistence              Disable session persistence - sessions',
+    '  --setting-sources <sources>           Comma-separated list of setting sources',
+    '  --strict-mcp-config                   Only use MCP servers from --mcp-config,',
+    '  --tools <tools...>                    Specify the list of available tools from'].join('\n'));
+  process.exit(0);
+}
+
 const settings = arg('--settings') ? JSON.parse(fs.readFileSync(arg('--settings'), 'utf8')) : {};
 const note = arg('--append-system-prompt-file') ? fs.readFileSync(arg('--append-system-prompt-file'), 'utf8') : '';
 log({ kind: 'args', args: argv, cwd: process.cwd(), note, settings, pid: process.pid });

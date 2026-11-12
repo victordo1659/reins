@@ -3,6 +3,7 @@ import type { MemoryView } from '@reins/server/memory.js';
 import type { MemoryCost } from '@reins/server/growth-types.js';
 import { ApiError, get, post, put } from './api.js';
 import { usdText } from './BlockPanel.js';
+import { PreferencesTab } from './PreferencesTab.js';
 import './memory-controls.css';
 import './memory-settings.css';
 
@@ -30,8 +31,61 @@ const costText = (c: MemoryCost) => {
   return `Notes sent in open sessions: about ${n(c.tokens)} tokens${c.usd === undefined ? '' : `, about $${usdText(Math.round(c.usd * 1e4) / 1e4)}`} (${c.sessions} ${c.sessions === 1 ? 'session' : 'sessions'}${price}).`;
 };
 
+/** The automatic numbers that are shown: the key, its label (the ranges are the server's). */
+const AUTO_NUMBERS = [
+  ['memory.autoCentsDay', 'Spend at most, per day (cents)'],
+  ['memory.autoGapMin', 'Wait between checks of one chat (minutes)'],
+  ['memory.autoMaxChars', 'Longest message it reads (characters)'],
+  ['memory.autoPauseHours', 'Pause after a failed check (hours)'],
+] as const;
+const AUTO_WORDS = "Reins reads the short messages you type, after a chat goes quiet, and keeps the sentences where you set a rule or state a fact about this project, word for word. Pasted text, code, quotes and logs are skipped. Each check goes to this chat's provider on its cheapest model. On a subscription plan, a check uses your plan's usage, which the cents limit does not measure.";
+/** Spec 12: true whether or not the installed program lists the flag that skips its copy. */
+export const TRANSCRIPT_WORDS = "Where the installed program cannot skip it, it keeps its own copy of each check's prompt on this computer.";
+
+type AutoCore = Pick<MemoryView['core'], 'auto' | 'storeChats' | 'autoCentsDay' | 'autoGapMin' | 'autoMaxChars' | 'autoPauseHours'>;
+/** The "Remember automatically" group (spec 9.8). `save` writes one key. */
+export function AutoSettings({ core, save }: { core: AutoCore; save: (key: string, value: unknown) => void }) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  return (
+    <fieldset className="mset-tidy">
+      <legend>Remember automatically</legend>
+      <label><input type="checkbox" checked={core.auto} onChange={(e) => save('memory.auto', e.target.checked)} /> Remember automatically</label>
+      <label><input type="checkbox" checked={core.storeChats} onChange={(e) => save('memory.storeChats', e.target.checked)} /> Write a note when a chat job changes files</label>
+      <div className="mset-fields">
+        {AUTO_NUMBERS.map(([key, label]) => (
+          <label key={key} className="ffield">{label}
+            <input type="number" aria-label={label} value={drafts[key] ?? String(core[key.slice(7) as keyof AutoCore])}
+              onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
+              onBlur={() => { if (drafts[key] !== undefined) { save(key, Number(drafts[key])); setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; }); } }} />
+          </label>
+        ))}
+      </div>
+      <p className="mset-what">{AUTO_WORDS}</p>
+      <p className="mset-what">{TRANSCRIPT_WORDS}</p>
+    </fieldset>
+  );
+}
+
+/** The "Preferences" group: the preferences of one project folder, drawn by the same list the Memory page used to hold. */
+export function PreferencesGroup({ folders }: { folders: string[] }) {
+  const [picked, setPicked] = useState('');
+  const cwd = folders.includes(picked) ? picked : folders[0] ?? '';
+  return (
+    <fieldset className="mset-tidy">
+      <legend>Preferences</legend>
+      <p className="mset-what">Sent with every message in this project.</p>
+      {folders.length > 1 && (
+        <label className="ffield">Folder
+          <select value={cwd} onChange={(e) => setPicked(e.target.value)}>{folders.map((f) => <option key={f} value={f}>{f}</option>)}</select>
+        </label>
+      )}
+      {cwd === '' ? <p className="hint">Open a chat to see the preferences of its folder.</p> : <PreferencesTab key={cwd} cwd={cwd} />}
+    </fieldset>
+  );
+}
+
 /** Settings > Memory. Everything below the app's own labels is read from GET /api/memory. */
-export function MemorySettings() {
+export function MemorySettings({ folders = [] }: { folders?: string[] }) {
   const [view, setView] = useState<MemoryView | undefined>();
   const [problem, setProblem] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -91,6 +145,8 @@ export function MemorySettings() {
             <legend>Tidy</legend>
             <label><input type="checkbox" checked={view.core.curator} onChange={(e) => void save('memory.curator', e.target.checked)} /> Tidy on its own</label>
           </fieldset>
+          <PreferencesGroup folders={folders} />
+          <AutoSettings core={view.core} save={(k, v) => void save(k, v)} />
           <details className="mset-adv">
             <summary>Advanced</summary>
             <div className="mset-fields">{NUMBERS.map(numberField)}</div>

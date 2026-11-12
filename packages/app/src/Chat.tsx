@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { TagEntry } from '@reins/server/tags.js';
-import { checkNow as runCheckNow, choosePoint, noteDraft, post, saveChatDraft } from './api.js';
+import { checkNow as runCheckNow, choosePoint, post, saveChatDraft } from './api.js';
 import { RestorePreview } from './RestorePreview.js';
 import { ChangesView } from './ChangesView.js';
 import { Composer } from './Composer.js';
@@ -31,11 +31,13 @@ export function pickedWords(m: Provider['models'][number] | undefined, e: Provid
   return all.length ? all.join(' . ') : undefined;
 }
 
-export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, memoryOn, onPrefer, onOpenDraft, start, changes, onChanges }: {
+export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges }: {
   slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
-  memoryOn?: boolean; onPrefer?: (text: string, from: { sessionId: string; seq: number }) => void; onOpenDraft?: (id: string) => void;
+  onOpenDraft?: (id: string) => void; onOpenPlaybook?: (file: string) => void;
+  /** A draft the Playbooks side should show in its editor; `n` changes on every ask, so the same id opens again. */
+  draft?: { id: string; n: number };
   /** Drawn above the message box while the chat has no 'message' row (the start panel). `pick` puts a template chip in the composer. */
   start?: (o: { pick(t: { id: string; label: string }): void }) => ReactNode;
   /** The `c=` part of the address: a point id or 'folder' shows Changes in the chat; null: none. And its writer. */
@@ -117,7 +119,6 @@ export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRen
     answer: async (questionId, answer) => { await post(`${base}/answer`, { questionId, answer }); },
     resume: (runId) => { post(`${base}/resume`, { runId }).catch((e) => onError(e.message)); },
     saveRun: (runId) => { post<{ draft: { id: string } }>('/api/drafts', { cwd: sess.cwd, sessionId: sess.id, runId }).then((r) => onOpenDraft?.(r.draft.id)).catch((e) => onError(e.message)); },
-    prefer: (text, seq) => onPrefer?.(text, { sessionId: sess.id, seq }),
     openDraft: (id) => onOpenDraft?.(id),
     changesOf: (point) => onChanges?.(point),
     choose: (point, to) => {
@@ -125,7 +126,7 @@ export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRen
     },
     restore: (point, to) => setRestoring({ point, to }),
     saveChat: (upTo) => { saveChatDraft(sess.cwd, sess.id, upTo).then((r) => onOpenDraft?.(r.draft.id)).catch((e) => onError(e.message)); },
-    noteFrom: (upTo) => { noteDraft(sess.cwd, sess.id, upTo).then((r) => onOpenDraft?.(r.draft.id)).catch((e) => onError(e.message)); },
+    openPlaybook: (file) => onOpenPlaybook?.(file),
     checkNow: (point) => { runCheckNow(sess.id, point).catch((e) => onError(e.message)); },
   };
 
@@ -191,7 +192,7 @@ export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRen
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed memoryOn={memoryOn} runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <Feed runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;
@@ -228,7 +229,7 @@ export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRen
         <>
           <RunLine run={run} sess={sess} live onError={onError} onQuestion={() => { setAsked((n) => n + 1); onChat(); }} />
           {restore === undefined ? <p className="hint">Loading…</p>
-            : <TextTab slot={slot} problems={problems} view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} modelPicker={picker} run={run} act={act} restore={restore} onState={onState} onDirty={(d) => { setDirty(d); onDirty(d); }}
+            : <TextTab slot={slot} problems={problems} view={tab} onView={onTab} sess={sess} models={stepModels} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} modelPicker={picker} run={run} act={act} {...(draft ? { draft } : {})} restore={restore} onState={onState} onDirty={(d) => { setDirty(d); onDirty(d); }}
               reveal={reveal} onRevealed={() => setReveal(undefined)} onChat={onChat} starting={startWords} following={following} setFollowing={setFollowing} dismissed={dismissed} onDismiss={(id) => { setStarting(undefined); setDismissed(id); }} />}
         </>
       )}

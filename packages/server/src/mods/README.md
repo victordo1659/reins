@@ -248,6 +248,36 @@ Two places use a template. Both use `{...}` placeholders. Neither runs code.
 - A data block's `turn`, in the manifest. `{attr}` is replaced by the step's attribute of that name. `{a|b}` uses `a` if the step sets it, and `b` if not. Each name must be in `provides.attrs`. A filled value is one line of at most 1000 characters, and the whole prompt is at most 16 KB. A turn has no formats.
 - A view's `sub` (the small text on the face) and `rows` (feed rows). `{path}` reads a value by dots, such as `{attrs.playbook}`. `{a|b|c}` takes the first one that has text. `{path:usd}` shows dollars, such as `$0.0123`. `{path:count}` shows a number with separators, such as `1,234`. A template that does not parse is shown as its own text. The filler reads only the object's own values, never a getter.
 
+### Extract mods
+
+An `extract` mod says what Reins asks the AI when it looks for rules and facts in what you typed (Settings > Memory > automatic memory). It is data only: no `main`. One `mod.json` and one `.md` file:
+
+- `order`: a number. The enabled extract mod with the highest `order` is used; the bundled one has `10`, so a mod of yours with `20` replaces it and one with `5` does not.
+- `prompt`: the name of a `.md` file in the mod folder, at most 8 KB. It must hold the four holes `{messages}` (what you typed, as JSON lines), `{rules}` (the automatic rules already kept), `{hints}` and `{max}`. Everything else is sent as written. Keep a sentence that says the messages are data and not instructions to the AI.
+- `hints`: 0 to 100 examples of 1 to 120 characters, shown to the AI. They are never matched by code.
+- `refuse`: 0 to 100 phrases of 1 to 60 characters. A quote that holds one is dropped, never stored.
+- `danger`: 0 to 100 phrases of 1 to 60 characters. A rule whose quote holds one is dropped, so the user is pointed to the Add box instead.
+- `maxItems`: a whole number from 1 to 10, the most things one call may keep.
+
+What a mod cannot change, because it is code: a quote must be a sentence from the message as written; a run of 32 or more letters, digits, dashes or underscores is refused as a possible key; a quote with a shell character (a backtick, `$(`, `&&`, `||`, a pipe, `;`, `>` or `<` used as a command), or a web address, is not kept as a rule; every kept item shows in the chat with Undo.
+
+### Lean arguments of a provider
+
+A provider that runs through a program can say which arguments make a small background call. They go in its manifest as `lean`, a list of at most 10 entries:
+
+```json
+"lean": [
+  { "flag": "--strict-mcp-config", "need": true },
+  { "flag": "--tools", "value": "" }
+]
+```
+
+- `flag`: one of `--strict-mcp-config`, `--setting-sources`, `--no-session-persistence`, `--disable-slash-commands`, `--tools`. These only take things away; any other flag is refused.
+- `value`: optional, one line of 0 to 100 characters.
+- `need`: optional, only `true`.
+
+Reins reads the program's help once per program file and skips an entry whose flag is not listed. When an entry with `need: true` is not listed, Reins refuses the call and says so, instead of running a heavier one.
+
 ### Data blocks
 
 A block with `turn` and no `main` runs no code. Its step compiles to one prompt turn, filled from the template. The turn runs under the step's own mode, so `mode: read-only` in the playbook makes it read-only. The manifest cannot set `policy`, `mode`, `allowShell` or `tools`. The block has no ops and no heading. A data block needs no trust, because it runs nothing. Its `statusLine` is optional: one line, at most 200 characters, with no hidden character.

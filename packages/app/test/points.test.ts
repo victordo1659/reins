@@ -93,7 +93,8 @@ describe('folded card', () => {
     const rows = [pointRow(), choice('kept')];
     const v = card(rows);
     expect(html(v)).toContain('Kept 14:05');
-    expect(labels(v)).toEqual(expect.arrayContaining(['Save as playbook', 'Remember something', 'See changes']));
+    expect(labels(v)).toEqual(expect.arrayContaining(['Save as playbook', 'See changes']));
+    expect(labels(v)).not.toContain('Remember something');
     expect(labels(v)).not.toContain('Keep');
   });
   it('revised', () => {
@@ -116,11 +117,11 @@ describe('clicks', () => {
     buttons(v).find((b) => html(b.props.children) === 'Revise')!.props.onClick!();
     expect(calls).toEqual([['r_00000001', 'kept'], ['r_00000001', 'revised']]);
   });
-  it('Restore, See changes, Save as playbook, Remember something, Undo restore call their Actions', () => {
+  it('Restore, See changes, Save as playbook, Undo restore call their Actions', () => {
     const calls: string[] = [];
     const act: Actions = {
       ...plain, restore: (p, to) => { calls.push(`restore ${p} ${to}`); }, changesOf: (p) => { calls.push(`changes ${p}`); },
-      saveChat: (n) => { calls.push(`save ${n}`); }, noteFrom: (n) => { calls.push(`note ${n}`); }, checkNow: (p) => { calls.push(`check ${p}`); },
+      saveChat: (n) => { calls.push(`save ${n}`); }, checkNow: (p) => { calls.push(`check ${p}`); },
     };
     const click = (v: ReactNode, name: string) => buttons(v).find((b) => html(b.props.children) === name)!.props.onClick!();
     const fresh = card([pointRow()], act);
@@ -128,10 +129,9 @@ describe('clicks', () => {
     click(fresh, 'See changes');
     const kept = card([pointRow(), choice('kept')], act);
     click(kept, 'Save as playbook');
-    click(kept, 'Remember something');
     click(card([pointRow(), choice('restored', { undo: 'u1' })], act), 'Undo restore');
     click(card([pointRow({ check: { ...passed, moved: true, skipped: 'moved' } })], act), 'Run it');
-    expect(calls).toEqual(['restore r_00000001 before', 'changes r_00000001', 'save 3', 'note 3', 'restore r_00000001 undo', 'check r_00000001']);
+    expect(calls).toEqual(['restore r_00000001 before', 'changes r_00000001', 'save 3', 'restore r_00000001 undo', 'check r_00000001']);
   });
   it('with no member of Actions a click does not throw', () => {
     const v = card([pointRow()]);

@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { createDrafts } from '../src/drafts.js';
 import { folderKey } from '../src/growth-types.js';
 import { createMemory, memoryHost, type MemoryService } from '../src/memory.js';
 import { knowlBackend } from '../src/mods/memory-knowl/index.js';
@@ -72,15 +71,9 @@ describe.skipIf(!bundledEntry)('the write path, the store key and usage over the
     mem.warm(repo);
     await ready(mem, repo);
 
-    // 2. a note draft approved through decide lands as an own note written by Reins
-    const drafts = createDrafts({ store: db, home: path.join(world.root, 'reins-home'), memory: mem, openCwds: () => open });
-    const asked = await drafts.proposeNote({ sessionId: 's1', cwd: repo, title: TITLE, text: TEXT, log: () => undefined });
-    expect(asked.isError, asked.words).toBeUndefined();
-    const made = db.listDrafts(key, ['open']);
-    expect(made).toHaveLength(1);
-    const approved = await drafts.decide(made[0]!.id, wt, 'approved');
-    expect('draft' in approved ? approved.draft.words : approved, JSON.stringify(approved)).toBeDefined();
-    expect('draft' in approved && approved.draft.state, JSON.stringify(approved)).toBe('approved');
+    // 2. a note Reins writes lands as an own note tagged for Reins
+    const wrote = await mem.remember(repo, { purpose: 'note', title: TITLE, text: TEXT, inferred: true, by: { session: 's1' } }, { by: 'reins' });
+    expect('id' in wrote, JSON.stringify(wrote)).toBe(true);
     const listed = await mem.items(repo, { byReins: true, limit: 10 });
     if (!('items' in listed)) throw new Error(listed.error);
     const mine = listed.items.filter((i) => i.title === TITLE);
@@ -128,7 +121,7 @@ describe.skipIf(!bundledEntry)('the write path, the store key and usage over the
     if (!('items' in all)) throw new Error(all.error);
     const same = all.items.filter((i) => i.title === TITLE);
     // Knowl 5.28.1 answers a same-title note with a new id, not a duplicate, and lists one note with the title afterwards: the new one replaces the old.
-    expect(again).toEqual({ id: expect.any(String), kind: expect.any(String) });
+    expect(again).toEqual({ id: expect.any(String), kind: expect.any(String), seq: expect.any(Number) });
     expect('id' in again && again.id).not.toBe(id);
     expect(same.map((i) => i.id)).toEqual(['id' in again ? again.id : '']);
   });

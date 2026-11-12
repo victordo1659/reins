@@ -25,5 +25,12 @@
   ],
   "defaultEffort": "medium",
   "switchPrice": "cacheWrite",
-  "cacheWritePerInput": 2
+  "cacheWritePerInput": 2,
+  "lean": [
+    { "flag": "--strict-mcp-config", "need": true },
+    { "flag": "--setting-sources", "value": "project", "need": true },
+    { "flag": "--no-session-persistence" },
+    { "flag": "--disable-slash-commands" },
+    { "flag": "--tools", "value": "" }
+  ]
 }

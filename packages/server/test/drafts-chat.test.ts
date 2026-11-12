@@ -1,4 +1,4 @@
-// W5 B2: a chat saved as a playbook draft, and a job's answer saved as a note. Real in-memory store, fake GrowthMemory, temp folders.
+// W5 B2: a chat saved as a playbook draft. Real in-memory store, fake GrowthMemory, temp folders.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -128,48 +128,5 @@ describe('fromChat', () => {
     expect(ok).toMatchObject({ state: 'approved', words: 'Saved to .reins/workflows/add-csv-export.reins.md.' });
     const file = path.join(A, '.reins', 'workflows', 'add-csv-export.reins.md');
     expect(parseWorkflow(fs.readFileSync(file, 'utf8')).workflow?.name).toBe('add-csv-export');
-  });
-});
-
-describe('noteFrom', () => {
-  it('takes the last paragraph of the last answer before the point, titled by its first line', async () => {
-    const s = setup();
-    const { point } = chat(s);
-    const draft = made(await s.d.noteFrom({ cwd: A, sessionId: 's1', upTo: point }));
-    expect(draft).toMatchObject({ by: 'user', state: 'open', title: 'Header row added.', body: { what: 'note', title: 'Header row added.', text: 'Header row added.' } });
-  });
-
-  it('cuts the text at 2,000 characters and the title at 200', async () => {
-    const s = setup();
-    s.add('turn_ended', { text: `first\n\n${'x'.repeat(3000)}` });
-    const point = s.add('point', { id: 'r_00000001', files: [] });
-    const b = made(await s.d.noteFrom({ cwd: A, sessionId: 's1', upTo: point })).body as { title: string; text: string };
-    expect(b.text).toHaveLength(2000);
-    expect(b.title).toHaveLength(200);
-  });
-
-  it('refuses a job with no answer, and a text that holds a saved key', async () => {
-    const s = setup({ redact: true });
-    s.add('turn_ended', { text: '', cost: 0.1 });
-    const point = s.add('point', { id: 'r_00000001', files: [] });
-    expect(fail(await s.d.noteFrom({ cwd: A, sessionId: 's1', upTo: point }))).toEqual({ error: 'This job has no answer to remember.', code: 400 });
-    s.add('turn_ended', { text: `the key is ${KEY}` });
-    const p2 = s.add('point', { id: 'r_00000002', files: [] });
-    expect(fail(await s.d.noteFrom({ cwd: A, sessionId: 's1', upTo: p2 })).code).toBe(400);
-  });
-
-  it('approve sends inferred false for a note of the user, true for one an agent proposed', async () => {
-    const s = setup();
-    const { point } = chat(s);
-    const mine = made(await s.d.noteFrom({ cwd: A, sessionId: 's1', upTo: point }));
-    made(await s.d.decide(mine.id, A, 'approved'));
-    expect(s.remember).toHaveBeenCalledTimes(1);
-    expect(s.remember.mock.calls[0]?.[1]).toMatchObject({ purpose: 'note', inferred: false });
-    const proposed = await s.d.proposeNote({ sessionId: 's1', cwd: A, title: 'T', text: 'body', log: () => undefined });
-    expect(proposed.isError).toBeUndefined();
-    const agent = (await s.d.list(A) as { drafts: Draft[] }).drafts.find((x) => x.by === 'agent')!;
-    made(await s.d.decide(agent.id, A, 'approved'));
-    expect(s.remember).toHaveBeenCalledTimes(2);
-    expect(s.remember.mock.calls[1]?.[1]).toMatchObject({ inferred: true });
   });
 });

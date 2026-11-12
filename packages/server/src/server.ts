@@ -45,10 +45,12 @@ import { detectCheck, movedPins, pinsFor, runCheck } from './check.js';
 import { createRestore } from './restore.js';
 import { apply as applyRestore, preview as previewRestore } from './restore-flow.js';
 import type { PointRow, ProjectCheck } from './safety-types.js';
-import { checkModsOf, fillTemplate, listTemplates, templateText } from './templates.js';
+import { checkModsOf, extractModOf, fillTemplate, listTemplates, templateText } from './templates.js';
+import { createAutoJobs } from './auto-jobs.js';
+import { createAutoMemory, type AutoMemory } from './auto-memory.js';
 import { toolWords, type WordSources } from './tool-words.js';
-import { OPTIONAL_TOOLS, TOOLS } from './loop/tools.js';
-import { folderKey } from './growth-types.js';
+import { TOOLS } from './loop/tools.js';
+import { folderKey, type AutoLane, type LedgerBy } from './growth-types.js';
 
 export interface ServerOptions {
   store: Store;
@@ -82,6 +84,8 @@ export interface ServerOptions {
   machine?: { read(): MachineSample };
   /** Memory. Absent: off (O3). 'mods': the memory mod in force. A function: a test's backend. */
   memory?: 'mods' | MemoryFactory;
+  /** W6: the automatic memory lanes (job notes, rules and facts). Absent: none (tests). Needs `memory`. */
+  autoMemory?: boolean;
 }
 export interface Server { port: number; token: string; url: string; close(): Promise<void> }
 
@@ -277,7 +281,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children }),
     ...(o.redactor ? { redactor: o.redactor } : {}), openCwds,
   });
-  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory, installed: memory.installed } : {}), openCwds });
+  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds });
   drafts.boot();
   const redact = (s: string) => (o.redactor ? o.redactor.redact(s) : s);
   const restore = createRestore({ home: o.dir, env: children, settings: () => readRestore(o.store) });
@@ -297,7 +301,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     afterJob: () => readSetting(o.store, 'check.afterJob'),
     on: () => readSetting(o.store, 'restore.on'),
   };
-  const loopTools = [...TOOLS, ...OPTIONAL_TOOLS];
+  const loopTools = [...TOOLS];
   const wordSources: WordSources = {
     protocolWords: (provider) => {
       const m = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
@@ -371,6 +375,19 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   if (memory) deps.memory = memory;
   deps.drafts = drafts;
   deps.safety = safety;
+  // The lanes: built only when asked for and a memory service exists. Each pass is nobody's reply to wait for (`SessionDeps.auto`).
+  let said: AutoMemory | undefined;
+  let lanes: AutoLane[] = [];
+  if (o.autoMemory && memory) {
+    const jobs = createAutoJobs({ store: o.store, memory, core: () => readMemory(o.store), red: redact });
+    said = createAutoMemory({
+      store: o.store, memory, core: () => readMemory(o.store), extractMod: () => extractModOf(mods), makeEngine: deps.makeEngine,
+      provider: (id) => mods.registry.get<LoadedMod>('provider', id)?.manifest as ProviderManifest | undefined,
+      allowed: (p) => asks(p) === undefined, home: o.dir, red: redact, has: (s) => !!o.redactor?.has(s),
+    });
+    lanes = [jobs, said];
+    deps.auto = { idle: (i) => { for (const l of lanes) l.idle(i); } };
+  }
   deps.toolWords = (provider, tool, input) => toolWords(wordSources, provider, tool, input, { redact });
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
@@ -816,6 +833,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
 
   const MEMORY_OFF = 'Memory is off for this server.';
   const NOT_OPEN = 'cwd must be the folder of an open session.';
+  const LEDGER_BY: LedgerBy[] = ['user', 'reins', 'draft', 'curator', 'auto'];
   const NOTE_ID = /^[A-Za-z0-9_-]{1,80}$/;
   const ACTION_ID = /^[a-z][a-z0-9-]{0,39}$/;
   const DRAFT_ID = /^d_[0-9a-f]{8}$/;
@@ -849,6 +867,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   async function memoryApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
     if (req.method === 'GET' && p === '/api/memory/on') return ok({ on: !!memory?.on() });
     if (req.method === 'GET' && p === '/api/memory/cost') return ok(memory ? memoryCost() : { tokens: 0, sessions: 0, unpriced: 0 });
+
     if (!memory && req.method === 'GET' && p === '/api/memory/folder') return ok({});   // no memory, no question: the start panel asks on every chat
     if (!memory) return req.method === 'GET' && p === '/api/memory' ? ok({ on: false, backend: null, words: MEMORY_OFF, core: readMemory(o.store), settings: [], actions: [], lines: [] }) : fail(404, MEMORY_OFF);
     const reply = (words: string | undefined): Reply => (words ? fail(400, words) : ok());
@@ -913,7 +932,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
     if (req.method === 'GET' && p === '/api/memory/ledger') {
       if (!str(asked)) return fail(400, NOT_OPEN);
-      const r = await memory.ledger(asked, 50);
+      const who = url.searchParams.get('by');
+      if (who !== null && !LEDGER_BY.includes(who as LedgerBy)) return fail(400, `by must be one of: ${LEDGER_BY.join(', ')}.`);
+      const r = await memory.ledger(asked, 50, (who ?? undefined) as LedgerBy | undefined);
       return 'error' in r ? fail(400, r.error) : ok({ changes: r });
     }
     const undone = /^\/api\/memory\/ledger\/(\d{1,15})\/undo$/.exec(p);
@@ -938,6 +959,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const n = Number(url.searchParams.get('limit') ?? 25);
       const r = await memory.items(asked, {
         ...(text ? { text } : {}), ...(kind ? { kind } : {}), ...(url.searchParams.get('hidden') === '1' ? { hidden: true } : {}), ...(url.searchParams.get('by') === 'reins' ? { byReins: true } : {}),
+
         limit: Number.isFinite(n) ? Math.min(25, Math.max(1, Math.floor(n))) : 25,
       });
       return 'error' in r ? fail(400, r.error) : ok(r);
@@ -1014,21 +1036,28 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (req.method === 'POST') {
         const r = await parse(req);
         if ('fail' in r) return r.fail;
-        const { cwd, sessionId, runId, upTo, noteFrom } = r.b as { cwd?: unknown; sessionId?: unknown; runId?: unknown; upTo?: unknown; noteFrom?: unknown };
+        const { cwd, sessionId, runId, upTo } = r.b as { cwd?: unknown; sessionId?: unknown; runId?: unknown; upTo?: unknown };
         if (!str(cwd)) return fail(400, NOT_OPEN);
-        if (upTo !== undefined || noteFrom !== undefined) {
-          const seq = upTo ?? noteFrom;
+        if (upTo !== undefined) {
           if (!str(sessionId)) return fail(400, 'sessionId must be a string.');
-          if (upTo !== undefined && noteFrom !== undefined) return fail(400, 'Send upTo or noteFrom, not both.');
-          if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 0) return fail(400, 'upTo and noteFrom must be a row number.');
+          if (typeof upTo !== 'number' || !Number.isInteger(upTo) || upTo < 0) return fail(400, 'upTo must be a row number.');
           if ([cwd, sessionId].some((v) => o.redactor?.has(v))) return fail(400, KEY_IN_IDENTITY);
-          return fromDraft(upTo !== undefined ? await drafts.fromChat({ cwd, sessionId, upTo: seq }) : await drafts.noteFrom({ cwd, sessionId, upTo: seq }));
+          return fromDraft(await drafts.fromChat({ cwd, sessionId, upTo }));
         }
         if (!str(sessionId) || !str(runId)) return fail(400, 'sessionId and runId must be strings.');
         if ([cwd, sessionId, runId].some((v) => o.redactor?.has(v))) return fail(400, KEY_IN_IDENTITY);
         const made = await drafts.fromRun({ sessionId, cwd, runId, by: 'user' });
         return made ? fromDraft(made) : fail(404, 'No such run in this session.');
       }
+    }
+    if (req.method === 'PUT' && p === '/api/drafts/settings') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { key, value } = r.b as { key?: unknown; value?: unknown };
+      if (key !== 'drafts.autoSave') return fail(400, 'key must be a drafts setting.');
+      if (typeof value !== 'boolean') return fail(400, 'drafts.autoSave takes true or false.');
+      o.store.putSetting('drafts.autoSave', value);
+      return ok();
     }
     const dm = /^\/api\/drafts\/([^/]+)(?:\/(decide))?$/.exec(p);
     if (!dm) return fail(404, 'Not found.');
@@ -1046,9 +1075,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
     if (req.method === 'PUT' && !dm[2]) {
       // The text and the task get the draft module's own key words; every other field is refused here.
-      if (o.redactor?.has(JSON.stringify([b.name, b.title, b.keep, b.picks]))) return fail(400, KEY_IN_IDENTITY);
+      if (o.redactor?.has(JSON.stringify([b.name, b.keep]))) return fail(400, KEY_IN_IDENTITY);
       const patch: DraftPatch = {};
-      for (const k of ['name', 'task', 'text', 'title'] as const) {
+      for (const k of ['name', 'task', 'text'] as const) {
         if (b[k] === undefined) continue;
         if (!str(b[k])) return fail(400, `${k} must be a string.`);
         patch[k] = b[k];
@@ -1057,10 +1086,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (b.scope !== 'project' && b.scope !== 'user') return fail(400, 'scope must be project or user.');
         patch.scope = b.scope;
       }
-      for (const k of ['keep', 'picks'] as const) {
-        if (b[k] === undefined) continue;
-        if (!Array.isArray(b[k]) || !(b[k] as unknown[]).every(str)) return fail(400, `${k} must be a list of strings.`);
-        patch[k] = b[k] as string[];
+      if (b.keep !== undefined) {
+        if (!Array.isArray(b.keep) || !(b.keep as unknown[]).every(str)) return fail(400, 'keep must be a list of strings.');
+        patch.keep = b.keep as string[];
       }
       return fromDraft(await drafts.change(id, b.cwd, patch));
     }
@@ -1425,6 +1453,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     queue.close();
     await Promise.allSettled(jobs.values());
     await Promise.all([...sessions.values()].map((s) => s.shutdown()));
+    await Promise.allSettled(lanes.map((l) => l.settle()));
     await memory?.stopAll();
     ownMods?.dispose();
     if (locked && o.lockFile) releaseLock(o.lockFile, process.pid);
