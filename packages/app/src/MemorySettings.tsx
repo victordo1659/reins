@@ -140,7 +140,7 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
       {view.on && (
         <>
           <label><input type="checkbox" checked={view.core.storeRuns} onChange={(e) => void save('memory.storeRuns', e.target.checked)} /> Write a note when a playbook finishes well</label>
-          <label><input type="checkbox" checked={view.core.draftRuns} onChange={(e) => void save('memory.draftRuns', e.target.checked)} /> Offer a draft playbook after a chat run that passed a check</label>
+          <label><input type="checkbox" checked={view.core.draftRuns} onChange={(e) => void save('memory.draftRuns', e.target.checked)} /> Suggest a playbook after a chat or run that passed a check</label>
           <fieldset className="mset-tidy">
             <legend>Tidy</legend>
             <label><input type="checkbox" checked={view.core.curator} onChange={(e) => void save('memory.curator', e.target.checked)} /> Tidy on its own</label>

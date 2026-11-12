@@ -1,9 +1,17 @@
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { AutoSettings, PreferencesGroup, TRANSCRIPT_WORDS } from '../src/MemorySettings.js';
+import { AutoSettings, MemorySettings, PreferencesGroup, TRANSCRIPT_WORDS } from '../src/MemorySettings.js';
 
 vi.mock('../src/api.js', () => ({ get: vi.fn(() => new Promise(() => undefined)), post: vi.fn(() => Promise.resolve({})), put: vi.fn(() => Promise.resolve({})), ApiError: class extends Error {} }));
+
+// While seen.on, the first state of a render (the memory view) starts loaded, as after the GET answered.
+const loaded = vi.hoisted(() => ({ on: false, seen: 0 }));
+vi.mock('react', async (orig) => {
+  const real = await orig<typeof import('react')>();
+  const view = { on: true, cwd: '', core: { storeRuns: true, draftRuns: true, curator: true }, settings: [], lines: [], actions: [] };
+  return { ...real, useState: ((init: unknown) => (loaded.on && loaded.seen++ === 0 ? real.useState(view) : real.useState(init))) as typeof real.useState };
+});
 
 const html = (n: ReactNode) => renderToStaticMarkup(n as never);
 const tag = (s: string) => s.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
@@ -38,5 +46,15 @@ describe('Settings > Memory > Preferences', () => {
     const out = html(createElement(PreferencesGroup, { folders: [] }));
     expect(out).toContain('Open a chat to see the preferences of its folder.');
     expect(out).not.toContain('Add a preference');
+  });
+});
+
+describe('Settings > Memory > the draft checkbox', () => {
+  it('the draft checkbox names chats and runs', () => {
+    loaded.on = true; loaded.seen = 0;
+    const out = tag(html(createElement(MemorySettings, {})));
+    loaded.on = false;
+    expect(out).toContain('Suggest a playbook after a chat or run that passed a check');
+    expect(out).not.toContain('Offer a draft playbook');
   });
 });
