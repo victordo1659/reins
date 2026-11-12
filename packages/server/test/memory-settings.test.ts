@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { folderKey } from '../src/growth-types.js';
-import { MEMORY_RANGES, SETTINGS, memoryRefusal, readMemory, readRestore } from '../src/settings.js';
+import { MEMORY_RANGES, SETTINGS, draftsRefusal, memoryRefusal, readDrafts, readMemory, readRestore } from '../src/settings.js';
 import type { Store } from '../src/store.js';
 
 const fake = (stored: Record<string, unknown> = {}) => ({ getSetting: (k: string) => stored[k] }) as unknown as Store;
@@ -165,5 +165,25 @@ describe('readRestore and the W5 settings', () => {
     expect(SETTINGS['check.timeoutMs'].valid(9999)).toBe(false);
     expect(SETTINGS['check.timeoutMs'].valid(10000)).toBe(true);
     expect(SETTINGS['check.timeoutMs'].valid(3600001)).toBe(false);
+  });
+});
+
+describe('readDrafts and draftsRefusal', () => {
+  it('readDrafts clamps and falls back', () => {
+    expect(readDrafts(fake())).toEqual({ autoSave: false, chatPerDay: 3 });
+    expect(readDrafts(fake({ 'drafts.chatPerDay': 999 })).chatPerDay).toBe(20);
+    expect(readDrafts(fake({ 'drafts.chatPerDay': -1 })).chatPerDay).toBe(0);
+    expect(readDrafts(fake({ 'drafts.chatPerDay': 'x' })).chatPerDay).toBe(3);
+    expect(readDrafts(fake({ 'drafts.autoSave': true })).autoSave).toBe(true);
+  });
+
+  it('draftsRefusal words', () => {
+    expect(draftsRefusal('drafts.autoSave', true)).toBeUndefined();
+    expect(draftsRefusal('drafts.autoSave', 'yes')).toBe('drafts.autoSave takes true or false.');
+    expect(draftsRefusal('memory.on', false)).toBe('key must be a drafts setting.');
+    expect(draftsRefusal(7, 1)).toBe('key must be a drafts setting.');
+    expect(draftsRefusal('drafts.chatPerDay', 0)).toBeUndefined();
+    expect(draftsRefusal('drafts.chatPerDay', 20)).toBeUndefined();
+    for (const v of [21, -1, 2.5, '3']) expect(draftsRefusal('drafts.chatPerDay', v)).toBe('drafts.chatPerDay takes a whole number from 0 to 20.');
   });
 });

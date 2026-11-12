@@ -2,14 +2,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseWorkflow, printWorkflow, type Diagnostic, type Receipt, type RunSnapshot } from '@reins/core';
+import { midnight } from './auto-memory.js';
 import { chatDefaults, chatDraftText, type ChatMessage } from './chat-draft.js';
-import { folderKey, type ChatFrom, type Draft, type DraftFail, type DraftPatch, type Drafts, type GrowthMemory, type StoreKey, type TidyReport, type WorkflowDraft, type WorkflowPreview } from './growth-types.js';
+import { folderKey, type ChatFrom, type DraftRow, type Draft, type DraftFail, type DraftPatch, type Drafts, type GrowthMemory, type StoreKey, type TidyReport, type WorkflowDraft, type WorkflowPreview } from './growth-types.js';
 import { loadWorkflowText } from './run-cli.js';
 import { defaults, draftFromRun, lineDiff, safeTask } from './run-draft.js';
 import type { PointRow, ProjectCheck } from './safety-types.js';
 import { KEY_IN_WORKFLOW, type Redactor } from './secrets.js';
 import { under } from './session.js';
-import { readMemory, readSetting } from './settings.js';
+import { readDrafts, readMemory, readSetting } from './settings.js';
 import type { Store } from './store.js';
 import { writeWorkflow } from './workflow-files.js';
 
@@ -17,7 +18,7 @@ const finished = (s: RunSnapshot): boolean => s.status === 'done';
 
 /** W5: the draft made from a plain chat (spec 9.1). `Drafts` is growth-types.ts; the server reads this through the returned type. */
 export interface ChatDrafts {
-  fromChat(o: { cwd: string; sessionId: string; upTo: number }): Promise<{ draft: Draft } | DraftFail>;
+  fromChat(o: { cwd: string; sessionId: string; upTo: number; by?: 'user' | 'auto'; log?: (type: 'draft', data: DraftRow) => void }): Promise<{ draft: Draft } | DraftFail | undefined>;
 }
 
 const DAY = 86_400_000;
@@ -154,16 +155,35 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
     d.store.setDraftState(id, 'applying', next, next === 'approved' ? { decidedAt: clock(), words } : { words });
     return { draft: red(d.store.getDraft(id)!) };
   }
+  /** An automatic suggestion: with the switch on, the same decide as Accept writes the file; a refusal leaves it open. Logs the one draft row. */
+  async function offer(draft: Draft, body: WorkflowDraft, cwd: string, log?: (type: 'draft', data: DraftRow) => void): Promise<{ draft: Draft }> {
+    // The switch is on: the same decide as the Accept button, so the file is written by the same code. A refusal leaves the draft open.
+    const saved = readDrafts(d.store).autoSave ? await decide(draft.id, cwd, 'approved') : undefined;
+    const done = saved && 'draft' in saved && saved.draft.state === 'approved' ? saved.draft : undefined;
+    log?.('draft', { id: draft.id, what: 'workflow', title: draft.title, by: 'auto', ...(done ? { saved: target(cwd, body) } : {}) });
+    return { draft: done ?? draft };
+  }
+
+  /** Every playbook draft of this store, in every state. */
+  const workflowDrafts = (key: StoreKey): Draft[] => d.store.listDrafts(key, ['open', 'applying', 'approved', 'discarded']).filter((x) => x.body.what === 'workflow');
+
   return {
     async fromChat(o) {
+      const auto = o.by === 'auto';
+      if (auto && (!d.memory?.on() || !readSetting(d.store, 'memory.draftRuns'))) return undefined;
       const key = await ownChat(o.cwd, o.sessionId);
-      if (typeof key !== 'string') return key;
-      const rows = d.store.readLog(o.sessionId).filter((r) => r.seq <= o.upTo);
+      if (typeof key !== 'string') return auto ? undefined : key;
+      if (auto) {
+        const mine = workflowDrafts(key);
+        if (d.store.readLog(o.sessionId).some((r) => r.type === 'draft') || mine.some((x) => x.sessionId === o.sessionId)) return undefined;
+        const today = mine.filter((x) => x.by === 'auto' && x.body.what === 'workflow' && 'chat' in x.body.from && x.createdAt >= midnight(clock())).length;
+        if (today >= readDrafts(d.store).chatPerDay) return undefined;
+      }      const rows = d.store.readLog(o.sessionId).filter((r) => r.seq <= o.upTo);
       const messages = rows.filter((r) => r.seq < o.upTo).flatMap((r): ChatMessage[] => {
         const m = r.data as { role?: unknown; text?: unknown; by?: unknown } | undefined;
         return r.type === 'message' && m?.role === 'user' && !m.by && typeof m.text === 'string' && !m.text.startsWith('/') ? [{ seq: r.seq, text: m.text }] : [];
       });
-      if (!messages.length) return fail(400, 'This chat has no message of yours to save.');
+      if (!messages.length) return auto ? undefined : fail(400, 'This chat has no message of yours to save.');
       const points = rows.filter((r) => r.type === 'point').map((r) => r.data as PointRow);
       const from: ChatFrom = { sessionId: o.sessionId, chat: true, seqs: messages.map((m) => m.seq), upTo: o.upTo, files: [...new Set(points.flatMap((p) => p.files.map((f) => f.path)))], checks: points.flatMap((p) => (p.check ? [p.check] : [])) };
       const def = chatDefaults(messages);
@@ -171,9 +191,9 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       let name = stem;
       for (let n = 2; fs.existsSync(path.join(o.cwd, '.reins', 'workflows', `${name}.reins.md`)); n++) name = `${stem}-${n}`;
       const body: WorkflowDraft = { what: 'workflow', from, name, scope: 'project', task: def.task, keep: def.keep };
-      const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd: o.cwd, by: 'user', state: 'open', title: name, createdAt: clock(), sessionId: o.sessionId, body });
+      const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd: o.cwd, by: auto ? 'auto' : 'user', state: 'open', title: name, createdAt: clock(), sessionId: o.sessionId, body });
       d.store.putDraft(draft);
-      return { draft };
+      return auto ? offer(draft, body, o.cwd, o.log) : { draft };
     },
 
     async fromRun(o) {
@@ -197,12 +217,8 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       const body: WorkflowDraft = { what: 'workflow', from: { sessionId: o.sessionId, runId: o.runId, status: snap.status as Receipt['status'], workflow: snap.workflow.name }, name, scope: 'project', task: def.task, keep: def.keep };
       const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd: o.cwd, by: o.by, state: 'open', title: name, createdAt: clock(), sessionId: o.sessionId, runId: o.runId, body });
       d.store.putDraft(draft);
-      if (!auto) return { draft };
-      // The switch is on: the same decide as the Accept button, so the file is written by the same code. A refusal leaves the draft open.
-      const saved = readSetting(d.store, 'drafts.autoSave') ? await decide(draft.id, o.cwd, 'approved') : undefined;
-      const done = saved && 'draft' in saved && saved.draft.state === 'approved' ? saved.draft : undefined;
-      o.log?.('draft', { id: draft.id, what: 'workflow', title: draft.title, by: 'auto', ...(done ? { saved: target(o.cwd, body) } : {}) });
-      return { draft: done ?? draft };
+      return auto ? offer(draft, body, o.cwd, o.log) : { draft };
+
     },
 
     async list(cwd) {
@@ -210,7 +226,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       const all = d.store.listDrafts(await keyOf(cwd), ['open', 'applying', 'approved', 'discarded']).filter((x) => x.body.what === 'workflow');
       const waiting = (x: Draft) => x.state === 'open' || x.state === 'applying';
       const tidy = lastTidy(await keyOf(cwd))?.report;
-      return { drafts: red([...all.filter(waiting), ...all.filter((x) => !waiting(x))]), ...(tidy ? { tidy } : {}), autoSave: readSetting(d.store, 'drafts.autoSave') };
+      return { drafts: red([...all.filter(waiting), ...all.filter((x) => !waiting(x))]), ...(tidy ? { tidy } : {}), ...readDrafts(d.store) };
     },
     async get(id, cwd) {
       const r = await load(id, cwd);

@@ -4,7 +4,7 @@ import type { PointChoice, PointRow } from './safety-types.js';
 import type { MemoryCore } from './settings.js';
 import type { LogRow, Store } from './store.js';
 
-const SETTLE_MS = 5000;
+export const SETTLE_MS = 5000;
 // What `remember` and `hide` answer for a folder with no open chat (memory.ts NOT_OPEN).
 const NOT_OPEN = /folder of an open session/;
 const LEDGER_ROWS = 200;
@@ -12,6 +12,19 @@ const LEDGER_ROWS = 200;
 const dataOf = <T>(r: LogRow): T | undefined => (typeof r.data === 'object' && r.data !== null ? (r.data as T) : undefined);
 const sameDay = (a: number, b: number): boolean => new Date(a).toDateString() === new Date(b).toDateString();
 
+/** A message the user typed to start a job: role user, not sent by Reins, not from the cards. */
+export function isTask(r: LogRow): boolean {
+  const m = r.type === 'message' ? dataOf<{ role?: unknown; by?: unknown; fromCards?: unknown }>(r) : undefined;
+  return m?.role === 'user' && !m.by && m.fromCards !== true;
+}
+
+/** The user message that started the job of this point row, and whether that job was a run (a receipt or a row with a runId lies between them). */
+export function jobTask(rows: LogRow[], point: LogRow): { task?: LogRow; fromRun: boolean } {
+  const before = rows.filter((r) => r.seq < point.seq);
+  const task = before.filter(isTask).pop();
+  const fromRun = task !== undefined && before.some((r) => r.seq > task.seq && (r.type === 'receipt' || r.runId !== undefined));
+  return { ...(task ? { task } : {}), fromRun };
+}
 export function createAutoJobs(o: {
   store: Pick<Store, 'readLog' | 'autoSeen' | 'putAutoSeen'>;
   memory: Pick<GrowthMemory, 'on' | 'remember' | 'hide' | 'ledger'>;
@@ -39,12 +52,8 @@ export function createAutoJobs(o: {
     for (const row of fresh) {
       const p = row.type === 'point' ? dataOf<PointRow>(row) : undefined;
       if (!p?.before || !p.files.length) continue;
-      const before = rows.filter((r) => r.seq < row.seq);
-      const taskRow = before.filter((r) => {
-        const m = r.type === 'message' ? dataOf<{ role?: unknown; by?: unknown; fromCards?: unknown }>(r) : undefined;
-        return m?.role === 'user' && !m.by && m.fromCards !== true;
-      }).pop();
-      if (taskRow && before.some((r) => r.seq > taskRow.seq && r.type === 'receipt')) continue;
+      const { task: taskRow, fromRun } = jobTask(rows, row);
+      if (fromRun) continue;
       const note = jobNote({ task: String(dataOf<{ text?: unknown }>(taskRow ?? row)?.text ?? ''), files: p.files, ...(p.check ? { check: p.check } : {}), red: o.red });
       const noted = await o.memory.ledger(i.cwd, LEDGER_ROWS, 'auto');
       if (Array.isArray(noted) && noted.some((l) => l.op === 'write' && l.what === 'job' && l.title === note.title && sameDay(l.at, clock()))) continue;

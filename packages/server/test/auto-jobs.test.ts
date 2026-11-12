@@ -1,6 +1,6 @@
 // W6 B3a: the job notes lane (stub store, stub memory, fake clock).
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createAutoJobs } from '../src/auto-jobs.js';
+import { createAutoJobs, jobTask } from '../src/auto-jobs.js';
 import type { AutoIdle, AutoJobRow, LedgerRow } from '../src/growth-types.js';
 import type { PointChoice, PointFile, PointRow } from '../src/safety-types.js';
 import type { LogRow } from '../src/store.js';
@@ -75,6 +75,27 @@ describe('auto-jobs', () => {
     expect(u.remembered).toHaveLength(1);
   });
 
+  it('jobTask finds the task and tells a run', () => {
+    const task = msg(1, 'Fix the login');
+    const reins = msg(2, 'by reins', { by: 'reins' });
+    const cards = msg(3, 'from a card', { fromCards: true });
+    const p = point(9);
+    expect(jobTask([task, reins, cards, p], p)).toEqual({ task, fromRun: false });
+    expect(jobTask([p], p)).toEqual({ fromRun: false });
+    const receipt: LogRow = { sessionId: 's1', seq: 4, ts: NOON, type: 'receipt', data: {} };
+    expect(jobTask([task, receipt, p], p)).toEqual({ task, fromRun: true });
+    const detached: LogRow = { sessionId: 's1', seq: 4, ts: NOON, type: 'run_detached', runId: 'r1', data: {} };
+    expect(jobTask([task, detached, p], p)).toEqual({ task, fromRun: true });
+    // a run before the task does not make the job a run
+    expect(jobTask([receipt, { ...task, seq: 5 }, p], p).fromRun).toBe(false);
+  });
+
+  it('a detached run writes no job note', async () => {
+    const t = setup({ log: [msg(1, 'Run the playbook'), { sessionId: 's1', seq: 2, ts: NOON, type: 'run_detached', runId: 'r1', data: {} }, point(3)] });
+    t.lane.idle(t.idle);
+    await t.lane.settle();
+    expect(t.remembered).toHaveLength(0);
+  });
   it('no point, no note', async () => {
     const t = setup({ log: [msg(1, 'What does this do?'), { sessionId: 's1', seq: 2, ts: NOON, type: 'message', data: { role: 'assistant', text: 'It parses.' } }, point(3, 'r_bbbb2222', { before: undefined, why: 'no shadow' }), point(4, 'r_cccc3333', { files: [] })] });
     t.lane.idle(t.idle);

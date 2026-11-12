@@ -134,10 +134,10 @@ export interface AutoJobRow { at: number; point: string; seq?: number; hid?: tru
 /** Session row 'auto_spent' (not drawn; "Spent today" adds it): one model call. */
 export interface AutoSpentRow { at: number; usd?: number; ms: number; kept: number; dropped: number }
 export interface AutoCall { at: number; store: StoreKey; usd?: number; ms: number; ok: boolean }
-export type AutoRowType = 'auto' | 'auto_job' | 'auto_spent';
+export type AutoRowType = 'auto' | 'auto_job' | 'auto_spent' | 'draft';
 export interface AutoIdle {
   sessionId: string; cwd: string; provider: string; fenced: boolean;
-  log: (type: AutoRowType, data: AutoRow | AutoJobRow | AutoSpentRow) => void;
+  log: (type: AutoRowType, data: AutoRow | AutoJobRow | AutoSpentRow | DraftRow) => void;
 }
 /** One automatic lane (job notes, or rules and facts). `idle` returns at once and never throws. */
 export interface AutoLane { idle(o: AutoIdle): void; settle(): Promise<void> }
@@ -174,7 +174,7 @@ export type DraftFail = { error: string; code: 400 | 404 | 409 };
 export interface Drafts {
   /** `by: 'auto'` answers undefined unless G6 holds. Logs one 'draft' row through `log` when it made one. */
   fromRun(o: { sessionId: string; cwd: string; runId: string; by: 'user' | 'auto'; log?: (type: 'draft', data: DraftRow) => void }): Promise<{ draft: Draft } | DraftFail | undefined>;
-  list(cwd: string): Promise<{ drafts: Draft[]; tidy?: TidyReport; autoSave: boolean } | DraftFail>;
+  list(cwd: string): Promise<{ drafts: Draft[]; tidy?: TidyReport; autoSave: boolean; chatPerDay: number } | DraftFail>;
   get(id: string, cwd: string): Promise<{ draft: Draft; preview?: WorkflowPreview } | DraftFail>;
   change(id: string, cwd: string, patch: DraftPatch): Promise<{ draft: Draft; preview?: WorkflowPreview } | DraftFail>;
   decide(id: string, cwd: string, to: 'approved' | 'discarded'): Promise<{ draft: Draft } | DraftFail>;
