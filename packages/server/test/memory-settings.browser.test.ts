@@ -169,7 +169,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await mem.getByText('memory.prefTokens takes a whole number from 0 to 1000.').waitFor();
     await vi.waitFor(async () => expect(await pref.inputValue()).toBe('300'));
     expect((await view()).core.prefTokens).toBe(300);
-    const draftBox = mem.getByRole('checkbox', { name: 'Offer a draft playbook after a chat run that passed a check' });
+    const draftBox = mem.getByRole('checkbox', { name: 'Suggest a playbook after a chat or run that passed a check' });
     expect(await draftBox.isChecked()).toBe(true);
     await draftBox.uncheck();
     await vi.waitFor(async () => expect((await view()).core.draftRuns).toBe(false));

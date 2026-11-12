@@ -37,9 +37,9 @@ describe.skipIf(skip)('W6 automatic memory in the built app', () => {
   afterAll(async () => { await browser?.close(); }, T);
 
   /** A server over the fake claude with the fake memory and the automatic lanes; a page open on its one chat. */
-  async function world(o: { items?: Parameters<typeof fakeMemory>[0] } = {}) {
-    const when = [{ has: EXTRACT, text: NONE }, { has: 'make cart', write: { file: 'cart.js', text: 'one\n' } }, { has: RULE, text: 'Done.' }];
-    const fake = fakeSetup([TURN, TURN, TURN], 10, { when });
+  async function world(o: { items?: Parameters<typeof fakeMemory>[0]; check?: boolean } = {}) {
+    const when = [{ has: EXTRACT, text: NONE }, { has: 'make cart', write: { file: 'cart.js', text: 'one\n' } }, { has: RULE, text: 'Done.' }, { has: 'make totals', write: { file: 'totals.js', text: 'two\n' } }];
+    const fake = fakeSetup(Array.from({ length: 8 }, () => TURN), 10, { when });
     bases.push(fake.base);
     const f = fakeMemory(o.items ?? {});
     const store: Store = openStore(':memory:');
@@ -52,7 +52,9 @@ describe.skipIf(skip)('W6 automatic memory in the built app', () => {
     const api = (method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) => request(srv, method, url, body === undefined ? {} : { body });
     const id = (await api('POST', '/api/sessions', { cwd: fake.dir, engine: 'claude-code' })).json.id as string;
     expect((await api('PUT', '/api/memory/settings', { key: 'memory.autoWaitMs', value: 0 })).status).toBe(200);
-    const q = encodeURIComponent(fake.dir);
+    // a confirmed check that passes, so a chat job that changes files ends passed (a chat is open on the folder, as the route needs)
+    if (o.check) expect((await api('PUT', '/api/check', { cwd: fake.dir, command: `"${process.execPath}" -e 0` })).status).toBe(200);
+    const q =encodeURIComponent(fake.dir);
     const script = path.join(fake.base, '.fake-script.json');
     // The extraction names the message by its log seq, which exists once the message is sent: rewrite the script before the next process starts.
     const userSeq = () => store.readLog(id).find((r) => r.type === 'message' && (r.data as { role?: string }).role === 'user')?.seq;
@@ -118,6 +120,63 @@ describe.skipIf(skip)('W6 automatic memory in the built app', () => {
     expect(w.f.writes).toHaveLength(1);
     expect(w.f.writes[0]).toMatchObject({ key: expect.stringMatching(/^job-/) });
     expect(await w.page.locator('.auto-row').count()).toBe(0);
+    expect(w.errors).toEqual([]);
+    expect(w.bad).toEqual([]);
+  }, T);
+
+  // W7: a plain chat job that changed files and passed its check gets one suggestion row under its card, once per chat (the lane waits 5 seconds after the job)
+  const SUGGEST = /^Suggested playbook: .*\.\s+Accept\s+No\s+Always$/;
+  const SAVED = /^Saved as playbook .*\.\s+Open$/;
+  const LANE = 40_000;
+
+  it('a passing chat job suggests once', async () => {
+    const w = await world({ check: true });
+    await w.open();
+    await w.typeIn('make cart');
+    const card = w.page.getByRole('region', { name: 'Job card' });
+    await card.waitFor();
+    const row = w.page.locator('.row', { hasText: SUGGEST });
+    await row.waitFor({ timeout: LANE });
+    expect(await row.count()).toBe(1);
+    expect(w.rows('draft')).toHaveLength(1);
+    expect(w.rows('draft')[0]!.data).toMatchObject({ what: 'workflow', by: 'auto' });
+    await row.getByRole('button', { name: 'No', exact: true }).click();
+    await w.page.locator('.row', { hasText: /^Not saved: .*\.$/ }).waitFor();
+    // a second passing job in the same chat: asked once already, so no second row
+    await w.typeIn('make totals');
+    await w.page.getByRole('region', { name: 'Job card' }).nth(1).waitFor();
+    await w.idle();
+    await new Promise((r) => setTimeout(r, 6500));   // longer than the lane's wait: a refusal draws nothing, so there is nothing to wait for
+    expect(w.rows('draft')).toHaveLength(1);
+    expect(await w.page.locator('.row', { hasText: SUGGEST }).count()).toBe(0);
+    expect(await w.page.locator('.row', { hasText: /^Not saved: / }).count()).toBe(1);
+    expect(w.errors).toEqual([]);
+    expect(w.bad).toEqual([]);
+  }, T);
+
+  it('Always saves the next chat\'s suggestion', async () => {
+    const w = await world({ check: true });
+    await w.open();
+    await w.typeIn('make cart');
+    const row = w.page.locator('.row', { hasText: SUGGEST });
+    await row.waitFor({ timeout: LANE });
+    await row.getByRole('button', { name: 'Always', exact: true }).click();
+    await w.page.locator('.row', { hasText: SAVED }).waitFor();
+    await expect.poll(async () => (await w.api('GET', `/api/drafts?cwd=${w.q}`)).json.autoSave).toBe(true);
+    // another chat on the folder: its job is saved at once, and its own line says so with Open
+    const second = (await w.api('POST', '/api/sessions', { cwd: w.fake.dir, engine: 'claude-code' })).json.id as string;
+    await w.page.evaluate(`location.hash = ${JSON.stringify(`s=${second}`)}`);
+    await w.page.reload();
+    await w.typeIn('make totals');
+    const saved = w.page.locator('.row', { hasText: SAVED });
+    await saved.waitFor({ timeout: LANE });
+    expect(await saved.getByRole('button', { name: 'Open', exact: true }).count()).toBe(1);
+    expect(await w.page.locator('.row', { hasText: SUGGEST }).count()).toBe(0);
+    const rows = w.store.readLog(second).filter((r) => r.type === 'draft');
+    expect(rows).toHaveLength(1);
+    const file = (rows[0]!.data as { saved?: string }).saved;
+    expect(typeof file).toBe('string');
+    expect(fs.existsSync(file!)).toBe(true);
     expect(w.errors).toEqual([]);
     expect(w.bad).toEqual([]);
   }, T);
