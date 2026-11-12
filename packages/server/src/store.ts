@@ -26,6 +26,7 @@ export interface ParallelJob {
   runBranch?: ParallelJobTask; checking?: { task: string; before: string }; failures?: Record<string, string>;
   plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>;
   fix?: Record<string, ParallelFix>; flaky?: Record<string, string[]>; accepted?: Record<string, string>; halted?: boolean;
+  installed?: Record<string, string>;
   tasks: ParallelJobTask[];
   words: string; merged: string[]; notMerged: Array<{ name: string; why: string }>;
   conflict?: { task: string; files: string[]; why: string }; gateResult: 'pass' | 'fail' | 'not run';

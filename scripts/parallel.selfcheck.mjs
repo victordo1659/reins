@@ -130,6 +130,11 @@ try {
   assert.equal(code, 0);
   assert.deepEqual(st.events.filter((e) => e.startsWith('POST')), ['POST clean'], 'no merge POST');
   assert.ok(text.includes('gate: pass'), 'gate: pass from the job');
+  // the server landed it while the client polled: no merge POST
+  st = mkApi({ row: { ...rowOf('running'), ended: false }, queue: [rowOf('done', { merged: ['A', 'B'], gateResult: 'pass' })] });
+  [code] = await go(st);
+  assert.equal(code, 0);
+  assert.deepEqual(st.events.filter((e) => e.startsWith('POST')), ['POST clean'], 'server landed it, no merge POST');
   // rerun on a row in gating: waits for it to leave before any POST
   st = mkApi({ row: rowOf('gating'), queue: [rowOf('gating'), rowOf('failed', { gateResult: 'fail', words: 'w' })], afterMerge: rowOf('failed', { gateResult: 'fail', words: 'w' }) });
   [code] = await go(st);

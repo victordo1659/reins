@@ -79,6 +79,34 @@ describe('catchUp', () => {
     expect(fs.readFileSync(path.join(w.t('A').dir, 'seen'), 'utf8')).toBe('true');
   });
 
+  /** A wave whose install writes `inst.log` and whose task A was installed at its tip. */
+  async function installed() {
+    const w = await wave(['A']);
+    const mark = path.join(w.R.base, 'inst.log');
+    w.job.install = `${NODE} gate.mjs "${mark}" 0`;
+    w.job.installed = { A: head(w.t('A').dir) };
+    return { w, mark };
+  }
+
+  it('skips the install when the folder is installed at the tip', async () => {
+    const { w, mark } = await installed();
+    await catchUp(() => w.job, w.t('A'), w.ac.signal, w.d);
+    expect(fs.existsSync(mark)).toBe(false);
+  });
+
+  it('installs when the run branch moved past the installed commit', async () => {
+    const { w, mark } = await installed();
+    commit(w.run.dir, 'new.txt');
+    await catchUp(() => w.job, w.t('A'), w.ac.signal, w.d);
+    expect(fs.existsSync(mark)).toBe(true);
+  });
+
+  it('is cancelled when the signal aborted and the folder is installed at the tip', async () => {
+    const { w } = await installed();
+    w.ac.abort();
+    await expect(catchUp(() => w.job, w.t('A'), w.ac.signal, w.d)).rejects.toBeInstanceOf(JobCancelled);
+  });
+
   it('throws with the task name when the install fails', async () => {
     const w = await wave(['A'], { install: `${NODE} nomark.mjs` });
     await expect(catchUp(() => w.job, w.t('A'), w.ac.signal, w.d)).rejects.toThrow(/task A: install failed:\ninstall broke/);

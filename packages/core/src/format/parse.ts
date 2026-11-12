@@ -217,6 +217,7 @@ export function parseWorkflow(input: string): ParseWorkflowResult {
   }
 
   // 3. Tree assembly based on depth
+  const ROOT = 2;
   const rootSteps: Step[] = [];
   let blockIdx = 0;
 
@@ -316,7 +317,23 @@ export function parseWorkflow(input: string): ParseWorkflowResult {
     return list;
   }
 
-  rootSteps.push(...parseStepList(2));
+  rootSteps.push(...parseStepList(ROOT));
+
+  // A block the walk could not place: it and every block after it would never run.
+  if (blockIdx < blocks.length) {
+    const b = blocks[blockIdx]!;
+    const prev = blocks[blockIdx - 1];
+    const want = prev ? prev.depth + (NODES.get(prev.kindStr)?.container ? 1 : 0) : ROOT;
+    const h = `${'#'.repeat(b.depth)} ${b.kindStr}${b.argStr ? ` ${b.argStr}` : ''}`;
+    const tail = 'so it and every step after it would never run.';
+    diagnostics.push({
+      severity: 'error',
+      message: b.depth > want
+        ? `\`${h}\` (line ${b.lineNum}) is deeper than the step above it takes, ${tail} Start it with ${'#'.repeat(want)}.`
+        : `\`${h}\` (line ${b.lineNum}) belongs to no step above it, ${tail}`,
+      pos: { line: b.lineNum, col: 1 },
+    });
+  }
 
   const budget = fm.budget
     ? {

@@ -167,7 +167,7 @@ export async function checkIn(job: ParallelJob, cwd: string, name: string, d: Ru
   if (hard.length) return { exitCode: 1, stdout: hard.map((f) => `${f}:\n${outs[rest.indexOf(f)]!.stdout}`).join('\n'), stderr: '', flaky: rest.filter((f) => !hard.includes(f)), accepted };
   return { ...g, exitCode: 0, flaky: rest, accepted };
 }
-/** A wave task's first step: the run branch tip, then the install on top of it. Returns `job.merged` read right after the merge, for `basedOn`. Throws `JobCancelled` when aborted. */
+/** A wave task's first step: the run branch tip, then the install on top of it (skipped when the folder is installed at its tip). Returns `job.merged` read right after the merge, for `basedOn`. Throws `JobCancelled` when aborted. */
 export async function catchUp(read: () => ParallelJob, t: ParallelJobTask, signal: AbortSignal, d: RunDeps): Promise<string[]> {
   const tip = read().runBranch!.branch;
   try { await git(t.dir, ['merge', '--ff-only', '-q', tip], d, { noSignal: true }); } catch {
@@ -178,11 +178,14 @@ export async function catchUp(read: () => ParallelJob, t: ParallelJobTask, signa
   return based;
 }
 
-/** The abort check, then the install command in the task's folder. Throws `JobCancelled` when aborted. */
+/** The abort check, then the install command in the task's folder, skipped when the folder is installed at its tip. Throws `JobCancelled` when aborted. */
 async function installIn(read: () => ParallelJob, t: ParallelJobTask, signal: AbortSignal, d: RunDeps): Promise<void> {
   if (signal.aborted) throw new JobCancelled();
-  const cmd = read().install;
+  const job = read();
+  const cmd = job.install;
   if (!cmd) return;
+  const at = job.installed?.[t.name];
+  if (at && at === (await git(t.dir, ['rev-parse', 'HEAD'], d, { noSignal: true }))) return;
   const r = await runCommand(cmd, { cwd: t.dir, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal });
   if (signal.aborted) throw new JobCancelled();
   if (r.exitCode !== 0) throw new Error(`task ${t.name}: install failed:\n${last20(r.stdout)}`);

@@ -78,10 +78,11 @@ async function finish(w: World, id: string, name: string, edit?: [string, string
   await until(() => w.rows(s, 'run_finished').length > 0, 30_000);
   await until(() => lastStatus(w, s) === 'idle', 30_000);
 }
+const endedOf = async (w: World, id: string) => (await w.api('GET', '/api/parallel')).json.runs.find((x: { id: string }) => x.id === id).ended as boolean;
 const waitsOf = async (w: World, id: string) => (await w.api('GET', '/api/parallel')).json.runs.find((x: { id: string }) => x.id === id).waits;
 
 describe('setup', () => {
-  it('a spec with needs gets a run branch, a .run folder, sessions, and installs only there', async () => {
+  it('a spec with needs gets a run branch, a .run folder, sessions, and installs the run branch and the tasks with no needs', async () => {
     const w = await boot(turns());
     ceiling(w, 3);
     const R = repoWith();
@@ -91,7 +92,9 @@ describe('setup', () => {
     expect(fs.existsSync(path.join(job.folder, '.run'))).toBe(true);
     expect(job.tasks.map((t) => t.name)).toEqual(['A', 'B']);
     expect(row(w, id).tasks).toHaveLength(2);
-    expect(lines(R.ilog)).toEqual(['.run:false']);
+    expect([...lines(R.ilog)].sort()).toEqual(['.run:false', 'a:false']);
+    await askedQuestion(w.store, sid(w, id, 'A'), 'trust', 30_000);
+    expect(lines(R.ilog).filter((l) => l.startsWith('a:'))).toHaveLength(1);
   });
 
   it('an old spec has no run branch and no .run', async () => {
@@ -241,6 +244,20 @@ describe('merge and clean while the lane works', () => {
     expect([c.status, c.json.error]).toEqual([409, CHECK]);
     fs.rmSync(`${R.hold}.hold`);
     await until(() => !row(w, id).job!.checking, 30_000);
+  });
+
+  it('ended is false while the lane checks', async () => {
+    const w = await boot(turns());
+    ceiling(w, 3);
+    const R = repoWith();
+    fs.writeFileSync(`${R.hold}.hold`, '');
+    const id = await begin(w, R, spec(R, [{ name: 'A', files: ['a.txt'] }], { gate: R.gate }));
+    await finish(w, id, 'A', ['a.txt', 'x']);
+    await until(() => row(w, id).job!.checking?.task === 'A' && lines(R.log).length > 0, 30_000);
+    expect(await endedOf(w, id)).toBe(false);
+    fs.rmSync(`${R.hold}.hold`);
+    await until(() => !row(w, id).job!.checking, 30_000);
+    await vi.waitFor(async () => expect(await endedOf(w, id)).toBe(true), { timeout: 30_000 });
   });
 
   it('Merge with a finished task not landed kicks the lane, answers 409, and the next Merge works', async () => {

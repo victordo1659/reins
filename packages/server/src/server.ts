@@ -25,7 +25,8 @@ import { activeStyle } from './agents.js';
 import { chatMarkdown } from './chat-export.js';
 import { parallelTimings, sessionTimings } from './timings.js';
 import { createWave, isWave, settled, waitsOn, waveReport, type FixDeps } from './parallel-wave.js';
-import { addWorktrees, cleanRun, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, type GitDeps, type RunDeps } from './parallel-run.js';
+import { addWorktrees, cleanRun, git, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, type GitDeps, type RunDeps } from './parallel-run.js';
+import { filesOverlap } from './job-files.js';
 import { createJobQueue } from './job-queue.js';
 import { createSampler, realCpus } from './job-machine.js';
 import { listRunning } from './job-apps.js';
@@ -684,9 +685,15 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const made0 = await addWorktrees(repo, folder, id, isRun ? [...spec.tasks, RUN_BRANCH] : spec.tasks, spec.copy, d);
     const tasks = isRun ? made0.slice(0, -1) : made0;
     if (isRun) d.save({ job: { tasks, runBranch: made0.at(-1)! } });
-    // A wave task installs when it catches up; only the run branch installs now.
-    await installAll({ ...o.store.listParallel().find((x) => x.id === id)!.job!, tasks: isRun ? [made0.at(-1)!] : tasks }, d);
+    // In a wave the run branch and the tasks that wait for nobody and share no files install now; the others install at catch-up, unless their folder is installed at its tip.
+    const early = isRun ? tasks.filter((t) => !t.needs?.length && !tasks.some((s) => s !== t && t.files && s.files && filesOverlap(t.files, s.files))) : tasks;
+    const job = o.store.listParallel().find((x) => x.id === id)!.job!;
+    await installAll({ ...job, tasks: isRun ? [...early, made0.at(-1)!] : tasks }, d);
     if (d.signal.aborted) return;
+    if (isRun && job.install) {
+      const at = await Promise.all(early.map(async (t) => [t.name, await git(t.dir, ['rev-parse', 'HEAD'], d, { noSignal: true })] as const));
+      d.save({ job: { installed: Object.fromEntries(at) } });
+    }
     // The sessions are saved before any playbook starts, so the fence and the cap see the run from the first tool call.
     const made = makeSessions(tasks, picked);
     d.save({ tasks: made });
@@ -1225,7 +1232,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const pm = /^\/api\/parallel(?:\/([0-9a-f]+)\/([a-z]+))?$/.exec(p);
     if (pm) {
       if (!pm[1]) {
-        if (req.method === 'GET') return ok({ runs: o.store.listParallel().map((r) => ({ ...r, ended: r.tasks.every((t) => taskEnded(t.sessionId)), unstarted: unstartedOf(r), waits: Object.fromEntries((r.job?.runBranch ? r.job.tasks : []).flatMap((t) => { const w = waitsOn(r, t.name, endOf); return w.length ? [[t.name, w]] : []; })) })) });
+        if (req.method === 'GET') return ok({ runs: o.store.listParallel().map((r) => ({ ...r, ended: r.tasks.every((t) => taskEnded(t.sessionId)) && !(r.job?.runBranch && jobs.has(norm(r.job.folder))), unstarted: unstartedOf(r), waits: Object.fromEntries((r.job?.runBranch ? r.job.tasks : []).flatMap((t) => { const w = waitsOn(r, t.name, endOf); return w.length ? [[t.name, w]] : []; })) })) });
         if (req.method === 'POST') {
           const r = await parse(req);
           return 'fail' in r ? r.fail : createParallelRun(r.b);
