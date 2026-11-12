@@ -178,7 +178,8 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
         if (d.store.readLog(o.sessionId).some((r) => r.type === 'draft') || mine.some((x) => x.sessionId === o.sessionId)) return undefined;
         const today = mine.filter((x) => x.by === 'auto' && x.body.what === 'workflow' && 'chat' in x.body.from && x.createdAt >= midnight(clock())).length;
         if (today >= readDrafts(d.store).chatPerDay) return undefined;
-      }      const rows = d.store.readLog(o.sessionId).filter((r) => r.seq <= o.upTo);
+      }
+      const rows = d.store.readLog(o.sessionId).filter((r) => r.seq <= o.upTo);
       const messages = rows.filter((r) => r.seq < o.upTo).flatMap((r): ChatMessage[] => {
         const m = r.data as { role?: unknown; text?: unknown; by?: unknown } | undefined;
         return r.type === 'message' && m?.role === 'user' && !m.by && typeof m.text === 'string' && !m.text.startsWith('/') ? [{ seq: r.seq, text: m.text }] : [];
