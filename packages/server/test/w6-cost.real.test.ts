@@ -10,6 +10,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { TurnResult } from '@reins/core';
 import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
+import { findClaude } from '../src/mods/claude-code-cli/find.js';
 import { clean, cheapestModel, lowestEffort, promptOf, verifyTake, type Candidate, type ExtractMod } from '../src/extract.js';
 
 const live = process.env.REINS_LIVE_CLAUDE === '1';
@@ -17,7 +18,8 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const OUT = path.join(ROOT, 'spike', 'tmp', 'w6-cost.json');
 const MODS = fileURLToPath(new URL('../src/mods/', import.meta.url));
 const MIXED = fileURLToPath(new URL('./fixtures/auto-messages-mixed.json', import.meta.url));
-const BIN = process.env.REINS_CLAUDE_BIN ?? 'claude';
+// The product's own lookup (findClaude), not a bare 'claude': on Windows a bare name can resolve to another, older claude.exe on PATH.
+const BIN = process.env.REINS_CLAUDE_BIN ?? findClaude(process.env)?.path ?? 'claude';
 const MAX_USD_CALL = 0.02;
 const MAX_MS_CALL = 30_000;
 const MAX_CHARS = 2_000;
