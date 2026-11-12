@@ -22,6 +22,7 @@ import type { ProviderStatus } from './run-checks.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, usdOf, type RunSpec } from './parallel.js';
 import { lastEnd } from './parallel-fix.js';
 import { activeStyle } from './agents.js';
+import { chatMarkdown } from './chat-export.js';
 import { parallelTimings, sessionTimings } from './timings.js';
 import { createWave, isWave, settled, waitsOn, waveReport, type FixDeps } from './parallel-wave.js';
 import { addWorktrees, cleanRun, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, type GitDeps, type RunDeps } from './parallel-run.js';
@@ -231,7 +232,7 @@ function serveStatic(appDir: string, pathname: string, res: http.ServerResponse)
 
 function sendJson(res: http.ServerResponse, r: Reply) {
   res.writeHead(r.status, { 'content-type': 'application/json', ...r.headers });
-  res.end(JSON.stringify(r.body));
+  res.end(typeof r.body === 'string' && r.headers?.['content-type'] ? r.body : JSON.stringify(r.body));
 }
 
 export async function startServer(o: ServerOptions): Promise<Server> {
@@ -1269,6 +1270,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const after = url.searchParams.get('after') ?? '0';
         if (!/^\d+$/.test(after)) return fail(400, 'after must be a sequence number.');
         return ok({ rows: o.store.readLog(s.id,Number(after)) });
+      }
+      if (req.method === 'GET' && m[2] === 'export') {
+        const info = s.info();
+        const title = info.title ?? '';
+        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '') || 'chat';
+        const body = chatMarkdown({ title: title || 'Chat', cwd: info.cwd, ...(info.model ? { aiName: info.model } : {}), rows: o.store.readLog(s.id) });
+        return { status: 200, body, headers: { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': `attachment; filename="${slug}.md"` } };
       }
       if (req.method === 'GET' && m[2] === 'timings') return ok(sessionTimings(o.store.readLog(s.id), Date.now()));
       const cwd = s.info().cwd;
