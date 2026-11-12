@@ -72,9 +72,6 @@ describe('the automatic memory wiring', { timeout: 90_000 }, () => {
     expect(w.rows('auto_job')).toHaveLength(0);
     expect(w.rows('auto_spent')).toHaveLength(0);
     expect(w.f.writes).toHaveLength(0);
-    const r = await w.api('GET', `/api/memory/auto?cwd=${w.q}`);
-    expect(r.status).toBe(200);
-    expect(r.json).toMatchObject({ on: false, today: { calls: 0, usd: 0, usdCap: 0.2 }, changes: [] });
     expect(w.fake.log().filter((e) => e.kind === 'args')).toHaveLength(1);
   });
 
@@ -85,30 +82,14 @@ describe('the automatic memory wiring', { timeout: 90_000 }, () => {
     await wait(() => w.rows('auto_job').length === 1);
     expect(w.f.writes).toHaveLength(1);
     expect(w.f.writes[0]!).toMatchObject({ key: expect.stringMatching(/^job-/) });
+  });
+
+  it('GET /api/memory/auto is 404, on or off', async () => {
+    const w = await world({ auto: true });
     const r = await w.api('GET', `/api/memory/auto?cwd=${w.q}`);
-    expect(r.json.on).toBe(true);
-    expect(r.json.changes.map((c: { by: string; what: string }) => [c.by, c.what])).toEqual([['auto', 'job']]);
-  });
-
-  it('GET /api/memory/auto refuses a folder of no open session, with the words', async () => {
-    const w = await world({ auto: true });
-    for (const url of [`/api/memory/auto?cwd=${encodeURIComponent(tmpDir())}`, '/api/memory/auto']) {
-      const r = await w.api('GET', url);
-      expect([r.status, r.json.error]).toEqual([400, 'cwd must be the folder of an open session.']);
-    }
-    expect((await w.api('GET', `/api/memory/auto?cwd=${w.q}`)).status).toBe(200);
-  });
-
-  it('memory off answers 200 on false with zero counts, never 404', async () => {
-    const w = await world({ auto: true });
-    expect((await w.api('GET', `/api/memory/auto?cwd=${w.q}`)).json.on).toBe(true);
+    expect([r.status, r.json.error]).toEqual([404, 'Not found.']);
     await w.api('PUT', '/api/memory/settings', { key: 'memory.on', value: false });
-    const off = await w.api('GET', `/api/memory/auto?cwd=${w.q}`);
-    expect(off.status).toBe(200);
-    expect(off.json).toEqual({ on: false, today: { calls: 0, usd: 0, usdCap: 0.2 }, changes: [] });
-    const none = await world({ auto: true, memory: false });
-    const bare = await none.api('GET', `/api/memory/auto?cwd=${none.q}`);
-    expect([bare.status, bare.json.on]).toEqual([200, false]);
+    expect((await w.api('GET', `/api/memory/auto?cwd=${w.q}`)).status).toBe(404);
   });
 
   it('with autoMemory a typed rule is kept, the row carries the ledger seq and the chat still gets its own reply', async () => {
@@ -117,10 +98,7 @@ describe('the automatic memory wiring', { timeout: 90_000 }, () => {
     await wait(() => w.rows('auto').length === 1);
     const row = w.rows('auto')[0]!.data as { seq?: number; what?: string; title?: string };
     expect(row).toMatchObject({ what: 'rule', title: RULE });
-    const r = await w.api('GET', `/api/memory/auto?cwd=${w.q}`);
-    expect(r.json.on).toBe(true);
-    expect(r.json.changes.map((c: { seq: number; by: string; what: string }) => [c.seq, c.by, c.what])).toEqual([[row.seq, 'auto', 'rule']]);
-    expect(r.json.today.calls).toBe(1);
+    expect(row.seq).toEqual(expect.any(Number));
     expect(w.rows('turn_ended').map((t) => (t.data as { text?: string }).text)).toContain('Done.');
     expect(w.fake.log().some((e) => e.kind === 'user' && String(e.text).includes('<preferences'))).toBe(false);
   });
@@ -150,14 +128,14 @@ describe('the automatic memory wiring', { timeout: 90_000 }, () => {
 describe('the memory items and ledger routes (W6)', () => {
   const ITEMS = [{ id: 'n_1', kind: 'alpha', title: 'By Reins', text: 't', own: true, byReins: true }, { id: 'n_2', kind: 'alpha', title: 'By the program', text: 't', own: true }];
 
-  it('items by memory lists only items not by Reins; no by lists both', async () => {
+  it('items by memory is ignored: no byReins reaches the list and every note is listed; by reins keeps its filter', async () => {
     const f = fakeMemory({ items: ITEMS });
     const w = await boot([], { memory: f.factory });
     await w.session();
     const q = encodeURIComponent(w.cwd);
     const mem = await w.api('GET', `/api/memory/items?cwd=${q}&by=memory&limit=25`);
-    expect(mem.json.items.map((i: { id: string }) => i.id)).toEqual(['n_2']);
-    expect(f.calls.filter((c) => c.fn === 'list').at(-1)!.args[1]).toMatchObject({ byReins: false });
+    expect(mem.json.items.map((i: { id: string }) => i.id)).toEqual(['n_1', 'n_2']);
+    expect(f.calls.filter((c) => c.fn === 'list').at(-1)!.args[1]).not.toHaveProperty('byReins');
     expect((await w.api('GET', `/api/memory/items?cwd=${q}&by=reins`)).json.items.map((i: { id: string }) => i.id)).toEqual(['n_1']);
     expect((await w.api('GET', `/api/memory/items?cwd=${q}`)).json.items.map((i: { id: string }) => i.id)).toEqual(['n_1', 'n_2']);
   });

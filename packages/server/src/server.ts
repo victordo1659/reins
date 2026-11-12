@@ -49,7 +49,7 @@ import { checkModsOf, extractModOf, fillTemplate, listTemplates, templateText } 
 import { createAutoJobs } from './auto-jobs.js';
 import { createAutoMemory, type AutoMemory } from './auto-memory.js';
 import { toolWords, type WordSources } from './tool-words.js';
-import { OPTIONAL_TOOLS, TOOLS } from './loop/tools.js';
+import { TOOLS } from './loop/tools.js';
 import { folderKey, type AutoLane, type LedgerBy } from './growth-types.js';
 
 export interface ServerOptions {
@@ -281,7 +281,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children }),
     ...(o.redactor ? { redactor: o.redactor } : {}), openCwds,
   });
-  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory, installed: memory.installed } : {}), openCwds });
+  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds });
   drafts.boot();
   const redact = (s: string) => (o.redactor ? o.redactor.redact(s) : s);
   const restore = createRestore({ home: o.dir, env: children, settings: () => readRestore(o.store) });
@@ -301,7 +301,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     afterJob: () => readSetting(o.store, 'check.afterJob'),
     on: () => readSetting(o.store, 'restore.on'),
   };
-  const loopTools = [...TOOLS, ...OPTIONAL_TOOLS];
+  const loopTools = [...TOOLS];
   const wordSources: WordSources = {
     protocolWords: (provider) => {
       const m = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
@@ -867,15 +867,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   async function memoryApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
     if (req.method === 'GET' && p === '/api/memory/on') return ok({ on: !!memory?.on() });
     if (req.method === 'GET' && p === '/api/memory/cost') return ok(memory ? memoryCost() : { tokens: 0, sessions: 0, unpriced: 0 });
-    // The Memory page asks for every open folder: memory off, or no lanes, is an answer, not a refusal.
-    if (req.method === 'GET' && p === '/api/memory/auto') {
-      const cwd = url.searchParams.get('cwd');
-      if (!isOpenFolder(cwd)) return fail(400, NOT_OPEN);
-      const none = { changes: [], today: { calls: 0, usd: 0, usdCap: readMemory(o.store).autoCentsDay / 100 }, on: false };
-      if (!memory || !said || !memory.on()) return ok(none);
-      const changes = await memory.ledger(cwd, 50, 'auto');
-      return 'error' in changes ? ok(none) : ok({ changes, today: said.today(), on: readMemory(o.store).auto });
-    }
+
     if (!memory && req.method === 'GET' && p === '/api/memory/folder') return ok({});   // no memory, no question: the start panel asks on every chat
     if (!memory) return req.method === 'GET' && p === '/api/memory' ? ok({ on: false, backend: null, words: MEMORY_OFF, core: readMemory(o.store), settings: [], actions: [], lines: [] }) : fail(404, MEMORY_OFF);
     const reply = (words: string | undefined): Reply => (words ? fail(400, words) : ok());
@@ -964,12 +956,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (!str(asked)) return fail(400, NOT_OPEN);
       const text = url.searchParams.get('q');
       const kind = url.searchParams.get('kind');
-      const who = url.searchParams.get('by');
       const n = Number(url.searchParams.get('limit') ?? 25);
       const r = await memory.items(asked, {
         ...(text ? { text } : {}), ...(kind ? { kind } : {}), ...(url.searchParams.get('hidden') === '1' ? { hidden: true } : {}), ...(url.searchParams.get('by') === 'reins' ? { byReins: true } : {}),
-        // W6: `by=memory` is the items the memory program kept itself (not Reins' own).
-        ...(who === 'memory' ? { byReins: false } : {}),
+
         limit: Number.isFinite(n) ? Math.min(25, Math.max(1, Math.floor(n))) : 25,
       });
       return 'error' in r ? fail(400, r.error) : ok(r);
@@ -1046,21 +1036,28 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (req.method === 'POST') {
         const r = await parse(req);
         if ('fail' in r) return r.fail;
-        const { cwd, sessionId, runId, upTo, noteFrom } = r.b as { cwd?: unknown; sessionId?: unknown; runId?: unknown; upTo?: unknown; noteFrom?: unknown };
+        const { cwd, sessionId, runId, upTo } = r.b as { cwd?: unknown; sessionId?: unknown; runId?: unknown; upTo?: unknown };
         if (!str(cwd)) return fail(400, NOT_OPEN);
-        if (upTo !== undefined || noteFrom !== undefined) {
-          const seq = upTo ?? noteFrom;
+        if (upTo !== undefined) {
           if (!str(sessionId)) return fail(400, 'sessionId must be a string.');
-          if (upTo !== undefined && noteFrom !== undefined) return fail(400, 'Send upTo or noteFrom, not both.');
-          if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 0) return fail(400, 'upTo and noteFrom must be a row number.');
+          if (typeof upTo !== 'number' || !Number.isInteger(upTo) || upTo < 0) return fail(400, 'upTo must be a row number.');
           if ([cwd, sessionId].some((v) => o.redactor?.has(v))) return fail(400, KEY_IN_IDENTITY);
-          return fromDraft(upTo !== undefined ? await drafts.fromChat({ cwd, sessionId, upTo: seq }) : await drafts.noteFrom({ cwd, sessionId, upTo: seq }));
+          return fromDraft(await drafts.fromChat({ cwd, sessionId, upTo }));
         }
         if (!str(sessionId) || !str(runId)) return fail(400, 'sessionId and runId must be strings.');
         if ([cwd, sessionId, runId].some((v) => o.redactor?.has(v))) return fail(400, KEY_IN_IDENTITY);
         const made = await drafts.fromRun({ sessionId, cwd, runId, by: 'user' });
         return made ? fromDraft(made) : fail(404, 'No such run in this session.');
       }
+    }
+    if (req.method === 'PUT' && p === '/api/drafts/settings') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      const { key, value } = r.b as { key?: unknown; value?: unknown };
+      if (key !== 'drafts.autoSave') return fail(400, 'key must be a drafts setting.');
+      if (typeof value !== 'boolean') return fail(400, 'drafts.autoSave takes true or false.');
+      o.store.putSetting('drafts.autoSave', value);
+      return ok();
     }
     const dm = /^\/api\/drafts\/([^/]+)(?:\/(decide))?$/.exec(p);
     if (!dm) return fail(404, 'Not found.');
@@ -1078,9 +1075,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
     if (req.method === 'PUT' && !dm[2]) {
       // The text and the task get the draft module's own key words; every other field is refused here.
-      if (o.redactor?.has(JSON.stringify([b.name, b.title, b.keep, b.picks]))) return fail(400, KEY_IN_IDENTITY);
+      if (o.redactor?.has(JSON.stringify([b.name, b.keep]))) return fail(400, KEY_IN_IDENTITY);
       const patch: DraftPatch = {};
-      for (const k of ['name', 'task', 'text', 'title'] as const) {
+      for (const k of ['name', 'task', 'text'] as const) {
         if (b[k] === undefined) continue;
         if (!str(b[k])) return fail(400, `${k} must be a string.`);
         patch[k] = b[k];
@@ -1089,10 +1086,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (b.scope !== 'project' && b.scope !== 'user') return fail(400, 'scope must be project or user.');
         patch.scope = b.scope;
       }
-      for (const k of ['keep', 'picks'] as const) {
-        if (b[k] === undefined) continue;
-        if (!Array.isArray(b[k]) || !(b[k] as unknown[]).every(str)) return fail(400, `${k} must be a list of strings.`);
-        patch[k] = b[k] as string[];
+      if (b.keep !== undefined) {
+        if (!Array.isArray(b.keep) || !(b.keep as unknown[]).every(str)) return fail(400, 'keep must be a list of strings.');
+        patch.keep = b.keep as string[];
       }
       return fromDraft(await drafts.change(id, b.cwd, patch));
     }

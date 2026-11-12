@@ -20,7 +20,7 @@ import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
 import { DENY_OFF, fenceAnswer, fenceTrusts } from './approve-fence.js';
-import type { EngineHost, FolderTrust, HostConfig } from './mods/types.js';
+import type { FolderTrust, HostConfig } from './mods/types.js';
 import type { AutoLane, Drafts } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
@@ -49,7 +49,6 @@ export type MakeEngine = (o: {
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
-  propose?: EngineHost['propose'];
 }) => Engine;
 /** The provider's view of a model, for a switch: whether its list has it, its label, and the cost estimate of switching to it at `used` tokens. */
 export type DescribeModel = (engine: string, model: string, used: number | undefined) =>
@@ -83,7 +82,7 @@ export interface SessionDeps {
   /** Memory (W3). None: no memory. */
   memory?: SessionMemory;
   /** W4 drafts. None: no automatic drafts and no Remember tool. */
-  drafts?: Pick<Drafts, 'fromRun' | 'noteOn' | 'proposeNote'>;
+  drafts?: Pick<Drafts, 'fromRun'>;
   /** W6 automatic memory: told when a job ends; nothing awaits it. None: no automatic memory. */
   auto?: Pick<AutoLane, 'idle'>;
   /** W5 restore points and the check after a job. None: no point, no check, no card. */
@@ -359,7 +358,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
-      ...(deps.drafts ? { propose: propose(mainAgent) } : {}),
     }));
   };
 
@@ -431,7 +429,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
   const agentOf = (a: string | undefined) => (a === undefined ? {} : { agent: a });
   /** W4 G12: the Remember tool's seam for one engine; `agent` and the run id are read when the tool is called and when its row is logged. */
-  const propose = (agent: () => string | undefined): EngineHost['propose'] | undefined => deps.drafts ? { on: () => deps.drafts!.noteOn(), send: (d) => deps.drafts!.proposeNote({ sessionId: id, cwd, ...agentOf(agent()), ...d, log: (t, x) => log(t, x, runId) }) } : undefined;
   /** The main line's agent in a run (announced when the run started); none in plain chat. Never throws. */
   const mainAgent = (): string | undefined => { if (runId === undefined) return undefined; try { const m = mainLine(); return announce('', m.provider, m.modelId); } catch { return undefined; } };
   /** The main line's provider and model as announced: the session's model, else the provider's default, else the provider id. */
@@ -687,7 +684,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       },
       beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
       ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
-      ...(deps.drafts ? { propose: propose(() => started) } : {}),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process; any other engine keeps `maxUsd`.

@@ -484,9 +484,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     },
     async list(scope, q) {
       const { s, c } = await ready(scope);
-      const notReins = q.byReins === false;
-      // ponytail: "not by Reins" looks at the newest 25 items only (the cap of knowl_query); a negative tag filter in query() lifts it.
-      const ask = (status?: string) => query(c, { ...(q.text ? { query: q.text.slice(0, 500) } : {}), ...(q.byReins ? { tags: ['reins'] } : {}), ...(status ? { status } : {}), limit: notReins ? 25 : Math.min(25, q.limit) });
+      const ask = (status?: string) => query(c, { ...(q.text ? { query: q.text.slice(0, 500) } : {}), ...(q.byReins ? { tags: ['reins'] } : {}), ...(status ? { status } : {}), limit: Math.min(25, q.limit) });
       let rows = await ask();
       const hidden = new Set<string>();
       if (q.hidden) {
@@ -496,7 +494,6 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
         rows = [...rows, ...more];
       }
       if (q.kind) rows = rows.filter((r) => r.category === q.kind);
-      if (notReins) rows = rows.filter((r) => !r.tags?.includes('reins')).slice(0, Math.min(25, q.limit));
       return ownIds(s, rows).map((i) => ({ ...i, status: hidden.has(i.id) ? 'archived' : 'active' }));
     },
     async get(scope, id) {

@@ -70,6 +70,8 @@ export const SETTINGS = {
   'memory.prefTokens': { default: 300, valid: Number.isInteger },
   'memory.draftRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.curator': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  // W6-U: a playbook Reins suggests after a run is saved at once (true) or waits for Accept (false).
+  'drafts.autoSave': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.staleDays': { default: 14, valid: Number.isInteger },
   'memory.hideDays': { default: 30, valid: Number.isInteger },
   'memory.notUseful': { default: 2, valid: Number.isInteger },

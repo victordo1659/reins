@@ -800,20 +800,24 @@ describe('16 W6 A5: user words, keyed notes, the not-by-Reins list', () => {
     expect(w.calls[1]!.arguments.tags).toEqual(['reins', 'session:s1', 'key:job-7']);
     expect(JSON.stringify(w.calls)).not.toContain('undefined');
   });
-  it('the not-by-Reins list skips Reins items and asks for the most Knowl allows', async () => {
+  it('a list with no byReins asks for Math.min(25, limit) and keeps every item; byReins true filters by tag', async () => {
     const rows = Array.from({ length: 30 }, (_, i) => ({ ...row(`r${i}`, 'project'), tags: i < 2 ? [] : ['reins'] }));
     const w = world({ answers: { knowl_query: [text(rows)] } });
     const scope = { cwd: project() };
-    const got = await w.backend.list(scope, { byReins: false, limit: 25 });
-    expect(got.map((i) => i.id)).toEqual(['r0', 'r1']);
-    expect(w.calls[0]!.arguments.limit).toBe(25);   // knowl_query takes at most 25 (the card said 200)
+    const got = await w.backend.list(scope, { limit: 7 });
+    expect(w.calls[0]!.arguments.limit).toBe(7);
     expect(w.calls[0]!.arguments).not.toHaveProperty('tags');
+    expect(got.length).toBeGreaterThan(2);   // the stub ignores limit; nothing is dropped by tag
+    await w.backend.list(scope, { limit: 99 });
+    expect(w.calls[1]!.arguments.limit).toBe(25);
+    const was = await w.backend.list(scope, { byReins: false, limit: 7 });   // false is no filter any more
+    expect(w.calls[2]!.arguments.limit).toBe(7);
+    expect(was.length).toBeGreaterThan(2);
     const by = await w.backend.list(scope, { byReins: true, limit: 25 });
-    expect(by.length).toBeGreaterThan(0);   // the stub ignores limit; byReins true is unchanged and Knowl itself cuts to 25
-    expect(w.calls[1]!.arguments).toMatchObject({ tags: ['reins'], limit: 25 });
+    expect(by.length).toBeGreaterThan(0);   // the stub ignores limit; Knowl itself cuts to 25
+    expect(w.calls[3]!.arguments).toMatchObject({ tags: ['reins'], limit: 25 });
   });
 });
-
 describe('17 W6 A5: the fake backend', () => {
   const w = { purpose: 'note' as const, title: 'T', text: 'x', inferred: true, by: { session: 's1' } };
   const scope = { cwd: 'x' };
@@ -834,11 +838,10 @@ describe('17 W6 A5: the fake backend', () => {
     expect(await b.list(scope, { limit: 5 })).toEqual([]);
     expect((await b.list(scope, { limit: 5, hidden: true })).map((i) => i.id)).toEqual(['a']);
   });
-  it('list keeps only byReins items for true and only the others for false', async () => {
+  it('list keeps only byReins items for true; no byReins lists every item', async () => {
     const fake = fakeMemory({ items: [{ id: 'a', kind: 'alpha', title: 'A', text: 'a', own: true, byReins: true }, { id: 'b', kind: 'alpha', title: 'B', text: 'b', own: true }] });
     const b = fake.factory({} as never);
     expect((await b.list(scope, { limit: 5, byReins: true })).map((i) => i.id)).toEqual(['a']);
-    expect((await b.list(scope, { limit: 5, byReins: false })).map((i) => i.id)).toEqual(['b']);
     expect((await b.list(scope, { limit: 5 })).map((i) => i.id)).toEqual(['a', 'b']);
   });
 });

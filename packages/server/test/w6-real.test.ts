@@ -185,7 +185,7 @@ describe.skipIf(!bundledEntry)('automatic memory over the real memory program', 
 
   it('a capture by the memory program is listed and Hide archives it', { timeout: 300_000 }, async () => {
     // The program's own capture (a commit body at the end of a turn) is written by hooks the fake claude never runs: the item is written by a child of the
-    // program the way another tool would write it (no `reins` tag), after which 30 Reins-tagged notes are newer than it, so the old newest-25 list cannot show it.
+    // program the way another tool would write it (no `reins` tag), after which 30 Reins-tagged notes are newer than it.
     const CAPTURE = 'Kept by the memory program';
     const w = await boot('capture-repo', async (repo) => {
       const child = spawn(process.execPath, [bundledEntry!, 'serve', '--host', 'reins'], { cwd: repo, env: world.env });
@@ -201,18 +201,19 @@ describe.skipIf(!bundledEntry)('automatic memory over the real memory program', 
       }
     });
     await w.ready();
-    const by = async (who: string) => (await w.api('GET', `/api/memory/items?cwd=${w.q}&by=${who}&limit=25`)).json.items as Array<{ id: string; title: string; byReins?: boolean }>;
-    // The memory program's plain list is not newest first (it answered 17 of 25 here), so "past the ceiling" is shown by what the by=memory list holds, not by an order.
-    const mem = await by('memory');
-    expect(mem.map((i) => i.title)).toEqual([CAPTURE]);
-    expect(mem[0]!.byReins).toBeUndefined();
-    const own = await by('reins');   // the pair: Reins' own notes are there, and none of them is the capture
+    const list = async (query: string) => (await w.api('GET', `/api/memory/items?cwd=${w.q}${query}&limit=25`)).json.items as Array<{ id: string; title: string; byReins?: boolean }>;
+    // The plain list holds every note, so the capture is found by its words.
+    const mem = await list('&q=memory%20program');
+    const cap = mem.find((i) => i.title === CAPTURE);   // the search is fuzzy: other notes may match too
+    expect(cap, JSON.stringify(mem.map((i) => i.title))).toBeDefined();
+    expect(cap!.byReins).toBeUndefined();
+    const own = await list('&by=reins');   // the pair: Reins' own notes are there, and none of them is the capture
     expect(own.length).toBeGreaterThan(0);
     expect(own.every((i) => i.byReins === true)).toBe(true);
     expect(own.map((i) => i.title)).not.toContain(CAPTURE);
     // Hide archives it: the list is empty, and `get` says hidden
-    expect((await w.api('POST', `/api/memory/items/${mem[0]!.id}/hide`, { cwd: w.repo, hidden: true })).status).toBe(200);
-    expect(await by('memory')).toEqual([]);
-    expect((await w.api('GET', `/api/memory/items/${mem[0]!.id}?cwd=${w.q}`)).json.item.hidden).toBe(true);
+    expect((await w.api('POST', `/api/memory/items/${cap!.id}/hide`, { cwd: w.repo, hidden: true })).status).toBe(200);
+    expect((await list('&q=memory%20program')).map((i) => i.title)).not.toContain(CAPTURE);
+    expect((await w.api('GET', `/api/memory/items/${cap!.id}?cwd=${w.q}`)).json.item.hidden).toBe(true);
   });
 });

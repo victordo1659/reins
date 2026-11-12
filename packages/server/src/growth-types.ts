@@ -39,6 +39,7 @@ export interface WorkflowDraft {
   /** Set once the user edited the text by hand: from then on `keep` is not read; `name` and `task` are written into this text by parse and print. */
   text?: string;
 }
+/** Note and hide drafts: stored rows from before W6-U (store.ts reads them); nothing makes, lists or applies them now. */
 export interface NoteDraft { what: 'note'; title: string; text: string; agent?: string }
 export interface HideItem { id: string; kind: string; title: string; why: string; pick: boolean }
 export interface HideDraft { what: 'hide'; items: HideItem[]; report: TidyReport }
@@ -60,7 +61,7 @@ export interface Draft {
   words?: string;
   body: DraftBody;
 }
-export interface DraftPatch { name?: string; scope?: 'project' | 'user'; task?: string; keep?: string[]; text?: string; title?: string; picks?: string[] }
+export interface DraftPatch { name?: string; scope?: 'project' | 'user'; task?: string; keep?: string[]; text?: string }
 
 /** What GET /api/drafts/<id> adds for a workflow draft. */
 export interface WorkflowPreview {
@@ -76,8 +77,8 @@ export interface WorkflowPreview {
   chat?: { messages: number; files: string[]; checks: CheckResult[] };
 }
 
-/** The data of a session row of type 'draft'. */
-export interface DraftRow { id: string; what: 'workflow' | 'note'; title: string; by: 'auto' | 'agent'; agent?: string }
+/** The data of a session row of type 'draft'. `saved`: the file Reins wrote because drafts.autoSave was on. 'note' and 'agent' are in logs from before W6-U only. */
+export interface DraftRow { id: string; what: 'workflow' | 'note'; title: string; by: 'auto' | 'agent'; agent?: string; saved?: string }
 
 export interface Preference {
   id: string;            // 'p_' + 8 hex
@@ -133,7 +134,6 @@ export interface AutoJobRow { at: number; point: string; seq?: number; hid?: tru
 /** Session row 'auto_spent' (not drawn; "Spent today" adds it): one model call. */
 export interface AutoSpentRow { at: number; usd?: number; ms: number; kept: number; dropped: number }
 export interface AutoCall { at: number; store: StoreKey; usd?: number; ms: number; ok: boolean }
-export interface AutoToday { calls: number; usd: number; usdCap: number; pausedUntil?: number }
 export type AutoRowType = 'auto' | 'auto_job' | 'auto_spent';
 export interface AutoIdle {
   sessionId: string; cwd: string; provider: string; fenced: boolean;
@@ -174,16 +174,12 @@ export type DraftFail = { error: string; code: 400 | 404 | 409 };
 export interface Drafts {
   /** `by: 'auto'` answers undefined unless G6 holds. Logs one 'draft' row through `log` when it made one. */
   fromRun(o: { sessionId: string; cwd: string; runId: string; by: 'user' | 'auto'; log?: (type: 'draft', data: DraftRow) => void }): Promise<{ draft: Draft } | DraftFail | undefined>;
-  /** True when a memory service exists and is on: the Remember tool is offered (G12). */
-  noteOn(): boolean;
-  /** The Remember tool (10). Never throws. Logs one 'draft' row through `log` when it made one. */
-  proposeNote(o: { sessionId: string; cwd: string; agent?: string; title: string; text: string; log: (type: 'draft', data: DraftRow) => void }): Promise<{ words: string; isError?: true }>;
-  list(cwd: string): Promise<{ drafts: Draft[]; tidy?: TidyReport } | DraftFail>;
+  list(cwd: string): Promise<{ drafts: Draft[]; tidy?: TidyReport; autoSave: boolean } | DraftFail>;
   get(id: string, cwd: string): Promise<{ draft: Draft; preview?: WorkflowPreview } | DraftFail>;
   change(id: string, cwd: string, patch: DraftPatch): Promise<{ draft: Draft; preview?: WorkflowPreview } | DraftFail>;
   decide(id: string, cwd: string, to: 'approved' | 'discarded'): Promise<{ draft: Draft } | DraftFail>;
-  /** `auto` (G18): undefined when not due, in flight, off, or nothing was seen. */
-  tidy(cwd: string, o: { auto: boolean }): Promise<{ tidy: TidyReport; draft?: Draft } | DraftFail | undefined>;
+  /** `auto` (G18): undefined when not due, in flight, off, or nothing was seen. Hides each note the pass picked (one curator ledger row each); makes no draft. */
+  tidy(cwd: string, o: { auto: boolean }): Promise<{ tidy: TidyReport } | DraftFail | undefined>;
   /** At server start: every `applying` back to `open` (5.5); decided drafts older than 30 days deleted. */
   boot(): void;
 }

@@ -60,8 +60,6 @@ export interface EngineHost {
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   /** What a CLI host adds to its settings and MCP config for this session (memory hooks, 7.2). None: nothing. */
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
-  /** G12. `on` is read on every request; `send` resolves the words the tool returns. None: no Remember tool. */
-  propose?: { on(): boolean; send(d: { title: string; text: string }): Promise<{ words: string; isError?: true }> };
 }
 
 /** The question a protocol wants answered before it starts a process in a folder, and what to say when it is not. */

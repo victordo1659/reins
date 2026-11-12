@@ -2,14 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { EngineSession, TurnResult } from '@reins/core';
 import { folderKey } from './growth-types.js';
-import type { AutoIdle, AutoLane, AutoRow, AutoToday, GrowthMemory, Preference } from './growth-types.js';
+import type { AutoIdle, AutoLane, AutoRow, GrowthMemory, Preference } from './growth-types.js';
 import { cheapestModel, clean, commandLike, lowestEffort, norm, promptOf, refused, verifyTake } from './extract.js';
 import type { Candidate, ExtractMod } from './extract.js';
 import type { ProviderManifest } from './mods/types.js';
 import type { MakeEngine } from './session.js';
 import type { MemoryCore } from './settings.js';
 import type { Store } from './store.js';
-export interface AutoMemory extends AutoLane { today(): AutoToday }
+export type AutoMemory = AutoLane;
 
 export const NO_TOOLS = 'Reins does not allow tools while it looks for things to remember.';
 export const CLOSE_MS = 10_000;
@@ -250,12 +250,6 @@ export function createAutoMemory(o: {
       const how = await Promise.race([Promise.allSettled([...inflight]).then(() => 'in' as const), late]);
       clearTimeout(timer);
       if (how === 'late') for (const es of sessions) void within(es.close(), CLOSE_MS).catch(() => undefined);
-    },
-    today() {
-      const at = clock();
-      const calls = o.store.autoCalls(midnight(at));
-      const until = pausedUntil(at);
-      return { calls: calls.length, usd: calls.reduce((n, x) => n + (x.usd ?? 0), 0), usdCap: o.core().autoCentsDay / 100, ...(until !== undefined ? { pausedUntil: until } : {}) };
     },
   };
 }

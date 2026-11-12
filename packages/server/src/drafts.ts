@@ -15,10 +15,9 @@ import { writeWorkflow } from './workflow-files.js';
 
 const finished = (s: RunSnapshot): boolean => s.status === 'done';
 
-/** W5: the two drafts made from a plain chat (spec 9.1, 9.2). `Drafts` is growth-types.ts; the server reads these through the returned type. */
+/** W5: the draft made from a plain chat (spec 9.1). `Drafts` is growth-types.ts; the server reads this through the returned type. */
 export interface ChatDrafts {
   fromChat(o: { cwd: string; sessionId: string; upTo: number }): Promise<{ draft: Draft } | DraftFail>;
-  noteFrom(o: { cwd: string; sessionId: string; upTo: number }): Promise<{ draft: Draft } | DraftFail>;
 }
 
 const DAY = 86_400_000;
@@ -28,38 +27,36 @@ const OPEN_WORDS = 'cwd must be the folder of an open session.';
 const DECIDED = 'This draft was already decided.';
 const MEMORY_OFF = 'Memory is off. Turn it on in Settings.';
 const GONE = 'That run is no longer stored. Edit the text to keep this draft.';
-const KEY_IN_NOTE = 'That text holds a saved key, so it was not saved.';
-const KEY_NOT_PROPOSED = 'That text holds a saved key, so it was not proposed.';
-const TOO_MANY_NOTES = 'Too many notes are waiting for the user. Ask them to look at Drafts.';
 const MAX_OPEN = 20;
-const MAX_AGENT = 10;
 const HOUR = 3_600_000;
 
 const fail = (code: DraftFail['code'], error: string): DraftFail => ({ error, code });
 const isFail = (r: unknown): r is DraftFail => typeof r === 'object' && r !== null && 'error' in r;
 const firstError = (ds: Diagnostic[]): string | undefined => ds.find((x) => x.severity === 'error')?.message;
 
-export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; installed?: () => boolean; openCwds: () => string[]; clock?: () => number }): Drafts & ChatDrafts {
+export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; openCwds: () => string[]; clock?: () => number }): Drafts & ChatDrafts {
   const clock = d.clock ?? Date.now;
   const red = <T>(v: T): T => (d.redactor ? d.redactor.redactJson(v) : v);
   const isOpen = (cwd: string) => d.openCwds().some((c) => folderKey(c) === folderKey(cwd));
-  // The Remember tool needs memory on and a memory mod to take the note.
-  const noteReady = (): boolean => !!d.memory?.on() && (d.installed?.() ?? true);
+
   const keyOf = async (cwd: string): Promise<StoreKey> => (d.memory ? d.memory.storeOf(cwd) : folderKey(cwd));
   const target = (cwd: string, b: WorkflowDraft) => (b.scope === 'user' ? path.join(d.home, 'workflows', `${b.name}.reins.md`) : path.join(cwd, '.reins', 'workflows', `${b.name}.reins.md`));
   const shown = (b: WorkflowDraft) => `${b.scope === 'user' ? '~/' : ''}.reins/workflows/${b.name}.reins.md`;
 
-  const inflight = new Map<StoreKey, Promise<{ tidy: TidyReport; draft?: Draft } | DraftFail | undefined>>();
+  const inflight = new Map<StoreKey, Promise<{ tidy: TidyReport } | DraftFail | undefined>>();
   const tidyKey = (key: StoreKey) => `growth.tidy.${createHash('sha256').update(key).digest('hex').slice(0, 12)}`;
   const lastTidy = (key: StoreKey) => d.store.getSetting(tidyKey(key)) as { report: TidyReport; goodAt?: number } | undefined;
 
-  /** The draft of this store, for an open folder; else the refusal. */
-  async function load(id: string, cwd: string): Promise<Draft | DraftFail> {
+  /** The playbook draft of this store, for an open folder; else the refusal. A stored note or hide draft (from before W6-U) is not found. */
+  async function load(id: string, cwd: string): Promise<(Draft & { body: WorkflowDraft }) | DraftFail> {
     if (!isOpen(cwd)) return fail(400, OPEN_WORDS);
     const draft = d.store.getDraft(id);
-    if (!draft || draft.store !== (await keyOf(cwd))) return fail(404, 'No such draft.');
-    return draft;
+    if (!draft || draft.body.what !== 'workflow' || draft.store !== (await keyOf(cwd))) return fail(404, 'No such draft.');
+    return draft as Draft & { body: WorkflowDraft };
   }
+
+  /** Open or applying playbook drafts of the store: what the cap counts. Old note and hide drafts never block a new one. */
+  const countOpen = (key: StoreKey): number => d.store.listDrafts(key, ['open', 'applying']).filter((x) => x.body.what === 'workflow').length;
 
   /** The store key for a chat of an open folder in this store, or the refusal (the W4 checks of fromRun). */
   async function ownChat(cwd: string, sessionId: string): Promise<StoreKey | DraftFail> {
@@ -67,7 +64,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
     const key = await keyOf(cwd);
     const session = d.store.getSession(sessionId);
     if (!session || (await keyOf(session.cwd)) !== key) return fail(404, 'No such chat in this folder.');
-    if (d.store.countDrafts(key) >= MAX_OPEN) return fail(400, `${MAX_OPEN} drafts are waiting. Approve or discard some first.`);
+    if (countOpen(key) >= MAX_OPEN) return fail(400, `${MAX_OPEN} drafts are waiting. Approve or discard some first.`);
     return key;
   }
 
@@ -109,13 +106,55 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
 
   const answer = (id: string, cwd: string): { draft: Draft; preview?: WorkflowPreview } | DraftFail => {
     const draft = d.store.getDraft(id);
-    if (!draft) return fail(404, 'No such draft.');
-    return draft.body.what === 'workflow' ? { draft: red(draft), preview: preview(draft.body, cwd) } : { draft: red(draft) };
+    if (!draft || draft.body.what !== 'workflow') return fail(404, 'No such draft.');
+    return { draft: red(draft), preview: preview(draft.body, cwd) };
   };
 
-  return {
-    noteOn: () => noteReady(),
+  /** Approve or discard one playbook draft. A draft that is not one answers 404 (load). */
+  async function decide(id: string, cwd: string, to: 'approved' | 'discarded'): Promise<{ draft: Draft } | DraftFail> {
+    const r = await load(id, cwd);
+    if (isFail(r)) return r;
+    if (r.state !== 'open') return fail(409, DECIDED);
+    // The text an approve writes, or the words that refuse it.
+    const printed = (b: WorkflowDraft): { text: string } | DraftFail => {
+      const p = preview(b, cwd);
+      const bad = firstError(p.diagnostics);
+      return bad !== undefined ? fail(400, `Fix the errors first: ${bad}.`) : { text: p.text };
+    };
+    if (to === 'approved') {
+      const first = printed(r.body);
+      if ('error' in first) return first;
+    }
+    if (to === 'discarded') {
+      if (!d.store.setDraftState(id, 'open', 'discarded', { decidedAt: clock() })) return fail(409, DECIDED);
+      return { draft: red(d.store.getDraft(id)!) };
+    }
 
+    if (!d.store.setDraftState(id, 'open', 'applying')) return fail(409, DECIDED);
+    // A change may have landed since the read: the body that is applied is the one stored now.
+    const b = d.store.getDraft(id)!.body as WorkflowDraft;
+    const again = printed(b);
+    if ('error' in again) { d.store.setDraftState(id, 'applying', 'open'); return again; }
+    const text = again.text;
+    let next: 'approved' | 'open' = 'open';
+    let words = '';
+    try {
+      const file = target(cwd, b);
+      const rel = shown(b);
+      const w = writeWorkflow(cwd, d.home, file, text, true, d.redactor?.has);
+      if (w.status === 200) { next = 'approved'; words = `Saved to ${rel}.`; }
+      else if (w.status === 409) {
+        const there = fs.readFileSync(file, 'utf8');
+        if (there === text) { next = 'approved'; words = `Already saved at ${rel}.`; }
+        else words = `A playbook named ${b.name} already exists in ${path.dirname(file)}. Pick another name.`;
+      } else words = (w.body as { error?: string }).error ?? 'Cannot write the file.';
+    } catch (e) {
+      words = `Approval failed: ${e instanceof Error ? e.message : String(e)}.`;
+    }
+    d.store.setDraftState(id, 'applying', next, next === 'approved' ? { decidedAt: clock(), words } : { words });
+    return { draft: red(d.store.getDraft(id)!) };
+  }
+  return {
     async fromChat(o) {
       const key = await ownChat(o.cwd, o.sessionId);
       if (typeof key !== 'string') return key;
@@ -137,21 +176,6 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       return { draft };
     },
 
-    async noteFrom(o) {
-      const key = await ownChat(o.cwd, o.sessionId);
-      if (typeof key !== 'string') return key;
-      if (!d.memory?.on()) return fail(400, MEMORY_OFF);
-      const answers = d.store.readLog(o.sessionId).filter((r) => r.seq < o.upTo && r.type === 'turn_ended').map((r) => (r.data as { text?: unknown } | undefined)?.text);
-      const last = answers.reverse().find((t): t is string => typeof t === 'string' && t.trim() !== '');
-      if (last === undefined) return fail(400, 'This job has no answer to remember.');
-      const text = (last.trim().split(/\r?\n\s*\r?\n/).pop() ?? '').trim().slice(0, 2_000);
-      const title = (text.split(/\r?\n/)[0] ?? '').trim().slice(0, 200);
-      if (d.redactor?.has(title) || d.redactor?.has(text)) return fail(400, KEY_IN_NOTE);
-      const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd: o.cwd, by: 'user', state: 'open', title, createdAt: clock(), sessionId: o.sessionId, body: { what: 'note', title, text } });
-      d.store.putDraft(draft);
-      return { draft };
-    },
-
     async fromRun(o) {
       const auto = o.by === 'auto';
       if (auto && (!d.memory?.on() || !readSetting(d.store, 'memory.draftRuns'))) return undefined;
@@ -163,7 +187,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       const key = await keyOf(o.cwd);
       if (!session || (await keyOf(session.cwd)) !== key) return auto ? undefined : fail(404, 'No such run in this session.');
       const snap = run.snapshot;
-      if (d.store.countDrafts(key) >= MAX_OPEN) return auto ? undefined : fail(400, `${MAX_OPEN} drafts are waiting. Approve or discard some first.`);
+      if (countOpen(key) >= MAX_OPEN) return auto ? undefined : fail(400, `${MAX_OPEN} drafts are waiting. Approve or discard some first.`);
       if (auto &&!(under(run.workflowPath, path.join(d.home, 'runs')) && finished(snap) && snap.commandResults.some((c) => c.exitCode === 0))) return undefined;
 
       const def = defaults({ workflow: snap.workflow, events: snap.events, all: finished(snap) });
@@ -173,18 +197,21 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       const body: WorkflowDraft = { what: 'workflow', from: { sessionId: o.sessionId, runId: o.runId, status: snap.status as Receipt['status'], workflow: snap.workflow.name }, name, scope: 'project', task: def.task, keep: def.keep };
       const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd: o.cwd, by: o.by, state: 'open', title: name, createdAt: clock(), sessionId: o.sessionId, runId: o.runId, body });
       d.store.putDraft(draft);
-      if (auto) o.log?.('draft', { id: draft.id, what: 'workflow', title: draft.title, by: 'auto' });
-      return { draft };
+      if (!auto) return { draft };
+      // The switch is on: the same decide as the Accept button, so the file is written by the same code. A refusal leaves the draft open.
+      const saved = readSetting(d.store, 'drafts.autoSave') ? await decide(draft.id, o.cwd, 'approved') : undefined;
+      const done = saved && 'draft' in saved && saved.draft.state === 'approved' ? saved.draft : undefined;
+      o.log?.('draft', { id: draft.id, what: 'workflow', title: draft.title, by: 'auto', ...(done ? { saved: target(o.cwd, body) } : {}) });
+      return { draft: done ?? draft };
     },
 
     async list(cwd) {
       if (!isOpen(cwd)) return fail(400, OPEN_WORDS);
-      const all = d.store.listDrafts(await keyOf(cwd), ['open', 'applying', 'approved', 'discarded']);
+      const all = d.store.listDrafts(await keyOf(cwd), ['open', 'applying', 'approved', 'discarded']).filter((x) => x.body.what === 'workflow');
       const waiting = (x: Draft) => x.state === 'open' || x.state === 'applying';
       const tidy = lastTidy(await keyOf(cwd))?.report;
-      return { drafts: red([...all.filter(waiting), ...all.filter((x) => !waiting(x))]), ...(tidy ? { tidy } : {}) };
+      return { drafts: red([...all.filter(waiting), ...all.filter((x) => !waiting(x))]), ...(tidy ? { tidy } : {}), autoSave: readSetting(d.store, 'drafts.autoSave') };
     },
-
     async get(id, cwd) {
       const r = await load(id, cwd);
       return isFail(r) ? r : answer(id, cwd);
@@ -194,29 +221,6 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       const r = await load(id, cwd);
       if (isFail(r)) return r;
       if (r.state !== 'open') return fail(409, DECIDED);
-      if (r.body.what === 'note') {
-        const n = { ...r.body };
-        if (patch.title !== undefined) {
-          const t = patch.title.trim();
-          if (t.length < 1 || t.length > 200) return fail(400, 'A title has 1 to 200 characters.');
-          if (d.redactor?.has(t)) return fail(400, KEY_IN_NOTE);
-          n.title = t;
-        }
-        if (patch.text !== undefined) {
-          const t = patch.text.trim();
-          if (t.length < 1 || t.length > 8_000) return fail(400, 'The text has 1 to 8,000 characters.');
-          if (d.redactor?.has(t)) return fail(400, KEY_IN_NOTE);
-          n.text = t;
-        }
-        if (!d.store.setDraftState(id, 'open', 'open', { body: red(n), title: n.title })) return fail(409, DECIDED);
-        return answer(id, cwd);
-      }
-      if (r.body.what === 'hide') {
-        const h = { ...r.body };
-        if (patch.picks !== undefined) h.items = h.items.map((x) => ({ ...x, pick: patch.picks!.includes(x.id) }));
-        if (!d.store.setDraftState(id, 'open', 'open', { body: h })) return fail(409, DECIDED);
-        return answer(id, cwd);
-      }
       const b: WorkflowDraft = { ...r.body };
       const wf = 'chat' in b.from ? undefined : d.store.loadRun(b.from.runId)?.snapshot.workflow;
       if (patch.text !== undefined) {
@@ -251,95 +255,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       return answer(id, cwd);
     },
 
-    async decide(id, cwd, to) {
-      const r = await load(id, cwd);
-      if (isFail(r)) return r;
-      if (r.state !== 'open') return fail(409, DECIDED);
-      if (r.body.what !== 'workflow' && !d.memory?.on()) return fail(400, MEMORY_OFF);
-      // The text a workflow approve writes, or the words that refuse it.
-      const printed = (b: WorkflowDraft): { text: string } | DraftFail => {
-        const p = preview(b, cwd);
-        const bad = firstError(p.diagnostics);
-        return bad !== undefined ? fail(400, `Fix the errors first: ${bad}.`) : { text: p.text };
-      };
-      if (r.body.what === 'workflow' && to === 'approved') {
-        const first = printed(r.body);
-        if ('error' in first) return first;
-      }
-      if (to === 'discarded') {
-        if (!d.store.setDraftState(id, 'open', 'discarded', { decidedAt: clock() })) return fail(409, DECIDED);
-        if (r.body.what === 'hide') await d.memory!.keepUsage(cwd, r.body.items.map((x) => x.id)).catch(() => undefined);
-        return { draft: red(d.store.getDraft(id)!) };
-      }
-
-      if (!d.store.setDraftState(id, 'open', 'applying')) return fail(409, DECIDED);
-      // A change may have landed since the read: the body that is applied is the one stored now.
-      const b = d.store.getDraft(id)!.body;
-      let text = '';
-      if (b.what === 'workflow') {
-        const again = printed(b);
-        if ('error' in again) { d.store.setDraftState(id, 'applying', 'open'); return again; }
-        text = again.text;
-      }
-      let next: 'approved' | 'open' = 'open';
-      let words = '';
-      try {
-        if (b.what === 'workflow') {
-          const file = target(cwd, b);
-          const rel = shown(b);
-          const w = writeWorkflow(cwd, d.home, file, text, true, d.redactor?.has);
-          if (w.status === 200) { next = 'approved'; words = `Saved to ${rel}.`; }
-          else if (w.status === 409) {
-            const there = fs.readFileSync(file, 'utf8');
-            if (there === text) { next = 'approved'; words = `Already saved at ${rel}.`; }
-            else words = `A playbook named ${b.name} already exists in ${path.dirname(file)}. Pick another name.`;
-          } else words = (w.body as { error?: string }).error ?? 'Cannot write the file.';
-        } else if (b.what === 'note') {
-          const w = await d.memory!.remember(cwd, { purpose: 'note', title: b.title, text: b.text, inferred: true, by: { session: r.sessionId ?? '', ...(b.agent ? { agent: b.agent } : {}) } }, { by: 'draft', draftId: id });
-          if ('id' in w) { next = 'approved'; words = 'Saved to memory.'; }
-          else words = 'skipped' in w ? w.skipped : w.error;
-        } else {
-          const mem = d.memory!;
-          const picked = b.items.filter((x) => x.pick);
-          const left = b.items.filter((x) => !x.pick).map((x) => x.id);
-          const bad: string[] = [];
-          for (const x of picked) {
-            const why = await mem.hide(cwd, x.id, true, { by: 'curator', draftId: id }).catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
-            if (why !== undefined) bad.push(`${x.title}: ${why}`);
-          }
-          if (left.length) await mem.keepUsage(cwd, left).catch(() => undefined);
-          next = 'approved';
-          const n = picked.length - bad.length;
-          words = bad.length ? `Hid ${n} of ${picked.length}. Not hidden: ${bad.join('; ')}` : n === 0 ? 'Nothing was hidden.' : `Hid ${n} ${n === 1 ? 'note' : 'notes'}.`;
-        }
-      } catch (e) {
-        words = `Approval failed: ${e instanceof Error ? e.message : String(e)}.`;
-      }
-      d.store.setDraftState(id, 'applying', next, next === 'approved' ? { decidedAt: clock(), words } : { words });
-      return { draft: red(d.store.getDraft(id)!) };
-    },
-
-    async proposeNote(o) {
-      const no = (words: string) => ({ words, isError: true as const });
-      try {
-        if (!noteReady()) return no('Memory is off.');
-        const title = o.title.trim();
-        const text = o.text.trim();
-        if (title.length < 1 || title.length > 200) return no('A title has 1 to 200 characters.');
-        if (text.length < 1 || text.length > 2_000) return no('A note has 1 to 2,000 characters.');
-        if (d.redactor?.has(o.title) || d.redactor?.has(o.text)) return no(KEY_NOT_PROPOSED);
-        const key = await keyOf(o.cwd);
-        // the count and the insert below have no await between them: two parallel calls cannot both pass at 9
-        if (d.store.countDrafts(key) >= MAX_OPEN || d.store.countDrafts(key, 'agent') >= MAX_AGENT) return no(TOO_MANY_NOTES);
-        const body = { what: 'note' as const, title, text, ...(o.agent ? { agent: o.agent } : {}) };
-        const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd: o.cwd, by: 'agent', state: 'open', title, createdAt: clock(), sessionId: o.sessionId, body });
-        d.store.putDraft(draft);
-        o.log('draft', { id: draft.id, what: 'note', title: draft.title, by: 'agent', ...(o.agent ? { agent: o.agent } : {}) });
-        return { words: `Proposed as a draft (${draft.id}). The user will review it.` };
-      } catch (e) {
-        return no(`Could not propose the note: ${e instanceof Error ? e.message : String(e)}.`);
-      }
-    },
+    decide,
 
     async tidy(cwd, o) {
       if (!d.memory) return o.auto ? undefined : fail(400, MEMORY_OFF);
@@ -353,7 +269,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
         const good = lastTidy(key)?.goodAt;
         if (d.store.listUsage(key).length === 0 || (good !== undefined && clock() - good < readMemory(d.store).tidyHours * HOUR)) return undefined;
       }
-      const pass = (async (): Promise<{ tidy: TidyReport; draft?: Draft } | DraftFail | undefined> => {
+      const pass = (async (): Promise<{ tidy: TidyReport } | DraftFail | undefined> => {
         const r = await mem.tidy(cwd, { auto: o.auto });
         if ('error' in r) return o.auto ? undefined : fail(400, r.error);
         const { report, items } = r;
@@ -361,21 +277,16 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
         if (o.auto && report.skipped) return undefined;
         const goodAt = report.skipped ? lastTidy(key)?.goodAt : report.at;
         d.store.putSetting(tidyKey(key), { report, ...(goodAt !== undefined ? { goodAt } : {}) });
-        if (!items.length) return { tidy: report };
-        for (const old of d.store.listDrafts(key, ['open'])) {
-          if (old.body.what === 'hide') d.store.setDraftState(old.id, 'open', 'discarded', { decidedAt: clock(), words: 'Replaced by a newer tidy pass.' });
-        }
-        if (d.store.countDrafts(key) >= MAX_OPEN) return { tidy: report };
-        const title = `Hide ${items.length} ${items.length === 1 ? 'note' : 'notes'} not used lately`;
-        const draft: Draft = red({ id: `d_${randomBytes(4).toString('hex')}`, store: key, cwd, by: 'curator', state: 'open', title, createdAt: clock(), body: { what: 'hide', items, report } });
-        d.store.putDraft(draft);
-        return { tidy: report, draft };
+        // Each note is hidden now, as the curator: one ledger row each, which Undo reverses. A failed hide writes no row and does not stop the others.
+        for (const x of items) await mem.hide(cwd, x.id, true, { by: 'curator' }).catch(() => undefined);
+        return { tidy: report };
       })();
       inflight.set(key, pass);
       try { return await pass; } finally { inflight.delete(key); }
     },
 
-    boot() {      d.store.resetApplying('Approval was interrupted. Check the result and approve again.');
+    boot() {
+      d.store.resetApplying('Approval was interrupted. Check the result and approve again.');
       d.store.pruneDrafts(clock() - 30 * DAY);
     },
   };

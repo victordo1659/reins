@@ -570,15 +570,4 @@ describe('auto-memory: storing', () => {
     expect(u.memory.addPref).toHaveBeenCalledTimes(1);
   });
 
-  it('today() counts calls and usd since midnight', () => {
-    const midnight = new Date(2026, 10, 11).getTime();
-    const t = setup({ calls: [call(midnight - HOUR, 0.5), call(midnight + HOUR, 0.01), call(NOON - HOUR, 0.0021), call(NOON - 30 * MIN, undefined, false)] });
-    const d = t.lane.today();
-    expect(d.calls).toBe(3);
-    expect(d.usd).toBeCloseTo(0.0121, 10);
-    expect(d.usdCap).toBe(0.2);
-    expect(d.pausedUntil).toBe(NOON - 30 * MIN + 6 * HOUR);
-    // pair: no failure, no pause
-    expect(setup({ calls: [call(NOON - HOUR, 0.01)] }).lane.today()).toEqual({ calls: 1, usd: 0.01, usdCap: 0.2 });
-  });
 });
