@@ -8,8 +8,7 @@ import type { ChooserEntry } from '../src/firstRunCards.js';
 import { ProviderChooser } from '../src/ProviderChooser.js';
 import { RestoreSettingsView, msFromSeconds, restorePlace, skipFrom } from '../src/RestoreSettings.js';
 import { chatHeading } from '../src/DraftPlaybook.js';
-import { CHANGES_EMPTY, tidyLine } from '../src/DraftsTab.js';
-import { FolderQuestion, TAB_LINES } from '../src/MemoryPage.js';
+import { FolderQuestion, MemoryPage, PAGE_LINE, tidyLine } from '../src/MemoryPage.js';
 import { templateChoices, templateUrl } from '../src/TextTab.js';
 import { advancedKinds } from '../src/providersStatus.js';
 
@@ -78,16 +77,28 @@ describe('the chat draft header', () => {
 
 describe('the tidy words', () => {
   const at = new Date(2026, 10, 6, 17, 31).getTime();
-  it('says what was looked at and what is proposed', () => {
-    expect(tidyLine({ at, ms: 1200, checked: 3, stale: 3, proposed: 3 }, 14)).toBe('Last tidy 17:31: looked at 3 notes; 3 were not used for 14 days, so they are proposed for hiding above.');
-    expect(tidyLine({ at, ms: 10, checked: 1, stale: 1, proposed: 1 })).toBe('Last tidy 17:31: looked at 1 note; 1 was not used lately, so it is proposed for hiding above.');
+  it('says what was looked at and what was hidden', () => {
+    expect(tidyLine({ at, ms: 1200, checked: 3, stale: 3, proposed: 3 }, 3, 14)).toBe('Last tidy 17:31: looked at 3 notes; hid 3 notes not used for 14 days.');
+    expect(tidyLine({ at, ms: 10, checked: 1, stale: 1, proposed: 1 }, 1)).toBe('Last tidy 17:31: looked at 1 note; hid 1 note not used lately.');
+  });
+  it('a hide that failed is not counted: hid is what the ledger holds', () => {
+    expect(tidyLine({ at, ms: 10, checked: 5, stale: 3, proposed: 3 }, 2, 14)).toContain('hid 2 notes not used for 14 days.');
   });
   it('says there is nothing to hide, and a skipped pass', () => {
-    expect(tidyLine({ at, ms: 10, checked: 0, stale: 0, proposed: 0 }, 14)).toBe('Last tidy 17:31: looked at 0 notes; nothing to hide.');
-    expect(tidyLine({ at, ms: 0, checked: 0, stale: 0, proposed: 0, skipped: 'Memory is off.' })).toBe('Last tidy 17:31 did not run: Memory is off.');
+    expect(tidyLine({ at, ms: 10, checked: 0, stale: 0, proposed: 0 }, 0, 14)).toBe('Last tidy 17:31: looked at 0 notes; nothing to hide.');
+    expect(tidyLine({ at, ms: 0, checked: 0, stale: 0, proposed: 0, skipped: 'Memory is off.' }, 0)).toBe('Last tidy 17:31 did not run: Memory is off.');
   });
-  it('has the empty-changes words', () => {
-    expect(CHANGES_EMPTY).toBe('No note or playbook has been changed here yet.');
+});
+
+describe('the Memory page', () => {
+  it('has no tab row, and the one line under the head', () => {
+    const out = html(createElement(MemoryPage, { sessions: [{ id: 's', cwd: '/a' }], onSettings: () => undefined, onOpen: () => undefined }));
+    expect(out).not.toContain('role="tablist"');
+    expect(out).not.toContain('role="tab"');
+    expect(out).toContain(PAGE_LINE);
+  });
+  it('PAGE_LINE is the pinned string', () => {
+    expect(PAGE_LINE).toBe('Notes the memory program keeps for this project. Reins recalls them when they are relevant.');
   });
 });
 
@@ -118,11 +129,6 @@ describe('the memory folder question', () => {
     buttons(el)[0]!.props.onClick?.();
     expect(got).toEqual(['yes']);
     expect(html(el)).toContain('Use memory here');
-  });
-  it('a plain line under each tab', () => {
-    expect(TAB_LINES.notes).toBe('What the AI may recall in this project.');
-    expect(TAB_LINES.drafts).toBe('What Reins proposes to keep. Nothing is kept until you approve.');
-    expect(TAB_LINES.preferences).toBe('What Reins tells the AI in every new chat of this project.');
   });
 });
 

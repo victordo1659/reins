@@ -1,28 +1,27 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { MemoryCan, MemoryItem } from '@reins/server/mods/types.js';
 import type { MemoryView } from '@reins/server/memory.js';
-import type { UsageRow } from '@reins/server/growth-types.js';
+import type { LedgerRow, TidyReport, UsageRow } from '@reins/server/growth-types.js';
 import type { FolderAnswer, MemoryFolder } from '@reins/server/safety-types.js';
 import { get, post, put } from './api.js';
-import { PreferencesTab } from './PreferencesTab.js';
-import { DraftsTab } from './DraftsTab.js';
-import { AutoTab } from './AutoTab.js';
 import './memory-controls.css';
 import './memory-page.css';
 
 type Usage = Pick<UsageRow, 'recalls' | 'lastUsed' | 'useful' | 'notUseful'>;
 type Detail = MemoryItem & { history?: Array<{ at: string; text: string }>; usage?: Usage };
-type TabId = 'notes' | 'preferences' | 'drafts' | 'auto';
-const TABS: Array<{ id: TabId; label: string }> = [{ id: 'notes', label: 'Notes' }, { id: 'preferences', label: 'Preferences' }, { id: 'drafts', label: 'Drafts' }, { id: 'auto', label: 'Added automatically' }];
-
 const OPEN_A_CHAT = 'Open a chat to see what Reins remembers in its folder.';
-/** One plain line under the tab row for the open tab. */
-export const TAB_LINES: Record<TabId, string> = {
-  notes: 'What the AI may recall in this project.',
-  preferences: 'What Reins tells the AI in every new chat of this project.',
-  drafts: 'What Reins proposes to keep. Nothing is kept until you approve.',
-  auto: 'What Reins kept by itself from your chats and jobs. Undo hides one.',
-};
+/** The one plain line under the head. */
+export const PAGE_LINE = 'Notes the memory program keeps for this project. Reins recalls them when they are relevant.';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const notes = (n: number) => `${n} ${n === 1 ? 'note' : 'notes'}`;
+/** What the last tidy pass did, in words. `hid`: the notes it hid that the ledger holds; `days`: the "not used" age in days, when the view has it. */
+export function tidyLine(t: TidyReport, hid: number, days?: number): string {
+  const time = `Last tidy ${pad(new Date(t.at).getHours())}:${pad(new Date(t.at).getMinutes())}`;
+  if (t.skipped) return `${time} did not run: ${t.skipped}`;
+  if (t.proposed === 0) return `${time}: looked at ${notes(t.checked)}; nothing to hide.`;
+  return `${time}: looked at ${notes(t.checked)}; hid ${notes(hid)} not used ${days ? `for ${days} days` : 'lately'}.`;
+}
 
 /** Memory has not been allowed to make its folder (or was told not to): the question, or the way back. */
 export function FolderQuestion({ folder, setFolder }: { folder: MemoryFolder; setFolder: (a: FolderAnswer) => void }): ReactNode {
@@ -42,7 +41,6 @@ export function FolderQuestion({ folder, setFolder }: { folder: MemoryFolder; se
   );
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
 /** "Recalled 4 times, last 2026-11-02 14:10. Useful 1, not useful 0." (local time) */
 function usageWords(u: Usage): string {
   const d = u.lastUsed === undefined ? undefined : new Date(u.lastUsed);
@@ -55,30 +53,11 @@ const LIST_MAX = 25;
 const POLLS = 30;
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Sessions of a parallel task's worktree go after the others (a stable sort), so a folder default is the project, not a worktree that is cleaned up later. */
-const same = (s: string) => s.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-export function projectFirst<T extends { cwd: string }>(sessions: T[], taskDirs: string[]): T[] {
-  const tasks = new Set(taskDirs.map(same));
-  return [...sessions].sort((a, b) => Number(tasks.has(same(a.cwd))) - Number(tasks.has(same(b.cwd))));
-}
-
 /** "What Reins remembers" (spec 6.1). Every kind, status and store word comes from the served data; none is written here. */
-export function MemoryPage({ sessions, onSettings, onOpen, tab: first, draft, onOpenPlaybook }: {
+export function MemoryPage({ sessions, onSettings, onOpen }: {
   sessions: Array<{ id: string; cwd: string }>; onSettings: () => void; onOpen: (sessionId: string) => void;
-  tab?: 'notes' | 'preferences' | 'drafts';
-  draft?: string;
-  onOpenPlaybook?: (path: string) => void;
 }) {
-  const folders = [...new Set(sessions.map((s) => s.cwd))];
-  const [tab, setTab] = useState<TabId>(draft ? 'drafts' : TABS.find((t) => t.id === first)?.id ?? 'notes');
-  useEffect(() => { if (draft) setTab('drafts'); }, [draft]);
-  const [draftCount, setDraftCount] = useState(0);
-  const [draftTick, setDraftTick] = useState(0);
-  const [prefCount, setPrefCount] = useState(0);
-  const [prefTick, setPrefTick] = useState(0);
-  const [autoCount, setAutoCount] = useState(0);
-  const tabEls = useRef<Array<HTMLButtonElement | null>>([]);
-  const [picked, setPicked] = useState('');
+  const folders = [...new Set(sessions.map((s) => s.cwd))];  const [picked, setPicked] = useState('');
   const cwd = folders.includes(picked) ? picked : folders[0] ?? '';
   const [view, setView] = useState<MemoryView>();
   const [reload, setReload] = useState(0);
@@ -151,31 +130,35 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, draft, on
     return () => { live = false; };
   }, [sel, cwd, again]);
 
-  const prefsOn = ready;
+  // The tidy line: the last pass, the notes it hid that the ledger holds, and the days a note may sit unused.
+  const [tidy, setTidy] = useState<TidyReport>();
+  const [hid, setHid] = useState<LedgerRow[]>([]);
+  const [tidyTick, setTidyTick] = useState(0);
+  const [tidyBusy, setTidyBusy] = useState(false);
+  const [tidyWords, setTidyWords] = useState('');
   useEffect(() => {
-    if (!prefsOn) { setPrefCount(0); return; }
+    if (!ready) { setTidy(undefined); setHid([]); return; }
     let live = true;
-    get<{ preferences: unknown[] }>(`/api/memory/preferences?${query}`).then((r) => { if (live) setPrefCount(r.preferences.length); }, () => { if (live) setPrefCount(0); });
+    Promise.all([get<{ tidy?: TidyReport }>(`/api/drafts?${query}`), get<{ changes: LedgerRow[] }>(`/api/memory/ledger?${query}&by=curator`)]).then(([d, l]) => {
+      if (!live) return;
+      setTidy(d.tidy);
+      setHid(l.changes.filter((c) => c.op === 'hide' && d.tidy !== undefined && c.at >= d.tidy.at));
+    }, (e) => { if (live) setTidyWords(say(e)); });
     return () => { live = false; };
-  }, [prefsOn, cwd, prefTick]);
-
-  // The count of the automatic tab is today's rows; it is read again when the tab is left or opened.
-  useEffect(() => {
-    if (!prefsOn) { setAutoCount(0); return; }
-    let live = true;
-    const midnight = new Date().setHours(0, 0, 0, 0);
-    get<{ changes: Array<{ at: number }> }>(`/api/memory/auto?${query}`).then((r) => { if (live) setAutoCount(r.changes.filter((c) => c.at >= midnight).length); }, () => { if (live) setAutoCount(0); });
-    return () => { live = false; };
-  }, [prefsOn, cwd, tab]);
-
-  // Drafts are listed with memory off too (a playbook draft needs none), so the count waits for a folder only.
-  useEffect(() => {
-    if (cwd === '') { setDraftCount(0); return; }
-    let live = true;
-    get<{ drafts: Array<{ state: string }> }>(`/api/drafts?${query}`).then((r) => { if (live) setDraftCount(r.drafts.filter((d) => d.state === 'open' || d.state === 'applying').length); }, () => { if (live) setDraftCount(0); });
-    return () => { live = false; };
-  }, [cwd, draftTick]);
-
+  }, [ready, cwd, tidyTick]);
+  const tidyNow = async () => {
+    if (tidyBusy) return;
+    setTidyBusy(true); setTidyWords('');
+    try { await post('/api/memory/tidy', { cwd }); setTidyTick((n) => n + 1); setListed((n) => n + 1); } catch (e) { setTidyWords(say(e)); } finally { setTidyBusy(false); }
+  };
+  const undoTidy = async () => {
+    setTidyWords('');
+    try {
+      for (const r of hid.filter((c) => c.undone === undefined)) await post(`/api/memory/ledger/${r.seq}/undo`, { cwd });
+      setTidyWords('Shown again.');
+    } catch (e) { setTidyWords(say(e)); }
+    setTidyTick((n) => n + 1); setListed((n) => n + 1);
+  };
   const isHidden = (id: string) =>moved[id] ?? only.has(id);
   const can = (c: MemoryCan) => view?.health?.can.includes(c) === true;
   const kinds = view?.health?.kinds ?? [];
@@ -278,6 +261,12 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, draft, on
           </span>
           <label className="memp-inline" title="Also list the notes that were hidden from recall"><input type="checkbox" checked={hiddenToo} onChange={(e) => setHiddenToo(e.target.checked)} /> Hidden too</label>
         </div>
+        <div className="memp-tidy">
+          {tidy && <p>{tidyLine(tidy, hid.length, view?.core.staleDays)}</p>}
+          {hid.some((c) => c.undone === undefined) && <button type="button" onClick={() => void undoTidy()}>Undo</button>}
+          <button type="button" aria-busy={tidyBusy} onClick={() => void tidyNow()}>Tidy now</button>
+          {tidyWords !== '' && <span role="status" className={tidyWords === 'Shown again.' ? 'hint' : 'bad'}>{tidyWords}</span>}
+        </div>
         {listWords !== '' && <p role="alert" className="bad">{listWords}</p>}
         {rows && items.length === 0 && <p className="hint">{filtered ? 'No notes match.' : 'Nothing remembered here yet.'}</p>}
         <ul ref={listRef} role="listbox" aria-label="Notes" className="memp-list" onKeyDown={onList}>
@@ -347,40 +336,11 @@ export function MemoryPage({ sessions, onSettings, onOpen, tab: first, draft, on
     );
   }
 
-  const n = (id: TabId) => (id === 'preferences' ? prefCount : id === 'drafts' ? draftCount : id === 'auto' ? autoCount : 0);
-  const onTabs = (e: KeyboardEvent<HTMLDivElement>) => {
-    const at = TABS.findIndex((t) => t.id === tab);
-    const to = e.key === 'ArrowRight' ? (at + 1) % TABS.length : e.key === 'ArrowLeft' ? (at + TABS.length - 1) % TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
-    if (to < 0) return;
-    e.preventDefault();
-    setTab(TABS[to]!.id);
-    tabEls.current[to]?.focus();
-  };
-
   return (
     <main className="chat memp" aria-label="Memory">
       {head}
-      <div role="tablist" aria-label="Memory sections" className="memp-tabs" onKeyDown={onTabs}>
-        {TABS.map((t, i) => (
-          <button
-            key={t.id} ref={(el) => { tabEls.current[i] = el; }} type="button" role="tab" id={`memp-tab-${t.id}`} className="memp-tab"
-            aria-selected={tab === t.id} aria-controls="memp-panel" tabIndex={tab === t.id ? 0 : -1} onClick={() => setTab(t.id)}
-          >{n(t.id) > 0 ? `${t.label} ${n(t.id)}` : t.label}</button>
-        ))}
-      </div>
-      <p className="hint">{TAB_LINES[tab]}</p>
-      <div role="tabpanel" id="memp-panel" aria-labelledby={`memp-tab-${tab}`} className="memp-panel">
-        {tab === 'notes' ? (
-          <>
-            <div aria-live="polite">{view?.on && health?.state === 'starting' && state('Starting memory...')}</div>
-            {body}
-          </>
-        ) : tab === 'drafts' ? (
-          cwd === '' ? state(OPEN_A_CHAT) : <DraftsTab key={cwd} cwd={cwd} {...(draft ? { open: draft } : {})} {...(onOpenPlaybook ? { onOpenPlaybook } : {})} onDone={() => setDraftTick((k) => k + 1)} />
-        ) : tab === 'auto' ? (
-          gate ?? <AutoTab key={cwd} cwd={cwd} onOpenNote={(id) => { setSel(id); setTab('notes'); }} />
-        ) : gate ?? <PreferencesTab key={cwd} cwd={cwd} onDone={() => setPrefTick((k) => k + 1)} />}
-      </div>
-    </main>
+      <p className="hint">{PAGE_LINE}</p>
+      <div aria-live="polite">{view?.on && health?.state === 'starting' && state('Starting memory...')}</div>
+      {body}    </main>
   );
 }

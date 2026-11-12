@@ -22,7 +22,6 @@ const MEMORY_FILES = [
   'packages/server/src/curator.ts',
   'packages/server/src/run-draft.ts',
   'packages/app/src/PreferencesTab.tsx',
-  'packages/app/src/DraftsTab.tsx',
   'packages/app/src/DraftPlaybook.tsx',
   'packages/app/src/rows/draft.tsx',
   'packages/server/src/chat-draft.ts',
@@ -32,7 +31,6 @@ const MEMORY_FILES = [
   'packages/server/src/auto-jobs.ts',
   'packages/server/src/auto-memory.ts',
   'packages/app/src/rows/auto.tsx',
-  'packages/app/src/AutoTab.tsx',
 ];
 
 // Exact trimmed text per line; a stale entry fails.

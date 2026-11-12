@@ -3,6 +3,7 @@ import type { MemoryView } from '@reins/server/memory.js';
 import type { MemoryCost } from '@reins/server/growth-types.js';
 import { ApiError, get, post, put } from './api.js';
 import { usdText } from './BlockPanel.js';
+import { PreferencesTab } from './PreferencesTab.js';
 import './memory-controls.css';
 import './memory-settings.css';
 
@@ -65,8 +66,26 @@ export function AutoSettings({ core, save }: { core: AutoCore; save: (key: strin
   );
 }
 
+/** The "Preferences" group: the preferences of one project folder, drawn by the same list the Memory page used to hold. */
+export function PreferencesGroup({ folders }: { folders: string[] }) {
+  const [picked, setPicked] = useState('');
+  const cwd = folders.includes(picked) ? picked : folders[0] ?? '';
+  return (
+    <fieldset className="mset-tidy">
+      <legend>Preferences</legend>
+      <p className="mset-what">Sent with every message in this project.</p>
+      {folders.length > 1 && (
+        <label className="ffield">Folder
+          <select value={cwd} onChange={(e) => setPicked(e.target.value)}>{folders.map((f) => <option key={f} value={f}>{f}</option>)}</select>
+        </label>
+      )}
+      {cwd === '' ? <p className="hint">Open a chat to see the preferences of its folder.</p> : <PreferencesTab key={cwd} cwd={cwd} />}
+    </fieldset>
+  );
+}
+
 /** Settings > Memory. Everything below the app's own labels is read from GET /api/memory. */
-export function MemorySettings() {
+export function MemorySettings({ folders = [] }: { folders?: string[] }) {
   const [view, setView] = useState<MemoryView | undefined>();
   const [problem, setProblem] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -126,6 +145,7 @@ export function MemorySettings() {
             <legend>Tidy</legend>
             <label><input type="checkbox" checked={view.core.curator} onChange={(e) => void save('memory.curator', e.target.checked)} /> Tidy on its own</label>
           </fieldset>
+          <PreferencesGroup folders={folders} />
           <AutoSettings core={view.core} save={(k, v) => void save(k, v)} />
           <details className="mset-adv">
             <summary>Advanced</summary>

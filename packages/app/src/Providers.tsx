@@ -244,7 +244,7 @@ export function Row({ row, used, reload, edit, customize, served }: { row: KindR
   );
 }
 
-export function Providers({ onClose }: { onClose: () => void }) {
+export function Providers({ onClose, folders }: { onClose: () => void; folders?: string[] }) {
   const [rows, setRows] = useState<KindRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [secretsPath, setSecretsPath] = useState('');
@@ -304,7 +304,7 @@ export function Providers({ onClose }: { onClose: () => void }) {
       </section>
     ),
     restore: <RestoreSettings home={secretsPath.replace(/[\\/][^\\/]*$/, '')} />,
-    memory: <MemorySettings />,
+    memory: <MemorySettings folders={folders ?? []} />,
     other: loaded && (
       <>
         {parts.length > 0 && (
