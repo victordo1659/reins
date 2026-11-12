@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Draft } from '@reins/server/growth-types.js';
 import { get, put } from '../src/api.js';
-import { saveSwitch, SuggestedPlaybooks, SuggestedView } from '../src/SuggestedPlaybooks.js';
+import { saveDraftSetting, SuggestedPlaybooks, SuggestedView } from '../src/SuggestedPlaybooks.js';
 
 // State never changes in these renders: the first render is the one shown. Effects run at once.
 vi.mock('react', async (orig) => ({ ...(await orig<typeof import('react')>()), useState: (v: unknown) => [v, () => undefined], useEffect: (f: () => void) => { f(); } }));
@@ -19,7 +19,7 @@ const flat = (n: ReactNode): Array<{ type: unknown; props: Record<string, unknow
 };
 const words = (n: ReactNode): string => (Array.isArray(n) ? n.map(words).join('') : typeof n === 'string' || typeof n === 'number' ? String(n) : isValidElement(n) ? words((n.props as { children?: ReactNode }).children) : '');
 const button = (n: ReactNode, label: string) => flat(n).filter((e) => e.type === 'button' && words(e.props.children as ReactNode) === label) as unknown as Array<{ props: { onClick: () => void; 'aria-pressed'?: boolean } }>;
-const view = (o: Partial<Parameters<typeof SuggestedView>[0]> = {}) => SuggestedView({ drafts: [], autoSave: false, onOpen: () => undefined, accept: () => undefined, no: () => undefined, setAuto: () => undefined, ...o });
+const view = (o: Partial<Parameters<typeof SuggestedView>[0]> = {}) => SuggestedView({ drafts: [], autoSave: false, onOpen: () => undefined, accept: () => undefined, no: () => undefined, setAuto: () => undefined, perDay: '3', typePerDay: () => undefined, savePerDay: () => undefined, ...o });
 
 beforeEach(() => { vi.mocked(get).mockClear(); vi.mocked(put).mockClear(); });
 
@@ -61,13 +61,38 @@ describe('Suggested playbooks on the rail', () => {
     expect(setAuto.mock.calls).toEqual([[true], [false]]);
   });
   it('the switch writes the pinned PUT body', async () => {
-    await saveSwitch(true);
+    await saveDraftSetting('drafts.autoSave', true);
     expect(put).toHaveBeenCalledWith('/api/drafts/settings', { key: 'drafts.autoSave', value: true });
   });
   it('a refusal shows its words in a role=alert line (pair: none without)', () => {
     expect(html(view({ refused: 'drafts.autoSave takes true or false.' }))).toContain('role="alert"');
     expect(html(view({ refused: 'drafts.autoSave takes true or false.' }))).toContain('drafts.autoSave takes true or false.');
     expect(html(view())).not.toContain('role="alert"');
+  });
+  it('the per day number shows chatPerDay', () => {
+    const h = html(view({ perDay: '3' }));
+    expect(h).toContain('Suggest after chats, per day');
+    expect(h).toMatch(/aria-label="Suggest after chats, per day"[^>]*value="3"|value="3"[^>]*aria-label="Suggest after chats, per day"/);
+    expect(h).not.toMatch(/ (min|max)=/);
+  });
+  // The component with its state frozen: its view props are the ones the first render hands down.
+  const shown = () => (SuggestedPlaybooks({ cwd: '/w', onOpen: () => undefined, tick: 0 }) as unknown as { props: Parameters<typeof SuggestedView>[0] }).props;
+  const input = () => flat(SuggestedView(shown())).find((e) => e.type === 'input')!.props as { onBlur(e: { currentTarget: { value: string } }): void };
+  it('a typed number saves on blur as drafts.chatPerDay', () => {
+    input().onBlur({ currentTarget: { value: '5' } });
+    expect(put).toHaveBeenCalledWith('/api/drafts/settings', { key: 'drafts.chatPerDay', value: 5 });
+  });
+  it('no blur, no PUT; a blur with the number as shown is no PUT either', () => {
+    input();
+    expect(put).not.toHaveBeenCalled();
+    input().onBlur({ currentTarget: { value: shown().perDay } });
+    expect(put).not.toHaveBeenCalled();
+  });
+  it('a refused number shows its words in the alert line, next to the number', () => {
+    const h = html(view({ perDay: '21', refused: 'drafts.chatPerDay takes a whole number from 0 to 20.' }));
+    expect(h).toContain('role="alert"');
+    expect(h).toContain('drafts.chatPerDay takes a whole number from 0 to 20.');
+    expect(h).toContain('value="21"');
   });
   it('the component reads GET /api/drafts for its folder', () => {
     SuggestedPlaybooks({ cwd: '/w x', onOpen: () => undefined, tick: 0 });

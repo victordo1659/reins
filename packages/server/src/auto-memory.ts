@@ -29,6 +29,8 @@ const CMD_WORDS = 'Not remembered: it looks like a command. Add it in Memory > P
 const FULL_WORDS = `Not remembered: this project already keeps ${MAX_PREFS} preferences. Hide one in Memory > Preferences.`;
 
 const cut = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
+/** The start of the local day of 	. */
+export const midnight = (t: number): number => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 const sleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms).unref?.(); });
 
 /** Rejects with the timeout words after `ms`. */
@@ -58,7 +60,6 @@ export function createAutoMemory(o: {
   let tail: Promise<void> = Promise.resolve();
   let capNoted = -1;
 
-  const midnight = (t: number): number => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
   const off = (): boolean => !o.memory.on() || !o.core().auto;
   // Derived from the store every time, so a restart keeps it.
   const pausedUntil = (t: number): number | undefined => {

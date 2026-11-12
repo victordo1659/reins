@@ -121,7 +121,7 @@ describe('list, get, change, decide', () => {
 describe('autoSave and PUT /api/drafts/settings', () => {
   it('GET /api/drafts answers { drafts, autoSave } with false first; the PUT turns it on and off', async () => {
     const { w } = await world();
-    expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json).toEqual({ drafts: [], autoSave: false });
+    expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json).toEqual({ drafts: [], autoSave: false, chatPerDay: 3 });
     const on = await w.api('PUT', '/api/drafts/settings', { body: { key: 'drafts.autoSave', value: true } });
     expect([on.status, on.json]).toEqual([200, {}]);
     expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.autoSave).toBe(true);
@@ -139,6 +139,37 @@ describe('autoSave and PUT /api/drafts/settings', () => {
     expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.autoSave).toBe(false);
   });
 
+  it('chatPerDay reads 3, saves 5, refuses 21, 2.5 and "3"', async () => {
+    const { w } = await world();
+    const get = async () => (await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.chatPerDay;
+    expect(await get()).toBe(3);
+    const ok = await w.api('PUT', '/api/drafts/settings', { body: { key: 'drafts.chatPerDay', value: 5 } });
+    expect([ok.status, ok.json]).toEqual([200, {}]);
+    expect(await get()).toBe(5);
+    for (const value of [21, 2.5, '3']) {
+      const no = await w.api('PUT', '/api/drafts/settings', { body: { key: 'drafts.chatPerDay', value } });
+      expect([no.status, no.json.error]).toEqual([400, 'drafts.chatPerDay takes a whole number from 0 to 20.']);
+      expect(await get()).toBe(5);
+    }
+  });
+
+  it('memory.on through drafts settings is refused and unchanged', async () => {
+    const { w } = await world();
+    const no = await w.api('PUT', '/api/drafts/settings', { body: { key: 'memory.on', value: false } });
+    expect([no.status, no.json.error]).toEqual([400, 'key must be a drafts setting.']);
+    expect((await w.api('GET', '/api/memory/on')).json).toEqual({ on: true });
+  });
+
+  it('POST /api/drafts with by auto makes a user draft and logs no row', async () => {
+    const { w, id } = await world();
+    w.store.appendLog(id, { type: 'message', data: { role: 'user', text: 'Add CSV export' } });
+    const upTo = w.store.appendLog(id, { type: 'point', data: { id: 'r_00000001', files: [], before: 'x' } }).seq;
+    const made = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, upTo, by: 'auto' } });
+    expect(made.status).toBe(200);
+    expect(made.json.draft.by).toBe('user');
+    expect(w.store.readLog(id, 0).filter((r) => r.type === 'draft')).toEqual([]);
+  });
+
   it('works with no memory option too', async () => {
     const w = await boot([TURN]);
     await w.session();
@@ -154,7 +185,7 @@ describe('a server with no memory option', () => {
     seedRun(w, id, 'r1');
     const list = await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`);
     expect(list.status).toBe(200);
-    expect(list.json).toEqual({ drafts: [], autoSave: false });
+    expect(list.json).toEqual({ drafts: [], autoSave: false, chatPerDay: 3 });
     const made = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId: 'r1' } });
     expect(made.status).toBe(200);
     expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.drafts).toHaveLength(1);

@@ -37,7 +37,7 @@ import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
 import { openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, draftsRefusal, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -48,6 +48,7 @@ import type { PointRow, ProjectCheck } from './safety-types.js';
 import { checkModsOf, extractModOf, fillTemplate, listTemplates, templateText } from './templates.js';
 import { createAutoJobs } from './auto-jobs.js';
 import { createAutoMemory, type AutoMemory } from './auto-memory.js';
+import { createAutoSuggest } from './auto-suggest.js';
 import { toolWords, type WordSources } from './tool-words.js';
 import { TOOLS } from './loop/tools.js';
 import { folderKey, type AutoLane, type LedgerBy } from './growth-types.js';
@@ -385,7 +386,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       provider: (id) => mods.registry.get<LoadedMod>('provider', id)?.manifest as ProviderManifest | undefined,
       allowed: (p) => asks(p) === undefined, home: o.dir, red: redact, has: (s) => !!o.redactor?.has(s),
     });
-    lanes = [jobs, said];
+    const suggest = createAutoSuggest({ store: o.store, drafts });
+    lanes = [jobs, said, suggest];
     deps.auto = { idle: (i) => { for (const l of lanes) l.idle(i); } };
   }
   deps.toolWords = (provider, tool, input) => toolWords(wordSources, provider, tool, input, { redact });
@@ -1042,7 +1044,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
           if (!str(sessionId)) return fail(400, 'sessionId must be a string.');
           if (typeof upTo !== 'number' || !Number.isInteger(upTo) || upTo < 0) return fail(400, 'upTo must be a row number.');
           if ([cwd, sessionId].some((v) => o.redactor?.has(v))) return fail(400, KEY_IN_IDENTITY);
-          return fromDraft(await drafts.fromChat({ cwd, sessionId, upTo }));
+          const chat = await drafts.fromChat({ cwd, sessionId, upTo });
+          return chat ? fromDraft(chat) : fail(404, 'No such chat in this folder.');
         }
         if (!str(sessionId) || !str(runId)) return fail(400, 'sessionId and runId must be strings.');
         if ([cwd, sessionId, runId].some((v) => o.redactor?.has(v))) return fail(400, KEY_IN_IDENTITY);
@@ -1054,9 +1057,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const r = await parse(req);
       if ('fail' in r) return r.fail;
       const { key, value } = r.b as { key?: unknown; value?: unknown };
-      if (key !== 'drafts.autoSave') return fail(400, 'key must be a drafts setting.');
-      if (typeof value !== 'boolean') return fail(400, 'drafts.autoSave takes true or false.');
-      o.store.putSetting('drafts.autoSave', value);
+      const no = draftsRefusal(key, value);
+      if (no !== undefined) return fail(400, no);
+      o.store.putSetting(key as string, value);
       return ok();
     }
     const dm = /^\/api\/drafts\/([^/]+)(?:\/(decide))?$/.exec(p);

@@ -250,6 +250,12 @@ describe('auto draft (G6)', () => {
     expect(log.mock.calls[0]).toEqual(['draft', { id: made(r).id, what: 'workflow', title: 'add-csv-export', by: 'auto', saved: target(A, 'add-csv-export') }]);
   });
 
+  it('chatPerDay 0 leaves run suggestions on', async () => {
+    const s = setup();
+    s.store.putSetting('drafts.chatPerDay', 0);
+    const r = await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'auto', log: noRow() });
+    expect(made(r)).toMatchObject({ by: 'auto', state: 'open' });
+  });
   it('with the switch on and a name clash the draft stays open and the row has no saved', async () => {
     const s = setup({ autoSave: true });
     fs.mkdirSync(path.dirname(target(A, 'add-csv-export')), { recursive: true });
@@ -412,9 +418,9 @@ describe('stored note and hide drafts (test 3)', () => {
 
   it('list answers autoSave: false by default, true once the switch is on', async () => {
     const s = setup();
-    expect(await s.d.list(A)).toEqual({ drafts: [], autoSave: false });
+    expect(await s.d.list(A)).toEqual({ drafts: [], autoSave: false, chatPerDay: 3 });
     s.store.putSetting('drafts.autoSave', true);
-    expect(await s.d.list(A)).toEqual({ drafts: [], autoSave: true });
+    expect(await s.d.list(A)).toEqual({ drafts: [], autoSave: true, chatPerDay: 3 });
   });
 });
 

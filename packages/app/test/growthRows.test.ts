@@ -131,7 +131,19 @@ describe('draft row', () => {
     expect(html(refused)).toContain('A playbook with that name exists.');
     expect(names(refused)).toEqual(['Accept', 'No', 'Always']);
   });
-  it('an old note row is plain text with no button', () => {
+  it('a chat suggestion row draws like a run row', () => {
+    const chat = { id: D.id, what: 'workflow' as const, title: 'csv-export', by: 'auto' as const };
+    expect(row('draft', chat).runId).toBeUndefined();
+    const open = draftLine(chat, reply('open'), hooks());
+    expect(html(open)).toContain('Suggested playbook: csv-export.');
+    expect(names(open)).toEqual(['Accept', 'No', 'Always']);
+    const saved = draftLine({ ...chat, saved: '/w/p.reins.md' }, reply('approved', '/w/p.reins.md'), hooks());
+    expect(html(saved)).toContain('Saved as playbook csv-export.');
+    expect(names(saved)).toEqual(['Open']);
+    const no = draftLine(chat, reply('discarded'), hooks());
+    expect(html(no)).toContain('Not saved: csv-export.');
+    expect(names(no)).toEqual([]);
+  });  it('an old note row is plain text with no button', () => {
     const line = draftLine({ id: 'd_0123abcd', what: 'note', title: 'T', by: 'agent', agent: 'a1' }, undefined, hooks());
     expect(html(line)).toContain('a1 proposed a note: T.');
     expect(names(line)).toEqual([]);

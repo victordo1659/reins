@@ -32,7 +32,7 @@ const FLOW = (name: string) => `---\nreins: 1\nname: ${name}\nbudget: { turns: 1
 const SHOTS = [
   '01-remembered-english', '02-remembered-vietnamese', '03-replacing-rule', '04-job-card-mark', '06-after-undo', '07-memory-row-details', '08-settings-remember-automatically',
   '09-calm-paused-line', '12-user-messages', '13-playbooks-rail-suggestion', '14-suggestion-row', '15-saved-by-always', '15b-rail-always', '16-settings-preferences-empty',
-  '16b-settings-preferences-list', '17-memory-page-tidy-line', '18-editor-from-rail',
+  '16b-settings-preferences-list', '17-memory-page-tidy-line', '18-editor-from-rail', '19-chat-suggestion', '20-rail-chat-per-day',
 ];
 
 describe.skipIf(skip)('W6 shots', () => {
@@ -195,6 +195,28 @@ describe.skipIf(skip)('W6 shots', () => {
     await open(paused);
     await page.locator('.auto-row', { hasText: /^\d\d:\d\d Could not look for things to remember:/ }).waitFor();
     await shoot('09-calm-paused-line');
+
+    // 19, 20 (W7): a plain chat job that passed its check, in a folder of its own (a confirmed check here would add a suggestion to later chats of `dir`), with the switch still on Ask
+    const own = tmpDir();
+    fs.writeFileSync(path.join(own, 'package.json'), JSON.stringify({ name: 'blog', scripts: { test: 'node -e 0' } }));
+    const plain = (await api('POST', '/api/sessions', { cwd: own, engine: 'claude-code' })).json.id as string;
+    expect((await api('PUT', '/api/check', { cwd: own, command: `"${process.execPath}" -e 0` })).status).toBe(200);
+    await open(plain);
+    await send('make cart');
+    const plainRow = page.locator('.row', { hasText: /^Suggested playbook: .*\.\s+Accept\s+No\s+Always$/ });
+    await plainRow.waitFor({ timeout: 60_000 });
+    await idle();
+    await plainRow.scrollIntoViewIfNeeded();
+    await shoot('19-chat-suggestion');
+    await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+    const sw = page.getByRole('group', { name: 'Save suggested playbooks' });
+    await sw.getByRole('button', { name: 'Ask', exact: true }).waitFor();
+    expect(await sw.getByRole('button', { name: 'Ask', exact: true }).getAttribute('aria-pressed')).toBe('true');
+    const perDay = page.getByRole('spinbutton', { name: 'Suggest after chats, per day', exact: true });
+    await perDay.waitFor();
+    await expect.poll(() => perDay.inputValue()).toBe('3');
+    await shoot('20-rail-chat-per-day');
+    await page.getByRole('button', { name: 'Chats', exact: true }).click();
 
     // 12, 14: a chat with a message and a tagged run that ends; its chip and no button under the user's text; the run ends with a suggested playbook
     const run = await chat();
