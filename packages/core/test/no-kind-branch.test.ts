@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 //        `KINDS.x`) fail wherever they stand: no allowlist excuses them.
 //  OTHER a hit of a plain word (end, run, model, ...) must be an entry of no-kind-branch.allow.json: the EXACT TEXT of the line (trimmed), per name and file, with
 //        a reason per name. A changed line, a new line, a copy of an allowed line and a line gone from the code are all found, whatever the counts.
-// A comment that starts a line (`//`, `*`, `/* ... */`) is cut off before the line is read; the rest of the line is read. Every hit counts, not every line.
+// A comment that starts a line (`//`, `*`, `/* ... */`) is cut off before the line is read; the rest of the line is read. An inline `/* ... */` is read as a space; a
+// line that ends a block comment begun above is read from its `*/`, unless a quote stands before it, so a glob like `'**/*.ts'` does not cut the line. Every hit counts, not every line.
 // Limits: a computed lookup (KINDS[x]) and a name put together at run time ('en' + 'd') are not seen; a block comment that goes on over lines is read line by line.
 
 const modsDir = fileURLToPath(new URL('../../server/src/mods', import.meta.url));
@@ -26,7 +27,7 @@ interface Rule { name: string; re: RegExp }
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const Q = '([\'"`])';   // an opening quote of any of the three kinds; `\1` closes it
 /** A name as a whole quoted literal (any of the three quotes), or as a key: `{ name: 1 }`, `name?: T`, a line that starts with `name:`. */
-const nameRules = (names: string[]): Rule[] => names.flatMap((n) => [{ name: n, re: new RegExp(`${Q}${esc(n)}\\1`) }, { name: n, re: new RegExp(`(?:^|[{,;(])\\s*${esc(n)}\\??\\s*:`) }]);
+const nameRules = (names: string[]): Rule[] => names.flatMap((n) => [{ name: n, re: new RegExp(`${Q}${esc(n)}\\1`) }, { name: n, re: new RegExp(`(?:^|[{,;(])\\s*${esc(n)}\\s*\\??\\s*:`) }]);
 // The events of the kinds: a quoted name is a read; a name with an underscore is also caught as an object key (`verify_result: ...`), which the common words are not.
 const eventRules = (events: string[]): Rule[] => [
   ...events.map((e) => ({ name: e, re: new RegExp(`['"\`]${esc(e)}['"\`]`) })),
@@ -59,12 +60,14 @@ const EVENT_RULES = eventRules([...new Set([...KIND_EVENTS, ...provided('events'
 const HARD_RULES = hardRules(provided('kinds'), provided('conditions'), provided('ops'));
 const CSS = /\[data-kind=/;
 
-/** The code of a line: a comment that starts it (`//`, `*`, any number of leading block comments on one line) and a trailing ` // ...` are cut off. */
+/** The code of a line: a comment that starts it (`//`, `*`, leading block comments), the end of a block comment begun above (unless a `/*` or quote stands before it), an inline block comment (read as a space) and a trailing ` // ...` are cut off. */
 const codeOf = (line: string): string => {
   let c = line.trim();
   while (c.startsWith('/*') && c.includes('*/')) c = c.slice(c.indexOf('*/') + 2).trim();
   if (c.startsWith('//') || c.startsWith('*') || c.startsWith('/*')) return '';
-  return c.replace(/\s\/\/\s.*$/, '');
+  const e = c.indexOf('*/');
+  if (e !== -1 && !/\/\*|['"`]/.test(c.slice(0, e))) c = c.slice(e + 2);
+  return c.replace(/\/\*.*?\*\//g, ' ').replace(/\s\/\/\s.*$/, '');
 };
 /** The names a line holds (each once per line; the counting is by line text below). `names` and `events` are off inside a pack mod's own folder. */
 const hitNames = (line: string, file: string, names = true, events = true, rules = { name: NAME_RULES, event: EVENT_RULES }): string[] => {
@@ -142,6 +145,8 @@ describe('no pack names outside the pack folders', () => {
       'const d = `playbook`;', "if (c.t === 'tests') {}", "case 'LOOP_IN':", "if (k === 'guard') {}", 'x = { done: true };', '  model: Model;', 'f(q, { same: 2 })', 'KINDS.gate',
       "NODES.get('fork')", 'const e = { end?: number };', "return 'approve';", "KINDS['model']",
       "/* x */ if (step.kind === 'end') continue;", 'if (kind == "verify") {}',
+      "{ title: string; cwd: string; /* the AI's name */ model?: string; rows: LogRow[] }", '{ a: 1, /* x */ model: 2 }', '{ model /* x */ ?: string }', 'x */ model?: string',
+      "const o = { end: 1, files: ['**/x'] };",
     ];
     for (const p of planted) expect(hit(p), p).toBe(true);
   });
@@ -150,7 +155,7 @@ describe('no pack names outside the pack folders', () => {
     const quiet = [
       "const t = 'the end of the line';", "say('run the tests');", '// the "end" block', ' * a `gate` card', '/* if */', "const x = 'ending';", "const y = 'subagents';",
       'const ended = true;', 'const store: Map<string, number> = new Map();', 'f(end)', 'const run = 1;', "const z = 'done_by';", 'let a = b ? end : now;', 'x = y // the "end"',
-      "/* the 'end' block */ /* and 'gate' */", '/* a */ // "gate"',
+      "/* the 'end' block */ /* and 'gate' */", '/* a */ // "gate"', 'f(/* model: x */ y)',
     ];
     for (const q of quiet) expect(hit(q), q).toBe(false);
   });
