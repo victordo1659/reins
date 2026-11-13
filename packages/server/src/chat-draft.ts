@@ -31,5 +31,6 @@ export function chatDraftText(o: { messages: ChatMessage[]; keep: string[]; name
 export function chatDefaults(messages: ChatMessage[]): { name: string; task: string; keep: string[] } {
   const own = messages.filter((m) => !m.text.startsWith('/'));
   const task = (own[0]?.text.split(/\r?\n/)[0] ?? '').trim().slice(0, MAX_TASK);
-  return { name: draftSlug(task), task, keep: own.map((m) => String(m.seq)) };
+  // ponytail: first message only; pick by job if users untick it often.
+  return { name: draftSlug(task), task, keep: own.slice(0, 1).map((m) => String(m.seq)) };
 }

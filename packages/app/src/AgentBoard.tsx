@@ -108,6 +108,7 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
         <span className="grow" />
         <button className="primary" onClick={onNew}><Icon name="plus" />New chat</button>
       </header>
+      <p className="hint">Your chats and the helpers they started: what each is doing, and which need you.</p>
       <div className="agsplit">
       <div className="agboard"><div className="agwrap">
         <div className="agsum">

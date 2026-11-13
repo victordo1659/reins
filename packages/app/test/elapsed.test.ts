@@ -5,7 +5,7 @@ import { busySince, statusItems, withElapsed } from '../src/shell.js';
 import { knotParts, type Knot } from '../src/feed.js';
 
 const turn = (o: Partial<Knot> = {}): Knot => ({
-  key: 'turn:1', type: 'turn', title: 'Turn 1', depth: 0, pass: 1, state: 'running', asking: false, running: true, start: 1000, cost: 0, tools: { count: 0 }, beads: [], first: 1, ...o,
+  key: 'turn:1', type: 'turn', title: 'Reply 1', depth: 0, pass: 1, state: 'running', asking: false, running: true, start: 1000, cost: 0, tools: { count: 0 }, beads: [], first: 1, ...o,
 });
 
 describe('elapsed time', () => {

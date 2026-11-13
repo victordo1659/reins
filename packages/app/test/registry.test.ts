@@ -96,7 +96,7 @@ describe('thinking row', () => {
     const done = renderToStaticMarkup(renderRow(r, { ...ctx, thinking: { heads } }) as never);
     expect(live).toMatch(/<details class="row think" open="">/);
     expect(done).toMatch(/<details class="row think">/);
-    expect(done).toContain('<summary>How the AI reasoned (about 210 tokens)</summary>');
+    expect(done).toContain('<summary title="about 210 tokens">How the AI reasoned</summary>');
     expect(done).toContain('it is 17 x 23');
     expect(renderRow(r, { ...ctx, thinking: { heads: new Set() } })).toBeNull();
     const noCount = { ...row('engine', { type: 'thinking', text: 'why' }), seq: 2 };
@@ -141,10 +141,15 @@ describe('drawable and card words', () => {
 
   it('a queued card says what happened to it, and only its text without a state', () => {
     const q = row('card_queued', { card: 'x', kind: 'steer' });
-    expect(text(renderRow(q, { ...ctx, card: new Map([[q.seq, { state: 'mid-turn' as const }]]) }))).toBe('steer card x · card delivered (mid-turn)');
-    expect(text(renderRow(q, { ...ctx, card: new Map([[q.seq, { state: 'mid-turn' as const, landed: 'build' }]]) }))).toBe('steer card x · card delivered (mid-turn) · in build');
-    expect(text(renderRow(q, ctx))).toBe('steer card x');
-    expect(text(renderRow(q, { ...ctx, card: new Map([[q.seq, { state: 'bogus' as never }]]) }))).toBe('steer card x');
+    expect(text(renderRow(q, { ...ctx, card: new Map([[q.seq, { state: 'mid-turn' as const }]]) }))).toBe('Steer x · delivered during the reply');
+    expect(text(renderRow(q, { ...ctx, card: new Map([[q.seq, { state: 'mid-turn' as const, landed: 'build' }]]) }))).toBe('Steer x · delivered during the reply · in build');
+    expect(text(renderRow(q, ctx))).toBe('Steer x');
+    expect(text(renderRow(q, { ...ctx, card: new Map([[q.seq, { state: 'bogus' as never }]]) }))).toBe('Steer x');
+  });
+
+  it('the card chip is the served kind with a capital, no "card" after it', () => {
+    const s = row('card_queued', { card: 'y', kind: 'stop' });
+    expect(renderToStaticMarkup(renderRow(s, ctx) as never)).toContain('<span class="chip">Stop</span>');
   });
 });
 

@@ -180,6 +180,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     expect(await auto.isChecked()).toBe(true);
     await auto.uncheck();
     await vi.waitFor(async () => expect((await view()).core.curator).toBe(false));
+    await page.getByRole('region', { name: 'Memory' }).getByRole('status').filter({ hasText: 'Saved.' }).waitFor();
     await auto.check();
     await vi.waitFor(async () => expect((await view()).core.curator).toBe(true));
     const TIDY: [string, string, number, number, number][] = [

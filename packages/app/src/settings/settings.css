@@ -7,6 +7,7 @@
 .sdetails > summary, .smore > summary, .sgroup > summary, .sprog > summary { cursor: pointer; padding: 4px 0; }
 .sdetails, .smore, .sprog { margin-top: 8px; }
 .sgroup { margin-top: 8px; }
+.ssaved { min-height: 1.2em; margin: 0; }
 .prow > details > summary { cursor: pointer; }
 .prow > details > summary .pstatus { margin-left: auto; }
 .sgroup > .plist { margin-top: 4px; }

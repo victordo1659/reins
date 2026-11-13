@@ -116,7 +116,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await sendText('what does upload.mjs do?');
     await page.locator('.msg.agent', { hasText: 'ONE' }).waitFor();
     await idle();
-    await page.getByRole('heading', { name: /^Turn 1 · done/ }).waitFor();
+    await page.getByRole('heading', { name: /^Reply 1 · done/ }).waitFor();
 
     // 4. a tool question: Deny with a reason
     await sendText('change upload');
@@ -150,7 +150,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await sendText('read three files');
     await expect.poll(() => reads.count(), { timeout: W }).toBeGreaterThan(readsBefore);
     await sendText('End your answer with PINEAPPLE.');
-    await page.getByText('card delivered (mid-turn)').waitFor();
+    await page.getByText('delivered during the reply').waitFor();
     await idle();
 
     // 7. a second session in another folder, with its own log
@@ -566,7 +566,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     expect(page.url()).toBe(before);
     await log.getByText('what does upload.mjs do?').waitFor();
     await log.getByText('you said no: no way').waitFor();
-    await log.getByText('card delivered (mid-turn)').waitFor();
+    await log.getByText('delivered during the reply').waitFor();
     expect(page.url()).not.toContain('token');
 
     expect(errors).toEqual([]);

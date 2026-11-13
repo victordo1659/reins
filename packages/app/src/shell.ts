@@ -27,6 +27,9 @@ export interface StatusItem { key: 'status' | 'context' | 'cost' | 'reconnecting
 /** The status bar's items: the selected session's state on the left, the connection and the model on the right. The provider problem is `problemOf`. */
 export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> | undefined, reconnecting: boolean, extra: { context?: { text: string; title?: string }; model?: string; totals?: { need: number; running: number; spentToday: number } }): { left: StatusItem[]; right: StatusItem[] } {
   const t = extra.totals;
+  const busy = sess?.status === 'running' || sess?.status === 'waiting';
+  // a reply's cost is added when it ends, so while one is open the figure says so
+  const cost = !sess ? '' : busy && !sess.costUnknown ? (sess.cost === 0 ? 'Cost shows after this reply' : `${money(sess.cost)} + this reply`) : costWords(sess.cost, sess.costUnknown);
   // no session (the Agents view): the board's totals, so the bar never looks broken
   const left: StatusItem[] = !sess && t ? [
     { key: 'totals', text: t.need ? `${t.need} need you` : 'Nothing needs you' },
@@ -35,7 +38,7 @@ export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> 
   ] : sess ? [
     { key: 'status', text: STATUS_WORD[sess.status] ?? sess.status, status: sess.status },
     ...(extra.context ? [{ key: 'context' as const, text: extra.context.text, ...(extra.context.title ? { title: extra.context.title } : {}) }] : []),
-    { key: 'cost', text: costWords(sess.cost, sess.costUnknown), label: 'Session cost', ...(sess.costUnknown ? { title: UNKNOWN_TITLE } : {}) },
+    { key: 'cost', text: cost, label: 'Session cost', ...(sess.costUnknown ? { title: UNKNOWN_TITLE } : busy ? { title: "Reins adds a reply's cost when the reply ends." } : {}) },
   ] : [];
   const right: StatusItem[] = [
     ...(reconnecting ? [{ key: 'reconnecting' as const, text: 'Reconnecting to the server…' }] : []),

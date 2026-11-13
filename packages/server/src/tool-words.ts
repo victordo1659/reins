@@ -3,6 +3,7 @@ import { showText } from '@reins/core';
 export interface WordSources {
   protocolWords(provider: string): Record<string, string> | undefined;
   loopText(tool: string): string | undefined;
+  loopWords(tool: string): string | undefined;
   served(server: string, bare: string): string | undefined;
 }
 
@@ -39,7 +40,7 @@ export function fillWords(template: string, input: unknown, redact?: (s: string)
 
 /** The plain words for a tool call, from the first source that knows the tool; `more` is what the detail lost to the cut. */
 export function toolWords(src: WordSources, provider: string, tool: string, input: unknown, o: { redact?: (s: string) => string } = {}): { text: string; more: number } {
-  const table = src.protocolWords(provider)?.[tool];
+  const table = src.protocolWords(provider)?.[tool] ?? src.loopWords(tool);
   if (table !== undefined) {
     const f = fields(input);
     const more = [...table.matchAll(/\{(\w+)\}/g)].reduce((n, m) => n + (typeof f[m[1]!] === 'string' ? piece(f[m[1]!] as string, o.redact).more : 0), 0);

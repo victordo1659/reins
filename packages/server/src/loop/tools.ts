@@ -56,6 +56,8 @@ export interface Tool {
   name: string;
   class: ToolClass;
   description: string;
+  /** Plain words for the feed, with `{field}` holes filled from the input. */
+  words?: string;
   /** A JSON Schema object. The engine checks the input against `properties` and `required` before anything else. */
   schema: { type: 'object'; properties: Record<string, Prop>; required: string[]; additionalProperties: false };
   /** The input field that names the path the tool touches. `optional`: the cwd when it is missing. */
@@ -124,6 +126,7 @@ const read: Tool = {
   name: 'Read',
   class: 'read',
   description: 'Reads a text file and returns its lines numbered from 1. At most 2000 lines and 100000 characters per call; use offset and limit to read more.',
+  words: 'Read the file {file_path}',
   schema: {
     type: 'object',
     properties: {
@@ -183,6 +186,7 @@ const write: Tool = {
   name: 'Write',
   class: 'write',
   description: 'Writes a file inside the project folder, replacing it if it exists. Creates the folders it needs. To change part of a file, use Edit.',
+  words: 'Write the file {file_path}',
   schema: {
     type: 'object',
     properties: {
@@ -226,6 +230,7 @@ const edit: Tool = {
   name: 'Edit',
   class: 'write',
   description: 'Replaces text in an existing file. old_string must appear exactly once unless replace_all is true. Read the file first.',
+  words: 'Change the file {file_path}',
   schema: {
     type: 'object',
     properties: {
@@ -340,6 +345,7 @@ const glob: Tool = {
   name: 'Glob',
   class: 'read',
   description: 'Lists files whose path matches a glob pattern such as src/**/*.ts. At most 500 paths, relative to the project folder. Does not follow links; skips node_modules and .git.',
+  words: 'List files matching {pattern}',
   schema: {
     type: 'object',
     properties: {
@@ -384,6 +390,7 @@ const grep: Tool = {
   class: 'read',
   description:
     'Searches file contents with a JavaScript regular expression, line by line. At most 500 matches. Skips binary files, files over 2 MB, links, node_modules and .git. output_mode: content (default), files_with_matches or count.',
+  words: 'Search inside files for {pattern}',
   schema: {
     type: 'object',
     properties: {
@@ -539,6 +546,7 @@ const shell = (name: string, what: string): Tool => ({
   name,
   class: 'shell',
   description: `Runs a ${what} command in the project folder and returns its output. At most 30000 characters come back (the first 10000 and the last 20000).`,
+  words: 'Run a command: {command}',
   schema: shellSchema,
   refuse: (input, c) => (namesHome(input.command as string, c) ? HOME_NAMED_WORDS : undefined),
   // Belt and braces: the engine only finds the tool this platform offers; a call that gets here for the other one is an unknown tool.

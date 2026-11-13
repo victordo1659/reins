@@ -72,7 +72,7 @@ export interface MemoryService extends SessionMemory, GrowthMemory {
   warm(cwd: string): void;
   /** False when no memory mod could be opened (no backend at all). */
   installed(): boolean;
-  view(cwd?: string): Promise<MemoryView>;
+  view(cwd?: string, o?: { lines?: boolean }): Promise<MemoryView>;
   putSetting(key: string, value: unknown): Promise<string | undefined>;
   items(cwd: string, q: { text?: string; kind?: string; hidden?: boolean; byReins?: boolean; limit: number }): Promise<{ items: MemoryItem[]; more: boolean } | Refused>;
   item(cwd: string, id: string): Promise<{ item: MemoryItem & { history?: Array<{ at: string; text: string }> }; usage?: Pick<UsageRow, 'recalls' | 'lastUsed' | 'useful' | 'notUseful'> } | Refused | undefined>;
@@ -577,7 +577,7 @@ export function createMemory(o: {
       void backend.health({ cwd }).then((h) => (h.state === 'unsupported' ? undefined : ensure(cwd))).then((h) => { if (h?.notice && !noticed.has(cwd)) held.set(cwd, h.notice); }).catch(() => undefined);
     },
 
-    async view(cwd) {
+    async view(cwd, opts) {
       const c = readMemory(store);
       const at = cwd !== undefined && isOpen(cwd) ? cwd : cwd === undefined ? o.openCwds()[0] : undefined;
       const base: MemoryView = {
@@ -591,7 +591,7 @@ export function createMemory(o: {
       // Nothing is running for this folder (idle stop, a restored session, memory switched off and on): start it now; the page polls `starting`.
       const folder: MemoryFolder | undefined = health?.creates ? { creates: health.creates, ...(await answerOf(at!).then((a) => (a ? { answer: a } : {}))) } : undefined;
       if (at !== undefined && c.on && health?.state === 'stopped' && !(folder && folder.answer !== 'yes')) { svc.warm(at); health = { ...health, state: 'starting' }; }
-      try { base.lines = await within(() => backend.settingsLines(at !== undefined ? { cwd: at } : undefined), ROUTE_MS); } catch { /* no lines */ }
+      if (opts?.lines !== false) try { base.lines = await within(() => backend.settingsLines(at !== undefined ? { cwd: at } : undefined), ROUTE_MS); } catch { /* no lines */ }
       return redJson({ ...base, ...(health ? { health } : {}), ...(folder ? { folder } : {}), ...(at !== undefined ? { cwd: at } : {}) });
     },
 

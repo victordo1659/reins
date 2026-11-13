@@ -143,7 +143,7 @@ function openKnot(s: Strand, row: LogRow, step: string, parents: string[], kind?
 const latest = (s: Strand, step: unknown) => s.knots.filter((k) => k.step === step).at(-1);
 
 function openPlain(w: Walk, row: LogRow): Knot {
-  const k = blank(`turn:${row.seq}`, 'turn', `Turn ${++w.plains}`, row);
+  const k = blank(`turn:${row.seq}`, 'turn', `Reply ${++w.plains}`, row);
   w.plain = k;
   w.pieces.push({ type: 'turn', knot: k });
   return k;

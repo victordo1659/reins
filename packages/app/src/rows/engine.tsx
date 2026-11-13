@@ -35,7 +35,7 @@ function Reasoning({ e, live }: { e: { tokens?: number; text: string }; live: bo
   const open = mine ?? live;
   return (
     <details className="row think" open={open} onToggle={(ev) => { if (ev.currentTarget.open !== open) setMine(ev.currentTarget.open); }}>
-      <summary>{typeof e.tokens === 'number' ? `How the AI reasoned (about ${e.tokens.toLocaleString('en-US')} tokens)` : 'How the AI reasoned'}</summary>
+      <summary title={typeof e.tokens === 'number' ? `about ${e.tokens.toLocaleString('en-US')} tokens` : undefined}>How the AI reasoned</summary>
       <div className="reasoning"><Md text={e.text} /></div>
     </details>
   );

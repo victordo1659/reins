@@ -31,7 +31,7 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
   }, T);
 
   /** A server with the fake memory, a chat on a folder with a test script, and two finished jobs ('fix the discount' and 'tweak it'), the second one Kept. */
-  async function world(tag: string) {
+  async function world(tag: string, o: { auto?: boolean } = {}) {
     fs.mkdirSync(SHOTS, { recursive: true });
     const fake = fakeSetup([TURNS, TURNS], 10, {
       when: [{ has: 'fix the discount', write: { file: 'cart.js', text: 'export const total = (a) => a * 0.9;\n' } }, { has: 'tweak it', write: { file: 'tweak.txt', text: 'x\n' }, text: ANSWER }],
@@ -41,7 +41,7 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     const mem = fakeMemory();
     const store: Store = openStore(':memory:');
     const srv: Server = await startServer({
-      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine, memory: mem.factory,
+      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine, memory: mem.factory, ...(o.auto ? { autoMemory: true } : {}),
       makeEngine: ({ model, effort, onApprove, onLive }) =>
         claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
     });
@@ -49,6 +49,8 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     closers.push(async () => { await browser.close(); await srv.close(); store.close(); fs.rmSync(fake.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
     const id = (await request(srv, 'POST', '/api/sessions', { body: { cwd: dir } })).json.id as string;
     expect((await request(srv, 'PUT', '/api/check', { body: { cwd: dir, command: 'npm test' } })).status).toBe(200);
+    // the automatic suggestion lane runs only with auto memory on; no wait after a job
+    if (o.auto) expect((await request(srv, 'PUT', '/api/memory/settings', { body: { key: 'memory.autoWaitMs', value: 0 } })).status).toBe(200);
     const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
     page.setDefaultTimeout(W);
     const errors: string[] = [];
@@ -83,7 +85,7 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
   }
   const wfFiles = (dir: string) => path.join(dir, '.reins', 'workflows');
 
-  it('Save as playbook opens a chat draft that names the chat, Approve writes the file with both messages, and Open in editor shows it', async () => {
+  it('Save as playbook opens a chat draft that names the chat, Approve writes the file with the first message, and Open in editor shows it', async () => {
     const w = await world('a');
     const { page, dir, mem } = w;
     // 1. the form opens over the editor on the Playbooks rail: heading, steps, name and task; the rail stays on the left
@@ -94,23 +96,24 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     const steps = page.getByRole('list', { name: 'Steps' });
     await steps.getByRole('listitem').first().waitFor();
     expect(await steps.getByRole('listitem').count()).toBe(2);
+    await page.getByText('The playbook file', { exact: true }).click();
     const diff = page.getByRole('group', { name: 'Changes' });
     await diff.getByText('> fix the discount', { exact: false }).waitFor();
-    await diff.getByText('> tweak it', { exact: false }).waitFor();
+    expect(await diff.getByText('> tweak it', { exact: false }).count()).toBe(0);
     expect(await page.getByRole('textbox', { name: 'Name', exact: true }).inputValue()).toBe('fix-the-discount');
     expect(await page.getByRole('textbox', { name: 'Task' }).inputValue()).toBe('fix the discount');
     await w.shot('02-chat-draft');
 
-    // 2. Approve writes the file in the chat's folder: both messages as steps, the confirmed check as `test:`, and it parses
+    // 2. Approve writes the file in the chat's folder: the first message as the one step, the confirmed check as `test:`, and it parses
     expect(fs.existsSync(wfFiles(dir))).toBe(false);
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
     await page.getByRole('button', { name: 'Open in editor' }).waitFor();
     expect(fs.readdirSync(wfFiles(dir))).toEqual(['fix-the-discount.reins.md']);
     const text = fs.readFileSync(path.join(wfFiles(dir), 'fix-the-discount.reins.md'), 'utf8');
     expect(text).toContain('> fix the discount');
-    expect(text).toContain('> tweak it');
+    expect(text).not.toContain('> tweak it');
     expect(text).toContain('test: "npm test"');
-    expect(text.match(/^## /gm)?.length).toBe(2);
+    expect(text.match(/^## /gm)?.length).toBe(1);
     expect(parseWorkflow(text).diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
     await w.shot('03-approved');
 
@@ -125,7 +128,7 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     expect(w.bad).toEqual([]);
   }, T);
 
-  it('both messages start ticked; unticking one drops it from the text and Approve writes only the other', async () => {
+  it('only the first message starts ticked; ticking the second adds it to the text and Approve writes both', async () => {
     const w = await world('b');
     const { page, dir } = w;
     await w.second.getByRole('button', { name: 'Save as playbook', exact: true }).click();
@@ -133,21 +136,43 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     const steps = page.getByRole('list', { name: 'Steps' });
     await steps.getByRole('listitem').first().waitFor();
     const ticks = () => steps.getByRole('checkbox').evaluateAll((els) => els.map((e) => (e as unknown as { checked: boolean }).checked));
-    expect(await ticks()).toEqual([true, true]);
+    expect(await ticks()).toEqual([true, false]);
+    await page.getByText('The playbook file', { exact: true }).click();
     const diff = page.getByRole('group', { name: 'Changes' });
     const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/api/drafts/'));
-    await steps.getByRole('checkbox').nth(1).uncheck();
+    await steps.getByRole('checkbox').nth(1).check();
     expect((await saved).status()).toBe(200);
-    await expect.poll(() => diff.getByText('tweak it', { exact: false }).count()).toBe(0);
+    await expect.poll(() => diff.getByText('tweak it', { exact: false }).count()).toBeGreaterThan(0);
     expect(await diff.getByText('fix the discount', { exact: false }).count()).toBeGreaterThan(0);
-    await w.shot('02-unticked');
+    await w.shot('02-ticked');
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
     await page.getByRole('button', { name: 'Open in editor' }).waitFor();
     const text = fs.readFileSync(path.join(wfFiles(dir), 'fix-the-discount.reins.md'), 'utf8');
     expect(text).toContain('> fix the discount');
-    expect(text).not.toContain('tweak it');
-    expect(text.match(/^## /gm)?.length).toBe(1);
+    expect(text).toContain('tweak it');
+    expect(text.match(/^## /gm)?.length).toBe(2);
     expect(w.errors).toEqual([]);
     expect(w.bad).toEqual([]);
+  }, T);
+
+  it('saving a playbook by hand settles the automatic suggestion of the same chat', async () => {
+    const w = await world('c', { auto: true });
+    const { page } = w;
+    // the automatic suggestion (draft A) is made after job 1 goes idle: wait for its row before saving by hand
+    const suggested = page.locator('.row', { hasText: /^Suggested playbook: .*\.\s+Accept\s+No\s+Always$/ });
+    await suggested.first().waitFor({ timeout: 40_000 });
+    await w.second.getByRole('button', { name: 'Save as playbook', exact: true }).click();
+    await page.getByRole('heading', { name: HEAD }).waitFor();
+    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await page.getByRole('button', { name: 'Open in editor' }).waitFor();
+    // a mounted row reads its draft once, so reload before reading A's row (the chat remembers its Playbook tab: go back to Chat)
+    await page.reload();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Message' }).waitFor();
+    const gone = page.locator('.row', { hasText: /^Not saved: .*A playbook from this chat was saved\.$/ });
+    await gone.first().waitFor();
+    expect(await page.getByRole('button', { name: 'Accept', exact: true }).count()).toBe(0);
+    expect(await page.locator('header', { hasText: /^Suggested$/ }).count()).toBe(0);
+    expect(w.errors).toEqual([]);
   }, T);
 });

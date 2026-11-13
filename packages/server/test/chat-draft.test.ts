@@ -57,9 +57,9 @@ describe('chatDraftText', () => {
 });
 
 describe('chatDefaults', () => {
-  it('task is the first line of the first message, the name its slug, keep every seq as a string', () => {
+  it('task is the first line of the first message, the name its slug, keep the first message only', () => {
     const d = chatDefaults([{ seq: 3, text: 'Add a CSV export\nwith headers' }, { seq: 7, text: 'Now test it' }]);
-    expect(d).toEqual({ name: 'add-a-csv-export', task: 'Add a CSV export', keep: ['3', '7'] });
+    expect(d).toEqual({ name: 'add-a-csv-export', task: 'Add a CSV export', keep: ['3'] });
   });
 
   it('a slash message is skipped for the task and for keep', () => {

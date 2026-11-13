@@ -137,8 +137,12 @@ describe.skipIf(skip)('job card and restore (W5 5.5, 5.6)', () => {
     expect(disk('cart.js')).toBe('export const total = (a) => a * 0.9;\n');
 
     // 4. Put files back: the card says Restored with Undo restore, and the disk is as it was (the ignored file untouched)
+    // the POST waits 800 ms, so the words that say it is working are on screen first
+    await page.route(/\/restore$/, async (route) => { if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 800)); await route.continue(); });
     await preview.getByRole('button', { name: 'Put files back' }).click();
+    await preview.getByRole('status').getByText('Putting files back...').waitFor();
     await preview.waitFor({ state: 'detached' });
+    await page.unroute(/\/restore$/);
     await card.getByText(/^Restored \d\d:\d\d/).waitFor();
     expect(disk('cart.js')).toBe(BEFORE['cart.js']);
     expect(disk('cart.test.js')).toBeUndefined();

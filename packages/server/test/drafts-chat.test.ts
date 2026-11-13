@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseWorkflow } from '@reins/core';
+import { chatDraftText } from '../src/chat-draft.js';
 import { createDrafts } from '../src/drafts.js';
-import type { Draft, DraftFail, DraftRow, GrowthMemory, WorkflowDraft } from '../src/growth-types.js';
+import type { ChatFrom, Draft, DraftFail, DraftRow, GrowthMemory, WorkflowDraft } from '../src/growth-types.js';
 import type { CheckResult } from '../src/safety-types.js';
 import { Redactor } from '../src/secrets.js';
 import { openStore } from '../src/store.js';
@@ -74,7 +75,7 @@ describe('fromChat', () => {
     expect(draft).toMatchObject({ by: 'user', state: 'open', store: 'k', cwd: A, sessionId: 's1' });
     const b = draft.body as WorkflowDraft;
     expect(b.from).toEqual({ sessionId: 's1', chat: true, seqs: [m1, m2], upTo: point, files: ['a.js'], checks: [CHECK] });
-    expect(b.keep).toEqual([String(m1), String(m2)]);
+    expect(b.keep).toEqual([String(m1)]);
     expect(b).toMatchObject({ what: 'workflow', scope: 'project', name: 'add-csv-export', task: 'Add CSV export' });
   });
 
@@ -99,24 +100,24 @@ describe('fromChat', () => {
 
   it('the preview lists one step per kept message, all lines added, no source', async () => {
     const s = setup();
-    const { point } = chat(s);
+    const { point, m2 } = chat(s);
     const draft = made(await s.d.fromChat({ cwd: A, sessionId: 's1', upTo: point }));
     const r = await s.d.get(draft.id, A);
     const p = (r as { preview: { steps: Array<{ id: string; title?: string; kept: boolean }>; chat: unknown; lines: Array<{ op: string }>; source: unknown; diagnostics: unknown[] } }).preview;
     expect(p.steps.map((x) => x.title)).toEqual(['Add CSV export', 'Now add a header row']);
     // a step's id is its message's seq: the very strings `keep` holds, so a tick in the app maps to the saved choice
-    expect(p.steps.map((x) => x.id)).toEqual((draft.body as WorkflowDraft).keep);
-    expect(p.steps.every((x) => x.kept)).toBe(true);
-    expect(p.chat).toEqual({ messages: 2, files: ['a.js'], checks: [CHECK] });
+    expect(p.steps.map((x) => x.id)).toEqual(((draft.body as WorkflowDraft).from as ChatFrom).seqs.map(String));
+    expect(p.steps.map((x) => x.kept)).toEqual([true, false]);
+    expect(p.chat).toEqual({ messages: 1, files: ['a.js'], checks: [CHECK] });
     expect(p.lines.length).toBeGreaterThan(0);
     expect(p.lines.every((l) => l.op === '+')).toBe(true);
     expect(p.source).toBeNull();
     expect(p.diagnostics).toEqual([]);
     // unticking a message keeps it listed (so it can be ticked again), unticked, and out of the text (pair)
-    const r2 = await s.d.change(draft.id, A, { keep: [String((draft.body as WorkflowDraft).keep[1])] });
+    const r2 = await s.d.change(draft.id, A, { keep: [String(m2)] });
     const p2 = (r2 as { preview: { steps: Array<{ id: string; kept: boolean }>; text: string; chat: { messages: number } } }).preview;
     expect(p2.steps.map((x) => x.kept)).toEqual([false, true]);
-    expect(p2.steps.map((x) => x.id)).toEqual((draft.body as WorkflowDraft).keep);
+    expect(p2.steps.map((x) => x.id)).toEqual(((draft.body as WorkflowDraft).from as ChatFrom).seqs.map(String));
     expect(p2.text).not.toContain('> Add CSV export');
     expect(p2.text).toContain('> Now add a header row');
     expect(p2.chat.messages).toBe(1);
@@ -251,5 +252,59 @@ describe('auto fromChat', () => {
     const target = (await on.d.get(saved.id, A) as { preview: { target: string } }).preview.target;
     expect(fs.existsSync(target)).toBe(true);
     expect(rowOn.mock.calls[0]![1]).toMatchObject({ id: saved.id, by: 'auto', saved: target });
+  });
+});
+
+describe('approving settles the stale automatic drafts of the same source', () => {
+  const chatOf = (s: S, id: string): number => {
+    s.store.createSession({ id, cwd: A, engine: 'x' });
+    s.store.appendLog(id, { type: 'message', data: { role: 'user', text: 'Add CSV export' } });
+    return s.store.appendLog(id, { type: 'point', data: { id: `r_${id}`, files: [{ path: 'a.js', add: 1, del: 0, was: 'added' }], check: CHECK } }).seq;
+  };
+  const state = (s: S, id: string): Draft['state'] => s.store.getDraft(id)!.state;
+  /** A hand-made automatic run draft of session s1 with its own text, so approve needs no stored run. */
+  const runDraft = (s: S, name: string, runId: string): Draft => {
+    const text = chatDraftText({ messages: [{ seq: 1, text: 'do it' }], keep: ['1'], name, task: 'do it' });
+    const d: Draft = {
+      id: name, store: 'k', cwd: A, by: 'auto', state: 'open', title: name, createdAt: 1_000_000, sessionId: 's1',
+      body: { what: 'workflow', name, scope: 'project', task: '', keep: [], text, from: { sessionId: 's1', runId, status: 'stopped', workflow: 'w' } },
+    };
+    s.store.putDraft(d);
+    return d;
+  };
+
+  it('a saved chat draft discards the automatic one of its chat, not a hand-made one or another chat', async () => {
+    const s = setup();
+    const { point } = chat(s);
+    const other = chatOf(s, 's2');
+    const a = made(await s.d.fromChat({ cwd: A, sessionId: 's1', upTo: point, by: 'auto' }));
+    const b = made(await s.d.fromChat({ cwd: A, sessionId: 's1', upTo: point }));
+    const b2 = made(await s.d.fromChat({ cwd: A, sessionId: 's1', upTo: point }));
+    const c = made(await s.d.fromChat({ cwd: A, sessionId: 's2', upTo: other, by: 'auto' }));
+    made(await s.d.decide(b.id, A, 'approved'));
+    expect(s.store.getDraft(a.id)).toMatchObject({ state: 'discarded', words: 'A playbook from this chat was saved.' });
+    expect(state(s, b.id)).toBe('approved');
+    expect(state(s, b2.id)).toBe('open');
+    expect(state(s, c.id)).toBe('open');
+  });
+
+  it('a saved run draft discards the automatic ones of its run only', async () => {
+    const s = setup();
+    runDraft(s, 'one', 'r1');
+    runDraft(s, 'two', 'r1');
+    runDraft(s, 'three', 'r2');
+    made(await s.d.decide('one', A, 'approved'));
+    expect(state(s, 'one')).toBe('approved');
+    expect(s.store.getDraft('two')).toMatchObject({ state: 'discarded', words: 'A playbook from this run was saved.' });
+    expect(state(s, 'three')).toBe('open');
+  });
+
+  it('discarding a draft settles nothing', async () => {
+    const s = setup();
+    const { point } = chat(s);
+    const a = made(await s.d.fromChat({ cwd: A, sessionId: 's1', upTo: point, by: 'auto' }));
+    const b = made(await s.d.fromChat({ cwd: A, sessionId: 's1', upTo: point }));
+    made(await s.d.decide(b.id, A, 'discarded'));
+    expect(state(s, a.id)).toBe('open');
   });
 });

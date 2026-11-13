@@ -445,7 +445,7 @@ describe('plain words (14, 14b, 15)', () => {
 
   it('redacts before it cuts: a key that spans the 120th character is hidden', async () => {
     const command = 'a'.repeat(110) + KEY;
-    const src = { protocolWords: () => ({ Bash: 'Run a command: {command}' }), loopText: () => undefined, served: () => undefined };
+    const src = { protocolWords: () => ({ Bash: 'Run a command: {command}' }), loopText: () => undefined, loopWords: () => undefined, served: () => undefined };
     const x = rig({ script: [{ tools: [{ tool: 'Bash', input: { command } }] }], redact: true });
     const redactor = x.redactor!;
     const row = x.store.createSession({ id: 's2', cwd: tmp(), engine: 'claude-code' });

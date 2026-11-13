@@ -17,7 +17,7 @@ import { mergeOutput, openQuestions, type Sess } from './state.js';
 import { OptionPicker } from './OptionPicker.js';import { TitleBar } from './TitleBar.js';
 import { problemOf } from './shell.js';
 import { shareName } from './ShareWorkflow.js';
-import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pickerBlock, shownEffort, shownModel, tokens, usableProvider, usageOf } from './usage.js';
+import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pickerBlock, PRICE_HINT, shownEffort, shownModel, tokens, usableProvider, usageOf } from './usage.js';
 
 export type Provider = { id: string; label: string; ready?: boolean; words?: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string; hint?: string }>; models: Array<{ id: string; label: string; window?: number; price?: { input: number }; released?: string; hint?: string }> };
 
@@ -85,7 +85,7 @@ export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRen
   // the one model picker: the Chat bar and Start's inspector row draw this same element, so the list, the value and the way the session's model changes are one
   const picker = (
     <OptionPicker label="Model" options={modelList} value={sess.engine ? `${sess.engine}:${shown}` : shown} disabled={block !== undefined} other={{ ...(sess.engine ? { own: sess.engine } : {}) }}
-      title={block ?? (usage ? `In use: ${usage.model}` : undefined)}
+      title={block ?? [usage ? `In use: ${usage.model}` : '', PRICE_HINT].filter(Boolean).join('. ')}
       onChange={(v) => post(`${base}/settings`, { model: v }).catch((err) => onError(err.message))} />
   );
   const effortOff = effortBlock(busy);

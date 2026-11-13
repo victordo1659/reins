@@ -4,7 +4,7 @@ import type { MemoryCost } from '@reins/server/growth-types.js';
 import { ApiError, get, post, put } from './api.js';
 import { usdText } from './BlockPanel.js';
 import { PreferencesTab } from './PreferencesTab.js';
-import { Section } from './settings/Section.js';
+import { Section, useSaved } from './settings/Section.js';
 import './memory-controls.css';
 import './memory-settings.css';
 
@@ -81,6 +81,7 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [result, setResult] = useState<{ words: string; lines?: string[] } | undefined>();
   const [cost, setCost] = useState<MemoryCost | undefined>();
+  const [saved, mark] = useSaved();
   const load = async () => {
     try { setView(await get<MemoryView>('/api/memory')); } catch (e) { setProblem(sayErr(e)); }
   };
@@ -93,7 +94,7 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
     setView((v) => v && (key.startsWith('memory.')
       ? { ...v, ...(key === 'memory.on' ? { on: value as boolean } : {}), core: { ...v.core, [key.slice(7)]: value } }
       : { ...v, settings: v.settings.map((s) => (`${v.backend?.id}.${s.key}` === key ? { ...s, value: value as boolean | string } : s)) }));
-    try { await put('/api/memory/settings', { key, value }); setProblem(''); } catch (e) { setProblem(sayErr(e)); }
+    try { await put('/api/memory/settings', { key, value }); setProblem(''); mark(); } catch (e) { setProblem(sayErr(e)); }
     setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; });
     await load();
   };
@@ -119,7 +120,7 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
   const shown = view.settings.filter((s) => !s.shownWith || Boolean(set(s.shownWith)?.value));
   const broken = view.health?.state === 'error';
   return (
-    <Section title="Memory" line="Reins recalls a few short notes before each reply and writes one when a playbook finishes well. You see both in the chat."
+    <Section title="Memory" saved={saved} line="Reins recalls a few short notes before each reply and writes one when a playbook finishes well. You see both in the chat."
       details={view.on && (
         <>
           <p className="mset-what">{AUTO_WORDS}</p>

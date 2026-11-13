@@ -99,7 +99,10 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     // 1. the Memory button opens the page; the folder list is the two session folders
     await page.goto(srv.url);
     await page.getByRole('main', { name: 'Agents' }).waitFor();
+    // the page never reads the Settings fine print: it asks for the view without it (set up before the page loads)
+    const viewAsked = page.waitForRequest((r) => r.method() === 'GET' && new URL(r.url()).pathname === '/api/memory');
     await press(memoryButton);
+    expect(new URL((await viewAsked).url()).searchParams.get('lines')).toBe('0');
     await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
     // 1.0. the side is in the address: Back returns to the Agents board inside the app, Forward to Memory, and a reload stays on the side
     expect(page.url()).toContain('v=memory');
@@ -120,6 +123,8 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     same(await folder.locator('option').allTextContents(), [folderA, folderB]);
     await option('Alpha note').waitFor();
     expect(await list.getByRole('option').count()).toBe(3);
+    // the kind word is the memory program's own: the page only says what it is
+    expect(await list.getByRole('option').first().locator('.memp-kind').getAttribute('title')).toBe('Kind of note');
     // "Written by" is one compact choice, not stacked radios
     const by = page.getByRole('group', { name: 'Written by' });
     expect(await page.getByRole('radio').count()).toBe(0);

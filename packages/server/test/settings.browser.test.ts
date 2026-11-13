@@ -216,6 +216,16 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await skipBox.fill('one\ntwo');
     await skipBox.blur();
     await vi.waitFor(async () => expect((await restore())['restore.skip']).toEqual(['one', 'two']));
+    // a saved box lights "Saved." for 3 s; a refused value shows the alert and no "Saved."
+    const sign = safety.locator('.ssaved');
+    await expect.poll(async () => sign.innerText(), { timeout: 5000 }).toBe('');   // the saves above have faded
+    const days = safety.getByRole('spinbutton', { name: 'Keep points for (days)' });
+    await days.fill('1.5');
+    await days.blur();
+    await settingsMain(page).getByRole('alert').getByText('restore.keepDays does not take that value.').waitFor();
+    expect(await sign.innerText()).toBe('');   // read once: a poll would pass after 3 s with the bug in place
+    await safety.getByRole('checkbox', { name: 'Run the check after a job that changed files' }).click();
+    await expect.poll(async () => sign.innerText()).toBe('Saved.');
 
     // 5. Memory: More holds 12 numbers, Details the two long paragraphs, and three switches save
     const mem = await openSection(page, 'Memory');
