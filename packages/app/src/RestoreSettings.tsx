@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Section } from './settings/Section.js';
+import { Section, useSaved } from './settings/Section.js';
 import { ApiError, get, put } from './api.js';
 
 export type RestoreValues = Record<string, unknown>;
@@ -29,14 +29,14 @@ export function msFromSeconds(key: string, text: string): number | undefined {
 }
 
 /** Settings > Safety, from the 7 values of the server. `save` sends one key; the server's words answer a refused value. */
-export function RestoreSettingsView({ values, home, save }: { values: RestoreValues; home: string; save: (key: string, value: unknown) => void }): ReactNode {
+export function RestoreSettingsView({ values, home, save, saved }: { values: RestoreValues; home: string; save: (key: string, value: unknown) => void; saved?: boolean }): ReactNode {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const skip = Array.isArray(values['restore.skip']) ? (values['restore.skip'] as string[]).join('\n') : '';
   const flag = (key: string, label: string) => (
     <label><input type="checkbox" checked={values[key] === true} onChange={(e) => save(key, e.target.checked)} /> {label}</label>
   );
   return (
-    <Section title="Safety" line="Reins copies your files before each job, so you can undo it."
+    <Section title="Safety" saved={saved} line="Reins copies your files before each job, so you can undo it."
       details={<p className="hint">{`Reins keeps a copy of every file git does not ignore, including files like .env, in ${restorePlace(home)}. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat's folder has its own restore points.`}</p>}
       more={(
         <>
@@ -75,19 +75,20 @@ const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error)
 export function RestoreSettings({ home }: { home: string }): ReactNode {
   const [values, setValues] = useState<RestoreValues>();
   const [problem, setProblem] = useState('');
+  const [saved, mark] = useSaved();
   const load = () => get<RestoreValues>('/api/restore/settings').then(setValues, (e) => setProblem(sayErr(e)));
   useEffect(() => { void load(); }, []);
   const save = async (key: string, value: unknown) => {
     // shown at once; the reload puts the server's value back when it refused
     setValues((v) => v && { ...v, [key]: value });
-    try { await put('/api/restore/settings', { key, value }); setProblem(''); } catch (e) { setProblem(sayErr(e)); }
+    try { await put('/api/restore/settings', { key, value }); setProblem(''); mark(); } catch (e) { setProblem(sayErr(e)); }
     await load();
   };
   if (!values) return problem ? <p className="ferr" role="alert">{problem}</p> : null;
   return (
     <>
       {problem && <p className="ferr" role="alert">{problem}</p>}
-      <RestoreSettingsView values={values} home={home} save={(k, v) => void save(k, v)} />
+      <RestoreSettingsView values={values} home={home} saved={saved} save={(k, v) => void save(k, v)} />
     </>
   );
 }
