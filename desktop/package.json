@@ -25,6 +25,7 @@
     "files": ["main.mjs", "package.json", "stage/**"],
     "directories": { "output": "release", "buildResources": "build" },
     "win": { "target": "nsis" },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true },
     "mac": { "target": "dmg", "category": "public.app-category.developer-tools" },
     "linux": { "executableName": "reins", "target": ["AppImage", "deb"], "category": "Development", "maintainer": "dat999zx" }
   }
