@@ -240,7 +240,7 @@ export function Row({ row, used, reload, edit, customize, served, fold }: { row:
         <details open={opened.current}>
           <summary className="phead">
             <b>{row.label}</b>
-            {row.bundled && <span className="badge">Built-in</span>}
+            {row.bundled && <span className="hint">Built-in</span>}
             {info.status !== 'ready' && <span className="pstatus">{info.status}</span>}
           </summary>
           <code>{row.id}</code>

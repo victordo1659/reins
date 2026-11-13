@@ -4,8 +4,8 @@
 .snav button { background: none; border: 0; text-align: left; padding: 6px 8px; cursor: pointer; color: var(--ink); font: inherit; }
 .snav button:hover { background: var(--hover); }
 .snav button[aria-current] { font-weight: 700; background: var(--sel); }
-.sdetails > summary, .smore > summary, .sgroup > summary { cursor: pointer; padding: 4px 0; }
-.sdetails, .smore { margin-top: 8px; }
+.sdetails > summary, .smore > summary, .sgroup > summary, .sprog > summary { cursor: pointer; padding: 4px 0; }
+.sdetails, .smore, .sprog { margin-top: 8px; }
 .sgroup { margin-top: 8px; }
 .prow > details > summary { cursor: pointer; }
 .prow > details > summary .pstatus { margin-left: auto; }

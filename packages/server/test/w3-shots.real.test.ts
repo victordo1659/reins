@@ -110,7 +110,7 @@ describe.skipIf(skip)('W3 shots', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     const shoot = (name: string) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
-    const memoryButton = page.getByRole('button', { name: 'Memory', exact: true });
+    const memoryButton = page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Memory', exact: true });
     const list = page.getByRole('listbox', { name: 'Notes' });
     const folder = page.getByRole('combobox', { name: 'Folder' });
     const gotoSession = async (id: string) => {
@@ -124,7 +124,8 @@ describe.skipIf(skip)('W3 shots', () => {
       await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
     };
     const openSettings = async () => {
-      await page.getByRole('button', { name: 'Settings: Providers' }).click();
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Memory', exact: true }).click();
       await page.getByRole('region', { name: 'Memory' }).waitFor();
     };
 
@@ -169,6 +170,7 @@ describe.skipIf(skip)('W3 shots', () => {
     await putOn(true);
     await gotoSession(chat);
     await openSettings();
+    await page.getByRole('region', { name: 'Memory' }).locator('summary.mset-bhead').click();   // W9: folded while ready
     await page.getByRole('region', { name: 'Memory' }).getByText('Fake memory 1.0').waitFor();
     await page.getByRole('region', { name: 'Memory' }).scrollIntoViewIfNeeded();
     await shoot('05-settings-memory-ready');

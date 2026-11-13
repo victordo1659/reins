@@ -150,8 +150,10 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
           <AutoSettings core={view.core} save={(k, v) => void save(k, v)} />
           {cost && cost.tokens > 0 && <div className="mset-costrow"><span className="mset-costlabel">Cost</span><p className="mset-cost">{costText(cost)}</p></div>}
           <div className="mset-backend">
-            <div className="mset-bhead">{header}</div>
             {view.health?.words && <p className={broken ? 'bad' : 'hint'}>{view.health.words}</p>}
+            {/* the program's own fields, lines and actions are fine print: folded, and open by themselves when it needs the user */}
+            <details className="sprog" {...(broken || view.health?.state === 'unsupported' ? { open: true } : {})}>
+            <summary className="mset-bhead">{header}</summary>
             {b && shown.map((s) => {
               const key = `${b.id}.${s.key}`;
               const off = broken && s.type !== 'path';   // a path can still be fixed; the rest cannot work now
@@ -188,6 +190,7 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
                 {result.lines && <pre>{result.lines.join('\n')}</pre>}
               </div>
             )}
+            </details>
           </div>
         </>
       )}
