@@ -33,6 +33,17 @@ describe('ProviderChooser', () => {
 describe('RestoreSettings', () => {
   const values = { 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/', 'dist/'], 'check.afterJob': true, 'check.timeoutMs': 600000 };
   const out = html(createElement(RestoreSettingsView, { values, home: 'C:\\Users\\me\\.reins', save: () => undefined }));
+  const view = (saved?: boolean) => html(createElement(RestoreSettingsView, { values, home: 'C:\\Users\\me\\.reins', save: () => undefined, saved }));
+  it('shows Saved. in a status element while saved is true', () => {
+    expect(view(true)).toMatch(/<p[^>]*class="[^"]*ssaved[^"]*"[^>]*role="status"[^>]*>Saved\.<\/p>|<p[^>]*role="status"[^>]*class="[^"]*ssaved[^"]*"[^>]*>Saved\.<\/p>/);
+  });
+  it('keeps the status element, empty, when saved is false', () => {
+    expect(view(false)).toMatch(/<p[^>]*ssaved[^>]*><\/p>/);
+    expect(view(false)).not.toContain('Saved.');
+  });
+  it('draws no ssaved element without the prop', () => {
+    expect(view()).not.toContain('ssaved');
+  });
   it('shows the 7 controls with their values', () => {
     for (const label of ['Take a restore point before each job', 'Keep points for (days)', 'Most files in a folder', 'Most time for a copy (seconds)', 'Leave these out (one per line)', 'Run the check after a job that changed files', 'Most time for the check (seconds)']) expect(out).toContain(label);
     expect(out).toContain('value="14"');

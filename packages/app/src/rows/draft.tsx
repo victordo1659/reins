@@ -26,7 +26,7 @@ export function draftLine(d: DraftRow, got: Got | undefined, h: Hooks): ReactNod
   if (d.saved !== undefined) return saved(d.saved);
   if (d.what === 'note') return <div className="row">{d.agent ?? 'The agent'} proposed a note: {d.title}.</div>;
   if (read?.draft.state === 'approved') return saved(read.preview?.target);
-  if (read?.draft.state === 'discarded') return <div className="row">Not saved: {d.title}.</div>;
+  if (read?.draft.state === 'discarded') return <div className="row">Not saved: {d.title}.{read.draft.words !== undefined && read.draft.words !== '' && <> {read.draft.words}</>}</div>;
   return (
     <div className="row">Suggested playbook: {d.title}.
       {read?.draft.state === 'open' && <> <button type="button" onClick={h.accept}>Accept</button> <button type="button" onClick={h.no}>No</button> <button type="button" onClick={h.always}>Always</button></>}

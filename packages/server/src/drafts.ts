@@ -153,6 +153,17 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       words = `Approval failed: ${e instanceof Error ? e.message : String(e)}.`;
     }
     d.store.setDraftState(id, 'applying', next, next === 'approved' ? { decidedAt: clock(), words } : { words });
+    if (next === 'approved') {
+      // The automatic suggestions of the same chat or run are stale now; a draft the user made by hand is never touched.
+      const mine = b.from;
+      for (const x of d.store.listDrafts(r.store, ['open'])) {
+        if (x.id === id || x.by !== 'auto' || x.body.what !== 'workflow') continue;
+        const f = x.body.from;
+        const chat = 'chat' in mine;
+        const same = chat ? 'chat' in f && f.sessionId === mine.sessionId : !('chat' in f) && f.runId === mine.runId;
+        if (same) d.store.setDraftState(x.id, 'open', 'discarded', { decidedAt: clock(), words: chat ? 'A playbook from this chat was saved.' : 'A playbook from this run was saved.' });
+      }
+    }
     return { draft: red(d.store.getDraft(id)!) };
   }
   /** An automatic suggestion: with the switch on, the same decide as Accept writes the file; a refusal leaves it open. Logs the one draft row. */

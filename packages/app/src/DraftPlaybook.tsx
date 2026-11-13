@@ -180,6 +180,14 @@ export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
   // the name is set in its own field: its changed line is not a change the user made
   const shown = (pre?.lines ?? []).filter((l, i) => !(l.op !== '=' && i < 12 && l.line.startsWith('name: ')));
   const blocker = pre?.diagnostics.find((d) => d.severity === 'error');
+  const diffBlock = (
+    <>
+      <p className="memd-sub">{pre?.chat ? 'What the new playbook says' : 'Changes from the run'}</p>
+      <div role="group" aria-label="Changes" className="memd-diff">
+        {shown.map((l, i) => <div key={i} data-op={l.op}>{`${l.op === '=' ? ' ' : l.op} ${l.line}`}</div>)}
+      </div>
+    </>
+  );
   const tooLong =pre !== undefined && pre.lines.length > 2000 && pre.lines.every((l) => l.op === '+');
   return (
     <div className="memd-draft" onKeyDown={esc}>
@@ -228,12 +236,8 @@ export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
             />
           ) : pre && (
             tooLong ? <p className="memd-sub">Too long to compare.</p> : (
-              <>
-                <p className="memd-sub">{pre?.chat ? 'What the new playbook says' : 'Changes from the run'}</p>
-                <div role="group" aria-label="Changes" className="memd-diff">
-                  {shown.map((l, i) => <div key={i} data-op={l.op}>{`${l.op === '=' ? ' ' : l.op} ${l.line}`}</div>)}
-                </div>
-              </>
+              pre.chat ? <details><summary>The playbook file</summary>{diffBlock}</details> : diffBlock
+
             )
           )}
           {pre && pre.diagnostics.length > 0 && (
