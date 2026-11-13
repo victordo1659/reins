@@ -11,7 +11,7 @@ import { readBounded } from '../loop/bounded.js';
 import { classify, WORDS } from '../loop/retry.js';
 import { modelIdsFrom } from '../loop/wire-util.js';
 import { cleanIds } from '../live-models.js';
-import { cap, show } from './kinds.js';
+import { cap, kindsInOrder, show } from './kinds.js';
 import { canonMain, caseAlias, hashFiles, isModId, parseManifest, readFolder, REQUIRED_TAIL, validateMod } from './loader.js';
 import type { LoadedMod, Mods, Protocol, ProviderManifest, SendWithKey } from './types.js';
 
@@ -415,7 +415,7 @@ export async function listMods(env: ModEnv): Promise<Reply> {
   const firstRun = !there(firstRunFile(env.home)) && !env.mods.mods.some((m) => m.kind === 'provider' && m.source === 'user');
   // The pack line of the first-run screen: the mods of the default pack, and which of them cannot be switched off.
   const pack = env.mods.mods.filter((m) => m.pack).map((m) => ({ id: m.id, label: typeof (m.manifest as { label?: unknown } | undefined)?.label === 'string' ? (m.manifest as { label: string }).label : m.id, enabled: m.enabled, required: m.required === true }));
-  return { status: 200, body: { mods: env.mods.mods.map((m) => summary(env, m)), firstRun, chooser: await chooser(env, firstRun), pack, problems: env.mods.problems, secretsPath: secretsFile(env.home) } };
+  return { status: 200, body: { mods: env.mods.mods.map((m) => summary(env, m)), firstRun, chooser: await chooser(env, firstRun), pack, problems: env.mods.problems, secretsPath: secretsFile(env.home), kinds: kindsInOrder().map((k) => ({ id: k.id, label: k.label })) } };
 }
 
 // ---- POST /api/mods/first-run/done

@@ -5,7 +5,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fileURLToPath } from 'node:url';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
+import { kindsInOrder } from '../src/mods/kinds.js';
 import { Redactor, readSecrets, setKey } from '../src/secrets.js';
 import { makeSend } from '../src/send.js';
 import { startServer, type Server } from '../src/server.js';
@@ -34,7 +36,7 @@ interface World {
   root: string; dir: string; catalogDir: string; mods: Mods; store: Store; srv: Server; proj: string;
   call: (method: string, url: string, o?: { body?: unknown; raw?: string; auth?: boolean; headers?: Record<string, string> }) => Promise<{ status: number; json: any; text: string }>;
   state: () => Promise<{ providers: Array<{ id: string; label: string; defaultModel: string }>; sessions: Array<{ id: string; provider: { status: string }; engine: string }>; engines: Array<{ id: string }> }>;
-  list: () => Promise<{ mods: Array<{ id: string; kind: string; label: string; version: string; enabled: boolean; bundled: boolean; source: string; problems: string[] }>; firstRun: boolean; chooser: Array<{ id: string }>; problems: string[] }>;
+  list: () => Promise<{ mods: Array<{ id: string; kind: string; label: string; version: string; enabled: boolean; bundled: boolean; source: string; problems: string[] }>; firstRun: boolean; chooser: Array<{ id: string }>; problems: string[]; kinds: Array<{ id: string; label: string }> }>;
   modFile: (id: string) => string;
 }
 const worlds: World[] = [];
@@ -122,6 +124,17 @@ describe('GET /api/mods', () => {
     // the chooser: installable providers that are not installed; never the built-in one, an invalid entry, or a folder that is not an id
     expect(r.json.chooser.map((c: { id: string }) => c.id)).toEqual(['alpha', 'beta']);
     expect(r.json.chooser[0]).toEqual({ id: 'alpha', label: 'ALPHA', description: 'The alpha test provider', protocol: 'openai-chat', host: 'api.alpha.test', keyEnv: ['ALPHA_API_KEY'], untested: true, local: false });
+  });
+
+  it('kinds lists every registered kind with a plain label', async () => {
+    const w = await boot();
+    const { kinds } = await w.list();
+    expect(kinds.map((k) => k.id)).toEqual(kindsInOrder().map((k) => k.id));
+    for (const k of kinds) {
+      expect(typeof k.label).toBe('string');
+      expect(k.label).not.toBe('');
+      expect(k.label).toBe(k.label.trim());
+    }
   });
 
   it('provider rows carry their manifest (names only), and the list holds no key value', async () => {
@@ -612,5 +625,30 @@ describe('size caps', () => {
     const w = await boot();
     const r = await w.call('POST', '/api/mods/install', { body: { ids: Array.from({ length: 51 }, (_, i) => `p${i}`) } });
     expect([r.status, r.json.error]).toEqual([400, 'ids must be a list of provider ids.']);
+  });
+});
+
+describe('no kind label map in the app', () => {
+  // The labels come from the server (`kinds`); the app must not keep its own copy. Comments are cut as no-kind-branch.test.ts does.
+  const code = (text: string) => text.split(/\r?\n/).map((line) => {
+    const t = line.trim();
+    return t.startsWith('//') || t.startsWith('*') || t.startsWith('/*') ? '' : line.replace(/\s\/\/.*$/, '');
+  }).join('\n');
+  const quoted = (labels: string[], text: string) => labels.filter((l) => new RegExp(`(['"\`])${l}\\1`).test(code(text)));
+  // Providers is also the section name and the provider list's name, and providers are not an Add-ons group.
+  const labels = kindsInOrder().filter((k) => k.id !== 'provider').map((k) => k.label);
+  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : []));
+
+  it('the matcher bites on a planted map, and ignores a comment', () => {
+    expect(quoted(labels, "const L = { x: 'Blocks' };")).toEqual(['Blocks']);
+    expect(quoted(labels, '// the "Blocks" link')).toEqual([]);
+    expect(quoted(labels, "const a = 1; // the 'Blocks' link")).toEqual([]);
+  });
+
+  it('no file under packages/app/src holds a kind label as a quoted literal', () => {
+    const files = walk(fileURLToPath(new URL('../../app/src/', import.meta.url)));
+    expect(files.length).toBeGreaterThan(10);
+    const hits = files.flatMap((f) => quoted(labels, fs.readFileSync(f, 'utf8')).map((l) => `${path.basename(f)}: ${l}`));
+    expect(hits).toEqual([]);
   });
 });

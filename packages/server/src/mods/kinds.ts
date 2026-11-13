@@ -80,6 +80,7 @@ function origin(v: string): string | undefined {
 
 registerKind({
   id: 'protocol',
+  label: 'Protocols',
   validate: () => [],
   activate: record,
 });
@@ -90,6 +91,7 @@ const MAX_LEAN = 10;
 
 registerKind({
   id: 'provider',
+  label: 'Providers',
   after: ['protocol'],
   activate: record,
   validate(raw, { id, registry, source }) {
@@ -361,6 +363,7 @@ const recordWith = (what: 'cond-view' | 'card-view') => (mod: LoadedMod, host: M
 
 registerKind({
   id: 'condition',
+  label: 'Conditions',
   startOnly: true,
   validate: (raw, { id, registry }) => {
     // A mod whose id is already recorded replaces that mod (a Customize copy): the loader lets it cover only the names the original provides.
@@ -372,6 +375,7 @@ registerKind({
 
 registerKind({
   id: 'card',
+  label: 'Cards',
   startOnly: true,
   validate: (raw, { id, registry }) => {
     const out = [...codeProblems(raw, id), ...providesProblems(raw, id, ['cards'], 'cards', false, registry.get('card', id) !== undefined)];
@@ -382,11 +386,12 @@ registerKind({
 
 registerKind({
   id: 'runner',
+  label: 'Test runners',
   validate: (raw, { id }) => codeProblems(raw, id),
   activate: record,
 });
 
-registerKind({ id: 'memory', validate: (raw, { id }) => codeProblems(raw, id), activate: record });
+registerKind({ id: 'memory', label: 'Memory programs', validate: (raw, { id }) => codeProblems(raw, id), activate: record });
 
 const BLOCK_KEYS = ['kinds', 'ops', 'attrs', 'events'];
 const MAX_TURN = 4 * 1024; // bytes
@@ -445,6 +450,7 @@ function shareProblems(raw: Record<string, unknown>, id: string): Problem[] {
 
 registerKind({
   id: 'block',
+  label: 'Blocks',
   after: ['condition', 'card'],
   startOnly: true,
   validate(raw, { id, builtin }) {
@@ -477,6 +483,7 @@ registerKind({
 // How agents are named and drawn. Data only (no code): the style sits in the manifest; the registry holds the mod, activeStyle picks one.
 registerKind({
   id: 'agent-style',
+  label: 'Agent looks',
   validate: (raw, { id }) => (raw.main !== undefined ? [`\`${id}\`: an agent-style mod is data only; it cannot have code (\`main\`).`] : styleProblems(raw.style).map((p) => `\`${id}\`: ${p}`)),
   activate: record,
 });
@@ -496,6 +503,7 @@ function dataOnly(raw: Record<string, unknown>, id: string, what: string): Probl
 
 registerKind({
   id: 'check',
+  label: 'Checks',
   activate: record,
   validate(raw, { id }) {
     const out = dataOnly(raw, id, 'a check');
@@ -516,6 +524,7 @@ registerKind({
 
 registerKind({
   id: 'template',
+  label: 'Playbook templates',
   activate: record,
   validate(raw, { id }) {
     const out = dataOnly(raw, id, 'a template');
@@ -533,6 +542,7 @@ const EXTRACT_PROMPT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md$/;
 
 registerKind({
   id: 'extract',
+  label: 'Automatic memory',
   activate: record,
   validate(raw, { id }) {
     const out = dataOnly(raw, id, 'an extract');
