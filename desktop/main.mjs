@@ -5,6 +5,8 @@ import path from 'node:path';
 import { URL } from 'node:url';
 import { pathToFileURL } from 'node:url';
 import { Readable, Writable } from 'node:stream';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
@@ -35,8 +37,15 @@ async function start() {
       `new Promise((r) => { let n = 0; const t = setInterval(() => { if (document.querySelector('#root')?.children.length || ++n > 100) { clearInterval(t); r(n <= 100); } }, 200); })`);
     let memory = ok;
     if (ok) memory = await win.webContents.executeJavaScript(
-      `fetch('/api/memory', { headers: { authorization: 'Bearer ' + new URLSearchParams(location.hash.slice(1)).get('token') } })
+      `fetch('/api/memory', { headers: { authorization: 'Bearer ' + sessionStorage.getItem('reins-token') } })
         .then((r) => r.json()).then((m) => !!m.backend && (m.lines ?? []).some((l) => /^Knowl used by Reins: bundled \\d+\\.\\d+\\.\\d+/.test(l.text))).catch(() => false)`);
+    // The page only reads the bundled Knowl's version from its package; run it the way the server does, so a copy that cannot load fails here.
+    if (memory) {
+      const entry = path.join(path.dirname(createRequire(path.join(here, 'stage', 'server', 'package.json')).resolve('@dat999zx/knowl/package.json')), 'dist', 'index.js');
+      const ran = spawnSync(process.execPath, [entry, '--version'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', KNOWL_NO_UPDATE_CHECK: '1' }, encoding: 'utf8', timeout: 60_000 });
+      memory = ran.status === 0 && /\d+\.\d+\.\d+/.test(ran.stdout);
+      if (!memory) console.log(`the bundled Knowl did not run: ${((ran.stderr || ran.stdout || String(ran.error)).split(String.fromCharCode(10)).find((l) => /Error/.test(l)) ?? 'no answer').trim()}`);
+    }
     console.log(!ok ? 'SMOKE FAIL: the UI did not render' : memory ? 'SMOKE OK' : 'SMOKE FAIL: memory');
     app.exit(ok && memory ? 0 : 1);
   });

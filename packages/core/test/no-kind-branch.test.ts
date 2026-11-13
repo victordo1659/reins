@@ -26,8 +26,8 @@ const provided = (key: 'kinds' | 'conditions' | 'cards' | 'ops' | 'events'): str
 interface Rule { name: string; re: RegExp }
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const Q = '([\'"`])';   // an opening quote of any of the three kinds; `\1` closes it
-/** A name as a whole quoted literal (any of the three quotes), or as a key: `{ name: 1 }`, `name?: T`, a line that starts with `name:`. */
-const nameRules = (names: string[]): Rule[] => names.flatMap((n) => [{ name: n, re: new RegExp(`${Q}${esc(n)}\\1`) }, { name: n, re: new RegExp(`(?:^|[{,;(])\\s*${esc(n)}\\s*\\??\\s*:`) }]);
+/** A name as a whole quoted literal (any of the three quotes), or as a key: `{ name: 1 }`, `name?: T`, a line that starts with `name:`, also behind `readonly` and the other member words. */
+const nameRules = (names: string[]): Rule[] => names.flatMap((n) => [{ name: n, re: new RegExp(`${Q}${esc(n)}\\1`) }, { name: n, re: new RegExp(`(?:^|[{,;(])\\s*(?:(?:readonly|public|private|protected|static|declare|abstract|override)\\s+)*${esc(n)}\\s*\\??\\s*:`) }]);
 // The events of the kinds: a quoted name is a read; a name with an underscore is also caught as an object key (`verify_result: ...`), which the common words are not.
 const eventRules = (events: string[]): Rule[] => [
   ...events.map((e) => ({ name: e, re: new RegExp(`['"\`]${esc(e)}['"\`]`) })),

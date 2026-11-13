@@ -72,7 +72,9 @@ if (reins) {
 function fixtureTurns(name) {
   const cwdJson = JSON.stringify(process.cwd()).slice(1, -1);
   const recJson = JSON.stringify(RECORDED_CWD).slice(1, -1);
-  const lines = fs.readFileSync(path.join(FIX, name), 'utf8').split('\n').filter(Boolean).map((l) => l.split(recJson).join(cwdJson));
+  // The fixtures were recorded on Windows: off Windows, the separators of a path under the folder become `/` (a JSON `\\` is the separator; `\n` and other escapes stay).
+  const slash = process.platform === 'win32' ? (l) => l : (l) => l.split(cwdJson + '\\\\').join(cwdJson + '/').replace(new RegExp(cwdJson.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/[^"]*', 'g'), (m) => m.split('\\\\').join('/'));
+  const lines = fs.readFileSync(path.join(FIX, name), 'utf8').split('\n').filter(Boolean).map((l) => slash(l.split(recJson).join(cwdJson)));
   const turns = [[]];
   for (const l of lines) {
     turns[turns.length - 1].push(l);
