@@ -94,7 +94,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    get<MemoryView>(`/api/memory${cwd ? `?${query}` : ''}`).then((v) => {
+    get<MemoryView>(`/api/memory?${cwd ? `${query}&` : ''}lines=0`).then((v) => {
       if (!live) return;
       setView(v);
       if (v.health?.state === 'starting' && polls.current++ < POLLS) timer = setTimeout(() => setReload((n) => n + 1), 1000);
@@ -275,9 +275,9 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
               key={it.id} role="option" aria-selected={sel === it.id} tabIndex={(items.some((x) => x.id === sel) ? it.id === sel : i === 0) ? 0 : -1} className={`memp-opt${sel === it.id ? ' pick' : ''}`}
               onClick={() => setSel(it.id)} onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); setSel(it.id); } }}
             >
-              <span className="memp-kind">{it.kind}</span>
+              <span className="memp-kind" title="Kind of note">{it.kind}</span>
               <span className="memp-title">{it.title}</span>
-              {it.byReins && <span className="memp-tag">Reins</span>}
+              {it.byReins && <span className="memp-tag" title="Written by Reins">Reins</span>}
               {isHidden(it.id) && <span className="memp-tag">Hidden</span>}
               <span className="memp-where">{it.own ? 'this project' : `${it.store ?? 'another store'} (read only)`}</span>
             </li>

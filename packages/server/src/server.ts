@@ -311,6 +311,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return (m && mods.registry.get<Protocol>('protocol-impl', m.protocol))?.toolWords;
     },
     loopText: (tool) => loopTools.find((x) => x.name === tool)?.description,
+    loopWords: (tool) => loopTools.find((x) => x.name === tool)?.words,
     served: (server, bare) => memory?.toolText(server, bare),
   };
   const flowDeps = { restore, store: o.store, keepDays: () => readRestore(o.store).keepDays };
@@ -884,7 +885,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const asked = url.searchParams.get('cwd');
     if (req.method === 'GET' && p === '/api/memory') {
       if (asked !== null && !isOpenFolder(asked)) return fail(400, NOT_OPEN);
-      return ok(await memory.view(asked ?? undefined));
+      return ok(await memory.view(asked ?? undefined, { lines: url.searchParams.get('lines') !== '0' }));
     }
     if (req.method === 'GET' && p === '/api/memory/preferences') {
       if (!str(asked)) return fail(400, NOT_OPEN);

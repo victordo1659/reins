@@ -7,7 +7,7 @@ const KEY = 'sk-test-0123456789abcdefghijklmnopqrstuv';
 const hide = (s: string): string => s.split(KEY).join('[hidden]');
 
 function sources(over: Partial<WordSources> = {}): WordSources {
-  return { protocolWords: () => undefined, loopText: () => undefined, served: () => undefined, ...over };
+  return { protocolWords: () => undefined, loopText: () => undefined, loopWords: () => undefined, served: () => undefined, ...over };
 }
 
 describe('toolWords sources', () => {
@@ -20,6 +20,16 @@ describe('toolWords sources', () => {
     const served = sources({ served: (s, b) => { calls.push([s, b]); return 'Asks the store. Then more.'; } });
     expect(toolWords(served, 'p', 'mcp__knowl__knowl_query', { query: 'q' }).text).toBe('Asks the store: q');
     expect(calls).toEqual([['knowl', 'knowl_query']]);
+  });
+
+  it('loop words fill in where the provider table has no entry, and the table still wins', () => {
+    const src = sources({
+      protocolWords: () => ({ Bash: 'Provider text: {command}' }),
+      loopWords: (t) => ({ Read: 'Read the file {file_path}', Bash: 'Loop text: {command}' } as Record<string, string>)[t],
+      loopText: () => 'Model-facing description. More.',
+    });
+    expect(toolWords(src, 'p', 'Read', { file_path: 'a.txt' }).text).toBe('Read the file a.txt');
+    expect(toolWords(src, 'p', 'Bash', { command: 'ls' }).text).toBe('Provider text: ls');
   });
 
   it('generic words', () => {

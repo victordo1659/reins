@@ -103,13 +103,13 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
     const fold = page.locator('details.toolrun');
     await fold.waitFor();
     const summary = await fold.locator('> summary').innerText();
-    expect(summary).toMatch(/^Ran 2 tools: Reads a text file and returns its lines numbered from 1, Change the file/);
+    expect(summary).toMatch(/^Ran 2 tools: Read the file .*, Change the file/);
     await fold.locator('> summary').click();
     const edit = fold.locator('details.tool', { has: page.locator('summary b', { hasText: /^Edit$/ }) });
     await edit.waitFor();
     expect(await edit.locator('summary .sx-plain').innerText()).toBe(`Change the file ${file}`);
     const read = fold.locator('details.tool', { has: page.locator('summary b', { hasText: /^Read$/ }) });
-    expect(await read.locator('summary .sx-plain').innerText()).toBe(`Reads a text file and returns its lines numbered from 1: ${file}`);   // no table line for Read: the loop tool's first sentence, then the detail
+    expect(await read.locator('summary .sx-plain').innerText()).toBe(`Read the file ${file}`);   // no table line for Read: the loop tool's own plain words
     await edit.locator('summary').click();
     const inner = edit.locator('details.sx-detail');
     expect(await opened(inner)).toBe(false);

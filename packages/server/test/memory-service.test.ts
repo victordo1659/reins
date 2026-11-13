@@ -375,6 +375,21 @@ describe('settings and routes', () => {
   });
 });
 
+describe('view without lines', () => {
+  it('lines: false skips settingsLines and answers at once; the default still asks', async () => {
+    const hung = make();
+    hung.fake.hang.add('settingsLines');
+    const t0 = Date.now();
+    const v = await hung.mem.view(cwd, { lines: false });
+    expect(Date.now() - t0).toBeLessThan(200);
+    expect(v.lines).toEqual([]);
+    expect(hung.fake.calls.some((c) => c.fn === 'settingsLines')).toBe(false);
+    const plain = make();
+    await plain.mem.view(cwd);
+    expect(plain.fake.calls.some((c) => c.fn === 'settingsLines')).toBe(true);
+  });
+});
+
 describe('F1 fixes', () => {
   it('B3: a stopped backend is warmed by view, which reports starting (the page polls it)', async () => {
     const { mem, fake } = make();
