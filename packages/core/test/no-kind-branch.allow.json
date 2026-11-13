@@ -659,7 +659,8 @@
         "} else if (kind === 'now') {",
         "if (held?.kind === 'now') this.pendingCards.push(held.text);   // only the main line holds a now card",
         "if (held?.kind === 'now') this.pendingCards.push(held.text);",
-        "now: opts.now,"
+        "now: opts.now,",
+        "private now: () => number;"
       ],
       "packages/server/src/catalog.ts": [
         "export function createCatalog(o: { file: string; fetch?: typeof fetch; now?: () => number; url?: string }) {"
