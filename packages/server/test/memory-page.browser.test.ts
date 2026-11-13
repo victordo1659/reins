@@ -86,7 +86,9 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
 
     // Enter on a focused control, as a keyboard user does
     const press = async (l: Locator) => { await l.focus(); await page.keyboard.press('Enter'); };
-    const memoryButton = page.getByRole('button', { name: 'Memory', exact: true });
+    // the Views bar only: the section list of Settings has a Memory button too
+    const views = page.getByRole('navigation', { name: 'Views' });
+    const memoryButton = views.getByRole('button', { name: 'Memory', exact: true });
     const list = page.getByRole('listbox', { name: 'Notes' });
     const option = (title: string) => list.getByRole('option').filter({ hasText: title });
     const search = page.getByRole('searchbox', { name: 'Search notes' });
@@ -224,8 +226,9 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     expect(await page.locator('.memp-state').getByRole('button', { name: 'Restart', exact: true }).count()).toBe(1);
     await press(page.getByRole('button', { name: 'Restart', exact: true }));
     await expect.poll(() => called('act').some((c) => c.args[0] === 'restart')).toBe(true);
-    await press(page.getByRole('button', { name: 'Settings', exact: true }));
-    await expect.poll(() => page.getByRole('button', { name: 'Settings: Providers' }).getAttribute('aria-pressed')).toBe('true');
+    await press(page.locator('.memp-state').getByRole('button', { name: 'Settings', exact: true }));
+    await expect.poll(() => views.getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-pressed')).toBe('true');
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Memory', exact: true }).and(page.locator('[aria-current="page"]')).waitFor();
     await press(memoryButton);
     await page.getByText('Memory needs a git folder.', { exact: true }).waitFor();
     await fetch(new URL('/api/memory/settings', srv.url), { method: 'PUT', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'memory.on', value: false }) });

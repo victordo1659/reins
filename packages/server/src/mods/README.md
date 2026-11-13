@@ -144,9 +144,9 @@ await fake.close();
 
 ## Export, import and the trust prompt
 
-- **Export** (Settings > Providers > Export) gives one JSON file with the mod's text files. It never holds a key, `secrets.json` or any file of the home. Reins refuses to export a file that holds a key it knows.
+- **Export** (Settings > Add-ons > Export) gives one JSON file with the mod's text files. It never holds a key, `secrets.json` or any file of the home. Reins refuses to export a file that holds a key it knows.
 - **Import** shows a preview first: the id, the kind, the files, and whether it replaces a built-in. Then you import.
-- A mod with code has two import buttons. **Trust and import** runs the code at once. **Import without running its code** installs it but does not run it: it waits as "needs trust" until you press Trust on its row under "Protocols and other mods" in Settings > Providers. Trust asks the same question first. The prompt says: "This mod runs its own code inside Reins, with your rights: it can read your files and your keys, and use the network. Reins cannot limit what it does. Trust it only if you trust its author." Say yes only to code you have read or whose author you trust.
+- A mod with code has two import buttons. **Trust and import** runs the code at once. **Import without running its code** installs it but does not run it: it waits as "needs trust" until you press Trust on its row in Settings > Add-ons. Trust asks the same question first. The prompt says: "This mod runs its own code inside Reins, with your rights: it can read your files and your keys, and use the network. Reins cannot limit what it does. Trust it only if you trust its author." Say yes only to code you have read or whose author you trust.
 - Trust is by hash of every file. If one byte of one file changes, Reins asks again, and the new code does not run until you do. Removing a mod removes its trust, so the same files imported again ask again.
 - A data mod has no prompt, because it runs nothing. It still never carries a key: export it, send it, import it, and the new home has to set its own key and give its own consent.
 
@@ -391,7 +391,7 @@ export default function activate(api) {
 This walks through `packages/server/test/fixtures/mods/toy-beep`, from install to a second home.
 
 1. **Install.** Copy `mod.json` and `index.js` from that fixture folder into `<home>/mods/toy-beep/`. The home is `~/.reins`, or `REINS_HOME`. Reins reads the folder when it starts and after each change in Settings. The row says "needs trust".
-2. **Preview.** Open Settings > Providers. The row under "Protocols and other mods" lists what the mod adds: the block `beep`, its operation `BEEP`, the event `beeped`, the attribute `times`, and its place under "Flow". Nothing has run.
+2. **Preview.** Open Settings > Add-ons. The row of the mod lists what the mod adds: the block `beep`, its operation `BEEP`, the event `beeped`, the attribute `times`, and its place under "Flow". Nothing has run.
 3. **Trust.** Press Trust, read the prompt, and say yes. Reins sends the hash the row showed. A different hash is refused. The block now runs, and `beep` is in the block list under Flow.
 4. **Restart.** Stop Reins and start it again. The block registers at start. Its hash still matches, so there is no prompt.
 5. **Use.** Save a playbook and check it:
@@ -412,8 +412,8 @@ This walks through `packages/server/test/fixtures/mods/toy-beep`, from install t
    ```
 
    `reins doctor --no-probe` lists the loaded mods, with no model call. `reins run toy.reins.md` runs the playbook with your provider. The terminal prints `  beeped x2`, and the receipt counts `beeps 1`.
-6. **Export.** In Settings > Providers, press Export on the toy-beep row. You get one JSON file with `mod.json` and `index.js`. It holds no key and nothing from the home.
-7. **Import elsewhere.** On another machine, or with another `REINS_HOME`, open Settings > Providers and choose Import. The preview shows the same lines and the same hash, and nothing is registered yet. Press "Import without running its code" to install it as "needs trust", or "Trust and import" to run it at once.
+6. **Export.** In Settings > Add-ons, press Export on the toy-beep row. You get one JSON file with `mod.json` and `index.js`. It holds no key and nothing from the home.
+7. **Import elsewhere.** On another machine, or with another `REINS_HOME`, open Settings > Add-ons and choose Import. The preview shows the same lines and the same hash, and nothing is registered yet. Press "Import without running its code" to install it as "needs trust", or "Trust and import" to run it at once.
 
 A data block needs the same steps, except the trust. `toy-ask` runs no code, so it has no prompt.
 

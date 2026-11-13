@@ -16,6 +16,7 @@ const MEMORY_FILES = [
   'packages/server/src/settings.ts',
   'packages/app/src/MemoryPage.tsx',
   'packages/app/src/MemorySettings.tsx',
+  'packages/app/src/settings/memory.tsx',
   'packages/app/src/rows/memory.tsx',
   'packages/server/src/growth-types.ts',
   'packages/server/src/drafts.ts',

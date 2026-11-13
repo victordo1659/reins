@@ -373,6 +373,8 @@ export interface LoadedMod {
 /** A kind's own checks, run after the loader's common ones. `ctx.registry` holds the kinds loaded before this one. */
 export interface ModKind {
   id: string;
+  /** The plain name of the kind, shown as a group in Settings > Add-ons. */
+  label: string;
   validate(raw: Record<string, unknown>, ctx: { id: string; registry: Registry; source?: ModSource; /** The manifest is a bundled mod's, or a user mod that has the id (and kind) of one: a copy of a built-in. */ builtin?: boolean }): Problem[];
   /** Records the mod; returns what undoes it. */
   activate(mod: LoadedMod, host: ModHost): (() => void) | undefined;

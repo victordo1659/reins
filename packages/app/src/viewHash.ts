@@ -5,17 +5,29 @@ const SIDES: readonly string[] = ['sessions', 'playbooks', 'agents', 'memory'];
 const TABS = ['blocks', 'text'] as const;
 type EditorTab = (typeof TABS)[number];
 
-/** The session (`s`), the side (`v`), the Changes view (`c`: a point id, 'folder' or a board row key), the editor tab of a playbook (`t`: blocks or text) and the front door (`v=start`) the address names; a side the app does not have counts as none. */
-export function readView(hash: string): { s: string | null; v: Side | null; c: string | null; t: EditorTab | null; start: boolean } {
+type View = { s: string | null; v: Side | null; c: string | null; t: EditorTab | null; start: boolean; set: string | null };
+
+/** The session (`s`), the side (`v`), the Changes view (`c`: a point id, 'folder' or a board row key), the editor tab of a playbook (`t`: blocks or text), the front door (`v=start`) and the open Settings section (`set`, empty counts as none) the address names; a side the app does not have counts as none. */
+export function readView(hash: string): View {
   const h = new URLSearchParams(hash.replace(/^#/, ''));
   const v = h.get('v');
-  return { s: h.get('s'), v: v !== null && SIDES.includes(v) ? (v as Side) : null, c: h.get('c'), t: TABS.find((x) => x === h.get('t')) ?? null, start: v === 'start' };
+  return { s: h.get('s'), v: v !== null && SIDES.includes(v) ? (v as Side) : null, c: h.get('c'), t: TABS.find((x) => x === h.get('t')) ?? null, start: v === 'start', set: h.get('set') || null };
 }
 
-/** The address with this side and session: session first, side second, then `c` and `t` when given; every other part (the token) as it was. With no session given the address's own stays. With `more.start` the address holds `v=start` in place of the side. An old `c` and `t` are dropped unless `more` gives them. */
-export function writeView(hash: string, s: string | null, v: Side, more: { c?: string; t?: EditorTab; start?: true } = {}): string {
+/** The address with this side and session: session first, side second, then `c` and `t` when given, then `set`; every other part (the token) as it was. With no session given the address's own stays. With `more.start` the address holds `v=start` in place of the side. An old `c`, `t` and `set` are dropped unless `more` gives them. */
+export function writeView(hash: string, s: string | null, v: Side, more: { c?: string; t?: EditorTab; start?: true; set?: string } = {}): string {
   const h = new URLSearchParams(hash.replace(/^#/, ''));
   const keep = s ?? h.get('s');
-  for (const k of ['s', 'v', 'c', 't']) h.delete(k);
-  return new URLSearchParams([...(keep === null ? [] : [['s', keep]]), ['v', more.start ? 'start' : v], ...(more.c === undefined ? [] : [['c', more.c]]), ...(more.t === undefined ? [] : [['t', more.t]]), ...h]).toString();
+  for (const k of ['s', 'v', 'c', 't', 'set']) h.delete(k);
+  return new URLSearchParams([...(keep === null ? [] : [['s', keep]]), ['v', more.start ? 'start' : v], ...(more.c === undefined ? [] : [['c', more.c]]), ...(more.t === undefined ? [] : [['t', more.t]]), ...(more.set === undefined ? [] : [['set', more.set]]), ...h]).toString();
 }
+
+/** The address without `set`, everything else as it was. */
+export function withoutSet(hash: string): string {
+  const h = new URLSearchParams(hash.replace(/^#/, ''));
+  h.delete('set');
+  return h.toString();
+}
+
+/** Whether a move from `at` to `to` is a new history entry. Only the side, the front door, the Changes view and the tab make one; the chat and `set` alone only replace, so Settings never makes an entry of its own. */
+export const newEntry = (at: View, to: View): boolean => !(at.v === to.v && at.start === to.start && at.c === to.c && at.t === to.t);

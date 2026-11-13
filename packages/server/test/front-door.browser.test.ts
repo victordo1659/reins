@@ -107,8 +107,8 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await page.screenshot({ path: path.join(SHOTS, 'front-door-03-recent.png') });
 
     // 5. Settings > Providers has Add a provider, closed, and opening it lists the catalog
-    await page.getByRole('button', { name: 'Settings: Providers' }).click();
-    const main = page.getByRole('main', { name: 'Providers' });
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
     const add = main.locator('details', { has: page.locator('summary', { hasText: 'Add a provider' }) });
     await add.waitFor();
@@ -127,7 +127,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     expect(bad).toEqual([]);
   }, T);
 
-  it('the program is missing and an API-key provider is ready: the door and Settings say the same, Use it moves the default, and Settings starts with the AI', async () => {
+  it('the program is missing and an API-key provider is ready: the door and Settings say the same, Use it moves the default, and Settings starts with Providers', async () => {
     const fake = await startFakeProvider();
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-door2-')));
     const dir = path.join(root, '.reins');
@@ -172,15 +172,16 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     expect((await served()).defaultProvider).toBe('claude-code');
     await page.screenshot({ path: path.join(SHOTS, 'front-door-05-no-ai-api-key.png') });
 
-    // 2. Settings: the same words for the same provider, and the AI comes first, then restore points, then memory
+    // 2. Settings: the same words for the same provider, and Providers comes first, then Safety, Memory and Add-ons
     await door.getByRole('button', { name: 'Open Settings' }).click();
-    const main = page.getByRole('main', { name: 'Providers' });
+    const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
     await main.locator('li.prow[data-id="claude-code"]').getByText(MISSING, { exact: false }).waitFor();
     await main.locator('li.prow[data-id="shown"] .pstatus', { hasText: 'ready' }).waitFor();
+    const list = main.getByRole('navigation', { name: 'Settings sections' });
+    expect(await list.getByRole('button').allInnerTexts()).toEqual(['Providers', 'Safety', 'Memory', 'Add-ons']);
+    await list.getByRole('button', { name: 'Memory', exact: true }).click();
     await main.getByRole('region', { name: 'Memory' }).waitFor();
-    const heads = (await main.locator('h3').allInnerTexts()).slice(0, 3);
-    expect(heads).toEqual(['Providers and keys', 'Restore points', 'Memory']);
     await page.screenshot({ path: path.join(SHOTS, 'front-door-06-settings-order.png'), fullPage: true });
     await main.getByRole('button', { name: 'Close' }).click();
 

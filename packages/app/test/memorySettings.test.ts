@@ -9,21 +9,22 @@ vi.mock('../src/api.js', () => ({ get: vi.fn(() => new Promise(() => undefined))
 const loaded = vi.hoisted(() => ({ on: false, seen: 0 }));
 vi.mock('react', async (orig) => {
   const real = await orig<typeof import('react')>();
-  const view = { on: true, cwd: '', core: { storeRuns: true, draftRuns: true, curator: true }, settings: [], lines: [], actions: [] };
+  const core = { storeRuns: true, draftRuns: true, curator: true, auto: true, storeChats: true, autoCentsDay: 20, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, turnTokens: 400, recallItems: 5, alwaysTokens: 200, prefTokens: 300, staleDays: 14, hideDays: 30, notUseful: 3, tidyHours: 24 };
+  const view = { on: true, cwd: '', core, settings: [], lines: [], actions: [] };
   return { ...real, useState: ((init: unknown) => (loaded.on && loaded.seen++ === 0 ? real.useState(view) : real.useState(init))) as typeof real.useState };
 });
 
+const AUTO_WORDS_START = 'Reins reads the short messages you type, after a chat goes quiet';
 const html = (n: ReactNode) => renderToStaticMarkup(n as never);
 const tag = (s: string) => s.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
 
 describe('Settings > Memory > Remember automatically', () => {
   const core = { auto: true, storeChats: true, autoCentsDay: 20, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6 };
   const out = tag(html(createElement(AutoSettings, { core, save: () => undefined })));
-  it('shows the six controls and the words', () => {
-    for (const w of ['Remember automatically', 'Write a note when a chat job changes files', 'Spend at most, per day (cents)', 'Wait between checks of one chat (minutes)', 'Longest message it reads (characters)', 'Pause after a failed check (hours)']) expect(out).toContain(w);
-    expect(html(createElement(AutoSettings, { core, save: () => undefined }))).toMatch(/aria-label="Spend at most, per day \(cents\)"[^>]*value="20"|value="20"[^>]*aria-label="Spend at most, per day \(cents\)"/);
-    expect(out).toContain("Reins reads the short messages you type, after a chat goes quiet, and keeps the sentences where you set a rule or state a fact about this project, word for word. Pasted text, code, quotes and logs are skipped. Each check goes to this chat's provider on its cheapest model. On a subscription plan, a check uses your plan's usage, which the cents limit does not measure.");
-    expect(out).toContain("Where the installed program cannot skip it, it keeps its own copy of each check's prompt on this computer.");
+  it('shows the two switches and the short line, no number box and no long words', () => {
+    for (const w of ['Remember automatically', 'Write a note when a chat job changes files', 'Reads your short messages after a chat goes quiet and keeps rules and facts.']) expect(out).toContain(w);
+    expect(html(createElement(AutoSettings, { core, save: () => undefined }))).not.toContain('type="number"');
+    for (const w of ['Spend at most', 'Wait between checks', 'Longest message', 'Pause after a failed check', 'Reins reads the short messages you type', 'Where the installed program']) expect(out).not.toContain(w);
     expect(TRANSCRIPT_WORDS).toBe("Where the installed program cannot skip it, it keeps its own copy of each check's prompt on this computer.");
   });
   it('contains no provider name', () => expect(out).not.toMatch(/claude|anthropic|openai|gemini/i));
@@ -56,5 +57,22 @@ describe('Settings > Memory > the draft checkbox', () => {
     loaded.on = false;
     expect(out).toContain('Suggest a playbook after a chat or run that passed a check');
     expect(out).not.toContain('Offer a draft playbook');
+  });
+  it('the 12 numbers sit under More, the long automatic words under Details', () => {
+    loaded.on = true; loaded.seen = 0;
+    const raw = html(createElement(MemorySettings, {}));
+    loaded.on = false;
+    const d = raw.indexOf('<details class="sdetails"');
+    const m = raw.indexOf('<details class="smore"');
+    expect(d).toBeGreaterThan(-1);
+    expect(m).toBeGreaterThan(d);
+    const head = tag(raw.slice(0, d)), details = tag(raw.slice(d, m)), more = tag(raw.slice(m));
+    expect(head).toContain('Suggest a playbook after a chat or run that passed a check');
+    expect(head).not.toContain('type="number"');
+    for (const w of [AUTO_WORDS_START, TRANSCRIPT_WORDS]) { expect(details).toContain(w); expect(head).not.toContain(w); }
+    const labels = ['Spend at most, per day (cents)', 'Wait between checks of one chat (minutes)', 'Longest message it reads (characters)', 'Pause after a failed check (hours)', 'Tokens per reply', 'Notes per reply', 'Standing tokens', 'Preference tokens per reply', 'Not used after (days)', 'Propose hiding after (days)', 'Not useful clicks', 'At most every (hours)'];
+    for (const l of labels) { expect(more).toContain(l); expect(head + details).not.toContain(l); }
+    expect(raw.slice(m).match(/type="number"/g)?.length).toBe(12);
+    expect(raw).not.toContain('mset-adv');
   });
 });

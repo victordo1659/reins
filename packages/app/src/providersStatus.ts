@@ -23,8 +23,6 @@ export interface ModRow {
 
 /** `secretsPath` is the real file, from the list reply. */
 export const keysLine = (secretsPath: string) => `Keys you type here are saved in ${secretsPath}. The file is not encrypted, so a program you run could read it. Safer: set the key as an environment variable instead and leave the box empty.`;
-/** The sections of Settings, in the order a person needs them: the AI and its keys, restore points and the check, Memory, the rest. */
-export const SETTINGS_SECTIONS = ['providers', 'restore', 'memory', 'other'] as const;
 export const AGENTS_LINE = 'Sessions on API providers do not read CLAUDE.md; put shared rules in AGENTS.md.';
 
 export const usesKey = (r: ModRow) => r.manifest?.auth?.style === 'bearer' || r.manifest?.auth?.style === 'header';
@@ -78,6 +76,21 @@ export function rowInfo(r: ModRow, served?: Served) {
   };
 }
 
+/** A row the user has to look at: code waiting for a yes or a restart, a problem, or a notice. A disabled row does not. */
+export const needsYou = (r: ModRow & { notices?: string[] }) => r.enabled && (r.trust === 'needs-trust' || r.trust === 'restart' || r.problems.length > 0 || (r.notices?.length ?? 0) > 0);
+
+/** The Add-ons groups: one per served kind that has rows (not providers), by label, then "Other" for rows of a kind the server did not list. User and installed mods before built-ins. */
+export function addonGroups<T extends ModRow & { notices?: string[] }>(rows: T[], kinds: Array<{ id: string; label: string }>): Array<{ label: string; rows: T[]; needs: number }> {
+  const made = (label: string, list: T[]) => ({ label, rows: [...list].sort((a, b) => Number(a.bundled) - Number(b.bundled)), needs: list.filter(needsYou).length });
+  const served = new Set(kinds.map((k) => k.id));
+  const groups = kinds
+    .filter((k) => k.id !== 'provider')
+    .map((k) => made(k.label, rows.filter((r) => r.kind === k.id)))
+    .filter((g) => g.rows.length > 0)
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const other = rows.filter((r) => r.kind !== 'provider' && !served.has(r.kind));
+  return other.length ? [...groups, made('Other', other)] : groups;
+}
 /** The labels of the providers that use the protocol `id` (from their manifests). */
 export const usedBy = (rows: ModRow[], id: string): string[] => rows.filter((r) => r.kind === 'provider' && r.manifest?.protocol === id).map((r) => r.label);
 
@@ -89,10 +102,6 @@ export const otherMeta = (r: ModRow, users: string[]) => [
   r.kind, r.bundled ? 'bundled' : 'user', r.pack ? 'default pack' : '', r.required ? 'required' : '',
   r.replaces === 'bundled' ? `replaces the built-in ${r.id}` : '', newerLine(r) ?? '', users.length ? `used by ${users.join(', ')}` : '',
 ].filter(Boolean).join(' · ');
-
-/** The mods playbooks are built from: they go under "Advanced: playbook parts", the other non-provider mods stay in "Protocols and other mods". */
-const PARTS = ['block', 'condition', 'card'];
-export const advancedKinds = <T extends { kind: string }>(rows: T[]): T[] => rows.filter((r) => PARTS.includes(r.kind));
 
 /** The providers a custom endpoint can use: protocols that are on and well, except those a built-in provider uses (they run a program, not an API). */
 export function apiProtocols(rows: ModRow[]): Array<{ id: string; label: string }> {

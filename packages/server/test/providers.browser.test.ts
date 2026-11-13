@@ -76,9 +76,13 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
 
     // 1. the gear opens the page; the two fixed lines are on it
     await page.goto(srv.url);
-    await page.getByRole('button', { name: 'Settings: Providers' }).click();
-    const main = page.getByRole('main', { name: 'Providers' });
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
+    // Providers is the first section; the two long lines sit under Details
+    await main.getByRole('list', { name: 'Providers' }).waitFor();
+    expect(await main.getByText(keysLine(path.join(dir, 'secrets.json')), { exact: true }).isVisible()).toBe(false);
+    await main.locator('details.sdetails > summary').click();
     await main.getByText(keysLine(path.join(dir, 'secrets.json')), { exact: true }).waitFor();
     await main.getByText(AGENTS_LINE, { exact: true }).waitFor();
 

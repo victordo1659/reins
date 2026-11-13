@@ -10,7 +10,6 @@ import { RestoreSettingsView, msFromSeconds, restorePlace, skipFrom } from '../s
 import { chatHeading } from '../src/DraftPlaybook.js';
 import { FolderQuestion, MemoryPage, PAGE_LINE, tidyLine } from '../src/MemoryPage.js';
 import { templateChoices, templateUrl } from '../src/TextTab.js';
-import { advancedKinds } from '../src/providersStatus.js';
 
 const html = (n: ReactNode) => renderToStaticMarkup(n as never);
 const card = (id: string, local = false): ChooserEntry => ({ id, label: id.toUpperCase(), description: `About ${id}`, protocol: 'p', host: 'h.test', keyEnv: [], untested: false, local });
@@ -42,7 +41,23 @@ describe('RestoreSettings', () => {
     expect(out).not.toContain('value="30000"');
     expect(out).not.toContain('(ms)');
     expect(out).toContain('node_modules/\ndist/');
-    expect(out).toContain('<h3>Restore points</h3>');
+    expect(out).toContain('<h3>Safety</h3>');
+  });
+  it('the numbers and the skip box sit under More, the restore words under Details', () => {
+    const d = out.indexOf('<details class="sdetails"');
+    const m = out.indexOf('<details class="smore"');
+    expect(d).toBeGreaterThan(-1);
+    expect(m).toBeGreaterThan(d);
+    const head = out.slice(0, d), details = out.slice(d, m), more = out.slice(m);
+    expect(head).toContain('Take a restore point before each job');
+    expect(head).toContain('Run the check after a job that changed files');
+    expect(head).not.toContain('type="number"');
+    expect(head).not.toContain('Reins keeps a copy');
+    expect(details).toContain('Reins keeps a copy');
+    for (const label of ['Keep points for (days)', 'Most files in a folder', 'Most time for a copy (seconds)', 'Most time for the check (seconds)', 'Leave these out (one per line)']) {
+      expect(more).toContain(label);
+      expect(head + details).not.toContain(label);
+    }
   });
   it('says what is copied, with the real folder', () => {
     expect(out).toContain('Reins keeps a copy of every file git does not ignore, including files like .env, in C:\\Users\\me\\.reins\\restore. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat&#x27;s folder has its own restore points.');
@@ -141,13 +156,5 @@ describe('New playbook templates', () => {
   });
   it('asks the route for the text with the name set', () => {
     expect(templateUrl('template-fix-tests', 'my-job')).toBe('/api/templates/template-fix-tests?name=my-job');
-  });
-});
-
-describe('Advanced: playbook parts', () => {
-  it('holds the block, condition and card mods; the rest stay in the other list', () => {
-    const r = (kind: string) => ({ kind }) as { kind: string };
-    const rows = ['provider', 'protocol', 'block', 'condition', 'card', 'agent-style'].map(r);
-    expect(advancedKinds(rows).map((x) => x.kind)).toEqual(['block', 'condition', 'card']);
   });
 });

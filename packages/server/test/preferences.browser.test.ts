@@ -70,8 +70,9 @@ describe.skipIf(skip)('W4 D1 the Preferences group of Settings by keyboard', () 
     // 1. Settings, the Preferences group: the sentence, the empty words and the per-project line; no tab list anywhere
     await page.goto(srv.url);
     await page.getByRole('main', { name: 'Agents' }).waitFor();
-    await press(page.getByRole('button', { name: 'Settings: Providers' }));
-    await page.getByRole('main', { name: 'Providers' }).waitFor();
+    await press(page.getByRole('button', { name: 'Settings', exact: true }));
+    await page.getByRole('main', { name: 'Settings' }).waitFor();
+    await press(page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Memory', exact: true }));
     await group.waitFor();
     await group.getByText('Sent with every message in this project.', { exact: true }).waitFor();
     await group.getByText(EMPTY, { exact: true }).waitFor();

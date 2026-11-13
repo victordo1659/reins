@@ -59,17 +59,18 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await page.reload();
     await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     const openSettings = async () => {
-      await page.getByRole('button', { name: 'Settings: Providers' }).click();
-      await page.getByRole('main', { name: 'Providers' }).waitFor();
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page.getByRole('main', { name: 'Settings' }).waitFor();
+      await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Memory', exact: true }).click();
     };
 
-    // 1. the section: third on the page (the AI, then restore points, then memory), every control from the served view
+    // 1. the section: third in the section list (Providers, Safety, Memory, Add-ons), every control from the served view
     await openSettings();
     const mem = page.getByRole('region', { name: 'Memory' });
     await mem.waitFor();
-    expect(await page.evaluate(`[...document.querySelector('main.providers').children].map((e) => e.getAttribute('aria-label')).filter(Boolean).slice(0, 3)`)).toEqual(['Providers and keys', 'Restore points', 'Memory']);
-    // the token and hour numbers are in a closed Advanced group
-    const adv = mem.locator('details.mset-adv');
+    expect(await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button').allInnerTexts()).toEqual(['Providers', 'Safety', 'Memory', 'Add-ons']);
+    // the token and hour numbers are in a closed More group
+    const adv = mem.locator('details.smore');
     expect(await adv.getAttribute('open')).toBeNull();
     const openAdv = async () => { if ((await adv.getAttribute('open')) === null) await adv.locator('summary').click(); };
     await openAdv();
@@ -77,6 +78,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await sw.waitFor();
     expect(await sw.isChecked()).toBe(true);
     await mem.getByText('Fake memory . ready').waitFor();
+    await mem.locator('summary.mset-bhead').click();   // W9: the program block is folded while it is ready
     expect(await mem.getByRole('spinbutton', { name: 'Tokens per reply', exact: true }).inputValue()).toBe('1200');
     expect(await mem.getByRole('spinbutton', { name: 'Notes per reply' }).inputValue()).toBe('3');
     expect(await mem.getByRole('spinbutton', { name: 'Standing tokens' }).inputValue()).toBe('500');

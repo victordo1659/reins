@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- A clean Settings page (W9): the same settings, one section at a time. A list on the left (Providers, Safety, Memory, Add-ons), the open section kept in the address so a reload returns to it, the gear shown as "Settings". Long paths and fine print sit under Details, number boxes under More. Add-ons are closed groups by kind with folded cards; anything that needs you opens by itself. Import and Export my mods moved to Add-ons. `GET /api/mods` also returns `kinds`, a plain label for each mod kind.
 - Parallel runs: tasks that wait for nobody install during setup, so they start about 2 minutes sooner; the board now says "Getting the folder ready" while a task installs instead of "Waiting for a free slot".
 - A playbook whose steps sit one heading level too deep is refused when it loads, with the line and the fix, instead of silently running only the first step.
 - `scripts/parallel.mjs run` keeps waiting when the server is already merging the run, instead of quitting.

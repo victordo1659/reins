@@ -142,8 +142,8 @@ describe.skipIf(skip)('W5 shots', () => {
     console.log(`API-key door: ${await door.innerText()}`);
     await p.shoot('20-front-door-api-key-providers');
     // the same home in Settings: Add a provider opened beside the keys line
-    await p.page.getByRole('button', { name: 'Settings: Providers' }).click();
-    const main = p.page.getByRole('main', { name: 'Providers' });
+    await p.page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const main = p.page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
     const add = main.locator('details', { has: p.page.locator('summary', { hasText: 'Add a provider' }) });
     await add.scrollIntoViewIfNeeded();
@@ -309,27 +309,34 @@ describe.skipIf(skip)('W5 shots', () => {
     await p.shoot('18-memory-folder-question');
 
     // 15, 17: Settings, the keys line and Add a provider (closed), then Restore points
-    await page.getByRole('button', { name: 'Settings: Providers' }).click();
-    const main = page.getByRole('main', { name: 'Providers' });
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
+    const list = main.getByRole('navigation', { name: 'Settings sections' });
+    const go = (name: string) => list.getByRole('button', { name, exact: true }).click();
     const keys = main.getByText(/^Keys you type here are saved in /);
+    await main.locator('details.sdetails > summary').click();
     await keys.waitFor();
-    // 21: the order of Settings: the AI and its keys, restore points, memory (the numbers in a closed Advanced group)
-    expect((await main.locator('h3').allInnerTexts()).slice(0, 3)).toEqual(['Providers and keys', 'Restore points', 'Memory']);
+    // 21: the order of Settings: the section list, then Memory with its numbers in a closed More group
+    expect(await list.getByRole('button').allInnerTexts()).toEqual(['Providers', 'Safety', 'Memory', 'Add-ons']);
     await main.evaluate('(e) => { e.scrollTop = 0; }');
     await p.shoot('21-settings-order');
+    await go('Memory');
     const memory = main.getByRole('region', { name: 'Memory' });
     await memory.waitFor();
     await memory.scrollIntoViewIfNeeded();
-    expect(await memory.locator('details.mset-adv').getAttribute('open')).toBeNull();
+    expect(await memory.locator('details.smore').getAttribute('open')).toBeNull();
     await p.shoot('21b-settings-memory-advanced-closed');
-    await memory.locator('details.mset-adv > summary').click();
+    await memory.locator('details.smore > summary').click();
     await memory.getByRole('spinbutton', { name: 'Tokens per reply', exact: true }).waitFor();
     await memory.scrollIntoViewIfNeeded();
     await p.shoot('21c-settings-memory-advanced-open');
+    await go('Providers');
+    await main.locator('details.sdetails > summary').click();
     await keys.scrollIntoViewIfNeeded();
     await p.shoot('15-settings-keys-add-provider');
-    const restore = main.getByRole('region', { name: 'Restore points' });
+    await go('Safety');
+    const restore = main.getByRole('region', { name: 'Safety' });
     await restore.waitFor();
     await restore.scrollIntoViewIfNeeded();
     await p.shoot('17-settings-restore-points');

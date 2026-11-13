@@ -1,0 +1,12 @@
+.sbody { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; align-items: start; }
+.spane { min-width: 0; }
+.snav { display: flex; flex-direction: column; gap: 2px; }
+.snav button { background: none; border: 0; text-align: left; padding: 6px 8px; cursor: pointer; color: var(--ink); font: inherit; }
+.snav button:hover { background: var(--hover); }
+.snav button[aria-current] { font-weight: 700; background: var(--sel); }
+.sdetails > summary, .smore > summary, .sgroup > summary, .sprog > summary { cursor: pointer; padding: 4px 0; }
+.sdetails, .smore, .sprog { margin-top: 8px; }
+.sgroup { margin-top: 8px; }
+.prow > details > summary { cursor: pointer; }
+.prow > details > summary .pstatus { margin-left: auto; }
+.sgroup > .plist { margin-top: 4px; }

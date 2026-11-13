@@ -207,13 +207,24 @@ describe.skipIf(skip)('W6 automatic memory in the built app', () => {
   it('the Settings group saves each control and says a check uses plan usage', async () => {
     const w = await world();
     await w.open();
-    await w.page.getByRole('button', { name: 'Settings: Providers' }).click();
-    await w.page.getByRole('main', { name: 'Providers' }).waitFor();
+    await w.page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await w.page.getByRole('main', { name: 'Settings' }).waitFor();
+    await w.page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Memory', exact: true }).click();
     const mem = w.page.getByRole('region', { name: 'Memory' });
     const group = mem.getByRole('group', { name: 'Remember automatically' });
     await group.waitFor();
     const core = async () => (await w.api('GET', '/api/memory')).json.core as Record<string, unknown>;
-    expect(await group.getByText("On a subscription plan, a check uses your plan's usage, which the cents limit does not measure.", { exact: false }).count()).toBe(1);
+    // the group holds the two switches and one short line: the four numbers are under More, the plan-usage words under Details
+    expect(await group.getByRole('spinbutton').count()).toBe(0);
+    const words = mem.getByText("On a subscription plan, a check uses your plan's usage, which the cents limit does not measure.", { exact: false });
+    expect(await words.count()).toBe(1);
+    expect(await words.isVisible()).toBe(false);
+    await mem.locator('details.sdetails > summary').click();
+    await words.waitFor();
+    expect(await mem.locator('details.sdetails').getByText("Where the installed program cannot skip it, it keeps its own copy of each check's prompt on this computer.", { exact: true }).count()).toBe(1);
+    const more = mem.locator('details.smore');
+    expect(await more.getAttribute('open')).toBeNull();
+    await more.locator('> summary').click();
     // the two switches
     for (const [label, key] of [['Remember automatically', 'auto'], ['Write a note when a chat job changes files', 'storeChats']] as const) {
       const box = group.getByRole('checkbox', { name: label, exact: true });
@@ -225,14 +236,14 @@ describe.skipIf(skip)('W6 automatic memory in the built app', () => {
     }
     // the four numbers: each saves on blur
     for (const [label, key, value] of [['Spend at most, per day (cents)', 'autoCentsDay', 30], ['Wait between checks of one chat (minutes)', 'autoGapMin', 20], ['Longest message it reads (characters)', 'autoMaxChars', 500], ['Pause after a failed check (hours)', 'autoPauseHours', 8]] as const) {
-      const field = group.getByRole('spinbutton', { name: label, exact: true });
+      const field = more.getByRole('spinbutton', { name: label, exact: true });
       await field.fill(String(value));
       await field.blur();
       await expect.poll(async () => (await core())[key]).toBe(value);
       expect(await field.inputValue()).toBe(String(value));
     }
     // a refused number keeps the old one and shows the server's words
-    const cents = group.getByRole('spinbutton', { name: 'Spend at most, per day (cents)', exact: true });
+    const cents = more.getByRole('spinbutton', { name: 'Spend at most, per day (cents)', exact: true });
     await cents.fill('9999');
     await cents.blur();
     await mem.getByText(/^memory\.autoCentsDay takes a whole number from 0 to 500\./).waitFor();

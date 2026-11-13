@@ -20,7 +20,7 @@ They live in `packages/server/src/mods/<id>/` and ship in the `reins-ai` package
 ### Switch off, remove
 
 - A built-in cannot be removed ("is built in and cannot be removed. You can disable it.").
-- **Disable** it on its row in Settings > Providers (under "Protocols and other mods"). The switch is written to `<home>/disabled-mods.json`. A playbook that uses a block, condition or card that is switched off fails its check. Like every change to a kind that is already in use, it applies after a restart; Settings says so.
+- **Disable** it on its row in Settings > Add-ons. The switch is written to `<home>/disabled-mods.json`. A playbook that uses a block, condition or card that is switched off fails its check. Like every change to a kind that is already in use, it applies after a restart; Settings says so.
 - A required mod has no off switch: Reins answers "is required: Reins cannot run without it, so it cannot be switched off. You can customize it instead." If `disabled-mods.json` names a required id by hand, Reins ignores the line and says so on the row. `phase` is the step every playbook is built from, and `end` is how a playbook stops; core has no other copy of either.
 - To take a block away from the palette, switch off the mod. To change how a block works, Customize it.
 
@@ -402,7 +402,7 @@ Share is one file that holds a playbook and the mods it needs, so that someone e
 **Export.** Two places make the file:
 
 - **Share** in the playbook menu of the Text view. It is off while the playbook has unsaved changes, because the file holds the saved playbook. It downloads `<name>.reins-mods.json`.
-- **Export my mods** in Settings > Providers. It downloads `my-mods.reins-mods.json` with every mod that is not built in (the ones you installed and your Customize copies), the first 20 at most.
+- **Export my mods** in Settings > Add-ons. It downloads `my-mods.reins-mods.json` with every mod that is not built in (the ones you installed and your Customize copies), the first 20 at most.
 
 The file is JSON:
 
@@ -427,7 +427,7 @@ What is NOT in it:
 - A block that no mod installed on your machine brings gets a note when you export (`The block "x" is brought by no mod installed here, so no mod for it is in the file. Whoever imports the file needs that mod.`). The file still holds the playbook.
 - The `blocks/` folder, keys, consent, trust and settings.
 
-**Import.** Choose Import in Settings > Providers and pick the file. Reins shows one preview for the whole file: each mod with what it adds (`ping: adds the block ping ...`), the hash of each code mod, and what the playbook would do. A playbook that uses a block the file brings is checked with that block in mind; one that uses a block nobody brings shows the `Unknown step kind` line.
+**Import.** Choose Import in Settings > Add-ons and pick the file. Reins shows one preview for the whole file: each mod with what it adds (`ping: adds the block ping ...`), the hash of each code mod, and what the playbook would do. A playbook that uses a block the file brings is checked with that block in mind; one that uses a block nobody brings shows the `Unknown step kind` line.
 
 - **One trust prompt for each code mod.** Trust is by hash of every file. You say yes to a mod by the hash you were shown: "Trust and import" trusts every code mod of the file, "Import without running its code" installs them as "needs trust". A data mod needs no prompt.
 - A mod of the file with the id of a built-in needs its own confirm ("is part of what ships with Reins. The copy in this file takes its place after a restart.").

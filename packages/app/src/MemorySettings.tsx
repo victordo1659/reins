@@ -4,6 +4,7 @@ import type { MemoryCost } from '@reins/server/growth-types.js';
 import { ApiError, get, post, put } from './api.js';
 import { usdText } from './BlockPanel.js';
 import { PreferencesTab } from './PreferencesTab.js';
+import { Section } from './settings/Section.js';
 import './memory-controls.css';
 import './memory-settings.css';
 
@@ -45,23 +46,12 @@ export const TRANSCRIPT_WORDS = "Where the installed program cannot skip it, it 
 type AutoCore = Pick<MemoryView['core'], 'auto' | 'storeChats' | 'autoCentsDay' | 'autoGapMin' | 'autoMaxChars' | 'autoPauseHours'>;
 /** The "Remember automatically" group (spec 9.8). `save` writes one key. */
 export function AutoSettings({ core, save }: { core: AutoCore; save: (key: string, value: unknown) => void }) {
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
   return (
     <fieldset className="mset-tidy">
       <legend>Remember automatically</legend>
       <label><input type="checkbox" checked={core.auto} onChange={(e) => save('memory.auto', e.target.checked)} /> Remember automatically</label>
       <label><input type="checkbox" checked={core.storeChats} onChange={(e) => save('memory.storeChats', e.target.checked)} /> Write a note when a chat job changes files</label>
-      <div className="mset-fields">
-        {AUTO_NUMBERS.map(([key, label]) => (
-          <label key={key} className="ffield">{label}
-            <input type="number" aria-label={label} value={drafts[key] ?? String(core[key.slice(7) as keyof AutoCore])}
-              onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
-              onBlur={() => { if (drafts[key] !== undefined) { save(key, Number(drafts[key])); setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; }); } }} />
-          </label>
-        ))}
-      </div>
-      <p className="mset-what">{AUTO_WORDS}</p>
-      <p className="mset-what">{TRANSCRIPT_WORDS}</p>
+      <p className="mset-what">Reads your short messages after a chat goes quiet and keeps rules and facts.</p>
     </fieldset>
   );
 }
@@ -129,13 +119,24 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
   const shown = view.settings.filter((s) => !s.shownWith || Boolean(set(s.shownWith)?.value));
   const broken = view.health?.state === 'error';
   return (
-    <section className="mset" aria-label="Memory">
-      <h3>Memory</h3>
+    <Section title="Memory" line="Reins recalls a few short notes before each reply and writes one when a playbook finishes well. You see both in the chat."
+      details={view.on && (
+        <>
+          <p className="mset-what">{AUTO_WORDS}</p>
+          <p className="mset-what">{TRANSCRIPT_WORDS}</p>
+        </>
+      )}
+      more={view.on && (
+        <>
+          <div className="mset-fields">{AUTO_NUMBERS.map(numberField)}</div>
+          <div className="mset-fields">{NUMBERS.map(numberField)}</div>
+          <div className="mset-fields">{TIDY.map(numberField)}</div>
+        </>
+      )}>
       <div className="mset-head">
         <label><input type="checkbox" checked={view.on} onChange={(e) => void save('memory.on', e.target.checked)} /> Remember and recall for me</label>
         {!view.on && <span className="hint">Off</span>}
       </div>
-      <p className="mset-what">Reins recalls a few short notes before each reply and writes one when a playbook finishes well. You see both in the chat.</p>
       {problem && <p className="ferr" role="alert">{problem}</p>}
       {view.on && (
         <>
@@ -147,15 +148,12 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
           </fieldset>
           <PreferencesGroup folders={folders} />
           <AutoSettings core={view.core} save={(k, v) => void save(k, v)} />
-          <details className="mset-adv">
-            <summary>Advanced</summary>
-            <div className="mset-fields">{NUMBERS.map(numberField)}</div>
-            <div className="mset-fields">{TIDY.map(numberField)}</div>
-          </details>
           {cost && cost.tokens > 0 && <div className="mset-costrow"><span className="mset-costlabel">Cost</span><p className="mset-cost">{costText(cost)}</p></div>}
           <div className="mset-backend">
-            <div className="mset-bhead">{header}</div>
             {view.health?.words && <p className={broken ? 'bad' : 'hint'}>{view.health.words}</p>}
+            {/* the program's own fields, lines and actions are fine print: folded, and open by themselves when it needs the user */}
+            <details className="sprog" {...(broken || view.health?.state === 'unsupported' ? { open: true } : {})}>
+            <summary className="mset-bhead">{header}</summary>
             {b && shown.map((s) => {
               const key = `${b.id}.${s.key}`;
               const off = broken && s.type !== 'path';   // a path can still be fixed; the rest cannot work now
@@ -192,9 +190,10 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
                 {result.lines && <pre>{result.lines.join('\n')}</pre>}
               </div>
             )}
+            </details>
           </div>
         </>
       )}
-    </section>
+    </Section>
   );
 }

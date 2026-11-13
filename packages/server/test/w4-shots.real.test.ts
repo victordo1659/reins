@@ -148,7 +148,8 @@ describe.skipIf(skip)('W4 shots', () => {
     await shoot('10-chat-memory-line');
 
     // 08: Settings > Memory with the tidy group and the cost line
-    await page.getByRole('button', { name: 'Settings: Providers' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Memory', exact: true }).click();
     const region = page.getByRole('region', { name: 'Memory' });
     await region.waitFor();
     await region.getByText(/^Notes sent in open sessions/).waitFor();
