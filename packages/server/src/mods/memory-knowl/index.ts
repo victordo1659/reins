@@ -198,7 +198,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     try { at = fs.statSync(e).mtimeMs; } catch { /* no file: nothing to offer */ }
     const hit = seenHelp.get(e);
     if (hit && hit.at === at) return hit.ok;
-    const [h, s] = [await cli(['hooks', '--help'], host.home), await cli(['serve', '--help'], host.home)];
+    const [h, s] = await Promise.all([cli(['hooks', '--help'], host.home), cli(['serve', '--help'], host.home)]);
     const ok = h.code === 0 && h.out.includes('--mcp-only') && h.out.includes('--no-context') && s.code === 0 && s.out.includes('--tools');
     seenHelp.set(e, { at, ok });
     return ok;
@@ -574,12 +574,13 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     },
     async settingsLines(scope) {
       const lines: Array<{ text: string; tone?: 'warn' }> = [{ text: usedLine() }];
-      const there = await onPath();
+      // The Knowl calls are independent: run them together, so a cold start stays under the route's time limit.
+      const [there, offered] = await Promise.all([onPath(), values.hooks === 'reins' ? hooksOffered() : true]);
       if (there) lines.push({ text: `Knowl on your PATH: ${there} (used by your project's own hooks)` });
       const hold = values.program ? " and turn Memory off in Settings (Reins' own Knowl process holds the same files; it is stopped while Memory is off)" : '';
       lines.push({ text: `To update your own Knowl: close the Claude sessions that use it${hold}, then run \`npm i -g @dat999zx/knowl\`. Reins accepts ${modJson().knowl.range}.` });
       if (scope && ownKnowlHooks(rootOf(scope) ?? scope.cwd)) lines.push({ text: 'This project has its own Knowl hooks; they use the knowl on your PATH and add their own memory text.' });
-      if (values.hooks === 'reins' && !(await hooksOffered())) lines.push({ text: NO_HOOKS });
+      if (!offered) lines.push({ text: NO_HOOKS });
       lines.push({ text: 'Knowl is open source under Apache-2.0.' });
       return lines;
     },
