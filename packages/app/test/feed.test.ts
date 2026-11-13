@@ -35,7 +35,7 @@ describe('feed: plain thread', () => {
     const f = run([plain('message', { role: 'user', text: 'hi' }), eng({ type: 'text', text: 'yo' }), plain('turn_ended', { cost: 0.0641 })]);
     expect(f.pieces.map((p) => p.type)).toEqual(['note', 'turn']);
     const t = f.pieces[1] as Extract<Piece, { type: 'turn' }>;
-    expect(t.knot).toMatchObject({ type: 'turn', title: 'Turn 1', state: 'done', cost: 0.0641 });
+    expect(t.knot).toMatchObject({ type: 'turn', title: 'Reply 1', state: 'done', cost: 0.0641 });
     expect(t.knot.beads.map((r) => r.type)).toEqual(['engine']);
   });
 
@@ -43,7 +43,7 @@ describe('feed: plain thread', () => {
     reset();
     const f = run([eng({ type: 'text', text: 'a' }), plain('turn_ended', {}), plain('message', { text: 'again' }), eng({ type: 'text', text: 'b' }), plain('turn_ended', {})]);
     expect(f.pieces.map((p) => p.type)).toEqual(['turn', 'note', 'turn']);
-    expect(f.pieces.flatMap((p) => (p.type === 'turn' ? [p.knot.title] : []))).toEqual(['Turn 1', 'Turn 2']);
+    expect(f.pieces.flatMap((p) => (p.type === 'turn' ? [p.knot.title] : []))).toEqual(['Reply 1', 'Reply 2']);
   });
 
   it('turn_failed closes the turn as failed with its reason, and is not a bead', () => {
@@ -52,7 +52,7 @@ describe('feed: plain thread', () => {
     const k = (f.pieces[1] as Extract<Piece, { type: 'turn' }>).knot;
     expect(k).toMatchObject({ state: 'failed', why: 'x' });
     expect(k.beads.map((r) => r.type)).toEqual(['engine']);
-    expect(knotLine(k)).toBe('Turn 1 · failed (x) · 1 s');
+    expect(knotLine(k)).toBe('Reply 1 · failed (x) · 1 s');
   });
 
   it('a question never opens a turn: loose with no open turn, a bead of the open turn otherwise', () => {
@@ -280,7 +280,7 @@ describe('feed: words', () => {
     expect(knotLine(knot({ end: 65_000, cost: 0, tools: { count: 0 }, state: 'failed' }))).toBe('plan · failed · 1m 05s');
     expect(knotLine(knot({ pass: 2 }))).toBe('plan · done in 12 s · $0.0641 · used Read · 2nd time');
     expect(knotLine(knot({ state: 'running', end: undefined, cost: 0, tools: { count: 0 } }))).toBe('plan · running');
-    expect(knotLine(knot({ type: 'turn', title: 'Turn 1', step: undefined, cost: 0.0641 }))).toBe('Turn 1 · done · 12 s · $0.0641');
+    expect(knotLine(knot({ type: 'turn', title: 'Reply 1', step: undefined, cost: 0.0641 }))).toBe('Reply 1 · done · 12 s · $0.0641');
   });
 
   it('knotName carries the id when the title differs, the earlier-run suffix, and is unique inside a strand', () => {

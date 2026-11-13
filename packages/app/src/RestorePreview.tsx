@@ -48,6 +48,7 @@ export function RestoreView({ p, onApply, onCancel, patches = {}, onShow, words,
       {p.busy && <p role="alert">{p.busy}</p>}
       {error && <p role="alert">{error}</p>}
       {words && <p>{words}</p>}
+      {applying === true && <p role="status">Putting files back...</p>}
       <div className="rp-buttons">
         {!finished && <button type="button" disabled={!!p.busy || p.files.length === 0 || applying === true} onClick={onApply}>Put files back</button>}
         <button type="button" onClick={onCancel}>{finished ? 'Close' : 'Cancel'}</button>

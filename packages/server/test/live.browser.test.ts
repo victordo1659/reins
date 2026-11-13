@@ -126,7 +126,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await trust.getByRole('button', { name: 'Trust', exact: true }).click();
     await card('gate').waitFor();
     // L0+ctx. The first turn's parent context (2 + 15,244 + 15,299 + 5 = 30,550 of 1,000,000) is in the header
-    await page.locator('.statusbar').getByText('Chat size 31k of 1M tokens', { exact: true }).waitFor();
+    await page.locator('.statusbar').getByText('Chat 3% full', { exact: true }).waitFor();
 
     // LC. The run line in Chat: it says who is waited for (plain text, the feed keeps the one live region); "Go to the question" focuses the card in the log
     await runline.getByText('Waiting for you · gate question').waitFor();
@@ -305,7 +305,7 @@ describe.skipIf(skip)('live run e2e', () => {
     expect(await firstGate.locator('.sx-seg').evaluate((el: any) => el.getAnimations().length)).toBe(0);
     await page.getByRole('textbox', { name: 'Message' }).fill('hold on');
     await page.getByRole('textbox', { name: 'Message' }).press('Enter');
-    await firstGate.locator('.sx-new', { hasText: 'steer card hold on · queued' }).waitFor();
+    await firstGate.locator('.sx-new', { hasText: 'Steer hold on · queued' }).waitFor();
     const qid = await firstGate.locator('[data-qid]').getAttribute('data-qid');
     await firstGate.getByRole('button', { name: 'Approve' }).click();
     const secondGate = log.locator('li.sx-knot', { has: page.getByRole('button', { name: /^Step wait until \(gate-2\)/ }) }).last();
@@ -451,11 +451,11 @@ describe.skipIf(skip)('live run e2e', () => {
     await expect.poll(() => message.inputValue()).toBe('');
     expect(posted).toBe(1);
     await page.unroute('**/api/sessions/*/message');
-    await log.getByText('steer card use pnpm', { exact: false }).waitFor();
+    await log.getByText('Steer use pnpm', { exact: false }).waitFor();
     await message.fill('End with PINEAPPLE.');
     await message.press('Enter');
     // the feed says where each card is: queued until the gate is answered, then delivered
-    const bead = (text: string) => log.locator('.sx-new', { hasText: `steer card ${text}` });
+    const bead = (text: string) => log.locator('.sx-new', { hasText: `Steer ${text}` });
     await bead('use pnpm').getByText('queued').waitFor();
     await bead('End with PINEAPPLE.').getByText('queued').waitFor();
     await card('gate').getByRole('button', { name: 'Approve', exact: true }).click();
@@ -651,6 +651,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await tab('Chat').click(); // the pickers are in the composer
     const model = page.getByRole('combobox', { name: 'Model', exact: true });
     expect(await model.inputValue()).toBe('claude-code:claude-sonnet-5-5');
+    expect(await model.getAttribute('title')).toContain('per million tokens');
     expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'Other model...']);
     await model.selectOption('claude-code:claude-opus-5-5');
     await tab('Chat').click();
@@ -666,6 +667,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.getByRole('textbox', { name: 'Message' }).fill('ping');
     await page.keyboard.press('Enter');
     await expect.poll(costOf, { timeout: W }).toBeGreaterThan(c0);
+    await page.locator('.statusbar [data-status="idle"]').waitFor();
     expect((await costOf()) - c0).toBeCloseTo(0.0641, 3);
     const spawns = fake.log().filter((e) => e.kind === 'args');
     expect(spawns.at(-1).args).toEqual(expect.arrayContaining(['--resume', '--model', 'claude-opus-5-5']));
@@ -700,7 +702,7 @@ describe.skipIf(skip)('live run e2e', () => {
     const row = page.locator('.sx-compacted');
     await expect.poll(() => row.count()).toBe(1);
     expect(await row.innerText()).toBe('Compressed: 5k tokens of conversation remain; the next reply measures the full context.');
-    await bar.getByText('Chat size ≥5k of 1M tokens', { exact: true }).waitFor();
+    await bar.getByText('Chat at least 1% full', { exact: true }).waitFor();
     await expect.poll(costOf, { timeout: W }).toBeGreaterThan(c1);
     const entries = fake.log();
     expect(entries.filter((e) => e.kind === 'user').at(-1).text).toBe('/compact');

@@ -114,6 +114,6 @@ describe('agent words', () => {
   it('the reasoning row says how the AI reasoned', () => {
     const think = { ...row('engine', { type: 'thinking', tokens: 210, text: 'x' }), seq: 99 };
     const html = renderToStaticMarkup(renderRow(think, { sess, act: { answer: async () => {}, resume: () => {} }, thinking: { heads: new Set([99]) } }) as never);
-    expect(html).toContain('<summary>How the AI reasoned (about 210 tokens)</summary>');
+    expect(html).toContain('<summary title="about 210 tokens">How the AI reasoned</summary>');
   });
 });

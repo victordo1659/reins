@@ -49,7 +49,7 @@ describe('askTool plain words', () => {
 
   it('redacts before the cut: a key that spans character 120 leaves no part of itself', async () => {
     const command = 'a'.repeat(110) + KEY;
-    const src = { protocolWords: () => ({ Bash: 'Run a command: {command}' }), loopText: () => undefined, served: () => undefined };
+    const src = { protocolWords: () => ({ Bash: 'Run a command: {command}' }), loopText: () => undefined, loopWords: () => undefined, served: () => undefined };
     const a = asked((tool, input) => toolWords(src, 'p', tool, input, { redact }), redact);
     await askTool(a.io, bash(command));
     const plain = a.questions[0]!.plain!;

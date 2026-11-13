@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
-import { compressBlock, compressBusy, contextWords, effortBlock, groupOptions, hasReplied, modelGroups, modelOptions, pickerBlock, shownEffort, shownModel, tokens, typedModel, usableProvider, usageOf, windowOf } from '../src/usage.js';
+import { compressBlock, compressBusy, contextWords, effortBlock, groupOptions, hasReplied, modelGroups, modelOptions, pickerBlock, PRICE_HINT, shownEffort, shownModel, tokens, typedModel, usableProvider, usageOf, windowOf } from '../src/usage.js';
 
 let seq = 0;
 const row = (type: string, data: unknown = {}): LogRow => ({ sessionId: 's1', seq: ++seq, ts: 1000 + seq, type, data });
@@ -52,39 +52,49 @@ describe('a usage row with no figure', () => {
   const none = eng({ type: 'usage', model: 'm1', window: 1_000_000 });
   it('is an unknown context, not zero; a compaction after it still gives its lower bound', () => {
     expect(usageOf([none])).toEqual({ model: 'm1', used: 0, unknown: true, window: 1_000_000, stale: false });
-    expect(contextWords(usageOf([none]), 200_000)).toEqual({ text: 'Chat size ? of 1M tokens', title: 'The provider did not report the size of the last reply.' });
-    expect(contextWords(usageOf([eng({ type: 'usage', model: 'm1' })]))).toMatchObject({ text: 'Chat size ? of ? tokens' });
+    expect(contextWords(usageOf([none]), 200_000)).toEqual({ text: 'Chat size not reported', title: 'The provider did not report the size of the last reply.' });
+    expect(contextWords(usageOf([eng({ type: 'usage', model: 'm1' })]))).toMatchObject({ text: 'Chat size not reported' });
     expect(usageOf([none, eng({ type: 'compacted', trigger: 'manual', before: 9, after: 3 })])).toMatchObject({ used: 3, compressed: true });
     expect(usageOf([none, eng({ type: 'compacted', trigger: 'manual', before: 9, after: 3 })])?.unknown).toBeUndefined();
   });
   it('a later known figure wins; no reply at all is still the empty conversation', () => {
     expect(usageOf([none, usage(500)])?.unknown).toBeUndefined();
-    expect(contextWords(undefined).text).toBe('Chat size 0 of ? tokens');
+    expect(contextWords(undefined).text).toBe('Chat size after the first reply');
   });
 });
 
 describe('contextWords', () => {
   it('reads fresh, unknown window, stale and none', () => {
     expect(contextWords({ model: 'm1', used: 30_550, window: 1_000_000, stale: false })).toEqual({
-      text: 'Chat size 31k of 1M tokens', title: "How much of the AI's working memory this chat fills. Near the end, Reins compresses it.",
+      text: 'Chat 3% full', title: "31k of 1M tokens. How much of the AI's working memory this chat fills. Near the end, Reins compresses it.",
     });
-    expect(contextWords({ model: 'm1', used: 30_550, stale: false }).text).toBe('Chat size 31k of ? tokens');
+    expect(contextWords({ model: 'm1', used: 30_550, stale: false }).text).toBe('Chat size 31k tokens');
     expect(contextWords({ model: 'm1', used: 30_550, window: 1_000_000, stale: true })).toEqual({
-      text: 'Chat size ≥31k of 1M tokens', title: 'At least this: measured before the latest activity.',
+      text: 'Chat at least 3% full', title: '31k of 1M tokens. At least this: measured before the latest activity.',
     });
-    expect(contextWords(undefined)).toEqual({ text: 'Chat size 0 of ? tokens', title: 'Measured after the first reply.' });
+    expect(contextWords(undefined)).toEqual({ text: 'Chat size after the first reply', title: 'Measured after the first reply.' });
+  });
+
+  it('shows 1% for a chat under 1% but not empty', () => {
+    expect(contextWords({ model: 'm1', used: 850, window: 1_000_000, stale: false }).text).toBe('Chat 1% full');
+    expect(contextWords({ model: 'm1', used: 5_000, window: 1_000_000, stale: true }).text).toBe('Chat at least 1% full');
   });
 
   it('reads a figure after compressing as a lower bound the next reply measures again', () => {
     expect(contextWords({ model: 'm1', used: 3_873, window: 1_000_000, stale: true, compressed: true })).toEqual({
-      text: 'Chat size ≥4k of 1M tokens', title: "At least this: the provider's figure after compressing. The next reply measures it again.",
+      text: 'Chat at least 1% full', title: "4k of 1M tokens. At least this: the provider's figure after compressing. The next reply measures it again.",
     });
   });
 
-  it('falls back to the catalog window only when the usage row has none; no usage reads 0 of the catalog window', () => {
-    expect(contextWords({ model: 'm1', used: 30_550, stale: false }, 200_000).text).toBe('Chat size 31k of 200k tokens');
-    expect(contextWords({ model: 'm1', used: 30_550, window: 1_000_000, stale: false }, 200_000).text).toBe('Chat size 31k of 1M tokens');
-    expect(contextWords(undefined, 200_000).text).toBe('Chat size 0 of 200k tokens');
+  it('falls back to the catalog window only when the usage row has none; no usage keeps the plain words', () => {
+    expect(contextWords({ model: 'm1', used: 30_550, stale: false }, 200_000).text).toBe('Chat 15% full');
+    expect(contextWords({ model: 'm1', used: 30_550, window: 1_000_000, stale: false }, 200_000).text).toBe('Chat 3% full');
+    expect(contextWords(undefined, 200_000).text).toBe('Chat size after the first reply');
+  });
+
+  it('the price hint says what the price unit is', () => {
+    expect(PRICE_HINT).toContain('per million tokens');
+    expect(PRICE_HINT).toContain('4 characters');
   });
 });
 
@@ -146,7 +156,7 @@ describe('providers in one picker', () => {
     expect(windowOf(providers, 'alpha', 'a2')).toBeUndefined();
   });
   it('the context words use the window of a model of a provider other than the first', () => {
-    expect(contextWords({ model: 'b1', used: 32_000, stale: false }, windowOf(providers, 'beta', 'b1')).text).toBe('Chat size 32k of 64k tokens');
+    expect(contextWords({ model: 'b1', used: 32_000, stale: false }, windowOf(providers, 'beta', 'b1')).text).toBe('Chat 50% full');
   });
 });
 

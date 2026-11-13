@@ -38,14 +38,19 @@ export function tokens(n: number): string {
 
 /** `fallback` is the catalog's window for the model; the usage row's own window (the stream's) wins. */
 export function contextWords(u?: Usage, fallback?: number): { text: string; title: string } {
-  if (!u) return { text: `Chat size 0 of ${fallback === undefined ? '?' : tokens(fallback)} tokens`, title: 'Measured after the first reply.' };
+  if (!u) return { text: 'Chat size after the first reply', title: 'Measured after the first reply.' };
+  if (u.unknown) return { text: 'Chat size not reported', title: 'The provider did not report the size of the last reply.' };
   const window = u.window ?? fallback;
-  if (u.unknown) return { text: `Chat size ? of ${window === undefined ? '?' : tokens(window)} tokens`, title: 'The provider did not report the size of the last reply.' };
-  const text = `Chat size ${u.stale ? '≥' : ''}${tokens(u.used)} of ${window === undefined ? '?' : tokens(window)} tokens`;
-  if (u.compressed) return { text, title: "At least this: the provider's figure after compressing. The next reply measures it again." };
-  if (u.stale) return { text, title: 'At least this: measured before the latest activity.' };
-  return { text, title: "How much of the AI's working memory this chat fills. Near the end, Reins compresses it." };
+  const low = u.stale ? 'at least ' : '';
+  const text = window === undefined ? `Chat size ${u.stale ? '≥' : ''}${tokens(u.used)} tokens` : `Chat ${low}${u.used > 0 ? Math.max(1, Math.round((u.used / window) * 100)) : 0}% full`;
+  const figures = window === undefined ? '' : `${tokens(u.used)} of ${tokens(window)} tokens. `;
+  if (u.compressed) return { text, title: `${figures}At least this: the provider's figure after compressing. The next reply measures it again.` };
+  if (u.stale) return { text, title: `${figures}At least this: measured before the latest activity.` };
+  return { text, title: `${figures}How much of the AI's working memory this chat fills. Near the end, Reins compresses it.` };
 }
+
+/** The Model picker's title: what the price on each option counts. */
+export const PRICE_HINT = 'Prices are dollars per million tokens the AI reads (M input). A token is about 4 characters of text.';
 
 /** One picker entry; `group` is the provider's label (set when the list spans providers). */
 export interface PickOption { id: string; label: string; group?: string }

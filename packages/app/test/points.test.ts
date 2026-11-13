@@ -168,6 +168,14 @@ describe('RestoreView', () => {
     expect(view(preview({ later: 0 }))).not.toContain('later job');
     expect(view(preview({ later: 2 }))).toContain('This also undoes 2 later jobs of this chat.');
   });
+  it('while it applies it says so in a status line; otherwise it does not', () => {
+    const h = view(preview(), { applying: true });
+    expect(h).toContain('role="status"');
+    expect(h).toContain('Putting files back...');
+    expect(h).toContain('disabled');
+    expect(view(preview())).not.toContain('role="status"');
+    expect(view(preview())).not.toContain('Putting files back...');
+  });
   it('busy shows the words and disables Put files back', () => {
     const h = view(preview({ busy: 'Another chat is working in this folder.' }));
     expect(h).toContain('Another chat is working in this folder.');

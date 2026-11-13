@@ -153,6 +153,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await toBoard(page);
     expect(await page.getByRole('button', { name: /^Agents/ }).first().getAttribute('aria-pressed')).toBe('true');
     expect(await page.getByRole('button', { name: 'Agents, needs you' }).count()).toBe(1);
+    await board.getByText('Your chats and the helpers they started', { exact: false }).waitFor();
     const rows = board.locator('.ag');
     await expect.poll(() => rows.count(), { timeout: W }).toBe(6);   // 3 sessions, 1 subagent, 2 tasks
     const sum = await board.locator('.agsum').innerText();
