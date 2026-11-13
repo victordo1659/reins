@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enumOf } from '../src/mods/memory-knowl/client.js';
-import activate, { knowlBackend, ownKnowlHooks } from '../src/mods/memory-knowl/index.js';
+import activate, { knowlBackend, ownKnowlHooks, WARM_QUERY } from '../src/mods/memory-knowl/index.js';
 import type { MemoryBackend, MemoryHost } from '../src/mods/types.js';
 import { PACK_DIR, packMods } from '../../core/test/pack.js';
 import { checkReal } from './knowl-env.js';
@@ -38,9 +38,10 @@ type Spawned = { args: string[]; cwd: string; env: NodeJS.ProcessEnv; child: Chi
 function world(cfg: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) {
   const home = tmp();
   const file = path.join(tmp(), 'fake.json');
-  fs.writeFileSync(file, JSON.stringify({ version: '5.28.1', tools: TOOLS, answers: {}, ...cfg }));
+  fs.writeFileSync(file, JSON.stringify({ version: '5.28.1', tools: TOOLS, answers: {}, warm: WARM_QUERY, ...cfg }));
   const spawns: Spawned[] = [];
   const calls: Array<{ name: string; arguments: Record<string, any> }> = [];
+  const warms: string[] = [];   // the start-up searches, kept apart from calls
   const host: MemoryHost = {
     home,
     helperEnv: () => ({ ...process.env, FAKE_KNOWL: file, ...env }),
@@ -49,7 +50,7 @@ function world(cfg: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) {
       const child = spawn(process.execPath, [FAKE, ...args.slice(1)], { cwd: o.cwd, env: o.env, stdio: 'pipe', windowsHide: true });
       const s: Spawned = { args, cwd: o.cwd, env: o.env, child, closed: false };
       const send = child.stdin.write.bind(child.stdin);
-      child.stdin.write = ((chunk: any, ...rest: any[]) => { try { const m = JSON.parse(String(chunk)); if (m.method === 'tools/call') calls.push(m.params); } catch { /* not a call */ } return send(chunk, ...rest); }) as typeof child.stdin.write;
+      child.stdin.write = ((chunk: any, ...rest: any[]) => { try { const m = JSON.parse(String(chunk)); if (m.method === 'tools/call') { if (m.params?.arguments?.query === WARM_QUERY) warms.push(m.params.name); else calls.push(m.params); } } catch { /* not a call */ } return send(chunk, ...rest); }) as typeof child.stdin.write;
       child.on('close', () => { s.closed = true; });
       spawns.push(s);
       return child;
@@ -57,7 +58,7 @@ function world(cfg: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) {
   };
   const backend = knowlBackend(host);
   backends.push(backend);
-  return { home, host, spawns, calls, backend, file };
+  return { home, host, spawns, calls, warms, backend, file };
 }
 /** A project folder: a `.git` entry and, unless told otherwise, a `.knowl/config.json`. */
 function project(o: { config?: boolean } = {}) {
@@ -84,6 +85,13 @@ describe('activate', () => {
 });
 
 describe('1 the handshake: version and tools', () => {
+  it('start runs one search before it says ready, so the first reply does not set up the search model', async () => {
+    const w = world();
+    const h = await w.backend.start({ cwd: project() }, new AbortController().signal);
+    expect(h.state).toBe('ready');
+    expect(w.warms).toEqual(['knowl_query']);
+    expect(w.calls).toEqual([]);
+  });
   it('a Knowl outside the range is unsupported and the words name it', async () => {
     const w = world({ version: '5.20.0' });
     const h = await w.backend.start({ cwd: project() }, new AbortController().signal);

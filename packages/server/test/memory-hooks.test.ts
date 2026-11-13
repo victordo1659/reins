@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Policy } from '@reins/core';
 import { claudeEngine, mergeHostConfig } from '../src/mods/claude-code-cli/engine.js';
-import { knowlBackend } from '../src/mods/memory-knowl/index.js';
+import { knowlBackend, WARM_QUERY } from '../src/mods/memory-knowl/index.js';
 import type { MemoryBackend, MemoryHost } from '../src/mods/types.js';
 import { FAKE_CLAUDE, fakeSetup, until } from './helpers.js';
 import { bundledEntry, knowlWorld } from './knowl-env.js';
@@ -98,7 +98,7 @@ describe('2 the Claude engine writes the merged files', () => {
 function world(cfg: Record<string, unknown> = {}) {
   const home = tmp();
   const file = path.join(tmp(), 'fake.json');
-  fs.writeFileSync(file, JSON.stringify({ version: '5.28.1', tools: TOOLS, answers: {}, ...cfg }));
+  fs.writeFileSync(file, JSON.stringify({ version: '5.28.1', tools: TOOLS, answers: {}, warm: WARM_QUERY, ...cfg }));
   const spawns: string[][] = [];
   const host: MemoryHost = {
     home,

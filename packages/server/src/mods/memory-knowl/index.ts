@@ -11,6 +11,10 @@ import { context, enumOf, feedback as sendFeedback, openClient, query, queryOne,
 const NEED_GIT = 'Memory needs a git repository here.';
 const OTHER_STORE = "This note is in another store; Reins edits only this project's notes.";
 const HANDSHAKE_MS = 30_000;
+/** The first search's wait while starting (it sets up the search model); within the handshake's 30 s. */
+const WARM_MS = 20_000;
+/** The text of that first search (tests' fake Knowl answers it apart). */
+export const WARM_QUERY = 'warm up';
 const STOP_WAIT_MS = 3000;
 const WINDOW_MS = 10 * 60_000;
 /** The wait after the first and the second failure inside the window; the third needs Restart. */
@@ -344,6 +348,10 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       s.kinds = enumOf(client.tools, 'knowl_store', 'category');
       s.can = ['pack', 'recall', 'write', 'edit', 'hide', ...(use.feedback && names.has(use.feedback) ? ['feedback' as const] : []), ...(use.history && names.has(use.history) ? ['history' as const] : []), ...(s.kinds.includes(NOTE_KIND) ? ['note' as const] : [])];
       s.statuses = enumOf(client.tools, 'knowl_update', 'status');
+      // The first search sets up Knowl's search model (a one-time copy of about 50 MB, 8 to 12 s measured on a fresh home).
+      // Do it here, while the slot says starting, so the first reply's recall is not the one that pays for it and runs out of time.
+      try { await query(client, { query: WARM_QUERY, limit: 1 }, AbortSignal.timeout(WARM_MS)); } catch { /* best effort: a reply's recall still works, only slower */ }
+      if (s.stopping) return bare('stopped');
       s.state = 'ready';
       s.words = undefined;
       if (s.scaffold) s.notice = `Memory started a store in ${path.join(s.root, '.knowl')} for this project.`;
