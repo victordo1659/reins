@@ -15,7 +15,8 @@ import { FrontDoor, recentFolders } from './FrontDoor.js';
 import { StartPanel } from './StartPanel.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
 import { MemoryPage } from './MemoryPage.js';
-import { Providers } from './Providers.js';
+import { Settings } from './settings/Settings.js';
+import { SECTIONS } from './settings/index.js';
 import { changesPick } from './JobChanges.js';
 import { Rail } from './Rail.js';
 import { Agents, AgentsSide } from './AgentBoard.js';
@@ -29,15 +30,15 @@ import { stepHook, type Cmd } from './commandBar.js';
 import { KINDS } from './canvasKinds.js';
 import { changes, failedNotes, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
-import { readView, writeView } from './viewHash.js';
+import { newEntry, readView, withoutSet, writeView } from './viewHash.js';
 import './folder-wait.css';
 import { title as sessionTitle, afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
 
 const loadedAt = Date.now();
 
 const fromHash = () => readView(location.hash).s;
-/** The parts of the address beyond the side and the chat: the front door, the Changes view, the editor tab of a playbook (only with a chat). */
-const moreOf = (v: { door: boolean; changed: string | null; tab: Tab; selected: string | null }) => ({ ...(v.door ? { start: true as const } : {}), ...(v.changed ? { c: v.changed } : {}), ...(v.selected && v.tab !== 'chat' ? { t: v.tab } : {}) });
+/** The parts of the address beyond the side and the chat: the front door, the Changes view, the editor tab of a playbook (only with a chat), the open Settings section. */
+const moreOf = (v: { door: boolean; changed: string | null; tab: Tab; selected: string | null; settings: string | null }) => ({ ...(v.door ? { start: true as const } : {}), ...(v.changed ? { c: v.changed } : {}), ...(v.selected && v.tab !== 'chat' ? { t: v.tab } : {}), ...(v.settings !== null ? { set: v.settings } : {}) });
 const hashUrl = (s: string | null, v: Side, more: ReturnType<typeof moreOf>) => `${location.pathname}${location.search}#${writeView(location.hash, s, v, more)}`;
 
 export function App() {
@@ -53,7 +54,7 @@ export function App() {
   const [selected, setSelected] = useState<string | null>(fromHash);
   const [tab, setTab] = useState<Tab>(() => readView(location.hash).t ?? 'chat');
   const [notice, setNotice] = useState('');
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState<string | null>(() => readView(location.hash).set); // the open Settings section (set=<id> in the address), or null
   const [side, setSide] = useState<Side>(() => readView(location.hash).v ?? (fromHash() ? 'sessions' : 'agents')); // no side in the address: the session's, else the board
   const [agentFilter, setAgentFilter] = useState<AgentFilter>({ show: 'all' });
   const [panel, setPanel] = useState<string | null>(null); // the row whose detail is open on the board
@@ -246,7 +247,7 @@ export function App() {
   const leave = () => !dirty.current || window.confirm('Discard unsaved changes?');
   const select = (id: string): boolean => {
     if (id !== selected && !leave()) return false;
-    setSettings(false);
+    setSettings(null);
     setDoor(false);
     setChanged(null);
     setSide('sessions');
@@ -255,29 +256,33 @@ export function App() {
     return true;
   };
 
-  // The address follows the side and the session. A new side is a new history entry (Back returns to the one before); the first write and a change of session alone only replace.
+  // The address follows the side and the session. A new side is a new history entry (Back returns to the one before); the first write, a change of session and Settings alone only replace. Leaving Settings by a new entry first cleans set out of the entry it leaves, so Back never reopens it.
   const wrote = useRef(false);
   useEffect(() => {
     const first = !wrote.current;
     wrote.current = true;
     const at = readView(location.hash);
-    const next = writeView(location.hash, selected, side, moreOf({ door, changed, tab, selected }));
+    const next = writeView(location.hash, selected, side, moreOf({ door, changed, tab, selected, settings }));
     if (next === location.hash.replace(/^#/, '')) return;
     const to = readView(`#${next}`);
     const url = `${location.pathname}${location.search}#${next}`;
-    if (first || (at.v === to.v && at.start === to.start && at.c === to.c && at.t === to.t)) history.replaceState(null, '', url); else history.pushState(null, '', url);
-  }, [side, selected, door, changed, tab]);
+    if (first || !newEntry(at, to)) history.replaceState(null, '', url);
+    else {
+      if (at.set !== null) history.replaceState(null, '', `${location.pathname}${location.search}#${withoutSet(location.hash)}`);
+      history.pushState(null, '', url);
+    }
+  }, [side, selected, door, changed, tab, settings]);
   // Back and Forward: the side and the session come from the address again. Unsaved changes ask first, and a refusal puts the address back.
-  const here = useRef({ side, selected, door, changed, tab });
-  here.current = { side, selected, door, changed, tab };
+  const here = useRef({ side, selected, door, changed, tab, settings });
+  here.current = { side, selected, door, changed, tab, settings };
   useEffect(() => {
     const on = () => {
       const at = readView(location.hash);
       const h = here.current;
       const v = at.v ?? (at.start ? h.side : at.s ? 'sessions' : 'agents');
-      if (v === h.side && at.start === h.door && at.c === h.changed && (at.t ?? 'chat') === h.tab && (at.s === null || at.s === h.selected)) return;
+      if (v === h.side && at.start === h.door && at.c === h.changed && (at.t ?? 'chat') === h.tab && at.set === h.settings && (at.s === null || at.s === h.selected)) return;
       if (!leave()) { history.pushState(null, '', hashUrl(h.selected, h.side, moreOf(h))); return; }
-      setSettings(false);
+      setSettings(at.set);
       setDoor(at.start);
       setChanged(at.c);
       setSide(v);
@@ -379,7 +384,8 @@ export function App() {
     if (t !== tab) onState(sess.cwd, { tab: t });
   };
 
-  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(false); setDoor(false); setChanged(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const openSettings = (id?: string) => { if (leave()) setSettings((cur) => id ?? cur ?? SECTIONS[0]!.id); };
+  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(null); setDoor(false); setChanged(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const onOpenDraft = (id: string) => { goSide('playbooks'); setDraftAsk((a) => ({ id, n: (a?.n ?? 0) + 1 })); };
   const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
   // What the command bar offers. What does not apply is left out: a playbook needs an idle session, a step needs the Playbook open.
@@ -396,10 +402,10 @@ export function App() {
 
   return (
     <div className={lone ? 'shell lone' : 'shell'}>
-      <Activity side={settings ? undefined : side} settings={settings} theme={theme}
+      <Activity side={settings ? undefined : side} settings={settings !== null} theme={theme}
         needs={Object.values(st.sessions).some((s) => s.status === 'waiting' || s.open.length > 0)}
         onSide={goSide}
-        onSettings={() => { if (leave()) setSettings(true); }}
+        onSettings={() => openSettings()}
         onTheme={flip} />
       {lone ? null : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
@@ -419,17 +425,17 @@ export function App() {
           )}
         />
       )}
-      {settings ? <Providers onClose={() => setSettings(false)} folders={[...new Set(openSessions.map((s) => s.cwd))]} /> : front ? (
+      {settings ? <Settings open={settings} onOpen={setSettings} onClose={() => setSettings(null)} folders={[...new Set(openSessions.map((s) => s.cwd))]} /> : front ? (
         <FrontDoor recent={recentFolders(Object.values(st.sessions), Date.now())} defaultProvider={defaultProvider} providers={providers}
           onOpen={() => void newSession()} onStart={(c) => start(c, true)}
-          onSettings={() => { if (leave()) setSettings(true); }}
+          onSettings={() => openSettings()}
           onUse={async (id) => { await put('/api/providers/default', { id }); setDefaultProvider((await get<{ defaultProvider?: string }>('/api/state')).defaultProvider ?? ''); }} />
       ) : side === 'agents' ? (
         <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => { if (leave()) setDoor(true); }} onError={flash} changes={changed} onChanges={setChanged} onChatChanges={(id) => { if (select(id)) setChanged(changesPick(st.sessions[id]?.rows ?? [])); }}
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'memory' ? (
-        <MemoryPage sessions={openSessions} onSettings={() => { if (leave()) setSettings(true); }} onOpen={select} />
+        <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? (
         <Chat
           key={sess.id} sess={sess} catalogue={catalogue} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}

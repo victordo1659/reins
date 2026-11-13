@@ -10,7 +10,6 @@ import { RestoreSettingsView, msFromSeconds, restorePlace, skipFrom } from '../s
 import { chatHeading } from '../src/DraftPlaybook.js';
 import { FolderQuestion, MemoryPage, PAGE_LINE, tidyLine } from '../src/MemoryPage.js';
 import { templateChoices, templateUrl } from '../src/TextTab.js';
-import { advancedKinds } from '../src/providersStatus.js';
 
 const html = (n: ReactNode) => renderToStaticMarkup(n as never);
 const card = (id: string, local = false): ChooserEntry => ({ id, label: id.toUpperCase(), description: `About ${id}`, protocol: 'p', host: 'h.test', keyEnv: [], untested: false, local });
@@ -141,13 +140,5 @@ describe('New playbook templates', () => {
   });
   it('asks the route for the text with the name set', () => {
     expect(templateUrl('template-fix-tests', 'my-job')).toBe('/api/templates/template-fix-tests?name=my-job');
-  });
-});
-
-describe('Advanced: playbook parts', () => {
-  it('holds the block, condition and card mods; the rest stay in the other list', () => {
-    const r = (kind: string) => ({ kind }) as { kind: string };
-    const rows = ['provider', 'protocol', 'block', 'condition', 'card', 'agent-style'].map(r);
-    expect(advancedKinds(rows).map((x) => x.kind)).toEqual(['block', 'condition', 'card']);
   });
 });

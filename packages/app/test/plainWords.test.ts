@@ -88,7 +88,7 @@ describe('chat words in the rails', () => {
     const html = renderToStaticMarkup(createElement(Activity, { side: 'sessions', settings: false, needs: false, theme: 'dark', onSide: () => {}, onSettings: () => {}, onTheme: () => {} }));
     for (const w of ['Chats', 'Playbooks', 'Agents', 'Memory', 'Settings']) expect(html).toMatch(new RegExp(`class="ilabel"[^>]*>${w}<`));
     expect(html).toContain('aria-label="Views"');
-    expect(html).toContain('aria-label="Settings: Providers"');
+    expect(html).toContain('aria-label="Settings"');
     expect(html).toContain('aria-label="Chats"');
   });
   it('the rail says chat', () => {

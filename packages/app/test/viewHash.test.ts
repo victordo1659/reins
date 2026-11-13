@@ -1,19 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { readView, writeView } from '../src/viewHash.js';
+import { newEntry, readView, withoutSet, writeView } from '../src/viewHash.js';
 
 describe('the address holds the session and the side', () => {
   it('reads the session and the side; a side the app does not have is no side', () => {
-    expect(readView('#s=abc&v=memory')).toEqual({ s: 'abc', v: 'memory', c: null, t: null, start: false });
-    expect(readView('#v=playbooks')).toEqual({ s: null, v: 'playbooks', c: null, t: null, start: false });
-    expect(readView('#s=abc')).toEqual({ s: 'abc', v: null, c: null, t: null, start: false });
-    expect(readView('#v=nowhere')).toEqual({ s: null, v: null, c: null, t: null, start: false });
-    expect(readView('')).toEqual({ s: null, v: null, c: null, t: null, start: false });
+    expect(readView('#s=abc&v=memory')).toEqual({ s: 'abc', v: 'memory', c: null, t: null, start: false, set: null });
+    expect(readView('#v=playbooks')).toEqual({ s: null, v: 'playbooks', c: null, t: null, start: false, set: null });
+    expect(readView('#s=abc')).toEqual({ s: 'abc', v: null, c: null, t: null, start: false, set: null });
+    expect(readView('#v=nowhere')).toEqual({ s: null, v: null, c: null, t: null, start: false, set: null });
+    expect(readView('')).toEqual({ s: null, v: null, c: null, t: null, start: false, set: null });
   });
 
   it('reads the change view (c), the playbook tab (t) and the front door (v=start)', () => {
-    expect(readView('#s=a&v=sessions&c=r_0123abcd&t=blocks')).toEqual({ s: 'a', v: 'sessions', c: 'r_0123abcd', t: 'blocks', start: false });
-    expect(readView('#v=start')).toEqual({ s: null, v: null, c: null, t: null, start: true });
-    expect(readView('#s=a&t=other')).toEqual({ s: 'a', v: null, c: null, t: null, start: false });
+    expect(readView('#s=a&v=sessions&c=r_0123abcd&t=blocks')).toEqual({ s: 'a', v: 'sessions', c: 'r_0123abcd', t: 'blocks', start: false, set: null });
+    expect(readView('#v=start')).toEqual({ s: null, v: null, c: null, t: null, start: true, set: null });
+    expect(readView('#s=a&t=other')).toEqual({ s: 'a', v: null, c: null, t: null, start: false, set: null });
+  });
+
+  it('reads the open Settings section (set); an empty one is closed', () => {
+    expect(readView('#v=agents&set=memory').set).toBe('memory');
+    expect(readView('#v=agents&set=').set).toBeNull();
+    expect(readView('#v=agents').set).toBeNull();
   });
 
   it('writes the session first and the side second, and keeps every other part (the token) as it was', () => {
@@ -31,5 +37,40 @@ describe('the address holds the session and the side', () => {
     expect(start).not.toContain('v=sessions');
     expect(start).toContain('token=t0k');
     expect(writeView('#s=a&v=sessions&c=folder&t=blocks&token=t0k', null, 'sessions')).toBe('s=a&v=sessions&token=t0k');
+  });
+
+  it('writes set last when given', () => {
+    expect(writeView('#token=t0k', 'a', 'sessions', { c: 'folder', set: 'memory' })).toBe('s=a&v=sessions&c=folder&set=memory&token=t0k');
+    expect(writeView('', null, 'agents', { set: 'providers' })).toBe('v=agents&set=providers');
+  });
+
+  it('writeView without set drops an old one and keeps the token', () => {
+    expect(writeView('#v=agents&set=memory&token=t0k', null, 'agents')).toBe('v=agents&token=t0k');
+  });
+
+  it('withoutSet drops set and keeps s, v and the token', () => {
+    expect(withoutSet('#s=a&v=sessions&set=memory&token=t0k')).toBe('s=a&v=sessions&token=t0k');
+    expect(withoutSet('#v=agents')).toBe('v=agents');
+  });
+});
+
+describe('a new history entry', () => {
+  const at = (hash: string) => readView(hash);
+  it('opening Settings, switching section and Close only replace', () => {
+    expect(newEntry(at('#v=agents'), at('#v=agents&set=providers'))).toBe(false);
+    expect(newEntry(at('#v=agents&set=providers'), at('#v=agents&set=memory'))).toBe(false);
+    expect(newEntry(at('#v=agents&set=providers'), at('#v=agents'))).toBe(false);
+  });
+  it('leave by side pushes', () => {
+    expect(newEntry(at('#v=agents&set=providers'), at('#v=sessions'))).toBe(true);
+  });
+  it('a side change outside Settings pushes', () => {
+    expect(newEntry(at('#v=agents'), at('#v=playbooks'))).toBe(true);
+  });
+  it('a chat, tab or view change pushes; nothing changed does not', () => {
+    expect(newEntry(at('#v=sessions&c=folder'), at('#v=sessions'))).toBe(true);
+    expect(newEntry(at('#v=sessions&t=blocks'), at('#v=sessions'))).toBe(true);
+    expect(newEntry(at('#v=start'), at('#v=agents'))).toBe(true);
+    expect(newEntry(at('#v=agents'), at('#v=agents'))).toBe(false);
   });
 });

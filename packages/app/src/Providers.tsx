@@ -1,14 +1,8 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { ApiError, del, get, post, put } from './api.js';
 import { cx } from './generic.js';
-import { ImportPanel } from './ImportSummary.js';
-import { MemorySettings } from './MemorySettings.js';
-import { ExportMine } from './ShareWorkflow.js';
-import { editBody, emptyForm, emptyModel, errorsByField, formToManifest, manifestToForm, type AuthStyle, type ProviderForm } from './providerForm.js';
-import { AGENTS_LINE, SETTINGS_SECTIONS, advancedKinds, apiProtocols, keysLine, otherMeta, rowInfo, stopsLine, usedBy, type ModRow, type Served } from './providersStatus.js';
-import { cardsOf, type ChooserEntry } from './firstRunCards.js';
-import { ProviderChooser } from './ProviderChooser.js';
-import { RestoreSettings } from './RestoreSettings.js';
+import { editBody, emptyModel, errorsByField, formToManifest, type AuthStyle, type ProviderForm } from './providerForm.js';
+import { otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
 
 const url = (id: string, tail = '') => `/api/mods/${encodeURIComponent(id)}${tail}`;
 const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
@@ -23,7 +17,7 @@ function Choice<T extends string>({ label, value, options, onPick }: { label: st
   );
 }
 
-function FormView({ initial, editing, protocols, original, onDone, onCancel }: {
+export function FormView({ initial, editing, protocols, original, onDone, onCancel }: {
   initial: ProviderForm; editing: boolean; protocols: Array<{ id: string; label: string }>; original?: unknown; onDone: () => void; onCancel: () => void;
 }) {
   const [f, setF] = useState(initial);
@@ -241,97 +235,5 @@ export function Row({ row, used, reload, edit, customize, served }: { row: KindR
       )}
       {msg && <p className={cx('pmsg', bad && 'bad')} role="status">{msg}</p>}
     </li>
-  );
-}
-
-export function Providers({ onClose, folders }: { onClose: () => void; folders?: string[] }) {
-  const [rows, setRows] = useState<KindRow[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [secretsPath, setSecretsPath] = useState('');
-  const [cards, setCards] = useState<ChooserEntry[]>([]);
-  // Whether each provider is ready, in the server's words: the same answer the front door and the pickers show.
-  const [served, setServed] = useState<Record<string, Served>>({});
-  const [problem, setProblem] = useState('');
-  const [importing, setImporting] = useState(false);
-  // A built-in pack mod being customized: its copy, as the text of a mod file, opens in the import dialog.
-  const [customizing, setCustomizing] = useState<string | undefined>();
-  const [said, setSaid] = useState('');
-  const [form, setForm] = useState<{ initial: ProviderForm; editing: boolean; original?: unknown } | undefined>();
-  const reload = async () => {
-    try {
-      const r = await get<{ mods: KindRow[]; secretsPath?: string; chooser?: ChooserEntry[] }>('/api/mods');
-      setRows(r.mods);
-      setCards(cardsOf(r.chooser ?? [], r.mods.filter((m) => m.kind === 'provider' && m.bundled).map((m) => m.id)));
-      setSecretsPath(r.secretsPath ?? '');
-      setProblem('');
-      const s = await get<{ providers?: Array<{ id: string; ready: boolean; words: string }> }>('/api/state');
-      setServed(Object.fromEntries((s.providers ?? []).map((p) => [p.id, { ready: p.ready, words: p.words }])));
-    } catch (e) {
-      setProblem(sayErr(e));
-    }
-    setLoaded(true);
-  };
-  useEffect(() => { void reload(); }, []);
-  const protocols = apiProtocols(rows);
-  const parts = advancedKinds(rows);
-  const others = rows.filter((r) => r.kind !== 'provider' && !parts.includes(r));
-  const renderOther = (r: KindRow) => <Row key={`${r.id}:${r.bundled}`} row={r} used={usedBy(rows, r.id)} reload={reload} edit={() => {}} customize={setCustomizing} />;
-  const sections: Record<(typeof SETTINGS_SECTIONS)[number], ReactNode> = {
-    providers: (
-      <section className="mset" aria-label="Providers and keys">
-        <h3>Providers and keys</h3>
-        {secretsPath && <p className="hint">{keysLine(secretsPath)}</p>}
-        <p className="hint">{AGENTS_LINE}</p>
-        <div className="pactions">
-          <button className="primary" onClick={() => setForm({ initial: emptyForm(protocols[0]?.id ?? ''), editing: false })}>Add custom endpoint</button>
-          <button onClick={() => setImporting(true)}>Import</button>
-          <ExportMine ids={rows.filter((r) => !r.bundled).map((r) => r.id)} />
-        </div>
-        {cards.length > 0 && <details><summary>Add a provider</summary><ProviderChooser cards={cards} onInstalled={() => void reload()} /></details>}
-        {said && <p className="pmsg" role="status">{said}</p>}
-        {importing && <ImportPanel onCancel={() => setImporting(false)} onDone={(m) => { setImporting(false); setSaid(m); void reload(); }} />}
-        {customizing !== undefined && <ImportPanel initial={customizing} onCancel={() => setCustomizing(undefined)} onDone={(m) => { setCustomizing(undefined); setSaid(m); void reload(); }} />}
-        {form && (
-          <FormView key={form.initial.id || 'new'} {...form} protocols={protocols} onCancel={() => setForm(undefined)} onDone={() => { setForm(undefined); void reload(); }} />
-        )}
-        {!loaded ? <p className="hint">Loading...</p> : (
-          <ul className="plist" aria-label="Providers">
-            {rows.filter((r) => r.kind === 'provider').map((r) => (
-              <Row key={r.id} row={r} used={[]} served={served[r.id]} reload={reload} edit={(x) => setForm({ initial: manifestToForm(x.manifest), editing: true, original: x.manifest })} />
-            ))}
-          </ul>
-        )}
-      </section>
-    ),
-    restore: <RestoreSettings home={secretsPath.replace(/[\\/][^\\/]*$/, '')} />,
-    memory: <MemorySettings folders={folders ?? []} />,
-    other: loaded && (
-      <>
-        {parts.length > 0 && (
-          <>
-            <h3>Advanced: playbook parts</h3>
-            <p className="hint">Blocks, conditions and cards that playbooks are built from. You can leave these as they are.</p>
-            <ul className="plist" aria-label="Advanced: playbook parts">{parts.map(renderOther)}</ul>
-          </>
-        )}
-        {others.length > 0 && (
-          <>
-            <h3>Protocols and other mods</h3>
-            <p className="hint">Programs that connect Reins to AI services, and other add-ons.</p>
-            <ul className="plist" aria-label="Protocols and other mods">
-              {others.map(renderOther)}
-            </ul>
-          </>
-        )}
-      </>
-    ),
-  };
-  return (
-    <main className="providers" aria-label="Providers">
-      <header className="phead2"><h2>Settings: Providers</h2><button onClick={onClose}>Close</button></header>
-      <p className="hint">The AI services your chats can use. Set a key, test a connection, or add a provider.</p>
-      {problem && <p className="ferr" role="alert">{problem}</p>}
-      {SETTINGS_SECTIONS.map((id) => <Fragment key={id}>{sections[id]}</Fragment>)}
-    </main>
   );
 }

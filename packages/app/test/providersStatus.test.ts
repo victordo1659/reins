@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { AGENTS_LINE, SETTINGS_SECTIONS, apiProtocols, keysLine, otherMeta, rowInfo, statusOf, stopsLine, usedBy, type ModRow } from '../src/providersStatus.js';
+import { AGENTS_LINE, apiProtocols, keysLine, otherMeta, rowInfo, statusOf, stopsLine, usedBy, type ModRow } from '../src/providersStatus.js';
 
 const manifest = { id: 'deep', protocol: 'chat-wire', baseUrl: 'https://api.deep.test/v1', auth: { style: 'bearer', keyEnv: ['DEEP_API_KEY'] }, models: [{ id: 'a' }, { id: 'b' }] };
 const row = (over: Partial<ModRow> = {}): ModRow => ({
@@ -110,11 +110,5 @@ describe('the two fixed lines', () => {
     expect(keysLine('C:\\Users\\me\\.reins\\secrets.json')).toBe('Keys you type here are saved in C:\\Users\\me\\.reins\\secrets.json. The file is not encrypted, so a program you run could read it. Safer: set the key as an environment variable instead and leave the box empty.');
     expect(keysLine('/home/me/.reins/secrets.json')).not.toContain('<home>');
     expect(AGENTS_LINE).toBe('Sessions on API providers do not read CLAUDE.md; put shared rules in AGENTS.md.');
-  });
-});
-
-describe('the order of Settings', () => {
-  it('is one list: the AI and its keys first, then restore points and the check, then Memory, then everything else', () => {
-    expect([...SETTINGS_SECTIONS]).toEqual(['providers', 'restore', 'memory', 'other']);
   });
 });

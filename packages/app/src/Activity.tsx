@@ -27,7 +27,7 @@ export function Activity({ side, settings, theme, needs, onSide, onSettings, onT
       })}
       <div className="sp" />
       <button className="ibtn" aria-label={theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'} onClick={onTheme}><Icon name={theme === 'dark' ? 'moon' : 'sun'} /></button>
-      <button className="ibtn" style={WIDE} aria-label="Settings: Providers" title="Providers and settings" aria-pressed={settings} onClick={onSettings}><Icon name="gear" /><span className="ilabel" style={LABEL}>Settings</span></button>
+      <button className="ibtn" style={WIDE} aria-label="Settings" title="Settings" aria-pressed={settings} onClick={onSettings}><Icon name="gear" /><span className="ilabel" style={LABEL}>Settings</span></button>
     </nav>
   );
 }
