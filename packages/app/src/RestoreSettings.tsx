@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { Section } from './settings/Section.js';
 import { ApiError, get, put } from './api.js';
 
 export type RestoreValues = Record<string, unknown>;
@@ -27,7 +28,7 @@ export function msFromSeconds(key: string, text: string): number | undefined {
   return Math.min(lim[1], Math.max(lim[0], Math.round(n * 1000)));
 }
 
-/** Settings > Providers > Restore points, from the 7 values of the server. `save` sends one key; the server's words answer a refused value. */
+/** Settings > Safety, from the 7 values of the server. `save` sends one key; the server's words answer a refused value. */
 export function RestoreSettingsView({ values, home, save }: { values: RestoreValues; home: string; save: (key: string, value: unknown) => void }): ReactNode {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const skip = Array.isArray(values['restore.skip']) ? (values['restore.skip'] as string[]).join('\n') : '';
@@ -35,34 +36,37 @@ export function RestoreSettingsView({ values, home, save }: { values: RestoreVal
     <label><input type="checkbox" checked={values[key] === true} onChange={(e) => save(key, e.target.checked)} /> {label}</label>
   );
   return (
-    <section className="mset" aria-label="Restore points">
-      <h3>Restore points</h3>
-      <p className="hint">{`Reins keeps a copy of every file git does not ignore, including files like .env, in ${restorePlace(home)}. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat's folder has its own restore points.`}</p>
+    <Section title="Safety" line="Reins copies your files before each job, so you can undo it."
+      details={<p className="hint">{`Reins keeps a copy of every file git does not ignore, including files like .env, in ${restorePlace(home)}. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat's folder has its own restore points.`}</p>}
+      more={(
+        <>
+          <div className="mset-fields rs-fields">
+            {NUMBERS.map(([key, label]) => {
+              const secs = key in MS_LIMITS;
+              const stored = typeof values[key] === 'number' ? (secs ? (values[key] as number) / 1000 : values[key]) : '';
+              return (
+                <label key={key} className="ffield">{label}
+                  <input type="number" aria-label={label} value={drafts[key] ?? String(stored)}
+                    onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
+                    onBlur={() => {
+                      if (drafts[key] === undefined) return;
+                      const v = secs ? msFromSeconds(key, drafts[key]) : Number(drafts[key]);
+                      if (v !== undefined) save(key, v);
+                      setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; });
+                    }} />
+                </label>
+              );
+            })}
+          </div>
+          <label className="ffield">Leave these out (one per line)
+            <textarea rows={3} value={drafts['restore.skip'] ?? skip} onChange={(e) => setDrafts((d) => ({ ...d, 'restore.skip': e.target.value }))}
+              onBlur={() => { if (drafts['restore.skip'] !== undefined) { save('restore.skip', skipFrom(drafts['restore.skip'])); setDrafts((d) => { const { 'restore.skip': _gone, ...rest } = d; return rest; }); } }} />
+          </label>
+        </>
+      )}>
       {flag('restore.on', 'Take a restore point before each job')}
-      <div className="mset-fields rs-fields">
-        {NUMBERS.map(([key, label]) => {
-          const secs = key in MS_LIMITS;
-          const stored = typeof values[key] === 'number' ? (secs ? (values[key] as number) / 1000 : values[key]) : '';
-          return (
-            <label key={key} className="ffield">{label}
-              <input type="number" aria-label={label} value={drafts[key] ?? String(stored)}
-                onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
-                onBlur={() => {
-                  if (drafts[key] === undefined) return;
-                  const v = secs ? msFromSeconds(key, drafts[key]) : Number(drafts[key]);
-                  if (v !== undefined) save(key, v);
-                  setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; });
-                }} />
-            </label>
-          );
-        })}
-      </div>
-      <label className="ffield">Leave these out (one per line)
-        <textarea rows={3} value={drafts['restore.skip'] ?? skip} onChange={(e) => setDrafts((d) => ({ ...d, 'restore.skip': e.target.value }))}
-          onBlur={() => { if (drafts['restore.skip'] !== undefined) { save('restore.skip', skipFrom(drafts['restore.skip'])); setDrafts((d) => { const { 'restore.skip': _gone, ...rest } = d; return rest; }); } }} />
-      </label>
       {flag('check.afterJob', 'Run the check after a job that changed files')}
-    </section>
+    </Section>
   );
 }
 
