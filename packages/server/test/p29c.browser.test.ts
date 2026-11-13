@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Locator, type Page } from 'playwright';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
 import { Redactor } from '../src/secrets.js';
 import { startServer, type Server } from '../src/server.js';
@@ -62,20 +62,26 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 
     await page.goto(srv.url);
-    await page.getByRole('button', { name: 'Settings: Providers' }).click();
-    const main = page.getByRole('main', { name: 'Providers' });
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
-    const others = main.getByRole('list', { name: 'Protocols and other mods' });
-    await main.getByRole('heading', { name: 'Protocols and other mods' }).waitFor();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Add-ons' }).click();
+    // the Protocols group, closed at first, and a card, folded: each opens with a click on its summary
+    const group = main.locator('details.sgroup', { has: page.locator('summary', { hasText: /^Protocols \(/ }) });
+    await group.locator('> summary').click();
+    const others = group.getByRole('list', { name: 'Protocols' });
     const other = (id: string) => others.locator(`li.prow[data-id="${id}"]`);
+    const openCard = async (li: Locator) => { if ((await li.locator('> details').getAttribute('open')) === null) await li.locator('> details > summary').click(); };
+    const quiet = (li: Locator) => expect.poll(() => li.locator('.pstatus').count()).toBe(0);
 
     // 1. the bundled protocol is in the second list with its kind, source, status and the provider that uses it; no Remove, no Edit, no Trust
     const chat = other('openai-chat');
     await chat.waitFor();
-    await chat.getByText('ready', { exact: true }).waitFor();
+    await chat.locator('summary').getByText('Built-in', { exact: true }).waitFor();
+    await quiet(chat);
+    await openCard(chat);
     await chat.getByText('protocol · bundled · used by Shown', { exact: true }).waitFor();
     expect(await chat.getByRole('button', { name: /^(Remove|Edit|Trust|Test connection)/ }).count()).toBe(0);
-    expect(await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="openai-chat"]').count()).toBe(0);
 
     // 2. disabling it asks first and names the providers; Keep changes nothing; the confirm disables it
     await chat.getByRole('button', { name: 'Disable' }).click();
@@ -83,12 +89,12 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     await sure.getByText('Providers that use it will stop working: Shown', { exact: false }).waitFor();
     await sure.getByRole('button', { name: 'Keep' }).click();
     await sure.waitFor({ state: 'detached' });
-    await chat.getByText('ready', { exact: true }).waitFor();
+    await quiet(chat);
     await chat.getByRole('button', { name: 'Disable' }).click();
     await sure.getByRole('button', { name: 'Disable openai-chat' }).click();
     await chat.getByText('disabled', { exact: true }).waitFor();
     await chat.getByRole('button', { name: 'Enable' }).click();
-    await chat.getByText('ready', { exact: true }).waitFor();
+    await quiet(chat);
 
     // 3. import a code protocol without trust: it shows in the second list as needs trust, and has not run
     const files = {
@@ -101,6 +107,7 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     await panel.getByRole('button', { name: 'Preview' }).click();
     await panel.getByRole('button', { name: 'Import without running its code' }).click();
     const wirey = other('wirey');
+    // it needs you, so its card is open and its group stays open
     await wirey.getByText('needs trust', { exact: true }).waitFor();
     await wirey.getByText('protocol · user', { exact: true }).waitFor();
     expect(ran()).toEqual([]);
@@ -114,7 +121,7 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     expect(ran()).toEqual([]);
     await wirey.getByRole('button', { name: 'Trust', exact: true }).click();
     await dlg.getByRole('button', { name: 'Trust and run wirey' }).click();
-    await wirey.getByText('ready', { exact: true }).waitFor();
+    await quiet(wirey);
     expect(await wirey.getByRole('button', { name: 'Trust', exact: true }).count()).toBe(0);
     expect(ran()).toEqual(['ran']);
 
@@ -126,6 +133,11 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     await wirey.waitFor({ state: 'detached' });
     expect(fs.existsSync(path.join(dir, 'mods', 'wirey'))).toBe(false);
     expect(ran()).toEqual(['ran']);
+
+    // 6. the provider list is in the Providers section and does not hold the protocol
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Providers' }).click();
+    await main.getByRole('list', { name: 'Providers' }).waitFor();
+    expect(await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="openai-chat"]').count()).toBe(0);
     expect(errors).toEqual([]);
   }, T);
 });

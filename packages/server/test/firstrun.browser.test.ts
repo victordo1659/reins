@@ -96,9 +96,11 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
 
     await page.goto(w.srv.url);
     await toBoard(page);
-    await page.getByRole('button', { name: 'Settings: Providers' }).click();
-    const main = page.getByRole('main', { name: 'Providers' });
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
+    // Import is in Add-ons; the imported providers are rows of Providers
+    const go = (name: string) => page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name, exact: true }).click();
     const panel = page.getByRole('region', { name: 'Import a mod file' });
     const paste = async (text: string) => {
       await panel.getByLabel('Mod file text').fill(text);
@@ -107,6 +109,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     const rowOf = (id: string) => main.locator(`li.prow[data-id="${id}"]`);
 
     // 1. a mod with code: the summary, then the second prompt (the server's words) and two choices; "without code" leaves it untrusted
+    await go('Add-ons');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
     await paste(codeFile);
     const lines = panel.getByRole('list', { name: 'What importing does' });
@@ -119,15 +122,18 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     await panel.getByText(CODE_PROMPT, { exact: true }).waitFor();
     expect(await panel.getByRole('button', { name: 'Import', exact: true }).count()).toBe(0);
     await panel.getByRole('button', { name: 'Import without running its code' }).click();
-    await rowOf('codey').getByText('needs trust', { exact: true }).waitFor();
     await main.getByText('Imported codey.').waitFor();
+    await go('Providers');
+    await rowOf('codey').getByText('needs trust', { exact: true }).waitFor();
     expect(ran()).toEqual([]);
 
     // 2. the same file again: it says it replaces the user's copy; "Trust and import" runs the code, once
+    await go('Add-ons');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
     await paste(codeFile);
     await lines.getByText('replaces your codey', { exact: true }).waitFor();
     await panel.getByRole('button', { name: 'Trust and import' }).click();
+    await go('Providers');
     await rowOf('codey').getByText('ready', { exact: true }).waitFor();
     expect(ran()).toEqual(['ran']);
 
@@ -138,6 +144,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     expect(Object.keys(exported.files).sort()).toEqual(['index.js', 'mod.json']);
 
     // 4. a built-in replacement asks first; "Keep" writes nothing, the confirm writes it
+    await go('Add-ons');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
     await paste(asFile({ 'mod.json': JSON.stringify(prov('claude-code', { label: 'Mine' })) }));
     await lines.getByText('replaces the built-in claude-code', { exact: true }).waitFor();
@@ -150,10 +157,12 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     expect(fs.existsSync(path.join(w.dir, 'mods', 'claude-code'))).toBe(false);
     await panel.getByRole('button', { name: 'Import', exact: true }).click();
     await ask.getByRole('button', { name: 'Replace the built-in claude-code' }).click();
+    await go('Providers');
     await rowOf('claude-code').getByText('replaces the built-in claude-code').waitFor();
     expect(fs.existsSync(path.join(w.dir, 'mods', 'claude-code', 'mod.json'))).toBe(true);
 
     // 5. a refusal shows in place and Import stays off
+    await go('Add-ons');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
     await paste(asFile({ 'mod.json': JSON.stringify(prov('evil')), '../x': 'nope' }));
     await panel.getByRole('alert').filter({ hasText: /a file name must not hold/ }).waitFor();
@@ -163,11 +172,13 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
 
     // 6. text with markup characters is shown as text, from a picked file
     const label = '<b>bold</b> & <i>x</i>';
+    await go('Add-ons');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
     await panel.locator('input[type=file]').setInputFiles({ name: 'plainy.json', mimeType: 'application/json', buffer: Buffer.from(asFile({ 'mod.json': JSON.stringify(prov('plainy', { label })) })) });
     await lines.getByText(`Label: ${label}`, { exact: true }).waitFor();
     expect(await lines.locator('b, i').count()).toBe(0);
     await panel.getByRole('button', { name: 'Import', exact: true }).click();
+    await go('Providers');
     await rowOf('plainy').getByText(label, { exact: true }).waitFor();
     expect(await rowOf('plainy').locator('b b, b i').count()).toBe(0);
     // the one console line is the browser's note on the refused file of step 5

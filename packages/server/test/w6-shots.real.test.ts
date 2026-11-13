@@ -107,8 +107,9 @@ describe.skipIf(skip)('W6 shots', () => {
     const idle = () => page.locator('.statusbar [data-status="idle"]').waitFor();
     const autoRow = (words: RegExp) => page.locator('.auto-row').filter({ hasText: words });
     const settings = async () => {
-      await page.getByRole('button', { name: 'Settings: Providers' }).click();
-      await page.getByRole('main', { name: 'Providers' }).waitFor();
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page.getByRole('main', { name: 'Settings' }).waitFor();
+      await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Memory', exact: true }).click();
     };
 
     // 16 (empty): Settings > Memory > Preferences before any preference exists
@@ -274,7 +275,7 @@ describe.skipIf(skip)('W6 shots', () => {
     store.touchUsage('fake-store', f.items.slice(0, 6).map((i) => ({ id: i.id, title: i.title })), Date.now() - 40 * DAY, 'seen');
     store.touchUsage('fake-store', f.items.slice(0, 4).map((i) => ({ id: i.id, title: i.title })), Date.now() - 1 * DAY, 'used');
     expect((await api('POST', '/api/memory/tidy', { cwd: dir })).status).toBe(200);
-    await page.getByRole('button', { name: 'Memory', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Memory', exact: true }).click();
     await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
     const line = page.locator('.memp-tidy');
     await line.getByText(/^Last tidy \d\d:\d\d: looked at 6 notes; hid 2 notes not used for 14 days\.$/).waitFor();
