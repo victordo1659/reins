@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { AGENTS_LINE, apiProtocols, keysLine, otherMeta, rowInfo, statusOf, stopsLine, usedBy, type ModRow } from '../src/providersStatus.js';
+import { AGENTS_LINE, addonGroups, apiProtocols, keysLine, needsYou, otherMeta, rowInfo, statusOf, stopsLine, usedBy, type ModRow } from '../src/providersStatus.js';
 
 const manifest = { id: 'deep', protocol: 'chat-wire', baseUrl: 'https://api.deep.test/v1', auth: { style: 'bearer', keyEnv: ['DEEP_API_KEY'] }, models: [{ id: 'a' }, { id: 'b' }] };
 const row = (over: Partial<ModRow> = {}): ModRow => ({
@@ -110,5 +110,49 @@ describe('the two fixed lines', () => {
     expect(keysLine('C:\\Users\\me\\.reins\\secrets.json')).toBe('Keys you type here are saved in C:\\Users\\me\\.reins\\secrets.json. The file is not encrypted, so a program you run could read it. Safer: set the key as an environment variable instead and leave the box empty.');
     expect(keysLine('/home/me/.reins/secrets.json')).not.toContain('<home>');
     expect(AGENTS_LINE).toBe('Sessions on API providers do not read CLAUDE.md; put shared rules in AGENTS.md.');
+  });
+});
+
+describe('needsYou', () => {
+  const mk = (o: Partial<ModRow> & { notices?: string[] }) => ({ ...row({ kind: 'block', bundled: false }), ...o });
+  it('is true for needs-trust, restart, a problem and a notice', () => {
+    expect(needsYou(mk({ trust: 'needs-trust' }))).toBe(true);
+    expect(needsYou(mk({ trust: 'restart' }))).toBe(true);
+    expect(needsYou(mk({ problems: ['bad'] }))).toBe(true);
+    expect(needsYou(mk({ notices: ['applies after a restart'] }))).toBe(true);
+  });
+  it('is false for a well row', () => {
+    expect(needsYou(mk({ trust: 'trusted' }))).toBe(false);
+    expect(needsYou(mk({}))).toBe(false);
+  });
+  it('a disabled needs-trust row does not need you', () => {
+    expect(needsYou(mk({ enabled: false, trust: 'needs-trust', problems: ['x'] }))).toBe(false);
+  });
+});
+
+describe('addonGroups', () => {
+  const kinds = [{ id: 'provider', label: 'Providers' }, { id: 'block', label: 'Blocks' }, { id: 'check', label: 'Checks' }, { id: 'card', label: 'Cards' }];
+  const mk = (id: string, kind: string, o: Partial<ModRow> & { notices?: string[] } = {}) => ({ ...row({ id, kind, label: id, bundled: false }), ...o });
+  it('gives the provider kind no group and a kind with no rows no group', () => {
+    const g = addonGroups([mk('p', 'provider'), mk('b', 'block')], kinds);
+    expect(g.map((x) => x.label)).toEqual(['Blocks']);
+  });
+  it('puts the groups in label order', () => {
+    const g = addonGroups([mk('c', 'check'), mk('k', 'card'), mk('b', 'block')], kinds);
+    expect(g.map((x) => x.label)).toEqual(['Blocks', 'Cards', 'Checks']);
+  });
+  it("kind '' and zzz are in Other, last, with needs 2", () => {
+    const g = addonGroups([mk('o1', '', { problems: ['no kind'] }), mk('c', 'check'), mk('o2', 'zzz', { problems: ['unknown kind'] })], kinds);
+    expect(g.map((x) => x.label)).toEqual(['Checks', 'Other']);
+    expect(g[1]!.rows.map((r) => r.id)).toEqual(['o1', 'o2']);
+    expect(g[1]!.needs).toBe(2);
+  });
+  it('has no Other group when every kind is served', () => {
+    expect(addonGroups([mk('b', 'block')], kinds).map((x) => x.label)).toEqual(['Blocks']);
+  });
+  it('puts a user row before a built-in one, and counts the rows that need you', () => {
+    const g = addonGroups([mk('a', 'block', { bundled: true }), mk('u', 'block', { trust: 'needs-trust' }), mk('z', 'block', { bundled: true, problems: ['x'] })], kinds);
+    expect(g[0]!.rows.map((r) => r.id)).toEqual(['u', 'a', 'z']);
+    expect(g[0]!.needs).toBe(2);
   });
 });

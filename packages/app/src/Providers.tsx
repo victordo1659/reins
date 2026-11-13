@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ApiError, del, get, post, put } from './api.js';
 import { cx } from './generic.js';
 import { editBody, emptyModel, errorsByField, formToManifest, type AuthStyle, type ProviderForm } from './providerForm.js';
-import { otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
+import { needsYou, otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
 
 const url = (id: string, tail = '') => `/api/mods/${encodeURIComponent(id)}${tail}`;
 const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
@@ -139,7 +139,7 @@ export function KindDetails({ row }: { row: KindRow }) {
 }
 
 /** One row of either list: a provider, or a protocol and other mods. `used` = labels of the providers that use this mod. */
-export function Row({ row, used, reload, edit, customize, served }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit: (r: ModRow) => void; customize?: (file: string) => void; served?: Served }) {
+export function Row({ row, used, reload, edit, customize, served, fold }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit: (r: ModRow) => void; customize?: (file: string) => void; served?: Served; fold?: boolean }) {
   const info = rowInfo(row, served);
   const provider = row.kind === 'provider';
   const [msg, setMsg] = useState('');
@@ -150,6 +150,9 @@ export function Row({ row, used, reload, edit, customize, served }: { row: KindR
   const [keying, setKeying] = useState(false);
   const [sure, setSure] = useState<'remove' | 'disable' | undefined>();
   const [trusting, setTrusting] = useState(false);
+  // A folded card opens when it needs you and stays open after that, so a click on Trust does not shut it.
+  const opened = useRef(false);
+  opened.current ||= needsYou(row);
   const run = async (what: () => Promise<unknown>, after?: () => void) => {
     setBad(false);
     try {
@@ -183,6 +186,69 @@ export function Row({ row, used, reload, edit, customize, served }: { row: KindR
   });
   // Customize opens the import dialog on a copy of the built-in: the same preview, trust question and built-in confirm as any import.
   const copyIt = () => run(async () => customize?.(JSON.stringify((await get<{ file: unknown }>(url(row.id, '/customize'))).file)));
+  const body = (
+    <>
+        <div className="pmeta">
+          {provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}
+        </div>
+        <KindDetails row={row} />
+        <div className="pactions">
+          {info.canTest && <button onClick={() => void test()}>Test connection</button>}
+          {info.canSetKey && <button onClick={() => setKeying(!keying)}>Set key</button>}
+          {info.canClearKey && <button onClick={() => void run(() => del(url(row.id, '/key')))}>Clear key</button>}
+          {info.canEdit && <button onClick={() => edit(row)}>Edit</button>}
+          {info.canTrust && <button onClick={() => setTrusting(true)}>Trust</button>}
+          {info.canDisable && <button onClick={() => (row.enabled && used.length ? setSure('disable') : void run(() => post(url(row.id, row.enabled ? '/disable' : '/enable'))))}>{row.enabled ? 'Disable' : 'Enable'}</button>}
+          {info.canCustomize && customize && <button onClick={() => void copyIt()}>Customize</button>}
+          {!row.bundled && <button onClick={() => void exportIt()}>Export</button>}
+          {info.canReinstall && <button onClick={() => void run(() => post(url(row.id, '/reinstall')))}>Re-install</button>}
+          {info.canRemove && !sure && <button className="danger" onClick={() => setSure('remove')}>Remove</button>}
+        </div>
+        {sure && (
+          <div className="pconfirm" role="alert">
+            {sure === 'remove' ? `Remove ${row.label}?${provider ? ' Its saved key stays.' : ''}` : `Disable ${row.label}?`}{used.length > 0 && ` ${stopsLine(used)}`}
+            <button className="danger" onClick={() => void run(() => (sure === 'remove' ? del(url(row.id)) : post(url(row.id, '/disable'))), () => setSure(undefined))}>{sure === 'remove' ? `Remove ${row.id}` : `Disable ${row.id}`}</button>
+            <button onClick={() => setSure(undefined)}>Keep</button>
+          </div>
+        )}
+        {trusting && (
+          <div className="pconfirm" role="dialog" aria-label="Trust this code">
+            <p>{row.codePrompt}</p>
+            <button className="danger" onClick={() => void run(() => post(url(row.id, '/trust'), { hash: row.hash }), () => setTrusting(false))}>Trust and run {row.id}</button>
+            <button onClick={() => setTrusting(false)}>Cancel</button>
+          </div>
+        )}
+        {keying && (
+          <form className="pconfirm" onSubmit={(e) => { e.preventDefault(); void run(() => put(url(row.id, '/key'), { key: draft }), () => { setDraft(''); setKeying(false); }); }}>
+            <input type="password" autoComplete="off" aria-label={`Key for ${row.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} />
+            <button type="submit" disabled={!draft.trim()}>Save key</button>
+          </form>
+        )}
+        {ask !== undefined && (
+          <div className="pconfirm" role="dialog" aria-label="Allow sending">
+            <p>Allow Reins to send your key, and your prompts and files in sessions on this provider, to <b>{ask.host}</b>?</p>
+            <button className="primary" onClick={() => void allow()}>Allow</button>
+            <button onClick={() => { setAsk(undefined); setMsg('Not tested. Nothing was sent.'); }}>Cancel</button>
+          </div>
+        )}
+        {msg && <p className={cx('pmsg', bad && 'bad')} role="status">{msg}</p>}
+    </>
+  );
+  if (fold) {
+    return (
+      <li className={cx('prow', !row.enabled && 'dim')} data-id={row.id}>
+        <details open={opened.current}>
+          <summary className="phead">
+            <b>{row.label}</b>
+            {row.bundled && <span className="badge">Built-in</span>}
+            {info.status !== 'ready' && <span className="pstatus">{info.status}</span>}
+          </summary>
+          <code>{row.id}</code>
+          {body}
+        </details>
+      </li>
+    );
+  }
   return (
     <li className={cx('prow', !row.enabled && 'dim')} data-id={row.id}>
       <div className="phead">
@@ -190,50 +256,7 @@ export function Row({ row, used, reload, edit, customize, served }: { row: KindR
         {info.untested && <span className="badge">untested</span>}
         <span className="pstatus">{info.status}</span>
       </div>
-      <div className="pmeta">
-        {provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}
-      </div>
-      <KindDetails row={row} />
-      <div className="pactions">
-        {info.canTest && <button onClick={() => void test()}>Test connection</button>}
-        {info.canSetKey && <button onClick={() => setKeying(!keying)}>Set key</button>}
-        {info.canClearKey && <button onClick={() => void run(() => del(url(row.id, '/key')))}>Clear key</button>}
-        {info.canEdit && <button onClick={() => edit(row)}>Edit</button>}
-        {info.canTrust && <button onClick={() => setTrusting(true)}>Trust</button>}
-        {info.canDisable && <button onClick={() => (row.enabled && used.length ? setSure('disable') : void run(() => post(url(row.id, row.enabled ? '/disable' : '/enable'))))}>{row.enabled ? 'Disable' : 'Enable'}</button>}
-        {info.canCustomize && customize && <button onClick={() => void copyIt()}>Customize</button>}
-        {!row.bundled && <button onClick={() => void exportIt()}>Export</button>}
-        {info.canReinstall && <button onClick={() => void run(() => post(url(row.id, '/reinstall')))}>Re-install</button>}
-        {info.canRemove && !sure && <button className="danger" onClick={() => setSure('remove')}>Remove</button>}
-      </div>
-      {sure && (
-        <div className="pconfirm" role="alert">
-          {sure === 'remove' ? `Remove ${row.label}?${provider ? ' Its saved key stays.' : ''}` : `Disable ${row.label}?`}{used.length > 0 && ` ${stopsLine(used)}`}
-          <button className="danger" onClick={() => void run(() => (sure === 'remove' ? del(url(row.id)) : post(url(row.id, '/disable'))), () => setSure(undefined))}>{sure === 'remove' ? `Remove ${row.id}` : `Disable ${row.id}`}</button>
-          <button onClick={() => setSure(undefined)}>Keep</button>
-        </div>
-      )}
-      {trusting && (
-        <div className="pconfirm" role="dialog" aria-label="Trust this code">
-          <p>{row.codePrompt}</p>
-          <button className="danger" onClick={() => void run(() => post(url(row.id, '/trust'), { hash: row.hash }), () => setTrusting(false))}>Trust and run {row.id}</button>
-          <button onClick={() => setTrusting(false)}>Cancel</button>
-        </div>
-      )}
-      {keying && (
-        <form className="pconfirm" onSubmit={(e) => { e.preventDefault(); void run(() => put(url(row.id, '/key'), { key: draft }), () => { setDraft(''); setKeying(false); }); }}>
-          <input type="password" autoComplete="off" aria-label={`Key for ${row.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} />
-          <button type="submit" disabled={!draft.trim()}>Save key</button>
-        </form>
-      )}
-      {ask !== undefined && (
-        <div className="pconfirm" role="dialog" aria-label="Allow sending">
-          <p>Allow Reins to send your key, and your prompts and files in sessions on this provider, to <b>{ask.host}</b>?</p>
-          <button className="primary" onClick={() => void allow()}>Allow</button>
-          <button onClick={() => { setAsk(undefined); setMsg('Not tested. Nothing was sent.'); }}>Cancel</button>
-        </div>
-      )}
-      {msg && <p className={cx('pmsg', bad && 'bad')} role="status">{msg}</p>}
+      {body}
     </li>
   );
 }
