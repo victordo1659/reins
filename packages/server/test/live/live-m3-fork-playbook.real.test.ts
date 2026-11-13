@@ -480,13 +480,15 @@ function installTagAndData(dir: string) {
   const file = path.join(dir, 'mod-trust.json');
   fs.writeFileSync(file, JSON.stringify({ [TAG_ID]: hashFiles(readFolder(path.join(dir, 'mods', TAG_ID), TAG_ID)) }));
 }
-/** Every file under a folder, as { relative path: text }; a folder is a key too. Equal before and after means nothing was written, moved or left behind. */
+/** Every file under a folder, as { relative path: text }; a folder is a key too. Equal before and after means nothing was written, moved or left behind.
+ *  The home's `restore/` store is left out: a finished run takes its "after" point there in the background, and an import never writes it. */
 function snapshot(dir: string): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const p = path.join(d, e.name);
       const rel = path.relative(dir, p).replaceAll('\\', '/');
+      if (rel === 'restore') continue;
       if (e.isDirectory()) { out[`${rel}/`] = 'dir'; walk(p); } else out[rel] = fs.readFileSync(p, 'utf8');
     }
   };
