@@ -659,7 +659,9 @@ describe.skipIf(skip)('live run e2e', () => {
     await rail.waitFor();
     await expect.poll(() => model.inputValue()).toBe('claude-code:claude-opus-5-5');
     const costOf = async () => Number((await page.getByLabel('Session cost').innerText()).replace('$', ''));
-    const c0 = await costOf();
+    // after the reload the app replays the chat's rows, and the cost climbs while it does: read c0 once it holds still
+    let c0 = -1;
+    await expect.poll(async () => { const was = c0; c0 = await costOf(); await page.waitForTimeout(300); return c0 > 0 && c0 === was && (await costOf()) === c0; }, { timeout: W }).toBe(true);
     if ((await tab('Chat').getAttribute('aria-selected')) !== 'true') await tab('Chat').click();
     await page.getByRole('textbox', { name: 'Message' }).fill('ping');
     await page.keyboard.press('Enter');
