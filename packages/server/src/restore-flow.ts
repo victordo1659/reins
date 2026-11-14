@@ -50,7 +50,7 @@ export async function preview(d: FlowDeps, s: FlowSession, q: { point?: unknown;
     const patch = await d.restore.filePatch(t.cwd, t.commit, cur.tree, q.file);
     return 'why' in patch ? fail(500, patch.why) : { status: 200, body: patch };
   }
-  const { kept } = d.restore.split(t.cwd, ch.files.filter((f) => f.was === 'added').map((f) => f.path), t.since);
+  const { kept } = d.restore.split(t.cwd, ch.files.filter((f) => f.was === 'added').map((f) => f.path), t.since, await d.restore.had(t.cwd, t.commit));
   const later = d.store.readLog(s.id).filter((r) => r.type === 'point' && r.seq > t.seq && ((r.data as PointRow | null)?.files.length ?? 0) > 0).length;
   const busy = busyWords(d, s, t.cwd);
   const out: RestorePreview = { point: t.pid, to: t.to, at: t.since, current: cur.tree, files: ch.files, kept, ...(ch.truncated ? { truncated: true as const } : {}), later, ...(busy ? { busy } : {}) };
