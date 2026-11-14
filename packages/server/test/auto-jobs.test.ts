@@ -147,15 +147,17 @@ describe('auto-jobs', () => {
     expect(t.remembered).toHaveLength(1);
   });
 
-  it('first sight reads only rows after the lane start', async () => {
-    const old = [msg(1, 'Old task', {}, NOON - HOUR), point(2, 'r_dddd4444', {}, NOON - HOUR)];
-    const fresh = [msg(3, 'New task'), point(4, 'r_eeee5555')];
+  it('first sight reads only the job that just ended, by log order (a clock that stepped back does not drop it)', async () => {
+    const idleAt = (seq: number): LogRow => ({ sessionId: 's1', seq, ts: NOON, type: 'status', data: { status: 'idle' } });
+    const old = [msg(1, 'Old task'), point(2, 'r_dddd4444'), idleAt(3)];
+    // the new job's rows read an hour earlier than the lane's start: the clock stepped back
+    const fresh = [msg(4, 'New task', {}, NOON - HOUR), point(5, 'r_eeee5555', {}, NOON - HOUR), idleAt(6)];
     const t = setup({ log: [...old, ...fresh] });
     t.lane.idle(t.idle);
     await t.lane.settle();
     expect(t.remembered.map((r) => r.w.key)).toEqual(['job-r_eeee5555']);
     expect(t.remembered[0]!.w.title).toBe('Job finished: New task');
-    expect(t.seen()).toBe(4);
+    expect(t.seen()).toBe(6);
     // with a watermark below them, every later row is read
     const u = setup({ log: [...old, ...fresh], seen: 0 });
     u.lane.idle(u.idle);

@@ -1056,11 +1056,11 @@ describe('Test connection reads the body like a request (should-fix)', () => {
     await w.call('PUT', '/api/mods/ms/key', { body: { key: KEY_MS } });
     await grant(w, id);
     w.a.list.stall = true;
-    const t0 = Date.now();
+    const t0 = performance.now();
     const r = await test(w, id);
     expect(r.result).toBe('unreachable');
     expect(r.message).toContain('no answer in');
-    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(performance.now() - t0).toBeLessThan(3000);
     expect(w.a.listRequests()).toHaveLength(1);
   });
 
@@ -1113,9 +1113,9 @@ describe('boundaries of Test connection and of the key route (should-fix)', () =
     const w = await boot();
     await grant(w, 'kp');
     w.a.list.hangMs = 30_000;
-    const t0 = Date.now();
+    const t0 = performance.now();
     const r = await test(w);
-    const took = Date.now() - t0;
+    const took = performance.now() - t0;
     expect(r.result).toBe('unreachable');
     expect(r.message).toBe(`Cannot reach ${hostOf(w.a)}: no answer in 8 seconds.`);
     expect(took).toBeGreaterThan(7500);

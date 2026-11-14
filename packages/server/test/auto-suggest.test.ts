@@ -21,14 +21,14 @@ const task = (seq: number, text = 'Fix the login', extra: object = {}) => row(se
 const answer = (seq: number) => row(seq, 'turn_ended', { text: 'Done.' });
 const point = (seq: number, over: Partial<PointRow> = {}, extra: Partial<LogRow> = {}) =>
   row(seq, 'point', { id: 'r_aaaa1111', at: NOON, ms: 5, ended: NOON, before: 'c1', after: 'c2', files: [FILE], check: PASSED, ...over } satisfies PointRow, extra);
-const idleRow = (seq: number) => row(seq, 'status', { type: 'idle' });
+const idleRow = (seq: number) => row(seq, 'status', { status: 'idle' });
 const choice = (seq: number, to: PointChoice['to'], id = 'r_aaaa1111') => row(seq, 'point_choice', { id, to, at: NOON } satisfies PointChoice);
 /** A plain chat job that passed its check, ending in the idle row as real logs do. */
 const GOOD = [task(1), answer(2), point(3), idleRow(4)];
 
 function setup(log: LogRow[], over: { fromChat?: () => unknown; fenced?: boolean } = {}) {
   const fromChat = vi.fn(async (_o: unknown) => over.fromChat?.());
-  const lane = createAutoSuggest({ store: { readLog: (_id, after = 0) => log.filter((r) => r.seq > after) }, drafts: { fromChat: fromChat as never }, clock: () => NOON });
+  const lane = createAutoSuggest({ store: { readLog: (_id, after = 0) => log.filter((r) => r.seq > after) }, drafts: { fromChat: fromChat as never } });
   const logged: unknown[] = [];
   const idle: AutoIdle = { sessionId: 's1', cwd: '/proj', provider: 'p', fenced: over.fenced ?? false, log: (type, data) => { logged.push([type, data]); } };
   const go = async () => { lane.idle(idle); await lane.settle(); return fromChat.mock.calls; };
@@ -89,8 +89,11 @@ describe('auto suggest lane', () => {
     // another point's choice, or a kept one, does not refuse
     expect(await setup([...GOOD, choice(5, 'restored', 'r_other'), choice(6, 'kept')]).go()).toHaveLength(1);
   });
-  it('refuses a point from before the lane started', async () => {
-    expect(await setup([task(1), answer(2), point(3, {}, { ts: NOON - 1 }), idleRow(4)]).go()).toHaveLength(0);
+  it('refuses a point of an earlier job (another idle lies between it and now)', async () => {
+    expect(await setup([task(1), answer(2), point(3), idleRow(4), answer(5), idleRow(6)]).go()).toHaveLength(0);
+  });
+  it('takes this job\'s point even when the clock stepped back (its time reads earlier than the lane\'s start)', async () => {
+    expect(await setup([task(1), answer(2), point(3, {}, { ts: NOON - 60_000 }), idleRow(4)]).go()).toHaveLength(1);
   });
 
   it('a throwing fromChat does not throw out of idle', async () => {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { firstSeen } from './auto-jobs.js';
 import path from 'node:path';
 import type { EngineSession, TurnResult } from '@reins/core';
 import { folderKey } from './growth-types.js';
@@ -52,7 +53,7 @@ export function createAutoMemory(o: {
   home: string; red: (s: string) => string; has: (s: string) => boolean; clock?: () => number;
 }): AutoMemory {
   const clock = o.clock ?? Date.now;
-  const start = clock();
+  const from = new Map<string, number>();
   const lanes = new Map<string, Lane>();
   const inflight = new Set<Promise<void>>();
   const sessions = new Set<EngineSession>();
@@ -67,11 +68,11 @@ export function createAutoMemory(o: {
     const failed = o.store.autoCalls(t - ms).filter((c) => !c.ok).map((c) => c.at);
     return failed.length ? Math.max(...failed) + ms : undefined;
   };
-  // Rows after the watermark; on first sight, only rows logged since this lane started.
+  // Rows after the watermark; on first sight, only the rows after the boundary taken at the first idle (firstSeen).
   const unread = (id: string) => {
     const seen = o.store.autoSeen(id, 'said');
     const rows = o.store.readLog(id, seen ?? 0);
-    return { rows: seen === undefined ? rows.filter((r) => r.ts >= start) : rows, last: rows.at(-1)?.seq };
+    return { rows: seen === undefined ? rows.filter((r) => r.seq > (from.get(id) ?? 0)) : rows, last: rows.at(-1)?.seq };
   };
   const skipAll = (id: string): void => {
     const { last } = unread(id);
@@ -236,6 +237,7 @@ export function createAutoMemory(o: {
     idle(i) {
       try {
         if (i.fenced) return;
+        if (!from.has(i.sessionId) && o.store.autoSeen(i.sessionId, 'said') === undefined) from.set(i.sessionId, firstSeen(o.store.readLog(i.sessionId, 0)));
         if (off()) { skipAll(i.sessionId); return; }
         if (!o.extractMod()) return;
         const l = lanes.get(i.sessionId) ?? { latest: i, busy: false, again: false };

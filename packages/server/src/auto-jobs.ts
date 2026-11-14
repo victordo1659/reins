@@ -12,6 +12,14 @@ const LEDGER_ROWS = 200;
 const dataOf = <T>(r: LogRow): T | undefined => (typeof r.data === 'object' && r.data !== null ? (r.data as T) : undefined);
 const sameDay = (a: number, b: number): boolean => new Date(a).toDateString() === new Date(b).toDateString();
 
+const isIdle = (r: LogRow): boolean => r.type === 'status' && dataOf<{ status?: unknown }>(r)?.status === 'idle';
+/** A lane's first sight of a session, read at the idle: the seq of the idle row before the job that just ended (0 for a new chat), so older history is never read.
+ *  Log order, not row.ts: a clock that steps back (WSL resyncs it) must not drop the job. */
+export function firstSeen(rows: LogRow[]): number {
+  const idles = rows.filter(isIdle);
+  return idles.length > 1 ? idles[idles.length - 2]!.seq : 0;
+}
+
 /** A message the user typed to start a job: role user, not sent by Reins, not from the cards. */
 export function isTask(r: LogRow): boolean {
   const m = r.type === 'message' ? dataOf<{ role?: unknown; by?: unknown; fromCards?: unknown }>(r) : undefined;
@@ -31,7 +39,7 @@ export function createAutoJobs(o: {
   core: () => MemoryCore; red: (s: string) => string; clock?: () => number;
 }): AutoLane {
   const clock = o.clock ?? Date.now;
-  const start = clock();
+  const from = new Map<string, number>();
   // One pass at a time, in the order the sessions went idle.
   let chain: Promise<void> = Promise.resolve();
 
@@ -41,7 +49,7 @@ export function createAutoJobs(o: {
     const last = rows.at(-1)?.seq;
     if (last === undefined) return;
     const seen = o.store.autoSeen(i.sessionId, 'job');
-    const fresh = rows.filter((r) => (seen === undefined ? r.ts >= start : r.seq > seen));
+    const fresh = rows.filter((r) => r.seq > (seen ?? from.get(i.sessionId) ?? 0));
     if (fresh.length && o.memory.on() && o.core().on && o.core().storeChats) {
       if (await notes(i, rows, fresh) === 'closed') return;
     }
@@ -87,6 +95,7 @@ export function createAutoJobs(o: {
 
   return {
     idle(i) {
+      try { if (!from.has(i.sessionId) && o.store.autoSeen(i.sessionId, 'job') === undefined) from.set(i.sessionId, firstSeen(o.store.readLog(i.sessionId, 0))); } catch { /* never breaks a session */ }
       chain = chain.then(() => pass(i)).catch(() => undefined);
     },
     async settle() {

@@ -5,9 +5,7 @@ import type { PointChoice, PointRow } from './safety-types.js';
 import type { Store } from './store.js';
 
 /** W7: after a plain chat job that changed files and passed its check, ask drafts for one suggestion. Never throws, never makes a model call. */
-export function createAutoSuggest(o: { store: Pick<Store, 'readLog'>; drafts: Pick<ChatDrafts, 'fromChat'>; clock?: () => number }): AutoLane {
-  const clock = o.clock ?? Date.now;
-  const start = clock();
+export function createAutoSuggest(o: { store: Pick<Store, 'readLog'>; drafts: Pick<ChatDrafts, 'fromChat'> }): AutoLane {
   // One pass at a time, in the order the sessions went idle.
   let chain: Promise<void> = Promise.resolve();
 
@@ -16,7 +14,9 @@ export function createAutoSuggest(o: { store: Pick<Store, 'readLog'>; drafts: Pi
     // ponytail: reads the whole session log each time (the task lies before the point); a ranged read if logs get big.
     const rows = o.store.readLog(i.sessionId, 0);
     const row = rows.filter((r) => r.type === 'point').pop();
-    if (!row || row.ts < start) return;
+    if (!row) return;
+    // The point must be this job's: only the idle row that ended it may follow it. Log order, not row.ts, so a clock that steps back cannot drop it.
+    if (rows.filter((r) => r.seq > row.seq && r.type === 'status' && (r.data as { status?: unknown }).status === 'idle').length > 1) return;
     const p = row.data as PointRow;
     // The point must belong to the job that just ended: no new task after it, and it was not restored.
     if (rows.some((r) => r.seq > row.seq && (isTask(r) || (r.type === 'point_choice' && (r.data as PointChoice).to === 'restored' && (r.data as PointChoice).id === p.id)))) return;
