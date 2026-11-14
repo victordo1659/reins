@@ -79,7 +79,9 @@ export interface RestoreService {
   /** One file's patch from `a` to `b`, at most 2 MB (`git-changes.ts` MAX). */
   filePatch(cwd: string, a: string, b: string, file: string): Promise<{ patch: string; truncated?: true } | { why: string }>;
   /** The `added` paths of changed(to, current) split by birth time against `since` (5.4). Used by the preview and by `put`. */
-  split(cwd: string, added: string[], since: number): { remove: string[]; kept: string[] };
+  split(cwd: string, added: string[], since: number, had?: string[]): { remove: string[]; kept: string[] };
+  /** The git-ignored paths that existed at point `commit` (a folder ends in /); split keeps them whatever the birth times say. Empty for older points. */
+  had(cwd: string, commit: string): Promise<string[]>;
   /** Makes the folder match `to` for every file that differs from `to` to `current`: deletes first (only `split(...).remove`), then checks out changed and removed files. */
   put(cwd: string, to: string, current: string, since: number): Promise<{ left: string[]; kept: string[] } | { why: string }>;
   /** Marks a job of `sessionId` in this folder as begun; the function ends it and says whether another session's job overlapped. */

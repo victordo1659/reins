@@ -188,6 +188,21 @@ describe.skipIf(!git)('restore points (real git)', () => {
     expect(bytes(dir)).toEqual(original);
   });
 
+  it('8b: ignored files that existed at the point stay even when the clock stepped back (every birth time reads newer than the point)', async () => {
+    const dir = mk({ '.gitignore': 'venv/\n.env\n', 'a.txt': 'a', 'venv/x': 'ex', '.env': 'secret' });
+    const { r } = svc();
+    const before = ok(await r.take(dir, 'before'));
+    expect(await r.had(dir, before.commit)).toEqual(expect.arrayContaining(['.env', 'venv/']));
+    fs.rmSync(path.join(dir, '.gitignore'));
+    put(dir, 'new.txt', 'n');
+    const after = ok(await r.take(dir, 'after'));
+    // since 0: as if the clock stepped back, so birth times alone would call every added file new
+    const res = ok(await r.put(dir, before.commit, after.commit, 0));
+    expect([...res.kept].sort()).toEqual(['.env', 'venv/x']);
+    expect(fs.existsSync(path.join(dir, 'new.txt'))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, '.env'), 'utf8')).toBe('secret');
+  });
+
   it('9: a folder in the way of a file is deleted first', async () => {
     const dir = mk({ x: 'file x', 'keep.txt': 'k' });
     const original = bytes(dir);

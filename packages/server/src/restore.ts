@@ -23,6 +23,8 @@ export function gitVersionOk(text: string): boolean {
 }
 
 interface Ran { code: number | null; out: Buffer; err: string; cut: boolean; timedOut: boolean; aborted: boolean; missing: boolean; nuls: number }
+/** The most bytes of ignored paths a point records (a folder is one line). */
+const HAD_BYTES = 256 * 1024;
 interface Opts { stdin?: Buffer; timeoutMs?: number; signal?: AbortSignal; count?: boolean; limit?: number; cap?: number }
 type Result<T> = T | { why: string };
 
@@ -162,7 +164,11 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
       return { why: `This folder has more than ${s.maxFiles.toLocaleString('en-US')} files git does not ignore, so this job has no restore point. Add a .gitignore, or raise the limit in Settings.` };
     }
     if (ls.code !== 0) return { why: FAILED };
-    const add = await g(['add', '-A', '--ignore-errors'], { timeoutMs: Math.max(1000, at + s.waitMs - Date.now()), signal });
+    // The ignored paths at the point (a folder is one line): put-back keeps them even when a clock that stepped back makes one look newer than `at`.
+    const [add, ign] = await Promise.all([
+      g(['add', '-A', '--ignore-errors'], { timeoutMs: Math.max(1000, at + s.waitMs - Date.now()), signal }),
+      g(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { cap: HAD_BYTES, timeoutMs: Math.max(1000, at + s.waitMs - Date.now()), signal }),
+    ]);
     if (add.timedOut || add.aborted) {
       fs.rmSync(path.join(shadow, 'index.lock'), { force: true });
       return add.aborted ? { why: 'Taking a restore point was cancelled, so this job has none.' } : slow;
@@ -173,7 +179,9 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     const tree = await g(['write-tree']);
     if (tree.code !== 0) return { why: FAILED };
     const treeId = tree.out.toString('utf8').trim();
-    const commit = await g(['commit-tree', treeId, '-m', 'reins']);
+    // ponytail: past HAD_BYTES of ignored paths the list is left out and put-back falls back to birth times alone.
+    const had = ign.code === 0 && !ign.cut ? ign.out.toString('utf8').split('\0').filter(Boolean) : [];
+    const commit = await g(['commit-tree', treeId, '-m', 'reins', ...(had.length ? ['-m', had.join('\n')] : [])]);
     if (commit.code !== 0) return { why: FAILED };
     const commitId = commit.out.toString('utf8').trim();
     const ref = await g(['update-ref', `refs/reins/${name}`, commitId]);
@@ -199,10 +207,11 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     return { files: files.slice(0, limit), ...(cut ? { truncated: true as const } : {}) };
   }
 
-  const split = (cwd: string, added: string[], since: number) => {
+  const split = (cwd: string, added: string[], since: number, had: string[] = []) => {
     const remove: string[] = [];
     const kept: string[] = [];
     for (const p of added) {
+      if (had.some((h) => h === p || (h.endsWith('/') && p.startsWith(h)))) { kept.push(p); continue; }
       let born = 0;
       try { born = fs.lstatSync(path.join(cwd, p)).birthtimeMs; } catch { /* gone: kept */ }
       (born > since ? remove : kept).push(p);
@@ -216,6 +225,12 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     return parent.ok && parent.inside ? path.join(parent.abs, path.posix.basename(rel)) : undefined;
   }
 
+  /** The ignored paths recorded with a point (the commit message after its first line); none for an older point. */
+  async function hadIn(g: ReturnType<typeof inShadow>, commit: string): Promise<string[]> {
+    const r = await g(['log', '-1', '--format=%b', commit, '--']);
+    return r.code === 0 ? r.out.toString('utf8').split('\n').map((l) => l.trim()).filter(Boolean) : [];
+  }
+
   async function putIn(shadow: string, cwd: string, to: string, current: string, since: number): Promise<Result<{ left: string[]; kept: string[] }>> {
     const bad = await prepare(shadow, cwd);
     if (bad) return { why: bad };
@@ -223,7 +238,7 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     const diff = await changedIn(shadow, cwd, to, current, BIG, Infinity);
     if ('why' in diff) return diff;
     if (diff.truncated) return { why: 'Too many files changed to put back at once.' };
-    const { remove, kept } = split(cwd, diff.files.filter((f) => f.was === 'added').map((f) => f.path), since);
+    const { remove, kept } = split(cwd, diff.files.filter((f) => f.was === 'added').map((f) => f.path), since, await hadIn(g, to));
     const refused = new Set<string>();
     // 1. Delete what is new since the point (only `remove`).
     for (const p of remove) {
@@ -292,6 +307,7 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
       return { patch: r.out.toString('utf8'), ...(r.cut ? { truncated: true as const } : {}) };
     }, { why: FAILED }),
     split,
+    had: (cwd, commit) => queue<string[]>(shadowOf(cwd), async () => (await usable() ? [] : hadIn(inShadow(shadowOf(cwd), path.resolve(cwd)), commit)), []),
     put: (cwd, to, current, since) => queue<Result<{ left: string[]; kept: string[] }>>(shadowOf(cwd), () => putIn(shadowOf(cwd), path.resolve(cwd), to, current, since), { why: FAILED }),
     begin(cwd, sid) {
       const key = keyOf(cwd);
