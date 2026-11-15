@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Notifications (W11): the app tells you when an AI needs you, when a job ends (`Done` or `Failed: <reason>`) and when a run ends, one note per chat each time. The desktop app asks for permission itself; in a browser a line offers it after your first message.
+- Run several tasks at once (W11): the Run in parallel form takes one task per line. Each task is a plain prompt, runs in its own copy, and is checked before it lands. The form fills in an install command from the lockfile and a $5 limit for all tasks together, and both can be edited.
+- Save them in git (W11): when the folder has changes that are not saved, the form lists them and one click commits them in your folder, after refusing secret-looking and oversized paths. Reins never runs `git init` and never makes up a git name.
+- A new front door (W11): "Let the AI code without fear." with three plain proofs (undo, cost, asking first), and a README that says what Reins covers and what it does not.
+- Update link (W11): the desktop app asks gitlab.com once at start if a newer version is out and offers a link to the download page. It downloads and runs nothing. `REINS_NO_UPDATE_CHECK=1` turns it off.
+- The Windows installer is now named `Reins-Setup-<version>.exe`, and the app has one fixed id so notifications show as "Reins".
 - A clean Settings page (W9): the same settings, one section at a time. A list on the left (Providers, Safety, Memory, Add-ons), the open section kept in the address so a reload returns to it, the gear shown as "Settings". Long paths and fine print sit under Details, number boxes under More. Add-ons are closed groups by kind with folded cards; anything that needs you opens by itself. Import and Export my mods moved to Add-ons. `GET /api/mods` also returns `kinds`, a plain label for each mod kind.
 - Parallel runs: tasks that wait for nobody install during setup, so they start about 2 minutes sooner; the board now says "Getting the folder ready" while a task installs instead of "Waiting for a free slot".
 - A playbook whose steps sit one heading level too deep is refused when it loads, with the line and the fix, instead of silently running only the first step.

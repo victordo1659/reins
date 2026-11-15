@@ -54,8 +54,12 @@ export function FrontDoor({ recent, defaultProvider, providers, line, onOpen, on
   };
   return (
     <main className="chat fdoor" aria-label="Front door">
-      <p>Reins lets an AI work in a folder on your computer.</p>
-      <p>You watch each step, see every change, and can put files back.</p>
+      <p className="fd-lead">Let the AI code without fear.</p>
+      <ul className="fd-proofs">
+        <li>Before each job, Reins saves your project folder. Put it back with one click, even after commands.</li>
+        <li>You see the cost as it goes. Give a run a dollar limit and it pauses when the limit is reached.</li>
+        <li>It asks you before it runs a command.</li>
+      </ul>
       {(ai || chose) && (
         <p className="fd-ai" role="status">
           {chose || ai?.words}

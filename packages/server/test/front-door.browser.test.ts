@@ -70,8 +70,13 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await page.goto(srv.url);
     const door = page.getByRole('main', { name: 'Front door' });
     await door.waitFor();
-    await door.getByText('Reins lets an AI work in a folder on your computer.', { exact: true }).waitFor();
-    await door.getByText('You watch each step, see every change, and can put files back.', { exact: true }).waitFor();
+    await door.getByText('Let the AI code without fear.', { exact: true }).waitFor();
+    const proofs = door.getByRole('list').first().getByRole('listitem');
+    expect(await proofs.allTextContents()).toEqual([
+      'Before each job, Reins saves your project folder. Put it back with one click, even after commands.',
+      'You see the cost as it goes. Give a run a dollar limit and it pauses when the limit is reached.',
+      'It asks you before it runs a command.',
+    ]);
     await door.getByRole('button', { name: 'Open a project folder' }).waitFor();
     expect(await page.getByRole('main', { name: 'First run' }).count()).toBe(0);
     expect(await door.getByRole('region', { name: 'Recent folders' }).count()).toBe(0);
