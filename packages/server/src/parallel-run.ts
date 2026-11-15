@@ -43,17 +43,62 @@ export async function preflight(repo: string, d: GitDeps): Promise<{ branch: str
   return { branch: await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], d), head: await git(repo, ['rev-parse', 'HEAD'], d) };
 }
 
+export const MERGE_WORDS = 'Git is in the middle of combining changes. Ask the AI in a chat to "finish the git merge", then come back.';
+export const NAME_WORDS = 'Git does not know your name yet. Ask the AI in a chat to "set my git name and email", then come back.';
+export const MOVED_WORDS = 'The changes moved since you looked. Check the list and try again.';
+// Secret-looking or bulky paths that `git add -A` would take when the folder has no .gitignore for them. `.env.example` and its kin are fine.
+const NOT_FOR_GIT = /(^|\/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|[^/]*\.(pem|key|p12|pfx)|id_(rsa|ed25519))$|(^|\/)node_modules(\/|$)/i; // node_modules anywhere: the list shows every untracked file
+
+/** The changed paths of the repo, as git's machine format gives them (no quoting, a rename gives its new name), and whether any entry is unmerged. */
+export async function dirtyOf(repo: string, d: GitDeps): Promise<{ paths: string[]; unmerged: boolean }> {
+  const parts = (await git(repo, ['-c', 'core.quotePath=false', 'status', '--porcelain=v2', '-z', '--untracked-files=all'], d)).split('\0');
+  const paths: string[] = [];
+  let unmerged = false;
+  for (let i = 0; i < parts.length; i++) {
+    const e = parts[i]!;
+    if (e[0] === '1') paths.push(e.split(' ').slice(8).join(' '));
+    else if (e[0] === '2') { paths.push(e.split(' ').slice(9).join(' ')); i++; } // the old name follows as its own entry
+    else if (e[0] === 'u') { unmerged = true; paths.push(e.split(' ').slice(10).join(' ')); }
+    else if (e[0] === '?') paths.push(e.slice(2));
+  }
+  return { paths, unmerged };
+}
+
+/** Saves the user's own work as one commit before a run: `files` is the list they were shown. Returns the refusal words, or undefined when saved. Nothing is pushed. */
+export async function saveWork(repo: string, files: string[], d: GitDeps): Promise<string | undefined> {
+  for (const f of ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD']) {
+    if (fs.existsSync(path.resolve(repo, await git(repo, ['rev-parse', '--git-path', f], d)))) return MERGE_WORDS;
+  }
+  const dirty = await dirtyOf(repo, d);
+  if (dirty.unmerged) return MERGE_WORDS;
+  const now = [...dirty.paths].sort(), shown = [...files].sort();
+  if (now.length !== shown.length || now.some((p, i) => p !== shown[i])) return MOVED_WORDS;
+  const secret = now.filter((p) => NOT_FOR_GIT.test(p));
+  if (secret.length) return `Some of these should not go into git: ${secret.slice(0, 5).join(', ')}. Ask the AI in a chat to "add a .gitignore for secrets and node_modules", then come back.`;
+  if (!now.length) return undefined;
+  const email = await git(repo, ['config', 'user.email'], d).catch(() => '');
+  if (!email) return NAME_WORDS;
+  try {
+    await git(repo, ['add', '-A'], d);
+    await git(repo, ['commit', '-q', '-m', 'Saved by Reins before running tasks'], d);
+  } catch (e) {
+    const out = String((e as { stderr?: string }).stderr || (e as { stdout?: string }).stdout || (e as Error).message);
+    return `Could not save: ${out.trim().split(/\r?\n/).at(-1)}`;
+  }
+  return undefined;
+}
+
 /** The wave run's own branch, added last to the tasks of `addWorktrees`. Its slug holds a dot, which no task slug can. */
 export const RUN_BRANCH = { name: 'run branch', slug: '.run', playbook: '' };
 
 /** One worktree per task on a flat branch name (a/b next to a would collide) from HEAD, one at a time (git locks .git/worktrees). Each one is saved as soon as it exists. */
-export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {
+export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {
   const soFar: ParallelJobTask[] = [];
   const realRepo = fs.realpathSync.native(repo);
   for (const t of tasks) {
     const branch = `par-${id}-${t.slug}`, dir = path.join(folder, t.slug);
     await git(repo, ['worktree', 'add', '-b', branch, dir, 'HEAD'], d);
-    soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });
+    soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.prompt === undefined ? {} : { prompt: t.prompt }), ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });
     d.save({ job: { tasks: [...soFar] } }); // a failure or a kill from here on leaves no worktree off the record
     for (const f of [...IGNORED_BUT_NEEDED, ...copy, t.playbook]) {
       const from = path.join(repo, f), to = path.join(dir, f);

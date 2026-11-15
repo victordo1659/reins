@@ -111,7 +111,7 @@ export function createWave(o: {
   /** The planner is told the task, its playbook, its diff and the output. Reads fresh after the awaits: Stop all may have come. */
   const startPlanner = async (run: ParallelRow, t: ParallelJobTask, lim: { tries: number; redirects: number }, d: RunDeps) => {
     const id = run.id, fx = o.fix!, job = run.job!;
-    let playbook = '';
+    let playbook = t.prompt ?? '';
     try {
       const file = path.join(t.dir, t.playbook);
       if (t.playbook && fs.existsSync(file) && under(fs.realpathSync.native(file), fs.realpathSync.native(t.dir))) playbook = fs.readFileSync(file, 'utf8');
