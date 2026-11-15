@@ -1,12 +1,14 @@
 // Reins desktop: one window around the reins-ai server. The server's own `main` already takes `open` and `stop`,
 // so this file only decides what "open the app" means (load it in a window) and when to stop (window closed).
-import { app, BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, net, Notification, shell } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { URL } from 'node:url';
 import { pathToFileURL } from 'node:url';
 import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
@@ -17,15 +19,39 @@ if (!app.requestSingleInstanceLock()) app.quit();
 let win;
 let stop = () => {};
 const stopped = new Promise((resolve) => { stop = resolve; });
+let toast; // held until clicked or closed: a collected toast loses its click handler on Windows
+
+// One look at the newest release; a new version is told once. No download, nothing run: a click opens the page.
+async function check() {
+  try {
+    const r = await net.fetch(LATEST, { signal: globalThis.AbortSignal.timeout(5000) });
+    if (!r.ok) return;
+    const found = latestOf(await r.json());
+    if (!found || !newer(app.getVersion(), `v${found.version}`)) return;
+    const file = path.join(app.getPath('userData'), 'update.json');
+    let told;
+    try { told = JSON.parse(fs.readFileSync(file, 'utf8')).told; } catch { /* first time */ }
+    if (told === found.version) return;
+    fs.writeFileSync(file, JSON.stringify({ told: found.version }));
+    toast = new Notification({ title: `Reins ${found.version} is out`, body: 'Click to open the download page.' });
+    toast.on('click', () => { toast = undefined; shell.openExternal(found.url); });
+    toast.on('close', () => { toast = undefined; });
+    toast.show();
+  } catch { /* offline or odd answer: do nothing */ }
+}
 
 async function start() {
   const { main } = await import(pathToFileURL(path.join(here, 'stage', 'server', 'dist', 'cli.js')).href);
+  app.setAppUserModelId(APP_ID);
   win = new BrowserWindow({
     width: 1360, height: 860, minWidth: 900, minHeight: 600, show: false,
     backgroundColor: '#0f0f11', title: 'Reins', autoHideMenuBar: true,
     icon: path.join(here, 'build', 'icon.png'),
   });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    win.show();
+    if (!smoke && process.env.REINS_NO_UPDATE_CHECK !== '1') setTimeout(check, 10_000);
+  });
   // Links to other sites go to the user's browser; the window only ever shows the local server.
   const external = (url) => /^https?:/.test(url) && shell.openExternal(url);
   win.webContents.setWindowOpenHandler(({ url }) => { external(url); return { action: 'deny' }; });
