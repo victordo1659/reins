@@ -34,7 +34,7 @@ type Data = Record<string, any>;
 const data = (r: LogRow) => (r.data ?? {}) as Data;
 const first = (t: unknown) => (typeof t === 'string' ? t.split('\n').find((l) => l.trim()) ?? '' : '');
 
-const stateOf = (s: Sess): AgentState => (s.open.length > 0 || s.status === 'waiting' ? 'need' : s.status === 'running' ? 'running' : 'over');
+export const stateOf = (s: Sess): AgentState => (s.open.length > 0 || s.status === 'waiting' ? 'need' : s.status === 'running' ? 'running' : 'over');
 const RANK: Record<AgentState, number> = { need: 0, running: 1, over: 2 };
 
 function stepsOf(v: RunView): AgentRow['steps'] {
