@@ -7,7 +7,9 @@ import {
   type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Policy,
   type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
-import { askTool, driveRun, questionId, runOptions, type DriveIo, type Question } from './drive.js';
+import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
+import { USD_EPSILON } from './loop/cost.js';
+import { spentOf } from './parallel.js';
 import { contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
 import { lookOf, slugOf, type AgentStyleData } from './agents.js';
 import { editOf } from './edits.js';
@@ -19,7 +21,7 @@ import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
-import { DENY_OFF, fenceAnswer, fenceTrusts } from './approve-fence.js';
+import { DENY_CHAT, DENY_OFF, fenceAnswer, fenceTrusts } from './approve-fence.js';
 import type { FolderTrust, HostConfig } from './mods/types.js';
 import type { AutoLane, Drafts } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
@@ -99,6 +101,8 @@ export interface SessionDeps {
   };
   /** W5 plain words of a tool (G12): `provider` is the session's engine id. None: no plain words. */
   toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
+  /** W12: whether `provider`'s model (none: its default) has a price Reins can hold a limit with. None: not priced, so the chat limit is held between replies only. */
+  priced?: (provider: string, name: string | undefined) => boolean;
 }
 /** A provider's consent question: the words, and what a yes records. */
 export interface Consent {
@@ -229,6 +233,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let pendingSwitch: { from: string | undefined; to: string; fromEngine: string; fromEffort: string | undefined } | undefined;
   let run: Run | undefined;
   let runId: string | undefined;
+  // The USD budget the workflow itself carries (a playbook's own, which the user wrote): the chat limit does not hold a run that has one.
+  let ownUsd: number | undefined;
+  // `--yes` of the CLI: the rule table answers this chat's tool questions for one job (cleared when it ends).
+  let ownFence = false;
   // The host's own record of the model the run's last model step chose (the name the step gave, the label shown): kept beside the saved run, so a resume can say
   // when the session has moved on since. It is not read from the run's events: no event of a block is named here.
   let chose: Chose | undefined;
@@ -282,10 +290,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     for (const [qid, p] of [...pending]) if ((!kind || p.q.kind === kind) && (owner === undefined || (p.q.owner ?? '') === owner)) settle(qid, null, why);
   };
 
+  const fenceOn = () => deps.parallel?.approve?.(id) === 'fence' || ownFence;
   /** The owner's rule: what auto-approve or a fence answers. Tool is not here: its fence table and session rule stand. Consent, budget, usd, gate and judge are never answered. */
   const autoAnswer = (q: Question): string | undefined => {
-    if (q.human || !(store.getSession(id)!.autoApprove || deps.parallel?.approve?.(id) === 'fence')) return undefined;
-    if (q.kind === 'trust') return 'y';
+    if (q.human || !(store.getSession(id)!.autoApprove || fenceOn())) return undefined;
+    // The chat's own fence leaves a trust question (folder hooks) to the user.
+    if (q.kind === 'trust') return store.getSession(id)!.autoApprove || deps.parallel?.approve?.(id) === 'fence' ? 'y' : undefined;
     if (q.kind === 'switch') return 'switch';
     if (q.kind !== 'resume') return undefined;
     const used = store.readLog(id).filter((r) => r.type === 'answer' && r.runId === runId && (r.data as { by?: string; answer?: string }).by === 'auto' && (r.data as { answer?: string }).answer === 'resume').length;
@@ -336,7 +346,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** The io for one tool request: in a fenced run the rule table answers it, and what is off the list is refused, never a card; else the plain io. */
   const toolIo = (r: ToolRequest): DriveIo => {
-    const a = deps.parallel?.approve?.(id) === 'fence' ? fenceAnswer(r, cwd, dir) ?? DENY_OFF : undefined;
+    const a = fenceOn() ? fenceAnswer(r, cwd, dir) ?? (deps.parallel?.approve?.(id) === 'fence' ? DENY_OFF : DENY_CHAT) : undefined;
     return a === undefined ? io : { ...io, ask: (q) => ask(q, a) };
   };
 
@@ -620,9 +630,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(models ? { costBaseByModel: models } : {}),
       policy: () => fence(run?.policy() ?? PLAIN),
       pendingCards: () => (run ? run.takeCards() : queue.splice(0)),
-      // The run borrows this session, so its USD room is read here live; with no run (plain chat) there is no limit.
+      // The run borrows this session, so its USD room is read here live; the chat limit's room joins it (the less of the two) while the chat holds the job.
       usdRoom: () => {
-        const room = run?.usdRoom();
+        const own = run?.usdRoom();
+        const chat = chatRoom();
+        const room = own === undefined ? chat : chat === undefined ? own : Math.min(own, chat);
         return room === undefined ? undefined : room - debit;
       },
     });
@@ -640,9 +652,52 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** A parallel run's session writes only inside its folder; any other session keeps its policy object as it is. */
   const fence = (p: Policy): Policy => (deps.parallel?.fenced(id) ? { ...p, inside: true } : p);
   /** Refuses a new model call once the parallel run's cap is reached (not in `call()`: a refusal after a compaction would drop its cost from the turn's sum). */
-  const capCheck = () => {
+  const capCheck = (): Promise<void> | undefined => {
     const w = deps.parallel?.capWords(id);
     if (w) throw new Error(w);
+    // No question: undefined, not a promise, so a caller that does not await it keeps its timing (a Stop that lands while the engine opens).
+    const left = chatLeft();
+    return left === undefined || left > USD_EPSILON ? undefined : askCap();
+  };
+  const askCap = async () => {
+    for (;;) {
+      const left = chatLeft();
+      if (left === undefined || left > USD_EPSILON) return;
+      const cap = chatCap();
+      const spent = cap - left;
+      const a = await ask({
+        id: questionId(), kind: 'usd', prompt: 'allow $<amount> more / stop',
+        detail: `This chat has spent $${spent.toFixed(2)} of its $${cap.toFixed(2)} limit, so Reins paused before the next AI call.`,
+      });
+      const ans = a === null ? undefined : parseAnswer('usd', a);   // no answer is a stop
+      if (ans?.t === 'allowUsd') {
+        // N more from now, as the run's own "allow more" (an overshoot is counted: $2.40 spent of $2.00, allow $1, leaves $1).
+        log('settings', { capUsd: Math.round((Math.max(cap, spent) + ans.usd) * 1e6) / 1e6 });
+        return;
+      }
+      if (ans?.t === 'invalid') { io.say(ans.hint); continue; }
+      if (run) void run.stop();   // before the throw, so the run does not follow with its own resume / stop question
+      throw new Error(`Stopped at this chat's $${cap.toFixed(2)} limit. Send a message and answer allow $<amount> more to go on.`);
+    }
+  };
+  /** The chat's own dollar limit: the newest `settings` row's `capUsd`, else the setting. 0 is none. */
+  const chatCap = (): number => {
+    const row = store.readLog(id).reverse().find((r) => r.type === 'settings' && typeof (r.data as { capUsd?: unknown } | null)?.capUsd === 'number');
+    return row ? (row.data as { capUsd: number }).capUsd : readSetting(store, 'chatCapUsd');
+  };
+  /** Held by the chat limit: not a parallel task (its run's cap), and not a run that carries its own USD budget (the user wrote that one). */
+  const chatHeld = () => !deps.parallel?.fenced(id) && (run === undefined || ownUsd === undefined);
+  // ponytail: reads the whole log per call; keep a running sum if long chats make it slow.
+  const chatLeft = (): number | undefined => {
+    const cap = chatHeld() ? chatCap() : 0;
+    return cap > 0 ? cap - spentOf(store.readLog(id)).usd : undefined;
+  };
+  /** What Reins' own loop gets between model calls: only with a known spend and a priced model, else the loop would refuse by its own rules (no price, spend unknown). */
+  const chatRoom = (): number | undefined => {
+    const left = chatLeft();
+    if (left === undefined || spentOf(store.readLog(id)).unknown) return undefined;
+    const cur = store.getSession(id)!;
+    return deps.priced?.(cur.engine, cur.model ?? undefined) === true ? left : undefined;
   };
   const ensureEngine = (): Promise<EngineSession | undefined> => {
     dropIfStale();
@@ -661,7 +716,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // ponytail: the subagent runs on its block's model, else the session's; its guard refusals count in the receipt but not on its chip (run `refusal` rows are not in the session log, :43).
   /** A subagent's own engine (D): its model, its own hook server, and its text, reasoning and tools kept as engine rows with its `step` (never usage or cost: they measure the parent's context). */
   async function openSubagent(o: SubagentOpen): Promise<SubagentOpened> {
-    capCheck();
+    await capCheck();
     const cur = store.getSession(id)!;
     // The step's `provider:model`, on its own provider; a provider that is gone, has no key or cannot take the step pauses the step with the words.
     const r = resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: cur.effort ?? undefined }, o);
@@ -695,7 +750,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const session: EngineSession = {
       sessionId: s.sessionId,
       async turn(text) {
-        capCheck(); // a track keeps this session across turns
+        await capCheck(); // a track keeps this session across turns
         let sent = text;
         if (deps.memory) {
           const m = await withMemory({ sessionId: id, cwd, owner: o.step, ...(started !== undefined ? { agent: started } : {}), ...(runId !== undefined ? { runId } : {}), step: o.step, ...(o.asks !== undefined ? { track: o.step } : {}), text, fresh: memFirst });
@@ -758,7 +813,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** Compresses first when the known context is at or over autoCompressAt of the window; the reply's cost then includes the compaction's. */
   // ponytail: the window is the stream's (the usage row's); a model whose window is only in the catalog never auto-compresses; the compaction's cost is added to the reply it preceded.
   async function turnWithAutoCompress(text: string): Promise<TurnResult> {
-    capCheck();
+    const held = capCheck();
+    if (held) await held;   // awaited only when it asked: `await undefined` would give a Stop a turn to land before the engine's opening is marked
     const s = await ensureEngine(); // the check needs s.compact
     if (!s) { notSent = true; return { text: '', events: [] }; } // a Stop landed while the engine opened
     let pre: TurnResult | undefined;
@@ -864,7 +920,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     get sessionId() { return live?.sessionId ?? store.getSession(id)?.engineSessionId ?? ''; },
     turn: turnWithAutoCompress,
     async compact() {
-      capCheck();
+      await capCheck();
       const s = await ensureEngine();
       if (s && !s.compact) throw new Error('This provider cannot compress.'); // a healthy process: no markDead, no undoSwitch
       return call(compactCall);
@@ -975,6 +1031,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     rid: string, wf: Workflow, resolveBlock: (name: string) => Workflow | undefined, make: (o: RunOptions) => Run,
   ): Promise<string | undefined> {
     runId = rid;
+    ownUsd = wf.budget.usd;
     const opts = runOptions(io, {
       workflow: wf, engine: getEngine(), cwd, resolveBlock, session: lent, switchModel: runSwitch, setReasoning: runReasoning, openSubagent,
       ...(deps.env ? { env: deps.env } : {}),
@@ -1004,6 +1061,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cards = out.result === 'detached' ? [] : r.takeCards();
     run = undefined;
     runId = undefined;
+    ownUsd = undefined;
     if (out.result === 'detached') {
       log('run_detached', out.error ? { error: out.error } : {}, rid);
       unsent();
@@ -1039,7 +1097,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const a = await ask({
       id: questionId(), kind: 'trust', detail: cmds.join('\n'),
       prompt: 'This playbook runs the commands below on your machine. Trust it? [y / n]',
-    }, deps.parallel?.approve?.(id) === 'fence' && fenceTrusts(cmds, cwd, dir) ? 'y' : undefined);
+    }, fenceOn() && fenceTrusts(cmds, cwd, dir) ? 'y' : undefined);
     if (a === null || !/^(y|yes)$/i.test(a)) {
       log('note', { text: stopping ? 'The session was stopped before the playbook started.' : 'The playbook is not trusted, so it did not run.' });
       unsent();
@@ -1201,6 +1259,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         busy = false;
         run = undefined;
         runId = undefined;
+        ownUsd = undefined;
+        ownFence = false;
         closeQuestions('the work ended');
         refresh();
         try { deps.auto?.idle({ sessionId: id, cwd, provider: store.getSession(id)!.engine, fenced: !!deps.parallel?.fenced(id), log: (t, d) => log(t, d) }); } catch { /* automatic memory never breaks a session */ }
@@ -1353,7 +1413,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    * `estimate` and `label` describe the target model (the server knows the provider's prices; the session does not).
    * A model switch retires the process; the next reply opens `--resume <same id>` on the new model (F1).
    */
-  function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string }): Ack {
+  function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {
     const from = store.getSession(id)!.model;
     // `provider`: the provider the model is on, when it is not the session's own. A model of the same name on another provider is still a switch.
     const moving = p.provider !== undefined && p.provider !== store.getSession(id)!.engine;
@@ -1382,10 +1442,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (check && 'refuse' in check) return conflict(check.refuse);
     }
     const patch = { ...(p.autoApprove !== undefined ? { autoApprove: p.autoApprove } : {}), ...(p.title !== undefined ? { title: p.title } : {}) };
-    if (Object.keys(patch).length) {
-      store.updateSession(id, patch);
-      log('settings', patch);
-    }
+    if (Object.keys(patch).length) store.updateSession(id, patch);
+    // The chat's own limit has no column: the row is the record (the newest one wins, `chatCap`).
+    const logged = { ...patch, ...(p.capUsd !== undefined ? { capUsd: p.capUsd } : {}) };
+    if (Object.keys(logged).length) log('settings', logged);
+    if (p.approve === 'fence') ownFence = true;
     if (leveling) applyEffort(p.effort!, p.effortLabel ?? p.effort!);
     if (switching) {
       const to = p.model!;
@@ -1461,6 +1522,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     id,
     info: () => store.getSession(id)!,
     status: () => status,
+    /** The questions open now (what the CLI's status and the chat view show). */
+    open: () => [...pending.values()].map(({ q }) => ({ id: q.id, kind: q.kind, prompt: q.prompt, ...(q.plain !== undefined ? { plain: q.plain } : {}) })),
     message, card, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose,
     /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
     question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),

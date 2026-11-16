@@ -14,6 +14,7 @@ import type { Redactor } from './secrets.js';
 import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
 import { servedKinds } from './mods/kinds-view.js';
+import { priceOf } from './loop/cost.js';
 import type { LoadedMod, MemoryFactory, Mods, Protocol, ProviderManifest, Runner, SendWithKey } from './mods/types.js';
 import { activeMemory, createMemory, memoryHost } from './memory.js';
 import { createDrafts } from './drafts.js';
@@ -90,7 +91,9 @@ export interface ServerOptions {
   /** W6: the automatic memory lanes (job notes, rules and facts). Absent: none (tests). Needs `memory`. */
   autoMemory?: boolean;
 }
-export interface Server { port: number; token: string; url: string; close(): Promise<void> }
+/** What holds a server open: chats at work (`running`, or `waiting` on a question) and the streams the app or a client has open. */
+export interface Active { busy: Array<{ id: string; title: string; status: 'running' | 'waiting' }>; watchers: number }
+export interface Server { port: number; token: string; url: string; close(): Promise<void>; active(): Active }
 
 /** A provider's models in the picker, with what it needs: `installed` (a key is set), `needs-key`, or `keyless`. `consent`: a yes is recorded for its current address (only for a provider Reins sends to). */
 export interface ProviderGroup { id: string; label: string; status: 'installed' | 'needs-key' | 'keyless'; consent?: 'granted' | 'needed'; models: PickerModel[] }
@@ -106,13 +109,13 @@ const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
 const TEMPLATE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
   text?: unknown; tags?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -145,8 +148,10 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
   },
   answer: (s, b) => (str(b.questionId) && str(b.answer) ? fromAck(s.answer(b.questionId, b.answer)) : fail(400, 'questionId and answer must be strings.')),
   settings: (s, b, { store, describe, describeEffort, installed }) => {
-    const { autoApprove, title, model, effort } = b;
+    const { autoApprove, title, model, effort, capUsd, approve } = b;
     if (autoApprove !== undefined && typeof autoApprove !== 'boolean') return fail(400, 'autoApprove must be a boolean.');
+    if (capUsd !== undefined && !(typeof capUsd === 'number' && Number.isFinite(capUsd) && capUsd > 0)) return fail(400, 'capUsd must be a dollar amount over 0.');
+    if (approve !== undefined && approve !== 'fence') return fail(400, 'approve must be fence.');
     if (title !== undefined && !str(title)) return fail(400, 'title must be a string.');
     if (model !== undefined && !str(model)) return fail(400, 'model must be a string.');
     if (str(model) && (model.length > 400 || [...model].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f))) return fail(400, 'model must be a short name with no control characters.');
@@ -171,6 +176,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
     }
     return fromAck(s.settings({
       ...(autoApprove !== undefined ? { autoApprove } : {}), ...(title !== undefined ? { title } : {}),
+      ...(capUsd !== undefined ? { capUsd } : {}), ...(approve !== undefined ? { approve } : {}),
       ...(model !== undefined ? { model: named ? named.model : model, ...(named ? { provider: named.provider } : {}), ...target } : {}),
       ...(str(effort) ? { effort, effortLabel: level!.label } : {}),
     }));
@@ -257,6 +263,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const token = randomBytes(32).toString('hex');
   const sessions = new Map<string, Session>();
   const subs = new Set<(row: LogRow) => void>();
+  // The streams open now (the app, a CLI): `subs` always holds the server's own wave-lane subscriber, so it cannot be the count.
+  let watchers = 0;
   // One copy of the rule: the header's switch and a run's model step both read the list and the estimate here.
   const describeModel: DescribeModel = (engine, model, used) => {
     const provider = providers.find((p) => p.id === engine);
@@ -379,6 +387,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   if (memory) deps.memory = memory;
   deps.drafts = drafts;
   deps.safety = safety;
+  // The chat limit reaches Reins' own loop only for a model with a price (the loop refuses a limit it cannot hold).
+  deps.priced = (provider, named) => {
+    const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
+    const name = named ?? man?.defaultModel;
+    return !!man && name !== undefined && !!priceOf(man, name);
+  };
   // The lanes: built only when asked for and a memory service exists. Each pass is nobody's reply to wait for (`SessionDeps.auto`).
   let said: AutoMemory | undefined;
   let lanes: AutoLane[] = [];
@@ -423,7 +437,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const r = s.info();
     return {
       id: r.id, cwd: r.cwd, engine: r.engine, model: r.model, effort: r.effort, title: r.title,
-      autoApprove: r.autoApprove, createdAt: r.createdAt, updatedAt: r.updatedAt, status: s.status(),
+      autoApprove: r.autoApprove, createdAt: r.createdAt, updatedAt: r.updatedAt, status: s.status(), open: s.open(),
     };
   };
   // The picker's view of one session (spec 9.1, 9.3, 9.4): its provider's status, `provider:model`, and where it may switch.
@@ -620,7 +634,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if ('error' in checked) return fail(400, checked.error);
       if (o.redactor?.has(JSON.stringify(checked.value))) return fail(400, KEY_IN_IDENTITY);
       // ponytail: one lockfile rule; add yarn, pnpm and others when asked.
-      return ok({ repo: r.repo, spec: checked.value, dirty: (await dirtyOf(r.repo, noSave)).paths, ...(fs.existsSync(path.join(r.repo, 'package-lock.json')) ? { install: 'npm ci' } : {}) });
+      // The check the run will use: the folder's saved one (a saved "no check" is none), else the one found. One rule for the app and the CLI; no open chat is needed.
+      const saved = savedCheck(b.cwd as string);
+      const check = saved ? saved.command : detectCheck(b.cwd as string, checkMods())?.command;
+      return ok({ repo: r.repo, spec: checked.value, dirty: (await dirtyOf(r.repo, noSave)).paths, ...(check !== undefined ? { check } : {}), ...(fs.existsSync(path.join(r.repo, 'package-lock.json')) ? { install: 'npm ci' } : {}) });
     }
     let text: string;
     try {
@@ -1230,6 +1247,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok({
         'restore.on': readSetting(o.store, 'restore.on'), 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip,
         'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
+        chatCapUsd: readSetting(o.store, 'chatCapUsd'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
@@ -1426,15 +1444,19 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const n = Number(part.slice(i + 1));
       if (i > 0 && Number.isInteger(n) && n >= 0) after.set(part.slice(0, i), n);
     }
+    // `only`: the chats a client (the CLI) started; without it every chat's rows come, as the app reads them.
+    const asked = url.searchParams.get('only');
+    const only = asked === null ? undefined : new Set(asked.split(',').filter(Boolean));
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     res.flushHeaders();
-    const write = (row: LogRow) => { res.write(`data: ${JSON.stringify(row)}\n\n`); };
+    const write = (row: LogRow) => { if (!only || only.has(row.sessionId)) res.write(`data: ${JSON.stringify(row)}\n\n`); };
     // Replay and subscribe in one tick, so no row can fall between the two.
     for (const id of sessions.keys()) for (const row of o.store.readLog(id, after.get(id) ?? 0)) write(row);
     res.write('event: replay_done\ndata: {}\n\n');
     subs.add(write);
+    watchers++;
     const beat = setInterval(() => res.write(': heartbeat\n\n'), o.heartbeatMs ?? 15_000);
-    req.on('close', () => { clearInterval(beat); subs.delete(write); });
+    req.on('close', () => { clearInterval(beat); subs.delete(write); watchers--; });
   }
 
   // The one place a JSON reply leaves: whatever a route built (a workflow's text, a thrown error's words, a file name) is run through the
@@ -1521,5 +1543,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     throw e;
   }
   void catalog?.refresh(); // once at start; the disk copy is served meanwhile
-  return { port, token, url: `${origin}/#token=${token}`, close };
+  const active = (): Active => ({
+    busy: [...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : []; }),
+    watchers,
+  });
+  return { port, token, url: `${origin}/#token=${token}`, close, active };
 }
