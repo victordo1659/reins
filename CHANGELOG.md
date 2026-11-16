@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Command line for everyone (W12): `reins "<prompt>"` (or `reins ask "<prompt>"`) does one job in the current folder, in the terminal. `reins history` lists the jobs that changed files, `reins undo [<id>]` puts a job's files back, `reins parallel <tasks.txt>` runs one task per line on its own copy, `reins status` shows what is running and what needs you. They talk to the one Reins server; when none runs, the command starts one and closes it when it is done. Without a terminal Reins never waits: it says no to what it would ask and prints what it answered.
+- A dollar limit for every chat (W12): a chat stops at $2 (Settings > Safety, `0` means no limit) and asks `allow $<amount> more / stop` before the next AI call. `reins ask --cap <usd>` sets it for one chat. The reply in progress finishes, so the total can go a little over. `reins run` is outside it.
+- `reins ask --yes` (W12): says yes to file edits in the folder and to a short list of check commands (npx vitest run, npx eslint, npm run lint, npm run typecheck, git status, diff and log) for that one job; everything else is refused.
+
 ## 0.2.0
 
 - Notifications (W11): the app tells you when an AI needs you, when a job ends (`Done` or `Failed: <reason>`) and when a run ends, one note per chat each time. The desktop app asks for permission itself; in a browser a line offers it after your first message.

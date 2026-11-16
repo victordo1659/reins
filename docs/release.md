@@ -61,6 +61,31 @@ Notes:
 - Then download the installer in a private browser window, install it, and confirm it starts. Record the size, both checks and the SmartScreen screen.
 - The `desktop-linux` CI job must be green on the merge request: it packs the app and so proves `update.mjs` is in it.
 
+## npm package (reins-ai)
+
+Needs the owner at the machine for `npm login` and the one-time code. Run after the build and tests of the steps above pass, in PowerShell 5.1 at the repo root of the release commit. `X.Y.Z` as above. The steps pack once, smoke-test that tarball from a clean folder, and publish those same bytes (prepack does not run again).
+
+```powershell
+npm whoami; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$tmp = Join-Path $env:TEMP 'reins-publish'; Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $tmp | Out-Null
+npm pack --pack-destination $tmp -w packages/server; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$repo = (Get-Location).Path
+Push-Location $tmp
+npm init -y; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+npm i -g --prefix "$tmp\g" "$tmp\reins-ai-X.Y.Z.tgz"; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$cli = "$tmp\g\node_modules\reins-ai\dist\cli.js"
+node $cli --version; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+node "$repo\scripts\packed-smoke.mjs" $cli "$repo\packages\server\test\fake-claude.mjs"; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Pop-Location
+npm publish "$tmp\reins-ai-X.Y.Z.tgz" --access public; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+npm view reins-ai version
+```
+
+- `npm whoami` must print the owner's npm name; if it fails, the owner runs `npm login` first. With 2FA, add `--otp <code>` to `npm publish`.
+- `npm view` must print `X.Y.Z`.
+- Before the publish, remove from `README.md` any sentence that says the npm package is older: prepack copies the README into the package.
+- Ask the owner before `npm publish`, `git push` and `git tag`.
+
 ## SmartScreen note for the release notes
 
 Paste this into every release's notes:

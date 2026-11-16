@@ -3,8 +3,8 @@
 **Let the AI code without fear.** Reins lets an AI work in a folder on your computer. You watch each step, see every change, and can put files back.
 
 - **Undo.** Before each job, Reins saves your project folder. Put it back with one click, even after commands. It does not cover the contents of git-ignored files, `node_modules/` (by default), files outside the folder, folders over 20,000 files (changeable in Settings), a job whose save takes over 30 seconds, saves older than 14 days, or parallel tasks (they work on copies).
-- **Cost.** The cost is always shown. A run can have a dollar limit and a turn limit: it pauses at the dollar limit and stops at the turn limit, and the model call in progress finishes, so the total can go a little over. A plain chat has no dollar limit.
-- **Asking.** Reins asks before it runs a shell command. The exceptions: Auto-approve is on; the commands of a playbook you trusted once; and the tests of a "run several tasks" job (anything else there is refused).
+- **Cost.** The cost is always shown. Every chat stops at a dollar limit ($2 unless you change it in Settings > Safety) and asks before it spends more; a run can have its own limit. The reply in progress finishes, so the total can go a little over.
+- **Asking.** Reins asks before it runs a shell command. The exceptions: Auto-approve is on; the commands of a playbook you trusted once; the tests of a "run several tasks" job (anything else there is refused); and the check commands of `reins --yes`.
 
 ## Install
 
@@ -86,16 +86,28 @@ Reins checks a playbook before it runs (unknown steps, bad globs, dead wires, un
 ## Command line
 
 ```
-reins                           start the app
-reins run <file>                run a playbook in the terminal
-  --engine claude  --model <m>  --effort <e>  --yes
-reins run --resume <runId>      pick a run back up
-reins check <file>              validate a playbook
-reins print <file> [--write]    print it in standard form
-reins doctor                    check Node, SQLite and Claude Code
-reins --version                 print the version
-reins serve [--port <n>]        the local server, without opening a browser
+reins                          open the app
+reins "fix the failing test"   one job in this folder, in the terminal
+reins ask "<prompt>"           the same; use it for a one-word prompt or one that starts with a command word
+  --yes        say yes to file edits here and to a short list of check commands; refuse the rest
+  --cap <usd>  this chat's dollar limit (default: Settings > Safety, $2)
+reins history                  jobs with changes in this folder
+reins undo [<id>]              put the files of a job back (the newest by default)
+reins parallel <tasks.txt>     one task per line, each on its own copy, merged after its check
+reins status                   what is running and what needs you
+reins run <file>               run a playbook file
+  --provider <id>  --model <m>  --effort <e>  --yes
+reins run --resume <runId>     pick a playbook run back up
+reins check <file>             validate a playbook
+reins print <file> [--write]   print it in standard form
+reins doctor [--no-probe]      check Node, SQLite and your AI
+reins --version                print the version
+reins serve [--port <n>]       the local server, without opening a browser
 ```
+
+- Without a terminal (a pipe, CI) Reins never waits: it says no to what it would ask and prints what it answered.
+- With the app open, jobs started here show on its Agents board.
+- A chat stops at its dollar limit and asks before it spends more.
 
 ## Safety
 
@@ -105,7 +117,6 @@ reins serve [--port <n>]        the local server, without opening a browser
 
 ## Limits
 
-- Plain chat has no dollar limit. Runs have one.
 - A task started from "run several tasks" runs under a budget of 20 turns and 30 minutes. A longer task stops and waits for Resume all.
 - Run several tasks at once needs a git project and a git name set up.
 - The Windows app is unsigned. There is no macOS or Linux download in this release.

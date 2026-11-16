@@ -76,6 +76,7 @@ test-linux:
     - npm i -g --prefix "$RUNNER_TEMP/g" ./reins-ai-*.tgz
     - CLI="$(find "$RUNNER_TEMP/g" -path '*node_modules/reins-ai/dist/cli.js' | head -1)"; test -n "$CLI"
     - node "$CLI" check "$CI_PROJECT_DIR/examples/bug-fix.reins.md"
+    - node "$CI_PROJECT_DIR/scripts/packed-smoke.mjs" "$CLI" "$CI_PROJECT_DIR/packages/server/test/fake-claude.mjs"
 
 test-windows:
   extends: .windows
@@ -101,6 +102,7 @@ test-windows:
     - if ($cli.Count -lt 1) { throw 'reins-ai cli.js not found' }
     - $cliPath = $cli[0].FullName
     - node $cliPath check "$env:CI_PROJECT_DIR\examples\bug-fix.reins.md"; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - node "$env:CI_PROJECT_DIR\scripts\packed-smoke.mjs" $cliPath "$env:CI_PROJECT_DIR\packages\server\test\fake-claude.mjs"; if ($LASTEXITCODE) { exit $LASTEXITCODE }
     - Pop-Location
 
 test-macos:
@@ -128,7 +130,7 @@ desktop-linux:
   timeout: 45m
   rules: &desktop-rules
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: ["desktop/**/*", packages/server/src/cli.ts, .gitlab-ci.yml]
+      changes: ["desktop/**/*", packages/server/src/cli.ts, "packages/server/src/cli/**/*", "packages/server/src/cli-*.ts", .gitlab-ci.yml]
     - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_REF_PROTECTED == "true"
   before_script:
     - apt-get update
@@ -148,7 +150,7 @@ desktop-windows:
   timeout: 45m
   rules:
     - if: $RUN_WINDOWS == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: ["desktop/**/*", packages/server/src/cli.ts, .gitlab-ci.yml]
+      changes: ["desktop/**/*", packages/server/src/cli.ts, "packages/server/src/cli/**/*", "packages/server/src/cli-*.ts", .gitlab-ci.yml]
     - if: $RUN_WINDOWS == "true" && $CI_PIPELINE_SOURCE == "web"
   script:
     - $env:RUNNER_TEMP = Join-Path $env:TEMP 'reins-ci'
