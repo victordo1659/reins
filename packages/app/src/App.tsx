@@ -22,13 +22,13 @@ import { Rail } from './Rail.js';
 import { Agents, AgentsSide } from './AgentBoard.js';
 import { ParallelGroup } from './ParallelGroup.js';
 import { Pop } from './Pop.js';
-import { agentRows, summary, type AgentFilter } from './agents.js';
+import { agentRows, stateOf, summary, type AgentFilter } from './agents.js';
 import { Activity, type Side } from './Activity.js';
 import { StatusBar } from './StatusBar.js';
 import { CommandBox } from './CommandBox.js';
 import { stepHook, type Cmd } from './commandBar.js';
 import { KINDS } from './canvasKinds.js';
-import { changes, failedNotes, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
+import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
 import { newEntry, readView, withoutSet, writeView } from './viewHash.js';
 import './folder-wait.css';
@@ -82,18 +82,27 @@ export function App() {
 
   // Notifications: opt-in, asked for on the click only. Where the browser has none, or the page is not a secure context, the bell is not drawn.
   const canNotify = typeof Notification !== 'undefined' && window.isSecureContext;
-  const [notifyOn, setNotifyOn] = useState(() => canNotify && localStorage.getItem(NOTIFY_KEY) === '1' && Notification.permission === 'granted');
+  // On when chosen; the desktop app is on by default (stored is null) once the permission is granted.
+  const [notifyOn, setNotifyOn] = useState(() => { const stored = canNotify ? localStorage.getItem(NOTIFY_KEY) : null; return canNotify && Notification.permission === 'granted' && (stored === '1' || (stored === null && isDesktop(navigator.userAgent))); });
+  const [offer, setOffer] = useState(false);   // the one-line ask for the browser, shown at the first send
+  const offered = useRef(false);
   const notifyRef = useRef(notifyOn);
   notifyRef.current = notifyOn;
   const selectRef = useRef<(id: string) => void>(() => {});   // the latest select, for a click on a notification
   const tell = (notes: () => Note[]) => {
     if (!shouldNotify({ enabled: notifyRef.current, supported: canNotify, granted: canNotify && Notification.permission === 'granted', focused: document.hasFocus() })) return;
     for (const n of notes()) {
-      const note = new Notification(n.title, { body: n.body, tag: n.sessionId });
+      const note = new Notification(n.title, { body: n.body, tag: n.sessionId, silent: true });
       note.onclick = () => { window.focus(); selectRef.current(n.sessionId); note.close(); };
     }
   };
-  const commit = (next: State) => { tell(() => changes(stRef.current, next)); stRef.current = next; setSt(next); };
+  // The first message the user sends in this page load, with nothing decided yet: offer the alert once (the browser only; the desktop app has it on).
+  const firstSend = (prev: State, next: State) => next.replayed && Object.values(next.sessions).some((s) => { const was = prev.sessions[s.id]; return !!was && s.rows.some((r) => r.seq > was.lastSeq && r.type === 'message' && (r.data as { role?: string } | undefined)?.role === 'user'); });
+  const commit = (next: State) => {
+    tell(() => changes(stRef.current, next));
+    if (!offered.current && canNotify && localStorage.getItem(NOTIFY_KEY) === null && !isDesktop(navigator.userAgent) && firstSend(stRef.current, next)) { offered.current = true; setOffer(true); }
+    stRef.current = next; setSt(next);
+  };
   const toggleNotify = async () => {
     if (notifyOn) { localStorage.setItem(NOTIFY_KEY, '0'); setNotifyOn(false); return; }
     const ok = (Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission) === 'granted';
@@ -403,7 +412,7 @@ export function App() {
   return (
     <div className={lone ? 'shell lone' : 'shell'}>
       <Activity side={settings ? undefined : side} settings={settings !== null} theme={theme}
-        needs={Object.values(st.sessions).some((s) => s.status === 'waiting' || s.open.length > 0)}
+        needs={Object.values(st.sessions).some((s) => stateOf(s) === 'need')}
         onSide={goSide}
         onSettings={() => openSettings()}
         onTheme={flip} />
@@ -453,7 +462,7 @@ export function App() {
       ) : (
         <main className="chat empty"><p className="hint">Select a chat.</p></main>
       )}
-      <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} />
+      <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
       {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
       {notice && <div className="toast" role="alert">{notice}</div>}

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
-import { changes, shouldNotify } from '../src/notify.js';
+import { changes, isDesktop, shouldNotify } from '../src/notify.js';
 import { finishReplay, initial, reduceAll } from '../src/state.js';
 
 let seq = 0;
@@ -34,6 +34,68 @@ describe('changes', () => {
     const prev = base();
     const next = then(prev, row('status', { status: 'waiting' }));
     expect(changes(prev, next)).toEqual([]);
+  });
+
+  it('an open question on a running session is one note', () => {
+    const prev = then(live(), row('status', { status: 'running' }));
+    const next = then(prev, row('question', { id: 'q1', kind: 'tool', prompt: 'Wants to run npm test' }));
+    expect(changes(prev, next)).toEqual([{ sessionId: 's1', title: 'Refactor the rail', body: 'Needs you' }]);
+  });
+
+  it('a plain job going from running to idle says Done', () => {
+    const prev = then(live(), row('message', { role: 'user', text: 'hi' }), row('status', { status: 'running' }));
+    const next = then(prev, row('turn_ended', { cost: 0.1 }), row('status', { status: 'idle' }));
+    expect(changes(prev, next)).toEqual([{ sessionId: 's1', title: 'Refactor the rail', body: 'Done' }]);
+  });
+
+  it('a plain job that failed says Failed, with the error cut to 120 characters', () => {
+    const prev = then(live(), row('message', { role: 'user', text: 'hi' }), row('status', { status: 'running' }));
+    const next = then(prev, row('turn_failed', { error: 'x'.repeat(300) }), row('status', { status: 'idle' }));
+    expect(changes(prev, next)).toEqual([{ sessionId: 's1', title: 'Refactor the rail', body: `Failed: ${'x'.repeat(120)}` }]);
+  });
+
+  it('a turn_failed then turn_ended (paid compaction) still says Failed', () => {
+    const prev = then(live(), row('message', { role: 'user', text: 'hi' }), row('status', { status: 'running' }));
+    const next = then(prev, row('turn_failed', { error: 'boom' }), row('turn_ended', { cost: 0.2 }), row('status', { status: 'idle' }));
+    expect(changes(prev, next)).toEqual([{ sessionId: 's1', title: 'Refactor the rail', body: 'Failed: boom' }]);
+  });
+
+  it('an old failure before the last message does not make a later job fail', () => {
+    const prev = then(live(), row('turn_failed', { error: 'old' }), row('message', { role: 'user', text: 'again' }), row('status', { status: 'running' }));
+    const next = then(prev, row('status', { status: 'idle' }));
+    expect(changes(prev, next)[0]!.body).toBe('Done');
+  });
+
+  it('a running session that becomes closed says nothing', () => {
+    const prev = then(live(), row('status', { status: 'running' }));
+    expect(changes(prev, then(prev, row('status', { status: 'closed' })))).toEqual([]);
+  });
+
+  it('a plain job after an ended run says Done, not the old run words', () => {
+    const ended = then(live(), row('run_started', { workflow: 'bug-fix', steps: [] }, 'r1'), row('run_finished', {}, 'r1'));
+    const prev = then(ended, row('message', { role: 'user', text: 'more' }), row('status', { status: 'running' }));
+    const next = then(prev, row('status', { status: 'idle' }));
+    expect(changes(prev, next)).toEqual([{ sessionId: 's1', title: 'Refactor the rail', body: 'Done' }]);
+  });
+
+  it('a playbook run that ends gives exactly one note', () => {
+    const prev = then(live(), row('run_started', { workflow: 'bug-fix', steps: [] }, 'r1'), row('status', { status: 'running' }));
+    const next = then(prev, row('run_finished', {}, 'r1'), row('status', { status: 'idle' }));
+    const notes = changes(prev, next);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.body).toMatch(/^Done/);
+  });
+
+  it('going from waiting to idle says nothing', () => {
+    const prev = then(live(), row('status', { status: 'waiting' }));
+    expect(changes(prev, then(prev, row('status', { status: 'idle' })))).toEqual([]);
+  });
+});
+
+describe('isDesktop', () => {
+  it('is true for an Electron user agent and false for Chrome', () => {
+    expect(isDesktop('Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/140.0 Electron/45.0.0 Safari/537.36')).toBe(true);
+    expect(isDesktop('Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/140.0 Safari/537.36')).toBe(false);
   });
 });
 

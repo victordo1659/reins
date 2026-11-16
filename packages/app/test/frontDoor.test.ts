@@ -97,8 +97,8 @@ describe('FrontDoor', () => {
 
   it('says what Reins is and offers the folder button and the path box', () => {
     const h = html();
-    expect(h).toContain('Reins lets an AI work in a folder on your computer.');
-    expect(h).toContain('You watch each step, see every change, and can put files back.');
+    expect(h).toContain('Let the AI code without fear.');
+    expect(h).toContain('<ul class="fd-proofs"><li>Before each job, Reins saves your project folder. Put it back with one click, even after commands.</li><li>You see the cost as it goes. Give a run a dollar limit and it pauses when the limit is reached.</li><li>It asks you before it runs a command.</li></ul>');
     expect(h).toContain('>Open a project folder</button>');
     expect(h).toContain('aria-label="Folder path"');
     expect(h).not.toContain('Recent folders');

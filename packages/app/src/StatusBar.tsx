@@ -5,6 +5,7 @@ import { ProviderBanner } from './ProviderBanner.js';
 import { busySince, statusItems, withElapsed, type StatusItem } from './shell.js';
 import type { Sess } from './state.js';
 import { useTick } from './timeChips.js';
+import './notify.css';
 import { contextWords, shownModel, usageOf, windowOf } from './usage.js';
 
 const item = (i: StatusItem) => (
@@ -13,9 +14,9 @@ const item = (i: StatusItem) => (
   </span>
 );
 
-/** `bell`: the opt-in for notifications; absent where the browser has none. `totals`: the board's numbers, shown while no session is. `problems`: gets the place for the open playbook's problem count. */
-export function StatusBar({ sess, providers, reconnecting, bell, totals, problems }: {
-  sess: Sess | undefined; providers: Provider[]; reconnecting: boolean; bell?: { on: boolean; toggle: () => void };
+/** `bell`: the opt-in for notifications; absent where the browser has none. `offer`: the one-line ask at the first send, while nothing is decided. `totals`: the board's numbers, shown while no session is. `problems`: gets the place for the open playbook's problem count. */
+export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, problems }: {
+  sess: Sess | undefined; providers: Provider[]; reconnecting: boolean; bell?: { on: boolean; toggle: () => void }; offer?: { on(): void; no(): void };
   totals?: { need: number; running: number; spentToday: number }; problems?: (el: HTMLElement | null) => void;
 }) {
   const usage = useMemo(() => (sess ? usageOf(sess.rows) : undefined), [sess?.rows, sess?.lastSeq]);
@@ -33,6 +34,7 @@ export function StatusBar({ sess, providers, reconnecting, bell, totals, problem
       {left.map(item)}
       <span ref={problems} className="problems" />
       <span className="grow" />
+      {offer && <span className="notify-offer" role="group" aria-label="Alerts">Get an alert when the AI needs you? <button onClick={offer.on}>Turn on</button><button onClick={offer.no}>No thanks</button></span>}
       {bell && <button className="ibtn bell" aria-label="Notifications" title={bell.on ? 'Notifications are on' : 'Tell me when an agent needs me or ends'} aria-pressed={bell.on} onClick={bell.toggle}><Icon name="bell" /></button>}
       {right.filter((i) => i.key !== 'model').map(item)}
       <ProviderBanner providers={providers} engine={sess?.engine} />

@@ -25,7 +25,7 @@ export interface ParallelView {
 }
 
 /** The spec the server's preview returns and start takes back. */
-export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }
+export type { RunSpec } from '@reins/server/parallel.js';
 
 export type TaskState = 'running' | 'waiting' | 'paused' | 'done';
 

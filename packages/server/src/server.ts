@@ -25,7 +25,7 @@ import { activeStyle } from './agents.js';
 import { chatMarkdown } from './chat-export.js';
 import { parallelTimings, sessionTimings } from './timings.js';
 import { createWave, isWave, settled, waitsOn, waveReport, type FixDeps } from './parallel-wave.js';
-import { addWorktrees, cleanRun, git, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, type GitDeps, type RunDeps } from './parallel-run.js';
+import { addWorktrees, cleanRun, dirtyOf, git, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, saveWork, type GitDeps, type ParallelJobTask, type RunDeps } from './parallel-run.js';
 import { filesOverlap } from './job-files.js';
 import { createJobQueue } from './job-queue.js';
 import { createSampler, realCpus } from './job-machine.js';
@@ -112,7 +112,7 @@ type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 interface Body {
   text?: unknown; tags?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; dir?: unknown; sameAsLast?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -590,7 +590,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const rid = s.status() === 'idle' ? detachedRuns(o.store.readLog(t.sessionId)).at(-1) : undefined;
       const p = rid ? undefined : unstarted(run, t);
       if (!rid && !p) return { name: t.name, result: 'nothing' };
-      const a = rid ? s.resume(rid) : s.runFile(p!);
+      const a = rid ? s.resume(rid) : p!.prompt !== undefined ? s.runPrompt(p!.prompt) : s.runFile(p!.playbook);
       return a.ok ? { name: t.name, result: 'resumed' } : { name: t.name, result: 'refused', words: a.error };
     });
     if (run.job?.runBranch) { o.store.patchParallel(run.id, { job: { halted: false } }); wave.kick(run.id); }
@@ -603,17 +603,25 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const noSave: GitDeps = { env: children, signal: stopJobs.signal };
 
   /** The repo `cwd` is in, for preview and start: the refusal, or the repo folder. */
-  async function repoFor(cwd: unknown): Promise<{ reply: Reply } | { repo: string }> {
+  async function repoFor(cwd: unknown, softNotRepo = false): Promise<{ reply: Reply } | { repo: string }> {
     if (!str(cwd) || !path.isAbsolute(cwd)) return { reply: fail(400, 'cwd must be an absolute path.') };
     let repo: string;
-    try { repo = await repoOf(cwd, noSave); } catch { return { reply: fail(400, 'This folder is not in a git repository.') }; }
+    try { repo = await repoOf(cwd, noSave); } catch { return { reply: softNotRepo ? ok({ notRepo: true }) : fail(400, 'This folder is not in a git repository.') }; }
     if (inReins(repo)) return { reply: fail(400, 'A repo under the Reins folder cannot start a run.') };
     return { repo };
   }
 
   async function previewRun(b: Body): Promise<Reply> {
-    const r = await repoFor(b.cwd);
+    if ((b.file === undefined) === (b.spec === undefined)) return fail(400, 'Give a tasks file or a spec, not both.');
+    const r = await repoFor(b.cwd, b.spec !== undefined);
     if ('reply' in r) return r.reply;
+    if (b.spec !== undefined) {
+      const checked = checkSpec(b.spec);
+      if ('error' in checked) return fail(400, checked.error);
+      if (o.redactor?.has(JSON.stringify(checked.value))) return fail(400, KEY_IN_IDENTITY);
+      // ponytail: one lockfile rule; add yarn, pnpm and others when asked.
+      return ok({ repo: r.repo, spec: checked.value, dirty: (await dirtyOf(r.repo, noSave)).paths, ...(fs.existsSync(path.join(r.repo, 'package-lock.json')) ? { install: 'npm ci' } : {}) });
+    }
     let text: string;
     try {
       if (!str(b.file) || !b.file || b.file.includes('\0')) return fail(400, 'Cannot read the tasks file.');
@@ -627,6 +635,21 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if ('error' in checked) return fail(400, checked.error);
     if (o.redactor?.has(JSON.stringify(checked.value))) return fail(400, KEY_IN_IDENTITY);
     return ok({ repo: r.repo, spec: checked.value });
+  }
+
+  /** Saves the folder's changes as one commit, for a run to start from. The list is what the user was shown; the repo is claimed so no run merges at the same time. */
+  async function saveRun(b: Body): Promise<Reply> {
+    const r = await repoFor(b.cwd);
+    if ('reply' in r) return r.reply;
+    const wide = folderWords(r.repo);
+    if (wide) return fail(400, wide);
+    if (!Array.isArray(b.files) || !b.files.every(str)) return fail(400, 'files must be a list of paths.');
+    const release = claim(r.repo);
+    if (!release) return fail(409, busyWords);
+    try {
+      const refused = await saveWork(r.repo, b.files as string[], noSave);
+      return refused ? fail(409, refused) : ok({ ok: true });
+    } finally { release(); }
   }
 
   const DIR_WORDS = 'dir must be an absolute folder outside the repo and the Reins folder.';
@@ -699,7 +722,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const made = makeSessions(tasks, picked);
     d.save({ tasks: made });
     for (const t of tasks) {
-      const a = sessions.get(made.find((m) => m.name === t.name)!.sessionId)!.runFile(t.playbook);
+      const s = sessions.get(made.find((m) => m.name === t.name)!.sessionId)!;
+      const a = t.prompt !== undefined ? s.runPrompt(t.prompt) : s.runFile(t.playbook);
       if (!a.ok) throw new Error(`task ${t.name}: ${a.error}`);
     }
     d.save({ phase: 'running' });
@@ -711,13 +735,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return !s || s.status() === 'closed' || (s.status() === 'idle' && detachedRuns(o.store.readLog(sessionId)).length === 0);
   };
 
-  /** The playbook of a task that never started (a queued task that was stopped or killed leaves no resume question and no detached run), else undefined. */
-  const unstarted = (run: Run, t: Run['tasks'][number]): string | undefined => {
+  /** The task that never started (a queued task that was stopped or killed leaves no resume question and no detached run), else undefined. */
+  const unstarted = (run: Run, t: Run['tasks'][number]): ParallelJobTask | undefined => {
     if (!run.job || !['running', 'failed', 'interrupted'].includes(run.phase ?? '')) return undefined;
     if (sessions.get(t.sessionId)?.status() !== 'idle') return undefined;
     const rows = o.store.readLog(t.sessionId);
     if (detachedRuns(rows).length || rows.some((r) => ENDED.has(r.type))) return undefined;
-    return run.job.tasks.find((x) => x.name === t.name)?.playbook;
+    return run.job.tasks.find((x) => x.name === t.name);
   };
 
   /** Out of the map means out of the rail, the replay and the API: a closed or idle session whose folder is gone and that no run lists. It can do nothing there. Its rows stay in the store. */
@@ -1150,10 +1174,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return 'fail' in r ? r.fail : create(r.b);
     }
     // One segment after /api/parallel: above `pm`, which wants a 12-digit id and an action.
-    if (req.method === 'POST' && (p === '/api/parallel/preview' || p === '/api/parallel/start')) {
+    if (req.method === 'POST' && (p === '/api/parallel/preview' || p === '/api/parallel/start' || p === '/api/parallel/save')) {
       const r = await parse(req);
       if ('fail' in r) return r.fail;
-      return p.endsWith('preview') ? previewRun(r.b) : startRun(r.b);
+      return p.endsWith('preview') ? previewRun(r.b) : p.endsWith('save') ? saveRun(r.b) : startRun(r.b);
     }
     if (req.method === 'GET' && p === '/api/jobs') return ok(queue.state());
     if (req.method === 'POST' && p === '/api/jobs/answer') {

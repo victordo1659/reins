@@ -2,6 +2,7 @@ import type { JobState } from '@reins/server/job-queue.js';
 import type { PointChoice, RestorePreview } from '@reins/server/safety-types.js';
 import type { Changes } from './changes.js';
 import type { ParallelView, RunSpec } from './parallel.js';
+import type { PlainSpec } from './parallelPlain.js';
 
 const KEY = 'reins-token';
 let token: string | null = null;
@@ -61,8 +62,12 @@ export const answerJob = (id: string, answer: 'start' | 'wait') => post('/api/jo
 export const stopAll = (id: string) => post<{ stopped: string[]; idle: string[] }>(`/api/parallel/${id}/stop`);
 export const resumeAll = (id: string) => post<{ results: unknown }>(`/api/parallel/${id}/resume`);
 export const setCap = (id: string, usd: number | null) => post(`/api/parallel/${id}/cap`, { usd });
-export const previewRun = (cwd: string, file: string) => post<{ repo: string; spec: RunSpec }>('/api/parallel/preview', { cwd, file });
-export const startRun = (cwd: string, spec: RunSpec) => post<{ id: string }>('/api/parallel/start', { cwd, spec });
+/** What a preview says: a plain folder is `notRepo`; `dirty` and `install` come only with a spec. */
+export type RunPreview = { repo: string; spec: RunSpec; dirty?: string[]; install?: string } | { notRepo: true };
+export const previewRun = (cwd: string, body: { file: string } | { spec: PlainSpec }) => post<RunPreview>('/api/parallel/preview', { cwd, ...body });
+export const startRun = (cwd: string, spec: RunSpec | PlainSpec) => post<{ id: string }>('/api/parallel/start', { cwd, spec });
+/** `files` is the list the form showed; the server refuses when the folder no longer matches it. */
+export const saveWork = (cwd: string, files: string[]) => post<{ ok: true }>('/api/parallel/save', { cwd, files });
 export const mergeRun = (id: string) => post<{ phase: 'merging' }>(`/api/parallel/${id}/merge`, {});
 export const cleanRun = (id: string) => post<{ removed: string[]; kept: Array<{ name: string; why: string }>; forgotten: boolean }>(`/api/parallel/${id}/clean`, {});
 export const stream =(after: string) => new EventSource(`/api/stream?token=${encodeURIComponent(token ?? '')}&after=${encodeURIComponent(after)}`);

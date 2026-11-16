@@ -279,7 +279,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     expect(await side.getByRole('button', { name: 'Run in parallel' }).getAttribute('title')).toBe('Split one job into tasks and run them at the same time');
     await side.getByRole('button', { name: 'Run in parallel' }).click();
     const form = page.getByRole('dialog', { name: 'Run in parallel' });
-    await form.getByRole('textbox', { name: 'Tasks file' }).waitFor();
+    await form.getByRole('textbox', { name: 'One task per line' }).waitFor();
     expect(await form.getByRole('button', { name: 'Parallel run' }).count()).toBe(0);
     // not through shot(): its theme button closes the popover
     if (process.env.SHOTS) await page.screenshot({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../docs/plan/shots/ui', `b6b-start-${await page.locator('html').getAttribute('data-theme')}.png`) });

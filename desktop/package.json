@@ -22,10 +22,10 @@
     "productName": "Reins",
     "asar": false,
     "electronLanguages": ["en-US"],
-    "files": ["main.mjs", "package.json", "stage/**"],
+    "files": ["main.mjs", "update.mjs", "package.json", "stage/**"],
     "directories": { "output": "release", "buildResources": "build" },
     "win": { "target": "nsis" },
-    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "artifactName": "Reins-Setup-${version}.${ext}" },
     "mac": { "target": "dmg", "category": "public.app-category.developer-tools" },
     "linux": { "executableName": "reins", "target": ["AppImage", "deb"], "category": "Development", "maintainer": "dat999zx" }
   }

@@ -1241,28 +1241,36 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** by marks a message Reins wrote itself (a fix request, a planner brief): it is not the user's own words. */
   function message(text: string, tags: Tag[] = [], by?: 'reins'): Ack {
-    if (closingP) return closingAck();
-    const gone = providerGone();
-    if (gone) return gone;
-    if (tags.length) {
-      if (busy) return conflict('The session is busy; tags start a new run, so wait until it is idle.');
-      const t = taggedWorkflow(text, tags);
-      if (!t.ok) {
-        return { ok: false, code: 400, error: t.error, ...(t.text ? { text: t.text } : {}), ...(t.diagnostics ? { diagnostics: t.diagnostics } : {}) };
-      }
-      // The generated workflow file would hold the key in plain text.
-      if (deps.redactor?.has(t.text)) return bad(KEY_IN_WORKFLOW);
-      begin();
-      log('message', { role: 'user', text, tags, ...(by ? { by } : {}) });
-      start(async () => {
-        const carry = await taggedRun(t);
-        if (carry) await plainLoop(carry, true);
-      });
-      return OK;
-    }
-    if (busy) { route(text, 'steer'); return OK; }
-    return startPlain(text, false, by);
+    return withTurn(() => {
+      if (tags.length) return tagged(text, tags, by);
+      if (busy) { route(text, 'steer'); return OK; }
+      return startPlain(text, false, by);
+    });
   }
+
+  /** The refusals every way of sending text shares: a closing session, a provider that is gone. */
+  const withTurn = (go: () => Ack): Ack => (closingP ? closingAck() : providerGone() ?? go());
+
+  /** The text as a one-turn run, with these tags (none for a prompt task). */
+  function tagged(text: string, tags: Tag[], by?: 'reins'): Ack {
+    if (busy) return conflict('The session is busy; tags start a new run, so wait until it is idle.');
+    const t = taggedWorkflow(text, tags);
+    if (!t.ok) {
+      return { ok: false, code: 400, error: t.error, ...(t.text ? { text: t.text } : {}), ...(t.diagnostics ? { diagnostics: t.diagnostics } : {}) };
+    }
+    // The generated workflow file would hold the key in plain text.
+    if (deps.redactor?.has(t.text)) return bad(KEY_IN_WORKFLOW);
+    begin();
+    log('message', { role: 'user', text, tags, ...(by ? { by } : {}) });
+    start(async () => {
+      const carry = await taggedRun(t);
+      if (carry) await plainLoop(carry, true);
+    });
+    return OK;
+  }
+
+  /** A parallel task's own words, run as a one-turn run: the same path as a tagged message, with no tags. */
+  const runPrompt = (text: string): Ack => withTurn(() => tagged(text, []));
 
   /** G10: runs a template as a generated run file; `task` is what the user typed. The same refusals as a tagged message. */
   function template(t: { id: string; label: string; text: string; bundled: boolean }, task: string): Ack {
@@ -1453,7 +1461,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     id,
     info: () => store.getSession(id)!,
     status: () => status,
-    message, card, answer, settings, compress, runFile, resume, close, shutdown, template, checkNow, choose,
+    message, card, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose,
     /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
     question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),
     /** Spec 9.4: `ok`, `missing` or `gone`, with the words, for the state the UI reads. */

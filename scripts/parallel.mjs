@@ -8,9 +8,9 @@
 //   run exit codes: 0 all merged, gate passed, cleaned; 1 error; 3 a card waited a minute; 4 gate failed; 5 --max-minutes reached; 6 a task not merged (nothing cleaned)
 // tasks.json: { "title": "login work", "capUsd": 5, "approve": "fence", "install": "npm ci && npm run build", "gate": "node scripts/test-affected.mjs --all --jobs 4", "gateRetry": "node scripts/test-affected.mjs --jobs 2", "reports": "docs/plan", "tasks": [{ "name": "login", "playbook": "plans/login.reins.md", "model": "claude-haiku-5-5" }], "copy": ["docs/spec.md"] }
 //   install, gate, gateRetry and reports are optional: absent means skip. The values above are this repo's.
-//   Every task needs a playbook. model and effort are optional per task; omitted, the provider default.
+//   Every task needs a playbook or a prompt. model and effort are optional per task; omitted, the provider default.
 //   start and run of a tasks file print install, gate, gateRetry and approve and ask y first; --yes skips the question. No terminal and no --yes: refused.
-//   approve "fence": safe-shaped requests are answered yes (auto: fence); git writes, installs, network, deletes and anything else stay cards. Not a sandbox: a test run executes code the agent wrote.
+//   approve "fence": safe-shaped requests are answered yes (auto: fence); anything else is refused, and the task carries on without it. Not a sandbox: a test run executes code the agent wrote.
 //   title and capUsd are optional. The app shows the tasks as one group with Stop all, Resume all and the cap.
 // Needs a running `reins serve` (its port and token are read from ~/.reins/serve.lock). Each session asks its own trust questions in the app: answer them there.
 import { existsSync, readFileSync } from 'node:fs';

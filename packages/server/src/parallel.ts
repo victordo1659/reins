@@ -98,7 +98,7 @@ export function checkBody(b: unknown): { value: ParallelBody } | { error: string
   return { value: { title: o.title, repo: o.repo, ...(o.capUsd !== undefined ? { capUsd: o.capUsd } : {}), ...(o.approve !== undefined ? { approve: 'fence' as const } : {}), tasks } };
 }
 
-export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }
+export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
 const inside = (p: unknown) => typeof p === 'string' && !!p && !/[\0:]/.test(p) && !path.isAbsolute(p) && !path.win32.isAbsolute(p) && !p.split(/[\\/]/).some((s) => /^[. ]+$/.test(s));
@@ -140,10 +140,13 @@ export function checkSpec(b: unknown): { value: RunSpec } | { error: string } {
   const slugs = new Set<string>();
   const tasks: RunSpec['tasks'] = [];
   for (const t of o.tasks as unknown[]) {
-    const { name, playbook, model, effort, needs, files } = (t && typeof t === 'object' ? t : {}) as Record<string, unknown>;
+    const { name, playbook, prompt, model, effort, needs, files } = (t && typeof t === 'object' ? t : {}) as Record<string, unknown>;
     if (typeof name !== 'string' || !name.trim()) return { error: 'each task needs a non-empty name.' };
-    if (playbook === undefined || playbook === '') return { error: `Task "${name}" has no playbook.` };
-    if (!inside(playbook)) return { error: `task ${name}: playbook must be a path inside the repo.` };
+    const byPrompt = prompt !== undefined;
+    if (byPrompt && playbook !== undefined && playbook !== '') return { error: `Task "${name}" has both a playbook and a prompt; give one.` };
+    if (byPrompt && (typeof prompt !== 'string' || !prompt.trim() || prompt.includes('\0'))) return { error: `task ${name}: prompt must be a non-empty string.` };
+    if (!byPrompt && (playbook === undefined || playbook === '')) return { error: `Task "${name}" has no playbook.` };
+    if (!byPrompt && !inside(playbook)) return { error: `task ${name}: playbook must be a path inside the repo.` };
     const s = slug(name);
     if (!s || slugs.has(s)) return { error: `Task name "${name}" is empty or repeats another once lower-cased.` };
     const bad = modelWords(name, model, effort);
@@ -155,7 +158,7 @@ export function checkSpec(b: unknown): { value: RunSpec } | { error: string } {
       if (w) return { error: `task ${name}: ${w}` };
     }
     slugs.add(s);
-    tasks.push({ name, slug: s, playbook: playbook as string, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });
+    tasks.push({ name, slug: s, playbook: byPrompt ? '' : playbook as string, ...(byPrompt ? { prompt: prompt as string } : {}), ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });
   }
   const names = new Set(tasks.map((t) => t.name));
   for (const t of tasks) {

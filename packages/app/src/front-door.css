@@ -5,6 +5,8 @@
 .fdoor button { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: 5px; padding: 4px 10px; cursor: pointer; }
 .fdoor button:disabled { opacity: .45; cursor: default; }
 .fdoor input { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: 5px; padding: 4px 8px; min-width: 18em; }
+.fdoor .fd-lead { font-size: 20px; }
+.fdoor ul.fd-proofs { gap: 6px; max-width: 34em; color: var(--t2); text-align: center; }
 .fdoor .fd-open { padding: 10px 22px; font-size: 15px; }
 .fdoor .fd-path { display: flex; align-items: center; gap: 8px; }
 .fdoor .fd-ai { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; color: var(--need); }
