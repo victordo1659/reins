@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+## 0.2.0
+
 - Notifications (W11): the app tells you when an AI needs you, when a job ends (`Done` or `Failed: <reason>`) and when a run ends, one note per chat each time. The desktop app asks for permission itself; in a browser a line offers it after your first message.
 - Run several tasks at once (W11): the Run in parallel form takes one task per line. Each task is a plain prompt, runs in its own copy, and is checked before it lands. The form fills in an install command from the lockfile and a $5 limit for all tasks together, and both can be edited.
 - Save them in git (W11): when the folder has changes that are not saved, the form lists them and one click commits them in your folder, after refusing secret-looking and oversized paths. Reins never runs `git init` and never makes up a git name.

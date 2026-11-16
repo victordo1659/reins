@@ -1,6 +1,6 @@
 {
   "name": "reins-desktop",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
   "description": "Reins as a desktop app: an Electron window around the reins-ai server.",
   "author": "dat999zx",
@@ -21,12 +21,40 @@
     "appId": "ai.reins.desktop",
     "productName": "Reins",
     "asar": false,
-    "electronLanguages": ["en-US"],
-    "files": ["main.mjs", "update.mjs", "package.json", "stage/**"],
-    "directories": { "output": "release", "buildResources": "build" },
-    "win": { "target": "nsis" },
-    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "artifactName": "Reins-Setup-${version}.${ext}" },
-    "mac": { "target": "dmg", "category": "public.app-category.developer-tools" },
-    "linux": { "executableName": "reins", "target": ["AppImage", "deb"], "category": "Development", "maintainer": "dat999zx" }
+    "electronLanguages": [
+      "en-US"
+    ],
+    "files": [
+      "main.mjs",
+      "update.mjs",
+      "package.json",
+      "stage/**"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Reins-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.developer-tools"
+    },
+    "linux": {
+      "executableName": "reins",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Development",
+      "maintainer": "dat999zx"
+    }
   }
 }
