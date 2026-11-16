@@ -55,6 +55,9 @@
       ],
       "packages/server/src/session.ts": [
         "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {"
+      ],
+      "packages/server/src/cli/ask.ts": [
+        "const set = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/settings`, { ...(cap !== undefined ? { capUsd: cap } : {}), ...(c.flags.yes === true ? { approve: 'fence' } : {}) });"
       ]
     }
   },
@@ -923,6 +926,9 @@
       ],
       "packages/server/src/session.ts": [
         "say: (text) => log('say', { text }, runId),"
+      ],
+      "packages/server/src/cli-terminal.ts": [
+        "} else if (r.type === 'say' || r.type === 'note') {"
       ]
     }
   },
@@ -1029,7 +1035,8 @@
         "if (line === '/stop') run.queueCard('Stop. The user halted the run from the terminal.', 'stop');"
       ],
       "packages/server/src/serve.ts": [
-        "stop: Promise<void>;"
+        "stop: Promise<void>;",
+        "export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open'>): Promise<Hosted> {"
       ],
       "packages/server/src/server.ts": [
         "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
@@ -1072,6 +1079,12 @@
       ],
       "packages/server/src/cli-command.ts": [
         "stop?: Promise<void>;"
+      ],
+      "packages/server/src/cli/ask.ts": [
+        "if (sid) void host.call('POST', `/api/sessions/${sid}/card`, { kind: 'stop', text: '' }).catch(() => undefined);"
+      ],
+      "packages/server/src/cli-terminal.ts": [
+        "return 'stop';"
       ]
     }
   },
