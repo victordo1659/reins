@@ -1,0 +1,91 @@
+import path from 'node:path';
+import type { CliCommand } from '../cli-command.js';
+import { checkEnvFrom, defaultProviderOf, makeEngineFrom, providerViews, sendsFromReins } from '../engines.js';
+import { parseModel } from '../models.js';
+import { missingProviderWords, resolveSubagent, runChecks } from '../run-checks.js';
+import { startRunCli } from '../run-cli.js';
+import { kindVersions } from '../drive.js';
+import { readSetting } from '../settings.js';
+import { openStore, redactingStore } from '../store.js';
+
+export const command: CliCommand = {
+  name: 'run',
+  usage: [
+    '  reins run <file> [--provider <id>] [--model <m>] [--effort <e>] [--yes]',
+    '  reins run --resume <runId>',
+  ],
+  order: 100,
+  booleans: ['yes'],
+  async run(c) {
+    const { io, flags, pos, err, mods, redactor, dir } = c;
+    if (!(pos[0] || typeof flags.resume === 'string')) return c.usage();
+    const installed = providerViews(mods);
+    const env = checkEnvFrom(mods, { env: io.env, home: dir });
+    const named = typeof flags.provider === 'string' ? flags.provider : undefined;
+    if (named !== undefined && !env.installed(named)) {
+      err(`No provider \`${named}\` is installed.`);
+      return 1;
+    }
+    const store = redactingStore(openStore(path.join(dir, 'reins.db')), redactor);
+    // A run that belongs to a chat session is resumed from the app; if that session's provider is gone, the words of spec 9.4 say why first.
+    const owner = typeof flags.resume === 'string' ? store.sessionOfRun(flags.resume) : undefined;
+    const ownerProvider = owner ? store.getSession(owner)?.engine : undefined;
+    if (ownerProvider !== undefined && !env.installed(ownerProvider)) {
+      err(missingProviderWords(ownerProvider));
+      store.close();
+      return 1;
+    }
+    const chosen = named ?? defaultProviderOf(installed, readSetting(store, 'defaultProvider'))?.id;
+    if (!chosen) {
+      err('No provider is installed.');
+      store.close();
+      return 1;
+    }
+    // `--model` is a model name like any other (spec 9.2): `<provider>:<model>` puts the run on that provider, even against `--provider`.
+    let provider = chosen;
+    let model = typeof flags.model === 'string' && flags.model ? flags.model : undefined;
+    if (model) {
+      const p = parseModel(model, chosen, env.installed);
+      if ('error' in p) {
+        err(p.error);
+        store.close();
+        return 1;
+      }
+      if (named !== undefined && p.provider !== named) err(`--model ${model} names ${p.provider}, so the run is on ${p.provider}, not ${named}.`);
+      provider = p.provider;
+      model = p.model;
+    }
+    const effort = typeof flags.effort === 'string' ? flags.effort : undefined;
+    // `reins run` asks no consent question: a provider answers only where the app already recorded the user's yes for its address.
+    const engineOf = makeEngineFrom(mods, { env: io.env, home: dir }, (id, origin) => store.hasConsent(id, origin), redactor);
+    const settings = { get maxCallsPerTurn() { return readSetting(store, 'maxCallsPerTurn'); } };
+    const h = startRunCli({
+      kinds: kindVersions(mods),
+      ...(pos[0] ? { file: pos[0] } : {}),
+      ...(typeof flags.resume === 'string' ? { resumeId: flags.resume } : {}),
+      cwd: c.cwd,
+      input: io.stdin,
+      output: io.stdout,
+      store,
+      redactor,
+      env: c.children,
+      yes: flags.yes === true,
+      fullDetail: sendsFromReins(mods, provider),
+      refuse: (w, resolveBlock) => runChecks(env, { provider, model }, w, resolveBlock),
+      makeEngine: (cb) => engineOf({ provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}), settings, ...cb }),
+      subagentEngine: (s, cb) => {
+        const r = resolveSubagent(env, { provider, model, effort }, s);
+        if ('error' in r) return r;
+        return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), fullDetail: sendsFromReins(mods, r.provider) };
+      },
+    });
+    const onSigint = () => h.sigint();
+    process.on('SIGINT', onSigint);
+    try {
+      return (await h.done).exitCode;
+    } finally {
+      process.off('SIGINT', onSigint);
+      store.close();
+    }
+  },
+};
