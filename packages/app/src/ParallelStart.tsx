@@ -1,9 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { showText } from '../../core/src/display.js';
-import { get, previewRun, saveWork, startRun } from './api.js';
+import { previewRun, saveWork, startRun } from './api.js';
 import type { RunSpec } from './parallel.js';
-import { PLAIN_CAP_USD, specFromLines } from './parallelPlain.js';
-import type { CheckInfo } from './StartPanel.js';
+import { COPY, DIRTY, NOT_REPO, PLAIN_CAP_USD, specFromLines } from './parallelPlain.js';
 import './parallel-plain.css';
 
 const usd = (n: number) => `$${n}`;
@@ -39,13 +38,7 @@ export function PreviewLines({ repo, spec }: { repo: string; spec: RunSpec }) {
   );
 }
 
-const NOT_REPO = 'Running tasks at once needs this folder to be a git project. Reins can\'t do that yet; ask the AI in a chat to "set up git and save everything".';
-const DIRTY = 'This project has changes that are not saved in git yet. Each task starts from the last save, so these would be left out.';
-const COPY = 'Each task gets its own copy of the project.';
 const SHOWN = 20;
-
-/** The check for a folder: the saved one, else the one found. A saved "no check" (no command) is no check; a 400 (no open chat there) is no check. */
-const checkOf = (c: CheckInfo): string | undefined => (c.saved ? c.saved.command : c.found?.command);
 
 /** The words that say what a run will do. Each line is true in the code that runs (spec item 2, step 3). */
 const wordsFor = (check: string | undefined, fence: boolean, install: string): string[] => [
@@ -78,16 +71,10 @@ function PlainForm({ cwd, onStarted, onError, close, other }: { cwd?: string; on
   const key = JSON.stringify(body);
 
   useEffect(() => {
-    let live = true;
-    setCheck(undefined);
-    if (dir) get<CheckInfo>(`/api/check?cwd=${encodeURIComponent(dir)}`).then((c) => { if (live) setCheck(checkOf(c)); }, () => undefined);
-    return () => { live = false; };
-  }, [dir]);
-
-  useEffect(() => {
     edited.current = false;
     filledFor.current = undefined;
     setInstall('');
+    setCheck(undefined);
   }, [dir]);
 
   useEffect(() => {
@@ -103,6 +90,8 @@ function PlainForm({ cwd, onStarted, onError, close, other }: { cwd?: string; on
           filledFor.current = dir;
           if ('spec' in r && r.install && !edited.current) setInstall(r.install);
         }
+        // the preview names the check (the saved one, else the one found): one rule for the app and the CLI
+        if ('spec' in r && r.check !== check) setCheck(r.check);
       }).catch((e) => { if (live) setProblem((e as Error).message); });
     }, 300);
     return () => { live = false; clearTimeout(t); };
