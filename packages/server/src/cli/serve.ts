@@ -1,0 +1,64 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import type { CliCommand, CliCtx } from '../cli-command.js';
+import { makeEngineFrom, probeFrom } from '../engines.js';
+import { openUrl } from '../opener.js';
+import { pickFolder } from '../picker.js';
+import { runServe, type ServeOptions } from '../serve.js';
+
+/** What `startServer` needs from the CLI: one place builds it, so every command that hosts a server serves the same one. */
+export function serveOptions(c: CliCtx): Omit<ServeOptions, 'stop' | 'open' | 'port'> {
+  const { io, mods, redactor } = c;
+  // the published package carries the UI in app/; the repo builds it into packages/app/dist
+  const appDir = ['../../app/', '../../../app/dist/'].map((u) => fileURLToPath(new URL(u, import.meta.url)))
+    .find((d) => fs.existsSync(path.join(d, 'index.html')));
+  if (!appDir) c.err('The UI is not built (run npm run build); serving the API only.');
+  const host = { env: io.env, home: c.dir };
+  return {
+    home: c.home, mods, redactor,
+    ...(appDir ? { appDir } : {}),
+    pickFolder: (signal) => pickFolder(signal, { env: c.children() }),
+    ...(io.fetch ? { fetch: io.fetch } : {}),
+    env: io.env,
+    makeEngine: (consent) => makeEngineFrom(mods, host, consent, redactor),
+    probe: (provider) => probeFrom(mods, provider, host, redactor),
+    out: c.out, err: c.err,
+  };
+}
+
+/** `reins serve` and the bare `reins` (which also opens the browser). */
+export async function serveCommand(c: CliCtx, bare: boolean): Promise<number> {
+  const { io } = c;
+  const raw = c.flags.port === undefined ? undefined : String(c.flags.port);
+  if (raw !== undefined && !(/^\d+$/.test(raw) && Number(raw) <= 65535)) {
+    c.err(`--port must be a whole number from 0 to 65535, not "${raw}".`);
+    return 1;
+  }
+  const open = io.open ?? ((url: string) => {
+    try {
+      openUrl(url, { platform: process.platform, dir: path.join(c.home, '.reins'), spawn, err: c.err, env: c.children() });
+    } catch {
+      c.err(`Open this address in your browser: ${url}`);
+    }
+  });
+  return await runServe({
+    ...serveOptions(c),
+    ...(raw !== undefined ? { port: Number(raw) } : {}),
+    ...(bare ? { open } : {}),
+    stop: io.stop ?? new Promise<void>((resolve) => {
+      process.once('SIGINT', () => resolve());
+      process.once('SIGTERM', () => resolve());
+    }),
+  });
+}
+
+export const command: CliCommand = {
+  name: 'serve',
+  usage: ['  reins serve [--port <n>]   (the local server the UI talks to; prints its address)'],
+  order: 150,
+  async run(c) {
+    return serveCommand(c, false);
+  },
+};

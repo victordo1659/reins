@@ -1,0 +1,94 @@
+import type { CliCommand, CliCtx } from '../cli-command.js';
+import { connect } from '../cli-host.js';
+import { watch } from '../cli-terminal.js';
+
+const YES_WORDS = '--yes: Reins says yes to reading and editing files in this folder and to a short list of check commands (npx vitest run, npx eslint, npm run lint, npm run typecheck, git status, diff and log). Anything else is refused and the AI carries on without it.';
+const SAVING = 'Stopping. Reins is saving the undo point first.';
+const NO_POINT = 'The last job may have no undo point.';
+
+/** Ctrl-C: the process's SIGINT unless the caller passes its own (tests). */
+const interrupts = (c: CliCtx) => c.io.onInterrupt ?? ((h: () => void) => { process.on('SIGINT', h); return () => { process.off('SIGINT', h); }; });
+
+export const command: CliCommand = {
+  name: 'ask',
+  usage: [
+    '  reins "<prompt>"                 (one job in this folder, in the terminal; reins ask "<prompt>" does the same)',
+    '    --yes        say yes to file edits here and to a short list of check commands; refuse the rest',
+    '    --cap <usd>  this chat\'s dollar limit (default: Settings > Safety)',
+  ],
+  order: 10,
+  booleans: ['yes'],
+  async run(c) {
+    const prompt = c.pos.join(' ').trim();
+    if (!prompt) return c.usage();
+    const cap = c.flags.cap === undefined ? undefined : Number(c.flags.cap);   // '' (no value) is 0
+    if (cap !== undefined && !(Number.isFinite(cap) && cap > 0)) {
+      c.err('--cap needs a dollar amount over 0, like --cap 5.');
+      return 1;
+    }
+    c.out(`Reins: working in ${c.cwd}`);
+    const host = await connect(c, { start: true });
+    if (host === 'none' || host === 'dead') return 1;
+
+    // Ctrl-C, counted per phase: while the job runs (and while it asks), then while an own host waits to close.
+    let phase: 'job' | 'release' = 'job';
+    let presses = 0;
+    let stopAsked = false;
+    let sid = '';
+    let leave: (code: number) => void = () => {};
+    const gone = new Promise<number>((resolve) => { leave = resolve; });
+    let code = 0;
+    const off = interrupts(c)(() => {
+      presses++;
+      if (phase === 'release') {
+        if (presses === 1) { c.out(SAVING); void host.close().then(() => leave(code)); } else { c.out(NO_POINT); process.exit(130); }
+        return;
+      }
+      stopAsked = true;
+      if (presses === 1) {
+        // the second Ctrl-C may close the server under this request: its failure is not news
+        if (sid) void host.call('POST', `/api/sessions/${sid}/card`, { kind: 'stop', text: '' }).catch(() => undefined);
+        c.out(host.own ? 'Stopping the job. Press Ctrl-C again to close Reins.' : 'Stopping the job. Press Ctrl-C again to leave; the job still stops and keeps its undo point.');
+      } else if (presses === 2) {
+        if (host.own) { c.out(SAVING); void host.close().then(() => leave(130)); } else void host.close().then(() => leave(130));
+      } else if (host.own) {
+        c.out(NO_POINT);
+        process.exit(130);
+      }
+    });
+    const ended = new AbortController();
+    try {
+      const made = await host.call<{ id: string; error?: string }>('POST', '/api/sessions', { cwd: c.cwd, sameAsLast: true, title: prompt.slice(0, 60) });
+      if (made.status !== 200) {
+        c.err(made.json?.error ?? 'Reins could not start a chat here.');
+        return 1;
+      }
+      sid = made.json.id;
+      if (cap !== undefined || c.flags.yes === true) {
+        const set = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/settings`, { ...(cap !== undefined ? { capUsd: cap } : {}), ...(c.flags.yes === true ? { approve: 'fence' } : {}) });
+        if (set.status !== 200) {
+          c.err(set.json?.error ?? 'Reins could not set that.');
+          return 1;
+        }
+        if (c.flags.yes === true) c.out(YES_WORDS);
+      }
+      const since = Date.now();
+      const watching = watch(host, c, [sid], { since, signal: ended.signal });
+      const sent = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/message`, { text: prompt });
+      if (sent.status !== 200) {
+        c.err(sent.json?.error ?? 'Reins could not send that.');
+        return 1;
+      }
+      const result = await Promise.race([watching, gone]);
+      if (typeof result === 'number') return result;
+      code = stopAsked ? 130 : result.last === 'turn_ended' ? 0 : 1;
+      phase = 'release';
+      presses = 0;
+      return await Promise.race([host.release().then(() => code), gone]);
+    } finally {
+      ended.abort();
+      off();
+      await host.close();
+    }
+  },
+};

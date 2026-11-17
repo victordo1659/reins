@@ -1,5 +1,6 @@
 import type { LogRow } from '@reins/server/store.js';
 import { showText } from '../../core/src/display.js';
+import { agentState } from '../../server/src/agent-state.js';
 import { viewOf } from './canvasKinds.js';
 import { glyphOf, type IconName } from './icons.js';
 import { liveLines, type LogLine } from './liveLog.js';
@@ -34,7 +35,7 @@ type Data = Record<string, any>;
 const data = (r: LogRow) => (r.data ?? {}) as Data;
 const first = (t: unknown) => (typeof t === 'string' ? t.split('\n').find((l) => l.trim()) ?? '' : '');
 
-export const stateOf = (s: Sess): AgentState => (s.open.length > 0 || s.status === 'waiting' ? 'need' : s.status === 'running' ? 'running' : 'over');
+export const stateOf = (s: Sess): AgentState => agentState(s.status, s.open.length);
 const RANK: Record<AgentState, number> = { need: 0, running: 1, over: 2 };
 
 function stepsOf(v: RunView): AgentRow['steps'] {

@@ -38,7 +38,8 @@
         "if (o.yes && q.kind === 'gate') { say('  approved (--yes)'); return Promise.resolve('approve'); }"
       ],
       "packages/server/src/server.ts": [
-        "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',"
+        "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
+        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown;"
       ],
       "packages/server/src/store.ts": [
         "export interface ParallelRow { id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: ParallelTask[]; phase?: ParallelPhase; job?: ParallelJob }",
@@ -48,7 +49,13 @@
       "packages/server/src/parallel-wave.ts": [
         "if (p?.t === 'approve') return step(t.name, async () => { sendDirection(run, t, sid, f.direction ?? '', d); });"
       ],
-      "packages/app/src/parallelPlain.ts": [
+      "packages/server/src/session.ts": [
+        "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {"
+      ],
+      "packages/server/src/cli/ask.ts": [
+        "const set = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/settings`, { ...(cap !== undefined ? { capUsd: cap } : {}), ...(c.flags.yes === true ? { approve: 'fence' } : {}) });"
+      ],
+      "packages/server/src/parallel-plain.ts": [
         "title: string; capUsd: number; approve?: 'fence'; install?: string; gate?: string;",
         "...(o.fence ? { approve: 'fence' as const } : {}),"
       ]
@@ -264,6 +271,9 @@
       ],
       "packages/server/src/store.ts": [
         "export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' | 'failed' | 'interrupted';"
+      ],
+      "packages/server/src/cli/parallel.ts": [
+        "if (run.phase === 'done') {"
       ]
     }
   },
@@ -392,7 +402,7 @@
       "packages/server/src/parallel-wave.ts": [
         "const p = x === undefined ? undefined : parseAnswer('gate', x);"
       ],
-      "packages/app/src/parallelPlain.ts": [
+      "packages/server/src/parallel-plain.ts": [
         "title: string; capUsd: number; approve?: 'fence'; install?: string; gate?: string;",
         "...(o.check !== undefined ? { gate: o.check } : {}),"
       ]
@@ -478,9 +488,6 @@
       "packages/core/src/viewShape.ts": [
         "const INPUTS: Record<Field['input'], 1> = { text: 1, mono: 1, textarea: 1, number: 1, mode: 1, step: 1, model: 1, effort: 1 };",
         "if (!isObj(l) || extraKey(l, ['model', 'name', 'when']) !== undefined || !goodName(l.model) || !goodName(l.name)) return `${at}.label must be { \"model\": a data name, \"name\": a data name }.`;"
-      ],
-      "packages/server/src/cli.ts": [
-        "return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), fullDetail: sendsFromReins(mods, r.provider) };"
       ],
       "packages/server/src/engines.ts": [
         "model: (model) => {"
@@ -580,7 +587,7 @@
         "const why = runChecks(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined }, w, resolveBlock);",
         "const r = resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: cur.effort ?? undefined }, o);",
         "const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;",
-        "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string }): Ack {"
+        "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {"
       ],
       "packages/server/src/settings.ts": [
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
@@ -605,6 +612,9 @@
       "packages/server/src/parallel-run.ts": [
         "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
         "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.prompt === undefined ? {} : { prompt: t.prompt }), ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });"
+      ],
+      "packages/server/src/cli/run.ts": [
+        "return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), fullDetail: sendsFromReins(mods, r.provider) };"
       ]
     }
   },
@@ -752,6 +762,9 @@
         "export interface ParallelRow { id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: ParallelTask[]; phase?: ParallelPhase; job?: ParallelJob }",
         "...(r.phase != null ? { phase: r.phase } : {}), ...(job ? { job } : {}),",
         "for (const col of ['phase', 'job']) {"
+      ],
+      "packages/server/src/cli/parallel.ts": [
+        "id: string; phase?: string; ended: boolean;"
       ]
     }
   },
@@ -823,9 +836,6 @@
         "{ words: ['npm', 'run', 'selfcheck'], paths: false, flags: [] },",
         "{ words: ['npx', 'vitest', 'run'], paths: true, min: 1, flags: [] },"
       ],
-      "packages/server/src/cli.ts": [
-        "if (cmd === 'run' && (pos[0] || typeof flags.resume === 'string')) {"
-      ],
       "packages/server/src/drive.ts": [
         "export async function driveRun(run: Run, io: DriveIo, save: () => void): Promise<{ result: 'finished' | 'detached'; error?: string }> {",
         "async function onPause(run: Run, io: DriveIo, p: PauseReason): Promise<boolean> {"
@@ -866,6 +876,9 @@
       ],
       "packages/app/src/notify.ts": [
         "const failedOf = (run?: ParallelView) => new Set(run?.job?.notMerged.filter((n) => n.why.startsWith('failed')).map((n) => n.name));"
+      ],
+      "packages/server/src/cli/run.ts": [
+        "name: 'run',"
       ]
     }
   },
@@ -919,6 +932,9 @@
       ],
       "packages/server/src/session.ts": [
         "say: (text) => log('say', { text }, runId),"
+      ],
+      "packages/server/src/cli-terminal.ts": [
+        "} else if (r.type === 'say' || r.type === 'note') {"
       ]
     }
   },
@@ -977,10 +993,6 @@
         "const written = this.status === 'paused' && this.pauseReason?.type === 'stop' && this.pauseReason.text === card.text;",
         "if (!sub && result.isError && t.interruptCard?.kind !== 'stop') {"
       ],
-      "packages/server/src/cli.ts": [
-        "stop?: Promise<void>;",
-        "stop: io.stop ?? new Promise<void>((resolve) => {"
-      ],
       "packages/server/src/drive.ts": [
         "| { t: 'stop' }",
         "if (a === 'stop') return { t: 'stop' };",
@@ -1029,7 +1041,8 @@
         "if (line === '/stop') run.queueCard('Stop. The user halted the run from the terminal.', 'stop');"
       ],
       "packages/server/src/serve.ts": [
-        "stop: Promise<void>;"
+        "stop: Promise<void>;",
+        "export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open'>): Promise<Hosted> {"
       ],
       "packages/server/src/server.ts": [
         "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
@@ -1065,6 +1078,19 @@
       ],
       "packages/server/src/parallel-wave.ts": [
         "if (p?.t === 'stop') return step(t.name, async () => { answers.delete(sid); failTask(id, t.name, 'failed: stopped by you', d); });"
+      ],
+      "packages/server/src/cli/serve.ts": [
+        "export function serveOptions(c: CliCtx): Omit<ServeOptions, 'stop' | 'open' | 'port'> {",
+        "stop: io.stop ?? new Promise<void>((resolve) => {"
+      ],
+      "packages/server/src/cli-command.ts": [
+        "stop?: Promise<void>;"
+      ],
+      "packages/server/src/cli/ask.ts": [
+        "if (sid) void host.call('POST', `/api/sessions/${sid}/card`, { kind: 'stop', text: '' }).catch(() => undefined);"
+      ],
+      "packages/server/src/cli-terminal.ts": [
+        "return 'stop';"
       ]
     }
   },

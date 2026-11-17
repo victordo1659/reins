@@ -24,6 +24,8 @@ const noControl = (s: string) => [...s].every((c) => c.charCodeAt(0) > 31 && c.c
 export const SETTINGS = {
   switchApprovalTokens: { default: 200_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) > 0 },
   switchApprovalUsd: { default: 0.5, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 },
+  // W12: the most one chat spends before Reins asks. 0 is no limit. A chat's own `settings` row (an "allow more" answer, --cap) wins.
+  chatCapUsd: { default: 2, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 },
   pickerLimit: { default: 8, valid: (v: unknown) => Number.isInteger(v) && (v as number) > 0 },
   // The fraction of the window at which a reply is preceded by a compression. 1 is off: at 100 % the window is already full.
   autoCompressAt: { default: 0.9, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 },

@@ -3,7 +3,7 @@ import type { EngineProbe } from '@reins/core';
 import { createCatalog } from './catalog.js';
 import type { LockInfo } from './lock.js';
 import type { Mods } from './mods/types.js';
-import { startServer } from './server.js';
+import { startServer, type Active } from './server.js';
 import type { MakeEngine } from './session.js';
 import type { Redactor } from './secrets.js';
 import type { ConsentCheck } from './engines.js';
@@ -31,27 +31,36 @@ export interface ServeOptions {
   redactor: Redactor;
 }
 
-/** `reins serve`: one server per machine (serve.lock), until `stop`. Returns the exit code. */
-export async function runServe(o: ServeOptions): Promise<number> {
+export interface Hosted { url: string; port: number; token: string; close(): Promise<void>; active(): Active }
+
+/** The one way to start the server: opens the store, takes the lock, serves. `close()` stops it and closes the store (twice is fine). A `running` throw (another process holds the lock) leaves nothing open. */
+export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open'>): Promise<Hosted> {
   const dir = path.join(o.home, '.reins');
-  const env = o.env ?? process.env;
   const { redactor } = o;
   const store = redactingStore(openStore(path.join(dir, 'reins.db')), redactor);
   try {
     const server = await startServer({
-      store, dir, mods: o.mods, env, redactor, memory: 'mods', autoMemory: true, makeEngine: o.makeEngine((id, origin) => store.hasConsent(id, origin)), probe: o.probe, lockFile: path.join(dir, 'serve.lock'),
+      store, dir, mods: o.mods, env: o.env ?? process.env, redactor, memory: 'mods', autoMemory: true, makeEngine: o.makeEngine((id, origin) => store.hasConsent(id, origin)), probe: o.probe, lockFile: path.join(dir, 'serve.lock'),
       catalog: createCatalog({ file: path.join(dir, 'models-dev-cache.json'), ...(o.fetch ? { fetch: o.fetch } : {}) }),
       ...(o.port !== undefined ? { port: o.port } : {}),
       ...(o.appDir ? { appDir: o.appDir } : {}), ...(o.pickFolder ? { pickFolder: o.pickFolder } : {}),
     });
-    o.out(server.url);
-    if (o.open) {
-      o.open(server.url);
-      o.out('If the browser cannot open the page, paste the address above.');
-    }
-    await o.stop;
-    await server.close();
-    return 0;
+    let closing: Promise<void> | undefined;
+    return {
+      url: server.url, port: server.port, token: server.token, active: server.active,
+      close: () => (closing ??= server.close().finally(() => store.close())),
+    };
+  } catch (e) {
+    store.close();
+    throw e;
+  }
+}
+
+/** `reins serve`: one server per machine (serve.lock), until `stop`. Returns the exit code. */
+export async function runServe(o: ServeOptions): Promise<number> {
+  let host: Hosted;
+  try {
+    host = await hostServer(o);
   } catch (e) {
     const running = (e as { running?: LockInfo }).running;
     if (!running) throw e;
@@ -63,7 +72,16 @@ export async function runServe(o: ServeOptions): Promise<number> {
     }
     o.err(`Reins is already serving (pid ${running.pid}). Open the address printed above.`);
     return 1;
-  } finally {
-    store.close();
   }
+  try {
+    o.out(host.url);
+    if (o.open) {
+      o.open(host.url);
+      o.out('If the browser cannot open the page, paste the address above.');
+    }
+    await o.stop;
+  } finally {
+    await host.close();
+  }
+  return 0;
 }

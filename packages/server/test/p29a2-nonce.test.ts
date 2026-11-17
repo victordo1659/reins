@@ -155,7 +155,7 @@ describe('item 7: one Redactor per process', () => {
     expect(found.sort()).toEqual(['cli.ts', 'engines.ts']);
   });
   it('doctor and serve are given the shared instance', () => {
-    expect(src('cli.ts')).toMatch(/doctor\(out, mods, \{[^}]*\}, redactor\)/);
+    expect(src('cli/doctor.ts')).toMatch(/doctor\(c\.out, c\.mods, \{[^}]*\}, c\.redactor\)/);   // the command file since the W12 split
     expect(src('doctor.ts')).toMatch(/probeFrom\(mods, p\.id, host, redactor\)/);
     expect(src('serve.ts')).not.toMatch(/new Redactor/);
   });
