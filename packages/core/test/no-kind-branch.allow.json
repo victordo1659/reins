@@ -49,15 +49,15 @@
       "packages/server/src/parallel-wave.ts": [
         "if (p?.t === 'approve') return step(t.name, async () => { sendDirection(run, t, sid, f.direction ?? '', d); });"
       ],
-      "packages/app/src/parallelPlain.ts": [
-        "title: string; capUsd: number; approve?: 'fence'; install?: string; gate?: string;",
-        "...(o.fence ? { approve: 'fence' as const } : {}),"
-      ],
       "packages/server/src/session.ts": [
         "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {"
       ],
       "packages/server/src/cli/ask.ts": [
         "const set = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/settings`, { ...(cap !== undefined ? { capUsd: cap } : {}), ...(c.flags.yes === true ? { approve: 'fence' } : {}) });"
+      ],
+      "packages/server/src/parallel-plain.ts": [
+        "title: string; capUsd: number; approve?: 'fence'; install?: string; gate?: string;",
+        "...(o.fence ? { approve: 'fence' as const } : {}),"
       ]
     }
   },
@@ -271,6 +271,9 @@
       ],
       "packages/server/src/store.ts": [
         "export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' | 'failed' | 'interrupted';"
+      ],
+      "packages/server/src/cli/parallel.ts": [
+        "if (run.phase === 'done') {"
       ]
     }
   },
@@ -399,7 +402,7 @@
       "packages/server/src/parallel-wave.ts": [
         "const p = x === undefined ? undefined : parseAnswer('gate', x);"
       ],
-      "packages/app/src/parallelPlain.ts": [
+      "packages/server/src/parallel-plain.ts": [
         "title: string; capUsd: number; approve?: 'fence'; install?: string; gate?: string;",
         "...(o.check !== undefined ? { gate: o.check } : {}),"
       ]
@@ -759,6 +762,9 @@
         "export interface ParallelRow { id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: ParallelTask[]; phase?: ParallelPhase; job?: ParallelJob }",
         "...(r.phase != null ? { phase: r.phase } : {}), ...(job ? { job } : {}),",
         "for (const col of ['phase', 'job']) {"
+      ],
+      "packages/server/src/cli/parallel.ts": [
+        "id: string; phase?: string; ended: boolean;"
       ]
     }
   },
