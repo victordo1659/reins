@@ -101,8 +101,8 @@ function clientOf(lock: Pick<LockInfo, 'port' | 'token'>, mine: Hosted | undefin
         if (lines !== shown) { shown = lines; c.out(lines); }
         await sleep(o.stepMs ?? 1000);
       }
-      // closing waits for the background lanes (notes from this job): measured 30 s after a reply, so say it
-      if (!closed) c.out('Saving notes from this job, then closing. Press Ctrl-C to skip.');
+      // closing waits for the background lanes (notes from a job): measured 30 s after a reply, so say it
+      if (!closed) c.out('Closing Reins (it saves any notes first). Press Ctrl-C to skip.');
       await host.close();
     },
     async close() {
