@@ -20,7 +20,7 @@ afterEach(() => { for (const d of tmps.splice(0)) { try { fs.rmSync(d, { recursi
 /** A chat on the test engine; `seen` holds what the guard said, during the job, for each command of `probe`. */
 function chat(probe: Array<[string, string]>) {
   const store = openStore(':memory:');
-  const t = testEngine([{ fixture: 'claude-2.1.281-turns.jsonl', turn: 0 }]);
+  const t = testEngine([{ text: 'ok' }]);
   const cwd = tmp();
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
   const seen: Array<string | null> = [];
