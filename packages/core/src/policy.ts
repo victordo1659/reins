@@ -65,6 +65,10 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
   if (isShell && !policy.allowShell) {
     return 'Blocked by Reins: shell commands are not allowed in this step.';
   }
+  if (isShell && policy.shellCheck) {
+    const why = policy.shellCheck(String(input?.command ?? ''));
+    if (why) return `Blocked by Reins: ${why}`;
+  }
 
   if (isWrite) {
     const p = input?.file_path ?? input?.path ?? input?.notebook_path;
