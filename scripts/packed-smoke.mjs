@@ -14,14 +14,15 @@ if (!cliPath || !fakeClaude) {
   process.exit(2);
 }
 
-const REPLY = 'smoke reply from the fake';
+// The fake streams the recorded fixture's own reply; a turn's `text` only sets the final result line, which the CLI does not print.
+const REPLY = 'ONE';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-smoke-'));
 const home = path.join(tmp, 'home');
 const project = path.join(tmp, 'project');
 fs.mkdirSync(home);
 fs.mkdirSync(project);
 // One turn for the reply, one for the automatic memory extraction that follows it.
-const turn = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: REPLY };
+const turn = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
 const script = path.join(tmp, 'fake-script.json');
 fs.writeFileSync(script, JSON.stringify({ delayMs: 10, turns: [turn, { ...turn, text: '[]' }] }));
 const env = { ...process.env, REINS_HOME: home, REINS_CLAUDE: fakeClaude, FAKE_CLAUDE_SCRIPT: script };
