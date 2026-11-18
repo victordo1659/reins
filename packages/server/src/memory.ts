@@ -92,6 +92,8 @@ const NOT_OPEN = 'cwd must be the folder of an open session.';
 const OFF = 'Memory is off. Turn it on in Settings.';
 const ROUTE_MS = 10_000;
 const START_MS = 30_000;
+/** The first reply of a folder in this process may wait this long for memory to start (a cold start takes seconds); later replies keep `timeoutMs`. Without it every fresh `reins "<prompt>"` went out with no memory. */
+const COLD_MS = 15_000;
 const MAX_ITEMS = 25;
 const MAX_TEXT = 8_000;
 // The text an edit's undo puts back: the most an edit of a note may hold (PUT takes 20,000).
@@ -251,7 +253,8 @@ export function createMemory(o: {
   const answerKey = async (cwd: string): Promise<string> => `growth.folder.${createHash('sha256').update(await storeOf(cwd)).digest('hex').slice(0, 12)}`;
   const answerOf = async (cwd: string): Promise<FolderAnswer | undefined> => {
     const v = store.getSetting(await answerKey(cwd));
-    return v === 'yes' || v === 'no' ? v : undefined;
+    if (v === 'yes' || v === 'no') return v;
+    return readMemory(store).askFolder ? undefined : 'yes';   // no answer: yes, unless the owner chose to be asked
   };
   const creates = async (cwd: string): Promise<string | undefined> => (free.has(fold(cwd)) ? undefined : (await peek(cwd))?.creates);
   const gated = async (cwd: string): Promise<string | undefined> => {
@@ -272,6 +275,7 @@ export function createMemory(o: {
     starts.set(cwd, p);
     return p;
   };
+  const ready = new Set<string>();   // folders whose memory has been ready in this process
   const noticed = new Set<string>();
   // The one-time notice goes to the FIRST ready start of a folder, which is usually the warm-up's: keep it for the first turn.
   const held = new Map<string, string>();
@@ -443,7 +447,7 @@ export function createMemory(o: {
         return head + t.text;
       }
       const began = clock();
-      const left = () => Math.max(1, c.timeoutMs - (clock() - began));
+      const left = () => Math.max(1, (ready.has(t.cwd) ? c.timeoutMs : Math.max(c.timeoutMs, COLD_MS)) - (clock() - began));
       const scope = { cwd: t.cwd };
       let starting = true;
       let query = '';
@@ -459,6 +463,7 @@ export function createMemory(o: {
       try {
         const h = await within(() => ensure(t.cwd), left(), t.signal);
         starting = false;
+        if (h.state === 'ready') ready.add(t.cwd);
         const notice = h.notice ?? held.get(t.cwd);
         if (notice && !noticed.has(t.cwd)) { noticed.add(t.cwd); held.delete(t.cwd); if (!t.signal.aborted) t.log('note', { text: red(notice) }); }
         if (h.state === 'unsupported') {

@@ -13,7 +13,7 @@ const field = (k: string) => k.slice('memory.'.length) as keyof ReturnType<typeo
 
 describe('readMemory', () => {
   it('an empty store reads as the defaults', () => {
-    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, auto: true, storeChats: true, autoCentsDay: 20, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, autoWaitMs: 2000, autoTimeoutMs: 90000 });
+    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, auto: true, storeChats: true, askFolder: false, autoCentsDay: 20, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, autoWaitMs: 2000, autoTimeoutMs: 90000 });
   });
 
   it('readMemory reads the eight W6 keys with their defaults', () => {
@@ -35,7 +35,7 @@ describe('readMemory', () => {
   });
 
   it('memory.auto and memory.storeChats take true or false', () => {
-    for (const k of ['memory.auto', 'memory.storeChats']) {
+    for (const k of ['memory.auto', 'memory.storeChats', 'memory.askFolder']) {
       expect(memoryRefusal(k, 'yes'), k).toBe(`${k} takes true or false.`);
       expect(memoryRefusal(k, true), k).toBeUndefined();
       expect(memoryRefusal(k, false), k).toBeUndefined();

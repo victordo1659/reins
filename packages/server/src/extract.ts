@@ -34,9 +34,19 @@ export function norm(s: string): string {
   return s.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-/** 6.2 step 4: undefined when the message is dropped (over `maxChars` raw, or under 3 chars left); else the text without fenced, indented, quoted and log-looking lines. */
+/** A message longer than this is a pasted file or log, never a person talking: dropped whole. */
+const MAX_RAW = 20_000;
+
+/**
+ * 6.2 step 4: undefined when the message is dropped (a single block over `maxChars`, a message over MAX_RAW, or under 3 chars left); else the text without
+ * fenced, indented, quoted and log-looking lines. A long brief keeps its short paragraphs (what the person said about themselves sits there) and drops the long ones.
+ */
 export function clean(text: string, maxChars: number): string | undefined {
-  if (text.length > maxChars) return undefined;
+  if (text.length > maxChars) {
+    const short = text.length > MAX_RAW ? [] : text.split(/\r?\n[ \t]*\r?\n/).filter((p) => p.length <= maxChars);
+    if (!short.length) return undefined;
+    text = short.join('\n\n');
+  }
   const kept: string[] = [];
   let fence: string | undefined;
   for (const line of text.split(/\r?\n/)) {
