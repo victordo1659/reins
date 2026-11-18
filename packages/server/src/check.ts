@@ -31,7 +31,7 @@ const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 function jsonString(text: string, dot: string): string | undefined {
   let v: unknown;
   try {
-    v = JSON.parse(text);
+    v = JSON.parse(text.replace(/^\uFEFF/, '')); // a BOM is how some Windows editors and agents write package.json
   } catch {
     return undefined;
   }

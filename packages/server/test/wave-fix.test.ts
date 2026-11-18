@@ -279,8 +279,7 @@ describe('a stopped fix turn', () => {
     r.patch({ fix: { A: row(1, 'fixing') } });
     r.finish('A', 'same.txt', 'from A');
     await r.lane();
-    expect(undone(r)).toEqual(['A: conflict in same.txt']);
-    expect(r.job().fix!.A!.state).toBeUndefined();
+    expect(r.job().failures!.A).toContain('same.txt'); // the clash goes back to the task as a fix, not dropped
   });
 
   it('no changes on the re-land: settled, its need is met', async () => {

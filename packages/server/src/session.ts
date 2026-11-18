@@ -21,7 +21,7 @@ import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
-import { DENY_CHAT, DENY_OFF, fenceAnswer, fenceTrusts, shellOk } from './approve-fence.js';
+import { DENY_CHAT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import type { FolderTrust, HostConfig } from './mods/types.js';
 import type { AutoLane, Drafts } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
@@ -654,7 +654,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const q = deps.parallel?.fenced(id) ? { ...p, inside: true as const } : p;
     if (!fenceOn()) return q;
     const words = (deps.parallel?.approve?.(id) === 'fence' ? DENY_OFF : DENY_CHAT).slice(2);   // 'n <words>'
-    return { ...q, shellCheck: (c: string) => (shellOk(c, cwd, dir) ? undefined : words) };
+    return { ...q, shellCheck: (c: string) => (shellOk(c, cwd, dir) ? undefined : gitWords(c)?.slice(2) ?? words) };
   };
   /** Refuses a new model call once the parallel run's cap is reached (not in `call()`: a refusal after a compaction would drop its cost from the turn's sum). */
   const capCheck = (): Promise<void> | undefined => {

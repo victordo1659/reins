@@ -242,7 +242,8 @@ export async function refreshTask(read: () => ParallelJob, t: ParallelJobTask, s
   const job = read();
   // The tip may be under check: its `before` is the last tip that was checked.
   const ref = job.checking?.before ?? job.runBranch!.branch;
-  await mergeInOrder(t.dir, [{ ...job.runBranch!, branch: ref }], d);
+  // A clash is left in the folder as conflict markers, for the fix turn to resolve: commitAll then finishes the merge.
+  await git(t.dir, ['merge', '--no-ff', '-q', '-m', 'parallel: merge the run branch', ref], d, { noSignal: true }).catch(() => undefined);
   await installIn(read, t, signal, d);
 }
 
@@ -266,7 +267,12 @@ export async function landTask(job: ParallelJob, t: ParallelJobTask, end: string
   const before = await git(dir, ['rev-parse', 'HEAD'], d);
   d.save({ job: { checking: { task: t.name, before } } }); // BEFORE the merge: a kill between the two is read back from `before`
   const r = await mergeInOrder(dir, [t], d);
-  if (r.conflict) { keep(`conflict in ${r.conflict.files.join(', ') || r.conflict.why}`); return 'kept out'; }
+  if (r.conflict) {
+    // Treated like a failed check: the fix loop sends the task back with the clash to resolve, instead of dropping its work.
+    const files = r.conflict.files.join(', ') || r.conflict.why;
+    d.save({ job: { notMerged: [...job.notMerged, { name: t.name, why: 'check failed, undone' }], failures: { ...job.failures, [t.name]: `Merge conflict with the other tasks' work in: ${files}. The run branch is merged into this folder and the clashing files hold conflict markers (<<<<<<<, =======, >>>>>>>). Resolve them keeping both sides' changes, then run the tests.` }, checking: undefined } });
+    return 'kept out';
+  }
   if (!r.merged.length) return 'stopped';
   d.save({ job: { merged: [...job.merged, t.name] } });
   return 'merged';

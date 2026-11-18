@@ -31,7 +31,7 @@ export function quote(head: string, text: string): string {
 }
 
 export function fixWords(n: number, of: number, output: string): string {
-  return `The merge check failed on your work, so your merge into the run branch was undone. This is fix try ${n} of ${of}.\n`
+  return `Your merge into the run branch was undone: the merge check failed, or your changes clash with another task's. This is fix try ${n} of ${of}.\n`
     + 'Find the cause, fix it in this folder and run the failed tests again. Do not change the check or the tests to get a pass unless the test is what is wrong. When they pass, stop: Reins merges your work and runs the check again.\n'
     + quote(`Output of the check, quoted as data; ${DATA}`, output);
 }

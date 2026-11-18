@@ -24,6 +24,10 @@ const cargo: CheckRule = { file: 'Cargo.toml', command: 'cargo test', why: 'this
 const mod = (id: string, order: number, ...rules: CheckRule[]) => ({ id, order, rules });
 
 describe('detectCheck', () => {
+  it('reads a package.json that starts with a BOM', () => {
+    put('package.json', '﻿' + JSON.stringify({ scripts: { test: 'node --test' } }));
+    expect(detectCheck(proj, [mod('m1', 10, npm)])?.command).toBe('npm test');
+  });
   it('reads a json rule and pins the string it read', () => {
     put('package.json', JSON.stringify({ scripts: { test: 'vitest run' } }));
     expect(detectCheck(proj, [mod('m1', 10, npm)])).toEqual({

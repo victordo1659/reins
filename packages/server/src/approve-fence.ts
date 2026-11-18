@@ -11,6 +11,12 @@ export const DENY_OFF = 'n Not allowed in a fenced parallel run: only the file t
 /** The same for the CLI's --yes on one chat. */
 export const DENY_CHAT = 'n Not allowed with --yes: only the file tools inside this folder and a short list of check commands are. Carry on without it.';
 
+/** Reins saves a fenced task's work itself (commitAll), so a task's own `git add` or `git commit` is refused with words that say so, not with a block the agent reports as stuck. */
+export const DENY_GIT = 'n Not needed: Reins saves your work in git itself when the task is done. Do not run git add or git commit; carry on and stop when your tests pass.';
+const GIT_WRITE = /^git (?:add|commit)(?: |$)/;
+/** 'n <words>' when a refused command is a git add or commit, else undefined: the one place the refusal words are chosen, for the card path and the core shell check. */
+export const gitWords = (command: string): string | undefined => (GIT_WRITE.test(command.trim()) ? DENY_GIT : undefined);
+
 const PROTECTED = new Set(['.claude', '.git', '.mcp.json']);
 
 /** A string path whose REAL path is inside `cwd`, not under the Reins home, and not through a protected name. Never throws. */
@@ -55,7 +61,10 @@ export function fenceAnswer(r: ToolRequest, cwd: string, home: string): string |
     if (r.tool.startsWith('mcp__')) return DENY_MCP;
     const rule = Object.prototype.hasOwnProperty.call(RULES, r.tool) ? RULES[r.tool] : undefined;
     if (!rule || r.input === null || typeof r.input !== 'object') return undefined;
-    return rule(r.input as Record<string, unknown>, cwd, home);
+    const input = r.input as Record<string, unknown>;
+    const answer = rule(input, cwd, home);
+    if (answer === undefined && typeof input.command === 'string') return gitWords(input.command);
+    return answer;
   } catch {
     return undefined;
   }
@@ -68,6 +77,7 @@ const SHAPES: Shape[] = [
   { words: ['node', 'node_modules/vitest/vitest.mjs', 'run'], paths: true, min: 1, flags: [] },
   { words: ['node', 'node_modules/eslint/bin/eslint.js'], paths: true, min: 1, flags: [] },
   { words: ['node', 'node_modules/typescript/bin/tsc', '--noEmit'], paths: false, flags: ['-p'] },
+  { words: ['npm', 'test'], paths: false, flags: [] },
   { words: ['npm', 'run', 'typecheck'], paths: false, flags: [] },
   { words: ['npm', 'run', 'lint'], paths: false, flags: [] },
   { words: ['npm', 'run', 'selfcheck'], paths: false, flags: [] },
