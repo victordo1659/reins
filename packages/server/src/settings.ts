@@ -83,7 +83,7 @@ export const SETTINGS = {
   // Memory (W6): automatic rules, facts and job notes. Numbers are read through readMemory, which clamps.
   'memory.auto': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.storeChats': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
-  // false: a folder with no answer counts as yes (memory just works, and the .knowl folder is made); true: ask first, as before.
+  // false: a folder with no answer counts as yes (memory just works, and its store folder is made); true: ask first, as before.
   'memory.askFolder': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.autoCentsDay': { default: 20, valid: Number.isInteger },
   'memory.autoGapMin': { default: 15, valid: Number.isInteger },

@@ -167,6 +167,7 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
   it('the memory folder question shows when the backend would create a folder; Keep notes here answers it once and it goes', async () => {
     const mem = fakeMemory({ creates: CREATES, store: (cwd) => `store-of-${cwd}` });   // the answer is kept per store, so each folder has its own
     const w = await world({ memory: mem });
+    await request(w.srv, 'PUT', '/api/memory/settings', { body: { key: 'memory.askFolder', value: true } });   // these two are the asking path
     const { page } = w;
     const dir = project();
     await w.chat(dir);
@@ -192,6 +193,7 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
 
   it('the Memory page with the folder question open asks for nothing the server refuses: no 4xx answer, no console error', async () => {
     const w = await world({ memory: fakeMemory({ creates: CREATES, store: (cwd) => `store-of-${cwd}` }) });
+    await request(w.srv, 'PUT', '/api/memory/settings', { body: { key: 'memory.askFolder', value: true } });   // these two are the asking path
     const { page } = w;
     await w.chat(project());
     await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Memory', exact: true }).click();

@@ -155,16 +155,18 @@ describe('refreshTask', () => {
     expect(fs.existsSync(path.join(dir, 'c.txt'))).toBe(false);
   });
 
-  it('conflict: no merge in progress, work kept, no throw', async () => {
+  it('conflict: the clash is left in the folder as conflict markers for the fix turn, no throw', async () => {
     const r = await rig(['A', 'B']);
     r.finish('B', 'same.txt', 'from B');
     await r.lane();
     fs.writeFileSync(path.join(r.t('A').dir, 'same.txt'), 'from A');
     await refreshTask(r.job, r.t('A'), r.ac.signal, r.deps());
     const dir = r.t('A').dir;
-    expect(fs.readFileSync(path.join(dir, 'same.txt'), 'utf8')).toBe('from A');
-    expect(() => g(dir, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).toThrow();
-    expect(g(dir, 'status', '--porcelain')).toBe('');
+    expect(g(dir, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).not.toBe('');   // a merge is in progress
+    const text = fs.readFileSync(path.join(dir, 'same.txt'), 'utf8');
+    expect(text).toContain('<<<<<<<');
+    expect(text).toContain('from A');
+    expect(text).toContain('from B');
   });
 
   it('runs the install after the merge, and an abort throws JobCancelled', async () => {
