@@ -17,7 +17,7 @@ npm i -g reins-ai
 reins                  # starts the app and opens your browser
 ```
 
-The npm package is still the older 0.1.2: it has no notifications, no plain "run several tasks" form and no update check. It needs **Node 22.12+**. Run `reins doctor` to check.
+It needs **Node 22.12+**. Run `reins doctor` to check.
 
 Reins uses [Claude Code](https://claude.com/claude-code) with your own login by default; 11 other providers can be added in Settings. Undo needs Git 2.26 or newer (Claude Code on Windows already needs Git).
 
