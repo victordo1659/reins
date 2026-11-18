@@ -242,8 +242,9 @@ describe('the lane', () => {
     r.finish('C');
     await r.lane();
     expect(r.job().merged).toEqual(['A', 'C']);
-    expect(r.job().notMerged).toEqual([{ name: 'B', why: 'conflict in f.js' }]);
-    expect(r.job().words).toContain('B: conflict in f.js.');
+    expect(r.job().notMerged).toEqual([{ name: 'B', why: 'check failed, undone' }]);
+    expect(r.job().words).toContain('Merge conflict with the other tasks');
+    expect(r.job().words).toContain('f.js');
   });
 
   it('no gate: merges in order and leaves no checking', async () => {

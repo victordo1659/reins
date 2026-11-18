@@ -244,7 +244,8 @@ describe('landTask', () => {
     const tip = head(w.run.dir);
     write(w.t('A').dir, 'f.js', fns.replace('return 0;', 'return 2;'));
     expect(await landTask(fresh(w), w.t('A'), FIN, w.d)).toBe('kept out');
-    expect(w.job.notMerged).toEqual([{ name: 'A', why: 'conflict in f.js' }]);
+    expect(w.job.notMerged).toEqual([{ name: 'A', why: 'check failed, undone' }]); // a clash goes back to the task as a fix, not dropped
+    expect(w.job.failures!.A).toContain('f.js');
     expect(w.job.checking).toBeUndefined();
     expect(g(w.run.dir, 'status', '--porcelain')).toBe('');
     expect(head(w.run.dir)).toBe(tip);

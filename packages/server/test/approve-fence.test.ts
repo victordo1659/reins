@@ -3,7 +3,7 @@ import { describe, it, expect, afterAll, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DENY_MCP, fenceAnswer, fenceTrusts, shellOk } from '../src/approve-fence.js';
+import { DENY_GIT, DENY_MCP, fenceAnswer, fenceTrusts, shellOk } from '../src/approve-fence.js';
 
 const made: string[] = [];
 const tmp = () => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-fence-'))); made.push(d); return d; };
@@ -27,6 +27,8 @@ describe('shellOk: allowed shapes', () => {
     'node node_modules/eslint/bin/eslint.js packages/core/src/policy.ts',
     'npm run typecheck 2>&1 | Select-Object -Last 20',
     'npm run selfcheck',
+    'npm test',
+    'npm test 2>&1 | Select-Object -Last 20',
     'npm run typecheck | Select-Object -Last 20', // the two strips are each optional
     `node node_modules/vitest/vitest.mjs run ${at('packages', 'core', 'test', 'a.test.ts')}`,
     'git status --short',
@@ -63,7 +65,7 @@ describe('shellOk: refused', () => {
   // Own cases: the holes the spec closes (writes, installs, network, quotes, flags, empty and odd input).
   const own = [
     'git push origin main', 'git commit -m x', 'git status --porcelain', 'git log --oneline -n5', 'git diff --name-only', 'npm install', 'npm i evil', 'npm run build',
-    'npm test', 'curl http://x', 'node x.js', 'node -e 1', 'node scripts/a.b.selfcheck.mjs', 'node scripts/../x.selfcheck.mjs', 'rm -rf src', 'del src', 'echo hi > x',
+    'npm test x', 'curl http://x', 'node x.js', 'node -e 1', 'node scripts/a.b.selfcheck.mjs', 'node scripts/../x.selfcheck.mjs', 'rm -rf src', 'del src', 'echo hi > x',
     'echo "x"', "echo 'x'", 'ls\tsrc', 'ls\nnpm i', 'node node_modules/vitest/vitest.mjs run ~/x.test.ts', 'node node_modules/vitest/vitest.mjs run ..',
     'node node_modules/vitest/vitest.mjs run \\\\host\\share\\x', 'node node_modules/vitest/vitest.mjs run -t name', 'npx eslint -c ../x src', 'npx eslint --fix src',
     'node node_modules/typescript/bin/tsc --noEmit -p ../x', 'node node_modules/typescript/bin/tsc --noEmit --build', 'npm run typecheck 2>&1 | Select-Object -Last x',
@@ -92,6 +94,10 @@ describe('fenceTrusts', () => {
 
 describe('fenceAnswer', () => {
   const a = (tool: string, input: unknown, reason?: string) => fenceAnswer({ tool, input, ...(reason !== undefined ? { reason } : {}) }, cwd, home);
+  it('git add and git commit are refused with words that say Reins saves the work', () => {
+    for (const c of ['git add -A', 'git commit -m x', 'git add . && git commit -m x']) expect(a('PowerShell', { command: c })).toBe(DENY_GIT);
+    expect(a('Bash', { command: 'git status --short' })).toBe('y');
+  });
 
   it('Read: inside yes, new inside file yes, everything else a card', () => {
     expect(a('Read', { file_path: at('src', 'a.ts') })).toBe('y');
