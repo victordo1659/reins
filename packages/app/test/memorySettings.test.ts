@@ -19,10 +19,10 @@ const html = (n: ReactNode) => renderToStaticMarkup(n as never);
 const tag = (s: string) => s.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
 
 describe('Settings > Memory > Remember automatically', () => {
-  const core = { auto: true, storeChats: true, autoCentsDay: 20, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6 };
+  const core = { auto: true, storeChats: true, askFolder: false, autoCentsDay: 20, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6 };
   const out = tag(html(createElement(AutoSettings, { core, save: () => undefined })));
-  it('shows the two switches and the short line, no number box and no long words', () => {
-    for (const w of ['Remember automatically', 'Write a note when a chat job changes files', 'Reads your short messages after a chat goes quiet and keeps rules and facts.']) expect(out).toContain(w);
+  it('shows the three switches and the short line, no number box and no long words', () => {
+    for (const w of ['Remember automatically', 'Write a note when a chat job changes files', 'Ask before starting memory in a new project', 'Reads your short messages after a chat goes quiet and keeps rules and facts.']) expect(out).toContain(w);
     expect(html(createElement(AutoSettings, { core, save: () => undefined }))).not.toContain('type="number"');
     for (const w of ['Spend at most', 'Wait between checks', 'Longest message', 'Pause after a failed check', 'Reins reads the short messages you type', 'Where the installed program']) expect(out).not.toContain(w);
     expect(TRANSCRIPT_WORDS).toBe("Where the installed program cannot skip it, it keeps its own copy of each check's prompt on this computer.");

@@ -83,6 +83,8 @@ export const SETTINGS = {
   // Memory (W6): automatic rules, facts and job notes. Numbers are read through readMemory, which clamps.
   'memory.auto': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.storeChats': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  // false: a folder with no answer counts as yes (memory just works, and its store folder is made); true: ask first, as before.
+  'memory.askFolder': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.autoCentsDay': { default: 20, valid: Number.isInteger },
   'memory.autoGapMin': { default: 15, valid: Number.isInteger },
   'memory.autoMaxChars': { default: 600, valid: Number.isInteger },
@@ -135,7 +137,7 @@ export function draftsRefusal(key: unknown, value: unknown): string | undefined 
 export interface MemoryCore {
   on: boolean; scope: 'project'; alwaysTokens: number; turnTokens: number; recallItems: number; timeoutMs: number; idleMinutes: number; maxProjects: number; storeRuns: boolean;
   prefTokens: number; draftRuns: boolean; curator: boolean; staleDays: number; hideDays: number; notUseful: number; tidyHours: number;
-  auto: boolean; storeChats: boolean; autoCentsDay: number; autoGapMin: number; autoMaxChars: number; autoPauseHours: number; autoWaitMs: number; autoTimeoutMs: number;
+  auto: boolean; storeChats: boolean; askFolder: boolean; autoCentsDay: number; autoGapMin: number; autoMaxChars: number; autoPauseHours: number; autoWaitMs: number; autoTimeoutMs: number;
 }
 const clampMemory = (store: Store, key: keyof typeof MEMORY_RANGES): number => {
   const [lo, hi] = MEMORY_RANGES[key];
@@ -149,7 +151,7 @@ export function readMemory(db: Store): MemoryCore {
     timeoutMs: clampMemory(db, 'memory.timeoutMs'), idleMinutes: clampMemory(db, 'memory.idleMinutes'), maxProjects: clampMemory(db, 'memory.maxProjects'),
     prefTokens: clampMemory(db, 'memory.prefTokens'), draftRuns: readSetting(db, 'memory.draftRuns'), curator: readSetting(db, 'memory.curator'),
     staleDays: clampMemory(db, 'memory.staleDays'), hideDays: clampMemory(db, 'memory.hideDays'), notUseful: clampMemory(db, 'memory.notUseful'), tidyHours: clampMemory(db, 'memory.tidyHours'),
-    auto: readSetting(db, 'memory.auto'), storeChats: readSetting(db, 'memory.storeChats'),
+    auto: readSetting(db, 'memory.auto'), storeChats: readSetting(db, 'memory.storeChats'), askFolder: readSetting(db, 'memory.askFolder'),
     autoCentsDay: clampMemory(db, 'memory.autoCentsDay'), autoGapMin: clampMemory(db, 'memory.autoGapMin'), autoMaxChars: clampMemory(db, 'memory.autoMaxChars'),
     autoPauseHours: clampMemory(db, 'memory.autoPauseHours'), autoWaitMs: clampMemory(db, 'memory.autoWaitMs'), autoTimeoutMs: clampMemory(db, 'memory.autoTimeoutMs'),
   };
@@ -168,7 +170,7 @@ export function readRestore(store: Store): RestoreSettings {
 }
 /** Undefined when `key` is a core memory setting and `value` is allowed; else the words that refuse it. */
 export function memoryRefusal(key: string, value: unknown): string | undefined {
-  if (key === 'memory.on' || key === 'memory.storeRuns' || key === 'memory.draftRuns' || key === 'memory.curator' || key === 'memory.auto' || key === 'memory.storeChats') return typeof value === 'boolean' ? undefined : `${key} takes true or false.`;
+  if (key === 'memory.on' || key === 'memory.storeRuns' || key === 'memory.draftRuns' || key === 'memory.curator' || key === 'memory.auto' || key === 'memory.storeChats' || key === 'memory.askFolder') return typeof value === 'boolean' ? undefined : `${key} takes true or false.`;
   if (key === 'memory.scope') return value === 'project' ? undefined : 'memory.scope takes only project.';
   if (!Object.hasOwn(MEMORY_RANGES, key)) return 'key must be a memory setting.';
   const [lo, hi] = MEMORY_RANGES[key as keyof typeof MEMORY_RANGES];

@@ -20,6 +20,9 @@ describe('norm', () => {
 describe('clean', () => {
   it('a 601-char message is dropped', () => {
     expect(clean('a'.repeat(601), 600)).toBeUndefined();
+    // a long brief keeps its short paragraphs and drops the long ones; a message over 20 000 chars is dropped whole
+    expect(clean(`${'x'.repeat(700)}\n\n${SENTENCE}\n\n${'y'.repeat(700)}`, 600)).toBe(SENTENCE);
+    expect(clean(`${SENTENCE}\n\n${'z'.repeat(20_000)}`, 600)).toBeUndefined();
     expect(clean('a'.repeat(600), 600)).toBe('a'.repeat(600));
   });
 

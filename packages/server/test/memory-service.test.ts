@@ -169,6 +169,18 @@ describe('turns', () => {
     expect((recall.args[1] as { text: string }).text).toContain(MARK);
   });
 
+  it('9b: a cold start slower than the deadline still gets the first reply its recall', async () => {
+    vi.useFakeTimers();
+    const a = make();
+    a.fake.slow.set('start', 5000);
+    const p = a.mem.beforeTurn(turn());
+    await vi.advanceTimersByTimeAsync(5200);
+    await p;
+    expect(memRows().some((r) => r.skipped)).toBe(false);
+    expect(a.fake.calls.some((c) => c.fn === 'recall')).toBe(true);
+    vi.useRealTimers();
+  });
+
   it('10: a slow backend costs one deadline, then the turn goes out unchanged', async () => {
     vi.useFakeTimers();
     const a = make();
@@ -183,6 +195,12 @@ describe('turns', () => {
     b.fake.hang.add('start');
     p = b.mem.beforeTurn(turn());
     await vi.advanceTimersByTimeAsync(1500);
+    // a cold start gets the longer first-reply wait: still waiting at the usual deadline, gone at the cold one
+    let early = false;
+    void p.then(() => { early = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(early).toBe(false);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(await p).toBe(TEXT);
     expect(memRows()).toEqual([expect.objectContaining({ skipped: 'Memory is starting.' })]);
 

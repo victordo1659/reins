@@ -11,6 +11,8 @@ export interface FakeMemory {
   packText: string;
   /** Members that never settle (their signal is ignored); a test may delete a name later. */
   hang: Set<string>;
+  /** fn -> ms the call takes before it answers (a cold start). */
+  slow: Map<string, number>;
   /** Members that throw these words. */
   throws: Map<string, string>;
   writes: MemoryWrite[];
@@ -37,6 +39,7 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
     health: { state: 'ready', can: [...ALL], kinds: ['alpha', 'beta'], statuses: ['active', 'archived'] },
     packText: '- [alpha] Standing one: first standing note',
     hang: new Set(),
+    slow: new Map(),
     throws: new Map(),
     writes: [],
     keyed: new Map(),
@@ -50,6 +53,8 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
   const call = async <T>(fn: string, args: unknown[], answer: () => T): Promise<T> => {
     f.calls.push({ fn, args });
     if (f.hang.has(fn)) return new Promise<T>(() => undefined);
+    const slow = f.slow.get(fn);
+    if (slow) await new Promise<void>((r) => { setTimeout(r, slow); });
     const words = f.throws.get(fn);
     if (words !== undefined) throw new Error(words);
     return answer();

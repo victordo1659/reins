@@ -22,6 +22,7 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-memf-'));
   cwd = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-memfcwd-')));
   store = openStore(':memory:');
+  store.putSetting('memory.askFolder', true);   // these cases are the asking path; the default (no question) is the last case
   logged = [];
 });
 afterEach(() => {
@@ -42,6 +43,25 @@ const memRows = () => logged.filter((r) => r.type === 'memory').map((r) => r.dat
 const count = (f: FakeMemory, fn: string) => f.calls.filter((c) => c.fn === fn).length;
 // The setting key of spec 4.4: growth.folder.<12 hex of sha256(store key)>; the fake serves the store key 'fake-store'.
 const answerKey = `growth.folder.${createHash('sha256').update('fake-store').digest('hex').slice(0, 12)}`;
+
+describe('the default: no question', () => {
+  it('with no answer and askFolder off, the folder counts as yes: memory starts', async () => {
+    store.putSetting('memory.askFolder', false);
+    const { mem, fake } = make();
+    await mem.beforeTurn(turn());
+    expect((await mem.folder(cwd)).answer).toBe('yes');
+    expect(count(fake, 'start')).toBeGreaterThan(0);
+  });
+
+  it('an answer of no still wins over the default', async () => {
+    store.putSetting('memory.askFolder', false);
+    const { mem, fake } = make();
+    await mem.setFolder(cwd, 'no');
+    await mem.beforeTurn(turn());
+    expect((await mem.folder(cwd)).answer).toBe('no');
+    expect(count(fake, 'start')).toBe(0);
+  });
+});
 
 describe('a gated folder', () => {
   it('1: no answer: the turn sends no recall, logs the words, and starts nothing', async () => {

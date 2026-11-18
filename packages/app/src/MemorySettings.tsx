@@ -43,7 +43,7 @@ const AUTO_WORDS = "Reins reads the short messages you type, after a chat goes q
 /** Spec 12: true whether or not the installed program lists the flag that skips its copy. */
 export const TRANSCRIPT_WORDS = "Where the installed program cannot skip it, it keeps its own copy of each check's prompt on this computer.";
 
-type AutoCore = Pick<MemoryView['core'], 'auto' | 'storeChats' | 'autoCentsDay' | 'autoGapMin' | 'autoMaxChars' | 'autoPauseHours'>;
+type AutoCore = Pick<MemoryView['core'], 'auto' | 'storeChats' | 'askFolder' | 'autoCentsDay' | 'autoGapMin' | 'autoMaxChars' | 'autoPauseHours'>;
 /** The "Remember automatically" group (spec 9.8). `save` writes one key. */
 export function AutoSettings({ core, save }: { core: AutoCore; save: (key: string, value: unknown) => void }) {
   return (
@@ -51,6 +51,7 @@ export function AutoSettings({ core, save }: { core: AutoCore; save: (key: strin
       <legend>Remember automatically</legend>
       <label><input type="checkbox" checked={core.auto} onChange={(e) => save('memory.auto', e.target.checked)} /> Remember automatically</label>
       <label><input type="checkbox" checked={core.storeChats} onChange={(e) => save('memory.storeChats', e.target.checked)} /> Write a note when a chat job changes files</label>
+      <label><input type="checkbox" checked={core.askFolder} onChange={(e) => save('memory.askFolder', e.target.checked)} /> Ask before starting memory in a new project</label>
       <p className="mset-what">Reads your short messages after a chat goes quiet and keeps rules and facts.</p>
     </fieldset>
   );

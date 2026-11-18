@@ -120,7 +120,7 @@ describe('preferences in a turn', () => {
     const { mem, fake } = make(fakeMemory({ hang: new Set(['start']) }));
     await mem.addPref(cwd, 'Be brief.');
     const p = mem.beforeTurn(turn());
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(15_000);   // a cold start gets the longer first-reply wait
     expect((await p).startsWith(wrapped('Be brief.'))).toBe(true);
     expect(memRows()).toHaveLength(1);
     expect(memRows()[0]).toMatchObject({ skipped: 'Memory is starting.', prefs: 1 });

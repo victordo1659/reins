@@ -212,6 +212,8 @@ describe.skipIf(!git)('restore routes (real git)', () => {
     const fm = fakeMemory({ creates: '/x/.fake' });
     const { w } = await world([TURN], { memory: fm.factory });
     const q = `/api/memory/folder?cwd=${encodeURIComponent(w.cwd)}`;
+    expect((await w.api('GET', q)).json).toEqual({ creates: '/x/.fake', answer: 'yes' });   // no question by default: unanswered counts as yes
+    expect((await w.api('PUT', '/api/memory/settings', { body: { key: 'memory.askFolder', value: true } })).status).toBe(200);
     expect((await w.api('GET', q)).json).toEqual({ creates: '/x/.fake' });
     expect((await w.api('PUT', '/api/memory/folder', { body: { cwd: w.cwd, answer: 'yes' } })).status).toBe(200);
     expect((await w.api('GET', q)).json.answer).toBe('yes');
