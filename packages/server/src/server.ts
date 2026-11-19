@@ -93,6 +93,9 @@ export interface ServerOptions {
 }
 /** What holds a server open: chats at work (`running`, or `waiting` on a question) and the streams the app or a client has open. */
 export interface Active { busy: Array<{ id: string; title: string; status: 'running' | 'waiting' }>; watchers: number }
+/** The run still open on `repo` (any phase but done, failed or interrupted), else undefined. */
+export const openRunOn = <T extends { phase?: string; job?: { repo: string } }>(runs: T[], repo: string): T | undefined =>
+  runs.find((r) => r.job && norm(r.job.repo) === norm(repo) && !['done', 'failed', 'interrupted'].includes(r.phase ?? ''));
 export interface Server { port: number; token: string; url: string; close(): Promise<void>; active(): Active }
 
 /** A provider's models in the picker, with what it needs: `installed` (a key is set), `needs-key`, or `keyless`. `consent`: a yes is recorded for its current address (only for a provider Reins sends to). */
@@ -625,6 +628,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { repo };
   }
 
+  /** Stops every running or waiting task of a run. A run with a job is marked halted first: a check still running, or a setup still going, ends after the stop. */
+  function stopRun(run: Run): { stopped: string[]; idle: string[] } {
+    const stopped: string[] = [];
+    const idle: string[] = [];
+    if (run.job) o.store.patchParallel(run.id, { job: { halted: true } });
+    for (const t of run.tasks) {
+      const s = sessions.get(t.sessionId);
+      if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);
+    }
+    return { stopped, idle };
+  }
+
   async function previewRun(b: Body): Promise<Reply> {
     if ((b.file === undefined) === (b.spec === undefined)) return fail(400, 'Give a tasks file or a spec, not both.');
     const r = await repoFor(b.cwd, b.spec !== undefined);
@@ -637,7 +652,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       // The check the run will use: the folder's saved one (a saved "no check" is none), else the one found. One rule for the app and the CLI; no open chat is needed.
       const saved = savedCheck(b.cwd as string);
       const check = saved ? saved.command : detectCheck(b.cwd as string, checkMods())?.command;
-      return ok({ repo: r.repo, spec: checked.value, dirty: (await dirtyOf(r.repo, noSave)).paths, ...(check !== undefined ? { check } : {}), ...(fs.existsSync(path.join(r.repo, 'package-lock.json')) ? { install: 'npm ci' } : {}) });
+      const noCommit = await git(r.repo, ['rev-parse', '--verify', 'HEAD'], noSave).then(() => false, () => true);
+      return ok({ repo: r.repo, spec: checked.value, ...(noCommit ? { noCommit } : {}), dirty: (await dirtyOf(r.repo, noSave)).paths, ...(check !== undefined ? { check } : {}), ...(fs.existsSync(path.join(r.repo, 'package-lock.json')) ? { install: 'npm ci' } : {}) });
     }
     let text: string;
     try {
@@ -728,9 +744,14 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (isRun) d.save({ job: { tasks, runBranch: made0.at(-1)! } });
     // In a wave the run branch and the tasks that wait for nobody and share no files install now; the others install at catch-up, unless their folder is installed at its tip.
     const early = isRun ? tasks.filter((t) => !t.needs?.length && !tasks.some((s) => s !== t && t.files && s.files && filesOverlap(t.files, s.files))) : tasks;
+    // A stop lands on the saved row, so the row is read again after each await (the `job` read before them misses it).
+    const halted = () => !!o.store.listParallel().find((x) => x.id === id)?.job?.halted;
+    const stopped = () => { d.save({ phase: 'failed', job: { words: 'Stopped before the tasks started.' } }); };
+    if (halted()) return stopped();
     const job = o.store.listParallel().find((x) => x.id === id)!.job!;
     await installAll({ ...job, tasks: isRun ? [...early, made0.at(-1)!] : tasks }, d);
     if (d.signal.aborted) return;
+    if (halted()) return stopped();
     if (isRun && job.install) {
       const at = await Promise.all(early.map(async (t) => [t.name, await git(t.dir, ['rev-parse', 'HEAD'], d, { noSignal: true })] as const));
       d.save({ job: { installed: Object.fromEntries(at) } });
@@ -1288,16 +1309,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       } else if (req.method === 'POST') {
         const run = o.store.listParallel().find((x) => x.id === pm[1]);
         if (!run) return fail(404, 'No such parallel run.');
-        if (pm[2] === 'stop') {
-          const stopped: string[] = [];
-          const idle: string[] = [];
-          if (run.job?.runBranch) o.store.patchParallel(run.id, { job: { halted: true } }); // before the loop: a check still running ends after the stop
-          for (const t of run.tasks) {
-            const s = sessions.get(t.sessionId);
-            if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);
-          }
-          return ok({ stopped, idle });
-        }
+        if (pm[2] === 'stop') return ok(stopRun(run));
         if (pm[2] === 'merge') return mergeRoute(run);
         if (pm[2] === 'clean') return cleanRoute(run);
         if (pm[2] === 'resume') return resumeParallel(run);
@@ -1544,7 +1556,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   }
   void catalog?.refresh(); // once at start; the disk copy is served meanwhile
   const active = (): Active => ({
-    busy: [...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : []; }),
+    busy: [
+      ...[...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : []; }),
+      // A run in setup has no session yet: it counts, so release waits for it and stopJobs does not cut it.
+      ...o.store.listParallel().filter((r) => r.phase === 'setup').map((r) => ({ id: r.id, title: r.title, status: 'running' as const })),
+    ],
     watchers,
   });
   return { port, token, url: `${origin}/#token=${token}`, close, active };

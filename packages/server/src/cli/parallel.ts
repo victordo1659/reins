@@ -37,9 +37,9 @@ async function press(host: Host, c: CliCtx, id: string): Promise<boolean> {
  * Follows the run itself, not its chats: a fix turn restarts a task that went idle, so the chats going idle is not the end. The end is the run's phase:
  * done, failed, or still `running` with every task ended (twice in a row: the fix turn or the landing starts a moment after the idle row) = it waits for Merge.
  */
-async function follow(host: Host, c: CliCtx, id: string, merging: boolean): Promise<number> {
+async function follow(host: Host, c: CliCtx, id: string, merging: boolean, signal: AbortSignal): Promise<number> {
   let still = 0;
-  for (;;) {
+  while (!signal.aborted) {
     await sleep(1000);
     const run = await runOf(host, id);
     if (!run) { c.err('The run is gone.'); return 1; }
@@ -64,6 +64,48 @@ async function follow(host: Host, c: CliCtx, id: string, merging: boolean): Prom
     merging = true;
     still = 0;
     if (await press(host, c, id)) return 1;
+  }
+  return 130;
+}
+
+/** Ctrl-C: the process's SIGINT unless the caller passes its own (tests). */
+const interrupts = (c: CliCtx) => c.io.onInterrupt ?? ((h: () => void) => { process.on('SIGINT', h); return () => { process.off('SIGINT', h); }; });
+const STOPPING = 'Stopping the tasks. Press Ctrl-C again to leave; they still stop.';
+
+/**
+ * Waits for the run's setup, then follows it to its end, with Ctrl-C armed from the start: the first press stops the run, the second leaves (130; the tasks still stop).
+ * merging merges with no question. since prints every task's rows from that time on (a fix turn restarts a task that went idle, so they keep printing until the run ends).
+ */
+export async function followRun(host: Host, c: CliCtx, id: string, o: { merging?: boolean; since?: number; interrupts?: (h: () => void) => () => void } = {}): Promise<number> {
+  const over = new AbortController();
+  let presses = 0;
+  let leave: (code: number) => void = () => {};
+  const gone = new Promise<number>((resolve) => { leave = resolve; });
+  const off = (o.interrupts ?? interrupts(c))(() => {
+    if (++presses > 1) { leave(130); return; }
+    void host.call('POST', `/api/parallel/${id}/stop`, {}).catch(() => undefined);
+    c.out(STOPPING);
+  });
+  let printing: Promise<void> = Promise.resolve();
+  const going = async (): Promise<number> => {
+    // the sessions are made by the setup job: wait for them (or for its failure)
+    let run = await runOf(host, id);
+    while (run && run.tasks.length === 0 && run.phase !== 'failed' && !over.signal.aborted) { await sleep(250); run = await runOf(host, id); }
+    if (run && run.tasks.length === 0 && run.phase === 'failed') { c.err(run.job?.words || 'The run could not be set up.'); return 1; }
+    if (run && o.since !== undefined) {
+      const names = new Map(run.tasks.map((t) => [t.sessionId, t.name]));
+      printing = (async () => {
+        for (let from = o.since!; !over.signal.aborted; from = Date.now()) await watch(host, c, [...names.keys()], { since: from, label: (sid) => `[${names.get(sid)}] `, signal: over.signal });
+      })();
+    }
+    return follow(host, c, id, o.merging === true, over.signal);
+  };
+  try {
+    return await Promise.race([going(), gone]);
+  } finally {
+    over.abort();
+    off();
+    await printing;
   }
 }
 
@@ -99,7 +141,7 @@ export const command: CliCommand = {
       if (typeof mergeId === 'string') {
         if (await press(host, c, mergeId)) return 1;
         c.out('Merging.');
-        const code = await follow(host, c, mergeId, true);
+        const code = await followRun(host, c, mergeId, { merging: true });
         await host.release();
         return code;
       }
@@ -128,19 +170,7 @@ export const command: CliCommand = {
       const started = await host.call<{ id: string; error?: string }>('POST', '/api/parallel/start', { cwd: c.cwd, spec });
       if (started.status !== 200) { c.err(started.json?.error ?? 'Reins could not start the run.'); return 1; }
       const id = started.json.id;
-      // the sessions are made by the setup job: wait for them (or for its failure)
-      let run = await runOf(host, id);
-      while (run && run.tasks.length === 0 && run.phase !== 'failed') { await sleep(250); run = await runOf(host, id); }
-      if (!run || run.phase === 'failed') { c.err(run?.job?.words || 'The run could not be set up.'); return 1; }
-      const names = new Map(run.tasks.map((t) => [t.sessionId, t.name]));
-      // every task's rows keep printing until the run ends (a fix turn restarts a task that went idle)
-      const over = new AbortController();
-      const printing = (async () => {
-        for (let from = since; !over.signal.aborted; from = Date.now()) await watch(host, c, [...names.keys()], { since: from, label: (sid) => `[${names.get(sid)}] `, signal: over.signal });
-      })();
-      const code = await follow(host, c, id, false);
-      over.abort();
-      await printing;
+      const code = await followRun(host, c, id, { since });
       await host.release();
       return code;
     } finally {

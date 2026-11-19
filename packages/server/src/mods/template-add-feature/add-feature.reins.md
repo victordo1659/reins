@@ -12,12 +12,11 @@ max: 8
 ### phase red
 > Write exactly one failing test for the next requirement.
 
-### run `npm test`
-
 ### phase green
 > Write the least code that makes the new test pass.
 
-### run `npm test`
+### phase try
+> Run the project's test command and read the result. Say which tests still fail, if any.
 
 ## whenever attempts > 3
 now: what did you verify?

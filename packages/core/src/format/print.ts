@@ -43,7 +43,8 @@ export function printWorkflow(w: Workflow): string {
       w.budget.usd !== undefined
         ? `, usd: ${usdText(w.budget.usd)}`
         : '';
-    fm.push(`budget: { turns: ${w.budget.turns}, minutes: ${w.budget.minutes}${usdStr} }`);
+    // no budget is no limit (owner rule): a playbook with none set prints no budget line
+    if (w.budget.turns || w.budget.minutes || w.budget.usd !== undefined) fm.push(`budget: { turns: ${w.budget.turns}, minutes: ${w.budget.minutes}${usdStr} }`);
 
     if (w.always.length === 0) {
       fm.push('always: []');

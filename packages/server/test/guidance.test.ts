@@ -1,0 +1,117 @@
+// W13 T1: the `guidance` mod kind, `guidanceOf`, the shipped guidance mod, and the add-feature template.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { startMods } from '../src/engines.js';
+import { kindOf } from '../src/mods/kinds.js';
+import type { Mods } from '../src/mods/types.js';
+import { guidanceOf, listTemplates, templateText } from '../src/templates.js';
+import { tempHome } from './mods-harness.js';
+
+const PROTOCOL = 'claude-code-cli';
+const gd = (id: string, over: Record<string, unknown> = {}) => ({
+  reins: 1, id, kind: 'guidance', version: '1.0.0', label: id, description: `The ${id} mod`, order: 20, protocol: PROTOCOL, ...over,
+});
+const homes: Array<ReturnType<typeof tempHome>> = [];
+const opened: Mods[] = [];
+afterAll(() => { for (const m of opened) m.dispose(); for (const h of homes) h.cleanup(); });
+
+/** A temp home with the given user mods (id to manifest and files), started and ready. */
+async function open(user: Record<string, [unknown, Record<string, string>?]> = {}, disabled: string[] = []): Promise<Mods> {
+  const h = tempHome();
+  homes.push(h);
+  for (const [id, [manifest, files]] of Object.entries(user)) h.writeMod(id, manifest, files);
+  if (disabled.length) fs.writeFileSync(path.join(h.home, 'disabled-mods.json'), JSON.stringify(disabled));
+  const m = await startMods({ dir: h.home, env: {} });
+  opened.push(m);
+  return m;
+}
+const check = (raw: Record<string, unknown>) => {
+  const k = kindOf('guidance');
+  expect(k, 'kind guidance').toBeDefined();
+  return k ? k.validate(raw, { id: String(raw.id), registry: undefined as never, source: 'user' }) : ['no such kind'];
+};
+
+describe('the guidance mod kind', () => {
+  it('accepts a good manifest and refuses code, a bad order and a bad protocol', () => {
+    expect(check(gd('mine'))).toEqual([]);
+    expect(check(gd('mine', { main: 'x.js' }))).toHaveLength(1);
+    expect(check(gd('mine', { order: 'x' }))).toHaveLength(1);
+    expect(check(gd('mine', { protocol: undefined }))).toHaveLength(1);
+    expect(check(gd('mine', { protocol: 'a\nb' }))).toHaveLength(1);
+    expect(check(gd('mine', { protocol: '' }))).toHaveLength(1);
+    expect(check(gd('mine', { protocol: 'a'.repeat(101) }))).toHaveLength(1);
+    expect(check(gd('mine', { protocol: 'a'.repeat(100) }))).toEqual([]);
+  });
+});
+
+describe('guidanceOf', () => {
+  it('joins every .md file in name order with a blank line', async () => {
+    const m = await open({ mine: [gd('mine'), { 'b.md': 'BEE', 'a.md': 'AY', 'c.txt': 'NO' }] });
+    expect(guidanceOf(m, PROTOCOL)).toBe('AY\n\nBEE');
+  });
+
+  it('refuses a file that is a link to outside the folder', async () => {
+    const outside = path.join(os.tmpdir(), `reins-outside-${process.pid}.md`);
+    fs.writeFileSync(outside, 'OUTSIDE');
+    try {
+      const h = tempHome();
+      homes.push(h);
+      const dir = h.writeMod('mine', gd('mine'), { 'a.md': 'AY' });
+      try { fs.symlinkSync(outside, path.join(dir, 'b.md'), 'file'); } catch { return; } // no link rights on this machine: nothing to prove
+      const m = await startMods({ dir: h.home, env: {} });
+      opened.push(m);
+      expect(guidanceOf(m, PROTOCOL)).toBeUndefined();
+    } finally { fs.rmSync(outside, { force: true }); }
+  });
+
+  it.each([['8 KB', 8 * 1024, true], ['over 8 KB', 8 * 1024 + 1, false]])('with %s of rules', async (_n, size, ok) => {
+    const m = await open({ mine: [gd('mine', { order: 30 }), { 'a.md': 'x'.repeat(size) }] });
+    expect(guidanceOf(m, PROTOCOL)).toBe(ok ? 'x'.repeat(size) : undefined);
+  });
+
+  it('a mod of another protocol is ignored; the highest order of the right protocol wins', async () => {
+    const m = await open({
+      other: [gd('other', { order: 90, protocol: 'openai-chat' }), { 'a.md': 'OTHER' }],
+      low: [gd('low', { order: 5 }), { 'a.md': 'LOW' }],
+      high: [gd('high', { order: 50 }), { 'a.md': 'HIGH' }],
+    });
+    expect(guidanceOf(m, PROTOCOL)).toBe('HIGH');
+    expect(guidanceOf(m, 'openai-chat')).toBe('OTHER');
+    expect(guidanceOf(m, 'nobody')).toBeUndefined();
+  });
+
+  it('a disabled mod gives none', async () => {
+    const m = await open({}, ['guidance-claude-code']);
+    expect(guidanceOf(m, PROTOCOL)).toBeUndefined();
+  });
+});
+
+describe('the shipped guidance mod', () => {
+  it('loads and says the rules in plain words', async () => {
+    const m = await open();
+    expect(m.mods.find((x) => x.id === 'guidance-claude-code')).toMatchObject({ kind: 'guidance', source: 'bundled', problems: [] });
+    expect(m.problems).toEqual([]);
+    const text = guidanceOf(m, PROTOCOL) ?? '';
+    expect(text).not.toBe('');
+    expect(text).not.toContain('npm test');
+    expect(text).not.toContain('—');
+    expect(text).toContain('Do not ask the user in the chat');
+    expect(text).toContain('before you change any file');
+    expect(text).toContain('reins_parallel');
+    expect(text).toContain('reins_run_playbook');
+    expect(text).toContain('reins_save_playbook');
+  });
+});
+
+describe('the add-feature template', () => {
+  it('is not broken and has no npm test step', async () => {
+    const m = await open();
+    expect(listTemplates(m).find((t) => t.id === 'template-add-feature')?.broken).toBeUndefined();
+    const t = templateText(m, 'template-add-feature');
+    if ('error' in t) throw new Error(t.error);
+    expect(t.text).not.toContain('npm test');
+    expect(t.text).toContain("> Run the project's test command and read the result. Say which tests still fail, if any.");
+  });
+});

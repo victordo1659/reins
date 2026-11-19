@@ -57,7 +57,8 @@
       ],
       "packages/server/src/parallel-plain.ts": [
         "title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;",
-        "...(o.fence ? { approve: 'fence' as const } : {}),"
+        "...(o.fence ? { approve: 'fence' as const } : {}),",
+        "approve: 'fence',"
       ]
     }
   },
@@ -264,7 +265,8 @@
       "packages/server/src/server.ts": [
         "if (run.phase === 'done') return fail(409, 'This run is already merged.');",
         "if (run.phase !== 'done' && run.phase !== 'failed' && run.phase !== 'interrupted') return fail(409, 'Clean needs a finished run. Merge first, or stop the tasks and merge.');",
-        "if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);"
+        "if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);",
+        "runs.find((r) => r.job && norm(r.job.repo) === norm(repo) && !['done', 'failed', 'interrupted'].includes(r.phase ?? ''));"
       ],
       "packages/server/src/session.ts": [
         "if (r.status === 'done' && !stopping && all.length) return all.join('\\n\\n');"
@@ -404,6 +406,7 @@
       ],
       "packages/server/src/parallel-plain.ts": [
         "title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;",
+        "...(o.check !== undefined ? { gate: o.check } : {}),",
         "...(o.check !== undefined ? { gate: o.check } : {}),"
       ]
     }
@@ -755,7 +758,9 @@
         "runDeps(id).save({ phase: 'failed', job: { words: e instanceof Error ? e.message : String(e) } });",
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
         "d.save({ phase: 'running' });",
-        "return ok({ phase: 'merging' });"
+        "return ok({ phase: 'merging' });",
+        "export const openRunOn = <T extends { phase?: string; job?: { repo: string } }>(runs: T[], repo: string): T | undefined =>",
+        "const stopped = () => { d.save({ phase: 'failed', job: { words: 'Stopped before the tasks started.' } }); };"
       ],
       "packages/server/src/store.ts": [
         "export type ParallelPatch = { phase?: ParallelPhase; tasks?: ParallelTask[]; job?: Partial<ParallelJob> };",
@@ -859,7 +864,8 @@
         "async function cleanRoute(run: Run): Promise<Reply> {",
         "const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));",
         "function planOf(run: ReturnType<Store['listParallel']>[number], t: { name: string; dir: string; model?: string; effort?: string }, text: string, planner: string | undefined): { sessionId: string } | { error: string } {",
-        "const unstarted = (run: Run, t: Run['tasks'][number]): ParallelJobTask | undefined => {"
+        "const unstarted = (run: Run, t: Run['tasks'][number]): ParallelJobTask | undefined => {",
+        "function stopRun(run: Run): { stopped: string[]; idle: string[] } {"
       ],
       "packages/server/src/parallel-wave.ts": [
         "export function waitsOn(run: ParallelRow, name: string, endOf: (sessionId: string) => string | undefined): string[] {",
@@ -1047,8 +1053,8 @@
       "packages/server/src/server.ts": [
         "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
         "if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');",
-        "if (pm[2] === 'stop') {",
-        "if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);"
+        "if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);",
+        "if (pm[2] === 'stop') return ok(stopRun(run));"
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",

@@ -17,7 +17,6 @@ afterEach(cleanup);
 
 const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
 const GOOD = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n## phase go\n> do it\n';
-const NO_BUDGET = '---\nreins: 1\nname: t\n---\n\n## phase go\n> do it\n';
 
 describe('auth, Host and Origin (3b.6 1514-1521, 1552)', () => {
   it('every /api request needs the bearer token; without it nothing is created', async () => {

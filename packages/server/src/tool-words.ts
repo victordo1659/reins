@@ -31,11 +31,15 @@ export function firstSentence(text: string, max = CUT): string {
   return (end < 0 ? text : text.slice(0, end)).slice(0, max);
 }
 
-/** Fills `{field}` with the input's string field (cut to 120), empty when missing. A template with a stray brace is returned as is. */
+/** An array's items' string `name`s, each through `piece`, joined by a comma. */
+const names = (items: unknown[], redact?: (s: string) => string): string =>
+  items.map((i) => fields(i).name).filter((n): n is string => typeof n === 'string').map((n) => piece(n, redact).text).join(', ');
+
+/** Fills `{field}` with the input's string field (cut to 120), empty when missing; an array field fills as its items' `name`s joined by a comma. A template with a stray brace is returned as is. */
 export function fillWords(template: string, input: unknown, redact?: (s: string) => string): string {
   if (/[{}]/.test(template.replace(/\{\w+\}/g, ''))) return template;
   const f = fields(input);
-  return template.replace(/\{(\w+)\}/g, (_m, k: string) => (typeof f[k] === 'string' ? piece(f[k] as string, redact).text : ''));
+  return template.replace(/\{(\w+)\}/g, (_m, k: string) => (typeof f[k] === 'string' ? piece(f[k] as string, redact).text : Array.isArray(f[k]) ? names(f[k] as unknown[], redact) : ''));
 }
 
 /** The plain words for a tool call, from the first source that knows the tool; `more` is what the detail lost to the cut. */
