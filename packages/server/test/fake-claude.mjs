@@ -66,7 +66,8 @@ if (reins) {
   const call = (method, params) => new Promise((resolve) => { waiting.set(++id, resolve); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
   mcp = { child, call };
   await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: '0' } });
-  await call('tools/list', {});
+  const listed = await call('tools/list', {});
+  log({ kind: 'mcp', tools: listed.result.tools.map((t) => t.name), env: reins.env ?? {} });
 }
 
 function fixtureTurns(name) {
@@ -156,6 +157,25 @@ readline.createInterface({ input: process.stdin }).on('line', (l) => {
 
 const WRITE_OR_SHELL = /^(Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell)$/;
 
+// A script step { agentTool: { name, input } }: ask `approve` for mcp__reins__<name>, and on allow call the tool through the MCP server and print its answer as the tool result.
+let toolSeq = 0;
+async function agentToolStep({ name, input }) {
+  const id = `toolu_agent_${++toolSeq}`;
+  const tool = `mcp__reins__${name}`;
+  await sleep(delayMs);
+  out(JSON.stringify({ type: 'assistant', session_id: sessionId, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: tool, input }] } }));
+  const r = await mcp.call('tools/call', { name: 'approve', arguments: { tool_name: tool, input, tool_use_id: id } });
+  const decision = JSON.parse(r.result.content[0].text);
+  log({ kind: 'approve', tool, decision });
+  let content = decision.message ?? 'denied';
+  if (decision.behavior === 'allow') {
+    const t = await mcp.call('tools/call', { name, arguments: input });
+    content = t.result?.content?.[0]?.text ?? JSON.stringify(t.error ?? t);
+  }
+  log({ kind: 'agent-tool', name, content });
+  out(JSON.stringify({ type: 'user', session_id: sessionId, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: decision.behavior !== 'allow' }] } }));
+}
+
 async function playTurn(spec) {
   const turns = fixtureTurns(spec.fixture);
   const lines = turns[spec.turn ?? 0];
@@ -163,6 +183,7 @@ async function playTurn(spec) {
   const denied = new Map();
   const toolNames = new Map();
   let pendingTool;
+  if (spec.agentTool) await agentToolStep(spec.agentTool);
   for (const raw of lines) {
     await sleep(spec.delayMs ?? delayMs);
     if (interruptReq && !spec.ignoreInterrupt) {

@@ -39,7 +39,8 @@ import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
+import { TEMPLATE_NAME, type Playbook } from './agent-tools.js';
+import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, draftsRefusal, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
@@ -48,7 +49,7 @@ import { detectCheck, movedPins, pinsFor, runCheck } from './check.js';
 import { createRestore } from './restore.js';
 import { apply as applyRestore, preview as previewRestore } from './restore-flow.js';
 import type { PointRow, ProjectCheck } from './safety-types.js';
-import { checkModsOf, extractModOf, fillTemplate, listTemplates, templateText } from './templates.js';
+import { checkModsOf, extractModOf, fillTemplate, guidanceOf, listTemplates, templateText } from './templates.js';
 import { createAutoJobs } from './auto-jobs.js';
 import { createAutoMemory, type AutoMemory } from './auto-memory.js';
 import { createAutoSuggest } from './auto-suggest.js';
@@ -111,7 +112,6 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const TEMPLATE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
@@ -411,13 +411,44 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     deps.auto = { idle: (i) => { for (const l of lanes) l.idle(i); } };
   }
   deps.toolWords = (provider, tool, input) => toolWords(wordSources, provider, tool, input, { redact });
+  // The agent's tools (W13): what a chat needs of the server, as closures. Not given to a parallel task's session (the session checks `fenced`).
+  const usdIn = (text: string) => { const m = /budget:\s*\{[^}]*\busd:\s*([0-9.]+)/.exec(text); return m ? Number(m[1]) : undefined; };
+  const runById = (rid: string) => o.store.listParallel().find((r) => r.id === rid);
+  deps.agentTools = {
+    repoOf: async (cwd) => { const r = await repoFor(cwd); return 'repo' in r ? r.repo : undefined; },
+    preview: (cwd, spec) => previewRun({ cwd, spec }),
+    start: (cwd, spec) => startRun({ cwd, spec }),
+    stopRun: (rid) => { const r = runById(rid); if (r) stopRun(r); },
+    openRunOn: (repo) => openRunOn(o.store.listParallel(), repo)?.id,
+    phase: (rid) => runById(rid)?.phase,
+    guidance: (provider) => {
+      const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
+      return man ? guidanceOf(mods, man.protocol) : undefined;
+    },
+    templates: () => listTemplates(mods).map((t): Playbook => {
+      const text = templateText(mods, t.id);
+      const usd = 'text' in text ? usdIn(text.text) : undefined;
+      return { id: t.id, label: t.label, ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}) };
+    }),
+    templateText: (tid) => templateText(mods, tid),
+    workflows: (cwd) => {
+      const list = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string; diagnostics: Array<{ severity: string; message: string }> }> }).workflows ?? [];
+      return list.map((w) => {
+        let usd: number | undefined;
+        try { usd = usdIn(fs.readFileSync(w.path, 'utf8')); } catch { /* unreadable: no budget known */ }
+        const bad = w.diagnostics.find((d) => d.severity === 'error')?.message;
+        return { id: w.name, path: w.path, ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+      });
+    },
+    writeWorkflow: (cwd, file, text) => writeWorkflow(cwd, o.dir, file, text, true, o.redactor?.has),
+  };
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
     if (row.type !== 'status' || (row.data as { status?: string }).status !== 'idle') return;
     const r = runOfSession(o.store, row.sessionId);
     if (r?.job?.runBranch) wave.kick(r.id);
   });
-  const busyWords = 'A job is already running in this repo.';
+  const busyWords = BUSY_WORDS;
   const CHECK_WORDS = 'A merge check is still running.';
   let engines: Array<{ id: string } & EngineProbe> = [];
   let host = '';

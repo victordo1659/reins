@@ -1,0 +1,405 @@
+// W13 T6: the agent's three tools through a session and a server, with the fake engine's agent_tool step (spec 7, cases 1 to 14).
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { FakeEngine, type ScriptedTurn } from '@reins/core';
+import { BUSY_CHAT_WORDS, DIRTY_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, countWords, noFilesWords, overlapWords } from '../src/agent-tools.js';
+import { DENY_CHAT, DENY_MCP } from '../src/approve-fence.js';
+import { Redactor, KEY_IN_WORKFLOW } from '../src/secrets.js';
+import { openSession, type SessionDeps } from '../src/session.js';
+import { startServer } from '../src/server.js';
+import { KEY_IN_IDENTITY, openStore } from '../src/store.js';
+import { askedQuestion, cleanup, idleMachine, openQuestions, PROBE, request, rowsOf, tmpDir } from './http-helpers.js';
+import { until } from './helpers.js';
+
+vi.setConfig({ testTimeout: 90_000 });
+
+const KEY = 'sk-test-key-value-12345';
+const FRONT = (usd?: number, name = 't') => `---\nreins: 1\nname: ${name}\nbudget: { ${usd !== undefined ? `usd: ${usd}, ` : ''}turns: 30, minutes: 30 }\nalways: []\n---\n\n`;
+const PLAY = (usd?: number) => `${FRONT(usd)}## phase go\n> do it\n`;
+const SUB = `${FRONT(2)}## subagent research\n> Look.\n`;
+const BUSY = 'A job is already running in this repo.';
+
+const step = (agent: string, input: unknown) => ({ type: 'agent_tool' as const, tool: `mcp__reins__${agent}`, agent, input });
+const turn = (...events: ReturnType<typeof step>[]): ScriptedTurn => ({ text: 'REINS: done', events });
+const five = (over: Record<string, unknown> = {}) => [1, 2, 3, 4, 5].map((i) => ({ name: `lib${i}`, prompt: `Build lib${i}.`, files: [`lib${i}/**`], ...(i === 1 ? over : {}) }));
+const par = (tasks: unknown = five()) => step('reins_parallel', { tasks });
+
+const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+interface RepoOpts { git?: boolean; commit?: boolean; dirty?: boolean; files?: Record<string, string> }
+function repoWith(o: RepoOpts = {}) {
+  const repo = path.join(tmpDir(), 'repo');
+  fs.mkdirSync(repo);
+  if (o.git === false) return repo;
+  g(repo, 'init', '-q', '-b', 'main');
+  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+  for (const [f, text] of Object.entries(o.files ?? {})) { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), text); }
+  if (o.commit !== false) { g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init'); }
+  if (o.dirty) fs.appendFileSync(path.join(repo, 'a.txt'), 'more\n');
+  return repo;
+}
+
+const closers: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const c of closers.splice(0).reverse()) await c();
+  await cleanup();
+});
+
+/** A server whose chats run the fake engine. The first engine made is the chat's, the next ones are task sessions' (`scripts` in order). */
+async function world(scripts: ScriptedTurn[][], o: RepoOpts & { redactor?: Redactor; auto?: boolean; cap?: number } = {}) {
+  const dir = tmpDir();
+  const repo = repoWith(o);
+  const store = openStore(':memory:');
+  closers.push(() => { try { store.close(); } catch { /* closed */ } });
+  const engines: FakeEngine[] = [];
+  const decisions: Array<{ agent: string | undefined; behavior: string; message?: string | undefined }> = [];
+  const results: Array<{ output: unknown; error?: true | undefined }> = [];
+  const queue = [...scripts];
+  const srv = await startServer({
+    store, dir, probe: async () => PROBE, machine: idleMachine, ...(o.redactor ? { redactor: o.redactor } : {}),
+    makeEngine: ({ onApprove }) => {
+      const f = new FakeEngine(queue.shift() ?? []);
+      engines.push(f);
+      return {
+        id: 'fake', probe: () => f.probe(),
+        open: async (opts) => {
+          const s = await f.open({ ...opts, onApprove: async (r) => { const d = await onApprove(r); decisions.push({ agent: r.agent, behavior: d.behavior, message: d.message }); return d; } });
+          return { ...s, turn: async (t) => { const r = await s.turn(t); for (const e of r.events ?? []) if (e.type === 'tool_result') results.push({ output: e.output, error: e.error }); return r; } };
+        },
+      };
+    },
+  });
+  closers.push(() => srv.close());
+  const api = (method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) => request(srv, method, url, body === undefined ? {} : { body });
+  const made = await api('POST', '/api/sessions', { cwd: repo, engine: 'claude-code' });
+  const id = made.json.id as string;
+  if (o.auto) await api('POST', `/api/sessions/${id}/settings`, { autoApprove: true });
+  if (o.cap !== undefined) await api('POST', `/api/sessions/${id}/settings`, { capUsd: o.cap });
+  const rows = (type?: string) => rowsOf(store, id, type);
+  const ends = () => rows('turn_ended').length;
+  const idle = () => { const l = rows().at(-1); return l?.type === 'status' && (l.data as { status?: string }).status === 'idle'; };
+  /** Sends a message and waits until the chat is idle again. */
+  const say = async (text: string) => {
+    const n = ends();
+    expect((await api('POST', `/api/sessions/${id}/message`, { text })).status).toBe(200);
+    await until(() => ends() > n && idle(), 30_000);
+  };
+  const run = () => store.listParallel()[0];
+  const inPhase = (...p: string[]) => until(() => p.includes(run()?.phase ?? ''), 60_000);
+  const words = () => results.map((r) => String(r.output));
+  const set = (b: unknown) => api('POST', `/api/sessions/${id}/settings`, b);
+  const card = (kind: string) => api('POST', `/api/sessions/${id}/card`, { text: '', kind });
+  return { srv, store, api, id, repo, dir, engines, decisions, results, rows, say, run, inPhase, words, set, card };
+}
+
+describe('the agent tools', () => {
+  it('1: auto-approve on starts five fenced tasks at once, no question row, a note row with the run', async () => {
+    const w = await world([[turn(par())]], { auto: true });
+    await w.say('Build five libs, each in its own folder.');
+    expect(openQuestions(w.rows())).toEqual([]);
+    expect(w.rows('question')).toEqual([]);
+    await w.inPhase('running');
+    const run = w.run()!;
+    expect(run.approve).toBe('fence');
+    expect(run.capUsd).toBeUndefined();   // no cap was set for the chat, so nothing is refused or limited for money
+    expect(run.tasks).toHaveLength(5);
+    for (const t of run.job!.tasks) {
+      expect(t.prompt).toContain('The whole job, for context:');
+      expect(t.prompt!.endsWith('Build five libs, each in its own folder.')).toBe(true);
+    }
+    expect(w.rows('note').some((r) => (r.data as { run?: string }).run === run.id)).toBe(true);
+    expect(w.words()[0]).toMatch(/^Started 5 tasks in parallel \(run \w+\)/);
+  });
+
+  it('2: auto-approve off asks one tool question with the names, the cap and the spend; no means no run, yes starts it', async () => {
+    const w = await world([[turn(par())]], { cap: 5 });
+    await w.api('POST', `/api/sessions/${w.id}/message`, { text: 'go' });
+    const q = await askedQuestion(w.store, w.id, 'tool');
+    expect(q.plain).toContain('lib1, lib2, lib3, lib4, lib5');
+    expect(q.plain).toContain('Up to $5 in all.');
+    expect(q.plain).toContain('This chat has spent');
+    expect(openQuestions(w.rows())).toHaveLength(1);
+    await w.api('POST', `/api/sessions/${w.id}/answer`, { questionId: q.id, answer: 'n' });
+    await until(() => w.rows('turn_ended').length === 1, 30_000);
+    expect(w.store.listParallel()).toEqual([]);
+    expect(w.decisions.map((d) => d.behavior)).toEqual(['deny']);
+    const y = await world([[turn(par())]], { cap: 5 });
+    await y.api('POST', `/api/sessions/${y.id}/message`, { text: 'go' });
+    await y.api('POST', `/api/sessions/${y.id}/answer`, { questionId: (await askedQuestion(y.store, y.id, 'tool')).id, answer: 'y' });
+    await y.inPhase('running');
+    expect(y.run()!.capUsd).toBeCloseTo(5, 5);
+  });
+
+  it('3: the chat fence says DENY_CHAT; a task session has no tools and its step gets DENY_MCP', async () => {
+    const w = await world([[turn(par())]], { auto: true });
+    await w.say('go');
+    expect(w.engines[0]!.opens[0]!.onAgentTool).toBeTypeOf('function');
+    expect(w.engines[0]!.opens[0]!.guidance).toContain('Do not ask the user in the chat');
+    const fenced = await world([[turn(par())]]);
+    await fenced.set({ approve: 'fence' });
+    await fenced.say('go');
+    expect(fenced.decisions).toEqual([{ agent: 'reins_parallel', behavior: 'deny', message: DENY_CHAT.slice(2) }]);
+    expect(fenced.store.listParallel()).toEqual([]);
+    const sub = await world([[turn(par())], ...[1, 2, 3, 4, 5].map(() => [turn(par())])], { auto: true });
+    await sub.say('go');
+    await sub.inPhase('running');
+    await until(() => sub.decisions.length === 6, 30_000);
+    expect(sub.decisions.slice(1).every((d) => d.behavior === 'deny' && d.message === DENY_MCP.slice(2))).toBe(true);
+    for (const e of sub.engines.slice(1)) {
+      expect(e.opens[0]!.onAgentTool).toBeUndefined();
+      expect(e.opens[0]!.guidance).toBeUndefined();
+    }
+  });
+
+  it('4: overlap, count and no files are refused in words and start nothing', async () => {
+    const tasks = five();
+    const over = tasks.map((t, i) => (i === 0 ? { ...t, files: ['app/**'] } : i === 1 ? { ...t, files: ['app/main.ts'] } : t));
+    const none = tasks.map((t, i) => (i === 2 ? { ...t, files: [] } : t));
+    const w = await world([[turn(par(over)), turn(par(tasks.slice(0, 2))), turn(par(none))]], { auto: true });
+    await w.say('a');
+    await w.say('b');
+    await w.say('c');
+    expect(w.words()).toEqual([overlapWords('lib1', 'lib2', 'app/**', 'app/main.ts'), countWords(2), noFilesWords('lib3')]);
+    expect(w.store.listParallel()).toEqual([]);
+  });
+
+  it('5: a cap with no room or an unknown spend refuses; a playbook over the money left is not listed and is refused', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    let reached = false;
+    const room = await world([[{ text: 'ok', cost: 0.6 }, { ...turn(par()), hold: () => { reached = true; return gate; } }]], { auto: true, cap: 1 });
+    await room.say('one');
+    await room.api('POST', `/api/sessions/${room.id}/message`, { text: 'two' });
+    await until(() => reached, 30_000);   // the turn is in flight, past the chat limit's check
+    await room.set({ capUsd: 0.5 });
+    release();
+    await until(() => room.rows('turn_ended').length === 2, 30_000);
+    expect(room.words()[0]).toMatch(/spending limit has \$0 left/);
+    expect(room.store.listParallel()).toEqual([]);
+    const unknown = await world([[{ text: 'ok', unknownCost: true }, turn(par())]], { auto: true, cap: 5 });
+    await unknown.say('one');
+    await unknown.say('two');
+    expect(unknown.words()).toEqual([SPEND_UNKNOWN_WORDS]);
+    const files = { '.reins/workflows/big.reins.md': PLAY(6), '.reins/workflows/small.reins.md': PLAY(1) };
+    const pb = await world([[turn(step('reins_run_playbook', { name: 'big' }))]], { auto: true, cap: 2, files });
+    await pb.say('go');
+    const text = pb.engines[0]!.opens[0]!.guidance!;
+    const line = text.slice(text.indexOf('Playbooks you can run here:'));
+    expect(line).toContain('Playbooks you can run here:');
+    expect(line).toContain('small');
+    expect(line).not.toContain('big');
+    expect(pb.words()).toEqual([expect.stringMatching(/spending limit has \$2 left, and this needs up to \$6/)]);
+    expect(pb.rows('message').filter((r) => (r.data as { template?: string }).template !== undefined)).toEqual([]);
+  });
+
+  it('6: not git, no commit, dirty, a key in a prompt or a name, and a 409 from start: words, no run', async () => {
+    const plain = await world([[turn(par())]], { auto: true, git: false });
+    await plain.say('go');
+    expect(plain.words()).toEqual([NOT_GIT_WORDS]);
+    const none = await world([[turn(par())]], { auto: true, commit: false });
+    await none.say('go');
+    expect(none.words()).toEqual([NO_COMMIT_WORDS]);
+    const dirty = await world([[turn(par())]], { auto: true, dirty: true });
+    await dirty.say('go');
+    expect(dirty.words()).toEqual([DIRTY_WORDS]);
+    const redactor = new Redactor({ home: tmpDir(), env: { MY_KEY: KEY }, keyEnvNames: () => ['MY_KEY'] });
+    const inPrompt = await world([[turn(par(five({ prompt: `use ${KEY}` })))]], { auto: true, redactor });
+    await inPrompt.say('go');
+    expect(inPrompt.words()).toEqual([KEY_IN_IDENTITY]);
+    const inName = await world([[turn(par(five({ name: KEY })))]], { redactor });
+    await inName.api('POST', `/api/sessions/${inName.id}/message`, { text: 'go' });
+    const q = await askedQuestion(inName.store, inName.id, 'tool');
+    expect(JSON.stringify(q)).not.toContain(KEY);
+    await inName.api('POST', `/api/sessions/${inName.id}/answer`, { questionId: q.id, answer: 'y' });
+    await until(() => inName.rows('turn_ended').length === 1, 30_000);
+    expect(inName.words()).toEqual([KEY_IN_IDENTITY]);
+    expect(JSON.stringify(inName.rows())).not.toContain(KEY);
+    for (const x of [plain, none, dirty, inPrompt, inName]) expect(x.store.listParallel()).toEqual([]);
+  });
+
+  it('6b: a 409 from start (the tree changed after the preview) answers the dirty words', async () => {
+    const store = openStore(':memory:');
+    closers.push(() => store.close());
+    const f = new FakeEngine([turn(par())]);
+    const out: string[] = [];
+    const cwd = repoWith();
+    const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+    store.updateSession('s1', { autoApprove: true });
+    const agentTools: NonNullable<SessionDeps['agentTools']> = {
+      repoOf: async (c) => c, preview: async () => ({ status: 200, body: { dirty: [] } }),
+      start: async () => ({ status: 409, body: { error: 'The working tree is not clean; commit or stash first:\n M a.txt' } }),
+      stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
+    };
+    const s = openSession({
+      store, dir: tmpDir(), agentTools,
+      makeEngine: ({ onApprove }) => ({
+        id: 'fake', probe: () => f.probe(),
+        open: async (o) => {
+          const x = await f.open({ ...o, onApprove });
+          return { ...x, turn: async (t) => { const r = await x.turn(t); for (const e of r.events ?? []) if (e.type === 'tool_result') out.push(String(e.output)); return r; } };
+        },
+      }),
+    }, row, true);
+    expect(s.message('go')).toEqual({ ok: true });
+    await until(() => out.length === 1, 30_000);
+    expect(out).toEqual([DIRTY_WORDS]);
+    expect(store.listParallel()).toEqual([]);
+  });
+
+  it('7: a second call while the run is open is refused with the busy words', async () => {
+    const w = await world([[turn(par()), turn(par()), turn(par())]], { auto: true });
+    await w.say('one');
+    await w.inPhase('running');
+    await w.say('two');
+    expect(w.words()[1]).toBe(BUSY);
+    w.store.patchParallel(w.run()!.id, { phase: 'merging' });
+    await w.say('three');
+    expect(w.words()[2]).toBe(BUSY);
+    expect(w.store.listParallel()).toHaveLength(1);
+  });
+
+  it('8: a playbook starts after the turn in the same worker, with no idle row between; an unknown name lists the ids; a stop means it never starts', async () => {
+    const files = { '.reins/workflows/small.reins.md': PLAY(1) };
+    const w = await world([[turn(step('reins_run_playbook', { name: 'template-fix-tests', task: 'fix it' }))]], { auto: true, cap: 4, files });
+    expect((await w.api('PUT', '/api/check', { cwd: w.repo, command: `"${process.execPath}" -e 0` })).status).toBe(200);
+    await w.set({ capUsd: 4 });
+    await w.api('POST', `/api/sessions/${w.id}/message`, { text: 'fix the tests' });
+    await until(() => w.rows('message').some((r) => (r.data as { template?: string }).template !== undefined), 30_000);
+    const all = w.rows();
+    const first = all.findIndex((r) => r.type === 'turn_ended');
+    const tpl = all.findIndex((r) => r.type === 'message' && (r.data as { template?: string }).template !== undefined);
+    expect(first).toBeGreaterThan(-1);
+    expect(tpl).toBeGreaterThan(first);
+    expect(all.slice(first, tpl).some((r) => r.type === 'status' && (r.data as { status: string }).status === 'idle')).toBe(false);
+    expect((all[tpl]!.data as { text: string }).text).toBe('fix it');
+    expect(w.words()[0]).toMatch(/^The playbook "[^"]+" starts when you end this turn\./);
+    await until(() => w.rows('turn_ended').length >= 1 && w.rows().at(-1)?.type === 'status' && (w.rows().at(-1)!.data as { status: string }).status === 'idle', 60_000);
+    const u = await world([[turn(step('reins_run_playbook', { name: 'nope' }))]], { auto: true, files });
+    await u.say('go');
+    expect(u.words()).toEqual([expect.stringMatching(/^There is no playbook "nope"\. You can run: .*small/)]);
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const s = await world([[{ ...turn(step('reins_run_playbook', { name: 'small' })), hold: () => gate }]], { auto: true, files });
+    await s.api('POST', `/api/sessions/${s.id}/message`, { text: 'go' });
+    await until(() => s.rows('message').length === 1 && s.engines[0] !== undefined, 30_000);
+    expect((await s.card('stop')).status).toBe(200);
+    release();
+    await until(() => s.rows('turn_ended').length + s.rows('turn_failed').length >= 1 || s.rows().at(-1)?.type === 'status', 30_000);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(s.rows('run_started')).toEqual([]);
+  });
+
+  it('8b: a saved playbook asks to trust its commands with auto-approve off, and is answered with it on', async () => {
+    const files = { '.reins/workflows/small.reins.md': `${PLAY(1)}\n## run ok\n$ node -e 0\n` };
+    const off = await world([[turn(step('reins_run_playbook', { name: 'small' }))]], { files });
+    await off.api('POST', `/api/sessions/${off.id}/message`, { text: 'go' });
+    await off.api('POST', `/api/sessions/${off.id}/answer`, { questionId: (await askedQuestion(off.store, off.id, 'tool')).id, answer: 'y' });
+    const trust = await askedQuestion(off.store, off.id, 'trust');
+    await off.api('POST', `/api/sessions/${off.id}/answer`, { questionId: trust.id, answer: 'y' });
+    await until(() => off.rows('run_started').length === 1, 30_000);
+    const on = await world([[turn(step('reins_run_playbook', { name: 'small' }))]], { files, auto: true });
+    await on.api('POST', `/api/sessions/${on.id}/message`, { text: 'go' });
+    await until(() => on.rows('run_started').length === 1, 30_000);
+    expect(on.rows('question').filter((r) => (r.data as { kind: string }).kind === 'tool')).toEqual([]);
+  });
+
+  it('9: save refuses bad text, a taken name and a key; the file lands in <dir>/workflows', async () => {
+    const redactor = new Redactor({ home: tmpDir(), env: { MY_KEY: KEY }, keyEnvNames: () => ['MY_KEY'] });
+    const save = (name: string, text: string) => turn(step('reins_save_playbook', { name, text }));
+    const good = PLAY();
+    const w = await world([[save('my-flow', 'not a playbook'), save('my-flow', good), save('my-flow', good), save('other', `${good}\n> ${KEY}\n`), save(KEY, good)]], { auto: true, redactor });
+    for (const m of ['a', 'b', 'c', 'd', 'e']) await w.say(m);
+    const out = w.words();
+    expect(out[0]).toMatch(/^Not saved: /);
+    expect(out[1]).toBe('Saved as "my-flow". Run it next time with reins_run_playbook.');
+    expect(out[2]).toBe('A playbook with that name already exists.');
+    expect(out[3]).toBe(KEY_IN_WORKFLOW);
+    expect(out[4]).toBe(KEY_IN_WORKFLOW);
+    expect(fs.readdirSync(path.join(w.dir, 'workflows'))).toEqual(['my-flow.reins.md']);
+    expect(fs.readFileSync(path.join(w.dir, 'workflows', 'my-flow.reins.md'), 'utf8')).toBe(good);
+    expect(JSON.stringify(w.rows())).not.toContain(KEY);
+    const card = await world([[save(KEY, good)]], { redactor });
+    await card.api('POST', `/api/sessions/${card.id}/message`, { text: 'go' });
+    const q = await askedQuestion(card.store, card.id, 'tool');
+    expect(JSON.stringify(q)).not.toContain(KEY);
+    expect(q.plain).toContain('Save a playbook named');
+  });
+
+  it('10: Stop at idle stops the attached run: running, merging and in setup', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const held: ScriptedTurn[] = [{ text: 'REINS: done', hold: () => gate }];
+    const w = await world([[turn(par())], held, held, held, held, held], { auto: true });
+    await w.say('go');
+    await w.inPhase('running');
+    await until(() => w.engines.length === 6 && w.engines.slice(1).every((e) => e.receivedTexts.length === 1), 30_000);
+    expect(w.rows().at(-1)).toMatchObject({ type: 'status', data: { status: 'idle' } });
+    const ok = await w.card('stop');
+    expect(ok.status).toBe(200);
+    await until(() => w.engines.slice(1).every((e) => e.interrupts >= 1), 30_000);
+    expect(w.run()!.job!.halted).toBe(true);
+    release();
+    const m = await world([[turn(par())], held, held, held, held, held], { auto: true });
+    await m.say('go');
+    await m.inPhase('running');
+    m.store.patchParallel(m.run()!.id, { phase: 'merging' });
+    expect((await m.card('stop')).status).toBe(200);
+    expect(m.run()!.job!.halted).toBe(true);
+    const s = await world([[turn(par())]], { auto: true });
+    await s.say('go');
+    expect(s.run()!.phase).toBe('setup');
+    expect((await s.card('stop')).status).toBe(200);
+    await s.inPhase('failed', 'running');
+    expect(s.run()!.phase).toBe('failed');
+    expect(s.run()!.job!.words).toBe('Stopped before the tasks started.');
+    const none = await world([[]], { auto: true });
+    expect((await none.card('stop')).status).toBe(409);
+  });
+
+  it('11: a lean or subagent open gets no guidance and no tools', async () => {
+    const files = { '.reins/workflows/sub.reins.md': SUB };
+    const w = await world([[turn(step('reins_run_playbook', { name: 'sub' }))]], { auto: true, files });
+    await w.say('go');
+    await until(() => w.engines.length > 1 && w.engines.slice(1).some((e) => e.opens.length > 0), 30_000);
+    for (const e of w.engines.slice(1)) for (const o of e.opens) {
+      expect(o.guidance).toBeUndefined();
+      expect(o.onAgentTool).toBeUndefined();
+    }
+  });
+
+  it('12: the guidance line lists the fitting playbooks and is cut at 1 KB', async () => {
+    const files: Record<string, string> = { '.reins/workflows/broken.reins.md': 'not a playbook', '.reins/workflows/big.reins.md': PLAY(6) };
+    for (let i = 0; i < 80; i++) files[`.reins/workflows/${'p'.repeat(30)}${i}.reins.md`] = PLAY();
+    const w = await world([[turn()]], { auto: true, files });
+    await w.say('go');
+    const text = w.engines[0]!.opens[0]!.guidance!;
+    const line = text.slice(text.indexOf('Playbooks you can run here:'));
+    expect(line).not.toContain('broken');
+    expect(line).toContain('big');   // no chat cap, so a playbook with its own $6 budget fits
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(1024);
+    expect(line.endsWith('.')).toBe(true);
+  });
+
+  it('13: a tool call while a playbook run holds the chat gets the busy-chat words', async () => {
+    const files = { '.reins/workflows/small.reins.md': PLAY(1) };
+    const w = await world([[turn(step('reins_run_playbook', { name: 'small' })), turn(par())]], { auto: true, files });
+    await w.say('go');
+    expect(w.words()).toEqual([expect.stringMatching(/^The playbook/), BUSY_CHAT_WORDS]);
+    expect(w.store.listParallel()).toEqual([]);
+  });
+
+  it('14: a call with no approval before it is refused, and one allow covers one call', async () => {
+    const w = await world([[{ text: 'ok' }, turn(par())]], { auto: true });
+    await w.say('hello');
+    const call = w.engines[0]!.opens[0]!.onAgentTool!;
+    expect(await call('reins_parallel', { tasks: five() })).toBe(NOT_APPROVED_WORDS);
+    expect(w.store.listParallel()).toEqual([]);
+    await w.say('go');
+    expect(w.store.listParallel()).toHaveLength(1);
+    expect(await call('reins_parallel', { tasks: five() })).toBe(NOT_APPROVED_WORDS);
+    expect(w.store.listParallel()).toHaveLength(1);
+  });
+});
