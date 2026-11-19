@@ -1,13 +1,12 @@
 /** The most all the tasks of a plain run may spend together, in dollars. */
-export const PLAIN_CAP_USD = 5;
 
 /** The raw request body of a plain run; the server's checkSpec fills in `slug` and `copy`. */
 export interface PlainSpec {
-  title: string; capUsd: number; approve?: 'fence'; install?: string; gate?: string;
+  title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;
   tasks: Array<{ name: string; prompt: string; files: [] }>;
 }
 
-export function specFromLines(text: string, o: { check?: string; install?: string; capUsd: number; fence: boolean }): PlainSpec {
+export function specFromLines(text: string, o: { check?: string; install?: string; capUsd?: number; fence: boolean }): PlainSpec {
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
   return {
     title: `${lines.length} tasks at once`,
@@ -16,7 +15,7 @@ export function specFromLines(text: string, o: { check?: string; install?: strin
     ...(o.fence ? { approve: 'fence' as const } : {}),
     ...(o.check !== undefined ? { gate: o.check } : {}),
     ...(o.install !== undefined ? { install: o.install } : {}),
-    capUsd: o.capUsd,
+    ...(o.capUsd !== undefined ? { capUsd: o.capUsd } : {}),   // no cap unless the user set one
   };
 }
 

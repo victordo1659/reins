@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { checkSpec } from '../../server/src/parallel.js';
 import { isWave } from '../../server/src/parallel-wave.js';
-import { PLAIN_CAP_USD, specFromLines } from '../src/parallelPlain.js';
+import { specFromLines } from '../src/parallelPlain.js';
 
-const o = { capUsd: PLAIN_CAP_USD, fence: true };
+const o = { capUsd: 5, fence: true };
 
 describe('specFromLines', () => {
   it('drops blank lines and trims the rest', () => {
@@ -51,7 +51,7 @@ describe('specFromLines', () => {
   });
 
   it('takes the cap from the caller, and the default is the one constant', () => {
-    expect(PLAIN_CAP_USD).toBe(5);
+    expect(specFromLines('a', { fence: true })).not.toHaveProperty('capUsd');   // no cap unless the user set one
     expect(specFromLines('a', o).capUsd).toBe(5);
     expect(specFromLines('a', { ...o, capUsd: 12 }).capUsd).toBe(12);
   });

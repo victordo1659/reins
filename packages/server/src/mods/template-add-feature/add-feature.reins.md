@@ -1,7 +1,6 @@
 ---
 reins: 1
 name: add-feature
-budget: { turns: 120, minutes: 60, usd: 6.00 }
 always:
   - One test at a time.
 ---

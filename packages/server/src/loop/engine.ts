@@ -615,7 +615,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         // Before the call, not after it: a call that would start with no room is not sent.
         const stop = usdStop();
         if (stop) return stopForBudget(stop);
-        if (++calls > max) {
+        if (++calls > max && max > 0) {
           const words = `Reins stopped this reply after ${max} model calls (the per-reply limit in Settings).`;
           stubUnanswered();
           // An error result carries its words as its text: that is what a Run shows ("the subagent's reply was an error (...)").

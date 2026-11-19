@@ -25,7 +25,7 @@ export const SETTINGS = {
   switchApprovalTokens: { default: 200_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) > 0 },
   switchApprovalUsd: { default: 0.5, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 },
   // W12: the most one chat spends before Reins asks. 0 is no limit. A chat's own `settings` row (an "allow more" answer, --cap) wins.
-  chatCapUsd: { default: 2, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 },
+  chatCapUsd: { default: 0, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 },
   pickerLimit: { default: 8, valid: (v: unknown) => Number.isInteger(v) && (v as number) > 0 },
   // The fraction of the window at which a reply is preceded by a compression. 1 is off: at 100 % the window is already full.
   autoCompressAt: { default: 0.9, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 },
@@ -33,7 +33,7 @@ export const SETTINGS = {
   // The provider a new session uses when the request names none. '' = the provider whose manifest says `default`, else the first installed.
   defaultProvider: { default: '', valid: (v: unknown) => typeof v === 'string' },
   // Most model calls one reply of the API agent loop may make (after Hermes's iteration budget). Whole number, 1 or more.
-  maxCallsPerTurn: { default: 200, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
+  maxCallsPerTurn: { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },   // 0: no limit unless the user sets one
   subagentApprovals: { default: 'ask' as 'ask' | 'deny', valid: (v: unknown) => v === 'ask' || v === 'deny' },
   // Job queue limits (spec 4.2): each is clamp(pct of the machine, min, max). Cores for the CPU and slot limits, GB for ramFree.
   'jobs.ceiling': { default: { pct: 50, min: 2, max: 16 }, valid: isSlots },
@@ -85,7 +85,7 @@ export const SETTINGS = {
   'memory.storeChats': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // false: a folder with no answer counts as yes (memory just works, and its store folder is made); true: ask first, as before.
   'memory.askFolder': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
-  'memory.autoCentsDay': { default: 20, valid: Number.isInteger },
+  'memory.autoCentsDay': { default: 0, valid: Number.isInteger },
   'memory.autoGapMin': { default: 15, valid: Number.isInteger },
   'memory.autoMaxChars': { default: 600, valid: Number.isInteger },
   'memory.autoPauseHours': { default: 6, valid: Number.isInteger },

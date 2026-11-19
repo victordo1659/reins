@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { CliCommand, CliCtx } from '../cli-command.js';
 import { connect, type Host } from '../cli-host.js';
 import { askLine, watch } from '../cli-terminal.js';
-import { COPY, DIRTY, NOT_REPO, PLAIN_CAP_USD, specFromLines } from '../parallel-plain.js';
+import { COPY, DIRTY, NOT_REPO, specFromLines } from '../parallel-plain.js';
 
 const SHOWN = 20;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -77,8 +77,8 @@ export const command: CliCommand = {
   order: 20,
   booleans: ['yes'],
   async run(c) {
-    const cap = c.flags.cap === undefined ? PLAIN_CAP_USD : Number(c.flags.cap);   // '' (no value) is 0
-    if (!(Number.isFinite(cap) && cap > 0)) {
+    const cap = c.flags.cap === undefined ? undefined : Number(c.flags.cap);   // no flag: no cap; '' (no value) is 0
+    if (cap !== undefined && !(Number.isFinite(cap) && cap > 0)) {
       c.err('--cap needs a dollar amount over 0, like --cap 5.');
       return 1;
     }
@@ -107,7 +107,7 @@ export const command: CliCommand = {
       let check: string | undefined;
       let install: string | undefined;
       for (let tried = 0; ; tried++) {
-        const p = await host.call<{ notRepo?: true; error?: string; check?: string; install?: string; dirty?: string[] }>('POST', '/api/parallel/preview', { cwd: c.cwd, spec: specFromLines(text, { capUsd: cap, fence: true }) });
+        const p = await host.call<{ notRepo?: true; error?: string; check?: string; install?: string; dirty?: string[] }>('POST', '/api/parallel/preview', { cwd: c.cwd, spec: specFromLines(text, { ...(cap !== undefined ? { capUsd: cap } : {}), fence: true }) });
         if (p.status !== 200) { c.err(p.json?.error ?? 'Reins could not read that.'); return 1; }
         if (p.json.notRepo) { c.err(NOT_REPO); return 1; }
         check = p.json.check;
@@ -122,7 +122,7 @@ export const command: CliCommand = {
         const saved = await host.call<{ error?: string }>('POST', '/api/parallel/save', { cwd: c.cwd, files: dirty });
         if (saved.status !== 200) { c.err(saved.json?.error ?? 'Reins could not save them.'); return 1; }
       }
-      const spec = specFromLines(text, { ...(check !== undefined ? { check } : {}), ...(install !== undefined ? { install } : {}), capUsd: cap, fence: true });
+      const spec = specFromLines(text, { ...(check !== undefined ? { check } : {}), ...(install !== undefined ? { install } : {}), ...(cap !== undefined ? { capUsd: cap } : {}), fence: true });
       for (const w of wordsFor(check, install)) c.out(w);
       const since = Date.now();
       const started = await host.call<{ id: string; error?: string }>('POST', '/api/parallel/start', { cwd: c.cwd, spec });

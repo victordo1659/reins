@@ -35,16 +35,7 @@ export function validate(
   const accepted = new Set(['id', 'until', ...nodeAttrs(), ...headingOwns()]);
   const diagnostics: Diagnostic[] = [];
 
-  // Rule 9: missing budget in frontmatter (for non-block workflow)
-  if (!w.block) {
-    if (!w.budget || (!w.budget.turns && !w.budget.minutes)) {
-      diagnostics.push({
-        severity: 'error',
-        message: 'Playbook requires budget with turns and minutes',
-        pos: { line: 1, col: 1 },
-      });
-    }
-  }
+  // Rule 9 is gone: a playbook with no budget has no limit (owner rule: no limit unless the user sets one).
 
   // Flatten all steps in document order
   const allSteps: Step[] = [];

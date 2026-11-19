@@ -1,7 +1,6 @@
 ---
 reins: 1
 name: fix-tests
-budget: { turns: 80, minutes: 60, usd: 4.00 }
 always:
   - Do not change a test just to make it pass. Fix the code it checks.
 ---

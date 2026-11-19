@@ -1,1 +1,1 @@
-export { COPY, DIRTY, NOT_REPO, PLAIN_CAP_USD, specFromLines, type PlainSpec } from '../../server/src/parallel-plain.js';
+export { COPY, DIRTY, NOT_REPO, specFromLines, type PlainSpec } from '../../server/src/parallel-plain.js';

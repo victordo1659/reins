@@ -1,7 +1,6 @@
 ---
 reins: 1
 name: playbook
-budget: { turns: 10, minutes: 30 }
 always: []
 ---
 
