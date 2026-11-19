@@ -9,7 +9,7 @@ import type { Mods } from '../src/mods/types.js';
 import { checkModsOf, fillTemplate, listTemplates, templateText } from '../src/templates.js';
 import { tempHome } from './mods-harness.js';
 
-const BLANK = '---\nreins: 1\nname: playbook\nbudget: { turns: 10, minutes: 30 }\nalways: []\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n';
+const BLANK = '---\nreins: 1\nname: playbook\nalways: []\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n';
 const tpl = (id: string, over: Record<string, unknown> = {}) => ({
   reins: 1, id, kind: 'template', version: '1.0.0', label: id, description: `The ${id} template`, order: 50, file: `${id}.reins.md`, ...over,
 });
@@ -83,7 +83,7 @@ describe('fillTemplate', () => {
   it('sets name, task, the first always entry and test; every other line stays', () => {
     const out = fillTemplate(text('template-blank'), { name: 'x', task: 'Fix the cart', test: 'npm test' });
     expect(out.replace(/\r\n/g, '\n')).toBe(
-      '---\nreins: 1\nname: x\nbudget: { turns: 10, minutes: 30 }\nalways:\n  - "Fix the cart"\ntask: "Fix the cart"\ntest: "npm test"\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n',
+      '---\nreins: 1\nname: x\nalways:\n  - "Fix the cart"\ntask: "Fix the cart"\ntest: "npm test"\n---\n\n## phase plan\n> Plan the change.\n\n## phase build\n> Make the change.\n',
     );
   });
 

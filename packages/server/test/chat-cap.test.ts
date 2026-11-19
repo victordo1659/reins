@@ -112,8 +112,16 @@ describe('the per-chat limit', () => {
     expect(x.open()).toEqual([]);
   });
 
-  it('the default is $2: a $2.50 turn is followed by a question', async () => {
-    const x = setup([{ cost: 2.5 }, {}]);
+  it('the default is no limit: a $50 turn is followed by the next turn, no question', async () => {
+    const x = setup([{ cost: 50 }, {}]);
+    await x.say('one');
+    await x.say('two');
+    expect(x.ends()).toBe(2);
+    expect(x.open().some((q) => q.kind === 'usd')).toBe(false);
+  });
+
+  it('a cap the user set still asks: $2 set, a $2.50 turn is followed by a question', async () => {
+    const x = setup([{ cost: 2.5 }, {}], 2);
     await x.say('one');
     await x.say('two');
     expect((await x.question('usd')).detail).toBe('This chat has spent $2.50 of its $2.00 limit, so Reins paused before the next AI call.');

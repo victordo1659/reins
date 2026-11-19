@@ -164,7 +164,7 @@ export function createAutoMemory(o: {
     try {
       fs.mkdirSync(autoDir, { recursive: true });
       const engine = o.makeEngine({ provider, model, ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: NO_TOOLS }), onLive: () => {} });
-      const es = await engine.open({ cwd: autoDir, readOnly: true, policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), maxUsd: Math.min(MAX_USD, left), lean: true });
+      const es = await engine.open({ cwd: autoDir, readOnly: true, policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), maxUsd: c.autoCentsDay > 0 ? Math.min(MAX_USD, left) : MAX_USD, lean: true });
       sessions.add(es);
       try { r = await within(es.turn(prompt), c.autoTimeoutMs); } finally { await within(es.close(), CLOSE_MS).catch(() => undefined); sessions.delete(es); }
       if (r.isError) reason = r.text || 'the AI answered with an error';

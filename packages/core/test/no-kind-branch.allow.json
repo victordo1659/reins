@@ -56,7 +56,7 @@
         "const set = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/settings`, { ...(cap !== undefined ? { capUsd: cap } : {}), ...(c.flags.yes === true ? { approve: 'fence' } : {}) });"
       ],
       "packages/server/src/parallel-plain.ts": [
-        "title: string; capUsd: number; approve?: 'fence'; install?: string; gate?: string;",
+        "title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;",
         "...(o.fence ? { approve: 'fence' as const } : {}),"
       ]
     }
@@ -403,7 +403,7 @@
         "const p = x === undefined ? undefined : parseAnswer('gate', x);"
       ],
       "packages/server/src/parallel-plain.ts": [
-        "title: string; capUsd: number; approve?: 'fence'; install?: string; gate?: string;",
+        "title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;",
         "...(o.check !== undefined ? { gate: o.check } : {}),"
       ]
     }

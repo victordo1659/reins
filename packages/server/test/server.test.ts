@@ -478,7 +478,7 @@ describe('workflows, tags and the lock (3b.5 1485, 3b.6 1498, 3b.3 1554)', () =>
     fs.mkdirSync(proj, { recursive: true });
     fs.mkdirSync(mine, { recursive: true });
     fs.writeFileSync(path.join(proj, 'good.reins.md'), GOOD);
-    fs.writeFileSync(path.join(proj, 'bad.reins.md'), NO_BUDGET);
+    fs.writeFileSync(path.join(proj, 'bad.reins.md'), '---\nreins: 1\nname: t\n---\n\n## frobnicate\n> x\n');
     fs.writeFileSync(path.join(proj, 'notes.txt'), 'ignored');
     fs.writeFileSync(path.join(mine, 'mine.reins.md'), GOOD);
     const r = await w.api('GET', `/api/workflows?cwd=${encodeURIComponent(w.cwd)}`);

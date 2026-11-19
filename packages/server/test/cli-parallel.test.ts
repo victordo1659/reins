@@ -64,7 +64,7 @@ const startBodies = (spy: ReturnType<typeof spyFetch>) => spy.mock.calls
 const spyFetch = () => vi.spyOn(globalThis, 'fetch');
 
 describe('reins parallel', () => {
-  it('two lines start two tasks named 1. and 2., with the fence and $5, and with no terminal it says how to merge', async () => {
+  it('two lines start two tasks named 1. and 2., with the fence and no cap, and with no terminal it says how to merge', async () => {
     fakeSetup(TURNS);
     const home = tmpDir();
     const r = reins(['parallel', 'tasks.txt'], { home, cwd: repo() });
@@ -72,7 +72,7 @@ describe('reins parallel', () => {
     const [run] = runsOf(home);
     expect(run!.tasks.map((t) => t.name)).toEqual(['1. fix the first thing', '2. fix the second thing']);
     expect(run!.approve).toBe('fence');
-    expect(run!.capUsd).toBe(5);
+    expect(run!.capUsd).toBeUndefined();   // no cap unless the user sets one
     expect(r.said.out).toContain(`Press Merge in the app, or run reins parallel again with --merge ${run!.id}.`);
   });
 
@@ -94,7 +94,7 @@ describe('reins parallel', () => {
     const cwd = repo(text);
     expect(await reins(['parallel', 'tasks.txt'], { home: tmpDir(), cwd }).done).toBe(0);
     const [sent] = startBodies(spy);
-    expect(sent!.spec).toEqual(specFromLines(text, { capUsd: 5, fence: true }));
+    expect(sent!.spec).toEqual(specFromLines(text, { fence: true }));
   });
 
   it('a dirty repo with no terminal prints the words and the files, exits 1 and starts nothing', async () => {

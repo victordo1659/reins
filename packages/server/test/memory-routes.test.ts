@@ -31,7 +31,7 @@ describe('GET /api/memory', () => {
     expect(r.status).toBe(200);
     expect(r.json.on).toBe(true);
     expect(r.json.backend).toEqual({ id: 'fake-memory', label: 'Fake memory' });
-    expect(r.json.core).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, auto: true, storeChats: true, askFolder: false, autoCentsDay: 20, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, autoWaitMs: 2000, autoTimeoutMs: 90000 });
+    expect(r.json.core).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, auto: true, storeChats: true, askFolder: false, autoCentsDay: 0, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, autoWaitMs: 2000, autoTimeoutMs: 90000 });
     expect(r.json.settings.map((s: { key: string; value: unknown }) => [s.key, s.value])).toEqual([['mode', 'a'], ['extra', false], ['program', '']]);
     expect(r.json.actions).toEqual([{ id: 'check', label: 'Check' }]);
     expect(r.json.lines).toEqual([{ text: 'Fake memory 1.0' }]);
