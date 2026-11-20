@@ -78,6 +78,8 @@ const SHAPES: Shape[] = [
   { words: ['node', 'node_modules/eslint/bin/eslint.js'], paths: true, min: 1, flags: [] },
   { words: ['node', 'node_modules/typescript/bin/tsc', '--noEmit'], paths: false, flags: ['-p'] },
   { words: ['npm', 'test'], paths: false, flags: [] },
+  // Node's own test runner on files inside the folder: the same trust as `npm test` (which runs the project's script) and `vitest run`
+  { words: ['node', '--test'], paths: true, flags: [] },
   { words: ['npm', 'run', 'typecheck'], paths: false, flags: [] },
   { words: ['npm', 'run', 'lint'], paths: false, flags: [] },
   { words: ['npm', 'run', 'selfcheck'], paths: false, flags: [] },

@@ -95,8 +95,9 @@ export const RUN_BRANCH = { name: 'run branch', slug: '.run', playbook: '' };
 export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {
   const soFar: ParallelJobTask[] = [];
   const realRepo = fs.realpathSync.native(repo);
-  for (const t of tasks) {
-    const branch = `par-${id}-${t.slug}`, dir = path.join(folder, t.slug);
+  for (const [i, t] of tasks.entries()) {
+    // a copy named after its task (`.../regex`) reads to the model as "already inside regex/", and it wrote regex/index.js as index.js: copies get plain numbered names
+    const branch = `par-${id}-${t.slug}`, dir = path.join(folder, t.slug.startsWith('.') ? t.slug : `copy-${i + 1}`);
     await git(repo, ['worktree', 'add', '-b', branch, dir, 'HEAD'], d);
     soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.prompt === undefined ? {} : { prompt: t.prompt }), ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });
     d.save({ job: { tasks: [...soFar] } }); // a failure or a kill from here on leaves no worktree off the record

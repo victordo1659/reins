@@ -3,7 +3,7 @@ import { connect } from '../cli-host.js';
 import { watch } from '../cli-terminal.js';
 import { followRun } from './parallel.js';
 
-const YES_WORDS = '--yes: Reins says yes to reading and editing files in this folder and to a short list of check commands (npx vitest run, npx eslint, npm run lint, npm run typecheck, git status, diff and log). Anything else is refused and the AI carries on without it.';
+const YES_WORDS = '--yes: Reins says yes to reading and editing files in this folder and to a short list of check commands (npx vitest run, node --test, npx eslint, npm run lint, npm run typecheck, git status, diff and log). Anything else is refused and the AI carries on without it.';
 const SAVING = 'Stopping. Reins is saving the undo point first.';
 const NO_POINT = 'The last job may have no undo point.';
 

@@ -249,6 +249,8 @@ describe('the whole run', () => {
     expect(run.phase).toBe('running');
     expect(run.job!.tasks.map((t) => fs.existsSync(t.dir))).toEqual([true, true]);
     expect(run.tasks).toHaveLength(2);
+    // a copy is not named after its task: a folder called `regex` made the model write regex/index.js at the root
+    expect(run.job!.tasks.map((t) => path.basename(t.dir))).toEqual(['copy-1', 'copy-2']);
     expect(run.job!.branch).toBe('main');
     const early = await merge(w, id);
     expect(early.status).toBe(409);
