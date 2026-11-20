@@ -162,9 +162,6 @@ export interface GrowthMemory {
   /** 8.2: the rule over the store's usage rows, each candidate confirmed with `get`. `auto`: a backend not `ready` gives `report.skipped`, nothing is started. Writes no draft. */
   tidy(cwd: string, o: { auto: boolean }): Promise<{ report: TidyReport; items: HideItem[] } | Refused>;
   prefs(cwd: string, hidden: boolean): Promise<Preference[] | Refused>;
-  addPref(cwd: string, text: string, from?: Preference['from'], o?: { by: 'auto'; replaces?: string }): Promise<{ preference: Preference; seq?: number } | Refused>;
-  editPref(cwd: string, id: string, text: string): Promise<{ preference: Preference } | Refused>;
-  hidePref(cwd: string, id: string, hidden: boolean): Promise<string | undefined>;
   ledger(cwd: string, limit: number, by?: LedgerBy): Promise<LedgerRow[] | Refused>;
   undo(cwd: string, seq: number): Promise<string | undefined>;
 }

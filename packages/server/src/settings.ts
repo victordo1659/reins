@@ -68,8 +68,7 @@ export const SETTINGS = {
   'memory.idleMinutes': { default: 30, valid: Number.isInteger },
   'memory.maxProjects': { default: 4, valid: Number.isInteger },
   'memory.storeRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
-  // Memory (W4): preferences, playbook drafts after a chat run, and the tidy pass. Numbers are read through readMemory, which clamps.
-  'memory.prefTokens': { default: 300, valid: Number.isInteger },
+  // Memory (W4): playbook drafts after a chat run, and the tidy pass. Numbers are read through readMemory, which clamps.
   // W14: the budgets of the two memory files in tokens (0 = none) and whether a write that would pass one is refused. Read through readMemory.
   'memory.userTokens': { default: 500, valid: Number.isInteger },
   'memory.projectTokens': { default: 1000, valid: Number.isInteger },
@@ -84,17 +83,10 @@ export const SETTINGS = {
   'memory.hideDays': { default: 30, valid: Number.isInteger },
   'memory.notUseful': { default: 2, valid: Number.isInteger },
   'memory.tidyHours': { default: 24, valid: Number.isInteger },
-  // Memory (W6): automatic rules, facts and job notes. Numbers are read through readMemory, which clamps.
-  'memory.auto': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  // Memory (W6): job notes and the chat store. Numbers are read through readMemory, which clamps.
   'memory.storeChats': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // false: a folder with no answer counts as yes (memory just works, and its store folder is made); true: ask first, as before.
   'memory.askFolder': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
-  'memory.autoCentsDay': { default: 0, valid: Number.isInteger },
-  'memory.autoGapMin': { default: 15, valid: Number.isInteger },
-  'memory.autoMaxChars': { default: 600, valid: Number.isInteger },
-  'memory.autoPauseHours': { default: 6, valid: Number.isInteger },
-  'memory.autoWaitMs': { default: 2000, valid: Number.isInteger },
-  'memory.autoTimeoutMs': { default: 90_000, valid: Number.isInteger },
   // Restore points and the check after a job (W5). Numbers are read through readRestore, which clamps; check.timeoutMs is read as stored.
   'restore.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'restore.keepDays': { default: 14, valid: Number.isInteger },
@@ -119,9 +111,7 @@ export const editCap = (db: Store): number => Math.min(Math.max(readSetting(db, 
 export const MEMORY_RANGES = {
   'memory.alwaysTokens': [0, 1000], 'memory.turnTokens': [0, 4000], 'memory.recallItems': [0, 10],
   'memory.timeoutMs': [200, 10_000], 'memory.idleMinutes': [1, 1440], 'memory.maxProjects': [1, 16],
-  'memory.prefTokens': [0, 1000], 'memory.userTokens': [0, Number.MAX_SAFE_INTEGER], 'memory.projectTokens': [0, Number.MAX_SAFE_INTEGER], 'memory.staleDays': [1, 365], 'memory.hideDays': [2, 730], 'memory.notUseful': [0, 10], 'memory.tidyHours': [1, 720],
-  'memory.autoCentsDay': [0, 500], 'memory.autoGapMin': [1, 240], 'memory.autoMaxChars': [100, 2000],
-  'memory.autoPauseHours': [1, 48], 'memory.autoWaitMs': [0, 60_000], 'memory.autoTimeoutMs': [10_000, 180_000],
+  'memory.userTokens': [0, Number.MAX_SAFE_INTEGER], 'memory.projectTokens': [0, Number.MAX_SAFE_INTEGER], 'memory.staleDays': [1, 365], 'memory.hideDays': [2, 730], 'memory.notUseful': [0, 10], 'memory.tidyHours': [1, 720],
 } as const;
 /** Each whole-number drafts setting: its smallest and largest value. */
 export const DRAFT_RANGES = { 'drafts.chatPerDay': [0, 20] } as const;
@@ -140,8 +130,8 @@ export function draftsRefusal(key: unknown, value: unknown): string | undefined 
 }
 export interface MemoryCore {
   on: boolean; scope: 'project'; alwaysTokens: number; turnTokens: number; recallItems: number; timeoutMs: number; idleMinutes: number; maxProjects: number; storeRuns: boolean;
-  prefTokens: number; userTokens: number; projectTokens: number; hardCap: boolean; draftRuns: boolean; curator: boolean; staleDays: number; hideDays: number; notUseful: number; tidyHours: number;
-  auto: boolean; storeChats: boolean; askFolder: boolean; autoCentsDay: number; autoGapMin: number; autoMaxChars: number; autoPauseHours: number; autoWaitMs: number; autoTimeoutMs: number;
+  userTokens: number; projectTokens: number; hardCap: boolean; draftRuns: boolean; curator: boolean; staleDays: number; hideDays: number; notUseful: number; tidyHours: number;
+  storeChats: boolean; askFolder: boolean;
 }
 const clampMemory = (store: Store, key: keyof typeof MEMORY_RANGES): number => {
   const [lo, hi] = MEMORY_RANGES[key];
@@ -153,11 +143,9 @@ export function readMemory(db: Store): MemoryCore {
     on: readSetting(db, 'memory.on'), scope: readSetting(db, 'memory.scope'), storeRuns: readSetting(db, 'memory.storeRuns'),
     alwaysTokens: clampMemory(db, 'memory.alwaysTokens'), turnTokens: clampMemory(db, 'memory.turnTokens'), recallItems: clampMemory(db, 'memory.recallItems'),
     timeoutMs: clampMemory(db, 'memory.timeoutMs'), idleMinutes: clampMemory(db, 'memory.idleMinutes'), maxProjects: clampMemory(db, 'memory.maxProjects'),
-    prefTokens: clampMemory(db, 'memory.prefTokens'), userTokens: clampMemory(db, 'memory.userTokens'), projectTokens: clampMemory(db, 'memory.projectTokens'), hardCap: readSetting(db, 'memory.hardCap'), draftRuns: readSetting(db, 'memory.draftRuns'), curator: readSetting(db, 'memory.curator'),
+    userTokens: clampMemory(db, 'memory.userTokens'), projectTokens: clampMemory(db, 'memory.projectTokens'), hardCap: readSetting(db, 'memory.hardCap'), draftRuns: readSetting(db, 'memory.draftRuns'), curator: readSetting(db, 'memory.curator'),
     staleDays: clampMemory(db, 'memory.staleDays'), hideDays: clampMemory(db, 'memory.hideDays'), notUseful: clampMemory(db, 'memory.notUseful'), tidyHours: clampMemory(db, 'memory.tidyHours'),
-    auto: readSetting(db, 'memory.auto'), storeChats: readSetting(db, 'memory.storeChats'), askFolder: readSetting(db, 'memory.askFolder'),
-    autoCentsDay: clampMemory(db, 'memory.autoCentsDay'), autoGapMin: clampMemory(db, 'memory.autoGapMin'), autoMaxChars: clampMemory(db, 'memory.autoMaxChars'),
-    autoPauseHours: clampMemory(db, 'memory.autoPauseHours'), autoWaitMs: clampMemory(db, 'memory.autoWaitMs'), autoTimeoutMs: clampMemory(db, 'memory.autoTimeoutMs'),
+    storeChats: readSetting(db, 'memory.storeChats'), askFolder: readSetting(db, 'memory.askFolder'),
   };
 }
 export interface RestoreSettings { keepDays: number; maxFiles: number; waitMs: number; skip: string[] }
@@ -174,7 +162,7 @@ export function readRestore(store: Store): RestoreSettings {
 }
 /** Undefined when `key` is a core memory setting and `value` is allowed; else the words that refuse it. */
 export function memoryRefusal(key: string, value: unknown): string | undefined {
-  if (key === 'memory.on' || key === 'memory.storeRuns' || key === 'memory.draftRuns' || key === 'memory.curator' || key === 'memory.auto' || key === 'memory.storeChats' || key === 'memory.askFolder' || key === 'memory.hardCap') return typeof value === 'boolean' ? undefined : `${key} takes true or false.`;
+  if (key === 'memory.on' || key === 'memory.storeRuns' || key === 'memory.draftRuns' || key === 'memory.curator' || key === 'memory.storeChats' || key === 'memory.askFolder' || key === 'memory.hardCap') return typeof value === 'boolean' ? undefined : `${key} takes true or false.`;
   if (key === 'memory.scope') return value === 'project' ? undefined : 'memory.scope takes only project.';
   if (!Object.hasOwn(MEMORY_RANGES, key)) return 'key must be a memory setting.';
   const [lo, hi] = MEMORY_RANGES[key as keyof typeof MEMORY_RANGES];

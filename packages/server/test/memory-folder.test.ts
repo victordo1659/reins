@@ -113,15 +113,11 @@ describe('a gated folder', () => {
     expect(await no.mem.folder(cwd)).toEqual({ creates: CREATES, answer: 'no' });
   });
 
-  it('4: a stored preference still goes while gated; with none the text is as it came', async () => {
+  it('4: while gated the text is as it came and no row repeats what the start panel asks', async () => {
     const { mem } = make();
     expect(await mem.beforeTurn(turn())).toBe(TEXT);
-    const added = await mem.addPref(cwd, 'Use tabs.');
-    expect('preference' in added).toBe(true);
-    const out = await mem.beforeTurn(turn());
-    expect(out).toContain('- Use tabs.');
-    expect(out.endsWith(TEXT)).toBe(true);
-    expect(memRows().at(-1)).toMatchObject({ skipped: WAITS, prefs: 1 });
+    expect(await mem.beforeTurn(turn())).toBe(TEXT);
+    expect(memRows()).toEqual([]);
   });
 
   it('5: a backend with no `creates` is never gated: the first turn starts it once', async () => {

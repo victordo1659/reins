@@ -50,9 +50,8 @@ import { detectCheck, movedPins, pinsFor, runCheck } from './check.js';
 import { createRestore } from './restore.js';
 import { apply as applyRestore, preview as previewRestore } from './restore-flow.js';
 import type { PointRow, ProjectCheck } from './safety-types.js';
-import { checkModsOf, extractModOf, fillTemplate, guidanceOf, listTemplates, templateText } from './templates.js';
+import { checkModsOf, fillTemplate, guidanceOf, listTemplates, templateText } from './templates.js';
 import { createAutoJobs } from './auto-jobs.js';
-import { createAutoMemory, type AutoMemory } from './auto-memory.js';
 import { createAutoSuggest } from './auto-suggest.js';
 import { toolWords, type WordSources } from './tool-words.js';
 import { TOOLS } from './loop/tools.js';
@@ -90,7 +89,7 @@ export interface ServerOptions {
   machine?: { read(): MachineSample };
   /** Memory. Absent: off (O3). 'mods': the memory mod in force. A function: a test's backend. */
   memory?: 'mods' | MemoryFactory;
-  /** W6: the automatic memory lanes (job notes, rules and facts). Absent: none (tests). Needs `memory`. */
+  /** W6: the automatic memory lanes (job notes and workflow suggestions). Absent: none (tests). Needs `memory`. */
   autoMemory?: boolean;
 }
 /** What holds a server open: chats at work (`running`, or `waiting` on a question) and the streams the app or a client has open. */
@@ -423,17 +422,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return !!man && name !== undefined && !!priceOf(man, name);
   };
   // The lanes: built only when asked for and a memory service exists. Each pass is nobody's reply to wait for (`SessionDeps.auto`).
-  let said: AutoMemory | undefined;
   let lanes: AutoLane[] = [];
   if (o.autoMemory && memory) {
     const jobs = createAutoJobs({ store: o.store, memory, core: () => readMemory(o.store), red: redact });
-    said = createAutoMemory({
-      store: o.store, memory, core: () => readMemory(o.store), extractMod: () => extractModOf(mods), makeEngine: deps.makeEngine,
-      provider: (id) => mods.registry.get<LoadedMod>('provider', id)?.manifest as ProviderManifest | undefined,
-      allowed: (p) => asks(p) === undefined, home: o.dir, red: redact, has: (s) => !!o.redactor?.has(s),
-    });
     const suggest = createAutoSuggest({ store: o.store, drafts });
-    lanes = [jobs, said, suggest];
+    lanes = [jobs, suggest];
     deps.auto = { idle: (i) => { for (const l of lanes) l.idle(i); } };
   }
   deps.toolWords = (provider, tool, input) => toolWords(wordSources, provider, tool, input, { redact });
@@ -967,7 +960,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const NOTE_ID = /^[A-Za-z0-9_-]{1,80}$/;
   const ACTION_ID = /^[a-z][a-z0-9-]{0,39}$/;
   const DRAFT_ID = /^d_[0-9a-f]{8}$/;
-  const PREF_ID = /^p_[0-9a-f]{8}$/;
   const folded = (d: string): string => {
     let r = d;
     try { r = fs.realpathSync.native(d); } catch { /* a folder that is gone is compared as written */ }
@@ -1017,23 +1009,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (asked !== null && !isOpenFolder(asked)) return fail(400, NOT_OPEN);
       return ok(await memory.view(asked ?? undefined, { lines: url.searchParams.get('lines') !== '0' }));
     }
-    if (req.method === 'GET' && p === '/api/memory/preferences') {
-      if (!str(asked)) return fail(400, NOT_OPEN);
-      const r = await memory.prefs(asked, url.searchParams.get('hidden') === '1');
-      return 'error' in r ? fail(400, r.error) : ok({ preferences: r, max: 50 });
-    }
-    if (req.method === 'POST' && p === '/api/memory/preferences') {
-      const r = await parse(req);
-      if ('fail' in r) return r.fail;
-      const { cwd, text, from } = r.b as { cwd?: unknown; text?: unknown; from?: unknown };
-      if (!str(cwd)) return fail(400, NOT_OPEN);
-      if (!str(text)) return fail(400, 'text must be a string.');
-      if (o.redactor?.has(text)) return fail(400, KEY_IN_IDENTITY);
-      const f = isObject(from) && str(from.sessionId) && Number.isInteger(from.seq) ? { sessionId: from.sessionId, seq: from.seq as number } : undefined;
-      if (from !== undefined && !f) return fail(400, 'from must be { sessionId, seq }.');
-      const made = await memory.addPref(cwd, text, f);
-      return 'error' in made ? fail(400, made.error) : ok(made);
-    }
     if (p === '/api/memory/folder' && req.method === 'GET') return isOpenFolder(asked) ? ok(await memory.folder(asked)) : fail(400, NOT_OPEN);
     if (p === '/api/memory/folder' && req.method === 'PUT') {
       const r = await parse(req);
@@ -1043,26 +1018,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (answer !== 'yes' && answer !== 'no') return fail(400, "answer must be 'yes' or 'no'.");
       await memory.setFolder(cwd, answer);
       return ok();
-    }
-    const pref = /^\/api\/memory\/preferences\/([^/]+)(?:\/(hide))?$/.exec(p);
-    if (pref && (req.method === 'PUT' || req.method === 'POST')) {
-      if (!PREF_ID.test(pref[1]!)) return fail(400, 'id is not the id of a preference.');
-      const r = await parse(req);
-      if ('fail' in r) return r.fail;
-      const { cwd, text, hidden } = r.b as { cwd?: unknown; text?: unknown; hidden?: unknown };
-      if (!str(cwd)) return fail(400, NOT_OPEN);
-      // Words that say the preference is not in this store are a 404; any other refusal is a 400.
-      const words = (w: string | undefined): Reply => (w ? fail(/^No such/.test(w) ? 404 : 400, w) : ok());
-      if (req.method === 'PUT' && !pref[2]) {
-        if (!str(text)) return fail(400, 'text must be a string.');
-        if (o.redactor?.has(text)) return fail(400, KEY_IN_IDENTITY);
-        const e = await memory.editPref(cwd, pref[1]!, text);
-        return 'error' in e ? words(e.error) : ok(e);
-      }
-      if (req.method === 'POST' && pref[2] === 'hide') {
-        if (typeof hidden !== 'boolean') return fail(400, 'hidden must be true or false.');
-        return words(await memory.hidePref(cwd, pref[1]!, hidden));
-      }
     }
     if (req.method === 'POST' && p === '/api/memory/tidy') {
       const r = await parse(req);

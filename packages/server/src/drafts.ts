@@ -2,7 +2,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseWorkflow, printWorkflow, type Diagnostic, type Receipt, type RunSnapshot } from '@reins/core';
-import { midnight } from './auto-memory.js';
 import { chatDefaults, chatDraftText, type ChatMessage } from './chat-draft.js';
 import { folderKey, type ChatFrom, type DraftRow, type Draft, type DraftFail, type DraftPatch, type Drafts, type GrowthMemory, type StoreKey, type TidyReport, type WorkflowDraft, type WorkflowPreview } from './growth-types.js';
 import { loadWorkflowText } from './run-cli.js';
@@ -22,6 +21,8 @@ export interface ChatDrafts {
 }
 
 const DAY = 86_400_000;
+/** The start of the local day of `t`. */
+const midnight = (t: number): number => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 const MAX_TEXT = 100_000;
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const OPEN_WORDS = 'cwd must be the folder of an open session.';

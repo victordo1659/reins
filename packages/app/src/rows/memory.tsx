@@ -7,8 +7,20 @@ import '../memory-row.css';
 
 export const type = 'memory';
 
+/** The row of a call to the memory files tool: one entry per change. */
+interface FileRow { op: 'file'; changes: Array<{ target: 'user' | 'project'; op: 'add' | 'replace' | 'remove'; text?: string; old?: string }> }
+
+/** One line per change of a memory file row, in the words of spec 4. */
+const fileLines = (d: FileRow): string[] => d.changes.map((c) => {
+  const where = c.target === 'user' ? 'your profile' : 'project memory';
+  if (c.op === 'add') return `Saved to ${where}: ${c.text ?? ''}`;
+  if (c.op === 'replace') return `Changed in ${where}: ${c.old ?? ''} to ${c.text ?? ''}`;
+  return `Removed from ${where}: ${c.old ?? ''}`;
+});
+
 /** The one quiet line of a memory row (spec 4.5). */
-export function memoryText(d: MemoryRow): string {
+export function memoryText(d: MemoryRow | FileRow): string {
+  if (d.op === 'file') return fileLines(d).join('\n');
   const first = d.items?.[0];
   const n = d.items?.length ?? 0;
   if (d.op === 'feedback') return `Marked ${d.useful ? 'useful' : 'not useful'}: ${first?.title ?? ''}`;
@@ -41,7 +53,8 @@ function Feedback({ id, cwd, sessionId }: { id: string; cwd: string; sessionId: 
 }
 
 export const render = (row: LogRow, ctx: Ctx) => {
-  const d = row.data as MemoryRow;
+  const d = row.data as MemoryRow | FileRow;
+  if (d.op === 'file') return <div className="row mem-row">{fileLines(d).map((l, i) => <div key={i}>{l}</div>)}</div>;
   const notes = d.items ?? [];
   const prefs = d.prefItems ?? [];
   return (

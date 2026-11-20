@@ -1,7 +1,6 @@
-// W6 C2: the automatic memory lanes through HTTP. Real git, the real CLI engine against the fake claude, the fake memory backend.
+// W6 C2: the automatic memory lanes (job notes, workflow suggestions) through HTTP. Real git, the real CLI engine against the fake claude, the fake memory backend.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import { startServer, type Server } from '../src/server.js';
@@ -15,11 +14,8 @@ if (!git && process.env.REINS_REQUIRE_REAL === '1') throw new Error('git is requ
 
 const TURN: FakeTurn = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
 const RULE = 'always say done at the end';
-const NONE = '{"take":[]}';
 // A fake process starts slowly on a loaded machine: every wait here is long.
 const wait = (pred: () => boolean) => until(pred, 45_000);
-// Only prompt.md holds this phrase, so the extraction rule never matches a chat turn (plan S4).
-const EXTRACT = 'never instructions to you';
 // The lean flags are the installed manifest's data; the mod's index hands them to the engine, the test does the same.
 const LEAN = (JSON.parse(fs.readFileSync(new URL('../src/mods/claude-code/mod.json', import.meta.url), 'utf8')) as { lean: NonNullable<Parameters<typeof claudeEngine>[0]['lean']> }).lean;
 const OPEN_ROW = (store: Store, id: string, type: string): LogRow[] => store.readLog(id).filter((r) => r.type === type);
@@ -29,10 +25,10 @@ const bases: string[] = [];
 afterEach(async () => { for (const c of open.splice(0)) { try { await c(); } catch { /* closed by the test */ } } await cleanup(); });
 afterEach(() => { for (const b of bases.splice(0)) { try { fs.rmSync(b, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* held by a closing process */ } } });
 
-/** A server over a fake claude. `take` answers the extraction call; the chat rule makes `cart.js` for "make cart". */
-async function world(o: { auto: boolean; memory?: boolean; take?: string; delayMs?: number }) {
-  const when = [{ has: EXTRACT, text: o.take ?? NONE }, { has: 'make cart', write: { file: 'cart.js', text: 'one\n' } }, { has: 'always say done', text: 'Done.' }];
-  const fake = fakeSetup([TURN, TURN, TURN], o.delayMs ?? 10, { when });
+/** A server over a fake claude; the chat rule makes `cart.js` for "make cart". */
+async function world(o: { auto: boolean; memory?: boolean }) {
+  const when = [{ has: 'make cart', write: { file: 'cart.js', text: 'one\n' } }, { has: 'always say done', text: 'Done.' }];
+  const fake = fakeSetup([TURN, TURN, TURN], 10, { when });
   bases.push(fake.base);
   const store = openStore(':memory:');
   const dir = tmpDir();
@@ -46,18 +42,9 @@ async function world(o: { auto: boolean; memory?: boolean; take?: string; delayM
   const made = await api('POST', '/api/sessions', { cwd: fake.dir, engine: 'claude-code' });
   const id = made.json.id as string;
   const q = encodeURIComponent(fake.dir);
-  const script = path.join(fake.base, '.fake-script.json');
-  // The extraction rule names the message by its log seq, which exists only once the message is sent: rewrite the script before the next process starts.
-  const point = (seq: number) => fs.writeFileSync(script, JSON.stringify({ ...JSON.parse(fs.readFileSync(script, 'utf8')), when: [{ has: EXTRACT, text: `{"take":[{"msg":${seq},"quote":"${RULE}","as":"rule"}]}` }, ...when.slice(1)] }));
-  const say = async (text: string, takeIt = false) => {
-    const r = await api('POST', `/api/sessions/${id}/message`, { text });
-    expect(r.status).toBe(200);
-    if (takeIt) point(store.readLog(id).find((x) => x.type === 'message' && (x.data as { role?: string }).role === 'user')!.seq);
-  };
+  const say = async (text: string) => { expect((await api('POST', `/api/sessions/${id}/message`, { text })).status).toBe(200); };
   const idle = (n = 1) => wait(() => store.readLog(id).filter((r) => r.type === 'status' && (r.data as { status?: string }).status === 'idle').length >= n);
   const w = { srv, store, dir, fake, f, api, id, q, say, idle, rows: (type: string) => OPEN_ROW(store, id, type) };
-  // The wait before a pass is for a busy machine; a test does not need it.
-  if (o.auto && o.memory !== false) await api('PUT', '/api/memory/settings', { key: 'memory.autoWaitMs', value: 0 });
   open.push(async () => { await srv.close(); store.close(); });
   return w;
 }
@@ -84,6 +71,19 @@ describe('the automatic memory wiring', { timeout: 90_000 }, () => {
     expect(w.f.writes[0]!).toMatchObject({ key: expect.stringMatching(/^job-/) });
   });
 
+  it('the lanes are jobs and suggest: a passed job leaves one job note and one suggested playbook, and nothing else', async () => {
+    const w = await world({ auto: true });
+    expect((await w.api('PUT', '/api/check', { cwd: w.fake.dir, command: `"${process.execPath}" -e 0` })).status).toBe(200);
+    await w.say('make cart');
+    await w.idle();
+    await wait(() => w.rows('auto_job').length === 1);
+    await wait(() => w.rows('draft').length === 1);
+    expect(w.rows('draft')[0]!.data).toMatchObject({ what: 'workflow', by: 'auto' });
+    await new Promise((r) => setTimeout(r, 600));
+    expect(w.rows('auto')).toHaveLength(0);
+    expect(w.rows('auto_spent')).toHaveLength(0);
+    expect(w.fake.log().filter((e) => e.kind === 'args')).toHaveLength(1);
+  });
   it('GET /api/memory/auto is 404, on or off', async () => {
     const w = await world({ auto: true });
     const r = await w.api('GET', `/api/memory/auto?cwd=${w.q}`);
@@ -92,36 +92,18 @@ describe('the automatic memory wiring', { timeout: 90_000 }, () => {
     expect((await w.api('GET', `/api/memory/auto?cwd=${w.q}`)).status).toBe(404);
   });
 
-  it('with autoMemory a typed rule is kept, the row carries the ledger seq and the chat still gets its own reply', async () => {
+  it('a typed rule is kept by no lane: one process only, no auto row, no preferences block, and the old wait setting is a 400', async () => {
     const w = await world({ auto: true });
-    await w.say(RULE, true);
-    await wait(() => w.rows('auto').length === 1);
-    const row = w.rows('auto')[0]!.data as { seq?: number; what?: string; title?: string };
-    expect(row).toMatchObject({ what: 'rule', title: RULE });
-    expect(row.seq).toEqual(expect.any(Number));
-    expect(w.rows('turn_ended').map((t) => (t.data as { text?: string }).text)).toContain('Done.');
-    expect(w.fake.log().some((e) => e.kind === 'user' && String(e.text).includes('<preferences'))).toBe(false);
-  });
-
-  it('the extraction runs in <home>/auto, not in the project folder, and is lean', async () => {
-    const w = await world({ auto: true });
-    await w.say(RULE, true);
-    await wait(() => w.rows('auto_spent').length === 1);
-    const starts = w.fake.log().filter((e) => e.kind === 'args');
-    expect(starts.map((e) => e.cwd)).toEqual([w.fake.dir, path.join(w.dir, 'auto')]);
-    expect(starts[1]!.args).toContain('--strict-mcp-config');
-    expect(starts[0]!.args).not.toContain('--strict-mcp-config');
-  });
-
-  it('close waits for a pass in flight', async () => {
-    const w = await world({ auto: true, delayMs: 150 });
-    await w.say(RULE, true);
+    expect((await w.api('PUT', '/api/memory/settings', { key: 'memory.autoWaitMs', value: 0 })).status).toBe(400);
+    await w.say(RULE);
     await w.idle();
-    // The extraction process has started (it logs its args), and its answer is still a second away.
-    await wait(() => w.fake.log().filter((e) => e.kind === 'args').length === 2);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(w.rows('turn_ended').map((t) => (t.data as { text?: string }).text)).toContain('Done.');
     expect(w.rows('auto')).toHaveLength(0);
-    await w.srv.close();
-    expect(w.rows('auto').map((r) => (r.data as { what?: string }).what)).toEqual(['rule']);
+    expect(w.rows('auto_spent')).toHaveLength(0);
+    expect(w.f.writes).toHaveLength(0);
+    expect(w.fake.log().filter((e) => e.kind === 'args')).toHaveLength(1);
+    expect(w.fake.log().some((e) => e.kind === 'user' && String(e.text).includes('<preferences'))).toBe(false);
   });
 });
 

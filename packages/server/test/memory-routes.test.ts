@@ -31,7 +31,7 @@ describe('GET /api/memory', () => {
     expect(r.status).toBe(200);
     expect(r.json.on).toBe(true);
     expect(r.json.backend).toEqual({ id: 'fake-memory', label: 'Fake memory' });
-    expect(r.json.core).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, userTokens: 500, projectTokens: 1000, hardCap: false, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, auto: true, storeChats: true, askFolder: false, autoCentsDay: 0, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, autoWaitMs: 2000, autoTimeoutMs: 90000 });
+    expect(r.json.core).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, userTokens: 500, projectTokens: 1000, hardCap: false, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, storeChats: true, askFolder: false });
     expect(r.json.settings.map((s: { key: string; value: unknown }) => [s.key, s.value])).toEqual([['mode', 'a'], ['extra', false], ['program', '']]);
     expect(r.json.actions).toEqual([{ id: 'check', label: 'Check' }]);
     expect(r.json.lines).toEqual([{ text: 'Fake memory 1.0' }]);
@@ -218,7 +218,7 @@ describe('the server starts and stops the backend', () => {
   });
 });
 
-// W4 C2: preferences, tidy, ledger, cost, the auto tidy and the usage on an item.
+// W4 C2: tidy, ledger, cost, the auto tidy and the usage on an item.
 const DAY = 86_400_000;
 const OFF = 'Memory is off. Turn it on in Settings.';
 const NOTES = [1, 2, 3].map((n) => ({ id: `k_${n}`, kind: 'alpha', title: `Note ${n}`, text: `Text ${n}`, own: true, live: true }));
@@ -228,38 +228,21 @@ const seedUsage = (w: { store: Store }, store: string, at = Date.now() - 40 * DA
 const curatorRows = (w: { store: Store }, store: string) => w.store.listLedger(store, 50, 'curator');
 
 describe('preferences routes', () => {
-  it('add, list (with max), edit, hide and show; a bad body or a key is 400; the next turn starts with the block', async () => {
-    const { w, id, q } = await world({}, { redactor: new Redactor({ home: tmpDir(), env: { A_API_KEY: KEY }, keyEnvNames: () => ['A_API_KEY'] }) });
-    const cwd = w.cwd;
-    const add = await w.api('POST', '/api/memory/preferences', { body: { cwd, text: 'Be brief.', from: { sessionId: id, seq: 3 } } });
-    expect(add.status).toBe(200);
-    expect(add.json.preference).toMatchObject({ text: 'Be brief.', hidden: false, from: { sessionId: id, seq: 3 } });
-    const pid = add.json.preference.id as string;
-    expect(pid).toMatch(/^p_[0-9a-f]{8}$/);
-    const list = await w.api('GET', `/api/memory/preferences?cwd=${q}`);
-    expect(list.json.max).toBe(50);
-    expect(list.json.preferences.map((p: { id: string }) => p.id)).toEqual([pid]);
-    expect((await w.api('PUT', `/api/memory/preferences/${pid}`, { body: { cwd, text: 'Be very brief.' } })).json.preference.text).toBe('Be very brief.');
-    expect((await w.api('POST', `/api/memory/preferences/${pid}/hide`, { body: { cwd, hidden: true } })).json).toEqual({});
-    expect((await w.api('GET', `/api/memory/preferences?cwd=${q}`)).json.preferences).toEqual([]);
-    expect((await w.api('GET', `/api/memory/preferences?cwd=${q}&hidden=1`)).json.preferences.map((p: { id: string }) => p.id)).toEqual([pid]);
-    expect((await w.api('POST', `/api/memory/preferences/${pid}/hide`, { body: { cwd, hidden: 'no' } })).status).toBe(400);
-    expect((await w.api('POST', `/api/memory/preferences/${pid}/hide`, { body: { cwd, hidden: false } })).status).toBe(200);
-    expect((await w.api('POST', '/api/memory/preferences', { body: { cwd } })).status).toBe(400);
-    expect((await w.api('POST', '/api/memory/preferences', { body: { cwd, text: 'a', from: { sessionId: id, seq: 'x' } } })).status).toBe(400);
-    const key = await w.api('POST', '/api/memory/preferences', { body: { cwd, text: `use ${KEY}` } });
-    expect([key.status, key.json.error]).toEqual([400, KEY_IN_IDENTITY]);
-    expect((await w.api('PUT', '/api/memory/preferences/p_00000000', { body: { cwd, text: 'x' } })).status).toBe(404);
-    await w.say(id, 'hello');
-    await w.settled(id, 1);
-    expect(w.fake.log().find((e) => e.kind === 'user')!.text.startsWith('<preferences from="Reins"')).toBe(true);
+  it('the routes of the old preference list are gone: 404, whatever the method', async () => {
+    const { w, q } = await world();
+    for (const [method, url, body] of [
+      ['GET', `/api/memory/preferences?cwd=${q}`], ['POST', '/api/memory/preferences', { cwd: w.cwd, text: 'Be brief.' }],
+      ['PUT', '/api/memory/preferences/p_00000000', { cwd: w.cwd, text: 'x' }], ['POST', '/api/memory/preferences/p_00000000/hide', { cwd: w.cwd, hidden: true }],
+    ] as const) {
+      const r = await w.api(method, url, body ? { body } : {});
+      expect([method, url, r.status]).toEqual([method, url, 404]);
+    }
   });
 
-  it('memory off: preference, tidy and ledger routes are 400 with the words', async () => {
+  it('memory off: tidy and ledger routes are 400 with the words', async () => {
     const { w, q } = await world();
     await w.api('PUT', '/api/memory/settings', { body: { key: 'memory.on', value: false } });
     for (const [method, url, body] of [
-      ['GET', `/api/memory/preferences?cwd=${q}`], ['POST', '/api/memory/preferences', { cwd: w.cwd, text: 'x' }],
       ['POST', '/api/memory/tidy', { cwd: w.cwd }], ['GET', `/api/memory/ledger?cwd=${q}`],
     ] as const) {
       const r = await w.api(method, url, body ? { body } : {});

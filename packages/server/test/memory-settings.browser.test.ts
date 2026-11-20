@@ -98,13 +98,16 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     expect(await backend.getByRole('button', { name: 'Check', exact: true }).count()).toBe(1);
     expect(await backend.getByRole('spinbutton').count()).toBe(0);
     expect(await backend.getByRole('checkbox', { name: 'Remember and recall for me' }).count()).toBe(0);
-    // W6-U: the Preferences group follows the Tidy group; one open folder, so no Folder choice; the empty words
-    const prefs = mem.getByRole('group', { name: 'Preferences', exact: true });
-    await prefs.getByText('Sent with every message in this project.', { exact: true }).waitFor();
-    await prefs.getByText('No preferences yet. Add one here, or tell Reins in a chat ("always ...").', { exact: true }).waitFor();
-    await prefs.getByRole('textbox', { name: 'Add a preference' }).waitFor();
-    expect(await prefs.getByRole('combobox', { name: 'Folder' }).count()).toBe(0);
-    expect(await mem.locator('fieldset > legend').allInnerTexts()).toContain('Preferences');
+    // W14: the Memory files group follows the Tidy group; one open folder, so no Folder choice; both files with their sizes
+    const files = mem.getByRole('group', { name: 'Memory files', exact: true });
+    await files.getByText('About you (every project)', { exact: true }).waitFor();
+    await files.getByText('This project', { exact: true }).waitFor();
+    await files.getByText('0 of 500 tokens', { exact: true }).waitFor();
+    await files.getByText('0 of 1,000 tokens', { exact: true }).waitFor();
+    await files.getByRole('checkbox', { name: 'Hold the files to their budget' }).waitFor();
+    expect(await files.getByRole('combobox', { name: 'Folder' }).count()).toBe(0);
+    expect(await mem.locator('fieldset > legend').allInnerTexts()).toContain('Memory files');
+    expect(await mem.locator('fieldset > legend').allInnerTexts()).not.toContain('Preferences');
 
     // 3. a refused number shows the server's words and keeps the old value
     const turn = mem.getByRole('spinbutton', { name: 'Tokens per reply', exact: true });
@@ -161,16 +164,18 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await openSettings();
     await seen;
     await openAdv();
-    const pref = mem.getByRole('spinbutton', { name: 'Preference tokens per reply' });
-    await pref.waitFor();
+    const budget = mem.getByRole('spinbutton', { name: 'This project budget (tokens)' });
+    await budget.waitFor();
     await page.evaluate('new Promise((r) => requestAnimationFrame(() => r(0)))');
     expect(await mem.getByText(/^Notes sent in open sessions/).count()).toBe(0);   // no tokens sent yet: no line
-    expect(await pref.inputValue()).toBe('300');
-    await pref.fill('5000');
-    await pref.blur();
-    await mem.getByText('memory.prefTokens takes a whole number from 0 to 1000.').waitFor();
-    await vi.waitFor(async () => expect(await pref.inputValue()).toBe('300'));
-    expect((await view()).core.prefTokens).toBe(300);
+    expect(await budget.inputValue()).toBe('1000');
+    await budget.fill('10');
+    await budget.blur();
+    await vi.waitFor(async () => expect((await view()).core.projectTokens).toBe(10));
+    await vi.waitFor(async () => expect(await budget.inputValue()).toBe('10'));
+    await budget.fill('1000');
+    await budget.blur();
+    await vi.waitFor(async () => expect((await view()).core.projectTokens).toBe(1000));
     const draftBox = mem.getByRole('checkbox', { name: 'Suggest a playbook after a chat or run that passed a check' });
     expect(await draftBox.isChecked()).toBe(true);
     await draftBox.uncheck();
@@ -220,7 +225,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await mem.getByRole('checkbox', { name: 'Remember and recall for me' }).uncheck();
     await vi.waitFor(async () => expect((await view()).on).toBe(false));
     await mem.getByText('Off', { exact: true }).waitFor();
-    expect(await mem.getByRole('group', { name: 'Preferences', exact: true }).count()).toBe(0);   // the group is drawn only while memory is on
+    expect(await mem.getByRole('group', { name: 'Memory files', exact: true }).count()).toBe(0);   // the group is drawn only while memory is on
     expect(errors.filter((e) => !/status of 400/.test(e))).toEqual([]);
   }, T);
 });

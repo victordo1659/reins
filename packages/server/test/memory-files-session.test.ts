@@ -14,6 +14,7 @@ import { fakeMemory } from './memory-fake.js';
 import { testEngine } from './test-engine.js';
 import { cleanup, idleMachine, openQuestions, PROBE, request, rowsOf, tmpDir } from './http-helpers.js';
 import { until } from './helpers.js';
+import { storeWith, type PrefRow } from './pref-seed.js';
 import { usePack } from './pack-helper.js';
 
 usePack();
@@ -32,10 +33,10 @@ afterEach(async () => {
 });
 
 /** A server whose chats run the fake engine; `dir` is the Reins folder, `cwd` the chat folder. */
-async function world(scripts: ScriptedTurn[][], o: { auto?: boolean; memory?: ReturnType<typeof fakeMemory> } = {}) {
+async function world(scripts: ScriptedTurn[][], o: { auto?: boolean; memory?: ReturnType<typeof fakeMemory>; prefs?: PrefRow[] } = {}) {
   const dir = tmpDir();
   const cwd = tmpDir();
-  const store = openStore(':memory:');
+  const store = o.prefs ? storeWith(tmpDir(), o.prefs) : openStore(':memory:');
   closers.push(() => { try { store.close(); } catch { /* closed */ } });
   const engines: FakeEngine[] = [];
   const made: Array<Parameters<MakeEngine>[0]> = [];
@@ -129,14 +130,9 @@ describe('reins_memory through a chat', () => {
 });
 
 describe('the move of old preferences', () => {
-  const pref = (id: string, text: string, at: number) => ({ id, store: 'fake-store', text, createdAt: at, updatedAt: at, hidden: false });
-
   it('writes the shown preferences once: a deleted file does not come back', async () => {
     const mem = fakeMemory();
-    const w = await world([[], []], { memory: mem });
-    w.store.putPref(pref('p_00000001', 'Use tabs.', 1));
-    w.store.putPref(pref('p_00000002', 'No emoji.', 2));
-    w.store.putPref({ ...pref('p_00000003', 'Hidden one.', 3), hidden: true });
+    const w = await world([[], []], { memory: mem, prefs: [{ id: 'p_00000001', text: 'Use tabs.', at: 1 }, { id: 'p_00000002', text: 'No emoji.', at: 2 }, { id: 'p_00000003', text: 'Hidden one.', at: 3, hidden: true }] });
     const a = await w.chat();
     await a.say('hi');
     const text = fs.readFileSync(projectPath(w.cwd), 'utf8');

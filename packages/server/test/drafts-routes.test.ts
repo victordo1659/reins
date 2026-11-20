@@ -92,7 +92,6 @@ describe('list, get, change, decide', () => {
     const { w } = await world();
     expect((await w.api('GET', `/api/drafts/d_zz?cwd=${q(w.cwd)}`)).status).toBe(400);
     expect((await w.api('PUT', '/api/drafts/d_zz', { body: { cwd: w.cwd } })).status).toBe(400);
-    expect((await w.api('PUT', '/api/memory/preferences/p_1234567g', { body: { cwd: w.cwd, text: 'x' } })).status).toBe(400);
     w.store.putDraft(wfDraft('d_00000001', 'fake-store'));
     w.store.putDraft(wfDraft('d_00000002', 'other-store'));
     expect((await w.api('GET', `/api/drafts/d_00000001?cwd=${q(w.cwd)}`)).status).toBe(200);

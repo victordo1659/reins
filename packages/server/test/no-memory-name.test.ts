@@ -22,7 +22,6 @@ const MEMORY_FILES = [
   'packages/server/src/drafts.ts',
   'packages/server/src/curator.ts',
   'packages/server/src/run-draft.ts',
-  'packages/app/src/PreferencesTab.tsx',
   'packages/app/src/DraftPlaybook.tsx',
   'packages/app/src/rows/draft.tsx',
   'packages/server/src/chat-draft.ts',
@@ -30,7 +29,6 @@ const MEMORY_FILES = [
   'packages/app/src/StartPanel.tsx',
   'packages/server/src/extract.ts',
   'packages/server/src/auto-jobs.ts',
-  'packages/server/src/auto-memory.ts',
   'packages/server/src/memory-files.ts',
   'packages/app/src/rows/auto.tsx',
 ];

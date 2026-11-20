@@ -60,6 +60,28 @@ describe('memory row', () => {
     expect(both).toContain('always use two decimals');
   });
 
+  it('a memory file row says each change in the words of the spec', () => {
+    const file = (changes: unknown[]) => ({ op: 'file', by: 'agent', changes }) as never;
+    expect(memoryText(file([{ target: 'user', op: 'add', text: 'Uses tabs.' }]))).toBe('Saved to your profile: Uses tabs.');
+    expect(memoryText(file([{ target: 'project', op: 'add', text: 'Tests use vitest.' }]))).toBe('Saved to project memory: Tests use vitest.');
+    expect(memoryText(file([{ target: 'project', op: 'replace', old: 'Uses npm.', text: 'Uses pnpm.' }]))).toBe('Changed in project memory: Uses npm. to Uses pnpm.');
+    expect(memoryText(file([{ target: 'user', op: 'replace', old: 'a', text: 'b' }]))).toBe('Changed in your profile: a to b');
+    expect(memoryText(file([{ target: 'project', op: 'remove', old: 'Uses npm.' }]))).toBe('Removed from project memory: Uses npm.');
+    expect(memoryText(file([{ target: 'user', op: 'remove', old: 'x' }]))).toBe('Removed from your profile: x');
+  });
+
+  it('a file row with several changes draws one line each, in one row', () => {
+    const h = renderToStaticMarkup(render(row({ op: 'file', by: 'agent', changes: [{ target: 'user', op: 'add', text: 'A.' }, { target: 'project', op: 'remove', old: 'B.' }] }), ctx));
+    expect(h).toContain('class="row mem-row"');
+    expect(h).toContain('Saved to your profile: A.');
+    expect(h).toContain('Removed from project memory: B.');
+    expect(h).not.toContain('</button>');
+  });
+
+  it('an old row with prefs still draws as before', () => {
+    expect(memoryText({ op: 'recall', backend: 'b', tokens: 9, ms: 1, prefs: 2 })).toBe('Sent 2 preferences, 9 tokens');
+  });
+
   // Served words of Knowl 5.28.1 (plan section 0): none may be a quoted literal in the row file.
   const SERVED = ['fact', 'decision', 'goal', 'constraint', 'architecture', 'state', 'skill', 'active', 'deprecated', 'rejected', 'archived', 'superseded'];
   const bites = (text: string) => /knowl/i.test(text) || SERVED.some((w) => new RegExp(`(['"\`])${w}\\1`).test(text));

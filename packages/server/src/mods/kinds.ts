@@ -537,27 +537,6 @@ registerKind({
   },
 });
 
-// W6: what Reins asks the AI when it looks for rules and facts. Data only: the prompt is a .md file in the mod folder (read, and cut to 8 KB, by `extractModOf`).
-const EXTRACT_PROMPT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md$/;
-
-registerKind({
-  id: 'extract',
-  label: 'Automatic memory',
-  activate: record,
-  validate(raw, { id }) {
-    const out = dataOnly(raw, id, 'an extract');
-    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
-    if (typeof raw.prompt !== 'string' || !EXTRACT_PROMPT.test(raw.prompt)) bad('`prompt` must be the name of a .md file inside the mod folder.');
-    if (typeof raw.maxItems !== 'number' || !Number.isInteger(raw.maxItems) || raw.maxItems < 1 || raw.maxItems > 10) bad('`maxItems` must be a whole number from 1 to 10.');
-    for (const [k, max] of [['hints', 120], ['refuse', 60], ['danger', 60]] as const) {
-      const l = raw[k];
-      if (!Array.isArray(l) || l.length > 100) bad(`\`${k}\` must be a list of 0 to 100 entries.`);
-      else if (!l.every((x) => oneLine(x, max))) bad(`\`${k}\` entries must each be one line of 1 to ${max} characters.`);
-    }
-    return out;
-  },
-});
-
 // W13: the words that tell an agent how to pick the work. Data only: the rules are the .md files of the mod folder (read, and cut to 8 KB, by `guidanceOf`).
 registerKind({
   id: 'guidance',

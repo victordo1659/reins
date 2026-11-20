@@ -1,8 +1,0 @@
-.memp-prefs { display: grid; gap: 10px; align-content: start; }
-.memp-add { display: flex; gap: 8px; }
-.memp-add input { flex: 1; min-width: 0; }
-.memp-preflist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line2); border-radius: 6px; }
-.memp-pref { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-.memp-pref-text { flex: 1; color: var(--t1); overflow-wrap: anywhere; }
-.memp-pref-edit { flex: 1; min-width: 0; }
-.memp-add button:disabled { opacity: 1; color: var(--t3); border-color: var(--t3); background: transparent; cursor: default; }

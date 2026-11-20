@@ -1,6 +1,5 @@
 import { isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
 import type { Actions, Ctx } from '../src/rows.js';
@@ -8,17 +7,9 @@ import type { Sess } from '../src/state.js';
 import { alwaysOn, draftLine, render as renderDraft, type as draftType } from '../src/rows/draft.js';
 import { render as renderMessage } from '../src/rows/message.js';
 import { render as renderReceipt } from '../src/rows/receipt.js';
-import { PreferencesTab } from '../src/PreferencesTab.js';
 import { post, put } from '../src/api.js';
 
 vi.mock('../src/api.js', async (orig) => ({ ...(await orig<typeof import('../src/api.js')>()), get: vi.fn(() => Promise.resolve({})), post: vi.fn(() => Promise.resolve({})), put: vi.fn(() => Promise.resolve({})) }));
-
-// Static markup runs no effects, so the tab never loads its rows: while loaded.on, the first state of a render (the rows) starts as an empty list, as the server answers when nothing is saved.
-const loaded = vi.hoisted(() => ({ on: false, seen: 0 }));
-vi.mock('react', async (orig) => {
-  const real = await orig<typeof import('react')>();
-  return { ...real, useState: ((init: unknown) => (loaded.on && loaded.seen++ === 0 ? real.useState([]) : real.useState(init))) as typeof real.useState };
-});
 
 const sess = { id: 's', cwd: '/w' } as Sess;
 const plain = { answer: () => Promise.resolve(), resume: () => undefined };
@@ -68,16 +59,6 @@ describe('message row', () => {
     const h = html(renderMessage(msg({ text: 'Use vitest', fromCards: true }), ctxOf()));
     expect(h).toContain('Use vitest');
     expect(h).toContain('from your cards');
-  });
-});
-
-describe('Preferences tab, nothing saved yet', () => {
-  it('says to add one here or tell Reins in a chat, and has no "From your message" hint', () => {
-    loaded.on = true; loaded.seen = 0;
-    const h = html(createElement(PreferencesTab, { cwd: '/w' }));
-    loaded.on = false;
-    expect(h).toContain('No preferences yet. Add one here, or tell Reins in a chat (&quot;always ...&quot;).');
-    expect(h).not.toContain('From your message');
   });
 });
 

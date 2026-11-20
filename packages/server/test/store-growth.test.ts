@@ -107,23 +107,31 @@ describe('drafts', () => {
   });
 });
 
+/** Old preference rows put in by SQL: the store no longer writes them, only reads. */
+const seedPrefs = (file: string, rows: Preference[]) => {
+  openStore(file).close();
+  const raw = new DatabaseSync(file);
+  const put = raw.prepare('insert into preferences (id, store, text, created_at, updated_at, hidden, from_session, from_seq, "by") values (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  for (const p of rows) put.run(p.id, p.store, p.text, p.createdAt, p.updatedAt, p.hidden ? 1 : 0, p.from?.sessionId ?? null, p.from?.seq ?? null, p.by ?? null);
+  raw.close();
+};
+
 describe('preferences', () => {
-  it('lists visible or all, oldest first; anyPrefs follows the visible ones', () => {
-    const s = openStore(':memory:');
-    expect(s.anyPrefs()).toBe(false);
-    s.putPref(pref('p_00000002', { createdAt: 20 }));
-    s.putPref(pref('p_00000001', { createdAt: 10, from: { sessionId: 's', seq: 4 } }));
-    s.putPref(pref('p_00000003', { createdAt: 30, hidden: true }));
-    s.putPref(pref('p_00000009', { store: 'other' }));
+  it('lists visible or all, oldest first, of one store', () => {
+    const file = path.join(dir, 'prefs.db');
+    seedPrefs(file, [pref('p_00000002', { createdAt: 20 }), pref('p_00000001', { createdAt: 10, from: { sessionId: 's', seq: 4 } }), pref('p_00000003', { createdAt: 30, hidden: true }), pref('p_00000009', { store: 'other' })]);
+    const s = openStore(file);
     expect(s.listPrefs(S, false).map((p) => p.id)).toEqual(['p_00000001', 'p_00000002']);
     expect(s.listPrefs(S, true).map((p) => p.id)).toEqual(['p_00000001', 'p_00000002', 'p_00000003']);
-    expect(s.getPref('p_00000001')).toEqual(pref('p_00000001', { createdAt: 10, from: { sessionId: 's', seq: 4 } }));
-    expect(s.anyPrefs()).toBe(true);
-    for (const id of ['p_00000001', 'p_00000002', 'p_00000009']) s.putPref({ ...s.getPref(id)!, hidden: true });
-    expect(s.anyPrefs()).toBe(false);
+    expect(s.listPrefs(S, true)[0]).toEqual(pref('p_00000001', { createdAt: 10, from: { sessionId: 's', seq: 4 } }));
+    s.close();
+  });
+  it('the store has no call that writes or reads one preference', () => {
+    const s = openStore(':memory:');
+    for (const name of ['putPref', 'getPref', 'anyPrefs']) expect(s, name).not.toHaveProperty(name);
+    s.close();
   });
 });
-
 describe('usage', () => {
   it('seen, used, mark, keep, drop', () => {
     const s = openStore(':memory:');
@@ -200,10 +208,6 @@ describe('redactingStore', () => {
     s.resetApplying(`r ${KEY}`);
     expect(s.getDraft(D)?.words).toBe(`r ${MARK}`);
 
-    s.putPref(pref('p_00000001', { text: `p ${KEY}` }));
-    expect(s.getPref('p_00000001')?.text).toBe(`p ${MARK}`);
-    expect(s.listPrefs(S, true)[0]?.text).toBe(`p ${MARK}`);
-
     s.touchUsage(S, [{ id: 'n1', title: `u ${KEY}` }], 1, 'seen');
     expect(s.listUsage(S)[0]?.title).toBe(`u ${MARK}`);
 
@@ -211,6 +215,14 @@ describe('redactingStore', () => {
     expect(JSON.stringify(s.getLedger(q))).not.toContain(KEY);
     expect(s.getLedger(q)?.before?.text).toBe(`bx ${MARK}`);
     expect(JSON.stringify(s.listLedger(S, 5))).not.toContain(KEY);
+  });
+
+  it('a preference row holding a key is redacted on the way out', () => {
+    const file = path.join(dir, 'red.db');
+    seedPrefs(file, [pref('p_00000001', { text: `p ${KEY}` })]);
+    const raw = openStore(file);
+    expect(redactingStore(raw, redactor()).listPrefs(S, true)[0]?.text).toBe(`p ${MARK}`);
+    raw.close();
   });
 
   it('identity is refused on writes and passed through on lookups', () => {
@@ -221,8 +233,6 @@ describe('redactingStore', () => {
     bad(() => s.putDraft(draft(D, { cwd: KEY })));
     bad(() => s.putDraft(draft(D, { sessionId: KEY })));
     bad(() => s.putDraft(draft(D, { runId: KEY })));
-    bad(() => s.putPref(pref(KEY)));
-    bad(() => s.putPref(pref('p_00000001', { store: KEY })));
     bad(() => s.touchUsage(S, [{ id: KEY, title: 't' }], 1, 'seen'));
     bad(() => s.touchUsage(KEY, [{ id: 'n', title: 't' }], 1, 'seen'));
     bad(() => s.keepUsage(S, ['ok', KEY], 1));
@@ -232,7 +242,6 @@ describe('redactingStore', () => {
     s.putDraft(draft(D));
     expect(s.getDraft(D)).toBeDefined();
     expect(s.getDraft(KEY)).toBeUndefined();
-    expect(s.getPref(KEY)).toBeUndefined();
     expect(s.listDrafts(KEY, ['open'])).toEqual([]);
     expect(s.countDrafts(KEY)).toBe(0);
     expect(s.listPrefs(KEY, true)).toEqual([]);
@@ -243,9 +252,6 @@ describe('redactingStore', () => {
 
   it('pass-through methods reach the store', () => {
     const s = wrap();
-    expect(s.anyPrefs()).toBe(false);
-    s.putPref(pref('p_00000001'));
-    expect(s.anyPrefs()).toBe(true);
     expect(s.pruneDrafts(1)).toBe(0);
     const q = s.addLedger(ledger());
     expect(s.undoLedger(q, 3)).toBe(true);

@@ -204,9 +204,6 @@ export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJso
     resetApplying: (words) => store.resetApplying(r(words)),
     pruneDrafts: (before) => store.pruneDrafts(before),
     listPrefs: (key, hidden) => store.listPrefs(key, hidden).flatMap((p) => (holds(p.id, p.from?.sessionId) ? [] : [r(p)])),
-    putPref: (p) => { refuse(p.id, p.store, p.from?.sessionId); store.putPref(r(p)); },
-    getPref: (id) => { const p = store.getPref(id); return p && !holds(p.id, p.store, p.from?.sessionId) ? r(p) : undefined; },
-    anyPrefs: () => store.anyPrefs(),
     touchUsage: (key, rows, at, how) => { refuse(key, ...rows.map((x) => x.id)); store.touchUsage(key, r(rows), at, how); },
     markUsage: (key, id, useful) => store.markUsage(key, id, useful),
     keepUsage: (key, ids, at) => { refuse(key, ...ids); store.keepUsage(key, ids, at); },
@@ -356,9 +353,6 @@ export function openStore(file: string) {
   const pruneRows = db.prepare("delete from drafts where state in ('approved', 'discarded') and decided_at < ?");
   const listPrefRows = db.prepare('select * from preferences where store = ? and hidden = 0 order by created_at, rowid');
   const listAllPrefRows = db.prepare('select * from preferences where store = ? order by created_at, rowid');
-  const putPrefRow = db.prepare('insert or replace into preferences (id, store, text, created_at, updated_at, hidden, from_session, from_seq, "by") values (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const getPrefRow = db.prepare('select * from preferences where id = ?');
-  const anyPrefRow = db.prepare('select 1 as ok from preferences where hidden = 0 limit 1');
   const seenRow = db.prepare('insert into memory_usage (store, id, title, first_seen) values (?, ?, ?, ?) on conflict (store, id) do update set title = excluded.title');
   const usedRow = db.prepare('insert into memory_usage (store, id, title, first_seen, last_used, recalls) values (?, ?, ?, ?, ?, 1) on conflict (store, id) do update set title = excluded.title, last_used = excluded.last_used, recalls = recalls + 1');
   const capUsage = db.prepare('delete from memory_usage where store = ? and rowid in (select rowid from memory_usage where store = ? order by coalesce(last_used, first_seen), rowid limit max(0, (select count(*) from memory_usage where store = ?) - ?))');
@@ -539,16 +533,6 @@ export function openStore(file: string) {
     /** Oldest first; `hidden` true returns the hidden ones too. */
     listPrefs(key: StoreKey, hidden: boolean): Preference[] {
       return (hidden ? listAllPrefRows : listPrefRows).all(key).map(toPref);
-    },
-    putPref(p: Preference) {
-      putPrefRow.run(p.id, p.store, p.text, p.createdAt, p.updatedAt, p.hidden ? 1 : 0, p.from?.sessionId ?? null, p.from?.seq ?? null, p.by ?? null);
-    },
-    getPref(id: string): Preference | undefined {
-      const row = getPrefRow.get(id);
-      return row ? toPref(row) : undefined;
-    },
-    anyPrefs(): boolean {
-      return anyPrefRow.get() !== undefined;
     },
     /** `seen` sets first_seen once; `used` also counts a recall. Oldest rows beyond the cap go. */
     touchUsage(key: StoreKey, rows: Array<{ id: string; title: string }>, at: number, how: 'seen' | 'used') {

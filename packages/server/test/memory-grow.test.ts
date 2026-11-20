@@ -1,4 +1,4 @@
-// W4 B1a: the write path and preferences of the memory service. A fake backend, fake timers wherever time matters.
+// W4 B1a: the write path of the memory service (old preference rows are only read, and never sent). A fake backend, fake timers wherever time matters.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,10 +10,10 @@ import type { MemoryWrite } from '../src/mods/types.js';
 import { Redactor } from '../src/secrets.js';
 import { openStore, redactingStore, type LogRow, type Store } from '../src/store.js';
 import { fakeMemory, type FakeMemory } from './memory-fake.js';
+import { storeWith } from './pref-seed.js';
 
 const KEY = 'sk-test-0123456789abcdef';
 const TEXT = 'hello there';
-const OPEN = '<preferences from="Reins" note="Rules the user set for this project. They replace any earlier list.">\n';
 let dir: string;
 let cwd: string;
 let store: Store;
@@ -27,6 +27,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  store.close();
   fs.rmSync(dir, { recursive: true, force: true });
   fs.rmSync(cwd, { recursive: true, force: true });
 });
@@ -45,119 +46,34 @@ const memRows = () => logged.filter((r) => r.type === 'memory').map((r) => r.dat
 const item = (id: string, title: string, text = 'body') => ({ id, kind: 'beta', title, text, own: true });
 const seen = (fake: FakeMemory, fn: string) => fake.calls.filter((c) => c.fn === fn).length;
 const note = (o: Partial<MemoryWrite> = {}): MemoryWrite => ({ purpose: 'note', title: 'A note', text: 'Body.', inferred: false, by: { session: 's1' }, ...o });
-const wrapped = (...lines: string[]) => `${OPEN}${lines.map((l) => `- ${l}\n`).join('')}</preferences>\n\n`;
 
-describe('preferences in a turn', () => {
-  it('1: a stored preference goes before the memory block on a fresh turn', async () => {
+describe('no preference block in a turn', () => {
+  it('1: old preference rows are not sent; the text is the recalled block and the user text', async () => {
+    store = storeWith(dir, [{ id: 'p_00000001', text: 'Run tests with vitest.', at: 1 }, { id: 'p_00000002', text: 'Be brief.', at: 2 }]);
     const { mem, fake } = make();
     fake.items = [item('k_1', 'Recalled one')];
-    expect(await mem.addPref(cwd, 'Run tests with vitest.')).toMatchObject({ preference: { text: 'Run tests with vitest.', hidden: false } });
     const out = await mem.beforeTurn(turn());
-    expect(out.startsWith(`${wrapped('Run tests with vitest.')}<memory from="Reins"`)).toBe(true);
+    expect(out).not.toContain('<preferences');
+    expect(out).not.toContain('Run tests with vitest.');
+    expect(out.startsWith('<memory from="Reins"')).toBe(true);
     expect(out.endsWith(TEXT)).toBe(true);
     expect(memRows()).toHaveLength(1);
-    expect(memRows()[0]).toMatchObject({ op: 'recall', prefs: 1 });
-    expect(memRows()[0].prefsLeft).toBeUndefined();
+    expect(memRows()[0].prefs).toBeUndefined();
+    expect(memRows()[0].prefItems).toBeUndefined();
   });
 
-  it('2: not twice; again after an edit; a fresh turn holds it', async () => {
-    let t = 1000;
-    const { mem } = make(fakeMemory(), () => t);
-    const added = await mem.addPref(cwd, 'Run tests with vitest.');
-    const id = 'preference' in added ? added.preference.id : '';
-    expect(await mem.beforeTurn(turn())).toContain('<preferences');
-    expect(await mem.beforeTurn(turn({ fresh: false }))).not.toContain('<preferences');
-    t = 2000;
-    expect(await mem.editPref(cwd, id, 'Run tests with vitest, always.')).toMatchObject({ preference: { text: 'Run tests with vitest, always.', updatedAt: 2000 } });
-    const again = await mem.beforeTurn(turn({ fresh: false }));
-    expect(again).toContain('- Run tests with vitest, always.');
-    expect(await mem.beforeTurn(turn({ fresh: false }))).not.toContain('<preferences');
-    expect(await mem.beforeTurn(turn({ fresh: true }))).toContain('<preferences');
-    expect(await mem.beforeTurn(turn({ fresh: false, owner: 'other' }))).toContain('<preferences');
-  });
-
-  it('3: the lines count against min(prefTokens, turnTokens); the block is what L1 loses', async () => {
-    store.putSetting('memory.prefTokens', 10);
-    const { mem, fake } = make();
-    for (const c of 'abc') await mem.addPref(cwd, c.repeat(30));
-    const out = await mem.beforeTurn(turn());
-    expect(out.startsWith(wrapped('a'.repeat(30)))).toBe(true);
-    expect(out).not.toContain('b'.repeat(30));
-    expect(memRows()[0]).toMatchObject({ prefs: 1, prefsLeft: 2 });
-
-    // L1 gives up lines by the whole block's tokens.
-    const lines = (o: string) => (o.match(/^- \[beta\]/gm) ?? []).length;
-    fake.items = Array.from({ length: 6 }, (_, i) => item(`k_${i}`, `Title ${i}`, 'x'.repeat(100)));
-    store.putSetting('memory.alwaysTokens', 0);
-    store.putSetting('memory.turnTokens', 60);
-    store.putSetting('memory.prefTokens', 1000);
-    const free = make(fakeMemory({ items: fake.items }));
-    const withPref = lines(await free.mem.beforeTurn(turn({ owner: 'x' })));
-    const bare = openStore(':memory:');
-    const none = createMemory({ store: bare, found: { id: 'fake-memory', factory: fakeMemory({ items: fake.items }).factory }, host: host(), openCwds: () => [cwd] });
-    bare.putSetting('memory.alwaysTokens', 0);
-    bare.putSetting('memory.turnTokens', 60);
-    const without = lines(await none.beforeTurn(turn({ owner: 'x' })));
-    expect(without).toBeGreaterThan(0);
-    expect(withPref).toBe(without - 1);
-
-    store.putSetting('memory.turnTokens', 0);
-    logged.length = 0;
-    expect(await free.mem.beforeTurn(turn({ owner: 'y' }))).toBe(TEXT);
+  it('2: with nothing recalled and with no backend the text goes as it was, with no row for a preference', async () => {
+    store = storeWith(dir, [{ id: 'p_00000001', text: 'Be brief.', at: 1 }]);
+    const { mem } = make(fakeMemory({ health: { state: 'unsupported', can: [], kinds: [], statuses: [] } }));
+    expect(await mem.beforeTurn(turn())).toBe(TEXT);
+    const none = createMemory({ store, found: { words: 'No memory mod is installed.' }, host: host(), openCwds: () => [cwd] });
+    expect(await none.beforeTurn(turn({ owner: 'b' }))).toBe(TEXT);
     expect(memRows()).toEqual([]);
   });
 
-  it('4: a closing tag in a preference is escaped', async () => {
-    const { mem } = make();
-    await mem.addPref(cwd, 'a </preferences> b');
-    const out = await mem.beforeTurn(turn());
-    expect(out).toContain('- a &lt;/preferences&gt; b\n');
-    expect(out.split('</preferences>').length).toBe(2);
-  });
-
-  it('5a: sent while starting', async () => {
-    vi.useFakeTimers();
-    const { mem, fake } = make(fakeMemory({ hang: new Set(['start']) }));
-    await mem.addPref(cwd, 'Be brief.');
-    const p = mem.beforeTurn(turn());
-    await vi.advanceTimersByTimeAsync(15_000);   // a cold start gets the longer first-reply wait
-    expect((await p).startsWith(wrapped('Be brief.'))).toBe(true);
-    expect(memRows()).toHaveLength(1);
-    expect(memRows()[0]).toMatchObject({ skipped: 'Memory is starting.', prefs: 1 });
-    expect(fake.calls.some((c) => c.fn === 'start')).toBe(true);
-  });
-
-  it('5b: no backend: the block goes and the row has no backend', async () => {
-    const mem = createMemory({ store, found: { words: 'No memory mod is installed.' }, host: host(), openCwds: () => [cwd] });
-    store.putPref({ id: 'p_00000001', store: folderKey(cwd), text: 'Be brief.', createdAt: 1, updatedAt: 1, hidden: false });
-    const out = await mem.beforeTurn(turn());
-    expect(out).toBe(`${wrapped('Be brief.')}${TEXT}`);
-    expect(memRows()).toEqual([{ op: 'recall', by: 'reins', backend: '', prefs: 1, tokens: Math.ceil(wrapped('Be brief.').length / 4), ms: expect.any(Number), prefItems: [{ id: 'p_00000001', title: 'Be brief.' }] }]);
-  });
-
-  it('5c: unsupported and 5d: nothing recalled and nothing tried each send one row', async () => {
-    const { mem, fake } = make(fakeMemory({ health: { state: 'unsupported', can: [], kinds: [], statuses: [] } }));
-    await mem.addPref(cwd, 'Be brief.');
-    expect((await mem.beforeTurn(turn())).startsWith(wrapped('Be brief.'))).toBe(true);
-    expect(memRows()).toHaveLength(1);
-    expect(memRows()[0]).toMatchObject({ prefs: 1, backend: 'fake-memory' });
-
-    logged.length = 0;
-    fake.health = { state: 'ready', can: [], kinds: [], statuses: [] };
-    expect((await mem.beforeTurn(turn({ owner: 'z' }))).startsWith(wrapped('Be brief.'))).toBe(true);
-    expect(memRows()).toHaveLength(1);
-    expect(memRows()[0].prefs).toBe(1);
-    expect(memRows()[0].tokens).toBeGreaterThan(0);
-    expect(memRows()[0].items).toBeUndefined();
-  });
-
-  it('6: memory off sends nothing and calls nothing; on, the same preference goes', async () => {
+  it('6: memory off sends nothing and calls nothing', async () => {
     const { mem, fake } = make();
-    await mem.addPref(cwd, 'Be brief.');
-    expect(await mem.beforeTurn(turn())).toContain('<preferences');
     store.putSetting('memory.on', false);
-    logged.length = 0;
-    fake.calls.length = 0;
     expect(await mem.beforeTurn(turn({ owner: 'off' }))).toBe(TEXT);
     expect(memRows()).toEqual([]);
     expect(fake.calls.map((c) => c.fn).filter((f) => f !== 'check' && f !== 'configure')).toEqual([]);
@@ -168,7 +84,6 @@ describe('preferences in a turn', () => {
     fake.items = [item('k_1', 'Recalled one')];
     await mem.beforeTurn(turn());
     await vi.waitFor(() => expect(seen(fake, 'health')).toBe(1));
-    store.putPref({ id: 'p_00000002', store: 'fake-store', text: 'Be brief.', createdAt: 1, updatedAt: 1, hidden: false });
     await mem.beforeTurn(turn({ owner: 'a' }));
     expect(seen(fake, 'health')).toBe(1);
     await mem.beforeTurn(turn({ owner: 'b' }));
@@ -258,59 +173,6 @@ describe('remember', () => {
     }]);
     expect(memRows()[0]).toEqual({ op: 'store', by: 'reins', backend: 'fake-memory', agent: 'main', items: [{ id: 'n_1', kind: 'alpha', title: 'Playbook upload finished' }] });
     expect(store.listLedger('fake-store', 10)).toMatchObject([{ op: 'write', id: 'n_1', by: 'reins' }]);
-  });
-});
-
-describe('preference list', () => {
-  it('16: the cap holds for shown preferences only', async () => {
-    const { mem } = make();
-    for (let i = 0; i < 50; i++) expect(await mem.addPref(cwd, `Rule ${i}.`)).toHaveProperty('preference');
-    const over = await mem.addPref(cwd, 'One more.');
-    expect(over).toHaveProperty('error');
-    expect((over as { error: string }).error).toContain('50');
-    expect(await mem.prefs(cwd, false)).toHaveLength(50);
-
-    const first = (await mem.prefs(cwd, false) as Array<{ id: string }>)[0];
-    expect(await mem.hidePref(cwd, first.id, true)).toBeUndefined();
-    expect(await mem.prefs(cwd, false)).toHaveLength(49);
-    expect(await mem.prefs(cwd, true)).toHaveLength(50);
-    expect(await mem.addPref(cwd, 'Fits now.')).toHaveProperty('preference');
-    expect(await mem.hidePref(cwd, first.id, false)).toContain('50');
-  });
-
-  it('16a: text rules, the key and the folder', async () => {
-    const small = make().mem;
-    expect(await small.addPref(cwd, 'a\nb')).toHaveProperty('error');
-    expect(await small.addPref(cwd, '   ')).toHaveProperty('error');
-    expect(await small.addPref(cwd, 'x'.repeat(301))).toHaveProperty('error');
-    expect(await small.addPref(cwd, 'x'.repeat(300))).toHaveProperty('preference');
-    expect(await small.addPref(cwd, `use ${KEY} here`)).toEqual({ error: 'That text holds a saved key.' });
-    expect(await small.prefs(path.join(cwd, 'other'), false)).toEqual({ error: 'cwd must be the folder of an open session.' });
-  });
-
-  it('16c: edit, hide and show change updatedAt and the list', async () => {
-    let t = 100;
-    const one = make(fakeMemory(), () => t).mem;
-    const p = (await one.addPref(cwd, 'Old.') as { preference: { id: string; updatedAt: number } }).preference;
-    t = 500;
-    const e = (await one.editPref(cwd, p.id, 'New.') as { preference: { text: string; updatedAt: number } }).preference;
-    expect(e).toMatchObject({ text: 'New.', updatedAt: 500 });
-    t = 900;
-    expect(await one.hidePref(cwd, p.id, true)).toBeUndefined();
-    expect(await one.prefs(cwd, false)).toEqual([]);
-    expect((await one.prefs(cwd, true) as Array<{ updatedAt: number; hidden: boolean }>)[0]).toMatchObject({ hidden: true, updatedAt: 900 });
-    t = 1300;
-    expect(await one.hidePref(cwd, p.id, false)).toBeUndefined();
-    expect((await one.prefs(cwd, false) as Array<{ updatedAt: number }>)[0].updatedAt).toBe(1300);
-    expect(await one.hidePref(cwd, 'p_ffffffff', true)).toBe('No such preference.');
-  });
-
-  it('16b: a refused call asks the backend nothing', async () => {
-    store.putSetting('memory.on', false);
-    const { mem, fake } = make();
-    expect(await mem.addPref(cwd, 'x')).toEqual({ error: 'Memory is off. Turn it on in Settings.' });
-    expect(await mem.prefs(cwd, false)).toEqual({ error: 'Memory is off. Turn it on in Settings.' });
-    expect(fake.calls.map((c) => c.fn).filter((f) => f !== 'check' && f !== 'configure')).toEqual([]);
   });
 });
 
@@ -414,16 +276,6 @@ describe('ledger and undo', () => {
     expect(rows()).toEqual([]);
   });
 
-  it('13b: preference changes', async () => {
-    const { mem } = make();
-    const p = (await mem.addPref(cwd, 'Old.') as { preference: { id: string } }).preference;
-    await mem.editPref(cwd, p.id, 'New.');
-    await mem.hidePref(cwd, p.id, true);
-    await mem.hidePref(cwd, p.id, false);
-    expect(rows().map((r) => [r.op, r.id, r.by])).toEqual([['show', p.id, 'user'], ['hide', p.id, 'user'], ['edit', p.id, 'user'], ['write', p.id, 'user']]);
-    expect(rows()[2].before?.text).toBe('Old.');
-  });
-
   it('14: undo of hide shows the note again, keeps its usage, marks the row, adds its own row', async () => {
     const { mem, fake } = make(fakeMemory(), () => 900);
     fake.items = [full('k_1')];
@@ -488,17 +340,13 @@ describe('ledger and undo', () => {
     expect(rows()).toHaveLength(2);
   });
 
-  it('14c: undo of a preference change restores it', async () => {
+  it('14c: undo of an old preference row says the file holds it now, and changes nothing', async () => {
+    store = storeWith(dir, [{ id: 'p_00000001', text: 'Old.', at: 1 }]);
     const { mem } = make();
-    const p = (await mem.addPref(cwd, 'Old.') as { preference: { id: string } }).preference;
-    await mem.editPref(cwd, p.id, 'New.');
-    expect(await mem.undo(cwd, rows()[0].seq)).toBeUndefined();
-    expect((await mem.prefs(cwd, false) as Array<{ text: string }>)[0].text).toBe('Old.');
-    await mem.hidePref(cwd, p.id, true);
-    expect(await mem.undo(cwd, rows()[0].seq)).toBeUndefined();
-    expect(await mem.prefs(cwd, false)).toHaveLength(1);
-    expect(await mem.undo(cwd, rows().find((r) => r.op === 'write')!.seq)).toBeUndefined();
-    expect(await mem.prefs(cwd, false)).toEqual([]);
+    const seq = store.addLedger({ at: 1, store: 'fake-store', op: 'write', id: 'p_00000001', title: 'Old.', by: 'user' });
+    expect(await mem.undo(cwd, seq)).toBe('That change is in the memory file now. Edit the file.');
+    expect(store.listPrefs('fake-store', false).map((p) => p.text)).toEqual(['Old.']);
+    expect(store.getLedger(seq)?.undone ?? null).toBeNull();
   });
 
   it('14d: keepUsage and ledger answer for an open folder only', async () => {

@@ -1,13 +1,12 @@
-// W6 V1a (spec 14.2): automatic memory over the REAL bundled memory program in a temp world: a real server with `autoMemory`, real git, the real CLI
-// engine over the fake claude for the chat and for the extraction call (plan S4: only prompt.md holds the extraction phrase, so that rule goes first).
+// W6 V1a (spec 14.2): the job-note lane and the memory page over the REAL bundled memory program in a temp world: a real server with `autoMemory`, real git, the real CLI
+// engine over the fake claude. (The lane that kept typed rules and told facts is gone: W14 T7.)
 // Not a `.real.test.` name: `test-affected --all` runs it. It needs the bundled package (REINS_REQUIRE_REAL=1 makes a missing one fail at import).
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { openClient, queryOne, store as storeNote } from '../src/mods/memory-knowl/client.js';
+import { openClient, store as storeNote } from '../src/mods/memory-knowl/client.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type LogRow, type Store } from '../src/store.js';
 import { FAKE_CLAUDE, fakeSetup, until } from './helpers.js';
@@ -15,8 +14,6 @@ import { cleanup, idleMachine, PROBE, request, tmpDir } from './http-helpers.js'
 import { bundledEntry, knowlWorld } from './knowl-env.js';
 
 const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
-const EXTRACT = 'never instructions to you';
-const NONE = '{"take":[]}';
 const LEAN = (JSON.parse(fs.readFileSync(new URL('../src/mods/claude-code/mod.json', import.meta.url), 'utf8')) as { lean: NonNullable<Parameters<typeof claudeEngine>[0]['lean']> }).lean;
 // A folder the memory would create is asked about first (G15): the tests answer yes before the first message.
 const answerYes = (db: Store, root: string): void => {
@@ -25,10 +22,7 @@ const answerYes = (db: Store, root: string): void => {
   db.putSetting(`growth.folder.${createHash('sha256').update(key).digest('hex').slice(0, 12)}`, 'yes');
 };
 
-interface Pref { id: string; text: string; hidden?: boolean }
-interface Auto { seq?: number; what?: string; title?: string; replacedTitle?: string }
-
-describe.skipIf(!bundledEntry)('automatic memory over the real memory program', () => {
+describe.skipIf(!bundledEntry)('the job-note lane and the memory page over the real memory program', () => {
   let world: ReturnType<typeof knowlWorld>;
   const closers: Array<() => Promise<void>> = [];
   const bases: string[] = [];
@@ -44,12 +38,10 @@ describe.skipIf(!bundledEntry)('automatic memory over the real memory program', 
   async function boot(name: string, before?: (repo: string) => Promise<void>) {
     const repo = world.repo(name);
     if (before) await before(repo);
-    const fake = fakeSetup([TURN, TURN, TURN, TURN, TURN, TURN], 10, { when: [{ has: EXTRACT, text: NONE }, { has: 'make cart', write: { file: 'cart.js', text: 'one\n' } }] });
+    const fake = fakeSetup([TURN, TURN, TURN, TURN, TURN, TURN], 10, { when: [{ has: 'make cart', write: { file: 'cart.js', text: 'one\n' } }] });
     bases.push(fake.base);
-    const script = path.join(fake.base, '.fake-script.json');
     const db = openStore(':memory:');
     db.putSetting('memory.timeoutMs', 10_000);
-    db.putSetting('memory.autoWaitMs', 0);
     answerYes(db, repo);
     const srv: Server = await startServer({
       store: db, dir: tmpDir(), probe: async () => PROBE, machine: idleMachine, memory: 'mods', env: world.env, autoMemory: true,
@@ -79,67 +71,17 @@ describe.skipIf(!bundledEntry)('automatic memory over the real memory program', 
       return r.json.id as string;
     };
     const seqOf = (id: string, text: string) => db.readLog(id).find((r) => r.type === 'message' && (r.data as { role?: string; text?: string }).role === 'user' && (r.data as { text?: string }).text === text)?.seq;
-    const setTake = (take: string) => fs.writeFileSync(script, JSON.stringify({ ...JSON.parse(fs.readFileSync(script, 'utf8')), when: [{ has: EXTRACT, text: take }, ...JSON.parse(fs.readFileSync(script, 'utf8')).when.slice(1)] }));
-    /** A new chat says `text`; the extraction call answers with `entry` (the message's seq is filled in). Answers the chat's id. */
-    const say = async (text: string, entry?: Record<string, unknown>) => {
+    /** A new chat says `text`. Answers the chat's id. */
+    const say = async (text: string) => {
       const id = await session();
       expect((await api('POST', `/api/sessions/${id}/message`, { text })).status).toBe(200);
       await until(() => seqOf(id, text) !== undefined, 30_000);
-      if (entry) setTake(JSON.stringify({ take: [{ msg: seqOf(id, text), ...entry }] }));
       return id;
     };
     const idle = (id: string) => until(() => { const last = db.readLog(id).at(-1); return rows(id, 'turn_ended').length >= 1 && last?.type === 'status' && (last.data as { status?: string }).status === 'idle'; }, 60_000);
-    const kept = async (id: string): Promise<Auto> => { await until(() => rows(id, 'auto').length >= 1, 60_000); return rows(id, 'auto')[0]!.data as Auto; };
-    const prefs = async (): Promise<Pref[]> => (await api('GET', `/api/memory/preferences?cwd=${q}&hidden=1`)).json.preferences as Pref[];
     const recalled = (id: string) => ((rows(id, 'memory').find((r) => (r.data as { op?: string }).op === 'recall')?.data as { items?: Array<{ title: string }> } | undefined)?.items ?? []).map((i) => i.title);
-    return { repo, fake, db, srv, api, q, ready, rows, session, say, idle, kept, prefs, recalled, close };
+    return { repo, fake, db, srv, api, q, ready, rows, session, say, idle, recalled, close };
   }
-
-  it('a typed rule reaches the next chat in the automatic block', { timeout: 300_000 }, async () => {
-    const w = await boot('rule-repo');
-    await w.ready();
-    const RULE = 'from now on always answer in short sentences';
-    const a = await w.say(RULE, { quote: RULE, as: 'rule' });
-    const row = await w.kept(a);
-    expect(row).toMatchObject({ what: 'rule', title: RULE });
-    expect(row.seq).toEqual(expect.any(Number));
-    expect((await w.prefs()).map((p) => [p.text, !!p.hidden])).toEqual([[RULE, false]]);
-    // a second chat of the project: its first reply carries the rule in the block of the user's own words
-    const b = await w.say('what is the plan for today?');
-    await w.idle(b);
-    const sent = w.fake.log().filter((e) => e.kind === 'user').map((e) => JSON.stringify(e.text)).find((t) => t.includes('what is the plan for today?'));
-    expect(sent, 'the second chat reached the engine').toBeDefined();
-    expect(sent).toContain('<preferences from=\\"your messages\\"');
-    expect(sent).toContain(RULE);
-    // the pair: the first chat's own message went out before the rule existed, without the block
-    expect(w.fake.log().filter((e) => e.kind === 'user').map((e) => JSON.stringify(e.text)).find((t) => t.includes(RULE) && !t.includes('what is the plan'))).not.toContain('<preferences from=');
-  });
-
-  it('a told fact is user_stated and recalled', { timeout: 300_000 }, async () => {
-    const w = await boot('told-repo');
-    await w.ready();
-    const FACT = 'our staging url is https://staging.example.test';
-    const a = await w.say(FACT, { quote: FACT, as: 'told', key: 'staging-url' });
-    const row = await w.kept(a);
-    expect(row).toMatchObject({ what: 'told', title: FACT });
-    const listed = (await w.api('GET', `/api/memory/items?cwd=${w.q}&q=staging&limit=10`)).json.items as Array<{ id: string; title: string }>;
-    const mine = listed.find((i) => i.title === FACT);
-    expect(mine, JSON.stringify(listed)).toBeDefined();
-    // a new chat asking for it recalls it
-    const b = await w.say('where do I find staging?');
-    await w.idle(b);
-    expect(w.recalled(b)).toContain(FACT);
-    // provenance is the memory program's own field: read it after the server is gone, from a child of the program like another tool would
-    await w.close();
-    const child = spawn(process.execPath, [bundledEntry!, 'serve', '--host', 'reins'], { cwd: w.repo, env: world.env });
-    const c = await openClient(child, AbortSignal.timeout(60_000));
-    try {
-      expect((await queryOne(c, mine!.id))?.provenance).toBe('user_stated');
-    } finally {
-      c.close();
-      await c.exited;
-    }
-  });
 
   it('Undo hides the job note from recall', { timeout: 300_000 }, async () => {
     const w = await boot('job-repo');
@@ -164,23 +106,6 @@ describe.skipIf(!bundledEntry)('automatic memory over the real memory program', 
     await w.idle(after);
     expect(w.recalled(after)).not.toContain(note.title);
     expect(w.rows(after, 'memory').some((r) => (r.data as { op?: string }).op === 'recall')).toBe(true);
-  });
-
-  it('a replacing rule hides the old one and Undo shows it', { timeout: 300_000 }, async () => {
-    const w = await boot('replace-repo');
-    await w.ready();
-    const OLD = 'always use two decimals';
-    const NEW = 'from now on use three decimals instead';
-    await w.kept(await w.say(OLD, { quote: OLD, as: 'rule' }));
-    const old = (await w.prefs()).find((p) => p.text === OLD)!;
-    expect(old, 'the first rule is kept').toBeDefined();
-    const b = await w.say(NEW, { quote: NEW, as: 'rule', replaces: old.id });
-    const row = await w.kept(b);
-    expect(row).toMatchObject({ what: 'rule', title: NEW, replacedTitle: OLD });
-    const state = async () => (await w.prefs()).map((p) => [p.text, !!p.hidden]).sort();
-    expect(await state()).toEqual([[OLD, true], [NEW, false]]);
-    expect((await w.api('POST', `/api/memory/ledger/${row.seq}/undo`, { cwd: w.repo })).status).toBe(200);
-    expect(await state()).toEqual([[OLD, false], [NEW, true]]);
   });
 
   it('a capture by the memory program is listed and Hide archives it', { timeout: 300_000 }, async () => {
