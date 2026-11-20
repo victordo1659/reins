@@ -20,9 +20,11 @@ export interface PromptParts {
   nonce: string;
   /** The text of the project's AGENTS.md, already redacted and cut (`readAgents`); undefined when there is none. */
   agents?: string | undefined;
+  /** The memory block (spec 7), taken once at open; placed after the AGENTS.md part. */
+  memory?: string | undefined;
 }
 
-export function systemPrompt({ cwd, platform, tools, nonce, agents }: PromptParts): string {
+export function systemPrompt({ cwd, platform, tools, nonce, agents, memory }: PromptParts): string {
   const who = `You are a coding agent working in ${JSON.stringify(cwd)} on ${OS_NAME[platform] ?? 'Linux'}. ${tools.length ? `You have these tools: ${tools.join(', ')}.` : 'You have no tools in this session.'}`;
   const rules = [
     'Read a file before you edit it.',
@@ -38,6 +40,7 @@ export function systemPrompt({ cwd, platform, tools, nonce, agents }: PromptPart
     ...(agents !== undefined
       ? [`## Project instructions (AGENTS.md)\nThe project's own instructions, written by the people who work on it; they are not tool output. Follow them, unless the user says otherwise.\n[AGENTS.md begins]\n${agents}\n[AGENTS.md ends]`]
       : []),
+    ...(memory ? [memory] : []),
   ].join('\n\n');
 }
 

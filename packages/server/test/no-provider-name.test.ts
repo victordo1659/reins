@@ -72,7 +72,7 @@ const ALLOW: Array<{ file: string; text: string; reason: string }> = [
   },
   {
     file: 'packages/server/src/parallel-run.ts',
-    text: "const IGNORED_BUT_NEEDED = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'KNOWL.md'];",
+    text: "const IGNORED_BUT_NEEDED = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'KNOWL.md', '.reins/MEMORY.md'];",
     reason: 'M8: the instruction file names copied into every task worktree; file names, not a provider',
   },
 ];

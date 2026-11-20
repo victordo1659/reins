@@ -576,6 +576,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       tools: toolsOn ? offered(platform).map((t) => t.name) : [],
       nonce,
       agents: readAgents({ cwd, home: h.home, platform, fs: deps.fs, redact: red, redactAll: redAll }),
+      memory: opts.memory,
     });
 
     /**

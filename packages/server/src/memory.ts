@@ -49,7 +49,8 @@ export interface SessionMemory {
   beforeTurn(o: TurnMemory): Promise<string>;
   storeRun(o: { sessionId: string; cwd: string; runId: string; workflow: { name: string; task?: string }; receipt: Receipt; rows: LogRow[]; agent?: string; log: MemoryLog }): void;
   noteTool(o: { tool: string; agent?: string; step?: string; log: MemoryLog }): void;
-  hostConfig(host: string, cwd: string): Promise<HostConfig | undefined>;
+  /** `o.tools` overrides the backend's tools setting for this call (a subagent asks for `off`). */
+  hostConfig(host: string, cwd: string, o?: { tools?: 'core' | 'all' | 'off' }): Promise<HostConfig | undefined>;
   release(): void;
 }
 export interface MemoryView {
@@ -236,7 +237,11 @@ export function createMemory(o: {
   const valueOf = (s: MemorySetting): boolean | string => {
     const v = store.getSetting(settingKey(s.key));
     if (s.type === 'boolean') return typeof v === 'boolean' ? v : s.default;
-    if (s.type === 'choice') return typeof v === 'string' && s.choices?.some((c) => c.value === v) ? v : s.default;
+    if (s.type === 'choice') {
+      // The old yes/no setting `agentTools` became the choice `tools`: a stored yes reads as `all` until the choice is set.
+      if (v === undefined && s.key === 'tools' && store.getSetting(settingKey('agentTools')) === true) return 'all';
+      return typeof v === 'string' && s.choices?.some((c) => c.value === v) ? v : s.default;
+    }
     return typeof v === 'string' ? v : s.default;
   };
   const configure = (): void => {
@@ -566,10 +571,10 @@ export function createMemory(o: {
       n.log('memory', { op: 'store', by: 'agent', backend: backend.id, ...(n.agent ? { agent: n.agent } : {}), ...(n.step ? { step: n.step } : {}), tool: n.tool });
     },
 
-    async hostConfig(host, cwd) {
+    async hostConfig(host, cwd, o) {
       if (!backend?.hostConfig || !readMemory(store).on || await gated(cwd)) return undefined;
       const get = backend.hostConfig.bind(backend);
-      try { return await within(() => get(host, { cwd }), ROUTE_MS); } catch { return undefined; }
+      try { return await within(() => (o ? get(host, { cwd }, o) : get(host, { cwd })), ROUTE_MS); } catch { return undefined; }
     },
 
     release() {

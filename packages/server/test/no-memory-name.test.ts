@@ -37,7 +37,7 @@ const MEMORY_FILES = [
 
 // Exact trimmed text per line; a stale entry fails.
 const ALLOW: Array<{ file: string; text: string; reason: string }> = [
-  { file: 'packages/server/src/parallel-run.ts', text: "const IGNORED_BUT_NEEDED = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'KNOWL.md'];", reason: 'a file name copied into every task worktree' },
+  { file: 'packages/server/src/parallel-run.ts', text: "const IGNORED_BUT_NEEDED = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'KNOWL.md', '.reins/MEMORY.md'];", reason: 'a file name copied into every task worktree' },
   {
     file: 'packages/server/src/run-cli.ts',
     text: `say(\`cards: live delivered \${r.liveCardsDelivered}, auto fired \${r.autoCardsFired} ${MIDDLE_DOT} verify \${r.verifyResults.passed} pass / \${r.verifyResults.failed} fail\${r.knowlRecalls || r.knowlStores || r.knowlSkipped ? \` ${MIDDLE_DOT} Knowl \${r.knowlRecalls} recalls, \${r.knowlStores} stores\${r.knowlSkipped ? \`, \${r.knowlSkipped} skipped\` : ''}\` : ''}\`);`,
