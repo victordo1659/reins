@@ -98,6 +98,30 @@ export function extractModOf(mods: Mods): ExtractMod | undefined {
   }
 }
 
+const MAX_GUIDANCE = 8 * 1024;
+
+/** The rules of the enabled `guidance` mod written for `protocol` (highest `order`): every .md file of its folder, in name order, joined with a blank line. Each must be a plain file inside the folder; 8 KB in all. A failure is logged with the mod id and gives undefined. */
+export function guidanceOf(mods: Mods, protocol: string): string | undefined {
+  const top = mods.registry.list<LoadedMod>('guidance').map((m) => ({ m, f: (m.manifest ?? {}) as { order?: number; protocol?: string } })).filter((x) => x.f.protocol === protocol).sort((a, b) => byOrder({ order: a.f.order ?? 0, id: a.m.id }, { order: b.f.order ?? 0, id: b.m.id })).pop();
+  if (!top) return undefined;
+  try {
+    const dir = fs.realpathSync(top.m.dir);
+    let total = 0;
+    const parts = fs.readdirSync(dir).filter((n) => n.endsWith('.md')).sort().map((n) => {
+      const file = fs.realpathSync(path.join(dir, n));
+      const st = fs.statSync(file);
+      if (path.dirname(file) !== dir || !st.isFile()) throw new Error(`${n} is not a plain file inside the folder`);
+      total += st.size;
+      if (total > MAX_GUIDANCE) throw new Error('the rules are over 8 KB');
+      return fs.readFileSync(file, 'utf8');
+    });
+    return parts.length ? parts.join('\n\n') : undefined;
+  } catch (e) {
+    console.error(`guidance mod ${top.m.id} not used: ${e instanceof Error ? e.message : 'it cannot be read'}`);
+    return undefined;
+  }
+}
+
 /** The registry's `check` entries, by `order` then id: what `detectCheck` and `pinsFor` take. */
 export function checkModsOf(mods: Mods): Array<{ id: string; order: number; rules: CheckRule[] }> {
   return mods.registry.list<LoadedMod>('check').map((m) => ({ id: m.id, order: fields(m).order ?? 0, rules: fields(m).detect ?? [] })).sort(byOrder);

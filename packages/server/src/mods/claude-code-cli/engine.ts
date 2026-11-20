@@ -45,6 +45,8 @@ const COST_ACROSS_RESUME: 'cumulative' | 'per-process' = 'cumulative';
 const WINDOWS: Record<string, number> = {};
 // PreToolUse only needs the tools that write; Windows names its shell tool PowerShell.
 const GUARDED_TOOLS = [...WRITE_TOOLS, ...SHELL_TOOLS].join('|');
+// The three Reins agent tools, as Claude names them; the group is the bare name the session reads.
+const AGENT_TOOL = /^mcp__reins__(reins_parallel|reins_run_playbook|reins_save_playbook)$/;
 // Run mcp.ts from source under tests and mcp.js from dist; Node runs either directly.
 const MCP_SCRIPT = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './mcp.ts' : './mcp.js', import.meta.url));
 
@@ -138,9 +140,11 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
     // A request whose id is not a task child's (or not seen yet) has no via: asked as the parent's own.
     onApprove: (r) => {
       const via = r.id === undefined ? undefined : parse.via(r.id);
-      return (opts.onApprove ?? cfg.onApprove)(via === undefined ? r : { ...r, via });
+      const agent = AGENT_TOOL.exec(r.tool)?.[1];
+      return (opts.onApprove ?? cfg.onApprove)({ ...r, ...(via === undefined ? {} : { via }), ...(agent === undefined ? {} : { agent }) });
     },
     onEvent: emit,
+    ...(opts.onAgentTool ? { onTool: opts.onAgentTool } : {}),
     ...(cfg.beforeTool ? { beforeTool: cfg.beforeTool } : {}),
   });
 
@@ -156,13 +160,13 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
       PostToolUse: [{ hooks: [hook] }],
     },
     // The approve URL (and its token) goes in env, not on the command line.
-    mcpServers: { reins: { command: process.execPath, args: [MCP_SCRIPT], env: { REINS_APPROVE_URL: hooks.approveUrl } } },
+    mcpServers: { reins: { command: process.execPath, args: [MCP_SCRIPT], env: { REINS_APPROVE_URL: hooks.approveUrl, ...(opts.onAgentTool && !opts.lean ? { REINS_AGENT_TOOLS: '1' } : {}) } } },
   }, extra);
   fs.writeFileSync(settingsFile, JSON.stringify({ hooks: files.hooks }));
   const mcpFile = path.join(dir, 'mcp.json');
   fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: files.mcpServers }));
   const noteFile = path.join(dir, 'reins-card-note.md');
-  fs.writeFileSync(noteFile, trustNote(nonce));
+  fs.writeFileSync(noteFile, opts.guidance ? `${trustNote(nonce)}\n\n${opts.guidance}` : trustNote(nonce));
 
   const args = [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',

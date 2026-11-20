@@ -207,9 +207,9 @@ describe('the parallel preview with a spec', () => {
 });
 
 describe('Settings > Safety', () => {
-  it('GET has chatCapUsd 2; PUT -1 is 400; 5 is 200 and read back', async () => {
+  it('GET has chatCapUsd 0 (no limit); PUT -1 is 400; 5 is 200 and read back', async () => {
     const w = await boot([TURN]);
-    expect((await w.api('GET', '/api/restore/settings')).json.chatCapUsd).toBe(2);
+    expect((await w.api('GET', '/api/restore/settings')).json.chatCapUsd).toBe(0);
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'chatCapUsd', value: -1 } })).status).toBe(400);
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'chatCapUsd', value: 'a' } })).status).toBe(400);
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'chatCapUsd', value: 5 } })).status).toBe(200);

@@ -168,6 +168,42 @@ describe('hook endpoint', () => {
   });
 });
 
+describe('/tool/ (the agent tools)', () => {
+  const toolUrl = (approveUrl: string) => approveUrl.replace('/approve/', '/tool/');
+  const open = (onTool?: (name: string, args: unknown) => Promise<string>) =>
+    startHookServer({ cwd: '.', policy: () => ({ mode: 'write', guards: [], allowShell: true }), pendingCards: () => [], nonce: 'n',
+      onApprove: async () => ({ behavior: 'allow' }), onEvent: () => {}, ...(onTool ? { onTool } : {}) });
+
+  it('hands the name and arguments to onTool and answers { text }', async () => {
+    const calls: Array<[string, unknown]> = [];
+    srv = await open(async (n, a) => { calls.push([n, a]); return 'Started 3 tasks'; });
+    const r = await post(toolUrl(srv.approveUrl), { name: 'reins_parallel', arguments: { tasks: [] } });
+    expect(r).toEqual({ status: 200, json: { text: 'Started 3 tasks' } });
+    expect(calls).toEqual([['reins_parallel', { tasks: [] }]]);
+  });
+
+  it('a bad token or Host is 403 and onTool is never called', async () => {
+    let called = 0;
+    srv = await open(async () => { called++; return 'x'; });
+    const url = toolUrl(srv.approveUrl);
+    expect((await post(url.replace(/[0-9a-f]{64}$/, '0'.repeat(64)), { name: 'reins_parallel', arguments: {} })).status).toBe(403);
+    expect((await post(url, { name: 'reins_parallel', arguments: {} }, `evil.example:${new URL(url).port}`)).status).toBe(403);
+    expect(called).toBe(0);
+  });
+
+  it('no onTool, or an onTool that throws, is a refusal text with a 200', async () => {
+    srv = await open();
+    const none = await post(toolUrl(srv.approveUrl), { name: 'reins_parallel', arguments: {} });
+    expect(none.status).toBe(200);
+    expect(none.json.text).toContain('Do the job in this chat');
+    await srv.close();
+    srv = await open(async () => { throw new Error('boom'); });
+    const bad = await post(toolUrl(srv.approveUrl), { name: 'reins_parallel', arguments: {} });
+    expect(bad.status).toBe(200);
+    expect(bad.json.text).toContain('Do the job in this chat');
+  });
+});
+
 describe('card marker', () => {
   it('each session gets a fresh 128-bit nonce', () => {
     const a = newNonce();

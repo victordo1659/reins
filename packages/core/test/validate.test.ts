@@ -200,13 +200,10 @@ describe('Task 1.5: The Validator', () => {
     expect(err).toBeDefined();
   });
 
-  it('Rule 9: missing budget in frontmatter is an error', () => {
+  it('no budget is no limit, not an error (owner rule: no limit unless the user sets one)', () => {
     const wf = baseWorkflow();
     wf.budget = { turns: 0, minutes: 0 };
-    const diags = validate(wf);
-    const err = diags.find((d) => d.message.includes('budget'));
-    expect(err).toBeDefined();
-    expect(err?.pos.line).toBe(1);
+    expect(validate(wf).find((d) => d.message.includes('budget'))).toBeUndefined();
   });
 
   it('Rule 10: condition that will not parse names the column', () => {

@@ -56,8 +56,9 @@
         "const set = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/settings`, { ...(cap !== undefined ? { capUsd: cap } : {}), ...(c.flags.yes === true ? { approve: 'fence' } : {}) });"
       ],
       "packages/server/src/parallel-plain.ts": [
-        "title: string; capUsd: number; approve?: 'fence'; install?: string; gate?: string;",
-        "...(o.fence ? { approve: 'fence' as const } : {}),"
+        "title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;",
+        "...(o.fence ? { approve: 'fence' as const } : {}),",
+        "approve: 'fence',"
       ]
     }
   },
@@ -264,10 +265,12 @@
       "packages/server/src/server.ts": [
         "if (run.phase === 'done') return fail(409, 'This run is already merged.');",
         "if (run.phase !== 'done' && run.phase !== 'failed' && run.phase !== 'interrupted') return fail(409, 'Clean needs a finished run. Merge first, or stop the tasks and merge.');",
-        "if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);"
+        "if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);",
+        "runs.find((r) => r.job && norm(r.job.repo) === norm(repo) && !['done', 'failed', 'interrupted'].includes(r.phase ?? ''));"
       ],
       "packages/server/src/session.ts": [
-        "if (r.status === 'done' && !stopping && all.length) return all.join('\\n\\n');"
+        "if (r.status === 'done' && !stopping && all.length) return all.join('\\n\\n');",
+        "const ENDED_PHASES = new Set(['done', 'failed', 'interrupted']);"
       ],
       "packages/server/src/store.ts": [
         "export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' | 'failed' | 'interrupted';"
@@ -320,6 +323,7 @@
         "req.on('end', () => {"
       ],
       "packages/server/src/mods/claude-code-cli/mcp.ts": [
+        "res.on('end', () => {",
         "res.on('end', () => {"
       ],
       "packages/server/src/proc.ts": [
@@ -403,7 +407,8 @@
         "const p = x === undefined ? undefined : parseAnswer('gate', x);"
       ],
       "packages/server/src/parallel-plain.ts": [
-        "title: string; capUsd: number; approve?: 'fence'; install?: string; gate?: string;",
+        "title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;",
+        "...(o.check !== undefined ? { gate: o.check } : {}),",
         "...(o.check !== undefined ? { gate: o.check } : {}),"
       ]
     }
@@ -755,7 +760,10 @@
         "runDeps(id).save({ phase: 'failed', job: { words: e instanceof Error ? e.message : String(e) } });",
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
         "d.save({ phase: 'running' });",
-        "return ok({ phase: 'merging' });"
+        "return ok({ phase: 'merging' });",
+        "export const openRunOn = <T extends { phase?: string; job?: { repo: string } }>(runs: T[], repo: string): T | undefined =>",
+        "const stopped = () => { d.save({ phase: 'failed', job: { words: 'Stopped before the tasks started.' } }); };",
+        "phase: (rid) => runById(rid)?.phase,"
       ],
       "packages/server/src/store.ts": [
         "export type ParallelPatch = { phase?: ParallelPhase; tasks?: ParallelTask[]; job?: Partial<ParallelJob> };",
@@ -859,7 +867,8 @@
         "async function cleanRoute(run: Run): Promise<Reply> {",
         "const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));",
         "function planOf(run: ReturnType<Store['listParallel']>[number], t: { name: string; dir: string; model?: string; effort?: string }, text: string, planner: string | undefined): { sessionId: string } | { error: string } {",
-        "const unstarted = (run: Run, t: Run['tasks'][number]): ParallelJobTask | undefined => {"
+        "const unstarted = (run: Run, t: Run['tasks'][number]): ParallelJobTask | undefined => {",
+        "function stopRun(run: Run): { stopped: string[]; idle: string[] } {"
       ],
       "packages/server/src/parallel-wave.ts": [
         "export function waitsOn(run: ParallelRow, name: string, endOf: (sessionId: string) => string | undefined): string[] {",
@@ -879,6 +888,11 @@
       ],
       "packages/server/src/cli/run.ts": [
         "name: 'run',"
+      ],
+      "packages/server/src/session.ts": [
+        "log('note', { text: `Started ${tasks.length} tasks in parallel: ${redactText(tasks.map((x) => x.name).join(', '))}.`, run: sb.id });",
+        "const note = t ? [...store.readLog(id)].reverse().find((r) => r.type === 'note' && typeof (r.data as { run?: unknown } | null)?.run === 'string') : undefined;",
+        "const rid = (note?.data as { run?: string } | undefined)?.run;"
       ]
     }
   },
@@ -1047,8 +1061,8 @@
       "packages/server/src/server.ts": [
         "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
         "if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');",
-        "if (pm[2] === 'stop') {",
-        "if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);"
+        "if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);",
+        "if (pm[2] === 'stop') return ok(stopRun(run));"
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",
@@ -1069,7 +1083,8 @@
         "if (k === 'tool' || k === 'judge') route(text, 'stop');",
         "settle(oldest.q.id, 'stop');",
         "return used < readSetting(store, 'autoResumes') ? 'resume' : 'stop';",
-        "settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card"
+        "settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card",
+        "const attached = kind === 'stop' ? attachedRun() : undefined;"
       ],
       "packages/server/src/parallel-fix.ts": [
         "+ 'Find the cause, fix it in this folder and run the failed tests again. Do not change the check or the tests to get a pass unless the test is what is wrong. When they pass, stop: Reins merges your work and runs the check again.\\n'",

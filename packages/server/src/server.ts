@@ -39,7 +39,8 @@ import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
+import { TEMPLATE_NAME, type Playbook } from './agent-tools.js';
+import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, draftsRefusal, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
@@ -48,7 +49,7 @@ import { detectCheck, movedPins, pinsFor, runCheck } from './check.js';
 import { createRestore } from './restore.js';
 import { apply as applyRestore, preview as previewRestore } from './restore-flow.js';
 import type { PointRow, ProjectCheck } from './safety-types.js';
-import { checkModsOf, extractModOf, fillTemplate, listTemplates, templateText } from './templates.js';
+import { checkModsOf, extractModOf, fillTemplate, guidanceOf, listTemplates, templateText } from './templates.js';
 import { createAutoJobs } from './auto-jobs.js';
 import { createAutoMemory, type AutoMemory } from './auto-memory.js';
 import { createAutoSuggest } from './auto-suggest.js';
@@ -93,6 +94,9 @@ export interface ServerOptions {
 }
 /** What holds a server open: chats at work (`running`, or `waiting` on a question) and the streams the app or a client has open. */
 export interface Active { busy: Array<{ id: string; title: string; status: 'running' | 'waiting' }>; watchers: number }
+/** The run still open on `repo` (any phase but done, failed or interrupted), else undefined. */
+export const openRunOn = <T extends { phase?: string; job?: { repo: string } }>(runs: T[], repo: string): T | undefined =>
+  runs.find((r) => r.job && norm(r.job.repo) === norm(repo) && !['done', 'failed', 'interrupted'].includes(r.phase ?? ''));
 export interface Server { port: number; token: string; url: string; close(): Promise<void>; active(): Active }
 
 /** A provider's models in the picker, with what it needs: `installed` (a key is set), `needs-key`, or `keyless`. `consent`: a yes is recorded for its current address (only for a provider Reins sends to). */
@@ -108,7 +112,6 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const TEMPLATE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
@@ -408,13 +411,44 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     deps.auto = { idle: (i) => { for (const l of lanes) l.idle(i); } };
   }
   deps.toolWords = (provider, tool, input) => toolWords(wordSources, provider, tool, input, { redact });
+  // The agent's tools (W13): what a chat needs of the server, as closures. Not given to a parallel task's session (the session checks `fenced`).
+  const usdIn = (text: string) => { const m = /budget:\s*\{[^}]*\busd:\s*([0-9.]+)/.exec(text); return m ? Number(m[1]) : undefined; };
+  const runById = (rid: string) => o.store.listParallel().find((r) => r.id === rid);
+  deps.agentTools = {
+    repoOf: async (cwd) => { const r = await repoFor(cwd); return 'repo' in r ? r.repo : undefined; },
+    preview: (cwd, spec) => previewRun({ cwd, spec }),
+    start: (cwd, spec) => startRun({ cwd, spec }),
+    stopRun: (rid) => { const r = runById(rid); if (r) stopRun(r); },
+    openRunOn: (repo) => openRunOn(o.store.listParallel(), repo)?.id,
+    phase: (rid) => runById(rid)?.phase,
+    guidance: (provider) => {
+      const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
+      return man ? guidanceOf(mods, man.protocol) : undefined;
+    },
+    templates: () => listTemplates(mods).map((t): Playbook => {
+      const text = templateText(mods, t.id);
+      const usd = 'text' in text ? usdIn(text.text) : undefined;
+      return { id: t.id, label: t.label, ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}) };
+    }),
+    templateText: (tid) => templateText(mods, tid),
+    workflows: (cwd) => {
+      const list = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string; diagnostics: Array<{ severity: string; message: string }> }> }).workflows ?? [];
+      return list.map((w) => {
+        let usd: number | undefined;
+        try { usd = usdIn(fs.readFileSync(w.path, 'utf8')); } catch { /* unreadable: no budget known */ }
+        const bad = w.diagnostics.find((d) => d.severity === 'error')?.message;
+        return { id: w.name, path: w.path, ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+      });
+    },
+    writeWorkflow: (cwd, file, text) => writeWorkflow(cwd, o.dir, file, text, true, o.redactor?.has),
+  };
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
     if (row.type !== 'status' || (row.data as { status?: string }).status !== 'idle') return;
     const r = runOfSession(o.store, row.sessionId);
     if (r?.job?.runBranch) wave.kick(r.id);
   });
-  const busyWords = 'A job is already running in this repo.';
+  const busyWords = BUSY_WORDS;
   const CHECK_WORDS = 'A merge check is still running.';
   let engines: Array<{ id: string } & EngineProbe> = [];
   let host = '';
@@ -625,6 +659,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { repo };
   }
 
+  /** Stops every running or waiting task of a run. A run with a job is marked halted first: a check still running, or a setup still going, ends after the stop. */
+  function stopRun(run: Run): { stopped: string[]; idle: string[] } {
+    const stopped: string[] = [];
+    const idle: string[] = [];
+    if (run.job) o.store.patchParallel(run.id, { job: { halted: true } });
+    for (const t of run.tasks) {
+      const s = sessions.get(t.sessionId);
+      if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);
+    }
+    return { stopped, idle };
+  }
+
   async function previewRun(b: Body): Promise<Reply> {
     if ((b.file === undefined) === (b.spec === undefined)) return fail(400, 'Give a tasks file or a spec, not both.');
     const r = await repoFor(b.cwd, b.spec !== undefined);
@@ -637,7 +683,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       // The check the run will use: the folder's saved one (a saved "no check" is none), else the one found. One rule for the app and the CLI; no open chat is needed.
       const saved = savedCheck(b.cwd as string);
       const check = saved ? saved.command : detectCheck(b.cwd as string, checkMods())?.command;
-      return ok({ repo: r.repo, spec: checked.value, dirty: (await dirtyOf(r.repo, noSave)).paths, ...(check !== undefined ? { check } : {}), ...(fs.existsSync(path.join(r.repo, 'package-lock.json')) ? { install: 'npm ci' } : {}) });
+      const noCommit = await git(r.repo, ['rev-parse', '--verify', 'HEAD'], noSave).then(() => false, () => true);
+      return ok({ repo: r.repo, spec: checked.value, ...(noCommit ? { noCommit } : {}), dirty: (await dirtyOf(r.repo, noSave)).paths, ...(check !== undefined ? { check } : {}), ...(fs.existsSync(path.join(r.repo, 'package-lock.json')) ? { install: 'npm ci' } : {}) });
     }
     let text: string;
     try {
@@ -728,9 +775,14 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (isRun) d.save({ job: { tasks, runBranch: made0.at(-1)! } });
     // In a wave the run branch and the tasks that wait for nobody and share no files install now; the others install at catch-up, unless their folder is installed at its tip.
     const early = isRun ? tasks.filter((t) => !t.needs?.length && !tasks.some((s) => s !== t && t.files && s.files && filesOverlap(t.files, s.files))) : tasks;
+    // A stop lands on the saved row, so the row is read again after each await (the `job` read before them misses it).
+    const halted = () => !!o.store.listParallel().find((x) => x.id === id)?.job?.halted;
+    const stopped = () => { d.save({ phase: 'failed', job: { words: 'Stopped before the tasks started.' } }); };
+    if (halted()) return stopped();
     const job = o.store.listParallel().find((x) => x.id === id)!.job!;
     await installAll({ ...job, tasks: isRun ? [...early, made0.at(-1)!] : tasks }, d);
     if (d.signal.aborted) return;
+    if (halted()) return stopped();
     if (isRun && job.install) {
       const at = await Promise.all(early.map(async (t) => [t.name, await git(t.dir, ['rev-parse', 'HEAD'], d, { noSignal: true })] as const));
       d.save({ job: { installed: Object.fromEntries(at) } });
@@ -1288,16 +1340,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       } else if (req.method === 'POST') {
         const run = o.store.listParallel().find((x) => x.id === pm[1]);
         if (!run) return fail(404, 'No such parallel run.');
-        if (pm[2] === 'stop') {
-          const stopped: string[] = [];
-          const idle: string[] = [];
-          if (run.job?.runBranch) o.store.patchParallel(run.id, { job: { halted: true } }); // before the loop: a check still running ends after the stop
-          for (const t of run.tasks) {
-            const s = sessions.get(t.sessionId);
-            if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);
-          }
-          return ok({ stopped, idle });
-        }
+        if (pm[2] === 'stop') return ok(stopRun(run));
         if (pm[2] === 'merge') return mergeRoute(run);
         if (pm[2] === 'clean') return cleanRoute(run);
         if (pm[2] === 'resume') return resumeParallel(run);
@@ -1544,7 +1587,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   }
   void catalog?.refresh(); // once at start; the disk copy is served meanwhile
   const active = (): Active => ({
-    busy: [...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : []; }),
+    busy: [
+      ...[...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : []; }),
+      // A run in setup has no session yet: it counts, so release waits for it and stopJobs does not cut it.
+      ...o.store.listParallel().filter((r) => r.phase === 'setup').map((r) => ({ id: r.id, title: r.title, status: 'running' as const })),
+    ],
     watchers,
   });
   return { port, token, url: `${origin}/#token=${token}`, close, active };

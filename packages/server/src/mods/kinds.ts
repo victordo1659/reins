@@ -557,3 +557,15 @@ registerKind({
     return out;
   },
 });
+
+// W13: the words that tell an agent how to pick the work. Data only: the rules are the .md files of the mod folder (read, and cut to 8 KB, by `guidanceOf`).
+registerKind({
+  id: 'guidance',
+  label: 'How the agent picks the work',
+  activate: record,
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a guidance');
+    if (!oneLine(raw.protocol, 100) || raw.protocol.length < 1) out.push(`\`${id}\`: \`protocol\` must be one line of 1 to 100 characters.`);
+    return out;
+  },
+});

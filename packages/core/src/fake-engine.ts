@@ -22,6 +22,8 @@ export interface ToolRequest {
   via?: string;
   /** Why Reins asks, shown on the card ("outside the project"). Absent: the plain card. */
   reason?: string;
+  /** The bare name of a Reins agent tool, set by the protocol's engine. */
+  agent?: string;
 }
 
 export interface Decision {
@@ -49,6 +51,10 @@ export interface OpenOptions {
   usdRoom?: () => number | undefined;
   /** W6: a background call: no host additions, the provider's lean arguments. */
   lean?: true;
+  /** Rules for the agent, appended to the notes the protocol hands it. */
+  guidance?: string;
+  /** Runs a Reins agent tool by its bare name and answers in words. Absent: the agent gets no such tools. */
+  onAgentTool?: (name: string, args: unknown) => Promise<string>;
 }
 
 export type EngineEvent =
@@ -109,11 +115,13 @@ export interface Engine {
 
 export interface ScriptedTurn {
   events?: Array<{
-    type: 'text' | 'tool_call' | 'tool_result' | 'refusal' | 'cost' | 'error' | 'usage';
+    type: 'text' | 'tool_call' | 'agent_tool' | 'tool_result' | 'refusal' | 'cost' | 'error' | 'usage';
     /** usage: the model the reply ran on and the context it used. */
     model?: string;
     used?: number;
     tool?: string;
+    /** agent_tool: the bare name of the Reins tool (`tool` is the full name the protocol uses). */
+    agent?: string;
     input?: any;
     output?: any;
     reason?: string;
@@ -190,7 +198,19 @@ export class FakeEngine implements Engine {
 
         if (scripted.events) {
           for (const ev of scripted.events) {
-            if (ev.type === 'tool_call') {
+            if (ev.type === 'agent_tool') {
+              const req: ToolRequest = { tool: ev.tool!, input: ev.input, agent: ev.agent! };
+              // No approver is a deny: the tool never runs unasked.
+              const d: Decision = opts.onApprove ? await opts.onApprove(req) : { behavior: 'deny', message: 'not approved' };
+              if (d.behavior !== 'allow') {
+                turnEvents.push({ type: 'tool_result', tool: ev.tool!, output: d.message ?? 'denied', error: true });
+              } else if (!opts.onAgentTool) {
+                turnEvents.push({ type: 'tool_result', tool: ev.tool!, output: 'no such tool', error: true });
+              } else {
+                turnEvents.push({ type: 'tool_call', tool: ev.tool!, input: ev.input });
+                turnEvents.push({ type: 'tool_result', tool: ev.tool!, output: await opts.onAgentTool(ev.agent!, ev.input) });
+              }
+            } else if (ev.type === 'tool_call') {
               this.onToolCall?.(ev.tool!);
               const policy = opts.policy();
               this.recordedPolicyChecks.push({

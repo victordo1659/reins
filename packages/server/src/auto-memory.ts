@@ -141,7 +141,7 @@ export function createAutoMemory(o: {
     const today = o.store.autoCalls(midnight(at));
     const left = c.autoCentsDay / 100 - today.reduce((n, x) => n + (x.usd ?? 0), 0);
     const lastCost = today.filter((x) => typeof x.usd === 'number').sort((a, b) => a.at - b.at).at(-1)?.usd ?? FIRST_COST;
-    if (left <= 0 || left < lastCost) {
+    if (c.autoCentsDay > 0 && (left <= 0 || left < lastCost)) {   // 0: no daily limit (the owner sets one or there is none)
       if (c.autoCentsDay > 0 && capNoted !== midnight(at)) {
         capNoted = midnight(at);
         s.log('auto', { at, words: `Reins stopped looking for things to remember today: the daily limit of $${(c.autoCentsDay / 100).toFixed(2)} is spent.` });
@@ -164,7 +164,7 @@ export function createAutoMemory(o: {
     try {
       fs.mkdirSync(autoDir, { recursive: true });
       const engine = o.makeEngine({ provider, model, ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: NO_TOOLS }), onLive: () => {} });
-      const es = await engine.open({ cwd: autoDir, readOnly: true, policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), maxUsd: Math.min(MAX_USD, left), lean: true });
+      const es = await engine.open({ cwd: autoDir, readOnly: true, policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), maxUsd: c.autoCentsDay > 0 ? Math.min(MAX_USD, left) : MAX_USD, lean: true });
       sessions.add(es);
       try { r = await within(es.turn(prompt), c.autoTimeoutMs); } finally { await within(es.close(), CLOSE_MS).catch(() => undefined); sessions.delete(es); }
       if (r.isError) reason = r.text || 'the AI answered with an error';

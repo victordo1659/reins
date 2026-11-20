@@ -1,0 +1,147 @@
+// The pure checks and words of the agent's three tools (reins_parallel, reins_run_playbook, reins_save_playbook). The calls live in `session.ts`.
+import path from 'node:path';
+import { filesOverlap, globWords } from './job-files.js';
+import { loadWorkflowText } from './run-cli.js';
+import { KEY_IN_WORKFLOW } from './secrets.js';
+
+export const TEMPLATE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/** The refusal words of the agent's tools: the agent reads them and falls back to doing the job in the chat. */
+const no = (s: string) => `Not started: ${s}`;
+export const overlapWords = (a: string, b: string, x: string, y: string) => no(`"${a}" and "${b}" would change the same files (${x} and ${y}). Do the job in this chat, or split it so no two tasks share files.`);
+export const countWords = (n: number) => no(`parallel takes 3 to 8 tasks, this has ${n}. Do the job in this chat.`);
+export const noFilesWords = (name: string) => no(`"${name}" lists no folders. Name the folders each task changes, like lib/**.`);
+export const manyStarsWords = (e: string) => no(`"${e}" has more than two **. Name the folders, like lib/**.`);
+export const unknownFieldWords = (f: string) => no(`"${f}" is not a task field. Use name, prompt and files.`);
+export const outsideWords = (e: string) => no(`"${e}" is not inside this project. Name the folders each task changes, like lib/**.`);
+export const taskWords = no('each task needs a name, a prompt and a files list.');
+export const NOT_GIT_WORDS = no('this folder is not a git project. Do the job in this chat.');
+export const NO_COMMIT_WORDS = no('this git project has no saved version yet. Do the job in this chat.');
+export const DIRTY_WORDS = no('this project has changes that are not saved in git, and the copies would leave them out. Do the job in this chat, or ask the user to save their changes in git first.');
+export const BUSY_CHAT_WORDS = 'Not now: this chat is running a playbook. Do the job in this chat.';
+export const NOT_APPROVED_WORDS = no('the user did not approve this tool. Do the job in this chat.');
+const money = (n: number) => `$${+n.toFixed(2)}`;
+export const capWords = (left: number, need: number) => no(`this chat's spending limit has ${money(left)} left, and this needs up to ${money(need)}. Do the job in this chat.`);
+export const SPEND_UNKNOWN_WORDS = no('this chat\'s spending so far is not known, so Reins cannot keep it under its limit. Do the job in this chat.');
+export const unknownPlaybookWords = (name: string, ids: string[]) => `There is no playbook "${name}". You can run: ${ids.join(', ')}.`;
+export const NEEDS_CHECK_WORDS = 'This playbook needs a test command, and none was found here.';
+export const notSavedWords = (why: string) => `Not saved: ${why}${why.endsWith('.') ? '' : '.'}`;
+export const NAME_TAKEN_WORDS = 'A playbook with that name already exists.';
+
+export interface AgentTask { name: string; prompt: string; files: string[] }
+
+const MAX_STARS = 2;
+const wild = /[*?]/;
+const winPath = (s: string) => /^[a-zA-Z]:/.test(s);
+
+/** A repo-relative path with `/`, or undefined when `p` is not inside `repo`. */
+function under(repo: string, p: string): string | undefined {
+  const lib = winPath(repo) || winPath(p) ? path.win32 : path.posix;
+  const rel = lib.relative(repo, p);
+  return rel === '' || rel.startsWith('..') || lib.isAbsolute(rel) ? undefined : rel.replace(/\\/g, '/');
+}
+
+/**
+ * The agent's tasks, checked in the order of the spec: count, fields, files per task (absolute to relative, subfolder prefix, glob words,
+ * at most two `**`), then every pair for overlap. A bare entry counts as itself and as `<entry>/**`. Returns the tasks with checked files and prompts,
+ * or the words that refuse the call.
+ */
+export function checkTasks(raw: unknown, at: { repo: string; cwd: string }): { tasks: AgentTask[] } | { refused: string } {
+  const list = Array.isArray(raw) ? raw : [];
+  if (list.length < 3 || list.length > 8) return { refused: countWords(list.length) };
+  for (const t of list) {
+    const extra = t && typeof t === 'object' ? Object.keys(t).find((k) => !['name', 'prompt', 'files'].includes(k)) : undefined;
+    if (extra !== undefined) return { refused: unknownFieldWords(extra) };
+  }
+  const sub = under(at.repo, at.cwd);
+  const tasks: AgentTask[] = [];
+  for (const t of list as Array<{ name?: unknown; prompt?: unknown; files?: unknown }>) {
+    if (typeof t?.name !== 'string' || !t.name.trim() || typeof t.prompt !== 'string' || !t.prompt.trim()) return { refused: taskWords };
+    if (!Array.isArray(t.files) || !t.files.length || !t.files.every((f) => typeof f === 'string')) return { refused: noFilesWords(t.name) };
+    const files: string[] = [];
+    for (const e of t.files as string[]) {
+      const abs = path.isAbsolute(e) || path.win32.isAbsolute(e);
+      let f = e;
+      if (abs) {
+        const rel = under(at.repo, e);
+        if (rel === undefined) return { refused: outsideWords(e) };
+        f = rel;
+      }
+      f = f.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+      if (!abs && sub) f = `${sub}/${f}`;
+      const why = globWords(f);
+      if (why !== undefined) return { refused: why };
+      if ((f.match(/\*\*/g) ?? []).length > MAX_STARS) return { refused: manyStarsWords(f) };
+      files.push(f);
+    }
+    tasks.push({ name: t.name, prompt: sub ? `Work in the folder ${sub}.\n${t.prompt}` : t.prompt, files });
+  }
+  const forms = (f: string) => (wild.test(f) ? [f] : [f, `${f}/**`]);
+  const checked = tasks.map((t) => t.files.flatMap(forms));
+  for (let i = 0; i < tasks.length; i++) {
+    for (let j = i + 1; j < tasks.length; j++) {
+      if (!filesOverlap(checked[i]!, checked[j]!)) continue;
+      const x = tasks[i]!.files.find((f) => filesOverlap(forms(f), checked[j]!))!;
+      const y = tasks[j]!.files.find((f) => filesOverlap(forms(f), forms(x)))!;
+      return { refused: overlapWords(tasks[i]!.name, tasks[j]!.name, x, y) };
+    }
+  }
+  return { tasks };
+}
+
+const CONTEXT_CHARS = 4000;
+
+/** The chat's user messages (not Reins' own), oldest first, redacted, the newest 4,000 characters: the whole job, not only the last word. */
+export function contextOf(rows: Array<{ type: string; data: unknown }>, redact: (s: string) => string): string {
+  const texts: string[] = [];
+  for (const r of rows) {
+    const d = r.data as { role?: unknown; text?: unknown; by?: unknown } | null;
+    if (r.type === 'message' && d?.role === 'user' && d.by !== 'reins' && typeof d.text === 'string') texts.push(redact(d.text));
+  }
+  return texts.join('\n\n').slice(-CONTEXT_CHARS);
+}
+
+/** The cost words after a card or an answer: the run's cap (none unless the chat has one) and what the chat has spent. */
+export function costLine(capUsd: number | undefined, spent: number | undefined): string {
+  return `${capUsd === undefined ? ' This run has no limit.' : ` Up to ${money(capUsd)} in all.`}${spent === undefined ? '' : ` This chat has spent ${money(spent)} so far.`}`;
+}
+
+/** A template or a saved playbook as the lookups see it; `usd` is its own budget. */
+export interface Playbook { id: string; label?: string; broken?: string; needs?: 'check'; usd?: number }
+
+const fits = (p: Playbook, left: number | undefined) => left === undefined || p.usd === undefined || p.usd <= left;
+const usable = (p: Playbook, left: number | undefined, hasCheck: boolean) => !p.broken && (p.needs !== 'check' || hasCheck) && fits(p, left);
+
+/** The entry named `name` (templates first), or the words that refuse it. `chatLeft` is undefined when the chat has no cap. */
+export function playbookLookup(name: string, o: { templates: Playbook[]; workflows: Playbook[]; chatLeft: number | undefined; hasCheck: boolean }): { entry: Playbook } | { refused: string } {
+  const all = [...o.templates, ...o.workflows];
+  const entry = all.find((p) => p.id === name);
+  if (!entry) return { refused: unknownPlaybookWords(name, all.filter((p) => usable(p, o.chatLeft, o.hasCheck)).map((p) => p.id)) };
+  if (entry.broken) return { refused: entry.broken };
+  if (entry.needs === 'check' && !o.hasCheck) return { refused: NEEDS_CHECK_WORDS };
+  if (!fits(entry, o.chatLeft)) return { refused: capWords(o.chatLeft!, entry.usd!) };
+  return { entry };
+}
+
+const LINE_BYTES = 1024;
+
+/** `Playbooks you can run here: a, b.` for the guidance: the ones that work and fit the money left, cut to 1 KB; empty when none. */
+export function playbooksLine(templates: Playbook[], workflows: Playbook[], chatLeft: number | undefined, hasCheck = true): string {
+  const head = 'Playbooks you can run here: ';
+  let line = '';
+  for (const p of [...templates, ...workflows]) {
+    if (!usable(p, chatLeft, hasCheck)) continue;
+    const next = line ? `${line}, ${p.id}` : p.id;
+    if (Buffer.byteLength(head + next + '.') > LINE_BYTES) break;
+    line = next;
+  }
+  return line ? `${head}${line}.` : '';
+}
+
+/** Whether a playbook may be saved: a good name, no saved key, text that loads with no error. Returns `{}` or the refusal. */
+export function saveCheck(name: string, text: string, redactor: { has(s: string): boolean }): { refused?: string } {
+  if (!TEMPLATE_NAME.test(name)) return { refused: notSavedWords('the name must be 1 to 64 lowercase letters, digits or dashes, starting with a letter or digit') };
+  if (redactor.has(name) || redactor.has(text)) return { refused: KEY_IN_WORKFLOW };   // before the load: a diagnostic may quote the text
+  const first = loadWorkflowText(text, `${name}.reins.md`).diagnostics.find((d) => d.severity === 'error');
+  return first ? { refused: notSavedWords(first.message) } : {};
+}

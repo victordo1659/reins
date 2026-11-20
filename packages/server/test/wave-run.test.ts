@@ -37,7 +37,7 @@ function repoWith() {
   for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
   fs.writeFileSync(path.join(repo, 'a.reins.md'), PLAY);
   fs.writeFileSync(path.join(repo, 'chk.mjs'), 'import fs from "node:fs"; const [log, hold] = process.argv.slice(2); fs.appendFileSync(log, "x\\n"); const i = setInterval(() => { if (fs.existsSync(hold + ".hold")) return; clearInterval(i); if (fs.existsSync("bad.txt")) { console.log("red: bad.txt"); process.exitCode = 1; } }, 50);');
-  fs.writeFileSync(path.join(repo, 'inst.mjs'), 'import fs from "node:fs"; import path from "node:path"; const [log, hold] = process.argv.slice(2); const here = path.basename(process.cwd()); fs.appendFileSync(log, here + ":" + fs.existsSync("a.txt") + "\\n"); const i = setInterval(() => { if (here !== "b" || !fs.existsSync(hold + ".inst")) clearInterval(i); }, 50);');
+  fs.writeFileSync(path.join(repo, 'inst.mjs'), 'import fs from "node:fs"; import path from "node:path"; const [log, hold] = process.argv.slice(2); const here = path.basename(process.cwd()); fs.appendFileSync(log, here + ":" + fs.existsSync("a.txt") + "\\n"); const i = setInterval(() => { if (here !== "copy-2" || !fs.existsSync(hold + ".inst")) clearInterval(i); }, 50);');
   g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
   return { base, repo, hold, log, ilog, gate: `${NODE} chk.mjs "${log}" "${hold}"`, install: `${NODE} inst.mjs "${ilog}" "${hold}"` };
 }
@@ -92,9 +92,9 @@ describe('setup', () => {
     expect(fs.existsSync(path.join(job.folder, '.run'))).toBe(true);
     expect(job.tasks.map((t) => t.name)).toEqual(['A', 'B']);
     expect(row(w, id).tasks).toHaveLength(2);
-    expect([...lines(R.ilog)].sort()).toEqual(['.run:false', 'a:false']);
+    expect([...lines(R.ilog)].sort()).toEqual(['.run:false', 'copy-1:false']);
     await askedQuestion(w.store, sid(w, id, 'A'), 'trust', 30_000);
-    expect(lines(R.ilog).filter((l) => l.startsWith('a:'))).toHaveLength(1);
+    expect(lines(R.ilog).filter((l) => l.startsWith('copy-1:'))).toHaveLength(1);
   });
 
   it('an old spec has no run branch and no .run', async () => {
@@ -138,7 +138,7 @@ describe('the queue seam', () => {
     await finish(w, id, 'A', ['a.txt', 'x']);
     await askedQuestion(w.store, b, 'trust', 30_000);
     expect(fs.existsSync(path.join(dirOf(w, id, 'B'), 'a.txt'))).toBe(true);
-    expect(lines(R.ilog).filter((l) => l.startsWith('.run') || l.startsWith('b'))).toEqual(['.run:false', 'b:true']);
+    expect(lines(R.ilog).filter((l) => l.startsWith('.run') || l.startsWith('copy-2'))).toEqual(['.run:false', 'copy-2:true']);
     expect(row(w, id).job!.tasks.find((t) => t.name === 'B')!.basedOn).toEqual(['A']);
     expect(await waitsOf(w, id)).toEqual({});
   });
@@ -206,7 +206,7 @@ describe('stop and close', () => {
     fs.writeFileSync(`${R.hold}.inst`, '');
     const id = await begin(w, R, spec(R, [{ name: 'A' }, { name: 'B', needs: ['A'] }]));
     await finish(w, id, 'A', ['a.txt', 'x']);
-    await until(() => lines(R.ilog).includes('b:true'), 30_000);
+    await until(() => lines(R.ilog).includes('copy-2:true'), 30_000);
     await post(w, id, 'stop');
     await until(() => notes(w, sid(w, id, 'B'), STOPPED).length > 0, 30_000);
     fs.rmSync(`${R.hold}.inst`);
@@ -220,7 +220,7 @@ describe('stop and close', () => {
     fs.writeFileSync(`${R.hold}.inst`, '');
     const id = await begin(w, R, spec(R, [{ name: 'A' }, { name: 'B', needs: ['A'] }]));
     await finish(w, id, 'A', ['a.txt', 'x']);
-    await until(() => lines(R.ilog).includes('b:true'), 30_000);
+    await until(() => lines(R.ilog).includes('copy-2:true'), 30_000);
     const t0 = Date.now();
     await w.srv.close();
     expect(Date.now() - t0).toBeLessThan(20_000);

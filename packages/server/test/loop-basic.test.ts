@@ -329,8 +329,8 @@ describe('engine registration (3.2)', () => {
 
 describe('maxCallsPerTurn setting', () => {
   const read = (v: unknown) => readSetting({ getSetting: () => v } as unknown as Store, 'maxCallsPerTurn');
-  it('falls back to 200 for anything but a whole number from 1', () => {
-    for (const bad of [0, -1, 1.5, '3', Number.NaN, undefined, null]) expect(read(bad)).toBe(200);
+  it('falls back to 0 (no limit) for anything but a whole number from 0', () => {
+    for (const bad of [0, -1, 1.5, '3', Number.NaN, undefined, null]) expect(read(bad)).toBe(0);
     expect(read(1)).toBe(1);
     expect(read(500)).toBe(500);
   });

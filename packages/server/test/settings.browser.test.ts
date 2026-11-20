@@ -122,7 +122,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       if (label === 'Add-ons') await sec.locator('details.sgroup').first().waitFor();
       const s = await size(page);
       expect(s.w, `${label}: sideways scroll`).toBeLessThanOrEqual(s.cw);
-      expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual(label === 'Memory' ? 1.5 * s.ch : s.ch);
+      expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual(label === 'Memory' || label === 'Add-ons' ? 1.5 * s.ch : s.ch);   // Add-ons grows with every bundled kind
     }
     await openSection(page, 'Memory');
     await page.reload();

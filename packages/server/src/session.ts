@@ -21,7 +21,12 @@ import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
-import { DENY_CHAT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
+import { DENY_CHAT, DENY_MCP, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
+import {
+  BUSY_CHAT_WORDS, DIRTY_WORDS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
+  capWords as moneyWords, checkTasks, contextOf, costLine, notSavedWords, playbookLookup, playbooksLine, saveCheck, type Playbook,
+} from './agent-tools.js';
+import { specFromTasks } from './parallel-plain.js';
 import type { FolderTrust, HostConfig } from './mods/types.js';
 import type { AutoLane, Drafts } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
@@ -103,7 +108,26 @@ export interface SessionDeps {
   toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
   /** W12: whether `provider`'s model (none: its default) has a price Reins can hold a limit with. None: not priced, so the chat limit is held between replies only. */
   priced?: (provider: string, name: string | undefined) => boolean;
+  /** W13: the agent's three tools (reins_parallel, reins_run_playbook, reins_save_playbook): what a chat needs of the server. None: the agent has no tools and no guidance. */
+  agentTools?: {
+    /** The git project `cwd` is in, or undefined (not a git project, or one Reins will not run in). */
+    repoOf(cwd: string): Promise<string | undefined>;
+    preview(cwd: string, spec: unknown): Promise<{ status: number; body: unknown }>;
+    start(cwd: string, spec: unknown): Promise<{ status: number; body: unknown }>;
+    stopRun(runId: string): void;
+    /** The id of the run on `repo` that has not ended. */
+    openRunOn(repo: string): string | undefined;
+    phase(runId: string): string | undefined;
+    guidance(provider: string): string | undefined;
+    templates(): Playbook[];
+    templateText(id: string): { text: string; label: string; bundled: boolean } | { error: string };
+    workflows(cwd: string): Array<Playbook & { path: string }>;
+    writeWorkflow(cwd: string, file: string, text: string): { status: number; body: unknown };
+  };
 }
+/** The words of a job that is already running in a repo (a start, a merge or a clean holds it). */
+export const BUSY_WORDS = 'A job is already running in this repo.';
+const ENDED_PHASES = new Set(['done', 'failed', 'interrupted']);
 /** A provider's consent question: the words, and what a yes records. */
 export interface Consent {
   prompt: string; detail: string; refused: string; stopped: string;
@@ -232,6 +256,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // A model switch no reply has proved yet: where to go back to (model, provider, reasoning) if the first reply fails.
   let pendingSwitch: { from: string | undefined; to: string; fromEngine: string; fromEffort: string | undefined } | undefined;
   let run: Run | undefined;
+  // The agent's tools (W13): the tools the user (or auto-approve) said yes to, one use each; and the playbook the agent asked for, which starts when its turn ends well.
+  const approved = new Set<string>();
+  let after: (() => Promise<void>) | undefined;
+  let turnOk = true;
   let runId: string | undefined;
   // The USD budget the workflow itself carries (a playbook's own, which the user wrote): the chat limit does not hold a run that has one.
   let ownUsd: number | undefined;
@@ -364,7 +392,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.model ? { model: cur.model } : {}),
       ...(cur.effort ? { effort: cur.effort } : {}),
       // A request from the CLI's own task child is a card titled with the task, under the subagent approvals setting.
-      onApprove: (r) => (r.via !== undefined ? subagentApprove(`Task ${r.via.slice(0, 80).trim()}`, r) : askTool(toolIo(r), r)),
+      onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : r.via !== undefined ? subagentApprove(`Task ${r.via.slice(0, 80).trim()}`, r) : askTool(toolIo(r), r)),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
@@ -624,8 +652,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const base = sid ? store.getEngineTotal(sid) : 0;
     const models = sid ? store.getEngineModels(sid) : undefined;
     baseUnknown = base === undefined;
+    // A chat's own engine gets the guidance and the tools; a parallel task's never does (a task does not fan out again).
+    const tools = deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
+    const guidance = tools ? [tools.guidance(store.getSession(id)!.engine), playbooksLine(tools.templates(), tools.workflows(cwd), chatLeft(), !!deps.safety?.check(cwd))].filter(Boolean).join('\n\n') : '';
     const s = await getEngine().open({
       cwd, ...(sid ? { sessionId: sid } : {}),
+      ...(guidance ? { guidance } : {}),
+      ...(tools ? { onAgentTool: agentCall } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
       policy: () => fence(run?.policy() ?? PLAIN),
@@ -977,6 +1010,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   async function plainTurn(text: string, compact = false): Promise<boolean> {
     let res: TurnResult;
+    turnOk = false;
     try {
       res = await (compact ? lent.compact!() : lent.turn(text));
     } catch (e) {
@@ -990,6 +1024,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     // No cost on the row already says "not known"; the flag is for a cost that leaves some of the spend out (a priced compaction, an unknown reply).
     if (!notSent) log('turn_ended', { text: res.text, cost: res.cost, ...(res.unknownCost && res.cost !== undefined ? { unknown: true } : {}) });
+    turnOk = true;
     return true;
   }
 
@@ -1115,28 +1150,37 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function runFile(p: string): Ack {
     if (closingP) return closingAck();
     if (busy) return conflict('The session is busy.');
+    const x = fileWork(p);
+    if ('ack' in x) return x.ack;
+    begin();
+    start(x.work);
+    return OK;
+  }
+
+  /** The checks of runFile, then the work that runs the file (trust, the run, the carry). Shared with the agent's reins_run_playbook, which runs it after its turn. */
+  function fileWork(p: string): { ack: Ack } | { work: () => Promise<void> } {
     const file = real(path.resolve(cwd, p)); // a relative path is relative to the session folder
-    if (!file) return bad(`Cannot read ${p}.`);
+    if (!file) return { ack: bad(`Cannot read ${p}.`) };
     const roots = [cwd, path.join(dir, 'workflows')].map(real);
-    if (!roots.some((r) => r && under(file, r))) return bad('The playbook must be under the session folder or ~/.reins/workflows.');
+    if (!roots.some((r) => r && under(file, r))) return { ack: bad('The playbook must be under the session folder or ~/.reins/workflows.') };
     const runs = real(path.join(dir, 'runs'));
-    if (runs && under(file, runs)) return bad('~/.reins/runs holds generated files; run a playbook from your folder or ~/.reins/workflows.'); // /resume skips trust for these
+    if (runs && under(file, runs)) return { ack: bad('~/.reins/runs holds generated files; run a playbook from your folder or ~/.reins/workflows.') }; // /resume skips trust for these
     // The run row will name this file and this folder: a known key in either is answered now, in plain words, not after OK in the worker.
-    if (holdsKey(file, cwd, id)) return bad(KEY_IN_IDENTITY);
+    if (holdsKey(file, cwd, id)) return { ack: bad(KEY_IN_IDENTITY) };
     const loaded = loadWorkflow(file);
     const w = loaded.workflow;
-    if (!w) return bad(loaded.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message).join('; ') || 'Invalid playbook.', loaded.diagnostics);
+    if (!w) return { ack: bad(loaded.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message).join('; ') || 'Invalid playbook.', loaded.diagnostics) };
     const refused = refuseRun(w, loaded.resolveBlock);
-    if (refused) return refused;
-    begin();
-    start(async () => {
-      if (!(await trustedCommands(file, w, loaded.resolveBlock))) return;
-      const rid = randomBytes(4).toString('hex');
-      store.createRun({ id: rid, workflowPath: file, cwd });
-      const carry = await execute(rid, w, loaded.resolveBlock, (o) => new Run(o));
-      if (carry) await plainLoop(carry, true);
-    });
-    return OK;
+    if (refused) return { ack: refused };
+    return {
+      work: async () => {
+        if (!(await trustedCommands(file, w, loaded.resolveBlock))) return;
+        const rid = randomBytes(4).toString('hex');
+        store.createRun({ id: rid, workflowPath: file, cwd });
+        const carry = await execute(rid, w, loaded.resolveBlock, (o) => new Run(o));
+        if (carry) await plainLoop(carry, true);
+      },
+    };
   }
 
   const ended = (rid: string) => store.readLog(id).some((r) => r.runId === rid && (r.type === 'run_finished' || r.type === 'run_stopped'));
@@ -1182,6 +1226,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     stopping = false;
     stopAsked = false;
     intent = undefined;
+    after = undefined;
     closeQuestions('work started before it was answered', 'switch'); // after busy: closing it earlier would log an idle between waiting and running
     refresh();
   }
@@ -1286,7 +1331,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function startPlain(text: string, fromCards: boolean, by?: 'reins'): Ack {
     begin();
     log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}) });
-    start(() => plainLoop(text));
+    start(async () => {
+      await plainLoop(text);
+      // The playbook the agent asked for runs here, in the same worker, so no idle row comes between. Only when the turn ended well and nothing asked to stop.
+      const go = after;
+      after = undefined;
+      if (go && turnOk && !stopping && !stopAsked) await go();
+    });
     return OK;
   }
 
@@ -1343,22 +1394,32 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const gone = providerGone();
     if (gone) return gone;
     if (busy) return conflict('The session is busy; a template starts a new run, so wait until it is idle.');
+    const x = templateWork(t, task);
+    if ('ack' in x) return x.ack;
+    begin();
+    x.announce();
+    start(x.work);
+    return OK;
+  }
+
+  /** The checks of template, then its message row and the work that runs it. Shared with the agent's reins_run_playbook, which runs both after its turn. */
+  function templateWork(t: { id: string; label: string; text: string; bundled: boolean }, task: string): { ack: Ack } | { announce: () => void; work: () => Promise<void> } {
     const test = deps.safety?.check(cwd)?.command;
     const text = fillTemplate(t.text, { task, ...(test !== undefined ? { test } : {}) });
-    if (deps.redactor?.has(text) || deps.redactor?.has(task)) return bad(KEY_IN_WORKFLOW);
+    if (deps.redactor?.has(text) || deps.redactor?.has(task)) return { ack: bad(KEY_IN_WORKFLOW) };
     const parsed = parseWorkflow(text);
     const diagnostics = [...parsed.diagnostics, ...(parsed.workflow ? validate(parsed.workflow) : [])];
     const errors = diagnostics.filter((d) => d.severity === 'error');
     const workflow = parsed.workflow;
-    if (!workflow || errors.length) return { ok: false, code: 400, error: errors.map((d) => d.message).join('; ') || 'invalid playbook', text, diagnostics };
-    begin();
-    log('message', { role: 'user', text: task, template: t.label });
-    start(async () => {
-      if (!t.bundled && !(await trustedCommands(`template:${t.id}`, workflow, () => undefined))) return;
-      const carry = await taggedRun({ ok: true, text, workflow, warnings: diagnostics.filter((d) => d.severity === 'warning') });
-      if (carry) await plainLoop(carry, true);
-    });
-    return OK;
+    if (!workflow || errors.length) return { ack: { ok: false, code: 400, error: errors.map((d) => d.message).join('; ') || 'invalid playbook', text, diagnostics } };
+    return {
+      announce: () => log('message', { role: 'user', text: task, template: t.label }),
+      work: async () => {
+        if (!t.bundled && !(await trustedCommands(`template:${t.id}`, workflow, () => undefined))) return;
+        const carry = await taggedRun({ ok: true, text, workflow, warnings: diagnostics.filter((d) => d.severity === 'warning') });
+        if (carry) await plainLoop(carry, true);
+      },
+    };
   }
 
   /** 7.6: runs the confirmed check now for one of this chat's points; pressing it is the user's new confirm of what the check runs. */
@@ -1384,14 +1445,134 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     log('point_choice', c);
     return OK;
   }
+  // The agent's tools (W13). Reins checks in code; the guidance only shapes what the agent asks for.
+  const redactText = (s: string) => (deps.redactor ? deps.redactor.redact(s) : s);
+  const spentSoFar = () => { const s = spentOf(store.readLog(id)); return s.unknown ? undefined : s.usd; };
+  const playbooks = () => ({ templates: deps.agentTools!.templates(), workflows: deps.agentTools!.workflows(cwd) });
+  const nameOf = (input: unknown) => { const n = (input as { name?: unknown } | null)?.name; return typeof n === 'string' ? n : ''; };
+
+  /** The cost words under a card: what the run may spend (the chat's money left, or its own limit) and what the chat has spent. */
+  function costWords(agent: string, input: unknown): string {
+    if (agent === 'reins_parallel') return costLine(chatLeft(), spentSoFar());
+    if (agent !== 'reins_run_playbook') return '';
+    const p = playbooks();
+    return costLine([...p.templates, ...p.workflows].find((x) => x.id === nameOf(input))?.usd ?? chatLeft(), spentSoFar());
+  }
+
+  /** The yes for one of the agent's tools: a parallel run's fence says no; the chat's own fence (reins ask --yes) says yes, as auto-approve does (parallel tasks are always fenced, a playbook runs in this fenced chat, a save writes inside the folder); auto-approve says yes at once (no card, no question row); else one tool question. A yes is good for one call. */
+  async function agentApprove(r: ToolRequest): Promise<Decision> {
+    const agent = r.agent!;
+    if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_MCP.slice(2) };
+    if (!ownFence && !store.getSession(id)!.autoApprove) {
+      const cost = costWords(agent, r.input);
+      const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
+      const d = await askTool({ ...io, words }, r);
+      if (d.behavior !== 'allow') return d;
+    }
+    approved.add(agent);
+    return { behavior: 'allow' };
+  }
+
+  /** The agent's tool call. It runs only after a yes for that tool, and uses the yes up. Every refusal is plain words the agent reads and falls back on. */
+  async function agentCall(name: string, args: unknown): Promise<string> {
+    if (!approved.delete(name)) return NOT_APPROVED_WORDS;
+    if (run) return BUSY_CHAT_WORDS;
+    const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+    try {
+      if (name === 'reins_parallel') return await callParallel(a);
+      if (name === 'reins_run_playbook') return callPlaybook(a);
+      if (name === 'reins_save_playbook') return callSave(a);
+      return `There is no tool ${name}.`;
+    } catch (e) {
+      return `Not done: Reins could not run this tool (${redactText(msg(e))}). Do the job in this chat.`;
+    }
+  }
+
+  async function callParallel(a: Record<string, unknown>): Promise<string> {
+    const t = deps.agentTools!;
+    const repo = await t.repoOf(cwd);
+    if (repo === undefined) return NOT_GIT_WORDS;
+    const cap = chatCap();
+    const left = chatLeft();
+    if (cap > 0) {
+      if (spentOf(store.readLog(id)).unknown) return SPEND_UNKNOWN_WORDS;
+      if (left! <= USD_EPSILON) return moneyWords(Math.max(left!, 0), cap);
+    }
+    if (holdsKey(JSON.stringify(a))) return KEY_IN_IDENTITY;   // before the checks: their words repeat a name
+    const checked = checkTasks(a.tasks, { repo, cwd });
+    if ('refused' in checked) return checked.refused;
+    if (t.openRunOn(repo)) return BUSY_WORDS;
+    const prev = await t.preview(cwd, specFromTasks(checked.tasks, {}));
+    const pv = prev.body as { error?: string; noCommit?: boolean; dirty?: string[]; check?: string; install?: string };
+    if (prev.status !== 200) return `Not started: ${pv.error ?? 'Reins could not look at the project.'} Do the job in this chat.`;
+    if (pv.noCommit) return NO_COMMIT_WORDS;
+    if (pv.dirty?.length) return DIRTY_WORDS;
+    const context = contextOf(store.readLog(id), redactText);
+    const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\n\nThe whole job, for context:\n${context}` }));
+    const spec = {
+      ...specFromTasks(tasks, { ...(pv.check !== undefined ? { check: pv.check } : {}), ...(pv.install !== undefined ? { install: pv.install } : {}) }),
+      ...(left !== undefined ? { capUsd: left } : {}),   // no cap unless the user set one for the chat
+    };
+    const started = await t.start(cwd, spec);
+    const sb = started.body as { id?: string; error?: string };
+    if (started.status === 409) return sb.error === BUSY_WORDS ? BUSY_WORDS : DIRTY_WORDS;
+    if (started.status !== 200 || !sb.id) return `Not started: ${sb.error ?? 'Reins could not start the tasks.'} Do the job in this chat.`;
+    log('note', { text: `Started ${tasks.length} tasks in parallel: ${redactText(tasks.map((x) => x.name).join(', '))}.`, run: sb.id });
+    return `Started ${tasks.length} tasks in parallel (run ${sb.id}), each in its own copy of the project${left !== undefined ? `, up to $${+left.toFixed(2)} in all` : ''}. Tell the user in one line and end your turn.`;
+  }
+
+  /** Checks everything now and sets the one `after` slot; the playbook starts when the turn ends well (see startPlain). */
+  function callPlaybook(a: Record<string, unknown>): string {
+    const name = typeof a.name === 'string' ? a.name : '';
+    const p = playbooks();
+    const found = playbookLookup(name, { ...p, chatLeft: chatLeft(), hasCheck: !!deps.safety?.check(cwd) });
+    if ('refused' in found) return found.refused;
+    const task = typeof a.task === 'string' && a.task.trim() ? a.task.slice(0, 4000) : contextOf(store.readLog(id), redactText);
+    if (holdsKey(name, task)) return KEY_IN_WORKFLOW;
+    const label = found.entry.label ?? found.entry.id;
+    if (p.templates.some((x) => x.id === found.entry.id)) {
+      const info = deps.agentTools!.templateText(found.entry.id);
+      if ('error' in info) return info.error;
+      const x = templateWork({ id: found.entry.id, ...info }, task);
+      if ('ack' in x) return x.ack.ok ? 'Not started.' : x.ack.error;
+      after = async () => { x.announce(); await x.work(); };
+    } else {
+      const x = fileWork(p.workflows.find((w) => w.id === found.entry.id)!.path);
+      if ('ack' in x) return x.ack.ok ? 'Not started.' : x.ack.error;
+      after = x.work;
+    }
+    return `The playbook "${label}" starts when you end this turn. End your turn now with one line for the user.`;
+  }
+
+  function callSave(a: Record<string, unknown>): string {
+    const name = typeof a.name === 'string' ? a.name : '';
+    const text = typeof a.text === 'string' ? a.text : '';
+    const refused = saveCheck(name, text, { has: (s) => !!deps.redactor?.has(s) }).refused;
+    if (refused) return refused;
+    const w = deps.agentTools!.writeWorkflow(cwd, path.join(dir, 'workflows', `${name}.reins.md`), text);
+    if (w.status === 409) return NAME_TAKEN_WORDS;
+    return w.status === 200 ? `Saved as "${name}". Run it next time with reins_run_playbook.` : notSavedWords((w.body as { error?: string }).error ?? 'Reins could not write the file');
+  }
+
+  /** The run the chat's newest note names, while it has not ended (merging and gating count): what Stop reaches. */
+  function attachedRun(): string | undefined {
+    const t = deps.agentTools;
+    const note = t ? [...store.readLog(id)].reverse().find((r) => r.type === 'note' && typeof (r.data as { run?: unknown } | null)?.run === 'string') : undefined;
+    const rid = (note?.data as { run?: string } | undefined)?.run;
+    const phase = rid === undefined ? undefined : t!.phase(rid);
+    return rid !== undefined && phase !== undefined && !ENDED_PHASES.has(phase) ? rid : undefined;
+  }
+
   function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {
     if (closingP) return closingAck();
+    const attached = kind === 'stop' ? attachedRun() : undefined;
+    if (attached) deps.agentTools!.stopRun(attached);
     if (!busy) {
       const gone = kind !== 'stop' ? providerGone() : undefined;
       if (gone) return gone;
       if (kind !== 'stop') return startPlain(text, true);
       const sq = [...pending].find(([, p]) => p.q.kind === 'switch' || p.q.kind === 'gate');
-      if (!sq) return conflict('Nothing is running, so there is nothing to stop.');
+      if (!sq) return attached ? OK : conflict('Nothing is running, so there is nothing to stop.');
       settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card
       return OK;
     }

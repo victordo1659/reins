@@ -29,6 +29,9 @@ describe('shellOk: allowed shapes', () => {
     'npm run selfcheck',
     'npm test',
     'npm test 2>&1 | Select-Object -Last 20',
+    'node --test',
+    'node --test regex/test/',
+    'node --test regex/test/a.test.js sql/test',
     'npm run typecheck | Select-Object -Last 20', // the two strips are each optional
     `node node_modules/vitest/vitest.mjs run ${at('packages', 'core', 'test', 'a.test.ts')}`,
     'git status --short',
@@ -65,7 +68,7 @@ describe('shellOk: refused', () => {
   // Own cases: the holes the spec closes (writes, installs, network, quotes, flags, empty and odd input).
   const own = [
     'git push origin main', 'git commit -m x', 'git status --porcelain', 'git log --oneline -n5', 'git diff --name-only', 'npm install', 'npm i evil', 'npm run build',
-    'npm test x', 'curl http://x', 'node x.js', 'node -e 1', 'node scripts/a.b.selfcheck.mjs', 'node scripts/../x.selfcheck.mjs', 'rm -rf src', 'del src', 'echo hi > x',
+    'npm test x', 'curl http://x', 'node x.js', 'node -e 1', 'node --test ../x', 'node --test --import=evil.mjs x', 'node --test ~/x', 'node scripts/a.b.selfcheck.mjs', 'node scripts/../x.selfcheck.mjs', 'rm -rf src', 'del src', 'echo hi > x',
     'echo "x"', "echo 'x'", 'ls\tsrc', 'ls\nnpm i', 'node node_modules/vitest/vitest.mjs run ~/x.test.ts', 'node node_modules/vitest/vitest.mjs run ..',
     'node node_modules/vitest/vitest.mjs run \\\\host\\share\\x', 'node node_modules/vitest/vitest.mjs run -t name', 'npx eslint -c ../x src', 'npx eslint --fix src',
     'node node_modules/typescript/bin/tsc --noEmit -p ../x', 'node node_modules/typescript/bin/tsc --noEmit --build', 'npm run typecheck 2>&1 | Select-Object -Last x',

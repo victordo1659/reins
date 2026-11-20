@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { showText } from '../../core/src/display.js';
 import { previewRun, saveWork, startRun } from './api.js';
 import type { RunSpec } from './parallel.js';
-import { COPY, DIRTY, NOT_REPO, PLAIN_CAP_USD, specFromLines } from './parallelPlain.js';
+import { COPY, DIRTY, NOT_REPO, specFromLines } from './parallelPlain.js';
 import './parallel-plain.css';
 
 const usd = (n: number) => `$${n}`;
@@ -55,7 +55,7 @@ function PlainForm({ cwd, onStarted, onError, close, other }: { cwd?: string; on
   const [folder, setFolder] = useState(cwd ?? '');
   const [text, setText] = useState('');
   const [install, setInstall] = useState('');
-  const [cap, setCap] = useState(String(PLAIN_CAP_USD));
+  const [cap, setCap] = useState('')   // empty: no limit;
   const [fence, setFence] = useState(true);
   const [check, setCheck] = useState<string>();
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewRun>>>();
@@ -66,7 +66,7 @@ function PlainForm({ cwd, onStarted, onError, close, other }: { cwd?: string; on
   const filledFor = useRef<string | undefined>(undefined);
   const dir = folder.trim();
   const capUsd = Number(cap);
-  const body = specFromLines(text, { ...(check !== undefined ? { check } : {}), ...(install.trim() ? { install: install.trim() } : {}), capUsd: Number.isFinite(capUsd) && capUsd > 0 ? capUsd : PLAIN_CAP_USD, fence });
+  const body = specFromLines(text, { ...(check !== undefined ? { check } : {}), ...(install.trim() ? { install: install.trim() } : {}), ...(cap.trim() !== '' && Number.isFinite(capUsd) && capUsd > 0 ? { capUsd } : {}), fence });
   const n = body.tasks.length;
   const key = JSON.stringify(body);
 
@@ -99,7 +99,7 @@ function PlainForm({ cwd, onStarted, onError, close, other }: { cwd?: string; on
 
   const dirty = preview && 'dirty' in preview ? preview.dirty ?? [] : [];
   const notRepo = !!preview && 'notRepo' in preview;
-  const ready = !!preview && !notRepo && dirty.length === 0 && !problem && Number.isFinite(capUsd) && capUsd > 0 && !busy;
+  const ready = !!preview && !notRepo && dirty.length === 0 && !problem && (cap.trim() === '' || (Number.isFinite(capUsd) && capUsd > 0)) && !busy;
   const save = () => {
     setBusy(true);
     saveWork(dir, dirty).then(() => { setProblem(undefined); setTick((t) => t + 1); }).catch((e) => setProblem((e as Error).message)).finally(() => setBusy(false));

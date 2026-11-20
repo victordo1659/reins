@@ -1,8 +1,9 @@
 import type { CliCommand, CliCtx } from '../cli-command.js';
 import { connect } from '../cli-host.js';
 import { watch } from '../cli-terminal.js';
+import { followRun } from './parallel.js';
 
-const YES_WORDS = '--yes: Reins says yes to reading and editing files in this folder and to a short list of check commands (npx vitest run, npx eslint, npm run lint, npm run typecheck, git status, diff and log). Anything else is refused and the AI carries on without it.';
+const YES_WORDS = '--yes: Reins says yes to reading and editing files in this folder and to a short list of check commands (npx vitest run, node --test, npx eslint, npm run lint, npm run typecheck, git status, diff and log). Anything else is refused and the AI carries on without it.';
 const SAVING = 'Stopping. Reins is saving the undo point first.';
 const NO_POINT = 'The last job may have no undo point.';
 
@@ -38,7 +39,7 @@ export const command: CliCommand = {
     let leave: (code: number) => void = () => {};
     const gone = new Promise<number>((resolve) => { leave = resolve; });
     let code = 0;
-    const off = interrupts(c)(() => {
+    const onKey = () => {
       presses++;
       if (phase === 'release') {
         if (presses === 1) { c.out(SAVING); void host.close().then(() => leave(code)); } else { c.out(NO_POINT); process.exit(130); }
@@ -55,7 +56,8 @@ export const command: CliCommand = {
         c.out(NO_POINT);
         process.exit(130);
       }
-    });
+    };
+    let off = interrupts(c)(onKey);
     const ended = new AbortController();
     try {
       const made = await host.call<{ id: string; error?: string }>('POST', '/api/sessions', { cwd: c.cwd, sameAsLast: true, title: prompt.slice(0, 60) });
@@ -82,6 +84,15 @@ export const command: CliCommand = {
       const result = await Promise.race([watching, gone]);
       if (typeof result === 'number') return result;
       code = stopAsked ? 130 : result.last === 'turn_ended' ? 0 : 1;
+      // A run the agent started (a note row with its id): follow it to its end before release. Its own Ctrl-C replaces this one's, so one press stops the run and nothing else fires.
+      const run = result.runs.at(-1);
+      if (run && !stopAsked) {
+        off();
+        const state = await host.call<{ sessions?: Array<{ id: string; autoApprove?: boolean }> }>('GET', '/api/state');
+        const merging = state.json.sessions?.find((s) => s.id === sid)?.autoApprove === true;   // no question under auto-approve
+        code = (await followRun(host, c, run, { merging, since, interrupts: interrupts(c) })) || code;
+        off = interrupts(c)(onKey);
+      }
       phase = 'release';
       presses = 0;
       return await Promise.race([host.release().then(() => code), gone]);

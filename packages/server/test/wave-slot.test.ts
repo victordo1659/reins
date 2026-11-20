@@ -37,7 +37,7 @@ function repoWith() {
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
   for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
   fs.writeFileSync(path.join(repo, 'a.reins.md'), PLAY);
-  fs.writeFileSync(path.join(repo, 'inst.mjs'), 'import fs from "node:fs"; import path from "node:path"; const [log, hold] = process.argv.slice(2); const here = path.basename(process.cwd()); fs.appendFileSync(log, here + ":" + fs.existsSync("a.txt") + "\\n"); const i = setInterval(() => { if (here !== "b" || !fs.existsSync(hold + ".inst")) clearInterval(i); }, 50);');
+  fs.writeFileSync(path.join(repo, 'inst.mjs'), 'import fs from "node:fs"; import path from "node:path"; const [log, hold] = process.argv.slice(2); const here = path.basename(process.cwd()); fs.appendFileSync(log, here + ":" + fs.existsSync("a.txt") + "\\n"); const i = setInterval(() => { if (here !== "copy-2" || !fs.existsSync(hold + ".inst")) clearInterval(i); }, 50);');
   g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
   return { base, repo, hold, ilog, install: `${NODE} inst.mjs "${ilog}" "${hold}"` };
 }
@@ -94,7 +94,7 @@ describe('the getting-ready note', () => {
     fs.writeFileSync(`${R.hold}.inst`, '');
     const id = await begin(w, R, spec(R, [{ name: 'A' }, { name: 'B', needs: ['A'] }]));
     await finish(w, id, 'A', ['a.txt', 'x']);
-    await until(() => lines(R.ilog).includes('b:true'), 30_000);
+    await until(() => lines(R.ilog).includes('copy-2:true'), 30_000);
     const b = sid(w, id, 'B');
     expect(notes(w, b, READY)).toHaveLength(1);
     await w.api('POST', `/api/parallel/${id}/stop`, { body: {} });

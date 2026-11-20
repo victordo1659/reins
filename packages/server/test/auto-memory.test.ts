@@ -513,12 +513,11 @@ describe('auto-memory: when it does not run', () => {
     expect(v.store.seen()).toBe(1);
   });
 
-  it('0 cents a day makes no call', async () => {
+  it('0 cents a day is no daily limit: the call is made', async () => {
     const t = setup({ log: [msg(1, 'always use two decimals')], core: { autoCentsDay: 0 } });
     t.idle();
     await pass();
-    expect(t.makes).toHaveLength(0);
-    expect(t.logged).toEqual([]);
+    expect(t.makes).toHaveLength(1);
     const u = setup({ log: [msg(1, 'always use two decimals')], core: { autoCentsDay: 20 } });
     u.idle();
     await pass();

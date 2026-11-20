@@ -1,0 +1,200 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  TEMPLATE_NAME, checkTasks, contextOf, costLine, playbookLookup, playbooksLine, saveCheck,
+  NAME_TAKEN_WORDS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
+  type Playbook,
+} from '../src/agent-tools.js';
+import { specFromLines, specFromTasks } from '../src/parallel-plain.js';
+import { globWords } from '../src/job-files.js';
+import { startMods } from '../src/engines.js';
+import type { Mods } from '../src/mods/types.js';
+import { tempHome } from './mods-harness.js';
+import { fillWords } from '../src/tool-words.js';
+import { KEY_IN_WORKFLOW } from '../src/secrets.js';
+
+const REPO = process.platform === 'win32' ? 'E:\\proj' : '/proj';
+const at = { repo: REPO, cwd: REPO };
+const task = (name: string, files: string[], prompt = `do ${name}`) => ({ name, prompt, files });
+const three = (...files: string[][]) => files.map((f, i) => task(`t${i + 1}`, f));
+const ok = (r: ReturnType<typeof checkTasks>) => { if ('refused' in r) throw new Error(r.refused); return r.tasks; };
+
+describe('checkTasks', () => {
+  it('refuses overlapping files, bare folders and a folder with its glob', () => {
+    expect(checkTasks(three(['app/**'], ['app/main.ts'], ['lib/**']), at)).toEqual({ refused: overlapWords('t1', 't2', 'app/**', 'app/main.ts') });
+    expect(checkTasks(three(['toml'], ['toml/parser.ts'], ['lib/**']), at)).toEqual({ refused: overlapWords('t1', 't2', 'toml', 'toml/parser.ts') });
+    expect(checkTasks(three(['lib/'], ['lib/**'], ['x/**']), at)).toHaveProperty('refused');
+  });
+
+  it('lets separate folders through, files unchanged but for the trailing slash', () => {
+    expect(ok(checkTasks(three(['a/'], ['b/**'], ['c']), at)).map((t) => t.files)).toEqual([['a'], ['b/**'], ['c']]);
+  });
+
+  it('refuses three ** in one entry', () => {
+    const r = checkTasks(three(['a/**/b/**/c/**'], ['b/**'], ['c/**']), at);
+    expect(r).toEqual({ refused: 'Not started: "a/**/b/**/c/**" has more than two **. Name the folders, like lib/**.' });
+  });
+
+  it('takes 3 to 8 tasks', () => {
+    expect(checkTasks(three(['a/**'], ['b/**']), at)).toEqual({ refused: countWords(2) });
+    const nine = Array.from({ length: 9 }, (_, i) => task(`t${i}`, [`d${i}/**`]));
+    expect(checkTasks(nine, at)).toEqual({ refused: countWords(9) });
+    expect(checkTasks('nope', at)).toEqual({ refused: countWords(0) });
+    expect(checkTasks(nine.slice(0, 8), at)).toHaveProperty('tasks');
+  });
+
+  it('refuses a task with no files', () => {
+    expect(checkTasks(three(['a/**'], [], ['c/**']), at)).toEqual({ refused: noFilesWords('t2') });
+    expect(checkTasks([task('t1', ['a/**']), task('t2', ['b/**']), { name: 't3', prompt: 'x' }], at)).toEqual({ refused: noFilesWords('t3') });
+  });
+
+  it('refuses an unknown field', () => {
+    const t = three(['a/**'], ['b/**'], ['c/**']);
+    expect(checkTasks([t[0], { ...t[1], needs: 't1' }, t[2]], at)).toEqual({ refused: 'Not started: "needs" is not a task field. Use name, prompt and files.' });
+  });
+
+  it('turns an absolute path under the repo into a relative one, and refuses one outside', () => {
+    const inside = process.platform === 'win32' ? 'E:\\proj\\toml\\**' : '/proj/toml/**';
+    const outside = process.platform === 'win32' ? 'E:\\other\\toml\\**' : '/other/toml/**';
+    expect(ok(checkTasks(three([inside], ['b/**'], ['c/**']), at))[0]!.files).toEqual(['toml/**']);
+    expect(checkTasks(three([outside], ['b/**'], ['c/**']), at)).toHaveProperty('refused');
+  });
+
+  it('reads a backslash as a slash and refuses a bad glob in the globWords words', () => {
+    expect(ok(checkTasks(three(['a\\b\\**'], ['b/**'], ['c/**']), at))[0]!.files).toEqual(['a/b/**']);
+    expect(checkTasks(three(['a/[x]'], ['b/**'], ['c/**']), at)).toEqual({ refused: globWords('a/[x]') });
+  });
+
+  it('a chat in a subfolder prefixes the entries and the prompts', () => {
+    const cwd = process.platform === 'win32' ? 'E:\\proj\\web' : '/proj/web';
+    const r = ok(checkTasks(three(['a/**'], ['b/**'], ['c/**']), { repo: REPO, cwd }));
+    expect(r[0]!.files).toEqual(['web/a/**']);
+    expect(r[0]!.prompt).toBe('Work in the folder web.\ndo t1');
+    expect(ok(checkTasks(three(['a/**'], ['b/**'], ['c/**']), at))[0]!.prompt).toBe('do t1');
+  });
+});
+
+describe('contextOf', () => {
+  const msg = (text: string, by?: string, role = 'user') => ({ type: 'message', data: { role, text, ...(by ? { by } : {}) } });
+  it('keeps the user messages only, oldest first, and is not just the last one', () => {
+    const rows = [msg('build five libraries'), msg('ok', undefined, 'assistant'), { type: 'note', data: { text: 'x' } }, msg('from reins', 'reins'), msg('yes')];
+    expect(contextOf(rows, (s) => s)).toBe('build five libraries\n\nyes');
+  });
+  it('redacts and keeps the newest 4,000 characters', () => {
+    expect(contextOf([msg('my key sk-1')], (s) => s.replace('sk-1', '[hidden]'))).toBe('my key [hidden]');
+    const out = contextOf([msg('a'.repeat(3000)), msg('b'.repeat(3000))], (s) => s);
+    expect(out).toHaveLength(4000);
+    expect(out.endsWith('b'.repeat(3000))).toBe(true);
+  });
+});
+
+describe('costLine', () => {
+  it('says the cap and the spend, or that there is no limit', () => {
+    expect(costLine(5, 0.38)).toBe(' Up to $5 in all. This chat has spent $0.38 so far.');
+    expect(costLine(undefined, 1)).toBe(' This run has no limit. This chat has spent $1 so far.');
+    expect(costLine(5, undefined)).toBe(' Up to $5 in all.');
+  });
+});
+
+describe('specFromTasks and specFromLines', () => {
+  it('the tool spec is always fenced, has no cap and no files', () => {
+    const s = specFromTasks([{ name: 'a', prompt: 'pa' }, { name: 'b', prompt: 'pb' }], { check: 'npm test', install: 'npm ci' });
+    expect(s).toEqual({
+      title: '2 tasks at once', approve: 'fence', gate: 'npm test', install: 'npm ci',
+      tasks: [{ name: 'a', prompt: 'pa', files: [] }, { name: 'b', prompt: 'pb', files: [] }],
+    });
+    expect(s).not.toHaveProperty('capUsd');
+    expect(specFromTasks([{ name: 'a', prompt: 'p' }], {}).approve).toBe('fence');
+  });
+
+  // a copy of what specFromLines returned before the shared mapping
+  const before = (text: string, o: { check?: string; install?: string; capUsd?: number; fence: boolean }) => {
+    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+    return {
+      title: `${lines.length} tasks at once`,
+      tasks: lines.map((line, i) => ({ name: `${i + 1}. ${line}`.slice(0, 60), prompt: line, files: [] as [] })),
+      ...(o.fence ? { approve: 'fence' as const } : {}),
+      ...(o.check !== undefined ? { gate: o.check } : {}),
+      ...(o.install !== undefined ? { install: o.install } : {}),
+      ...(o.capUsd !== undefined ? { capUsd: o.capUsd } : {}),
+    };
+  };
+  const text = ' fix the nav \n\nadd a footer\n' + 'x'.repeat(80);
+  it('specFromLines is unchanged for fence on, fence off and a cap', () => {
+    expect(specFromLines(text, { fence: true })).toEqual(before(text, { fence: true }));
+    expect(specFromLines(text, { fence: false, check: 'c' })).toEqual(before(text, { fence: false, check: 'c' }));
+    expect(specFromLines(text, { fence: true, capUsd: 7, install: 'i' })).toEqual(before(text, { fence: true, capUsd: 7, install: 'i' }));
+  });
+});
+
+describe('fillWords', () => {
+  it('fills an array of tasks as their names joined', () => {
+    expect(fillWords('Start: {tasks}.', { tasks: [{ name: 'a', x: 1 }, { name: 'sk-1' }, { nope: 1 }, 'str'] }, (s) => s.replace('sk-1', '[hidden]'))).toBe('Start: a, [hidden].');
+    expect(fillWords('Start: {tasks}.', {})).toBe('Start: .');
+  });
+});
+
+describe('playbooks', () => {
+  const t = (id: string, over: Partial<Playbook> = {}): Playbook => ({ id, label: id, ...over });
+  const templates = [t('template-fix-tests', { needs: 'check' }), t('template-broken', { broken: 'This template has errors: x' }), t('template-big', { usd: 6 }), t('template-small', { usd: 1 })];
+  const saved = [t('mine'), t('mine-big', { usd: 6 })];
+
+  it('lists the ones that work, leaving out broken, unmet needs and over budget', () => {
+    expect(playbooksLine(templates, saved, 2, true)).toBe('Playbooks you can run here: template-fix-tests, template-small, mine.');
+    expect(playbooksLine(templates, saved, 2, false)).toBe('Playbooks you can run here: template-small, mine.');
+  });
+  it('with no chat cap every budget fits', () => {
+    expect(playbooksLine(templates, saved, undefined)).toBe('Playbooks you can run here: template-fix-tests, template-big, template-small, mine, mine-big.');
+  });
+  it('is empty when nothing fits, and cut to 1 KB', () => {
+    expect(playbooksLine([], [], undefined)).toBe('');
+    const many = Array.from({ length: 300 }, (_, i) => t(`playbook-number-${i}`));
+    const line = playbooksLine(many, [], undefined);
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(1024);
+    expect(line.endsWith('.')).toBe(true);
+  });
+
+  const o = { templates, workflows: saved, chatLeft: 2 as number | undefined, hasCheck: true };
+  it('finds a template or a saved playbook', () => {
+    expect(playbookLookup('template-small', o)).toEqual({ entry: templates[3] });
+    expect(playbookLookup('mine', o)).toEqual({ entry: saved[0] });
+  });
+  it('refuses an unknown name with the current ids', () => {
+    expect(playbookLookup('nope', o)).toEqual({ refused: unknownPlaybookWords('nope', ['template-fix-tests', 'template-small', 'mine']) });
+  });
+  it('refuses a broken one with its words, and one that needs a check', () => {
+    expect(playbookLookup('template-broken', o)).toEqual({ refused: 'This template has errors: x' });
+    expect(playbookLookup('template-fix-tests', { ...o, hasCheck: false })).toEqual({ refused: NEEDS_CHECK_WORDS });
+  });
+  it('refuses a budget over the money left, and not when there is no cap', () => {
+    expect(playbookLookup('template-big', o)).toEqual({ refused: capWords(2, 6) });
+    expect(playbookLookup('template-big', { ...o, chatLeft: undefined })).toEqual({ entry: templates[2] });
+  });
+});
+
+describe('saveCheck', () => {
+  // the step kinds a playbook is checked against come from the mods
+  const h = tempHome();
+  let mods: Mods;
+  beforeAll(async () => { mods = await startMods({ dir: h.home, env: {} }); });
+  afterAll(() => { mods?.dispose(); h.cleanup(); });
+  const good = '---\nreins: 1\nname: x\n---\n\n## phase go\n> Say hello.\n';
+  const redactor = { has: (s: string) => s.includes('sk-secret') };
+  it('names are 1 to 64 lowercase letters, digits and dashes', () => {
+    expect(TEMPLATE_NAME.test('fix-it-2')).toBe(true);
+    expect(TEMPLATE_NAME.test('-x')).toBe(false);
+    expect(TEMPLATE_NAME.test('a'.repeat(65))).toBe(false);
+    expect(TEMPLATE_NAME.test('Upper')).toBe(false);
+  });
+  it('refuses a bad name, a key, and text with an error, and passes good text', () => {
+    expect(saveCheck('Bad Name', good, redactor)).toHaveProperty('refused');
+    expect(saveCheck('ok', good + 'sk-secret', redactor)).toEqual({ refused: KEY_IN_WORKFLOW });
+    expect(saveCheck('sk-secret', good, redactor)).toEqual({ refused: KEY_IN_WORKFLOW });
+    const bad = saveCheck('ok', 'not a playbook at all', redactor);
+    expect(bad).toHaveProperty('refused');
+    expect((bad as { refused: string }).refused.startsWith('Not saved: ')).toBe(true);
+    expect(saveCheck('ok', good, redactor)).toEqual({});
+  });
+  it('has the name-taken words', () => {
+    expect(NAME_TAKEN_WORDS).toBe('A playbook with that name already exists.');
+  });
+});

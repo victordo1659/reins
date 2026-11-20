@@ -65,6 +65,57 @@ describe('approval MCP server', () => {
     expect(JSON.parse(r.result.content[0].text).behavior).toBe('deny');
   });
 
+  describe('the agent tools', () => {
+    const NAMES = ['approve', 'reins_parallel', 'reins_run_playbook', 'reins_save_playbook'];
+    const serverWith = async (onTool?: (name: string, args: unknown) => Promise<string>) => {
+      const s = await startHookServer({ cwd: '.', nonce: 'n', pendingCards: () => [], onEvent: () => {},
+        policy: () => ({ mode: 'write', guards: [], allowShell: true }), onApprove: async () => ({ behavior: 'allow' }), ...(onTool ? { onTool } : {}) });
+      close = s.close;
+      return s;
+    };
+    const open = (approveUrl: string, tools: boolean) => {
+      const input = new PassThrough();
+      const output = new PassThrough();
+      serveMcp(input, output, approveUrl, tools);
+      return client(input, output);
+    };
+    const text = (r: any) => r.result.content[0].text as string;
+
+    it('with no flag tools/list has only approve, and a tool call is no such method', async () => {
+      const s = await serverWith(async () => 'ran');
+      const call = open(s.approveUrl, false);
+      expect((await call('tools/list', {})).result.tools.map((t: any) => t.name)).toEqual(['approve']);
+      expect((await call('tools/call', { name: 'reins_parallel', arguments: {} })).error.code).toBe(-32601);
+    });
+
+    it('with the flag it lists four tools, every schema closed to extra fields', async () => {
+      const s = await serverWith();
+      const tools = (await open(s.approveUrl, true)('tools/list', {})).result.tools;
+      expect(tools.map((t: any) => t.name)).toEqual(NAMES);
+      for (const t of tools.slice(1)) {
+        expect(t.inputSchema.additionalProperties).toBe(false);
+        expect(t.description).not.toMatch(/—/);
+      }
+      expect(tools[1].inputSchema.properties.tasks.items.additionalProperties).toBe(false);
+    });
+
+    it('tools/call posts { name, arguments } to /tool/<token> and answers the text', async () => {
+      const calls: Array<[string, unknown]> = [];
+      const s = await serverWith(async (n, a) => { calls.push([n, a]); return 'Saved as "x".'; });
+      const r = await open(s.approveUrl, true)('tools/call', { name: 'reins_save_playbook', arguments: { name: 'x', text: 't' } });
+      expect(text(r)).toBe('Saved as "x".');
+      expect(calls).toEqual([['reins_save_playbook', { name: 'x', text: 't' }]]);
+    });
+
+    it('a failure is the plain fallback text, never an error', async () => {
+      const dead = await open('http://127.0.0.1:1/approve/00', true)('tools/call', { name: 'reins_parallel', arguments: {} });
+      expect(text(dead)).toMatch(/^Reins could not run this tool \(.+\)\. Do the job in this chat\.$/);
+      const s = await serverWith();
+      const refused = await open(s.approveUrl.replace(/[0-9a-f]{64}$/, '0'.repeat(64)), true)('tools/call', { name: 'reins_parallel', arguments: {} });
+      expect(text(refused)).toContain('HTTP 403');
+    });
+  });
+
   it('runs as its own process from source, the way Claude starts it', async () => {
     const s = await server(() => ({ behavior: 'allow' }));
     const file = fileURLToPath(new URL('../src/mods/claude-code-cli/mcp.ts', import.meta.url));

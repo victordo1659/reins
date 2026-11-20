@@ -13,7 +13,11 @@ export interface HookServerOptions {
   onEvent: (ev: EngineEvent) => void;
   /** Called after the guard allows a PreToolUse, before the reply. Asked and located; the tool may still be refused or fail, confirm with its tool_result. A throw is ignored. */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
+  /** Runs one agent tool (`/tool/<token>`) and answers the text the agent reads. No handler, or a throw, answers a refusal text. */
+  onTool?: (name: string, args: unknown) => Promise<string>;
 }
+
+const TOOL_REFUSED = (why: string) => `Reins could not run this tool (${why}). Do the job in this chat.`;
 
 // Claude's documented limit for a hook's additionalContext.
 const CONTEXT_LIMIT = 10_000;
@@ -31,7 +35,7 @@ export async function startHookServer(o: HookServerOptions) {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(body === undefined ? '' : JSON.stringify(body));
     };
-    const route = /^\/(hook|approve)\/([0-9a-f]+)$/.exec(req.url ?? '');
+    const route = /^\/(hook|approve|tool)\/([0-9a-f]+)$/.exec(req.url ?? '');
     if (req.method !== 'POST' || req.headers.host !== host || !route || !sameToken(route[2]!, token)) {
       req.resume();
       return reply(403, { error: 'forbidden' });
@@ -48,6 +52,7 @@ export async function startHookServer(o: HookServerOptions) {
       }
       // Claude treats a hook's non-2xx reply as a non-blocking error and runs the tool anyway, so a
       // crash here would open every guard. Fail closed: any error becomes a deny.
+      if (route[1] === 'tool') return void onToolCall(msg).then((text) => reply(200, { text }));
       const handler = route[1] === 'hook' ? onHook(msg) : onApproveCall(msg);
       handler.then((out) => reply(200, out), (err) => {
         const reason = `Blocked by Reins: internal error (${String(err?.message ?? err)}).`;
@@ -85,6 +90,16 @@ export async function startHookServer(o: HookServerOptions) {
     }
     o.onEvent({ type: 'hook', event, tool, decision: 'pass' });
     return {};
+  }
+
+  // Never a non-200 and never a throw: the agent reads the text and does the job in the chat.
+  async function onToolCall(msg: any): Promise<string> {
+    if (!o.onTool) return TOOL_REFUSED('no tools here');
+    try {
+      return await o.onTool(String(msg.name ?? ''), msg.arguments ?? {});
+    } catch (err: any) {
+      return TOOL_REFUSED(String(err?.message ?? err));
+    }
   }
 
   async function onApproveCall(msg: any): Promise<unknown> {
