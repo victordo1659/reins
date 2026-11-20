@@ -1459,12 +1459,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return costLine([...p.templates, ...p.workflows].find((x) => x.id === nameOf(input))?.usd ?? chatLeft(), spentSoFar());
   }
 
-  /** The yes for one of the agent's tools: a parallel run's fence and the chat's own fence say no; auto-approve says yes at once (no card, no question row); else one tool question. A yes is good for one call. */
+  /** The yes for one of the agent's tools: a parallel run's fence says no; the chat's own fence (reins ask --yes) says yes, as auto-approve does (parallel tasks are always fenced, a playbook runs in this fenced chat, a save writes inside the folder); auto-approve says yes at once (no card, no question row); else one tool question. A yes is good for one call. */
   async function agentApprove(r: ToolRequest): Promise<Decision> {
     const agent = r.agent!;
     if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_MCP.slice(2) };
-    if (ownFence) return { behavior: 'deny', message: DENY_CHAT.slice(2) };
-    if (!store.getSession(id)!.autoApprove) {
+    if (!ownFence && !store.getSession(id)!.autoApprove) {
       const cost = costWords(agent, r.input);
       const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
       const d = await askTool({ ...io, words }, r);

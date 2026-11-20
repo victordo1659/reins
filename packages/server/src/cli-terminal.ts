@@ -50,10 +50,10 @@ type Last = 'turn_ended' | 'turn_failed' | 'stopped';
 const files = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
 
 /**
- * Prints the rows of `sessionIds` from `o.since` on and answers their questions, until every one of them is idle again (`status: idle`, logged after
+ * Prints the rows of `sessionIds` from `o.since` on and answers their questions (`runs`: the `run` of each note row it saw), until every one of them is idle again (`status: idle`, logged after
  * its `point` row). Only these chats' questions are ever answered: the stream is asked for them and each row is checked again here.
  */
-export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: number; label?: (sessionId: string) => string; signal?: AbortSignal }): Promise<{ last: Last }> {
+export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: number; label?: (sessionId: string) => string; signal?: AbortSignal }): Promise<{ last: Last; runs: string[] }> {
   return new Promise((resolve) => {
     const mine = new Set(sessionIds);
     const idle = new Set<string>();
@@ -64,6 +64,7 @@ export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: n
     const over = new AbortController();
     let chain: Promise<void> = Promise.resolve();
     let finished = false;
+    const runs: string[] = [];
     let stopRows = () => {};
     const say = (sid: string, text: string) => c.out((o.label?.(sid) ?? '') + text);
 
@@ -72,13 +73,13 @@ export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: n
       finished = true;
       over.abort();
       stopRows();
-      if (last) { resolve({ last }); return; }
+      if (last) { resolve({ last, runs }); return; }
       const lasts = sessionIds.map((id) => outcome.get(id) ?? 'stopped');
       for (const id of sessionIds) {
         const spent = spentOf(seen.get(id) ?? []);
         if (spent.usd > 0 || spent.unknown) say(id, `Cost: ${spent.unknown ? 'at least ' : ''}$${spent.usd.toFixed(4)}`);
       }
-      resolve({ last: lasts.every((l) => l === 'turn_ended') ? 'turn_ended' : lasts.includes('turn_failed') ? 'turn_failed' : 'stopped' });
+      resolve({ last: lasts.every((l) => l === 'turn_ended') ? 'turn_ended' : lasts.includes('turn_failed') ? 'turn_failed' : 'stopped', runs });
     };
 
     const handle = async (sid: string, q: Question) => {
@@ -108,6 +109,7 @@ export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: n
         else if (d.type === 'tool_call') say(sid, `  ${d.plain ?? d.tool}`);
       } else if (r.type === 'say' || r.type === 'note') {
         if (typeof d.text === 'string') say(sid, d.text);
+        if (r.type === 'note' && typeof d.run === 'string') runs.push(d.run);
       } else if (r.type === 'turn_failed') {
         outcome.set(sid, 'turn_failed');
         say(sid, String(d.error ?? 'The turn failed.'));

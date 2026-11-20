@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
 import { BUSY_CHAT_WORDS, DIRTY_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, countWords, noFilesWords, overlapWords } from '../src/agent-tools.js';
-import { DENY_CHAT, DENY_MCP } from '../src/approve-fence.js';
+import { DENY_MCP } from '../src/approve-fence.js';
 import { Redactor, KEY_IN_WORKFLOW } from '../src/secrets.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { startServer } from '../src/server.js';
@@ -133,7 +133,7 @@ describe('the agent tools', () => {
     expect(y.run()!.capUsd).toBeCloseTo(5, 5);
   });
 
-  it('3: the chat fence says DENY_CHAT; a task session has no tools and its step gets DENY_MCP', async () => {
+  it('3: the chat fence (reins ask --yes) says yes with no question; a task session has no tools and its step gets DENY_MCP', async () => {
     const w = await world([[turn(par())]], { auto: true });
     await w.say('go');
     expect(w.engines[0]!.opens[0]!.onAgentTool).toBeTypeOf('function');
@@ -141,8 +141,10 @@ describe('the agent tools', () => {
     const fenced = await world([[turn(par())]]);
     await fenced.set({ approve: 'fence' });
     await fenced.say('go');
-    expect(fenced.decisions).toEqual([{ agent: 'reins_parallel', behavior: 'deny', message: DENY_CHAT.slice(2) }]);
-    expect(fenced.store.listParallel()).toEqual([]);
+    expect(fenced.decisions).toEqual([{ agent: 'reins_parallel', behavior: 'allow' }]);
+    expect(fenced.rows().filter((r) => r.type === 'question')).toEqual([]);
+    await until(() => fenced.store.listParallel().length === 1, 30_000);
+    expect(fenced.store.listParallel()[0]!.approve).toBe('fence');
     const sub = await world([[turn(par())], ...[1, 2, 3, 4, 5].map(() => [turn(par())])], { auto: true });
     await sub.say('go');
     await sub.inPhase('running');

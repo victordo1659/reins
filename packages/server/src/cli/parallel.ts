@@ -6,6 +6,7 @@ import { askLine, watch } from '../cli-terminal.js';
 import { COPY, DIRTY, NOT_REPO, specFromLines } from '../parallel-plain.js';
 
 const SHOWN = 20;
+const NO_COMMIT = 'This git project has no saved version yet. Save once in git, then run this again.';
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** The run as `GET /api/parallel` lists it: what the end of the command needs. */
@@ -149,9 +150,10 @@ export const command: CliCommand = {
       let check: string | undefined;
       let install: string | undefined;
       for (let tried = 0; ; tried++) {
-        const p = await host.call<{ notRepo?: true; error?: string; check?: string; install?: string; dirty?: string[] }>('POST', '/api/parallel/preview', { cwd: c.cwd, spec: specFromLines(text, { ...(cap !== undefined ? { capUsd: cap } : {}), fence: true }) });
+        const p = await host.call<{ notRepo?: true; noCommit?: true; error?: string; check?: string; install?: string; dirty?: string[] }>('POST', '/api/parallel/preview', { cwd: c.cwd, spec: specFromLines(text, { ...(cap !== undefined ? { capUsd: cap } : {}), fence: true }) });
         if (p.status !== 200) { c.err(p.json?.error ?? 'Reins could not read that.'); return 1; }
         if (p.json.notRepo) { c.err(NOT_REPO); return 1; }
+        if (p.json.noCommit) { c.err(NO_COMMIT); return 1; }
         check = p.json.check;
         install = p.json.install;
         const dirty = p.json.dirty ?? [];
