@@ -121,95 +121,69 @@ function project(files: Record<string, unknown> = {}) {
   }
   return root;
 }
-const K2 = 'hooks claude --json --transport mcp --mcp-only --no-context';
-const HOOKS = { PreToolUse: [{ matcher: '', hooks: [{ type: 'mcp_tool', server: 'knowl', tool: 'knowl_hook', input: { host: 'claude', context: 'off' } }] }] };
-/** The help of a Knowl that has K1, K2 and K4, and the K2 answer. */
-const NEW = {
-  help: { hooks: 'Usage: knowl hooks [options] <host>\n  --mcp-only\n  --no-context', serve: 'Usage: knowl serve [options]\n  --host <host>\n  --tools <names>' },
-  out: { [K2]: JSON.stringify({ hooks: HOOKS, mcpServers: { knowl: {} }, omitted: ['SessionStart'] }) },
-};
-const help = (o: Record<string, string>) => ({ help: o, out: NEW.out });
+
+const EVENTS = ['PostToolUse', 'PostToolUseFailure', 'PreCompact', 'PreToolUse', 'Stop', 'StopFailure', 'SubagentStop'];
 
 describe('3 backend hostConfig', () => {
-  it('with every Knowl change present: the hooks of the program and a knowl server with the one tool', async () => {
-    const w = world(NEW);
+  it('gives the hooks of the data file and a knowl server with every tool (the filter is a disallow list); no process starts', async () => {
+    const w = world();
     const c = await w.backend.hostConfig!('claude', { cwd: project() });
-    expect(c!.hooks).toEqual(HOOKS);
+    expect(Object.keys(c!.hooks!).sort()).toEqual(EVENTS);
     const s = (c!.mcpServers as any).knowl;
     expect(s.command).toBe(process.execPath);
-    expect(s.args.slice(1)).toEqual(['serve', '--host', 'claude', '--tools', 'knowl_hook']);
+    expect(s.args.slice(1)).toEqual(['serve', '--host', 'claude']);
     expect(s.env.KNOWL_NO_UPDATE_CHECK).toBe('1');
     expect(s.env.KNOWL_SKIP_MODEL_DOWNLOAD).toBe('1');
-    expect(w.spawns.every((a) => a[0] !== 'serve' || a.includes('--help'))).toBe(true);
+    expect(w.spawns).toEqual([]);
   });
-  it('agentTools on: no --tools', async () => {
-    const w = world(NEW);
-    w.backend.configure({ agentTools: true }, LIMITS);
-    const s = ((await w.backend.hostConfig!('claude', { cwd: project() }))!.mcpServers as any).knowl;
-    expect(s.args.slice(1)).toEqual(['serve', '--host', 'claude']);
+  it('every kept hook calls knowl_hook over MCP; the full input is there; no command hook, no SessionStart, no UserPromptSubmit', async () => {
+    const c = await world().backend.hostConfig!('claude', { cwd: project() });
+    for (const absent of ['SessionStart', 'UserPromptSubmit', 'SessionEnd', 'SubagentStart']) expect(c!.hooks![absent]).toBeUndefined();
+    for (const [event, groups] of Object.entries(c!.hooks!)) {
+      for (const g of groups as any[]) for (const h of g.hooks) {
+        expect(h).toMatchObject({ type: 'mcp_tool', server: 'knowl', tool: 'knowl_hook', input: { host: 'claude', event } });
+        expect(h.input.tool_input__file_path).toBe('${tool_input.file_path}');
+      }
+    }
+    expect((c!.hooks!.PreToolUse![0] as any).matcher).toBe('^(Edit|Write|MultiEdit|NotebookEdit)$');
   });
   it('is undefined when the hooks setting is leave', async () => {
-    const w = world(NEW);
+    const w = world();
     w.backend.configure({ hooks: 'leave' }, LIMITS);
     expect(await w.backend.hostConfig!('claude', { cwd: project() })).toBeUndefined();
     expect(w.spawns).toEqual([]);
   });
   it('is undefined for another host and for a folder without a store root', async () => {
-    const w = world(NEW);
+    const w = world();
     expect(await w.backend.hostConfig!('other', { cwd: project() })).toBeUndefined();
     expect(await w.backend.hostConfig!('claude', { cwd: tmp() })).toBeUndefined();
   });
   it('is undefined when the project runs its own hooks', async () => {
-    const w = world(NEW);
+    const w = world();
     expect(await w.backend.hostConfig!('claude', { cwd: project({ '.mcp.json': { mcpServers: { knowl: {} } } }) })).toBeUndefined();
   });
-  it('is undefined when hooks --help lacks a flag, when serve --help lacks --tools, and with no help at all', async () => {
-    const root = project();
-    expect(await world(help({ hooks: '--mcp-only', serve: '--tools' })).backend.hostConfig!('claude', { cwd: root })).toBeUndefined();
-    expect(await world(help({ hooks: '--no-context', serve: '--tools' })).backend.hostConfig!('claude', { cwd: root })).toBeUndefined();
-    expect(await world(help({ hooks: '--mcp-only --no-context', serve: '--host' })).backend.hostConfig!('claude', { cwd: root })).toBeUndefined();
-    expect(await world({}).backend.hostConfig!('claude', { cwd: root })).toBeUndefined();
-    expect(await world(NEW).backend.hostConfig!('claude', { cwd: root })).toBeDefined();
-  });
-  it('a warning on stderr beside the JSON on stdout does not break the hooks', async () => {
-    const w = world({ ...NEW, warn: 'warning: a newer Knowl is out\n' });
-    const c = await w.backend.hostConfig!('claude', { cwd: project() });
-    expect(c!.hooks).toEqual(HOOKS);
-  });
-  it('is undefined when the K2 answer is not the hooks', async () => {
-    expect(await world({ ...NEW, out: { [K2]: 'not json' } }).backend.hostConfig!('claude', { cwd: project() })).toBeUndefined();
-    expect(await world({ ...NEW, out: {} }).backend.hostConfig!('claude', { cwd: project() })).toBeUndefined();
+  it('does not depend on what any help text says, and asks no help at all', async () => {
+    const w = world({ help: { hooks: 'nothing', serve: '--host' } });
+    expect(await w.backend.hostConfig!('claude', { cwd: project() })).toBeDefined();
+    expect(w.spawns.some((a) => a.includes('--help') || a[0] === 'hooks')).toBe(false);
   });
   it('is undefined for an entry path holding a percent sign', async () => {
     const dir = path.join(tmp(), 'a%b');
     fs.mkdirSync(path.join(dir, 'dist'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: '@dat999zx/knowl', version: '5.28.1' }));
     fs.writeFileSync(path.join(dir, 'dist', 'index.js'), '');
-    const w = world(NEW);
+    const w = world();
     w.backend.configure({ program: path.join(dir, 'dist', 'index.js') }, LIMITS);
     expect(await w.backend.hostConfig!('claude', { cwd: project() })).toBeUndefined();
   });
-  it('the detection is cached for an entry path: a second call spawns no help', async () => {
-    const w = world(NEW);
-    const root = project();
-    await w.backend.hostConfig!('claude', { cwd: root });
-    const n = w.spawns.filter((a) => a.includes('--help')).length;
-    expect(n).toBe(2);
-    await w.backend.hostConfig!('claude', { cwd: root });
-    expect(w.spawns.filter((a) => a.includes('--help')).length).toBe(n);
-  });
-  it('settingsLines says when the hooks cannot be added, and says nothing of the kind when they can', async () => {
-    const said = async (b: MemoryBackend) => (await b.settingsLines({ cwd: project() })).map((l) => l.text);
-    expect((await said(world({}).backend)).some((l) => /hooks/.test(l) && /older|too old|not added/i.test(l))).toBe(true);
-    expect((await said(world(NEW).backend)).some((l) => /hooks/.test(l) && /older|too old|not added/i.test(l))).toBe(false);
-    const off = world({});
-    off.backend.configure({ hooks: 'leave' }, LIMITS);
-    expect((await said(off.backend)).some((l) => /not added/i.test(l))).toBe(false);
+  it('settingsLines no longer talks of hooks that cannot be added', async () => {
+    const w = world();
+    expect((await w.backend.settingsLines({ cwd: project() })).some((l) => /not added/i.test(l.text))).toBe(false);
   });
 });
 
 describe.skipIf(!bundledEntry)('4 REAL: the installed Knowl', () => {
-  it('detection on this Knowl reports none, so hostConfig is undefined and the degrade line shows', async () => {
+  it('hostConfig on the bundled Knowl (5.28.1 has no hooks command) is not undefined: the hooks come from the data file', async () => {
     const wo = knowlWorld();
     try {
       const repo = wo.repo();
@@ -221,9 +195,9 @@ describe.skipIf(!bundledEntry)('4 REAL: the installed Knowl', () => {
       };
       const b = knowlBackend(host);
       backends.push(b);
-      expect(await b.hostConfig!('claude', { cwd: repo })).toBeUndefined();
-      const lines = (await b.settingsLines({ cwd: repo })).map((l) => l.text);
-      expect(lines.some((l) => /hooks/.test(l) && /not added/i.test(l))).toBe(true);
+      const c = await b.hostConfig!('claude', { cwd: repo });
+      expect(c).toBeDefined();
+      expect(Object.keys(c!.hooks!).sort()).toEqual(EVENTS);
     } finally {
       wo.cleanup();
     }

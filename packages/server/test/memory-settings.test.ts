@@ -13,7 +13,7 @@ const field = (k: string) => k.slice('memory.'.length) as keyof ReturnType<typeo
 
 describe('readMemory', () => {
   it('an empty store reads as the defaults', () => {
-    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, auto: true, storeChats: true, askFolder: false, autoCentsDay: 0, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, autoWaitMs: 2000, autoTimeoutMs: 90000 });
+    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, userTokens: 500, projectTokens: 1000, hardCap: false, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, auto: true, storeChats: true, askFolder: false, autoCentsDay: 0, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, autoWaitMs: 2000, autoTimeoutMs: 90000 });
   });
 
   it('readMemory reads the eight W6 keys with their defaults', () => {
@@ -98,10 +98,17 @@ describe('memoryRefusal', () => {
 
   it('the W4 numbers are in MEMORY_RANGES with their edges', () => {
     expect(MEMORY_RANGES['memory.prefTokens']).toEqual([0, 1000]);
+    expect(MEMORY_RANGES['memory.userTokens']).toEqual([0, Number.MAX_SAFE_INTEGER]);
+    expect(MEMORY_RANGES['memory.projectTokens']).toEqual([0, Number.MAX_SAFE_INTEGER]);
     expect(MEMORY_RANGES['memory.staleDays']).toEqual([1, 365]);
     expect(MEMORY_RANGES['memory.hideDays']).toEqual([2, 730]);
     expect(MEMORY_RANGES['memory.notUseful']).toEqual([0, 10]);
     expect(MEMORY_RANGES['memory.tidyHours']).toEqual([1, 720]);
+  });
+
+  it('memory.hardCap takes true or false only', () => {
+    expect(memoryRefusal('memory.hardCap', true)).toBeUndefined();
+    expect(memoryRefusal('memory.hardCap', 1)).toBe('memory.hardCap takes true or false.');
   });
 
   it('the W4 booleans take true or false only', () => {

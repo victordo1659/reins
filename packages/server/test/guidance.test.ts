@@ -102,6 +102,11 @@ describe('the shipped guidance mod', () => {
     expect(text).toContain('reins_parallel');
     expect(text).toContain('reins_run_playbook');
     expect(text).toContain('reins_save_playbook');
+    expect(text).toContain('reins_memory');
+    expect(text).toContain('without asking');
+    expect(text).toContain('forget');
+    expect(text).not.toMatch(/knowl/i);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(8 * 1024);
   });
 });
 

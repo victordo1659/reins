@@ -31,6 +31,7 @@ const MEMORY_FILES = [
   'packages/server/src/extract.ts',
   'packages/server/src/auto-jobs.ts',
   'packages/server/src/auto-memory.ts',
+  'packages/server/src/memory-files.ts',
   'packages/app/src/rows/auto.tsx',
 ];
 

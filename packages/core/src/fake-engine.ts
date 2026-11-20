@@ -55,6 +55,8 @@ export interface OpenOptions {
   guidance?: string;
   /** Runs a Reins agent tool by its bare name and answers in words. Absent: the agent gets no such tools. */
   onAgentTool?: (name: string, args: unknown) => Promise<string>;
+  /** The memory block, placed after the guidance; taken once at open. */
+  memory?: string;
 }
 
 export type EngineEvent =
@@ -95,6 +97,8 @@ export interface TurnResult {
 
 export interface EngineSession {
   readonly sessionId: string;
+  /** Test seam (fake engine): the memory block this session was opened with. */
+  readonly memory?: string;
   /** True once this session has written an account of its spend that a reopen of `sessionId` reads (even if every call so far failed): the host then keeps the id. */
   holdsSpend?(): boolean;
   /** A rejection may carry `paid` (`cost`, `total`, `totals`, `models`: what was spent before it failed, e.g. a paid compaction); the Run counts it. */
@@ -185,6 +189,7 @@ export class FakeEngine implements Engine {
 
     return {
       sessionId,
+      memory: opts.memory,
       turn: async (text: string): Promise<TurnResult> => {
         this.receivedTexts.push(text);
         const scripted = this.script[this.currentTurnIndex++] || {

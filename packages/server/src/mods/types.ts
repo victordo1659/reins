@@ -201,7 +201,14 @@ export interface MemorySetting {
 }
 export interface MemoryAction { id: string; label: string; confirm?: string }
 export interface MemoryLimits { maxProjects: number; idleMinutes: number }
-export interface HostConfig { hooks?: Record<string, unknown[]>; mcpServers?: Record<string, unknown> }
+export interface HostConfig {
+  hooks?: Record<string, unknown[]>;
+  mcpServers?: Record<string, unknown>;
+  /** Tool names, as the host calls them, that the agent must not see. */
+  disallowedTools?: string[];
+  /** Words for the agent's instructions about the tools this config gives. */
+  guidance?: string;
+}
 export interface MemoryBackend {
   id: string;
   label: string;
@@ -229,7 +236,8 @@ export interface MemoryBackend {
   /** `settings`: backend settings the action sets (the service checks and stores them; the page never sees them). */
   act(id: string, scope?: MemoryScope): Promise<{ words: string; lines?: string[]; settings?: Record<string, boolean | string> }>;
   doctor(): Promise<string[]>;
-  hostConfig?(host: string, scope: MemoryScope): Promise<HostConfig | undefined>;
+  /** `tools` overrides the backend's own tools setting for this call (a subagent asks for `off`). */
+  hostConfig?(host: string, scope: MemoryScope, o?: { tools?: 'core' | 'all' | 'off' }): Promise<HostConfig | undefined>;
   /** One line for the tool `name` (a bare name, no prefix) of the MCP server `server`. Answers only for a server name this backend's own `hostConfig` registers. */
   toolText?(server: string, name: string): string | undefined;
 }
