@@ -227,21 +227,16 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await safety.getByRole('checkbox', { name: 'Run the check after a job that changed files' }).click();
     await expect.poll(async () => sign.innerText()).toBe('Saved.');
 
-    // 5. Memory: More holds 12 numbers, Details the two long paragraphs, and three switches save
+    // 5. Memory: More holds 7 numbers (the auto-memory and preference numbers left with W14; the file budgets sit in the Memory files group), no Details, and three switches save
     const mem = await openSection(page, 'Memory');
     await mem.getByText('Fake memory . ready').waitFor();
     const more = mem.locator('details.smore');
     expect(await more.getAttribute('open')).toBeNull();
-    expect(await more.locator('input[type="number"]').count()).toBe(12);
+    expect(await more.locator('input[type="number"]').count()).toBe(7);
     expect(await more.locator('input[type="number"]').first().isVisible()).toBe(false);
     await unfold(mem, 'smore');
     expect(await more.locator('input[type="number"]').first().isVisible()).toBe(true);
-    const words = mem.locator('details.sdetails p.mset-what');
-    expect(await words.count()).toBe(2);
-    expect(await words.first().isVisible()).toBe(false);
-    await unfold(mem, 'sdetails');
-    expect(await words.first().isVisible()).toBe(true);
-    expect(await words.nth(1).isVisible()).toBe(true);
+    expect(await mem.locator('details.sdetails').count()).toBe(0);   // its two paragraphs described the background lane W14 deleted
     const memory = async () => (await w.api('/api/memory')) as any;
     for (const [label, read] of [
       ['Write a note when a playbook finishes well', (v: any) => v.core.storeRuns],
