@@ -23,7 +23,9 @@ export const NOT_APPROVED_WORDS = no('the user did not approve this tool. Do the
 const money = (n: number) => `$${+n.toFixed(2)}`;
 export const capWords = (left: number, need: number) => no(`this chat's spending limit has ${money(left)} left, and this needs up to ${money(need)}. Do the job in this chat.`);
 export const SPEND_UNKNOWN_WORDS = no('this chat\'s spending so far is not known, so Reins cannot keep it under its limit. Do the job in this chat.');
-export const unknownPlaybookWords = (name: string, ids: string[]) => `There is no playbook "${name}". You can run: ${ids.join(', ')}.`;
+export const unknownPlaybookWords = (name: string) => `There is no playbook "${name}". Call reins_find_playbook to find one.`;
+export const noMatchWords = (query: string) => `No playbook matches "${query.slice(0, 60)}". Do the job in this chat.`;
+export const moreMatchWords = (n: number) => `${n} more match; use more words.`;
 export const NEEDS_CHECK_WORDS = 'This playbook needs a test command, and none was found here.';
 export const notSavedWords = (why: string) => `Not saved: ${why}${why.endsWith('.') ? '' : '.'}`;
 export const NAME_TAKEN_WORDS = 'A playbook with that name already exists.';
@@ -107,16 +109,23 @@ export function costLine(capUsd: number | undefined, spent: number | undefined):
 }
 
 /** A template or a saved playbook as the lookups see it; `usd` is its own budget. */
-export interface Playbook { id: string; label?: string; broken?: string; needs?: 'check'; usd?: number }
+export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string }
+
+/** A saved playbook's prompt text, so the agent can follow it in the chat like a skill (W15 benchmark: a playbook that only runs as a separate run was never used for a small job). */
+export const STEPS_MAX = 2000;
+export const stepsIn = (text: string): string | undefined => {
+  const lines = text.split(/\r?\n/).filter((l) => l.startsWith('>')).map((l) => l.replace(/^> ?/, ''));
+  const s = lines.join('\n').trim();
+  return s ? (s.length > STEPS_MAX ? `${s.slice(0, STEPS_MAX)} (cut)` : s) : undefined;
+};
 
 const fits = (p: Playbook, left: number | undefined) => left === undefined || p.usd === undefined || p.usd <= left;
 const usable = (p: Playbook, left: number | undefined, hasCheck: boolean) => !p.broken && (p.needs !== 'check' || hasCheck) && fits(p, left);
 
 /** The entry named `name` (templates first), or the words that refuse it. `chatLeft` is undefined when the chat has no cap. */
 export function playbookLookup(name: string, o: { templates: Playbook[]; workflows: Playbook[]; chatLeft: number | undefined; hasCheck: boolean }): { entry: Playbook } | { refused: string } {
-  const all = [...o.templates, ...o.workflows];
-  const entry = all.find((p) => p.id === name);
-  if (!entry) return { refused: unknownPlaybookWords(name, all.filter((p) => usable(p, o.chatLeft, o.hasCheck)).map((p) => p.id)) };
+  const entry = [...o.templates, ...o.workflows].find((p) => p.id === name);
+  if (!entry) return { refused: unknownPlaybookWords(name) };
   if (entry.broken) return { refused: entry.broken };
   if (entry.needs === 'check' && !o.hasCheck) return { refused: NEEDS_CHECK_WORDS };
   if (!fits(entry, o.chatLeft)) return { refused: capWords(o.chatLeft!, entry.usd!) };
@@ -124,21 +133,58 @@ export function playbookLookup(name: string, o: { templates: Playbook[]; workflo
 }
 
 const LINE_BYTES = 1024;
+const LINE_PURPOSE = 60;   // each entry says what it is for, like a skill list (W15 benchmark: ids alone, five at most, and 8 saved decoys hid the one that fit)
+const HINT_ROOM = 80;   // bytes kept free for ` (and N more: reins_find_playbook finds them by words).`
+const FIND_MATCHES = 5;
 
-/** `Playbooks you can run here: a, b.` for the guidance: the ones that work and fit the money left, cut to 1 KB; empty when none. */
+/** `Playbooks you can run here: a, b.` for the guidance: the first 5 that work and fit the money left (saved, then templates), then how many more; cut to 1 KB; empty when none. */
 export function playbooksLine(templates: Playbook[], workflows: Playbook[], chatLeft: number | undefined, hasCheck = true): string {
   const head = 'Playbooks you can run here: ';
+  const ok = [...workflows, ...templates].filter((p) => usable(p, chatLeft, hasCheck));
   let line = '';
-  for (const p of [...templates, ...workflows]) {
-    if (!usable(p, chatLeft, hasCheck)) continue;
-    const next = line ? `${line}, ${p.id}` : p.id;
-    if (Buffer.byteLength(head + next + '.') > LINE_BYTES) break;
+  let named = 0;
+  for (const p of ok) {
+    const what = (p.purpose ?? '').replace(/\.$/, '').slice(0, LINE_PURPOSE);
+    const entry = what ? `${p.id} (${what})` : p.id;
+    const next = line ? `${line}, ${entry}` : entry;
+    if (Buffer.byteLength(head + next) + HINT_ROOM > LINE_BYTES) break;   // a number, not text: `+ HINT_ROOM` on the string kept no room
     line = next;
+    named++;
   }
-  return line ? `${head}${line}.` : '';
+  const more = ok.length - named;
+  return !line ? '' : more > 0 ? `${head}${line} (and ${more} more: reins_find_playbook finds them by words).` : `${head}${line}.`;
+}
+
+const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** The answer of reins_find_playbook: the best 5 usable entries by how many query words they hold (id, label, purpose), ties in list order. Reads no file. */
+export function findPlaybooks(query: string, o: { templates: Playbook[]; workflows: Playbook[]; chatLeft: number | undefined; hasCheck: boolean }): string {
+  const q = [...new Set(wordsOf(query))];
+  const hits = [...o.workflows, ...o.templates]
+    .filter((p) => usable(p, o.chatLeft, o.hasCheck))
+    .map((p) => { const w = new Set(wordsOf(`${p.id} ${p.label ?? ''} ${p.purpose ?? ''}`)); return { p, score: q.filter((x) => w.has(x)).length }; })
+    .filter((h) => h.score > 0)
+    .sort((a, b) => b.score - a.score);   // stable: ties keep list order
+  if (!hits.length) return noMatchWords(query);
+  const lines = hits.slice(0, FIND_MATCHES).map(({ p }) =>
+    `${p.id}: ${(p.purpose ?? p.label ?? p.id).replace(/\.$/, '')}. Needs: ${p.needs === 'check' ? 'a test command' : 'nothing'}. Budget: ${p.usd === undefined ? 'none' : money(p.usd)}.`);
+  if (hits.length > FIND_MATCHES) lines.push(moreMatchWords(hits.length - FIND_MATCHES));
+  const top = hits[0]!.p;
+  if (top.steps) lines.push('', `Steps of ${top.id} (follow them in this chat, or run it as a run with reins_run_playbook):`, top.steps);
+  return lines.join('\n');
 }
 
 /** Whether a playbook may be saved: a good name, no saved key, text that loads with no error. Returns `{}` or the refusal. */
+/**
+ * The file the agent's save writes. Agents write skills as plain Markdown, not the playbook syntax (the W15 benchmark: three tries, three refusals),
+ * so plain text becomes a one-phase playbook whose prompt is that text; a whole playbook file (it starts with front matter) is used as it is.
+ */
+export function playbookFile(name: string, text: string): string {
+  if (/^---\r?\n/.test(text)) return text;
+  const prompt = text.trim().split(/\r?\n/).map((l) => (l.trim() ? `> ${l}` : '>')).join('\n');
+  return `---\nreins: 1\nname: ${name}\nalways: []\n---\n\n## phase do\n${prompt}\n`;
+}
+
 export function saveCheck(name: string, text: string, redactor: { has(s: string): boolean }): { refused?: string } {
   if (!TEMPLATE_NAME.test(name)) return { refused: notSavedWords('the name must be 1 to 64 lowercase letters, digits or dashes, starting with a letter or digit') };
   if (redactor.has(name) || redactor.has(text)) return { refused: KEY_IN_WORKFLOW };   // before the load: a diagnostic may quote the text

@@ -66,7 +66,7 @@ describe('approval MCP server', () => {
   });
 
   describe('the agent tools', () => {
-    const NAMES = ['approve', 'reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory'];
+    const NAMES = ['approve', 'reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory', 'reins_find_playbook'];
     const serverWith = async (onTool?: (name: string, args: unknown) => Promise<string>) => {
       const s = await startHookServer({ cwd: '.', nonce: 'n', pendingCards: () => [], onEvent: () => {},
         policy: () => ({ mode: 'write', guards: [], allowShell: true }), onApprove: async () => ({ behavior: 'allow' }), ...(onTool ? { onTool } : {}) });
@@ -97,6 +97,24 @@ describe('approval MCP server', () => {
         expect(t.description).not.toMatch(/—/);
       }
       expect(tools[1].inputSchema.properties.tasks.items.additionalProperties).toBe(false);
+    });
+
+    it('reins_memory says to put a turn\'s changes in one call; the find tool takes a query and has the spec words', async () => {
+      const s = await serverWith();
+      const tools = (await open(s.approveUrl, true)('tools/list', {})).result.tools;
+      const by = (n: string) => tools.find((t: any) => t.name === n);
+      expect(by('reins_memory').description.endsWith('Put all of a turn\'s changes in one call.')).toBe(true);
+      expect(by('reins_run_playbook').description).toBe('Run a playbook by its id, from your instructions or from reins_find_playbook. It starts when you end your turn.');
+      expect(by('reins_find_playbook').description).toBe('Find saved playbooks and Reins templates by what they do. Give a few words about the job. Returns the best matches with id, what it does and what it needs; run one with reins_run_playbook.');
+      expect(by('reins_find_playbook').inputSchema.required).toEqual(['query']);
+      expect(Object.keys(by('reins_find_playbook').inputSchema.properties)).toEqual(['query']);
+    });
+
+    it('a find call posts to /tool/ like the others', async () => {
+      const calls: Array<[string, unknown]> = [];
+      const s = await serverWith(async (n, a) => { calls.push([n, a]); return 'found'; });
+      expect(text(await open(s.approveUrl, true)('tools/call', { name: 'reins_find_playbook', arguments: { query: 'add route' } }))).toBe('found');
+      expect(calls).toEqual([['reins_find_playbook', { query: 'add route' }]]);
     });
 
     it('tools/call posts { name, arguments } to /tool/<token> and answers the text', async () => {

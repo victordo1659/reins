@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  TEMPLATE_NAME, checkTasks, contextOf, costLine, playbookLookup, playbooksLine, saveCheck,
+  TEMPLATE_NAME, checkTasks, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, playbookFile, saveCheck, stepsIn,
   NAME_TAKEN_WORDS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
   type Playbook,
 } from '../src/agent-tools.js';
@@ -139,16 +139,25 @@ describe('playbooks', () => {
   const saved = [t('mine'), t('mine-big', { usd: 6 })];
 
   it('lists the ones that work, leaving out broken, unmet needs and over budget', () => {
-    expect(playbooksLine(templates, saved, 2, true)).toBe('Playbooks you can run here: template-fix-tests, template-small, mine.');
-    expect(playbooksLine(templates, saved, 2, false)).toBe('Playbooks you can run here: template-small, mine.');
+    expect(playbooksLine(templates, saved, 2, true)).toBe('Playbooks you can run here: mine, template-fix-tests, template-small.');
+    expect(playbooksLine(templates, saved, 2, false)).toBe('Playbooks you can run here: mine, template-small.');
   });
-  it('with no chat cap every budget fits', () => {
-    expect(playbooksLine(templates, saved, undefined)).toBe('Playbooks you can run here: template-fix-tests, template-big, template-small, mine, mine-big.');
+  it('with no chat cap every budget fits, saved before templates', () => {
+    expect(playbooksLine(templates, saved, undefined)).toBe('Playbooks you can run here: mine, mine-big, template-fix-tests, template-big, template-small.');
+  });
+  it('names every playbook with what it is for, saved first, while the line fits 1 KB; the rest are counted', () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => t(`pb-${i}`, { purpose: `Do job ${i}.` }));
+    expect(playbooksLine(twelve.slice(0, 4), twelve.slice(4), undefined)).toBe(
+      'Playbooks you can run here: pb-4 (Do job 4), pb-5 (Do job 5), pb-6 (Do job 6), pb-7 (Do job 7), pb-8 (Do job 8), pb-9 (Do job 9), pb-10 (Do job 10), pb-11 (Do job 11), pb-0 (Do job 0), pb-1 (Do job 1), pb-2 (Do job 2), pb-3 (Do job 3).');
+    const many = Array.from({ length: 40 }, (_, i) => t(`playbook-${i}`, { purpose: 'x'.repeat(60) }));
+    const line = playbooksLine([], many, undefined);
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(1024);
+    expect(line).toMatch(/\(and \d+ more: reins_find_playbook finds them by words\)\.$/);
   });
   it('is empty when nothing fits, and cut to 1 KB', () => {
     expect(playbooksLine([], [], undefined)).toBe('');
-    const many = Array.from({ length: 300 }, (_, i) => t(`playbook-number-${i}`));
-    const line = playbooksLine(many, [], undefined);
+    const long = Array.from({ length: 5 }, (_, i) => t(`${'p'.repeat(250)}-${i}`));
+    const line = playbooksLine(long, [], undefined);
     expect(Buffer.byteLength(line)).toBeLessThanOrEqual(1024);
     expect(line.endsWith('.')).toBe(true);
   });
@@ -158,8 +167,9 @@ describe('playbooks', () => {
     expect(playbookLookup('template-small', o)).toEqual({ entry: templates[3] });
     expect(playbookLookup('mine', o)).toEqual({ entry: saved[0] });
   });
-  it('refuses an unknown name with the current ids', () => {
-    expect(playbookLookup('nope', o)).toEqual({ refused: unknownPlaybookWords('nope', ['template-fix-tests', 'template-small', 'mine']) });
+  it('refuses an unknown name and points at reins_find_playbook, with no id list', () => {
+    expect(playbookLookup('nope', o)).toEqual({ refused: unknownPlaybookWords('nope') });
+    expect(unknownPlaybookWords('nope')).toBe('There is no playbook "nope". Call reins_find_playbook to find one.');
   });
   it('refuses a broken one with its words, and one that needs a check', () => {
     expect(playbookLookup('template-broken', o)).toEqual({ refused: 'This template has errors: x' });
@@ -168,6 +178,51 @@ describe('playbooks', () => {
   it('refuses a budget over the money left, and not when there is no cap', () => {
     expect(playbookLookup('template-big', o)).toEqual({ refused: capWords(2, 6) });
     expect(playbookLookup('template-big', { ...o, chatLeft: undefined })).toEqual({ entry: templates[2] });
+  });
+});
+
+describe('findPlaybooks', () => {
+  const t = (id: string, over: Partial<Playbook> = {}): Playbook => ({ id, label: id, ...over });
+  const run = (query: string, templates: Playbook[], workflows: Playbook[] = [], over: { chatLeft?: number; hasCheck?: boolean } = {}) =>
+    findPlaybooks(query, { templates, workflows, chatLeft: over.chatLeft, hasCheck: over.hasCheck ?? true });
+
+  it('matches by id, label and purpose words', () => {
+    const list = [t('add-endpoint', { label: 'Add endpoint', purpose: 'Add a route with a test.' }), t('fix-tests'), t('other', { label: 'Changelog helper', purpose: 'Write the release notes' })];
+    expect(run('endpoint', list)).toMatch(/^add-endpoint: /);
+    expect(run('changelog', list)).toMatch(/^other: /);
+    expect(run('release notes', list)).toMatch(/^other: /);
+    expect(run('FIX the TESTS!', list)).toMatch(/^fix-tests: /);
+  });
+  it('answers one line per match: id, purpose, needs, budget', () => {
+    expect(run('endpoint', [t('add-endpoint', { purpose: 'Add a route with a test.', needs: 'check', usd: 3 })])).toBe('add-endpoint: Add a route with a test. Needs: a test command. Budget: $3.');
+    expect(run('endpoint', [t('add-endpoint')])).toBe('add-endpoint: add-endpoint. Needs: nothing. Budget: none.');
+  });
+  it('never returns a broken one, a needs-check one with no check, or one over the money left', () => {
+    const list = [t('a-one', { broken: 'x' }), t('a-two', { needs: 'check' }), t('a-three', { usd: 9 }), t('a-four')];
+    expect(run('a', list, [], { chatLeft: 2, hasCheck: false })).not.toMatch(/a-one|a-two|a-three/);
+    expect(run('four', list, [], { chatLeft: 2, hasCheck: false })).toMatch(/^a-four: /);
+    expect(run('one', list, [], { chatLeft: 2, hasCheck: false })).toMatch(/^No playbook matches/);
+    expect(run('two', list, [], { chatLeft: 2, hasCheck: false })).toMatch(/^No playbook matches/);
+    expect(run('three', list, [], { chatLeft: 2, hasCheck: false })).toMatch(/^No playbook matches/);
+  });
+  it('the best score first, ties in list order (saved, then templates, as the prompt line)', () => {
+    const lines = run('add test', [t('x-add'), t('y-add-test'), t('z-add')], [t('w-test')]).split('\n');
+    expect(lines.map((l) => l.split(':')[0])).toEqual(['y-add-test', 'w-test', 'x-add', 'z-add']);
+  });
+  it('7 matches give 5 lines and "2 more match"', () => {
+    const seven = Array.from({ length: 7 }, (_, i) => t(`job-${i}`));
+    const lines = run('job', seven).split('\n');
+    expect(lines).toHaveLength(6);
+    expect(lines.slice(0, 5).map((l) => l.split(':')[0])).toEqual(['job-0', 'job-1', 'job-2', 'job-3', 'job-4']);
+    expect(lines[5]).toBe('2 more match; use more words.');
+  });
+  it('no match gives the no-match words, the query cut to 60', () => {
+    expect(run('nothing here', [t('a')])).toBe('No playbook matches "nothing here". Do the job in this chat.');
+    expect(run('x'.repeat(100), [t('a')])).toBe(`No playbook matches "${'x'.repeat(60)}". Do the job in this chat.`);
+    expect(run('', [t('a')])).toMatch(/^No playbook matches/);
+  });
+  it('a path-like query is only words', () => {
+    expect(run('../../etc', [t('add-endpoint')])).toBe('No playbook matches "../../etc". Do the job in this chat.');
   });
 });
 
@@ -194,7 +249,30 @@ describe('saveCheck', () => {
     expect((bad as { refused: string }).refused.startsWith('Not saved: ')).toBe(true);
     expect(saveCheck('ok', good, redactor)).toEqual({});
   });
+  it('playbookFile wraps plain Markdown into a one-phase playbook that loads, and keeps a whole file as it is', () => {
+    const text = 'Add a REST endpoint with a test and a changelog line.\n\n1. Add the route in src/app.js.\n2. Add a test, run npm test.';
+    const file = playbookFile('add-endpoint', text);
+    expect(file.startsWith('---\nreins: 1\nname: add-endpoint\n')).toBe(true);
+    expect(file).toContain('> Add a REST endpoint with a test and a changelog line.\n>\n> 1. Add the route in src/app.js.');
+    expect(saveCheck('add-endpoint', file, { has: () => false })).toEqual({});
+    expect(saveCheck('add-endpoint', text, { has: () => false }).refused).toBeDefined();   // the plain text alone is not a playbook
+    const whole = '---\nreins: 1\nname: x\nalways: []\n---\n\n## phase go\n> do it\n';
+    expect(playbookFile('x', whole)).toBe(whole);
+  });
   it('has the name-taken words', () => {
     expect(NAME_TAKEN_WORDS).toBe('A playbook with that name already exists.');
+  });
+});
+
+describe('playbook steps', () => {
+  it('stepsIn reads the prompt lines; the find answer carries the top match\'s steps', () => {
+    const file = '---\nreins: 1\nname: add-endpoint\nalways: []\n---\n\n## phase do\n> Add a REST endpoint.\n>\n> 1. Route in src/app.js.\n';
+    const steps = stepsIn(file);
+    expect(steps).toBe('Add a REST endpoint.\n\n1. Route in src/app.js.');
+    const out = findPlaybooks('add an endpoint', { templates: [], workflows: [{ id: 'add-endpoint', purpose: 'Add a REST endpoint.', steps }], chatLeft: undefined, hasCheck: true });
+    expect(out).toContain('Steps of add-endpoint (follow them in this chat, or run it as a run with reins_run_playbook):\nAdd a REST endpoint.');
+    expect(stepsIn('> ' + 'x'.repeat(2100))!.endsWith(' (cut)')).toBe(true);
+    const none = findPlaybooks('add an endpoint', { templates: [], workflows: [{ id: 'add-endpoint', purpose: 'Add a REST endpoint.' }], chatLeft: undefined, hasCheck: true });
+    expect(none).not.toContain('Steps of');
   });
 });

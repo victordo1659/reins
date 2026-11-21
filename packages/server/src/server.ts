@@ -4,7 +4,7 @@ import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { printWorkflow, type EngineProbe, type Workflow } from '@reins/core';
+import { parseWorkflow, printWorkflow, type EngineProbe, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
@@ -40,7 +40,7 @@ import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { TEMPLATE_NAME, type Playbook } from './agent-tools.js';
+import { TEMPLATE_NAME, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, draftsRefusal, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
@@ -112,7 +112,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'engine.allowTools'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
@@ -136,7 +136,7 @@ const str = (v: unknown): v is string => typeof v === 'string';
 const isTags = (v: unknown): v is Tag[] =>
   Array.isArray(v) && v.every((t) => typeof t === 'object' && t !== null && str(t.tag) && (t.arg === undefined || str(t.arg)));
 
-interface Ctx { store: Store; describe: DescribeModel; describeEffort: DescribeEffort; installed: (provider: string) => boolean }
+interface Ctx { store: Store; describe: DescribeModel; describeEffort: DescribeEffort; installed: (provider: string) => boolean; warm: (s: Session) => Ack }
 const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise<Reply>> = {
   message: (s, b) => {
     const tags = b.tags ?? [];
@@ -184,6 +184,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
       ...(str(effort) ? { effort, effortLabel: level!.label } : {}),
     }));
   },
+  warm: (s, _b, c) => fromAck(c.warm(s)),
   compress: (s) => fromAck(s.compress()),
   run: (s, b) => (str(b.path) && b.path ? fromAck(s.runFile(b.path)) : fail(400, 'path must be a non-empty string.')),
   resume: (s, b) => (str(b.runId) && b.runId ? fromAck(s.resume(b.runId)) : fail(400, 'runId must be a non-empty string.')),
@@ -265,6 +266,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const list = (p: ProviderView) => listModels(p, catalogOf(p), readSetting(o.store, 'pickerLimit'), live.ids(p.id));
   const token = randomBytes(32).toString('hex');
   const sessions = new Map<string, Session>();
+  // One warm process: the chat warmed last. Warming another chat drops this one's engine if no turn has used it.
+  let warmed: string | undefined;
+  const warmOne = (s: Session): Ack => {
+    if (warmed !== undefined && warmed !== s.id) void sessions.get(warmed)?.coolIfUnused();
+    warmed = s.id;
+    return s.warm();
+  };
   const subs = new Set<(row: LogRow) => void>();
   // The streams open now (the app, a CLI): `subs` always holds the server's own wave-lane subscriber, so it cannot be the count.
   let watchers = 0;
@@ -281,7 +289,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { listed: !!found, label: found?.label ?? id };
   };
   // The settings are read when a turn starts, so a change in Settings counts from the next reply.
-  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); } };
+  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get allowTools() { return readSetting(o.store, 'engine.allowTools'); } };
   // What Settings > Providers acts on. `send` is the one function that attaches a key; Test connection uses nothing else.
   const modEnv = () => ({
     home: o.dir, catalogDir: o.catalogDir ?? CATALOG_DIR, mods, consent: consentStore, send: o.send ?? sender.send!, env: o.env ?? process.env, redact: sender.redact!,
@@ -431,6 +439,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   }
   deps.toolWords = (provider, tool, input) => toolWords(wordSources, provider, tool, input, { redact });
   // The agent's tools (W13): what a chat needs of the server, as closures. Not given to a parallel task's session (the session checks `fenced`).
+  /** What a playbook does, in one line of at most 160 characters: its `task`, else its first prompt line. */
+  const purposeIn = (text: string): string | undefined => {
+    const line = parseWorkflow(text).workflow?.task ?? /^> (.*)$/m.exec(text)?.[1];
+    return line?.replace(/\s+/g, ' ').trim().slice(0, 160) || undefined;
+  };
   const usdIn = (text: string) => { const m = /budget:\s*\{[^}]*\busd:\s*([0-9.]+)/.exec(text); return m ? Number(m[1]) : undefined; };
   const runById = (rid: string) => o.store.listParallel().find((r) => r.id === rid);
   deps.agentTools = {
@@ -447,16 +460,19 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     templates: () => listTemplates(mods).map((t): Playbook => {
       const text = templateText(mods, t.id);
       const usd = 'text' in text ? usdIn(text.text) : undefined;
-      return { id: t.id, label: t.label, ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}) };
+      const purpose = t.description.replace(/\s+/g, ' ').trim().slice(0, 160);
+      return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}) };
     }),
     templateText: (tid) => templateText(mods, tid),
     workflows: (cwd) => {
       const list = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string; diagnostics: Array<{ severity: string; message: string }> }> }).workflows ?? [];
       return list.map((w) => {
         let usd: number | undefined;
-        try { usd = usdIn(fs.readFileSync(w.path, 'utf8')); } catch { /* unreadable: no budget known */ }
+        let purpose: string | undefined;
+        let steps: string | undefined;
+        try { const text = fs.readFileSync(w.path, 'utf8'); usd = usdIn(text); purpose = purposeIn(text); steps = stepsIn(text); } catch { /* unreadable: no budget known */ }
         const bad = w.diagnostics.find((d) => d.severity === 'error')?.message;
-        return { id: w.name, path: w.path, ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), ...(steps ? { steps } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
       });
     },
     writeWorkflow: (cwd, file, text) => writeWorkflow(cwd, o.dir, file, text, true, o.redactor?.has),
@@ -1291,14 +1307,14 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok({
         'restore.on': readSetting(o.store, 'restore.on'), 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip,
         'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
-        chatCapUsd: readSetting(o.store, 'chatCapUsd'),
+        chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'engine.allowTools': readSetting(o.store, 'engine.allowTools'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
       const r = await parse(req);
       if ('fail' in r) return r.fail;
       const { key, value } = r.b as { key?: unknown; value?: unknown };
-      if (!str(key) || !(RESTORE_KEYS as readonly string[]).includes(key)) return fail(400, 'key must be a restore point or check setting.');
+      if (!str(key) || !(RESTORE_KEYS as readonly string[]).includes(key)) return fail(400, 'key must be a known setting.');
       const range = RESTORE_RANGES[key];
       const inRange = !range || (typeof value === 'number' && Number.isInteger(value) && value >= range[0] && value <= range[1]);
       if (!inRange || !SETTINGS[key as keyof typeof SETTINGS].valid(value)) return fail(400, `${key} does not take that value.`);
@@ -1466,7 +1482,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (req.method === 'POST' && m[2] === 'message') { memory?.warm(cwd); void drafts.tidy(cwd, { auto: true }).catch(() => undefined); }
       if (req.method === 'POST' && Object.hasOwn(actions, m[2]!)) {
         const r = await parse(req);
-        return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed });
+        return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne });
       }
     }
     return fail(404, 'Not found.');

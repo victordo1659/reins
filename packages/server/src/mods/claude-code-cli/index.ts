@@ -19,9 +19,19 @@ function readToolWords(): Record<string, string> | undefined {
   } catch { return undefined; }
 }
 
+/** The Claude Code tools Reins turns off (the data file next to this one). A missing or bad file is no list. */
+function readDisallowed(): string[] {
+  try {
+    const t: unknown = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./cli.json', import.meta.url)), 'utf8'));
+    const l = (t as { disallowedTools?: unknown } | null)?.disallowedTools;
+    return Array.isArray(l) ? l.filter((n): n is string => typeof n === 'string') : [];
+  } catch { return []; }
+}
+
 /** The protocol of the Claude Code CLI. The environment comes from the host, never from `process.env` (spec S2). */
 export default function activate(api: Pick<ModApi, 'env' | 'registerProtocol'>): void {
   const toolWords = readToolWords();
+  const disallowedTools = readDisallowed();
   api.registerProtocol({
     id: 'claude-code-cli',
     conversation: 'own',
@@ -36,6 +46,7 @@ export default function activate(api: Pick<ModApi, 'env' | 'registerProtocol'>):
       ...(host.beforeTool ? { beforeTool: host.beforeTool } : {}),
       ...(host.hostConfig ? { hostConfig: host.hostConfig } : {}),
       ...(p.lean ? { lean: p.lean } : {}),
+      disallowedTools, allowTools: host.settings?.allowTools ?? [],
     }),
     probe: (_p, host) => probeClaude(findClaude(host.env)?.path ?? '', host.helperEnv),
     folderTrust: (cwd): FolderTrust | undefined => {

@@ -1,1 +1,1 @@
-If the job is in clear steps and one of the playbooks listed for you fits it (for example fix failing tests, or add a feature test first), call `reins_run_playbook` with its name.
+Before you start a job, check the saved playbooks: the line below names a few, and reins_find_playbook finds any of them by words (it never asks the user). If one fits, follow its steps in this chat; call reins_run_playbook with its id only when it has several phases or should run as a watched run.

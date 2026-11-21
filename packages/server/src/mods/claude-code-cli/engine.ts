@@ -31,6 +31,10 @@ export interface ClaudeConfig {
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   /** What the host adds to the settings and MCP config of a session (none: today's files). */
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
+  /** The tools Reins turns off in every session (cli.json). */
+  disallowedTools?: string[];
+  /** Names the user turns back on: taken out of `disallowedTools` only, never out of the backend's own list. */
+  allowTools?: string[];
   /** The provider's arguments for a lean call (a background call: `OpenOptions.lean`). */
   lean?: LeanArg[];
   /** How long an interrupt may take before the process tree is killed (plan: 10 s). */
@@ -45,8 +49,8 @@ const COST_ACROSS_RESUME: 'cumulative' | 'per-process' = 'cumulative';
 const WINDOWS: Record<string, number> = {};
 // PreToolUse only needs the tools that write; Windows names its shell tool PowerShell.
 const GUARDED_TOOLS = [...WRITE_TOOLS, ...SHELL_TOOLS].join('|');
-// The four Reins agent tools, as Claude names them; the group is the bare name the session reads.
-const AGENT_TOOL = /^mcp__reins__(reins_parallel|reins_run_playbook|reins_save_playbook|reins_memory)$/;
+// The Reins agent tools, as Claude names them; the group is the bare name the session reads.
+const AGENT_TOOL = /^mcp__reins__(reins_\w+)$/;
 // Run mcp.ts from source under tests and mcp.js from dist; Node runs either directly.
 const MCP_SCRIPT = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './mcp.ts' : './mcp.js', import.meta.url));
 
@@ -164,7 +168,8 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
       PostToolUse: [{ hooks: [hook] }],
     },
     // The approve URL (and its token) goes in env, not on the command line.
-    mcpServers: { reins: { command: process.execPath, args: [MCP_SCRIPT], env: { REINS_APPROVE_URL: hooks.approveUrl, ...(opts.onAgentTool && !opts.lean ? { REINS_AGENT_TOOLS: '1' } : {}) } } },
+    // alwaysLoad: Claude Code defers MCP tools behind its ToolSearch; the few Reins tools are loaded from the start.
+    mcpServers: { reins: { command: process.execPath, args: [MCP_SCRIPT], alwaysLoad: true, env: { REINS_APPROVE_URL: hooks.approveUrl, ...(opts.onAgentTool && !opts.lean ? { REINS_AGENT_TOOLS: '1' } : {}) } } },
   }, extra);
   fs.writeFileSync(settingsFile, JSON.stringify({ hooks: files.hooks }));
   const mcpFile = path.join(dir, 'mcp.json');
@@ -172,6 +177,10 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
   const noteFile = path.join(dir, 'reins-card-note.md');
   // Trust note, guidance, the backend's guidance, then the memory block (never in a lean call).
   fs.writeFileSync(noteFile, [trustNote(nonce), opts.guidance, files.guidance, opts.lean ? undefined : opts.memory].filter(Boolean).join('\n\n'));
+
+  // Our list less what the user turned back on, then the backend's names: a put-back never lifts a name the backend hides.
+  const back = new Set(cfg.allowTools);
+  const disallowed = [...new Set([...(cfg.disallowedTools ?? []).filter((n) => !back.has(n)), ...(files.disallowedTools ?? [])])];
 
   const args = [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
@@ -188,7 +197,7 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
     ...(opts.maxUsd !== undefined ? ['--max-budget-usd', String(opts.maxUsd)] : []),
     ...lean,
     // One argument: the flag is variadic, so a separate value list would swallow the next flag.
-    ...(files.disallowedTools?.length ? [`--disallowedTools=${files.disallowedTools.join(',')}`] : []),
+    ...(disallowed.length ? [`--disallowedTools=${disallowed.join(',')}`] : []),
     // Without it the stream's thinking blocks are empty (CLI 2.1.293: hidden flag).
     '--thinking-display', 'summarized',
   ];

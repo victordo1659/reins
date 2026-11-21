@@ -176,7 +176,7 @@ describe.skipIf(!git)('restore routes (real git)', () => {
   it('13: restore settings: the 7 defaults, 0 days refused, 30 days kept', async () => {
     const { w } = await world();
     const got = await w.api('GET', '/api/restore/settings');
-    expect(got.json).toEqual({ 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/'], 'check.afterJob': true, 'check.timeoutMs': 600000, chatCapUsd: 0 });
+    expect(got.json).toEqual({ 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/'], 'check.afterJob': true, 'engine.allowTools': [], 'check.timeoutMs': 600000, chatCapUsd: 0 });
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'restore.keepDays', value: 0 } })).status).toBe(400);
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'restore.keepDays', value: 30 } })).status).toBe(200);
     expect((await w.api('GET', '/api/restore/settings')).json['restore.keepDays']).toBe(30);
