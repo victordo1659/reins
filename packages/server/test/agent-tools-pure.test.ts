@@ -145,10 +145,14 @@ describe('playbooks', () => {
   it('with no chat cap every budget fits, saved before templates', () => {
     expect(playbooksLine(templates, saved, undefined)).toBe('Playbooks you can run here: mine, mine-big, template-fix-tests, template-big, template-small.');
   });
-  it('names 5 of 12 and says how many more, so the line does not grow with the library', () => {
-    const twelve = Array.from({ length: 12 }, (_, i) => t(`pb-${i}`));
+  it('names every playbook with what it is for, saved first, while the line fits 1 KB; the rest are counted', () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => t(`pb-${i}`, { purpose: `Do job ${i}.` }));
     expect(playbooksLine(twelve.slice(0, 4), twelve.slice(4), undefined)).toBe(
-      'Playbooks you can run here: pb-4, pb-5, pb-6, pb-7, pb-8 (and 7 more: reins_find_playbook finds them by words).');
+      'Playbooks you can run here: pb-4 (Do job 4), pb-5 (Do job 5), pb-6 (Do job 6), pb-7 (Do job 7), pb-8 (Do job 8), pb-9 (Do job 9), pb-10 (Do job 10), pb-11 (Do job 11), pb-0 (Do job 0), pb-1 (Do job 1), pb-2 (Do job 2), pb-3 (Do job 3).');
+    const many = Array.from({ length: 40 }, (_, i) => t(`playbook-${i}`, { purpose: 'x'.repeat(60) }));
+    const line = playbooksLine([], many, undefined);
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(1024);
+    expect(line).toMatch(/\(and \d+ more: reins_find_playbook finds them by words\)\.$/);
   });
   it('is empty when nothing fits, and cut to 1 KB', () => {
     expect(playbooksLine([], [], undefined)).toBe('');

@@ -133,7 +133,7 @@ export function playbookLookup(name: string, o: { templates: Playbook[]; workflo
 }
 
 const LINE_BYTES = 1024;
-const LINE_NAMES = 5;   // how many the line names, not a limit on the library
+const LINE_PURPOSE = 60;   // each entry says what it is for, like a skill list (W15 benchmark: ids alone, five at most, and 8 saved decoys hid the one that fit)
 const HINT_ROOM = 80;   // bytes kept free for ` (and N more: reins_find_playbook finds them by words).`
 const FIND_MATCHES = 5;
 
@@ -143,9 +143,11 @@ export function playbooksLine(templates: Playbook[], workflows: Playbook[], chat
   const ok = [...workflows, ...templates].filter((p) => usable(p, chatLeft, hasCheck));
   let line = '';
   let named = 0;
-  for (const p of ok.slice(0, LINE_NAMES)) {
-    const next = line ? `${line}, ${p.id}` : p.id;
-    if (Buffer.byteLength(head + next + HINT_ROOM) > LINE_BYTES) break;
+  for (const p of ok) {
+    const what = (p.purpose ?? '').replace(/\.$/, '').slice(0, LINE_PURPOSE);
+    const entry = what ? `${p.id} (${what})` : p.id;
+    const next = line ? `${line}, ${entry}` : entry;
+    if (Buffer.byteLength(head + next) + HINT_ROOM > LINE_BYTES) break;   // a number, not text: `+ HINT_ROOM` on the string kept no room
     line = next;
     named++;
   }
