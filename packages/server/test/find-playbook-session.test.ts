@@ -34,6 +34,7 @@ async function world(scripts: ScriptedTurn[][], o: { auto?: boolean; files?: Rec
   closers.push(() => { try { store.close(); } catch { /* closed */ } });
   const engines: FakeEngine[] = [];
   const results: string[] = [];
+  const sent: string[] = [];
   const queue = [...scripts];
   const srv = await startServer({
     store, dir, probe: async () => PROBE, machine: idleMachine,
@@ -44,7 +45,7 @@ async function world(scripts: ScriptedTurn[][], o: { auto?: boolean; files?: Rec
         id: 'fake', probe: () => f.probe(),
         open: async (opts) => {
           const s = await f.open({ ...opts, onApprove });
-          return { ...s, turn: async (t) => { const r = await s.turn(t); for (const e of r.events ?? []) if (e.type === 'tool_result') results.push(String(e.output)); return r; } };
+          return { ...s, turn: async (t) => { sent.push(t); const r = await s.turn(t); for (const e of r.events ?? []) if (e.type === 'tool_result') results.push(String(e.output)); return r; } };
         },
       };
     },
@@ -59,7 +60,7 @@ async function world(scripts: ScriptedTurn[][], o: { auto?: boolean; files?: Rec
     expect((await api('POST', `/api/sessions/${id}/message`, { text })).status).toBe(200);
     await until(() => rows('turn_ended').length > n && rows().at(-1)?.type === 'status', 30_000);
   };
-  return { rows, say, results, engines };
+  return { rows, say, results, engines, sent };
 }
 
 describe('reins_find_playbook through a chat', () => {
@@ -119,5 +120,20 @@ describe('under a parallel fence', () => {
     await s.idle();
     const d = await made[0]!.onApprove({ tool: 'mcp__reins__reins_find_playbook', input: { query: 'x' }, agent: 'reins_find_playbook' });
     expect(d).toEqual({ behavior: 'deny', message: DENY_MCP.slice(2) });
+  });
+});
+
+describe('a saved playbook that fits the message', () => {
+  it('goes with the message once per chat, with a note row; a message it does not fit goes alone', async () => {
+    const files = { '.reins/workflows/add-endpoint.reins.md': `${FRONT('task: Add a REST endpoint with a test and a changelog line\n')}## phase do\n> 1. Route in src/app.js.\n> 2. Test and changelog.\n` };
+    const w = await world([[{ text: 'ok' }, { text: 'ok' }, { text: 'ok' }]], { auto: true, files });
+    await w.say('Add a route listing empty columns, with a test and a changelog note.');
+    expect(w.sent[0]).toMatch(/^A saved playbook may fit this job: add-endpoint\./);
+    expect(w.sent[0]).toContain('1. Route in src/app.js.\n2. Test and changelog.\n\n---\n\nAdd a route listing empty columns');
+    expect(w.rows('note').map((r) => (r.data as { text: string }).text)).toContain('Saved playbook add-endpoint fits this message: its steps were sent with it.');
+    await w.say('Another endpoint, with a test and a changelog line.');
+    expect(w.sent[1]).toBe('Another endpoint, with a test and a changelog line.');   // once per chat
+    await w.say('what is the weather');
+    expect(w.sent[2]).toBe('what is the weather');
   });
 });

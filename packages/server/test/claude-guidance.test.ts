@@ -25,13 +25,13 @@ async function open(turns: FakeTurn[], opts: { guidance?: string; onAgentTool?: 
 }
 
 describe('the guidance file', () => {
-  it('holds the guidance after the card note, with a blank line between', async () => {
+  it('holds the guidance before the card note (the note\'s code changes every chat; the cache keeps what comes before it), with a blank line between', async () => {
     const { s, entry } = await open([], { guidance: 'GUIDE LINE ONE\n\nGUIDE LINE TWO' });
     const note: string = entry('args').note;
     await s.close();
-    expect(note.endsWith('\n\nGUIDE LINE ONE\n\nGUIDE LINE TWO')).toBe(true);
+    expect(note.startsWith('GUIDE LINE ONE\n\nGUIDE LINE TWO\n\n')).toBe(true);
     expect(note.indexOf('[REINS CARD')).toBeGreaterThanOrEqual(0);
-    expect(note.indexOf('[REINS CARD')).toBeLessThan(note.indexOf('GUIDE LINE ONE'));
+    expect(note.indexOf('[REINS CARD')).toBeGreaterThan(note.indexOf('GUIDE LINE TWO'));
   });
 
   it('with no guidance the file is the card note alone', async () => {

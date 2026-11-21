@@ -24,14 +24,14 @@ async function open(turns: FakeTurn[], opts: { guidance?: string; memory?: strin
 }
 
 describe('the note file', () => {
-  it('is trust note, guidance, the backend guidance, then the memory block, with blank lines between', async () => {
+  it('is guidance, the backend guidance, the memory block, then the trust note (its code changes every chat), with blank lines between', async () => {
     const { s, entry } = await open([], { guidance: 'GUIDE', memory: '## Memory\nMEM' }, { guidance: 'BACKEND GUIDE' });
     const note: string = entry('args').note;
     await s.close();
-    const at = ['[REINS CARD', 'GUIDE\n\nBACKEND GUIDE', '## Memory\nMEM'].map((x) => note.indexOf(x));
+    const at = ['GUIDE\n\nBACKEND GUIDE', '## Memory\nMEM', '[REINS CARD'].map((x) => note.indexOf(x));
     expect(at.every((i) => i >= 0)).toBe(true);
     expect(at).toEqual([...at].sort((a, b) => a - b));
-    expect(note.endsWith('GUIDE\n\nBACKEND GUIDE\n\n## Memory\nMEM')).toBe(true);
+    expect(note.startsWith('GUIDE\n\nBACKEND GUIDE\n\n## Memory\nMEM\n\n## Reins cards')).toBe(true);
   });
 
   it('a lean open gets no memory block', async () => {
