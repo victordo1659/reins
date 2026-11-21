@@ -46,7 +46,6 @@ describe('the claude mods', () => {
       ['check-go', 'check', 'bundled', []],
       ['check-npm', 'check', 'bundled', []],
       ['check-pytest', 'check', 'bundled', []],
-      ['extract-default', 'extract', 'bundled', []],
       ['guidance-claude-code', 'guidance', 'bundled', []],
       ['memory-knowl', 'memory', 'bundled', []],
       ['anthropic-messages', 'protocol', 'bundled', []],

@@ -22,7 +22,6 @@ const MEMORY_FILES = [
   'packages/server/src/drafts.ts',
   'packages/server/src/curator.ts',
   'packages/server/src/run-draft.ts',
-  'packages/app/src/PreferencesTab.tsx',
   'packages/app/src/DraftPlaybook.tsx',
   'packages/app/src/rows/draft.tsx',
   'packages/server/src/chat-draft.ts',
@@ -30,13 +29,13 @@ const MEMORY_FILES = [
   'packages/app/src/StartPanel.tsx',
   'packages/server/src/extract.ts',
   'packages/server/src/auto-jobs.ts',
-  'packages/server/src/auto-memory.ts',
+  'packages/server/src/memory-files.ts',
   'packages/app/src/rows/auto.tsx',
 ];
 
 // Exact trimmed text per line; a stale entry fails.
 const ALLOW: Array<{ file: string; text: string; reason: string }> = [
-  { file: 'packages/server/src/parallel-run.ts', text: "const IGNORED_BUT_NEEDED = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'KNOWL.md'];", reason: 'a file name copied into every task worktree' },
+  { file: 'packages/server/src/parallel-run.ts', text: "const IGNORED_BUT_NEEDED = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'KNOWL.md', '.reins/MEMORY.md'];", reason: 'a file name copied into every task worktree' },
   {
     file: 'packages/server/src/run-cli.ts',
     text: `say(\`cards: live delivered \${r.liveCardsDelivered}, auto fired \${r.autoCardsFired} ${MIDDLE_DOT} verify \${r.verifyResults.passed} pass / \${r.verifyResults.failed} fail\${r.knowlRecalls || r.knowlStores || r.knowlSkipped ? \` ${MIDDLE_DOT} Knowl \${r.knowlRecalls} recalls, \${r.knowlStores} stores\${r.knowlSkipped ? \`, \${r.knowlSkipped} skipped\` : ''}\` : ''}\`);`,

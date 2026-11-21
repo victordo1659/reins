@@ -45,12 +45,12 @@ const COST_ACROSS_RESUME: 'cumulative' | 'per-process' = 'cumulative';
 const WINDOWS: Record<string, number> = {};
 // PreToolUse only needs the tools that write; Windows names its shell tool PowerShell.
 const GUARDED_TOOLS = [...WRITE_TOOLS, ...SHELL_TOOLS].join('|');
-// The three Reins agent tools, as Claude names them; the group is the bare name the session reads.
-const AGENT_TOOL = /^mcp__reins__(reins_parallel|reins_run_playbook|reins_save_playbook)$/;
+// The four Reins agent tools, as Claude names them; the group is the bare name the session reads.
+const AGENT_TOOL = /^mcp__reins__(reins_parallel|reins_run_playbook|reins_save_playbook|reins_memory)$/;
 // Run mcp.ts from source under tests and mcp.js from dist; Node runs either directly.
 const MCP_SCRIPT = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './mcp.ts' : './mcp.js', import.meta.url));
 
-type Files = { hooks: Record<string, unknown[]>; mcpServers: Record<string, unknown> };
+type Files = { hooks: Record<string, unknown[]>; mcpServers: Record<string, unknown>; disallowedTools?: string[]; guidance?: string };
 /** An entry of theirs we take: an `mcp_tool` hook, or a matcher group cut down to its `mcp_tool` hooks. A command hook would start the desktop app's GUI. */
 function mcpToolOnly(entry: unknown): unknown {
   const e = entry as { type?: unknown; hooks?: unknown } | null;
@@ -69,7 +69,11 @@ export function mergeHostConfig(ours: Files, theirs: HostConfig | undefined): Fi
     const kept = list.map(mcpToolOnly).filter((x) => x !== undefined);
     if (kept.length > 0) hooks[event] = [...(hooks[event] ?? []), ...kept];
   }
-  return { hooks, mcpServers: { ...theirs?.mcpServers, ...ours.mcpServers } };
+  return {
+    hooks, mcpServers: { ...theirs?.mcpServers, ...ours.mcpServers },
+    ...(theirs?.disallowedTools ? { disallowedTools: theirs.disallowedTools } : {}),
+    ...(theirs?.guidance ? { guidance: theirs.guidance } : {}),
+  };
 }
 
 /** The arguments of the entries whose flag `help` lists; or the `need` flags it lacks. Pure. */
@@ -166,7 +170,8 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
   const mcpFile = path.join(dir, 'mcp.json');
   fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: files.mcpServers }));
   const noteFile = path.join(dir, 'reins-card-note.md');
-  fs.writeFileSync(noteFile, opts.guidance ? `${trustNote(nonce)}\n\n${opts.guidance}` : trustNote(nonce));
+  // Trust note, guidance, the backend's guidance, then the memory block (never in a lean call).
+  fs.writeFileSync(noteFile, [trustNote(nonce), opts.guidance, files.guidance, opts.lean ? undefined : opts.memory].filter(Boolean).join('\n\n'));
 
   const args = [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
@@ -182,13 +187,15 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
     // The provider's own spending cap on this process (a subagent's room); 0 is a value.
     ...(opts.maxUsd !== undefined ? ['--max-budget-usd', String(opts.maxUsd)] : []),
     ...lean,
+    // One argument: the flag is variadic, so a separate value list would swallow the next flag.
+    ...(files.disallowedTools?.length ? [`--disallowedTools=${files.disallowedTools.join(',')}`] : []),
     // Without it the stream's thinking blocks are empty (CLI 2.1.293: hidden flag).
     '--thinking-display', 'summarized',
   ];
   const [cmd, cmdArgs] = claudeCommand(cfg.bin, args);
   // shell: false, always: through a shell or the npm shim an interrupt orphans claude.exe.
   const child = spawn(cmd, cmdArgs, {
-    cwd, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'],
+    cwd, shell: false, windowsHide: true, env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'],
   });
 
   let stderr = '';

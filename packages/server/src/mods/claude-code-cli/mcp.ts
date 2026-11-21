@@ -16,7 +16,7 @@ const TOOL = {
   },
 };
 
-// The three agent tools, listed only when REINS_AGENT_TOOLS=1. Written here, not imported: this file runs from source with Node built-ins only.
+// The four agent tools, listed only when REINS_AGENT_TOOLS=1. Written here, not imported: this file runs from source with Node built-ins only.
 const closed = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
 const AGENT_TOOLS = [
   {
@@ -42,6 +42,21 @@ const AGENT_TOOLS = [
     name: 'reins_save_playbook',
     description: 'Save a playbook for next time. Call it only after the user said yes.',
     inputSchema: closed({ name: { type: 'string', description: 'The playbook name.' }, text: { type: 'string', description: 'The whole playbook file.' } }, ['name', 'text']),
+  },
+  {
+    name: 'reins_memory',
+    description: 'Save to your memory files, which are in your instructions in every later chat. user: about the user, every project. project: this project. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. All changes apply together or none do.',
+    inputSchema: closed({
+      ops: {
+        type: 'array',
+        items: closed({
+          op: { type: 'string', enum: ['add', 'replace', 'remove'] },
+          target: { type: 'string', enum: ['user', 'project'] },
+          text: { type: 'string' },
+          old_text: { type: 'string' },
+        }, ['op', 'target']),
+      },
+    }, ['ops']),
   },
 ];
 const AGENT_TOOL_NAMES = new Set(AGENT_TOOLS.map((t) => t.name));

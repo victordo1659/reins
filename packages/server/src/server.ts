@@ -17,6 +17,7 @@ import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
 import type { LoadedMod, MemoryFactory, Mods, Protocol, ProviderManifest, Runner, SendWithKey } from './mods/types.js';
 import { activeMemory, createMemory, memoryHost } from './memory.js';
+import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath } from './memory-files.js';
 import { createDrafts } from './drafts.js';
 import type { DraftFail, DraftPatch, MemoryCost } from './growth-types.js';
 import type { ProviderStatus } from './run-checks.js';
@@ -49,9 +50,8 @@ import { detectCheck, movedPins, pinsFor, runCheck } from './check.js';
 import { createRestore } from './restore.js';
 import { apply as applyRestore, preview as previewRestore } from './restore-flow.js';
 import type { PointRow, ProjectCheck } from './safety-types.js';
-import { checkModsOf, extractModOf, fillTemplate, guidanceOf, listTemplates, templateText } from './templates.js';
+import { checkModsOf, fillTemplate, guidanceOf, listTemplates, templateText } from './templates.js';
 import { createAutoJobs } from './auto-jobs.js';
-import { createAutoMemory, type AutoMemory } from './auto-memory.js';
 import { createAutoSuggest } from './auto-suggest.js';
 import { toolWords, type WordSources } from './tool-words.js';
 import { TOOLS } from './loop/tools.js';
@@ -89,7 +89,7 @@ export interface ServerOptions {
   machine?: { read(): MachineSample };
   /** Memory. Absent: off (O3). 'mods': the memory mod in force. A function: a test's backend. */
   memory?: 'mods' | MemoryFactory;
-  /** W6: the automatic memory lanes (job notes, rules and facts). Absent: none (tests). Needs `memory`. */
+  /** W6: the automatic memory lanes (job notes and workflow suggestions). Absent: none (tests). Needs `memory`. */
   autoMemory?: boolean;
 }
 /** What holds a server open: chats at work (`running`, or `waiting` on a question) and the streams the app or a client has open. */
@@ -388,6 +388,31 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
   const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
+  // The memory files (W14): the block read at an engine open, the tool's batch, and the one-time move of old preferences into the project file.
+  const fileBudgets = () => { const c = readMemory(o.store); return { user: c.userTokens, project: c.projectTokens }; };
+  const fileGit = (cwd: string, args: string[]) => git(cwd, args, noSave);
+  deps.memoryFiles = {
+    block: (cwd) => readBlock({ dir: o.dir, cwd, redact, budgets: fileBudgets() }),
+    apply: (cwd, ops) => applyBatch({ dir: o.dir, cwd, ops, has: (s) => !!o.redactor?.has(s), budgets: fileBudgets(), hardCap: readMemory(o.store).hardCap, git: fileGit }),
+    move: async (cwd) => {
+      if (!memory) return undefined;
+      const file = projectPath(cwd);
+      try { fs.lstatSync(file); return undefined; } catch { /* no file yet: look at the old preferences */ }
+      const key = await memory.storeOf(cwd);
+      const done = `memory.moved.${createHash('sha256').update(key).digest('hex').slice(0, 12)}`;
+      if (o.store.getSetting(done) === true) return undefined;
+      const prefs = o.store.listPrefs(key, false);
+      if (prefs.length === 0) return undefined;
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        if (!under(norm(canon(path.dirname(file))), norm(canon(cwd)))) return undefined;   // a link that leads out of the folder
+        fs.writeFileSync(file, moveLines(prefs.map((p) => redact(p.text)), new Date().toISOString().slice(0, 10)), { flag: 'wx' });
+      } catch { return undefined; }
+      await ensureExclude(cwd, fileGit);
+      o.store.putSetting(done, true);
+      return `Moved ${prefs.length} preferences of this project into .reins/MEMORY.md; edit .reins/MEMORY.md to clean them.`;
+    },
+  };
   deps.drafts = drafts;
   deps.safety = safety;
   // The chat limit reaches Reins' own loop only for a model with a price (the loop refuses a limit it cannot hold).
@@ -397,17 +422,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return !!man && name !== undefined && !!priceOf(man, name);
   };
   // The lanes: built only when asked for and a memory service exists. Each pass is nobody's reply to wait for (`SessionDeps.auto`).
-  let said: AutoMemory | undefined;
   let lanes: AutoLane[] = [];
   if (o.autoMemory && memory) {
     const jobs = createAutoJobs({ store: o.store, memory, core: () => readMemory(o.store), red: redact });
-    said = createAutoMemory({
-      store: o.store, memory, core: () => readMemory(o.store), extractMod: () => extractModOf(mods), makeEngine: deps.makeEngine,
-      provider: (id) => mods.registry.get<LoadedMod>('provider', id)?.manifest as ProviderManifest | undefined,
-      allowed: (p) => asks(p) === undefined, home: o.dir, red: redact, has: (s) => !!o.redactor?.has(s),
-    });
     const suggest = createAutoSuggest({ store: o.store, drafts });
-    lanes = [jobs, said, suggest];
+    lanes = [jobs, suggest];
     deps.auto = { idle: (i) => { for (const l of lanes) l.idle(i); } };
   }
   deps.toolWords = (provider, tool, input) => toolWords(wordSources, provider, tool, input, { redact });
@@ -941,7 +960,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const NOTE_ID = /^[A-Za-z0-9_-]{1,80}$/;
   const ACTION_ID = /^[a-z][a-z0-9-]{0,39}$/;
   const DRAFT_ID = /^d_[0-9a-f]{8}$/;
-  const PREF_ID = /^p_[0-9a-f]{8}$/;
   const folded = (d: string): string => {
     let r = d;
     try { r = fs.realpathSync.native(d); } catch { /* a folder that is gone is compared as written */ }
@@ -971,6 +989,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   async function memoryApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
     if (req.method === 'GET' && p === '/api/memory/on') return ok({ on: !!memory?.on() });
     if (req.method === 'GET' && p === '/api/memory/cost') return ok(memory ? memoryCost() : { tokens: 0, sessions: 0, unpriced: 0 });
+    // The memory files' sizes: the profile always, the project's for an open folder. They need no backend.
+    if (req.method === 'GET' && p === '/api/memory/files') {
+      const cwd = url.searchParams.get('cwd');
+      if (cwd !== null && !isOpenFolder(cwd)) return fail(400, NOT_OPEN);
+      const b = readBlock({ dir: o.dir, cwd: cwd ?? o.dir, redact, budgets: fileBudgets() });
+      return ok({
+        user: { path: userPath(o.dir), ...b.sizes.user },
+        ...(cwd !== null ? { project: { path: projectPath(cwd), ...b.sizes.project } } : {}),
+        hardCap: readMemory(o.store).hardCap,
+      });
+    }
 
     if (!memory && req.method === 'GET' && p === '/api/memory/folder') return ok({});   // no memory, no question: the start panel asks on every chat
     if (!memory) return req.method === 'GET' && p === '/api/memory' ? ok({ on: false, backend: null, words: MEMORY_OFF, core: readMemory(o.store), settings: [], actions: [], lines: [] }) : fail(404, MEMORY_OFF);
@@ -979,23 +1008,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (req.method === 'GET' && p === '/api/memory') {
       if (asked !== null && !isOpenFolder(asked)) return fail(400, NOT_OPEN);
       return ok(await memory.view(asked ?? undefined, { lines: url.searchParams.get('lines') !== '0' }));
-    }
-    if (req.method === 'GET' && p === '/api/memory/preferences') {
-      if (!str(asked)) return fail(400, NOT_OPEN);
-      const r = await memory.prefs(asked, url.searchParams.get('hidden') === '1');
-      return 'error' in r ? fail(400, r.error) : ok({ preferences: r, max: 50 });
-    }
-    if (req.method === 'POST' && p === '/api/memory/preferences') {
-      const r = await parse(req);
-      if ('fail' in r) return r.fail;
-      const { cwd, text, from } = r.b as { cwd?: unknown; text?: unknown; from?: unknown };
-      if (!str(cwd)) return fail(400, NOT_OPEN);
-      if (!str(text)) return fail(400, 'text must be a string.');
-      if (o.redactor?.has(text)) return fail(400, KEY_IN_IDENTITY);
-      const f = isObject(from) && str(from.sessionId) && Number.isInteger(from.seq) ? { sessionId: from.sessionId, seq: from.seq as number } : undefined;
-      if (from !== undefined && !f) return fail(400, 'from must be { sessionId, seq }.');
-      const made = await memory.addPref(cwd, text, f);
-      return 'error' in made ? fail(400, made.error) : ok(made);
     }
     if (p === '/api/memory/folder' && req.method === 'GET') return isOpenFolder(asked) ? ok(await memory.folder(asked)) : fail(400, NOT_OPEN);
     if (p === '/api/memory/folder' && req.method === 'PUT') {
@@ -1006,26 +1018,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (answer !== 'yes' && answer !== 'no') return fail(400, "answer must be 'yes' or 'no'.");
       await memory.setFolder(cwd, answer);
       return ok();
-    }
-    const pref = /^\/api\/memory\/preferences\/([^/]+)(?:\/(hide))?$/.exec(p);
-    if (pref && (req.method === 'PUT' || req.method === 'POST')) {
-      if (!PREF_ID.test(pref[1]!)) return fail(400, 'id is not the id of a preference.');
-      const r = await parse(req);
-      if ('fail' in r) return r.fail;
-      const { cwd, text, hidden } = r.b as { cwd?: unknown; text?: unknown; hidden?: unknown };
-      if (!str(cwd)) return fail(400, NOT_OPEN);
-      // Words that say the preference is not in this store are a 404; any other refusal is a 400.
-      const words = (w: string | undefined): Reply => (w ? fail(/^No such/.test(w) ? 404 : 400, w) : ok());
-      if (req.method === 'PUT' && !pref[2]) {
-        if (!str(text)) return fail(400, 'text must be a string.');
-        if (o.redactor?.has(text)) return fail(400, KEY_IN_IDENTITY);
-        const e = await memory.editPref(cwd, pref[1]!, text);
-        return 'error' in e ? words(e.error) : ok(e);
-      }
-      if (req.method === 'POST' && pref[2] === 'hide') {
-        if (typeof hidden !== 'boolean') return fail(400, 'hidden must be true or false.');
-        return words(await memory.hidePref(cwd, pref[1]!, hidden));
-      }
     }
     if (req.method === 'POST' && p === '/api/memory/tidy') {
       const r = await parse(req);

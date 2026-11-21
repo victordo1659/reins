@@ -8,6 +8,7 @@ import {
   type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
+import { WORDS, type Change } from './memory-files.js';
 import { USD_EPSILON } from './loop/cost.js';
 import { spentOf } from './parallel.js';
 import { contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
@@ -123,6 +124,12 @@ export interface SessionDeps {
     templateText(id: string): { text: string; label: string; bundled: boolean } | { error: string };
     workflows(cwd: string): Array<Playbook & { path: string }>;
     writeWorkflow(cwd: string, file: string, text: string): { status: number; body: unknown };
+  };
+  /** W14: the two memory files. `block` is read once when a chat or a task engine opens; `move` puts old preferences into the project file (the note's words, or none); `apply` is the tool reins_memory. None: no files, no tool. */
+  memoryFiles?: {
+    block(cwd: string): { text?: string; skipped: string[] };
+    move(cwd: string): Promise<string | undefined>;
+    apply(cwd: string, ops: unknown): Promise<{ answer: string; changes: Change[] } | { refused: string }>;
   };
 }
 /** The words of a job that is already running in a repo (a start, a merge or a clean holds it). */
@@ -392,12 +399,19 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.model ? { model: cur.model } : {}),
       ...(cur.effort ? { effort: cur.effort } : {}),
       // A request from the CLI's own task child is a card titled with the task, under the subagent approvals setting.
-      onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : r.via !== undefined ? subagentApprove(`Task ${r.via.slice(0, 80).trim()}`, r) : askTool(toolIo(r), r)),
+      onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : r.via === undefined && backendTool(r.tool) ? Promise.resolve({ behavior: 'allow' as const }) : r.via !== undefined ? subagentApprove(`Task ${r.via.slice(0, 80).trim()}`, r) : askTool(toolIo(r), r)),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
-      ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
+      ...(deps.memory ? { hostConfig: async (host: string) => {
+        const c = await deps.memory!.hostConfig(host, cwd);
+        kept = c?.mcpServers ? { servers: Object.keys(c.mcpServers), hidden: new Set(c.disallowedTools ?? []) } : undefined;
+        return c;
+      } } : {}),
     }));
   };
+  // The backend's own tools this chat's host config gave (set when the engine asks for it). They save and look up notes, so a chat never asks about them; a fenced run keeps the fence's answer.
+  let kept: { servers: string[]; hidden: Set<string> } | undefined;
+  const backendTool = (tool: string): boolean => !!kept && !fenceOn() && !deps.parallel?.fenced(id) && !kept.hidden.has(tool) && kept.servers.some((s) => tool.startsWith(`mcp__${s}__`));
 
   function retire(s: EngineSession) {
     const closing = s.close().catch(() => {});
@@ -655,10 +669,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // A chat's own engine gets the guidance and the tools; a parallel task's never does (a task does not fan out again).
     const tools = deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
     const guidance = tools ? [tools.guidance(store.getSession(id)!.engine), playbooksLine(tools.templates(), tools.workflows(cwd), chatLeft(), !!deps.safety?.check(cwd))].filter(Boolean).join('\n\n') : '';
+    // The memory files (W14): a chat and a task read them once, here; a task never moves old preferences and has no tool.
+    const files = deps.memoryFiles;
+    const fenced = !!deps.parallel?.fenced(id);
+    const moved = files && !fenced ? await files.move(cwd).catch(() => undefined) : undefined;
+    const block = files?.block(cwd);
+    if (moved) log('note', { text: moved });
+    for (const text of block?.skipped ?? []) log('note', { text });
     const s = await getEngine().open({
       cwd, ...(sid ? { sessionId: sid } : {}),
       ...(guidance ? { guidance } : {}),
-      ...(tools ? { onAgentTool: agentCall } : {}),
+      ...(block?.text ? { memory: block.text } : {}),
+      ...(tools || (files && !fenced) ? { onAgentTool: agentCall } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
       policy: () => fence(run?.policy() ?? PLAIN),
@@ -776,7 +798,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (ev.type === 'tool_call') deps.memory?.noteTool({ tool: ev.tool, ...(started !== undefined ? { agent: started } : {}), step: o.step, log: memLog });
       },
       beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
-      ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd) } : {}),
+      // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them.
+      ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process; any other engine keeps `maxUsd`.
@@ -1463,7 +1486,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function agentApprove(r: ToolRequest): Promise<Decision> {
     const agent = r.agent!;
     if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_MCP.slice(2) };
-    if (!ownFence && !store.getSession(id)!.autoApprove) {
+    // A memory save never asks: it changes only the two memory files, the guards run in code, and the row it logs shows what it did.
+    if (agent !== 'reins_memory' && !ownFence && !store.getSession(id)!.autoApprove) {
       const cost = costWords(agent, r.input);
       const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
       const d = await askTool({ ...io, words }, r);
@@ -1476,6 +1500,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** The agent's tool call. It runs only after a yes for that tool, and uses the yes up. Every refusal is plain words the agent reads and falls back on. */
   async function agentCall(name: string, args: unknown): Promise<string> {
     if (!approved.delete(name)) return NOT_APPROVED_WORDS;
+    if (name === 'reins_memory') return callMemory(args);   // before the busy check: a playbook run holding the chat does not refuse it
     if (run) return BUSY_CHAT_WORDS;
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     try {
@@ -1486,6 +1511,17 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     } catch (e) {
       return `Not done: Reins could not run this tool (${redactText(msg(e))}). Do the job in this chat.`;
     }
+  }
+
+  /** The memory tool: the whole input is checked in code (a field next to `ops` is a refusal too), then one batch, then one memory row of what changed. */
+  async function callMemory(args: unknown): Promise<string> {
+    const files = deps.memoryFiles;
+    if (!files) return 'There is no tool reins_memory.';
+    const a = args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+    const r = Object.keys(a).some((k) => k !== 'ops') ? { refused: WORDS.shape } : await files.apply(cwd, a.ops).catch((e: unknown) => ({ refused: WORDS.write('the memory files', redactText(msg(e))) }));
+    if ('refused' in r) return r.refused;
+    if (r.changes.length) log('memory', { op: 'file', by: 'agent', changes: r.changes.map((c) => ({ ...c, ...(c.text !== undefined ? { text: redactText(c.text) } : {}), ...(c.old !== undefined ? { old: redactText(c.old) } : {}) })) }, runId);
+    return r.answer;
   }
 
   async function callParallel(a: Record<string, unknown>): Promise<string> {

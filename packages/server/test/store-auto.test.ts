@@ -56,15 +56,17 @@ describe('store: automatic memory', () => {
     store.close();
   });
 
-  it('a preference keeps by auto', () => {
-    const store = openStore(':memory:');
-    const p = { id: 'p_1', store: 'k', text: 'use two decimals', createdAt: 1, updatedAt: 1, hidden: false };
-    store.putPref({ ...p, by: 'auto' });
-    store.putPref({ ...p, id: 'p_2' });
-    expect(store.getPref('p_1')?.by).toBe('auto');
-    expect(store.getPref('p_2')).toBeDefined();
-    expect('by' in store.getPref('p_2')!).toBe(false);
+  it('an old preference row keeps by auto', () => {
+    const file = tmpDb();
+    openStore(file).close();
+    const raw = new DatabaseSync(file);
+    const put = raw.prepare('insert into preferences (id, store, text, created_at, updated_at, hidden, "by") values (?, ?, ?, ?, ?, 0, ?)');
+    put.run('p_1', 'k', 'use two decimals', 1, 1, 'auto');
+    put.run('p_2', 'k', 'use two decimals', 1, 1, null);
+    raw.close();
+    const store = openStore(file);
     expect(store.listPrefs('k', false).map((x) => x.by)).toEqual(['auto', undefined]);
+    expect('by' in store.listPrefs('k', false)[1]!).toBe(false);
     store.close();
   });
 
@@ -97,13 +99,11 @@ describe('store: automatic memory', () => {
     `);
     old.close();
     const store = openStore(file);
-    expect(store.getPref('p_old')).toMatchObject({ text: 'old rule' });
+    expect(store.listPrefs('k', true)).toMatchObject([{ id: 'p_old', text: 'old rule' }]);
     expect(store.listLedger('k', 10).map((l) => l.id)).toEqual(['n0']);
-    store.putPref({ id: 'p_new', store: 'k', text: 'new', createdAt: 2, updatedAt: 2, hidden: false, by: 'auto' });
     const seq = store.addLedger(ledger({ id: 'n2', by: 'auto', from: { sessionId: 's', seq: 1 }, replaced: 'p_old', what: 'told' }));
     store.putAutoSeen('s', 'said', 2);
     store.addAutoCall({ at: 5, store: 'k', usd: 0.5, ms: 9, ok: true });
-    expect(store.getPref('p_new')?.by).toBe('auto');
     expect(store.getLedger(seq)).toMatchObject({ from: { sessionId: 's', seq: 1 }, replaced: 'p_old', what: 'told' });
     expect(store.autoSeen('s', 'said')).toBe(2);
     expect(store.autoCalls(0)).toHaveLength(1);

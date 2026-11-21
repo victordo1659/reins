@@ -49,8 +49,6 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     closers.push(async () => { await browser.close(); await srv.close(); store.close(); fs.rmSync(fake.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
     const id = (await request(srv, 'POST', '/api/sessions', { body: { cwd: dir } })).json.id as string;
     expect((await request(srv, 'PUT', '/api/check', { body: { cwd: dir, command: 'npm test' } })).status).toBe(200);
-    // the automatic suggestion lane runs only with auto memory on; no wait after a job
-    if (o.auto) expect((await request(srv, 'PUT', '/api/memory/settings', { body: { key: 'memory.autoWaitMs', value: 0 } })).status).toBe(200);
     const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
     page.setDefaultTimeout(W);
     const errors: string[] = [];

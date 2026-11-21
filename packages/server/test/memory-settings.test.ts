@@ -13,29 +13,23 @@ const field = (k: string) => k.slice('memory.'.length) as keyof ReturnType<typeo
 
 describe('readMemory', () => {
   it('an empty store reads as the defaults', () => {
-    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, prefTokens: 300, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, auto: true, storeChats: true, askFolder: false, autoCentsDay: 0, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, autoWaitMs: 2000, autoTimeoutMs: 90000 });
+    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, userTokens: 500, projectTokens: 1000, hardCap: false, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, storeChats: true, askFolder: false });
   });
 
-  it('readMemory reads the eight W6 keys with their defaults', () => {
+  it('readMemory reads storeChats and askFolder with their defaults', () => {
     const c = readMemory(fake());
-    expect({ auto: c.auto, storeChats: c.storeChats, autoCentsDay: c.autoCentsDay, autoGapMin: c.autoGapMin, autoMaxChars: c.autoMaxChars, autoPauseHours: c.autoPauseHours, autoWaitMs: c.autoWaitMs, autoTimeoutMs: c.autoTimeoutMs })
-      .toEqual({ auto: true, storeChats: true, autoCentsDay: 0, autoGapMin: 15, autoMaxChars: 600, autoPauseHours: 6, autoWaitMs: 2000, autoTimeoutMs: 90000 });
+    expect({ storeChats: c.storeChats, askFolder: c.askFolder }).toEqual({ storeChats: true, askFolder: false });
   });
 
-  it('each W6 number is clamped into its range', () => {
-    expect(readMemory(fake({ 'memory.autoCentsDay': 501 })).autoCentsDay).toBe(500);
-    expect(readMemory(fake({ 'memory.autoCentsDay': -1 })).autoCentsDay).toBe(0);
-    expect(readMemory(fake({ 'memory.autoGapMin': 0 })).autoGapMin).toBe(1);
-    expect(readMemory(fake({ 'memory.autoMaxChars': 50 })).autoMaxChars).toBe(100);
-    expect(readMemory(fake({ 'memory.autoPauseHours': 49 })).autoPauseHours).toBe(48);
-    expect(readMemory(fake({ 'memory.autoWaitMs': 70000 })).autoWaitMs).toBe(60000);
-    expect(readMemory(fake({ 'memory.autoTimeoutMs': 5000 })).autoTimeoutMs).toBe(10000);
-    expect(readMemory(fake({ 'memory.autoTimeoutMs': 200000 })).autoTimeoutMs).toBe(180000);
-    expect(readMemory(fake({ 'memory.autoCentsDay': 100 })).autoCentsDay).toBe(100);
+  it('the settings of the deleted idle lane are gone: a PUT of one is refused, and readMemory has no field for them', () => {
+    for (const k of ['memory.prefTokens', 'memory.auto', 'memory.autoCentsDay', 'memory.autoGapMin', 'memory.autoMaxChars', 'memory.autoPauseHours', 'memory.autoWaitMs', 'memory.autoTimeoutMs']) {
+      expect(memoryRefusal(k, 5), k).toBe('key must be a memory setting.');
+      expect(Object.keys(readMemory(fake())), k).not.toContain(k.slice('memory.'.length));
+    }
   });
 
-  it('memory.auto and memory.storeChats take true or false', () => {
-    for (const k of ['memory.auto', 'memory.storeChats', 'memory.askFolder']) {
+  it('memory.storeChats and memory.askFolder take true or false', () => {
+    for (const k of ['memory.storeChats', 'memory.askFolder']) {
       expect(memoryRefusal(k, 'yes'), k).toBe(`${k} takes true or false.`);
       expect(memoryRefusal(k, true), k).toBeUndefined();
       expect(memoryRefusal(k, false), k).toBeUndefined();
@@ -97,11 +91,17 @@ describe('memoryRefusal', () => {
   });
 
   it('the W4 numbers are in MEMORY_RANGES with their edges', () => {
-    expect(MEMORY_RANGES['memory.prefTokens']).toEqual([0, 1000]);
+    expect(MEMORY_RANGES['memory.userTokens']).toEqual([0, Number.MAX_SAFE_INTEGER]);
+    expect(MEMORY_RANGES['memory.projectTokens']).toEqual([0, Number.MAX_SAFE_INTEGER]);
     expect(MEMORY_RANGES['memory.staleDays']).toEqual([1, 365]);
     expect(MEMORY_RANGES['memory.hideDays']).toEqual([2, 730]);
     expect(MEMORY_RANGES['memory.notUseful']).toEqual([0, 10]);
     expect(MEMORY_RANGES['memory.tidyHours']).toEqual([1, 720]);
+  });
+
+  it('memory.hardCap takes true or false only', () => {
+    expect(memoryRefusal('memory.hardCap', true)).toBeUndefined();
+    expect(memoryRefusal('memory.hardCap', 1)).toBe('memory.hardCap takes true or false.');
   });
 
   it('the W4 booleans take true or false only', () => {

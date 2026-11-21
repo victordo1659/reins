@@ -27,14 +27,17 @@ const LICENSE_MAX = 64 * 1024;
 const OUTCOME_KIND = 'state';
 /** The kind a note is filed under; a Knowl whose live enum lacks it cannot take notes. */
 const NOTE_KIND = 'fact';
-const NO_HOOKS = 'Knowl hooks are not added to Claude sessions: this Knowl is too old for them. Memory still reaches each reply through Reins.';
 const NO_PROJECT ='Pick a project first.';
 const NONE = { text: '', tokens: 0, titles: [] as string[] };
-const DEFAULTS = { program: '', hooks: 'reins', agentTools: false, embeddings: false };
+type Tools = 'core' | 'all' | 'off';
+/** The tools the agent keeps under `core`: the memory calls and the hook call; `off` keeps only the hook call. */
+const CORE = ['knowl_query', 'knowl_store', 'knowl_update', 'knowl_hook'];
+const HOOK_ONLY = ['knowl_hook'];
+const DEFAULTS = { program: '', hooks: 'reins', tools: 'core' as Tools, embeddings: false };
 const SETTINGS: MemorySetting[] = [
   { key: 'program', label: 'Knowl program', type: 'path', default: '', words: 'The path of an installed Knowl (its dist/index.js). Empty: the copy that comes with Reins.' },
   { key: 'hooks', label: 'Claude hooks', type: 'choice', default: 'reins', choices: [{ value: 'reins', label: 'Reins adds them' }, { value: 'leave', label: 'Leave them alone' }], words: 'Whether Reins adds the Knowl hooks to the Claude sessions it starts.' },
-  { key: 'agentTools', label: 'All tools for the agent', type: 'boolean', default: false, words: "Let Claude use all of Knowl's tools directly. Costs about 6,700 tokens per session." },
+  { key: 'tools', label: 'Knowl tools for the agent', type: 'choice', default: 'core', choices: [{ value: 'core', label: 'Core: query, store, update' }, { value: 'all', label: 'All tools' }, { value: 'off', label: 'Hooks only' }], words: 'Which Knowl tools Claude can call directly. Every tool costs tokens on every request.' },
   { key: 'embeddings', label: 'Search model download', type: 'boolean', default: false, shownWith: 'program', words: 'Let your Knowl download its search model (about 53 MB from huggingface.co).' },
 ];
 const ACTIONS: MemoryAction[] = [
@@ -194,19 +197,24 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     child.once('close', (code) => { clearTimeout(t); ok({ code, out, stdout }); });
     child.stdin.end();
   });
-  /** By presence, cached per entry path and mtime: hooks --help lists --mcp-only and --no-context, serve --help lists --tools. */
-  const seenHelp = new Map<string, { at: number; ok: boolean }>();
-  const hooksOffered = async (): Promise<boolean> => {
+  /** The data files of this mod (hooks, tool names, guidance), read once. */
+  const files = new Map<string, string>();
+  const dataFile = (name: string): string => {
+    let v = files.get(name);
+    if (v === undefined) { v = fs.readFileSync(new URL(`./${name}`, import.meta.url), 'utf8'); files.set(name, v); }
+    return v;
+  };
+  /** The live tools/list, one per entry path and mtime, taken from the pooled client at its handshake (no process of its own). */
+  const listed = new Map<string, Array<{ name: string; size: number }>>();
+  const listKey = (): string => {
     const e = entryPath();
     let at = 0;
-    try { at = fs.statSync(e).mtimeMs; } catch { /* no file: nothing to offer */ }
-    const hit = seenHelp.get(e);
-    if (hit && hit.at === at) return hit.ok;
-    const [h, s] = await Promise.all([cli(['hooks', '--help'], host.home), cli(['serve', '--help'], host.home)]);
-    const ok = h.code === 0 && h.out.includes('--mcp-only') && h.out.includes('--no-context') && s.code === 0 && s.out.includes('--tools');
-    seenHelp.set(e, { at, ok });
-    return ok;
+    try { at = fs.statSync(e).mtimeMs; } catch { /* no file: the key still holds */ }
+    return `${e}|${at}`;
   };
+  const sent = (mode: Tools): string[] => (mode === 'all' ? [] : mode === 'off' ? HOOK_ONLY : CORE);
+  /** The names of the live list, else those of tools.json (the 34 of 5.28.1). */
+  const toolNames = (): string[] => listed.get(listKey())?.map((t) => t.name) ?? (JSON.parse(dataFile('tools.json')) as string[]);
   const usedLine = (): string => {
     const e = entryPath();
     const v = pkgVersion(e) ?? 'of an unknown version';
@@ -324,6 +332,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       if (s.stopping) return bare('stopped');
       const { range, need, use } = modJson().knowl;
       const names = new Set(client.tools.map((t) => t.name));
+      listed.set(listKey(), client.tools.map((t) => ({ name: t.name, size: JSON.stringify(t).length })));
       // `Tool` (client.ts) does not type the description the list carries.
       for (const t of client.tools as Array<{ name: string; description?: unknown }>) { const line = typeof t.description === 'string' ? t.description.split('\n')[0]!.trim().slice(0, 300) : ''; if (line) described.set(t.name, line); }
       const v = client.serverVersion;
@@ -451,7 +460,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     },
     configure(v, l) {
       limits = l;
-      const next = { program: typeof v.program === 'string' ? v.program : '', hooks: v.hooks === 'leave' ? 'leave' : 'reins', agentTools: v.agentTools === true, embeddings: v.embeddings === true };
+      const next = { program: typeof v.program === 'string' ? v.program : '', hooks: v.hooks === 'leave' ? 'leave' : 'reins', tools: (v.tools === 'core' || v.tools === 'all' || v.tools === 'off' ? v.tools : v.agentTools === true ? 'all' : 'core') as Tools, embeddings: v.embeddings === true };
       const moved = next.program !== values.program || next.embeddings !== values.embeddings;
       values = next;
       if (!moved) return;
@@ -583,30 +592,36 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     async settingsLines(scope) {
       const lines: Array<{ text: string; tone?: 'warn' }> = [{ text: usedLine() }];
       // The Knowl calls are independent: run them together, so a cold start stays under the route's time limit.
-      const [there, offered] = await Promise.all([onPath(), values.hooks === 'reins' ? hooksOffered() : true]);
+      const there = await onPath();
       if (there) lines.push({ text: `Knowl on your PATH: ${there} (used by your project's own hooks)` });
       const hold = values.program ? " and turn Memory off in Settings (Reins' own Knowl process holds the same files; it is stopped while Memory is off)" : '';
       lines.push({ text: `To update your own Knowl: close the Claude sessions that use it${hold}, then run \`npm i -g @dat999zx/knowl\`. Reins accepts ${modJson().knowl.range}.` });
       if (scope && ownKnowlHooks(rootOf(scope) ?? scope.cwd)) lines.push({ text: 'This project has its own Knowl hooks; they use the knowl on your PATH and add their own memory text.' });
-      if (!offered) lines.push({ text: NO_HOOKS });
+      const live = listed.get(listKey());
+      if (live) {
+        const kept = sent(values.tools);
+        const tokens = Math.ceil(live.filter((t) => values.tools === 'all' || kept.includes(t.name)).reduce((n, t) => n + t.size, 0) / 4);
+        lines.push({ text: `Knowl tools for the agent: about ${tokens} tokens per request, about ${Math.ceil(tokens / 10)} once cached.` });
+      }
       lines.push({ text: 'Knowl is open source under Apache-2.0.' });
       return lines;
     },
-    async hostConfig(h, scope): Promise<HostConfig | undefined> {
+    async hostConfig(h, scope, o): Promise<HostConfig | undefined> {
       if (h !== 'claude' || values.hooks === 'leave') return undefined;
       const root = rootOf(scope);
       const e = entryPath();
-      if (!root || ownKnowlHooks(root) || /["%$`]/.test(e) || !(await hooksOffered())) return undefined;
-      const r = await cli(['hooks', 'claude', '--json', '--transport', 'mcp', '--mcp-only', '--no-context'], root);
-      let hooks: unknown;
-      try { hooks = JSON.parse(r.stdout).hooks; } catch { /* not the hooks object */ }
-      if (r.code !== 0 || !hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return undefined;
+      if (!root || ownKnowlHooks(root) || /["%$`]/.test(e)) return undefined;
+      const mode = o?.tools ?? values.tools;
+      const keep = sent(mode);
+      const hide = mode === 'all' ? [] : toolNames().filter((n) => !keep.includes(n)).map((n) => `mcp__knowl__${n}`);
       const env: Record<string, string> = { KNOWL_NO_UPDATE_CHECK: '1' };
       if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
       if (!(values.program && values.embeddings)) env.KNOWL_SKIP_MODEL_DOWNLOAD = '1';
       return {
-        hooks: hooks as Record<string, unknown[]>,
-        mcpServers: { knowl: { command: process.execPath, args: [e, 'serve', '--host', 'claude', ...(values.agentTools ? [] : ['--tools', 'knowl_hook'])], env } },
+        hooks: JSON.parse(dataFile('claude-hooks.json')) as Record<string, unknown[]>,
+        mcpServers: { knowl: { command: process.execPath, args: [e, 'serve', '--host', 'claude'], env } },
+        ...(hide.length ? { disallowedTools: hide } : {}),
+        ...(mode === 'off' ? {} : { guidance: dataFile('guidance.md').trim() }),
       };
     },
     actions: () => ACTIONS,

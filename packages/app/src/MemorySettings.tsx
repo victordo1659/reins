@@ -3,7 +3,6 @@ import type { MemoryView } from '@reins/server/memory.js';
 import type { MemoryCost } from '@reins/server/growth-types.js';
 import { ApiError, get, post, put } from './api.js';
 import { usdText } from './BlockPanel.js';
-import { PreferencesTab } from './PreferencesTab.js';
 import { Section, useSaved } from './settings/Section.js';
 import './memory-controls.css';
 import './memory-settings.css';
@@ -15,7 +14,6 @@ const NUMBERS = [
   ['memory.turnTokens', 'Tokens per reply'],
   ['memory.recallItems', 'Notes per reply'],
   ['memory.alwaysTokens', 'Standing tokens'],
-  ['memory.prefTokens', 'Preference tokens per reply'],
 ] as const;
 
 /** The tidy numbers: the key, its label (the range words come from the server). */
@@ -32,45 +30,58 @@ const costText = (c: MemoryCost) => {
   return `Notes sent in open sessions: about ${n(c.tokens)} tokens${c.usd === undefined ? '' : `, about $${usdText(Math.round(c.usd * 1e4) / 1e4)}`} (${c.sessions} ${c.sessions === 1 ? 'session' : 'sessions'}${price}).`;
 };
 
-/** The automatic numbers that are shown: the key, its label (the ranges are the server's). */
-const AUTO_NUMBERS = [
-  ['memory.autoCentsDay', 'Spend at most, per day (cents)'],
-  ['memory.autoGapMin', 'Wait between checks of one chat (minutes)'],
-  ['memory.autoMaxChars', 'Longest message it reads (characters)'],
-  ['memory.autoPauseHours', 'Pause after a failed check (hours)'],
-] as const;
-const AUTO_WORDS = "Reins reads the short messages you type, after a chat goes quiet, and keeps the sentences where you set a rule or state a fact about this project, word for word. Pasted text, code, quotes and logs are skipped. Each check goes to this chat's provider on its cheapest model. On a subscription plan, a check uses your plan's usage, which the cents limit does not measure.";
-/** Spec 12: true whether or not the installed program lists the flag that skips its copy. */
-export const TRANSCRIPT_WORDS = "Where the installed program cannot skip it, it keeps its own copy of each check's prompt on this computer.";
+type FileSize = { tokens: number; budget: number };
+type FilesView = { user: FileSize & { path: string }; project?: FileSize & { path: string }; hardCap: boolean };
 
-type AutoCore = Pick<MemoryView['core'], 'auto' | 'storeChats' | 'askFolder' | 'autoCentsDay' | 'autoGapMin' | 'autoMaxChars' | 'autoPauseHours'>;
-/** The "Remember automatically" group (spec 9.8). `save` writes one key. */
-export function AutoSettings({ core, save }: { core: AutoCore; save: (key: string, value: unknown) => void }) {
+const num = (n: number) => n.toLocaleString('en-US');
+/** `380 of 500 tokens`; over the budget it adds `, over the budget`; a budget of 0 shows only the size. */
+export const fileSizeWords = (s: FileSize) => (s.budget === 0 ? `${num(s.tokens)} tokens` : `${num(s.tokens)} of ${num(s.budget)} tokens${s.tokens > s.budget ? ', over the budget' : ''}`);
+
+type ChatNoteCore = Pick<MemoryView['core'], 'storeChats' | 'askFolder'>;
+/** The two chat-note switches that stayed from the automatic group. `save` writes one key. */
+export function ChatNoteSettings({ core, save }: { core: ChatNoteCore; save: (key: string, value: unknown) => void }) {
   return (
     <fieldset className="mset-tidy">
-      <legend>Remember automatically</legend>
-      <label><input type="checkbox" checked={core.auto} onChange={(e) => save('memory.auto', e.target.checked)} /> Remember automatically</label>
+      <legend>Notes</legend>
       <label><input type="checkbox" checked={core.storeChats} onChange={(e) => save('memory.storeChats', e.target.checked)} /> Write a note when a chat job changes files</label>
       <label><input type="checkbox" checked={core.askFolder} onChange={(e) => save('memory.askFolder', e.target.checked)} /> Ask before starting memory in a new project</label>
-      <p className="mset-what">Reads your short messages after a chat goes quiet and keeps rules and facts.</p>
     </fieldset>
   );
 }
 
-/** The "Preferences" group: the preferences of one project folder, drawn by the same list the Memory page used to hold. */
-export function PreferencesGroup({ folders }: { folders: string[] }) {
-  const [picked, setPicked] = useState('');
-  const cwd = folders.includes(picked) ? picked : folders[0] ?? '';
+/** One file: its title, path, size line (warn tone over the budget) and its budget box. */
+function FileLine({ title, file, label, value, save }: { title: string; file: FileSize & { path: string }; label: string; value: number; save: (n: number) => void }) {
+  const [draft, setDraft] = useState<string | undefined>();
+  return (
+    <div className="mset-field">
+      <strong>{title}</strong> <code>{file.path}</code>
+      <p className={file.budget > 0 && file.tokens > file.budget ? 'mset-warn' : 'hint'}>{fileSizeWords(file)}</p>
+      <label className="ffield">{label}
+        <input type="number" aria-label={label} value={draft ?? String(value)} onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => { if (draft !== undefined) { save(Number(draft)); setDraft(undefined); } }} />
+      </label>
+    </div>
+  );
+}
+
+/** The "Memory files" group: the profile and the chosen folder's file, their budgets and the hard cap. */
+export function MemoryFilesGroup({ files, folders, cwd, pick, core, save }: {
+  files?: FilesView; folders: string[]; cwd: string; pick: (f: string) => void;
+  core: Pick<MemoryView['core'], 'userTokens' | 'projectTokens' | 'hardCap'>; save: (key: string, value: unknown) => void;
+}) {
   return (
     <fieldset className="mset-tidy">
-      <legend>Preferences</legend>
-      <p className="mset-what">Sent with every message in this project.</p>
+      <legend>Memory files</legend>
+      <p className="mset-what">Files you can open and edit. Reins puts them in its instructions at the start of every chat.</p>
+      {files && <FileLine title="About you (every project)" file={files.user} label="About you budget (tokens)" value={core.userTokens} save={(n) => save('memory.userTokens', n)} />}
       {folders.length > 1 && (
         <label className="ffield">Folder
-          <select value={cwd} onChange={(e) => setPicked(e.target.value)}>{folders.map((f) => <option key={f} value={f}>{f}</option>)}</select>
+          <select value={cwd} onChange={(e) => pick(e.target.value)}>{folders.map((f) => <option key={f} value={f}>{f}</option>)}</select>
         </label>
       )}
-      {cwd === '' ? <p className="hint">Open a chat to see the preferences of its folder.</p> : <PreferencesTab key={cwd} cwd={cwd} />}
+      {cwd === '' ? <p className="hint">Open a chat to see the memory file of its folder.</p>
+        : files?.project && <FileLine title="This project" file={files.project} label="This project budget (tokens)" value={core.projectTokens} save={(n) => save('memory.projectTokens', n)} />}
+      <label><input type="checkbox" checked={core.hardCap} onChange={(e) => save('memory.hardCap', e.target.checked)} /> Hold the files to their budget</label>
     </fieldset>
   );
 }
@@ -82,12 +93,17 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [result, setResult] = useState<{ words: string; lines?: string[] } | undefined>();
   const [cost, setCost] = useState<MemoryCost | undefined>();
+  const [files, setFiles] = useState<FilesView | undefined>();
+  const [picked, setPicked] = useState('');
   const [saved, mark] = useSaved();
   const load = async () => {
     try { setView(await get<MemoryView>('/api/memory')); } catch (e) { setProblem(sayErr(e)); }
   };
   useEffect(() => { void load(); }, []);
   useEffect(() => { get<MemoryCost>('/api/memory/cost').then(setCost, () => undefined); }, []);
+  const cwd = folders.includes(picked) ? picked : folders[0] ?? '';
+  const budgets = `${view?.core.userTokens}/${view?.core.projectTokens}/${view?.core.hardCap}`;   // a saved budget or cap changes what the files say
+  useEffect(() => { get<FilesView>(`/api/memory/files${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ''}`).then(setFiles, () => setFiles(undefined)); }, [cwd, budgets]);
   if (!view) return problem ? <p className="ferr" role="alert">{problem}</p> : null;
 
   const save = async (key: string, value: unknown) => {
@@ -122,15 +138,8 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
   const broken = view.health?.state === 'error';
   return (
     <Section title="Memory" saved={saved} line="Reins recalls a few short notes before each reply and writes one when a playbook finishes well. You see both in the chat."
-      details={view.on && (
-        <>
-          <p className="mset-what">{AUTO_WORDS}</p>
-          <p className="mset-what">{TRANSCRIPT_WORDS}</p>
-        </>
-      )}
       more={view.on && (
         <>
-          <div className="mset-fields">{AUTO_NUMBERS.map(numberField)}</div>
           <div className="mset-fields">{NUMBERS.map(numberField)}</div>
           <div className="mset-fields">{TIDY.map(numberField)}</div>
         </>
@@ -148,8 +157,8 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
             <legend>Tidy</legend>
             <label><input type="checkbox" checked={view.core.curator} onChange={(e) => void save('memory.curator', e.target.checked)} /> Tidy on its own</label>
           </fieldset>
-          <PreferencesGroup folders={folders} />
-          <AutoSettings core={view.core} save={(k, v) => void save(k, v)} />
+          <MemoryFilesGroup files={files} folders={folders} cwd={cwd} pick={setPicked} core={view.core} save={(k, v) => void save(k, v)} />
+          <ChatNoteSettings core={view.core} save={(k, v) => void save(k, v)} />
           {cost && cost.tokens > 0 && <div className="mset-costrow"><span className="mset-costlabel">Cost</span><p className="mset-cost">{costText(cost)}</p></div>}
           <div className="mset-backend">
             {view.health?.words && <p className={broken ? 'bad' : 'hint'}>{view.health.words}</p>}

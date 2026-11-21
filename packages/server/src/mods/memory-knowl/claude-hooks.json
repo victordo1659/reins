@@ -1,0 +1,331 @@
+{
+  "PreToolUse": [
+    {
+      "matcher": "^(Edit|Write|MultiEdit|NotebookEdit)$",
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "knowl",
+          "tool": "knowl_hook",
+          "input": {
+            "host": "claude",
+            "event": "PreToolUse",
+            "session_id": "${session_id}",
+            "conversation_id": "${conversation_id}",
+            "thread_id": "${thread_id}",
+            "turn_id": "${turn_id}",
+            "cwd": "${cwd}",
+            "hook_event_name": "${hook_event_name}",
+            "tool_name": "${tool_name}",
+            "tool_input": "${tool_input}",
+            "tool_response": "${tool_response}",
+            "agent_id": "${agent_id}",
+            "agent_type": "${agent_type}",
+            "prompt": "${prompt}",
+            "last_assistant_message": "${last_assistant_message}",
+            "error": "${error}",
+            "tool_input__command": "${tool_input.command}",
+            "tool_input__file_path": "${tool_input.file_path}",
+            "tool_input__notebook_path": "${tool_input.notebook_path}",
+            "tool_input__path": "${tool_input.path}",
+            "tool_input__pattern": "${tool_input.pattern}",
+            "tool_input__glob": "${tool_input.glob}",
+            "tool_input__query": "${tool_input.query}",
+            "tool_input__url": "${tool_input.url}",
+            "tool_input__title": "${tool_input.title}",
+            "tool_input__id": "${tool_input.id}",
+            "tool_input__supersedeId": "${tool_input.supersedeId}",
+            "tool_input__supersedes": "${tool_input.supersedes}",
+            "tool_response__exit_code": "${tool_response.exit_code}",
+            "tool_response__stdout": "${tool_response.stdout}",
+            "tool_response__stderr": "${tool_response.stderr}"
+          },
+          "timeout": 30,
+          "statusMessage": ""
+        }
+      ]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "matcher": ".*",
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "knowl",
+          "tool": "knowl_hook",
+          "input": {
+            "host": "claude",
+            "event": "PostToolUse",
+            "session_id": "${session_id}",
+            "conversation_id": "${conversation_id}",
+            "thread_id": "${thread_id}",
+            "turn_id": "${turn_id}",
+            "cwd": "${cwd}",
+            "hook_event_name": "${hook_event_name}",
+            "tool_name": "${tool_name}",
+            "tool_input": "${tool_input}",
+            "tool_response": "${tool_response}",
+            "agent_id": "${agent_id}",
+            "agent_type": "${agent_type}",
+            "prompt": "${prompt}",
+            "last_assistant_message": "${last_assistant_message}",
+            "error": "${error}",
+            "tool_input__command": "${tool_input.command}",
+            "tool_input__file_path": "${tool_input.file_path}",
+            "tool_input__notebook_path": "${tool_input.notebook_path}",
+            "tool_input__path": "${tool_input.path}",
+            "tool_input__pattern": "${tool_input.pattern}",
+            "tool_input__glob": "${tool_input.glob}",
+            "tool_input__query": "${tool_input.query}",
+            "tool_input__url": "${tool_input.url}",
+            "tool_input__title": "${tool_input.title}",
+            "tool_input__id": "${tool_input.id}",
+            "tool_input__supersedeId": "${tool_input.supersedeId}",
+            "tool_input__supersedes": "${tool_input.supersedes}",
+            "tool_response__exit_code": "${tool_response.exit_code}",
+            "tool_response__stdout": "${tool_response.stdout}",
+            "tool_response__stderr": "${tool_response.stderr}"
+          },
+          "timeout": 30,
+          "statusMessage": ""
+        }
+      ]
+    }
+  ],
+  "PostToolUseFailure": [
+    {
+      "matcher": ".*",
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "knowl",
+          "tool": "knowl_hook",
+          "input": {
+            "host": "claude",
+            "event": "PostToolUseFailure",
+            "session_id": "${session_id}",
+            "conversation_id": "${conversation_id}",
+            "thread_id": "${thread_id}",
+            "turn_id": "${turn_id}",
+            "cwd": "${cwd}",
+            "hook_event_name": "${hook_event_name}",
+            "tool_name": "${tool_name}",
+            "tool_input": "${tool_input}",
+            "tool_response": "${tool_response}",
+            "agent_id": "${agent_id}",
+            "agent_type": "${agent_type}",
+            "prompt": "${prompt}",
+            "last_assistant_message": "${last_assistant_message}",
+            "error": "${error}",
+            "tool_input__command": "${tool_input.command}",
+            "tool_input__file_path": "${tool_input.file_path}",
+            "tool_input__notebook_path": "${tool_input.notebook_path}",
+            "tool_input__path": "${tool_input.path}",
+            "tool_input__pattern": "${tool_input.pattern}",
+            "tool_input__glob": "${tool_input.glob}",
+            "tool_input__query": "${tool_input.query}",
+            "tool_input__url": "${tool_input.url}",
+            "tool_input__title": "${tool_input.title}",
+            "tool_input__id": "${tool_input.id}",
+            "tool_input__supersedeId": "${tool_input.supersedeId}",
+            "tool_input__supersedes": "${tool_input.supersedes}",
+            "tool_response__exit_code": "${tool_response.exit_code}",
+            "tool_response__stdout": "${tool_response.stdout}",
+            "tool_response__stderr": "${tool_response.stderr}"
+          },
+          "timeout": 30,
+          "statusMessage": ""
+        }
+      ]
+    }
+  ],
+  "PreCompact": [
+    {
+      "matcher": ".*",
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "knowl",
+          "tool": "knowl_hook",
+          "input": {
+            "host": "claude",
+            "event": "PreCompact",
+            "session_id": "${session_id}",
+            "conversation_id": "${conversation_id}",
+            "thread_id": "${thread_id}",
+            "turn_id": "${turn_id}",
+            "cwd": "${cwd}",
+            "hook_event_name": "${hook_event_name}",
+            "tool_name": "${tool_name}",
+            "tool_input": "${tool_input}",
+            "tool_response": "${tool_response}",
+            "agent_id": "${agent_id}",
+            "agent_type": "${agent_type}",
+            "prompt": "${prompt}",
+            "last_assistant_message": "${last_assistant_message}",
+            "error": "${error}",
+            "tool_input__command": "${tool_input.command}",
+            "tool_input__file_path": "${tool_input.file_path}",
+            "tool_input__notebook_path": "${tool_input.notebook_path}",
+            "tool_input__path": "${tool_input.path}",
+            "tool_input__pattern": "${tool_input.pattern}",
+            "tool_input__glob": "${tool_input.glob}",
+            "tool_input__query": "${tool_input.query}",
+            "tool_input__url": "${tool_input.url}",
+            "tool_input__title": "${tool_input.title}",
+            "tool_input__id": "${tool_input.id}",
+            "tool_input__supersedeId": "${tool_input.supersedeId}",
+            "tool_input__supersedes": "${tool_input.supersedes}",
+            "tool_response__exit_code": "${tool_response.exit_code}",
+            "tool_response__stdout": "${tool_response.stdout}",
+            "tool_response__stderr": "${tool_response.stderr}"
+          },
+          "timeout": 30,
+          "statusMessage": ""
+        }
+      ]
+    }
+  ],
+  "Stop": [
+    {
+      "matcher": ".*",
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "knowl",
+          "tool": "knowl_hook",
+          "input": {
+            "host": "claude",
+            "event": "Stop",
+            "session_id": "${session_id}",
+            "conversation_id": "${conversation_id}",
+            "thread_id": "${thread_id}",
+            "turn_id": "${turn_id}",
+            "cwd": "${cwd}",
+            "hook_event_name": "${hook_event_name}",
+            "tool_name": "${tool_name}",
+            "tool_input": "${tool_input}",
+            "tool_response": "${tool_response}",
+            "agent_id": "${agent_id}",
+            "agent_type": "${agent_type}",
+            "prompt": "${prompt}",
+            "last_assistant_message": "${last_assistant_message}",
+            "error": "${error}",
+            "tool_input__command": "${tool_input.command}",
+            "tool_input__file_path": "${tool_input.file_path}",
+            "tool_input__notebook_path": "${tool_input.notebook_path}",
+            "tool_input__path": "${tool_input.path}",
+            "tool_input__pattern": "${tool_input.pattern}",
+            "tool_input__glob": "${tool_input.glob}",
+            "tool_input__query": "${tool_input.query}",
+            "tool_input__url": "${tool_input.url}",
+            "tool_input__title": "${tool_input.title}",
+            "tool_input__id": "${tool_input.id}",
+            "tool_input__supersedeId": "${tool_input.supersedeId}",
+            "tool_input__supersedes": "${tool_input.supersedes}",
+            "tool_response__exit_code": "${tool_response.exit_code}",
+            "tool_response__stdout": "${tool_response.stdout}",
+            "tool_response__stderr": "${tool_response.stderr}"
+          },
+          "timeout": 30,
+          "statusMessage": ""
+        }
+      ]
+    }
+  ],
+  "StopFailure": [
+    {
+      "matcher": ".*",
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "knowl",
+          "tool": "knowl_hook",
+          "input": {
+            "host": "claude",
+            "event": "StopFailure",
+            "session_id": "${session_id}",
+            "conversation_id": "${conversation_id}",
+            "thread_id": "${thread_id}",
+            "turn_id": "${turn_id}",
+            "cwd": "${cwd}",
+            "hook_event_name": "${hook_event_name}",
+            "tool_name": "${tool_name}",
+            "tool_input": "${tool_input}",
+            "tool_response": "${tool_response}",
+            "agent_id": "${agent_id}",
+            "agent_type": "${agent_type}",
+            "prompt": "${prompt}",
+            "last_assistant_message": "${last_assistant_message}",
+            "error": "${error}",
+            "tool_input__command": "${tool_input.command}",
+            "tool_input__file_path": "${tool_input.file_path}",
+            "tool_input__notebook_path": "${tool_input.notebook_path}",
+            "tool_input__path": "${tool_input.path}",
+            "tool_input__pattern": "${tool_input.pattern}",
+            "tool_input__glob": "${tool_input.glob}",
+            "tool_input__query": "${tool_input.query}",
+            "tool_input__url": "${tool_input.url}",
+            "tool_input__title": "${tool_input.title}",
+            "tool_input__id": "${tool_input.id}",
+            "tool_input__supersedeId": "${tool_input.supersedeId}",
+            "tool_input__supersedes": "${tool_input.supersedes}",
+            "tool_response__exit_code": "${tool_response.exit_code}",
+            "tool_response__stdout": "${tool_response.stdout}",
+            "tool_response__stderr": "${tool_response.stderr}"
+          },
+          "timeout": 30,
+          "statusMessage": ""
+        }
+      ]
+    }
+  ],
+  "SubagentStop": [
+    {
+      "matcher": ".*",
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "knowl",
+          "tool": "knowl_hook",
+          "input": {
+            "host": "claude",
+            "event": "SubagentStop",
+            "session_id": "${session_id}",
+            "conversation_id": "${conversation_id}",
+            "thread_id": "${thread_id}",
+            "turn_id": "${turn_id}",
+            "cwd": "${cwd}",
+            "hook_event_name": "${hook_event_name}",
+            "tool_name": "${tool_name}",
+            "tool_input": "${tool_input}",
+            "tool_response": "${tool_response}",
+            "agent_id": "${agent_id}",
+            "agent_type": "${agent_type}",
+            "prompt": "${prompt}",
+            "last_assistant_message": "${last_assistant_message}",
+            "error": "${error}",
+            "tool_input__command": "${tool_input.command}",
+            "tool_input__file_path": "${tool_input.file_path}",
+            "tool_input__notebook_path": "${tool_input.notebook_path}",
+            "tool_input__path": "${tool_input.path}",
+            "tool_input__pattern": "${tool_input.pattern}",
+            "tool_input__glob": "${tool_input.glob}",
+            "tool_input__query": "${tool_input.query}",
+            "tool_input__url": "${tool_input.url}",
+            "tool_input__title": "${tool_input.title}",
+            "tool_input__id": "${tool_input.id}",
+            "tool_input__supersedeId": "${tool_input.supersedeId}",
+            "tool_input__supersedes": "${tool_input.supersedes}",
+            "tool_response__exit_code": "${tool_response.exit_code}",
+            "tool_response__stdout": "${tool_response.stdout}",
+            "tool_response__stderr": "${tool_response.stderr}"
+          },
+          "timeout": 30,
+          "statusMessage": ""
+        }
+      ]
+    }
+  ]
+}

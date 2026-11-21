@@ -71,7 +71,7 @@ describe.skipIf(skip)('W4 shots', () => {
     expect(made.status).toBe(200);
     const sid = made.json.id as string;
 
-    // a finished run with a receipt, three playbook drafts from it, three preferences
+    // a finished run with a receipt, three playbook drafts from it
     store.createRun({ id: 'r1', workflowPath: path.join(tmpDir(), 'r1.reins.md'), cwd: folder });
     store.saveSnapshot('r1', { workflow: parseWorkflow(WF).workflow!, status: FINISHED, commandResults: [{ exitCode: 0 }], events: [] } as unknown as RunSnapshot);
     store.appendLog(sid, { type: 'message', data: { text: 'Export the report as CSV.' } });
@@ -88,9 +88,6 @@ describe.skipIf(skip)('W4 shots', () => {
     await draftOf();
     await draftOf('second-flow');
     const third = await draftOf('third-flow');
-    for (const text of ['Answer in short plain sentences.', 'Commit one change at a time.', 'Say what you could not check.']) {
-      expect((await call('POST', '/api/memory/preferences', { cwd: folder, text })).status).toBe(200);
-    }
     store.touchUsage('fake-store', f.items.map((i) => ({ id: i.id, title: i.title })), Date.now() - 40 * DAY, 'seen');
     // the chat goes on: a suggestion row and a second memory line (it makes the cost line)
     store.appendLog(sid, { type: 'draft', data: { id: third.id, what: 'workflow', title: 'third-flow', by: 'auto' } });

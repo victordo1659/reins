@@ -46,7 +46,7 @@ if (argv.includes('--help')) {
 
 const settings = arg('--settings') ? JSON.parse(fs.readFileSync(arg('--settings'), 'utf8')) : {};
 const note = arg('--append-system-prompt-file') ? fs.readFileSync(arg('--append-system-prompt-file'), 'utf8') : '';
-log({ kind: 'args', args: argv, cwd: process.cwd(), note, settings, pid: process.pid });
+log({ kind: 'args', args: argv, cwd: process.cwd(), note, settings, pid: process.pid, autoMemoryOff: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY });
 
 // ---- one-shot mode (probe): `claude -p "<prompt>" ...` with no stream-json input
 if (!argv.includes('--input-format')) {

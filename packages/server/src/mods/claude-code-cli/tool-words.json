@@ -7,5 +7,6 @@
   "WebSearch": "Search the web for {query}",
   "mcp__reins__reins_parallel": "Start these tasks in parallel, each in its own copy of the project: {tasks}.",
   "mcp__reins__reins_run_playbook": "Run the playbook {name}.",
-  "mcp__reins__reins_save_playbook": "Save a playbook named {name}."
+  "mcp__reins__reins_save_playbook": "Save a playbook named {name}.",
+  "mcp__reins__reins_memory": "Change the memory files."
 }

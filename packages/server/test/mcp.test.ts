@@ -66,7 +66,7 @@ describe('approval MCP server', () => {
   });
 
   describe('the agent tools', () => {
-    const NAMES = ['approve', 'reins_parallel', 'reins_run_playbook', 'reins_save_playbook'];
+    const NAMES = ['approve', 'reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory'];
     const serverWith = async (onTool?: (name: string, args: unknown) => Promise<string>) => {
       const s = await startHookServer({ cwd: '.', nonce: 'n', pendingCards: () => [], onEvent: () => {},
         policy: () => ({ mode: 'write', guards: [], allowShell: true }), onApprove: async () => ({ behavior: 'allow' }), ...(onTool ? { onTool } : {}) });
@@ -88,7 +88,7 @@ describe('approval MCP server', () => {
       expect((await call('tools/call', { name: 'reins_parallel', arguments: {} })).error.code).toBe(-32601);
     });
 
-    it('with the flag it lists four tools, every schema closed to extra fields', async () => {
+    it('with the flag it lists the four agent tools, every schema closed to extra fields', async () => {
       const s = await serverWith();
       const tools = (await open(s.approveUrl, true)('tools/list', {})).result.tools;
       expect(tools.map((t: any) => t.name)).toEqual(NAMES);
