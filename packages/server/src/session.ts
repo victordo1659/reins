@@ -25,7 +25,7 @@ import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_MCP, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
   BUSY_CHAT_WORDS, DIRTY_WORDS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, costLine, notSavedWords, playbookLookup, playbooksLine, saveCheck, type Playbook,
+  capWords as moneyWords, checkTasks, contextOf, costLine, findPlaybooks, notSavedWords, playbookFile, playbookLookup, playbooksLine, saveCheck, type Playbook,
 } from './agent-tools.js';
 import { specFromTasks } from './parallel-plain.js';
 import type { FolderTrust, HostConfig } from './mods/types.js';
@@ -231,6 +231,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let live: EngineSession | undefined;
   let opening: Promise<EngineSession | undefined> | undefined;
   let cancelOpen = false;
+  let turned = false;   // a use has asked for the engine since the last warm: an unused warm process may be dropped
   // The turns open now, counted per owner ('' is the run's own line; a track is its key, a subagent its step): a turn's end closes only its own tool questions.
   const turnsOpen = new Map<string, number>();
   const turnBegan = (owner: string) => void turnsOpen.set(owner, (turnsOpen.get(owner) ?? 0) + 1);
@@ -759,10 +760,28 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cur = store.getSession(id)!;
     return deps.priced?.(cur.engine, cur.model ?? undefined) === true ? left : undefined;
   };
-  const ensureEngine = (): Promise<EngineSession | undefined> => {
+  const ensureEngine = (warming = false): Promise<EngineSession | undefined> => {
+    if (!warming) turned = true;
     dropIfStale();
     return live ? Promise.resolve(live) : (opening ??= openEngine().finally(() => { opening = undefined; }));
   };
+
+  /** Spec 5: starts the engine before the first message, with no turn and no question; a skip is no error, and a failed open is left for the message to show. */
+  function warm(): Ack {
+    if (busy || closed || closingP || live || opening || deps.parallel?.fenced(id)) return OK;
+    const provider = store.getSession(id)!.engine;
+    const f = deps.folderTrust?.(provider, cwd);
+    if (deps.consent?.(provider) || (f && !store.isTrusted(cwd, f.key, f.hash))) return OK;
+    turned = false;
+    void ensureEngine(true).catch(() => {});
+    return OK;
+  }
+  /** Drops a warm engine that no use has asked for; a used one stays. */
+  async function coolIfUnused() {
+    if (turned || busy) return;
+    await opening?.catch(() => {});
+    if (!turned && !busy) dropEngine();
+  }
 
   /** A subagent never asks the user itself (Hermes): its tool request is a card on the parent run, titled with it, or refused by the setting. */
   function subagentApprove(title: string, r: ToolRequest, owner?: string): Promise<Decision> {
@@ -1486,8 +1505,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function agentApprove(r: ToolRequest): Promise<Decision> {
     const agent = r.agent!;
     if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_MCP.slice(2) };
-    // A memory save never asks: it changes only the two memory files, the guards run in code, and the row it logs shows what it did.
-    if (agent !== 'reins_memory' && !ownFence && !store.getSession(id)!.autoApprove) {
+    // A memory save never asks: it changes only the two memory files, the guards run in code, and the row it logs shows what it did. A playbook lookup only reads, so it never asks either.
+    if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && !ownFence && !store.getSession(id)!.autoApprove) {
       const cost = costWords(agent, r.input);
       const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
       const d = await askTool({ ...io, words }, r);
@@ -1501,6 +1520,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function agentCall(name: string, args: unknown): Promise<string> {
     if (!approved.delete(name)) return NOT_APPROVED_WORDS;
     if (name === 'reins_memory') return callMemory(args);   // before the busy check: a playbook run holding the chat does not refuse it
+    if (name === 'reins_find_playbook') {   // before the busy check too: it only reads
+      const q = (args as { query?: unknown } | null)?.query;
+      return findPlaybooks(typeof q === 'string' ? q : '', { ...playbooks(), chatLeft: chatLeft(), hasCheck: !!deps.safety?.check(cwd) });
+    }
     if (run) return BUSY_CHAT_WORDS;
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     try {
@@ -1582,7 +1605,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   function callSave(a: Record<string, unknown>): string {
     const name = typeof a.name === 'string' ? a.name : '';
-    const text = typeof a.text === 'string' ? a.text : '';
+    const text = playbookFile(name, typeof a.text === 'string' ? a.text : '');
     const refused = saveCheck(name, text, { has: (s) => !!deps.redactor?.has(s) }).refused;
     if (refused) return refused;
     const w = deps.agentTools!.writeWorkflow(cwd, path.join(dir, 'workflows', `${name}.reins.md`), text);
@@ -1706,6 +1729,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       await stopped;
       await workerEnded();
     }
+    await opening?.catch(() => {});   // an open still in flight finishes first, so its process is closed too
     await live?.close().catch(() => {});
     live = undefined;
     await retiring;
@@ -1735,6 +1759,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       await stopped;
       await workerEnded();
     }
+    await opening?.catch(() => {});
     await live?.close().catch(() => {});
     live = undefined;
     await retiring;
@@ -1746,7 +1771,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     status: () => status,
     /** The questions open now (what the CLI's status and the chat view show). */
     open: () => [...pending.values()].map(({ q }) => ({ id: q.id, kind: q.kind, prompt: q.prompt, ...(q.plain !== undefined ? { plain: q.plain } : {}) })),
-    message, card, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose,
+    message, card, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
     /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
     question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),
     /** Spec 9.4: `ok`, `missing` or `gone`, with the words, for the state the UI reads. */

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  TEMPLATE_NAME, checkTasks, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, saveCheck,
+  TEMPLATE_NAME, checkTasks, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, playbookFile, saveCheck,
   NAME_TAKEN_WORDS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
   type Playbook,
 } from '../src/agent-tools.js';
@@ -245,7 +245,18 @@ describe('saveCheck', () => {
     expect((bad as { refused: string }).refused.startsWith('Not saved: ')).toBe(true);
     expect(saveCheck('ok', good, redactor)).toEqual({});
   });
+  it('playbookFile wraps plain Markdown into a one-phase playbook that loads, and keeps a whole file as it is', () => {
+    const text = 'Add a REST endpoint with a test and a changelog line.\n\n1. Add the route in src/app.js.\n2. Add a test, run npm test.';
+    const file = playbookFile('add-endpoint', text);
+    expect(file.startsWith('---\nreins: 1\nname: add-endpoint\n')).toBe(true);
+    expect(file).toContain('> Add a REST endpoint with a test and a changelog line.\n>\n> 1. Add the route in src/app.js.');
+    expect(saveCheck('add-endpoint', file, { has: () => false })).toEqual({});
+    expect(saveCheck('add-endpoint', text, { has: () => false }).refused).toBeDefined();   // the plain text alone is not a playbook
+    const whole = '---\nreins: 1\nname: x\nalways: []\n---\n\n## phase go\n> do it\n';
+    expect(playbookFile('x', whole)).toBe(whole);
+  });
   it('has the name-taken words', () => {
     expect(NAME_TAKEN_WORDS).toBe('A playbook with that name already exists.');
   });
 });
+

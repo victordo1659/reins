@@ -41,7 +41,7 @@ const AGENT_TOOLS = [
   {
     name: 'reins_save_playbook',
     description: 'Save a playbook for next time. Call it only after the user said yes.',
-    inputSchema: closed({ name: { type: 'string', description: 'The playbook name.' }, text: { type: 'string', description: 'The whole playbook file.' } }, ['name', 'text']),
+    inputSchema: closed({ name: { type: 'string', description: 'The playbook name.' }, text: { type: 'string', description: 'How to do this kind of job next time, in plain Markdown: the steps, files, commands and checks. Its first line says what the playbook is for. Reins turns it into a playbook; a whole .reins.md file is used as it is.' } }, ['name', 'text']),
   },
   {
     name: 'reins_memory',

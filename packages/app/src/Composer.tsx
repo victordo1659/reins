@@ -10,6 +10,9 @@ interface Listed { path: string; name: string; scope: string }
 /** Where Send goes: the template route while a template chip is set, else the message route. */
 export const sendTarget = (template?: { id: string }): 'template' | 'message' => (template ? 'template' : 'message');
 
+/** Start the chat's engine early; no tokens. A failed post is not shown: the first message opens it again. */
+export const warmChat = (id: string): Promise<unknown> => post(`/api/sessions/${id}/warm`).catch(() => undefined);
+
 /** Chips (model, reasoning, auto-approve) come in as `bar`. `runLine`: the run line shows, so it has the Stop and the words say the run. */
 export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk }: { id: string; cwd: string; busy: boolean; locked?: boolean; catalogue: TagEntry[]; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
   /** A chip "Template: <label> [x]"; Send posts /template instead of /message. `focusAsk`: a new value focuses the box. */
@@ -156,6 +159,7 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(false); }}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onKeyDown={onKey}
+        onFocus={() => warmChat(id)}
       />
       <div className="cfoot">
         {bar}

@@ -312,7 +312,7 @@ describe('the agent tools', () => {
     const redactor = new Redactor({ home: tmpDir(), env: { MY_KEY: KEY }, keyEnvNames: () => ['MY_KEY'] });
     const save = (name: string, text: string) => turn(step('reins_save_playbook', { name, text }));
     const good = PLAY();
-    const w = await world([[save('my-flow', 'not a playbook'), save('my-flow', good), save('my-flow', good), save('other', `${good}\n> ${KEY}\n`), save(KEY, good)]], { auto: true, redactor });
+    const w = await world([[save('my-flow', '---\nreins: 1\nname: x\nalways: []\n---\n\n## frobnicate\n> x\n'), save('my-flow', good), save('my-flow', good), save('other', `${good}\n> ${KEY}\n`), save(KEY, good)]], { auto: true, redactor });
     for (const m of ['a', 'b', 'c', 'd', 'e']) await w.say(m);
     const out = w.words();
     expect(out[0]).toMatch(/^Not saved: /);
