@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { startMods } from '../src/engines.js';
 import { kindOf } from '../src/mods/kinds.js';
@@ -118,5 +119,34 @@ describe('the add-feature template', () => {
     if ('error' in t) throw new Error(t.error);
     expect(t.text).not.toContain('npm test');
     expect(t.text).toContain("> Run the project's test command and read the result. Say which tests still fail, if any.");
+  });
+});
+
+describe('W15 guidance words', () => {
+  const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'mods');
+  const read = (p: string) => fs.readFileSync(path.join(dir, p), 'utf8');
+
+  it('50-memory.md says one save per turn, near the end, and keeps the passing fact', () => {
+    const t = read('guidance-claude-code/50-memory.md');
+    expect(t).toContain('ONE reins_memory call');
+    expect(t).toContain('near the end of the turn');
+    expect(t).toContain('That includes a fact said in passing, even with "not that it matters now"');
+    expect(t).not.toContain('and at once');
+  });
+
+  it('20-playbook.md points at reins_find_playbook', () => {
+    expect(read('guidance-claude-code/20-playbook.md')).toContain('reins_find_playbook');
+  });
+
+  it('the guidance names every always-loaded tool, the fallback when a tool is deferred', async () => {
+    const m = await open();
+    const text = guidanceOf(m, PROTOCOL) ?? '';
+    for (const n of ['reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory', 'reins_find_playbook']) expect(text, n).toContain(n);
+    const knowl = read('memory-knowl/guidance.md');
+    expect(knowl).toContain('knowl_query');
+    expect(knowl).toContain('knowl_store');
+    expect(text).not.toContain('—');
+    expect(knowl).not.toContain('—');
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(8 * 1024);
   });
 });

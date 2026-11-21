@@ -58,7 +58,7 @@ export const command: CliCommand = {
     const effort = typeof flags.effort === 'string' ? flags.effort : undefined;
     // `reins run` asks no consent question: a provider answers only where the app already recorded the user's yes for its address.
     const engineOf = makeEngineFrom(mods, { env: io.env, home: dir }, (id, origin) => store.hasConsent(id, origin), redactor);
-    const settings = { get maxCallsPerTurn() { return readSetting(store, 'maxCallsPerTurn'); } };
+    const settings = { get maxCallsPerTurn() { return readSetting(store, 'maxCallsPerTurn'); }, get allowTools() { return readSetting(store, 'engine.allowTools'); } };
     const h = startRunCli({
       kinds: kindVersions(mods),
       ...(pos[0] ? { file: pos[0] } : {}),

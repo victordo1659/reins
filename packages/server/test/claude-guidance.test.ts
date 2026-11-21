@@ -50,7 +50,7 @@ describe('the agent tools flag', () => {
     const m = on.entry('mcp');
     await on.s.close();
     expect(m.env.REINS_AGENT_TOOLS).toBe('1');
-    expect(m.tools).toEqual(['approve', 'reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory']);
+    expect(m.tools).toEqual(['approve', 'reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory', 'reins_find_playbook']);
     const off = await open([], {});
     const n = off.entry('mcp');
     await off.s.close();

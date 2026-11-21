@@ -478,10 +478,10 @@ describe('10 ownKnowlHooks', () => {
 describe('11 settings and the program path', () => {
   it('lists the four settings with their types, defaults and words', () => {
     const b = world().backend;
-    expect(b.settings.map((s) => [s.key, s.type, s.default])).toEqual([['program', 'path', ''], ['hooks', 'choice', 'reins'], ['tools', 'choice', 'core'], ['embeddings', 'boolean', false]]);
+    expect(b.settings.map((s) => [s.key, s.type, s.default])).toEqual([['program', 'path', ''], ['hooks', 'choice', 'reins'], ['tools', 'choice', 'all'], ['embeddings', 'boolean', false]]);
     expect(b.settings.find((s) => s.key === 'embeddings')!.shownWith).toBe('program');
     expect(b.settings.find((s) => s.key === 'hooks')!.choices!.map((c) => c.value)).toEqual(['reins', 'leave']);
-    expect(b.settings.find((s) => s.key === 'tools')!.choices!.map((c) => c.value)).toEqual(['core', 'all', 'off']);
+    expect(b.settings.find((s) => s.key === 'tools')!.choices!.map((c) => c.value)).toEqual(['all', 'off']);
     expect(b.settings.find((s) => s.key === 'embeddings')!.words).toBe('Let your Knowl download its search model (about 53 MB from huggingface.co).');
   });
   it('check refuses a relative path, a bad character, a wrong package and a long path; accepts a good one', () => {

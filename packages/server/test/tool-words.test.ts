@@ -98,6 +98,7 @@ describe('registration', () => {
     try {
       const p = mods.registry.get<Protocol>('protocol-impl', 'claude-code-cli');
       expect(p?.toolWords?.Bash).toBe('Run a command: {command}');
+      expect(p?.toolWords?.mcp__reins__reins_find_playbook).toBe('Look for a playbook: {query}.');
     } finally {
       mods.off();
     }

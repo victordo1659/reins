@@ -281,7 +281,7 @@ describe('the agent tools', () => {
     await until(() => w.rows('turn_ended').length >= 1 && w.rows().at(-1)?.type === 'status' && (w.rows().at(-1)!.data as { status: string }).status === 'idle', 60_000);
     const u = await world([[turn(step('reins_run_playbook', { name: 'nope' }))]], { auto: true, files });
     await u.say('go');
-    expect(u.words()).toEqual([expect.stringMatching(/^There is no playbook "nope"\. You can run: .*small/)]);
+    expect(u.words()).toEqual([expect.stringMatching(/^There is no playbook "nope"\. Call reins_find_playbook to find one\.$/)]);
     let release = () => {};
     const gate = new Promise<void>((r) => { release = r; });
     const s = await world([[{ ...turn(step('reins_run_playbook', { name: 'small' })), hold: () => gate }]], { auto: true, files });

@@ -46,7 +46,7 @@ if (argv.includes('--help')) {
 
 const settings = arg('--settings') ? JSON.parse(fs.readFileSync(arg('--settings'), 'utf8')) : {};
 const note = arg('--append-system-prompt-file') ? fs.readFileSync(arg('--append-system-prompt-file'), 'utf8') : '';
-log({ kind: 'args', args: argv, cwd: process.cwd(), note, settings, pid: process.pid, autoMemoryOff: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY });
+log({ kind: 'args', args: argv, cwd: process.cwd(), note, settings, pid: process.pid, autoMemoryOff: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, toolSearch: process.env.ENABLE_TOOL_SEARCH });
 
 // ---- one-shot mode (probe): `claude -p "<prompt>" ...` with no stream-json input
 if (!argv.includes('--input-format')) {
@@ -67,7 +67,7 @@ if (reins) {
   mcp = { child, call };
   await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: '0' } });
   const listed = await call('tools/list', {});
-  log({ kind: 'mcp', tools: listed.result.tools.map((t) => t.name), env: reins.env ?? {} });
+  log({ kind: 'mcp', tools: listed.result.tools.map((t) => t.name), env: reins.env ?? {}, alwaysLoad: reins.alwaysLoad });
 }
 
 function fixtureTurns(name) {

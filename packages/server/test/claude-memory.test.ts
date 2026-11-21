@@ -115,7 +115,7 @@ describe('reins_memory', () => {
     const got = new Promise<any>((resolve) => output.once('data', (d) => resolve(JSON.parse(String(d)))));
     input.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
     const t = (await got).result.tools.find((x: any) => x.name === 'reins_memory');
-    expect(t.description).toBe('Save to your memory files, which are in your instructions in every later chat. user: about the user, every project. project: this project. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. All changes apply together or none do.');
+    expect(t.description).toBe('Save to your memory files, which are in your instructions in every later chat. user: about the user, every project. project: this project. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. All changes apply together or none do. Put all of a turn\'s changes in one call.');
     expect(t.inputSchema.additionalProperties).toBe(false);
     expect(t.inputSchema.properties.ops.items.additionalProperties).toBe(false);
     expect(t.inputSchema.properties.ops.items.properties.target.enum).toEqual(['user', 'project']);

@@ -112,7 +112,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'engine.allowTools'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
@@ -281,7 +281,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { listed: !!found, label: found?.label ?? id };
   };
   // The settings are read when a turn starts, so a change in Settings counts from the next reply.
-  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); } };
+  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get allowTools() { return readSetting(o.store, 'engine.allowTools'); } };
   // What Settings > Providers acts on. `send` is the one function that attaches a key; Test connection uses nothing else.
   const modEnv = () => ({
     home: o.dir, catalogDir: o.catalogDir ?? CATALOG_DIR, mods, consent: consentStore, send: o.send ?? sender.send!, env: o.env ?? process.env, redact: sender.redact!,
@@ -1291,14 +1291,14 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok({
         'restore.on': readSetting(o.store, 'restore.on'), 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip,
         'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
-        chatCapUsd: readSetting(o.store, 'chatCapUsd'),
+        chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'engine.allowTools': readSetting(o.store, 'engine.allowTools'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
       const r = await parse(req);
       if ('fail' in r) return r.fail;
       const { key, value } = r.b as { key?: unknown; value?: unknown };
-      if (!str(key) || !(RESTORE_KEYS as readonly string[]).includes(key)) return fail(400, 'key must be a restore point or check setting.');
+      if (!str(key) || !(RESTORE_KEYS as readonly string[]).includes(key)) return fail(400, 'key must be a known setting.');
       const range = RESTORE_RANGES[key];
       const inRange = !range || (typeof value === 'number' && Number.isInteger(value) && value >= range[0] && value <= range[1]);
       if (!inRange || !SETTINGS[key as keyof typeof SETTINGS].valid(value)) return fail(400, `${key} does not take that value.`);

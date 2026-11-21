@@ -35,7 +35,7 @@ const AGENT_TOOLS = [
   },
   {
     name: 'reins_run_playbook',
-    description: 'Run one of the playbooks listed in your instructions. It starts when you end your turn.',
+    description: 'Run a playbook by its id, from your instructions or from reins_find_playbook. It starts when you end your turn.',
     inputSchema: closed({ name: { type: 'string', description: 'The playbook id.' }, task: { type: 'string', description: 'What the playbook should work on.' } }, ['name']),
   },
   {
@@ -45,7 +45,7 @@ const AGENT_TOOLS = [
   },
   {
     name: 'reins_memory',
-    description: 'Save to your memory files, which are in your instructions in every later chat. user: about the user, every project. project: this project. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. All changes apply together or none do.',
+    description: 'Save to your memory files, which are in your instructions in every later chat. user: about the user, every project. project: this project. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. All changes apply together or none do. Put all of a turn\'s changes in one call.',
     inputSchema: closed({
       ops: {
         type: 'array',
@@ -57,6 +57,11 @@ const AGENT_TOOLS = [
         }, ['op', 'target']),
       },
     }, ['ops']),
+  },
+  {
+    name: 'reins_find_playbook',
+    description: 'Find saved playbooks and Reins templates by what they do. Give a few words about the job. Returns the best matches with id, what it does and what it needs; run one with reins_run_playbook.',
+    inputSchema: closed({ query: { type: 'string', description: 'A few words about the job.' } }, ['query']),
   },
 ];
 const AGENT_TOOL_NAMES = new Set(AGENT_TOOLS.map((t) => t.name));

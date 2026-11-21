@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +6,8 @@ import type { CatalogModel } from '../src/catalog.js';
 import { providerViews, startMods } from '../src/engines.js';
 import { SETTINGS, contextSize, contextWindow, detachedRuns, priceFor, stillOverAfterCompaction, readSetting, readJobSettings, switchEstimate, switchCheck } from '../src/settings.js';
 import { openStore, type LogRow } from '../src/store.js';
+import { boot, cleanup } from './http-helpers.js';
+import { usePack } from './pack-helper.js';
 
 let seq = 0;
 const row = (type: string, data: unknown = null, runId?: string): LogRow =>
@@ -322,6 +324,40 @@ describe('fix and resume counts', () => {
       expect(read(store), JSON.stringify(v)).toEqual([2, 2, 3]);
     }
     store.close();
+  });
+});
+
+describe('engine.allowTools (W15)', () => {
+  it('is [] by default and takes an array of strings only', () => {
+    const s = SETTINGS['engine.allowTools'];
+    expect(s.default).toEqual([]);
+    for (const good of [[], ['Workflow'], ['a', 'b']]) expect(s.valid(good)).toBe(true);
+    for (const bad of ['Workflow', null, 3, {}, [1], ['a', 2], [null]]) expect(s.valid(bad)).toBe(false);
+  });
+  it('reads back, and a bad stored value reads as the default', () => {
+    const store = openStore(':memory:');
+    store.putSetting('engine.allowTools', ['Workflow']);
+    expect(readSetting(store, 'engine.allowTools')).toEqual(['Workflow']);
+    store.putSetting('engine.allowTools', 'Workflow');
+    expect(readSetting(store, 'engine.allowTools')).toEqual([]);
+    store.close();
+  });
+});
+
+describe('engine.allowTools through the restore settings route (W15)', () => {
+  usePack();
+  afterEach(cleanup);
+  it('GET has [], PUT takes names and refuses non-arrays and non-string items; an unknown key gets the new words', async () => {
+    const w = await boot([]);
+    const put = (key: string, value: unknown) => w.api('PUT', '/api/restore/settings', { body: { key, value } });
+    expect((await w.api('GET', '/api/restore/settings')).json['engine.allowTools']).toEqual([]);
+    expect((await put('engine.allowTools', 'Workflow')).status).toBe(400);
+    expect((await put('engine.allowTools', ['a', 2])).status).toBe(400);
+    expect((await put('engine.allowTools', ['Workflow', 'CronList'])).status).toBe(200);
+    expect((await w.api('GET', '/api/restore/settings')).json['engine.allowTools']).toEqual(['Workflow', 'CronList']);
+    const bad = await put('nope', 1);
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.json)).toContain('key must be a known setting.');
   });
 });
 

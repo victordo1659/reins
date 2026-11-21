@@ -34,6 +34,8 @@ export const SETTINGS = {
   defaultProvider: { default: '', valid: (v: unknown) => typeof v === 'string' },
   // Most model calls one reply of the API agent loop may make (after Hermes's iteration budget). Whole number, 1 or more.
   maxCallsPerTurn: { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },   // 0: no limit unless the user sets one
+  // W15: names of CLI tools a protocol turns off by default (its mod's cli.json) that the user turns back on.
+  'engine.allowTools': { default: [] as string[], valid: (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === 'string') },
   subagentApprovals: { default: 'ask' as 'ask' | 'deny', valid: (v: unknown) => v === 'ask' || v === 'deny' },
   // Job queue limits (spec 4.2): each is clamp(pct of the machine, min, max). Cores for the CPU and slot limits, GB for ramFree.
   'jobs.ceiling': { default: { pct: 50, min: 2, max: 16 }, valid: isSlots },
