@@ -81,9 +81,9 @@ describe('reins_find_playbook through a chat', () => {
     };
     const w = await world([[turn(find('endpoint'), find('widget'), find('longone'), find('requirement'))]], { auto: true, files });
     await w.say('go');
-    expect(w.results[0]).toBe('with-task: Add an endpoint with a test. Needs: nothing. Budget: none.');
-    expect(w.results[1]).toBe('no-task: Rename the widget everywhere. Needs: nothing. Budget: none.');
-    expect(w.results[2]).toBe(`longone: ${'b'.repeat(160)}. Needs: nothing. Budget: none.`);
+    expect(w.results[0]).toBe('with-task: Add an endpoint with a test. Needs: nothing. Budget: none.\n\nSteps of with-task (follow them in this chat, or run it as a run with reins_run_playbook):\nignored prompt');
+    expect(w.results[1].split('\n')[0]).toBe('no-task: Rename the widget everywhere. Needs: nothing. Budget: none.');
+    expect(w.results[2].split('\n')[0]).toBe(`longone: ${'b'.repeat(160)}. Needs: nothing. Budget: none.`);
     expect(w.results[3]).toContain('template-add-feature: Writes one failing test at a time and the code that makes it pass, until every requirement has a test. Needs: nothing.');
   });
 

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  TEMPLATE_NAME, checkTasks, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, playbookFile, saveCheck,
+  TEMPLATE_NAME, checkTasks, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, playbookFile, saveCheck, stepsIn,
   NAME_TAKEN_WORDS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
   type Playbook,
 } from '../src/agent-tools.js';
@@ -260,3 +260,15 @@ describe('saveCheck', () => {
   });
 });
 
+describe('playbook steps', () => {
+  it('stepsIn reads the prompt lines; the find answer carries the top match\'s steps', () => {
+    const file = '---\nreins: 1\nname: add-endpoint\nalways: []\n---\n\n## phase do\n> Add a REST endpoint.\n>\n> 1. Route in src/app.js.\n';
+    const steps = stepsIn(file);
+    expect(steps).toBe('Add a REST endpoint.\n\n1. Route in src/app.js.');
+    const out = findPlaybooks('add an endpoint', { templates: [], workflows: [{ id: 'add-endpoint', purpose: 'Add a REST endpoint.', steps }], chatLeft: undefined, hasCheck: true });
+    expect(out).toContain('Steps of add-endpoint (follow them in this chat, or run it as a run with reins_run_playbook):\nAdd a REST endpoint.');
+    expect(stepsIn('> ' + 'x'.repeat(2100))!.endsWith(' (cut)')).toBe(true);
+    const none = findPlaybooks('add an endpoint', { templates: [], workflows: [{ id: 'add-endpoint', purpose: 'Add a REST endpoint.' }], chatLeft: undefined, hasCheck: true });
+    expect(none).not.toContain('Steps of');
+  });
+});

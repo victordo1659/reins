@@ -109,7 +109,15 @@ export function costLine(capUsd: number | undefined, spent: number | undefined):
 }
 
 /** A template or a saved playbook as the lookups see it; `usd` is its own budget. */
-export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number }
+export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string }
+
+/** A saved playbook's prompt text, so the agent can follow it in the chat like a skill (W15 benchmark: a playbook that only runs as a separate run was never used for a small job). */
+export const STEPS_MAX = 2000;
+export const stepsIn = (text: string): string | undefined => {
+  const lines = text.split(/\r?\n/).filter((l) => l.startsWith('>')).map((l) => l.replace(/^> ?/, ''));
+  const s = lines.join('\n').trim();
+  return s ? (s.length > STEPS_MAX ? `${s.slice(0, STEPS_MAX)} (cut)` : s) : undefined;
+};
 
 const fits = (p: Playbook, left: number | undefined) => left === undefined || p.usd === undefined || p.usd <= left;
 const usable = (p: Playbook, left: number | undefined, hasCheck: boolean) => !p.broken && (p.needs !== 'check' || hasCheck) && fits(p, left);
@@ -159,6 +167,8 @@ export function findPlaybooks(query: string, o: { templates: Playbook[]; workflo
   const lines = hits.slice(0, FIND_MATCHES).map(({ p }) =>
     `${p.id}: ${(p.purpose ?? p.label ?? p.id).replace(/\.$/, '')}. Needs: ${p.needs === 'check' ? 'a test command' : 'nothing'}. Budget: ${p.usd === undefined ? 'none' : money(p.usd)}.`);
   if (hits.length > FIND_MATCHES) lines.push(moreMatchWords(hits.length - FIND_MATCHES));
+  const top = hits[0]!.p;
+  if (top.steps) lines.push('', `Steps of ${top.id} (follow them in this chat, or run it as a run with reins_run_playbook):`, top.steps);
   return lines.join('\n');
 }
 
