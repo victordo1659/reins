@@ -700,7 +700,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Compress context' }).click();
     const row = page.locator('.sx-compacted');
-    await expect.poll(() => row.count()).toBe(1);
+    await expect.poll(() => row.count(), { timeout: W }).toBe(1);   // the switch opens a new process first
     expect(await row.innerText()).toBe('Compressed: 5k tokens of conversation remain; the next reply measures the full context.');
     await bar.getByText('Chat at least 1% full', { exact: true }).waitFor();
     await expect.poll(costOf, { timeout: W }).toBeGreaterThan(c1);
