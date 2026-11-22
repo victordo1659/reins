@@ -1,0 +1,58 @@
+// W17 T5: the bundled `claude-sub` provider mod and the catalog entry for the same API.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { startMods } from '../src/engines.js';
+import type { Mods } from '../src/mods/types.js';
+import { tempHome } from './mods-harness.js';
+
+const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const json = (p: string) => JSON.parse(fs.readFileSync(path.join(SRC, p), 'utf8')) as Record<string, any>;
+const homes: Array<ReturnType<typeof tempHome>> = [];
+const opened: Mods[] = [];
+afterAll(() => { for (const m of opened) m.dispose(); for (const h of homes) h.cleanup(); });
+
+describe('the claude-sub mod', () => {
+  it('loads as a bundled provider with no problems, next to the CLI one', async () => {
+    const h = tempHome();
+    homes.push(h);
+    const m = await startMods({ dir: h.home, env: {} });
+    opened.push(m);
+    expect(m.problems).toEqual([]);
+    expect(m.mods.find((x) => x.id === 'claude-sub')).toMatchObject({ kind: 'provider', source: 'bundled', problems: [] });
+    expect(m.mods.find((x) => x.id === 'claude-code')).toMatchObject({ kind: 'provider', source: 'bundled', problems: [] });
+  });
+
+  it('says what the spec says: login, identity line, caching, models and efforts', () => {
+    const c = json('src/mods/claude-sub/mod.json');
+    expect(c).toMatchObject({
+      protocol: 'anthropic-messages',
+      baseUrl: 'https://api.anthropic.com',
+      systemFirst: "You are Claude Code, Anthropic's official CLI for Claude.",
+      instructions: ['AGENTS.md', 'CLAUDE.md'],
+      body: { cache_control: { type: 'ephemeral' }, thinking: { type: 'adaptive' } },
+      auth: { style: 'bearer', keyEnv: ['CLAUDE_CODE_OAUTH_TOKEN'], login: { path: '~/.claude/.credentials.json', dirEnv: 'CLAUDE_CONFIG_DIR', at: 'claudeAiOauth', refresh: { url: 'https://platform.claude.com/v1/oauth/token', clientId: '9d1c250a-e61b-44d9-88ed-5944d1962f5e' } } },
+      defaultModel: 'claude-sonnet-5-5',
+      cacheWritePerInput: 1.25,
+    });
+    expect(c.default).toBeUndefined(); // the default flips in T8, not here
+    expect(c.headers['anthropic-beta']).toBe('claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14');
+    expect(c.headers['x-app']).toBe('cli');
+    expect(c.efforts.map((e: any) => [e.id, e.body.output_config.effort])).toEqual(['low', 'medium', 'high', 'xhigh', 'max'].map((x) => [x, x]));
+    // the same four models as the CLI mod, each with a full price
+    const cli = json('src/mods/claude-code/mod.json');
+    expect(c.models.map((x: any) => x.id).sort()).toEqual(cli.models.map((x: any) => x.id).sort());
+    for (const x of c.models) expect(x.price, x.id).toEqual({ input: expect.any(Number), output: x.price.input * 5, cacheRead: x.price.input / 10, cacheWrite: x.price.input * 1.25 });
+  });
+});
+
+describe('the catalog entry for the same API', () => {
+  it('caches by manifest and has the measured cache read prices', () => {
+    const a = json('catalog/anthropic/mod.json');
+    expect(a.body).toEqual({ cache_control: { type: 'ephemeral' } });
+    expect(a.instructions).toEqual(['AGENTS.md', 'CLAUDE.md']);
+    const read = Object.fromEntries(a.models.map((x: any) => [x.id, x.price?.cacheRead]));
+    expect(read).toMatchObject({ 'claude-sonnet-5-5': 0.2, 'claude-opus-5-5': 0.4, 'claude-fable-5-1': 1 });
+  });
+});

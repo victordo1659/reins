@@ -841,3 +841,29 @@ describe('fix round 3: the status is read once and must be a whole HTTP status',
     for (const s of [204, 304]) expect((await send((async () => new Response(null, { status: s })) as unknown as typeof fetch)).status).toBe(s);
   });
 });
+describe('sendWithKey: freshen (login refresh)', () => {
+  it('runs first: freshen, consent, key, consentNow, fetch', async () => {
+    const order: string[] = [];
+    const send = makeSend({
+      secrets: () => { order.push('key'); return new Map([['p', KEY]]); },
+      env: {},
+      redactor: new Redactor({ home: home.home, env: {}, keyEnvNames: () => [] }),
+      freshen: async () => { await Promise.resolve(); order.push('freshen'); },
+      consent: () => { order.push('consent'); return true; },
+      consentNow: () => { order.push('consentNow'); return true; },
+      fetch: (async () => { order.push('fetch'); return new Response('{}'); }) as unknown as typeof fetch,
+    });
+    await send(manifest(), chat(), post(a.url));
+    expect(order).toEqual(['freshen', 'consent', 'key', 'consentNow', 'fetch']);
+  });
+
+  it('a freshen that throws refuses the send with its words, and nothing is sent', async () => {
+    const send = makeSend({
+      secrets: () => new Map(), env: {}, redactor: new Redactor({ home: home.home, env: {}, keyEnvNames: () => [] }),
+      freshen: async () => { throw new Error('Your Fake login has ended.'); }, consent: () => true,
+    });
+    const e = await caught(send(manifest(), chat(), post(a.url)));
+    expect(e.message).toContain('Your Fake login has ended.');
+    expect(a.requests).toEqual([]);
+  });
+});

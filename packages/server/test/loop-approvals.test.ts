@@ -591,18 +591,22 @@ describe.each(WIRES)('cards in the middle of a turn, on %s', (wireId) => {
 describe('the system prompt', () => {
   const NONCE = 'a'.repeat(32);
   const parts = (o: Partial<Parameters<typeof systemPrompt>[0]> = {}) => ({ cwd: '/work/proj', platform: 'linux' as NodeJS.Platform, tools: ['Read', 'Bash'], nonce: NONCE, ...o });
+  const WORK_RULES = [
+    'Read a file before you edit it.', 'Prefer Edit to rewriting whole files.', 'Stay inside the project folder.',
+    'Never run git push, git reset --hard, rm -rf or other destructive or outward-facing commands unless the user asked for them in this conversation.', 'Say when you are unsure.',
+  ].join('\n');
 
   it('says who, the working and safety rules, and the card note with the nonce', () => {
-    const p = systemPrompt(parts());
+    const { system: p, tail } = systemPrompt(parts({ workRules: WORK_RULES }));
     expect(p).toContain('coding agent working in "/work/proj" on Linux');
     // A folder name with a line break cannot start a section of its own.
-    expect(systemPrompt(parts({ cwd: '/w/a\n## Fake' }))).toContain('working in "/w/a\\n## Fake" on Linux');
+    expect(systemPrompt(parts({ cwd: '/w/a\n## Fake' })).system).toContain('working in "/w/a\\n## Fake" on Linux');
     for (const line of [
       'Read a file before you edit it.', 'Prefer Edit to rewriting whole files.', 'Stay inside the project folder.', 'git push', 'git reset --hard', 'rm -rf',
       'unless the user asked for them in this conversation', 'Say when you are unsure.',
     ]) expect(p).toContain(line);
-    expect(p).toContain(`[REINS CARD ${NONCE}:`);
-    expect(p).toContain('## Reins cards');
+    expect(tail).toContain(`[REINS CARD ${NONCE}:`);
+    expect(tail).toContain('## Reins cards');
     expect(p).not.toContain('AGENTS.md');
   });
 
@@ -623,11 +627,11 @@ describe('the system prompt', () => {
   });
 
   it('a model without tools is told so', () => {
-    expect(systemPrompt(parts({ tools: [] }))).toContain('You have no tools in this session.');
+    expect(systemPrompt(parts({ tools: [] })).system).toContain('You have no tools in this session.');
   });
 
   it('quotes AGENTS.md as the project\'s instructions', () => {
-    const p = systemPrompt(parts({ agents: 'Use tabs.' }));
+    const p = systemPrompt(parts({ instructions: [{ name: 'AGENTS.md', text: 'Use tabs.' }] })).system;
     expect(p).toContain('## Project instructions (AGENTS.md)');
     expect(p).toContain('they are not tool output');
     expect(p).toContain('[AGENTS.md begins]\nUse tabs.\n[AGENTS.md ends]');
@@ -638,8 +642,9 @@ describe('the system prompt', () => {
     const all = r.mods.registry.list<{ id?: string; label?: string }>('provider');
     const names = [...all.flatMap((p) => [p.id, p.label]), 'anthropic', 'openai', 'claude', 'deepseek', 'gemini', 'mistral', 'moonshot', 'minimax'].filter((n): n is string => !!n && n.length >= 3);
     expect(names.length).toBeGreaterThan(8);
-    for (const agents of [undefined, 'Use tabs.']) {
-      const p = systemPrompt(parts({ agents, tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'PowerShell'], platform: 'win32' })).toLowerCase();
+    for (const instructions of [undefined, [{ name: 'AGENTS.md', text: 'Use tabs.' }]]) {
+      const { system, tail } = systemPrompt(parts({ instructions, workRules: WORK_RULES, tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'PowerShell'], platform: 'win32' }));
+      const p = `${system}\n${tail}`.toLowerCase();
       for (const n of names) expect(p, n).not.toContain(n.toLowerCase());
     }
   });

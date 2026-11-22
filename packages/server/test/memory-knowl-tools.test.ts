@@ -23,10 +23,10 @@ afterEach(async () => {
   for (const d of tmps.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-function world(tools: unknown[] = TOOLS) {
+function world(tools: unknown[] = TOOLS, extra: Record<string, unknown> = {}) {
   const home = tmp();
   const file = path.join(tmp(), 'fake.json');
-  fs.writeFileSync(file, JSON.stringify({ version: '5.28.1', tools, answers: {}, warm: WARM_QUERY }));
+  fs.writeFileSync(file, JSON.stringify({ version: '5.28.1', tools, answers: {}, warm: WARM_QUERY, ...extra }));
   const entry = path.join(tmp(), 'index.js');
   fs.writeFileSync(entry, '');
   const spawns: string[][] = [];
@@ -154,6 +154,97 @@ describe('what the agent gets', () => {
     w.backend.configure({ program: w.entry, hooks: 'leave' }, LIMITS);
     expect(await w.backend.hostConfig!('claude', { cwd: project() })).toBeUndefined();
     expect(await w.backend.hostConfig!('claude', { cwd: project() }, { tools: 'all' })).toBeUndefined();
+  });
+});
+
+describe('the tools of an engine with no MCP client (host reins)', () => {
+  const AGENT = ['knowl_query', 'knowl_store', 'knowl_update'];
+  const sig = () => new AbortController().signal;
+  const logged = (file: string) => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { name: string; arguments: any }).filter((c) => c.arguments?.query !== WARM_QUERY);
+  const spied = (answers: Record<string, unknown> = {}) => {
+    const log = path.join(tmp(), 'calls.jsonl');
+    fs.writeFileSync(log, '');
+    return { log, w: world(TOOLS, { log, answers }) };
+  };
+
+  it('lists the agent list only, each with its live description and schema, and the guidance; no hooks, no servers', async () => {
+    const cwd = project();
+    const w = world();
+    await started(w, cwd);
+    const c = (await w.backend.hostConfig!('reins', { cwd }))!;
+    expect(c.tools!.map((t) => t.name)).toEqual(AGENT);
+    for (const t of c.tools!) {
+      const live = TOOLS.find((x) => x.name === t.name) as unknown as { description: string; inputSchema: unknown };
+      expect(t.description).toBe(live.description);
+      expect(t.schema).toEqual(live.inputSchema);
+    }
+    expect(c.guidance).toBe(fs.readFileSync(path.join(DIR, 'guidance.md'), 'utf8').trim());
+    expect(c.hooks).toBeUndefined();
+    expect(c.mcpServers).toBeUndefined();
+    expect(c.disallowedTools).toBeUndefined();
+  });
+  it('the agent list is data in mod.json, and each name is a tool of 5.28.1', () => {
+    const agent = JSON.parse(fs.readFileSync(path.join(DIR, 'mod.json'), 'utf8')).knowl.agent;
+    expect(agent).toEqual(AGENT);
+    for (const n of agent) expect(NAMES).toContain(n);
+  });
+  it('starts the one pooled client when needed: no second process', async () => {
+    const cwd = project();
+    const w = world();
+    expect((await w.backend.hostConfig!('reins', { cwd }))!.tools).toHaveLength(3);
+    await w.backend.hostConfig!('reins', { cwd });
+    expect(serves(w.spawns)).toBe(1);
+    expect(w.spawns.find((a) => a[0] === 'serve')).toEqual(['serve', '--host', 'reins']);
+  });
+  it('off, by the setting or the override, gives no config', async () => {
+    const cwd = project();
+    const w = world();
+    await started(w, cwd);
+    expect(await w.backend.hostConfig!('reins', { cwd }, { tools: 'off' })).toBeUndefined();
+    w.backend.configure({ program: w.entry, tools: 'off' }, LIMITS);
+    expect(await w.backend.hostConfig!('reins', { cwd })).toBeUndefined();
+  });
+  it('callTool sends an agent tool to the store and answers its text', async () => {
+    const cwd = project();
+    const { w, log } = spied({ knowl_query: [[{ type: 'text', text: '[]' }]] });
+    expect(await w.backend.callTool!({ cwd }, 'knowl_query', { query: 'x' }, sig())).toBe('[]');
+    expect(logged(log)).toEqual([{ name: 'knowl_query', arguments: { query: 'x' } }]);
+  });
+  it('callTool refuses a name outside the list and sends nothing', async () => {
+    const cwd = project();
+    const { w, log } = spied();
+    await started(w, cwd);
+    for (const name of ['knowl_context', 'knowl_hook', 'knowl_ingest', 'nope']) expect(await w.backend.callTool!({ cwd }, name, {}, sig())).toMatch(/not a tool/i);
+    expect(logged(log)).toEqual([]);
+  });
+  it('callTool refuses when the tools setting is off, and an input that is not an object', async () => {
+    const cwd = project();
+    const { w, log } = spied();
+    await started(w, cwd);
+    expect(await w.backend.callTool!({ cwd }, 'knowl_query', [1], sig())).toMatch(/object/);
+    w.backend.configure({ program: w.entry, tools: 'off' }, LIMITS);
+    expect(await w.backend.callTool!({ cwd }, 'knowl_query', { query: 'x' }, sig())).toMatch(/off/i);
+    expect(logged(log)).toEqual([]);
+  });
+  it('an error answer, a refused field and a store that is not ready are text, never a throw', async () => {
+    const cwd = project();
+    const { w } = spied({ knowl_update: [{ content: [{ type: 'text', text: 'No knowledge item zzz.\nmore' }], isError: true }] });
+    await started(w, cwd);
+    expect(await w.backend.callTool!({ cwd }, 'knowl_update', { id: 'zzz' }, sig())).toBe('No knowledge item zzz.\nmore');
+    expect(await w.backend.callTool!({ cwd }, 'knowl_update', { id: 'a', bogus: 1 }, sig())).toContain('bogus');
+    expect(await w.backend.callTool!({ cwd: tmp() }, 'knowl_query', {}, sig())).toBe('Memory needs a git repository here.');
+  });
+  it('an agent write is not Reins\' own: the reins tag and the reins source are taken off', async () => {
+    const cwd = project();
+    const ok = [[{ type: 'text', text: 'Successfully stored fact n1' }]];
+    const { w, log } = spied({ knowl_store: ok, knowl_update: [[{ type: 'text', text: 'Successfully updated item n1' }]] });
+    await started(w, cwd);
+    await w.backend.callTool!({ cwd }, 'knowl_store', { category: 'fact', title: 't', content: 'c', tags: ['reins', 'mine'], source: 'reins' }, sig());
+    await w.backend.callTool!({ cwd }, 'knowl_update', { id: 'n1', source: 'reins' }, sig());
+    const [s, u] = logged(log);
+    expect(s!.arguments.tags).toEqual(['mine']);
+    expect(s!.arguments.source).not.toBe('reins');
+    expect(u!.arguments.source).not.toBe('reins');
   });
 });
 

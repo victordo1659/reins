@@ -28,6 +28,7 @@ rl.on('line', (line) => {
     if (m.method === 'tools/list') return send({ id: m.id, result: { tools: cfg.tools } });
     if (m.method !== 'tools/call') return send({ id: m.id, error: { code: -32601, message: 'no such method' } });
     if (cfg.warm !== undefined && m.params.name === 'knowl_query' && m.params.arguments?.query === cfg.warm) return send({ id: m.id, result: { content: [{ type: 'text', text: '[]' }] } });
+    if (cfg.log) fs.appendFileSync(cfg.log, JSON.stringify(m.params) + '\n');   // the calls as the child got them
     if (cfg.exitAfter !== undefined && ++calls >= cfg.exitAfter) process.exit(0);
     const list = cfg.answers?.[m.params.name] ?? [];
     const i = taken[m.params.name] ?? 0;

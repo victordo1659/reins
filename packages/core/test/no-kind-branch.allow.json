@@ -592,7 +592,8 @@
         "const why = runChecks(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined }, w, resolveBlock);",
         "const r = resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: cur.effort ?? undefined }, o);",
         "const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;",
-        "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {"
+        "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {",
+        "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(own.effort ? { effort: own.effort } : {}) }));"
       ],
       "packages/server/src/settings.ts": [
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
@@ -620,6 +621,12 @@
       ],
       "packages/server/src/cli/run.ts": [
         "return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), fullDetail: sendsFromReins(mods, r.provider) };"
+      ],
+      "packages/server/src/parallel-plain.ts": [
+        "tasks: Array<{ name: string; prompt: string; files: []; model?: string; effort?: string }>;",
+        "const plainTask = (t: { name: string; prompt: string; model?: string; effort?: string }) =>",
+        "({ name: t.name, prompt: t.prompt, files: [] as [], ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });",
+        "export function specFromTasks(tasks: Array<{ name: string; prompt: string; model?: string; effort?: string }>, o: { check?: string; install?: string }): PlainSpec {"
       ]
     }
   },
@@ -714,6 +721,9 @@
         "intent = { kind: 'now', text };",
         "if (it?.kind === 'now') queue.unshift(it.text);",
         "function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {"
+      ],
+      "packages/server/src/login.ts": [
+        "now?: () => number;"
       ]
     }
   },
@@ -851,6 +861,7 @@
       "packages/server/src/loop/engine.ts": [
         "type Prep = { text: string; isError: true; denied: boolean } | { run: () => Promise<ToolOut>; parallel: boolean; ask?: ToolRequest; same?: string };",
         "run: async () => {",
+        "run: async () => {",
         "const runIt = async (r: { run: () => Promise<ToolOut> }): Promise<ToolOut | undefined> => {",
         "if (ready.every((r) => 'run' in r && r.parallel)) {",
         "const outs = await Promise.all(ready.map((r) => runIt(r as { run: () => Promise<ToolOut> })));",
@@ -904,7 +915,8 @@
       ],
       "packages/server/src/loop/engine.ts": [
         "type Prep = { text: string; isError: true; denied: boolean } | { run: () => Promise<ToolOut>; parallel: boolean; ask?: ToolRequest; same?: string };",
-        "...(ask ? { ask, same: JSON.stringify([tool.name, target?.abs, target?.root, inside, target?.scope]) } : {}),"
+        "...(ask ? { ask, same: JSON.stringify([tool.name, target?.abs, target?.root, inside, target?.scope]) } : {}),",
+        "same: c.name,"
       ],
       "packages/server/src/session.ts": [
         "if (!moving && (cur.model ?? '') === model) { chose = { model: name, label: d.label }; return { to: 'same', label: d.label }; }"

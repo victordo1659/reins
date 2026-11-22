@@ -51,6 +51,8 @@ export interface SessionMemory {
   noteTool(o: { tool: string; agent?: string; step?: string; log: MemoryLog }): void;
   /** `o.tools` overrides the backend's tools setting for this call (a subagent asks for `off`). */
   hostConfig(host: string, cwd: string, o?: { tools?: 'core' | 'all' | 'off' }): Promise<HostConfig | undefined>;
+  /** Runs one backend tool that `hostConfig` listed for an engine with no MCP client. The answer is text: a refusal too (memory off, folder not open or not answered, the route time limit). */
+  callTool(cwd: string, name: string, input: unknown, signal: AbortSignal): Promise<string>;
   release(): void;
 }
 export interface MemoryView {
@@ -515,6 +517,17 @@ export function createMemory(o: {
       if (!backend?.hostConfig || !readMemory(store).on || await gated(cwd)) return undefined;
       const get = backend.hostConfig.bind(backend);
       try { return await within(() => (o ? get(host, { cwd }, o) : get(host, { cwd })), ROUTE_MS); } catch { return undefined; }
+    },
+
+    async callTool(cwd, name, input, signal) {
+      const b = backend;
+      if (!b?.callTool) return b ? 'This memory cannot run tools.' : (missing ?? 'No memory mod is installed.');
+      const run = b.callTool.bind(b);
+      if (!readMemory(store).on) return OFF;
+      if (!isOpen(cwd)) return NOT_OPEN;
+      const wait = await gated(cwd);
+      if (wait) return wait;
+      try { return red(await within((s) => run({ cwd }, name, input, s), ROUTE_MS, signal)); } catch (e) { return why(e, ROUTE_MS); }
     },
 
     release() {

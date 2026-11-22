@@ -9,14 +9,14 @@ const parts = { cwd: 'D:/work', platform: 'win32' as const, tools: ['Read'], non
 
 describe('the API engine prompt holds the memory block (spec 7)', () => {
   it('the block comes after the AGENTS.md part', () => {
-    const p = systemPrompt({ ...parts, agents: 'Use spaces.', memory: BLOCK });
+    const p = systemPrompt({ ...parts, instructions: [{ name: 'AGENTS.md', text: 'Use spaces.' }], memory: BLOCK }).system;
     expect(p).toContain(BLOCK);
     expect(p.indexOf(BLOCK)).toBeGreaterThan(p.indexOf('[AGENTS.md ends]'));
   });
 
   it('the block is there without AGENTS.md too, and none is added when unset', () => {
-    expect(systemPrompt({ ...parts, memory: BLOCK }).endsWith(BLOCK)).toBe(true);
-    expect(systemPrompt({ ...parts, agents: 'Use spaces.' })).not.toContain('## Memory');
+    expect(systemPrompt({ ...parts, memory: BLOCK }).system.endsWith(BLOCK)).toBe(true);
+    expect(systemPrompt({ ...parts, instructions: [{ name: 'AGENTS.md', text: 'Use spaces.' }] }).system).not.toContain('## Memory');
   });
 });
 

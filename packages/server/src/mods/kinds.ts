@@ -68,6 +68,18 @@ const HEADER_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 /** Text with everything outside printable ASCII written as \uXXXX, so a problem line shows what a name really holds. */
 const plain = (s: string) => cap(s, 40).replace(/[^ -~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const LOOKS_LIKE_KEY = /(^|\s)(sk-[\w-]{8,}|[A-Za-z0-9_-]{32,})$/;
+const LOGIN_PATH = /^(~\/|\/|[A-Za-z]:[\\/])/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+const CLIENT_ID = /^[A-Za-z0-9._-]{1,100}$/;
+const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const MAX_INSTRUCTIONS = 5;
+const httpsUrl = (v: unknown): boolean => {
+  try {
+    return typeof v === 'string' && new URL(v).protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
 
 function origin(v: string): string | undefined {
   try {
@@ -127,6 +139,23 @@ registerKind({
             bad(`\`auth.keyEnv\` \`${word(name)}\` is not a key name Reins will read for a mod; names must end in _API_KEY, _KEY or _TOKEN.`);
           }
         }
+        // A login file is read from outside Reins and its token sent to the refresh address: bundled mods only (as `default`).
+        if (auth.login !== undefined) {
+          const l = auth.login;
+          if (source !== 'bundled') bad('`auth.login` is for bundled mods only: it reads a file outside Reins.');
+          else if (!isObj(l) || !isObj(l.refresh) || !oneLine(l.path, 300) || !LOGIN_PATH.test(l.path) || !oneLine(l.at, 100)
+            || (l.dirEnv !== undefined && !(typeof l.dirEnv === 'string' && ENV_NAME.test(l.dirEnv)))
+            || !httpsUrl(l.refresh.url) || !(typeof l.refresh.clientId === 'string' && CLIENT_ID.test(l.refresh.clientId))) {
+            bad('`auth.login` must be { "path": "~/..." or an absolute path, "at": ..., "refresh": { "url": an https address, "clientId": one plain word }, "dirEnv": an env name (optional) }.');
+          }
+        }
+      }
+    }
+    if (raw.systemFirst !== undefined && (!oneLine(raw.systemFirst, 500))) bad('`systemFirst` must be one line of 1 to 500 characters.');
+    if (raw.instructions !== undefined) {
+      const names = raw.instructions;
+      if (!Array.isArray(names) || names.length < 1 || names.length > MAX_INSTRUCTIONS || !names.every((n) => oneLine(n, 100) && FILE_NAME.test(n))) {
+        bad(`\`instructions\` must be a list of 1 to ${MAX_INSTRUCTIONS} plain file names (no folder).`);
       }
     }
 
@@ -544,7 +573,9 @@ registerKind({
   activate: record,
   validate(raw, { id }) {
     const out = dataOnly(raw, id, 'a guidance');
-    if (!oneLine(raw.protocol, 100) || raw.protocol.length < 1) out.push(`\`${id}\`: \`protocol\` must be one line of 1 to 100 characters.`);
+    // `protocol` names the protocol the words are for; none means every protocol. `part` names a separate set of words (the work rules).
+    if (raw.protocol !== undefined && !oneLine(raw.protocol, 100)) out.push(`\`${id}\`: \`protocol\` must be one line of 1 to 100 characters.`);
+    if (raw.part !== undefined && !oneLine(raw.part, 40)) out.push(`\`${id}\`: \`part\` must be one line of 1 to 40 characters.`);
     return out;
   },
 });

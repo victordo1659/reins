@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { exec, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { HostConfig, MemoryAction, MemoryBackend, MemoryCan, MemoryHealth, MemoryHost, MemoryItem, MemoryLimits, MemorySetting, MemoryScope, ModApi } from '../types.js';
-import { context, enumOf, feedback as sendFeedback, openClient, query, queryOne, store, timeline, ToolError, update, type Client, type QueryRow } from './client.js';
+import { callText, context, enumOf, feedback as sendFeedback, openClient, query, queryOne, store, timeline, ToolError, update, type Client, type QueryRow } from './client.js';
 
 const NEED_GIT = 'Memory needs a git repository here.';
 const OTHER_STORE = "This note is in another store; Reins edits only this project's notes.";
@@ -48,7 +48,7 @@ const ACTIONS: MemoryAction[] = [
   { id: 'license', label: 'Show the license' },
 ];
 
-interface Mod { knowl: { range: string; need: string[]; use: { feedback?: string; history?: string }; write: string[] } }
+interface Mod { knowl: { range: string; need: string[]; agent: string[]; use: { feedback?: string; history?: string }; write: string[] } }
 type Found = { root: string; key: string } | { words: string };
 interface Slot {
   root: string; key: string; scaffold: boolean;
@@ -113,6 +113,13 @@ function mainCheckout(dir: string): string {
 /** A row with no `namespace` is the project's own ONLY because client.query() sends explain:true (single store) and scope:'local' (this repo, no linked peers).
  *  With a workspace active an own row also carries `repo` (this repo's name), so a `repo` key says nothing: the scope is what keeps peers out (probed on 5.28.1, see the REAL test 9). */
 const isOwn = (r: QueryRow): boolean => r.namespace === undefined || r.namespace === 'project';
+/** Reins marks its own notes with the tag and the source `reins` (byReins, edit and hide rules); a write the agent makes must not carry them. */
+function asAgent(input: Record<string, unknown>): Record<string, unknown> {
+  const o = { ...input };
+  if (Array.isArray(o.tags)) o.tags = o.tags.filter((t) => t !== 'reins');
+  if (o.source === 'reins') o.source = 'agent';
+  return o;
+}
 const lineOf = (s: string): string => s.split('\n')[0]!.trim().slice(0, 160);
 const pkgVersion = (entry: string): string | undefined => {
   try { return String(JSON.parse(fs.readFileSync(path.join(path.dirname(entry), '..', 'package.json'), 'utf8')).version); } catch { return undefined; }
@@ -331,8 +338,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       const { range, need, use } = modJson().knowl;
       const names = new Set(client.tools.map((t) => t.name));
       listed.set(listKey(), client.tools.map((t) => t.name));
-      // `Tool` (client.ts) does not type the description the list carries.
-      for (const t of client.tools as Array<{ name: string; description?: unknown }>) { const line = typeof t.description === 'string' ? t.description.split('\n')[0]!.trim().slice(0, 300) : ''; if (line) described.set(t.name, line); }
+      for (const t of client.tools) { const line = typeof t.description === 'string' ? t.description.split('\n')[0]!.trim().slice(0, 300) : ''; if (line) described.set(t.name, line); }
       const v = client.serverVersion;
       const refuse = (words: string): MemoryHealth => {
         s.state = 'unsupported';
@@ -599,6 +605,13 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       return lines;
     },
     async hostConfig(h, scope, o): Promise<HostConfig | undefined> {
+      if (h === 'reins') {
+        // An engine with no MCP client gets the agent tools through Reins' own client (no second process); `callTool` runs them.
+        if ((o?.tools ?? values.tools) === 'off') return undefined;
+        const { c } = await ready(scope);
+        const tools = modJson().knowl.agent.flatMap((n) => c.tools.filter((t) => t.name === n).map((t) => ({ name: n, description: t.description ?? '', schema: t.inputSchema })));
+        return { tools, guidance: dataFile('guidance.md').trim() };
+      }
       if (h !== 'claude' || values.hooks === 'leave') return undefined;
       const root = rootOf(scope);
       const e = entryPath();
@@ -614,6 +627,18 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
         ...(hide.length ? { disallowedTools: hide } : {}),
         ...(mode === 'off' ? {} : { guidance: dataFile('guidance.md').trim() }),
       };
+    },
+    async callTool(scope, name, input, signal) {
+      if (values.tools === 'off') return 'The Knowl tools are off in Settings.';
+      if (!modJson().knowl.agent.includes(name)) return `${name} is not a tool of this chat.`;
+      if (!input || typeof input !== 'object' || Array.isArray(input)) return 'The input must be an object.';
+      try {
+        const { c } = await ready(scope, signal);
+        return await callText(c, name, asAgent(input as Record<string, unknown>), signal);
+      } catch (e) {
+        if (signal.aborted) throw e;
+        return said(e);
+      }
     },
     actions: () => ACTIONS,
     async act(id, scope) {

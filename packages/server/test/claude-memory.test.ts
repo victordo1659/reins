@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { PassThrough } from 'node:stream';
 import type { Policy } from '@reins/core';
 import { claudeEngine, mergeHostConfig } from '../src/mods/claude-code-cli/engine.js';
+import { AGENT_TOOL_SPECS } from '../src/agent-tools.js';
 import { serveMcp } from '../src/mods/claude-code-cli/mcp.js';
 import type { HostConfig, LeanArg } from '../src/mods/types.js';
 import { FAKE_CLAUDE, fakeSetup, until, type FakeTurn } from './helpers.js';
@@ -18,7 +19,7 @@ async function open(turns: FakeTurn[], opts: { guidance?: string; memory?: strin
   bases.push(f.base);
   const e = claudeEngine({ bin: FAKE_CLAUDE, lean: LEAN, hostConfig: async () => host, onApprove: async () => ({ behavior: 'allow' }) });
   const { lean, ...rest } = opts;
-  const s = await e.open({ cwd: f.dir, policy: () => policy, ...rest, ...(lean ? { lean: true as const } : {}) });
+  const s = await e.open({ cwd: f.dir, policy: () => policy, ...rest, ...(rest.onAgentTool && !('agentTools' in rest) ? { agentTools: AGENT_TOOL_SPECS } : {}), ...(lean ? { lean: true as const } : {}) });
   await until(() => f.log().some((l) => l.kind === 'mcp'));
   return { f, s, entry: (kind: string) => f.log().find((l) => l.kind === kind) };
 }
@@ -111,7 +112,7 @@ describe('reins_memory', () => {
   it('the list entry holds the exact description and a closed schema', async () => {
     const input = new PassThrough();
     const output = new PassThrough();
-    serveMcp(input, output, 'http://127.0.0.1:1/approve/00', true);
+    serveMcp(input, output, 'http://127.0.0.1:1/approve/00', AGENT_TOOL_SPECS);
     const got = new Promise<any>((resolve) => output.once('data', (d) => resolve(JSON.parse(String(d)))));
     input.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
     const t = (await got).result.tools.find((x: any) => x.name === 'reins_memory');

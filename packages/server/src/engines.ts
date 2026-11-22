@@ -5,9 +5,9 @@ import type { EngineProbe } from '@reins/core';
 import { modTrusted, readDisabled, sweepScratch } from './mods/actions.js';
 import { dropCarried, loadMods } from './mods/loader.js';
 import { loopEngine } from './loop/engine.js';
-import { childEnv, envGet, keyStatus, readSecrets, Redactor, redactCut, StreamRedactor } from './secrets.js';
+import { childEnv, envGet, freshenFor, keyStatus, readSecrets, Redactor, redactCut, StreamRedactor } from './secrets.js';
 import { makeSend } from './send.js';
-import type { Carried, EngineHost, LoadedMod, Mods, Protocol, ProviderManifest, SendWithKey } from './mods/types.js';
+import type { Carried, EngineHost, LoadedMod, LoginSpec, Mods, Protocol, ProviderManifest, SendWithKey } from './mods/types.js';
 import type { CheckEnv, ProviderFacts } from './run-checks.js';
 import type { MakeEngine, SessionDeps } from './session.js';
 import type { Store } from './store.js';
@@ -116,6 +116,19 @@ export const redactEnvNames = (mods: Mods): string[] => {
   return [...names];
 };
 
+/** The login files of the installed providers (`auth.login`): the Redactor reads their tokens itself. */
+export const redactLogins = (mods: Mods): LoginSpec[] =>
+  mods.registry.ids('provider').flatMap((id) => manifestOf(mods, id)?.auth?.login ?? []);
+
+/**
+ * Whether Reins ships this provider: the installed mod of that id came with Reins (not from the user's folder) and `origin` is its own address.
+ * Shipping it is the user's consent, as for the CLI path that sends the same login to the same host. A user copy of a bundled mod still asks.
+ */
+export const preAllowed = (mods: Mods, modId: string, origin: string): boolean => {
+  const lm = mods.registry.get<LoadedMod>('provider', modId);
+  return lm?.source === 'bundled' && originOf((lm.manifest as ProviderManifest).baseUrl) === origin;
+};
+
 /** Whether the user said yes to sending prompts and the key to this origin for this provider id (the store's `hasConsent`). */
 export type ConsentCheck = (modId: string, origin: string) => boolean;
 
@@ -123,7 +136,7 @@ export type ConsentCheck = (modId: string, origin: string) => boolean;
  * The `send` a production host carries. `consent` is the store's check; the default says no, so a host built without one sends nothing.
  * Built on first use: a session that never sends reads no secrets.
  */
-export function hostSend(mods: Mods, base: Pick<EngineHost, 'env' | 'home'>, consent: ConsentCheck = () => false, shared?: Redactor, generation?: string): Pick<EngineHost, 'send' | 'redact' | 'redactAll' | 'redactStream' | 'holdsSecret' | 'key'> {
+export function hostSend(mods: Mods, base: Pick<EngineHost, 'env' | 'home' | 'note'>, consent: ConsentCheck = () => false, shared?: Redactor, generation?: string): Pick<EngineHost, 'send' | 'redact' | 'redactAll' | 'redactStream' | 'holdsSecret' | 'key'> {
   // `shared`: the process's own Redactor (the store's). One per process, so a key retired in it stays masked in every engine's files and tool results;
   // without one (a test that builds a host by hand) this host makes its own.
   let redactor: Redactor | undefined = shared;
@@ -136,7 +149,7 @@ export function hostSend(mods: Mods, base: Pick<EngineHost, 'env' | 'home'>, con
   };
   const get = () => {
     const now = envStamp();
-    if (!redactor) redactor = new Redactor({ home: base.home, env: base.env, keyEnvNames: () => redactEnvNames(mods) });
+    if (!redactor) redactor = new Redactor({ home: base.home, env: base.env, keyEnvNames: () => redactEnvNames(mods), logins: () => redactLogins(mods) });
     else if (now !== seen) redactor.refresh();
     seen = now;
     return redactor;
@@ -151,7 +164,10 @@ export function hostSend(mods: Mods, base: Pick<EngineHost, 'env' | 'home'>, con
     redactStream: () => new StreamRedactor(lazy),
     holdsSecret: (t) => lazy.has(t),
     send: (m, url, init, purpose) => {
-      send ??= makeSend({ secrets: () => readSecrets(base.home), env: base.env, redactor: lazy, consent, consentNow: consent,
+      // A bundled provider on its own address is allowed with no store entry (`preAllowed`), so `send` agrees with the session's own question.
+      const allowed: ConsentCheck = (id, origin) => preAllowed(mods, id, origin) || consent(id, origin);
+      send ??= makeSend({ secrets: () => readSecrets(base.home), env: base.env, redactor: lazy, consent: allowed, consentNow: allowed,
+        freshen: (m) => freshenFor(m, readSecrets(base.home), base.env, { ...(base.note ? { note: base.note } : {}) }),
         // The registry is read at every send: an engine opened before a reload keeps its old manifest, but never sends by it. A change of the
         // settings on the same address is a new generation: this engine's manifest is old, so it sends nothing more.
         current: (id) => { const m = manifestOf(mods, id); return m && { id: m.id, kind: m.kind, baseUrl: m.baseUrl, label: m.label, generation: generationOf(m) }; },
@@ -287,7 +303,7 @@ export function consentFrom(mods: Mods, store: Pick<Store, 'hasConsent' | 'grant
     if (!found || found.protocol.conversation !== 'reins') return undefined;
     const m = found.manifest;
     const origin = originOf(m.baseUrl);
-    if (origin === undefined || store.hasConsent(m.id, origin)) return undefined;
+    if (origin === undefined || preAllowed(mods, m.id, origin) || store.hasConsent(m.id, origin)) return undefined;
     // The yes is for the origin the question showed. It is recorded only if the provider still has that origin when the answer comes.
     const grant = () => {
       if (providerOrigin(mods, provider) !== origin) return false;

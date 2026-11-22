@@ -16,55 +16,8 @@ const TOOL = {
   },
 };
 
-// The four agent tools, listed only when REINS_AGENT_TOOLS=1. Written here, not imported: this file runs from source with Node built-ins only.
-const closed = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
-const AGENT_TOOLS = [
-  {
-    name: 'reins_parallel',
-    description: 'Run 3 to 8 big, separate pieces of the job at the same time, each in its own copy of the project. Use it only when the pieces touch different folders and none needs another\'s result. Call it before you change any file. If it says no, do the job in this chat.',
-    inputSchema: closed({
-      tasks: {
-        type: 'array',
-        items: closed({
-          name: { type: 'string', description: 'A short name for this piece.' },
-          prompt: { type: 'string', description: 'What to do in this piece, in full.' },
-          files: { type: 'array', items: { type: 'string' }, description: 'The folders this piece changes, like lib/**.' },
-        }, ['name', 'prompt', 'files']),
-      },
-    }, ['tasks']),
-  },
-  {
-    name: 'reins_run_playbook',
-    description: 'Run a playbook by its id, from your instructions or from reins_find_playbook. It starts when you end your turn.',
-    inputSchema: closed({ name: { type: 'string', description: 'The playbook id.' }, task: { type: 'string', description: 'What the playbook should work on.' } }, ['name']),
-  },
-  {
-    name: 'reins_save_playbook',
-    description: 'Save a playbook for next time. Call it only after the user said yes.',
-    inputSchema: closed({ name: { type: 'string', description: 'The playbook name.' }, text: { type: 'string', description: 'How to do this kind of job next time, in plain Markdown: the steps, files, commands and checks. Its first line says what the playbook is for. Reins turns it into a playbook; a whole .reins.md file is used as it is.' } }, ['name', 'text']),
-  },
-  {
-    name: 'reins_memory',
-    description: 'Save to your memory files, which are in your instructions in every later chat. user: about the user, every project. project: this project. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. All changes apply together or none do. Put all of a turn\'s changes in one call.',
-    inputSchema: closed({
-      ops: {
-        type: 'array',
-        items: closed({
-          op: { type: 'string', enum: ['add', 'replace', 'remove'] },
-          target: { type: 'string', enum: ['user', 'project'] },
-          text: { type: 'string' },
-          old_text: { type: 'string' },
-        }, ['op', 'target']),
-      },
-    }, ['ops']),
-  },
-  {
-    name: 'reins_find_playbook',
-    description: 'Find saved playbooks and Reins templates by what they do. Give a few words about the job. Returns the best matches with id, what it does and what it needs; run one with reins_run_playbook.',
-    inputSchema: closed({ query: { type: 'string', description: 'A few words about the job.' } }, ['query']),
-  },
-];
-const AGENT_TOOL_NAMES = new Set(AGENT_TOOLS.map((t) => t.name));
+// The agent tools come from Reins as JSON in REINS_AGENT_TOOLS (the one list is AGENT_TOOL_SPECS in agent-tools.ts): this file runs from source with Node built-ins only, so it imports nothing of Reins.
+type AgentTool = { name: string; description: string; schema: Record<string, unknown> };
 
 /** One agent tool call to /tool/<token>: the answer is the text, and any failure is a plain refusal the agent can read. */
 function callTool(approveUrl: string, name: string, args: unknown): Promise<string> {
@@ -112,7 +65,19 @@ function forward(url: string, args: unknown): Promise<unknown> {
   });
 }
 
-export function serveMcp(input: Readable, output: Writable, approveUrl: string, agentTools = false): void {
+/** The agent tools in the REINS_AGENT_TOOLS text, or none when it is absent or not a list of tools. */
+export function agentToolsOf(text: string | undefined): AgentTool[] {
+  try {
+    const list: unknown = text ? JSON.parse(text) : [];
+    return Array.isArray(list) ? list.filter((t): t is AgentTool => typeof t?.name === 'string' && typeof t.description === 'string' && typeof t.schema === 'object' && t.schema !== null) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function serveMcp(input: Readable, output: Writable, approveUrl: string, agentTools: AgentTool[] = []): void {
+  const listed = agentTools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.schema }));
+  const names = new Set(agentTools.map((t) => t.name));
   const send = (m: unknown) => output.write(JSON.stringify(m) + '\n');
   readline.createInterface({ input }).on('line', async (line) => {
     let m: any;
@@ -129,11 +94,11 @@ export function serveMcp(input: Readable, output: Writable, approveUrl: string, 
         serverInfo: { name: 'reins', version: '0.1.0' },
       } });
     } else if (m.method === 'tools/list') {
-      send({ jsonrpc: '2.0', id: m.id, result: { tools: agentTools ? [TOOL, ...AGENT_TOOLS] : [TOOL] } });
+      send({ jsonrpc: '2.0', id: m.id, result: { tools: [TOOL, ...listed] } });
     } else if (m.method === 'tools/call' && m.params?.name === 'approve') {
       const decision = await forward(approveUrl, m.params.arguments);
       send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(decision) }] } });
-    } else if (agentTools && m.method === 'tools/call' && AGENT_TOOL_NAMES.has(m.params?.name)) {
+    } else if (m.method === 'tools/call' && names.has(m.params?.name)) {
       const text = await callTool(approveUrl, m.params.name, m.params.arguments);
       send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text }] } });
     } else {
@@ -144,5 +109,5 @@ export function serveMcp(input: Readable, output: Writable, approveUrl: string, 
 
 // Started directly by Claude (see the MCP config written in claude/engine.ts).
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  serveMcp(process.stdin, process.stdout, process.env.REINS_APPROVE_URL ?? '', process.env.REINS_AGENT_TOOLS === '1');
+  serveMcp(process.stdin, process.stdout, process.env.REINS_APPROVE_URL ?? '', agentToolsOf(process.env.REINS_AGENT_TOOLS));
 }

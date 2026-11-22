@@ -51,11 +51,6 @@ function hit(line: string, names: string[]): string | undefined {
 // Exact text per line; a stale entry fails.
 const ALLOW: Array<{ file: string; text: string; reason: string }> = [
   {
-    file: 'packages/app/src/providersStatus.ts',
-    text: "export const AGENTS_LINE = 'Sessions on API providers do not read CLAUDE.md; put shared rules in AGENTS.md.';",
-    reason: 'the fixed line of spec 7.4 names a file, not a provider',
-  },
-  {
     file: 'packages/app/src/firstRunCards.ts',
     text: "export const BUILT_IN_LINE = 'Claude Code is built in and ready if it is installed.';",
     reason: 'the fixed sentence of spec 7.3 on the first-run screen names the built-in program; no card or id of it is in the app',

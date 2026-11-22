@@ -24,7 +24,7 @@ import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_MCP, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
-  BUSY_CHAT_WORDS, DIRTY_WORDS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
+  AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
   capWords as moneyWords, checkTasks, contextOf, costLine, findPlaybooks, notSavedWords, playbookFile, playbookFor, playbookLookup, playbooksLine, saveCheck, type Playbook,
 } from './agent-tools.js';
 import { specFromTasks } from './parallel-plain.js';
@@ -125,6 +125,8 @@ export interface SessionDeps {
     workflows(cwd: string): Array<Playbook & { path: string }>;
     writeWorkflow(cwd: string, file: string, text: string): { status: number; body: unknown };
   };
+  /** W17: the data-driven work rules for `provider`'s engine, or none. Passed to every open (chat, parallel task, subagent). */
+  workRules?: (provider: string) => string | undefined;
   /** W14: the two memory files. `block` is read once when a chat or a task engine opens; `move` puts old preferences into the project file (the note's words, or none); `apply` is the tool reins_memory. None: no files, no tool. */
   memoryFiles?: {
     block(cwd: string): { text?: string; skipped: string[] };
@@ -327,7 +329,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
 
   const fenceOn = () => deps.parallel?.approve?.(id) === 'fence' || ownFence;
-  /** The owner's rule: what auto-approve or a fence answers. Tool is not here: its fence table and session rule stand. Consent, budget, usd, gate and judge are never answered. */
+  /** The owner's rule: what auto-approve or a fence answers. Tool is not here: its fence table and session rule stand. Budget, usd, gate and judge are never answered. Consent is answered (W17): auto-approve means no card and no prompt; the question row still names the host, the yes is logged `by: 'auto'`, and the grant shows in Settings. */
   const autoAnswer = (q: Question): string | undefined => {
     if (q.human || !(store.getSession(id)!.autoApprove || fenceOn())) return undefined;
     // The chat's own fence leaves a trust question (folder hooks) to the user.
@@ -406,12 +408,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(deps.memory ? { hostConfig: async (host: string) => {
         const c = await deps.memory!.hostConfig(host, cwd);
         kept = c?.mcpServers ? { servers: Object.keys(c.mcpServers), hidden: new Set(c.disallowedTools ?? []) } : undefined;
+        hosted = new Set((c?.tools ?? []).map((t) => t.name));
         return c;
       } } : {}),
     }));
   };
   // The backend's own tools this chat's host config gave (set when the engine asks for it). They save and look up notes, so a chat never asks about them; a fenced run keeps the fence's answer.
   let kept: { servers: string[]; hidden: Set<string> } | undefined;
+  // The backend tools an engine with no MCP client gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
+  let hosted = new Set<string>();
   const backendTool = (tool: string): boolean => !!kept && !fenceOn() && !deps.parallel?.fenced(id) && !kept.hidden.has(tool) && kept.servers.some((s) => tool.startsWith(`mcp__${s}__`));
 
   function retire(s: EngineSession) {
@@ -632,8 +637,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** A `trust` question that must be answered yes; a no (or a stop) leaves a note and throws its words. */
-  async function mustSayYes(q: { detail: string; prompt: string; refused: string; stopped: string }, human = false) {
-    const a = await ask({ id: questionId(), kind: 'trust', detail: q.detail, prompt: q.prompt, ...(human ? { human: true as const } : {}) });
+  async function mustSayYes(q: { detail: string; prompt: string; refused: string; stopped: string }) {
+    const a = await ask({ id: questionId(), kind: 'trust', detail: q.detail, prompt: q.prompt });
     if (a === null || !/^(y|yes)$/i.test(a)) {
       const error = stopping ? q.stopped : q.refused;
       log('note', { text: error });
@@ -645,7 +650,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function askConsent(provider: string) {
     // The question is read again after every answer: a yes counts only for the address it showed, so a changed address asks about the new one.
     for (let c = deps.consent?.(provider); c; c = deps.consent?.(provider)) {
-      await mustSayYes(c, true);
+      await mustSayYes(c);
       if (c.grant() !== false) return;
     }
   }
@@ -675,13 +680,19 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const fenced = !!deps.parallel?.fenced(id);
     const moved = files && !fenced ? await files.move(cwd).catch(() => undefined) : undefined;
     const block = files?.block(cwd);
+    const agentSpecs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : !!tools));
+    // The work rules go to every open (a task needs them even without the agent tools); an engine with its own prompt ignores them.
+    const workRules = deps.workRules?.(store.getSession(id)!.engine);
     if (moved) log('note', { text: moved });
     for (const text of block?.skipped ?? []) log('note', { text });
     const s = await getEngine().open({
       cwd, ...(sid ? { sessionId: sid } : {}),
       ...(guidance ? { guidance } : {}),
+      ...(workRules ? { workRules } : {}),
       ...(block?.text ? { memory: block.text } : {}),
-      ...(tools || (files && !fenced) ? { onAgentTool: agentCall } : {}),
+      // A chat's own tools: reins_memory only with the memory files, the other four only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
+      ...(tools || (!fenced && (files || deps.memory)) ? { onAgentTool: agentCall } : {}),
+      ...(agentSpecs.length ? { agentTools: agentSpecs } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
       policy: () => fence(run?.policy() ?? PLAIN),
@@ -1514,7 +1525,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const agent = r.agent!;
     if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_MCP.slice(2) };
     // A memory save never asks: it changes only the two memory files, the guards run in code, and the row it logs shows what it did. A playbook lookup only reads, so it never asks either.
-    if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && !ownFence && !store.getSession(id)!.autoApprove) {
+    if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
       const cost = costWords(agent, r.input);
       const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
       const d = await askTool({ ...io, words }, r);
@@ -1528,6 +1539,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function agentCall(name: string, args: unknown): Promise<string> {
     if (!approved.delete(name)) return NOT_APPROVED_WORDS;
     if (name === 'reins_memory') return callMemory(args);   // before the busy check: a playbook run holding the chat does not refuse it
+    if (hosted.has(name)) return callBackend(name, args);   // the memory backend's tool: same, it never touches the chat
     if (name === 'reins_find_playbook') {   // before the busy check too: it only reads
       const q = (args as { query?: unknown } | null)?.query;
       return findPlaybooks(typeof q === 'string' ? q : '', { ...playbooks(), chatLeft: chatLeft(), hasCheck: !!deps.safety?.check(cwd) });
@@ -1542,6 +1554,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     } catch (e) {
       return `Not done: Reins could not run this tool (${redactText(msg(e))}). Do the job in this chat.`;
     }
+  }
+
+  /** A backend tool of `hostConfig`: through the memory backend's own client; a Stop aborts the wait like any memory wait. */
+  async function callBackend(name: string, args: unknown): Promise<string> {
+    const ac = new AbortController();
+    memTurns.add(ac);
+    try { return await deps.memory!.callTool(cwd, name, args, ac.signal); } finally { memTurns.delete(ac); }
   }
 
   /** The memory tool: the whole input is checked in code (a field next to `ops` is a refusal too), then one batch, then one memory row of what changed. */
@@ -1575,7 +1594,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (pv.noCommit) return NO_COMMIT_WORDS;
     if (pv.dirty?.length) return DIRTY_WORDS;
     const context = contextOf(store.readLog(id), redactText);
-    const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\n\nThe whole job, for context:\n${context}` }));
+    // Each task runs on this chat's provider, model and effort (not the default provider): a chat on Reins' own loop fans out on it too.
+    const own = store.getSession(id)!;
+    const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\n\nThe whole job, for context:\n${context}`, ...(own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(own.effort ? { effort: own.effort } : {}) }));
     const spec = {
       ...specFromTasks(tasks, { ...(pv.check !== undefined ? { check: pv.check } : {}), ...(pv.install !== undefined ? { install: pv.install } : {}) }),
       ...(left !== undefined ? { capUsd: left } : {}),   // no cap unless the user set one for the chat

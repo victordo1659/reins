@@ -169,7 +169,7 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
     },
     // The approve URL (and its token) goes in env, not on the command line.
     // alwaysLoad: Claude Code defers MCP tools behind its ToolSearch; the few Reins tools are loaded from the start.
-    mcpServers: { reins: { command: process.execPath, args: [MCP_SCRIPT], alwaysLoad: true, env: { REINS_APPROVE_URL: hooks.approveUrl, ...(opts.onAgentTool && !opts.lean ? { REINS_AGENT_TOOLS: '1' } : {}) } } },
+    mcpServers: { reins: { command: process.execPath, args: [MCP_SCRIPT], alwaysLoad: true, env: { REINS_APPROVE_URL: hooks.approveUrl, ...(opts.onAgentTool && opts.agentTools?.length && !opts.lean ? { REINS_AGENT_TOOLS: JSON.stringify(opts.agentTools) } : {}) } } },
   }, extra);
   fs.writeFileSync(settingsFile, JSON.stringify({ hooks: files.hooks }));
   const mcpFile = path.join(dir, 'mcp.json');

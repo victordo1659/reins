@@ -127,6 +127,69 @@ describe('2. the words', () => {
     expect(problems).toEqual(['`deepseek`: `headers.Authorization` holds what looks like a key. Keys go in Settings > Providers, never in a mod.']);
     expect(out.registry.has('provider', 'deepseek')).toBe(false);
   });
+
+  const login = { path: '~/.x/creds.json', dirEnv: 'X_DIR', at: 'oauth', refresh: { url: 'https://auth.acme.test/token', clientId: 'cid-1' } };
+  const withLogin = (l: unknown) => provider('acme', { auth: { style: 'bearer', keyEnv: ['ACME_API_KEY'], login: l } });
+
+  it('auth.login is refused in a user mod', async () => {
+    const { problems } = await problemOf('acme', withLogin(login));
+    expect(problems).toEqual(['`acme`: `auth.login` is for bundled mods only: it reads a file outside Reins.']);
+  });
+
+  it('auth.login in a bundled mod: a good one loads, a bad shape does not', async () => {
+    baseProtocols();
+    const bundled = async (extra: object) => {
+      writeBundled('acme', provider('acme', extra));
+      const out = await load();
+      return find(out.mods, 'acme')!.problems;
+    };
+    const auth = (l: unknown) => ({ auth: { style: 'bearer', keyEnv: ['ACME_API_KEY'], login: l } });
+    expect(await bundled(auth(login))).toEqual([]);
+    for (const bad of [
+      { ...login, path: 'creds.json' }, // neither `~/` nor absolute
+      { ...login, dirEnv: 'x dir' },
+      { ...login, at: '' },
+      { ...login, refresh: { ...login.refresh, url: 'http://auth.acme.test/token' } },
+      { ...login, refresh: { ...login.refresh, clientId: 'two words' } },
+      'creds.json',
+    ]) {
+      const p = await bundled(auth(bad));
+      expect(p, JSON.stringify(bad)).toHaveLength(1);
+      expect(p[0]).toMatch(/^`acme`: `auth\.login/);
+    }
+  });
+
+  it('systemFirst and instructions: one line, a short list of plain file names', async () => {
+    const one = async (extra: object) => (await problemOf('acme', provider('acme', extra))).problems;
+    expect(await one({ systemFirst: 'You are a helper.', instructions: ['AGENTS.md', 'CLAUDE.md'] })).toEqual([]);
+    for (const systemFirst of ['', 'a\nb', 'x'.repeat(501), 7, 'zero\u200bwidth']) {
+      expect(await one({ systemFirst }), String(systemFirst)).toEqual(['`acme`: `systemFirst` must be one line of 1 to 500 characters.']);
+      fs.rmSync(path.join(h.modsDir, 'acme'), { recursive: true });
+    }
+    for (const instructions of ['AGENTS.md', [], ['a', 'b', 'c', 'd', 'e', 'f'], ['../x.md'], ['sub/x.md'], ['C:\\x.md'], [7]]) {
+      expect(await one({ instructions }), JSON.stringify(instructions)).toEqual(['`acme`: `instructions` must be a list of 1 to 5 plain file names (no folder).']);
+      fs.rmSync(path.join(h.modsDir, 'acme'), { recursive: true });
+    }
+  });
+});
+
+describe('guidance: protocol is optional, part is one line', () => {
+  const guide = (extra: object) => ({ reins: 1, id: 'g', kind: 'guidance', version: '1.0.0', label: 'g', order: 10, ...extra });
+  const problemsOf = async (extra: object) => {
+    fs.rmSync(path.join(h.modsDir, 'g'), { recursive: true, force: true });
+    h.writeMod('g', guide(extra));
+    return find((await load()).mods, 'g')!.problems;
+  };
+
+  it('a guidance mod with no protocol is valid; with one, it must be a line', async () => {
+    expect(await problemsOf({})).toEqual([]);
+    expect(await problemsOf({ protocol: 'p', part: 'work' })).toEqual([]);
+    expect(await problemsOf({ protocol: '' })).toEqual(['`g`: `protocol` must be one line of 1 to 100 characters.']);
+  });
+
+  it('a bad part', async () => {
+    for (const part of ['', 'a\nb', 'x'.repeat(41), 3]) expect(await problemsOf({ part })).toEqual(['`g`: `part` must be one line of 1 to 40 characters.']);
+  });
 });
 
 describe('3. collisions', () => {

@@ -94,9 +94,21 @@ function toMessages(req: ModelRequest): Obj[] {
 
 function requestBody(req: ModelRequest, p: ProviderManifest): Obj {
   const base: Obj = { model: req.model, max_tokens: size(req.maxOutput) ?? size(p.models.find((x) => x.id === req.model)?.maxOutput) ?? DEFAULT_MAX_TOKENS, messages: toMessages(req) };
-  if (req.system) base.system = req.system;
+  const joined = [req.system, req.systemTail].filter(Boolean).join('\n\n');
+  if (joined) base.system = joined;
   if (req.tools?.length) base.tools = req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema }));
-  return setOwn(mergeBodies(base, p, req.model, req.effort), 'stream', true);
+  const body = mergeBodies(base, p, req.model, req.effort);
+  // `systemFirst`: a line the provider needs as its own first system block (a subscription login is refused without its app's line).
+  // A top-level `cache_control` in the merged body also puts a breakpoint on the `system` block, so the stable part is cached on its own and the tail (the nonce) follows it.
+  // With neither, one plain string. A body layer that set `system` itself is left as it is.
+  const first = typeof p.systemFirst === 'string' && p.systemFirst ? p.systemFirst : '';
+  const breakpoint = isObj(body.cache_control) ? body.cache_control : undefined;
+  if ((first || breakpoint) && body.system === base.system) {
+    const block = (text: string, extra: Obj = {}) => ({ type: 'text', text, ...extra });
+    const blocks = [...(first ? [block(first)] : []), ...(req.system ? [block(req.system, breakpoint ? { cache_control: breakpoint } : {})] : []), ...(req.systemTail ? [block(req.systemTail)] : [])];
+    if (blocks.length) setOwn(body, 'system', blocks);
+  }
+  return setOwn(body, 'stream', true);
 }
 
 interface Call { id?: string; name: string; args: string; input?: string; extra: Obj }

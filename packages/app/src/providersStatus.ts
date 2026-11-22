@@ -23,7 +23,7 @@ export interface ModRow {
 
 /** `secretsPath` is the real file, from the list reply. */
 export const keysLine = (secretsPath: string) => `Keys you type here are saved in ${secretsPath}. The file is not encrypted, so a program you run could read it. Safer: set the key as an environment variable instead and leave the box empty.`;
-export const AGENTS_LINE = 'Sessions on API providers do not read CLAUDE.md; put shared rules in AGENTS.md.';
+export const AGENTS_LINE = 'Sessions on API providers read AGENTS.md, and any other file the provider names.';
 
 export const usesKey = (r: ModRow) => r.manifest?.auth?.style === 'bearer' || r.manifest?.auth?.style === 'header';
 

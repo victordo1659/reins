@@ -500,3 +500,37 @@ describe('the mod in force', () => {
     expect(b.fake.calls.some((c) => c.fn === 'start')).toBe(false);
   });
 });
+
+describe('callTool: an engine with no MCP client runs a backend tool', () => {
+  const sig = () => new AbortController().signal;
+  it('passes the call and the answer through, redacted, for an open folder', async () => {
+    const { mem, fake } = make(fakeMemory({ toolAnswer: `saved ${KEY}` }));
+    expect(await mem.callTool(cwd, 'knowl_store', { title: 't' }, sig())).toBe(`saved ${MARK}`);
+    const c = fake.calls.find((x) => x.fn === 'callTool')!;
+    expect(c.args.slice(0, 3)).toEqual([{ cwd }, 'knowl_store', { title: 't' }]);
+  });
+  it('memory off, a folder that is not open and a folder not answered yet each refuse in words and reach no backend', async () => {
+    store.putSetting('memory.on', false);
+    const off = make();
+    expect(await off.mem.callTool(cwd, 'knowl_query', {}, sig())).toMatch(/Memory is off/);
+    store.putSetting('memory.on', true);
+    const a = make();
+    expect(await a.mem.callTool(path.join(cwd, 'elsewhere'), 'knowl_query', {}, sig())).toMatch(/open session/);
+    store.putSetting('memory.askFolder', true);
+    const b = make(fakeMemory({ creates: path.join(cwd, '.store') }));
+    expect(await b.mem.callTool(cwd, 'knowl_query', {}, sig())).toMatch(/waits for your answer/);
+    for (const x of [off, a, b]) expect(x.fake.calls.some((c) => c.fn === 'callTool')).toBe(false);
+  });
+  it('a backend that throws answers its words', async () => {
+    const t = make(fakeMemory({ throws: new Map([['callTool', 'store is busy']]) }));
+    expect(await t.mem.callTool(cwd, 'knowl_query', {}, sig())).toBe('store is busy');
+  });
+  it('a call that hangs ends at the route time limit', async () => {
+    vi.useFakeTimers();
+    const a = make();
+    a.fake.hang.add('callTool');
+    const p = a.mem.callTool(cwd, 'knowl_query', {}, sig());
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(await p).toBe('Memory took longer than 10 s.');
+  });
+});

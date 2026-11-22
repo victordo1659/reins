@@ -23,7 +23,7 @@ const KEY = 'sk-form-0123456789abcdef';
 const KEY2 = 'sk-shown-fedcba9876543210';
 // The page names the real file (phase C, nit): no "<home>" placeholder.
 const keysLine = (secretsPath: string) => `Keys you type here are saved in ${secretsPath}. The file is not encrypted, so a program you run could read it. Safer: set the key as an environment variable instead and leave the box empty.`;
-const AGENTS_LINE = 'Sessions on API providers do not read CLAUDE.md; put shared rules in AGENTS.md.';
+const AGENTS_LINE = 'Sessions on API providers read AGENTS.md, and any other file the provider names.';
 
 describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
   let browser: Browser | undefined;
