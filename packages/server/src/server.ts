@@ -446,6 +446,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
   const usdIn = (text: string) => { const m = /budget:\s*\{[^}]*\busd:\s*([0-9.]+)/.exec(text); return m ? Number(m[1]) : undefined; };
   const runById = (rid: string) => o.store.listParallel().find((r) => r.id === rid);
+  deps.workRules = (provider) => {
+    const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
+    return man ? guidanceOf(mods, man.protocol, 'work') : undefined;
+  };
   deps.agentTools = {
     repoOf: async (cwd) => { const r = await repoFor(cwd); return 'repo' in r ? r.repo : undefined; },
     preview: (cwd, spec) => previewRun({ cwd, spec }),

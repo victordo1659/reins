@@ -1,5 +1,5 @@
 // The owner's auto-approve rule (D41, D43 to D46): with session auto-approve or a fenced run, trust, switch and resume are answered; consent,
-// budget, usd, gate and judge are still asked. Three columns: session `autoApprove`, a fenced run, neither.
+// budget, usd, gate and judge are still asked (consent is answered since W17). Three columns: session `autoApprove`, a fenced run, neither.
 import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -59,7 +59,7 @@ function setup(mode: Mode, script: TestTurn[] = [], o: { folder?: boolean; conse
     expect(s.runFile(path.join(cwd, name))).toEqual({ ok: true });
     if (mode === 'none') s.answer((await question('trust')).id, 'y');
   };
-  return { store, t, s, cwd, log, rows, data, open, question, autos, moves, modelRows, run };
+  return { granted: () => granted, store, t, s, cwd, log, rows, data, open, question, autos, moves, modelRows, run };
 }
 
 const FRONT = '---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n';
@@ -115,15 +115,26 @@ describe('trust', () => {
     expect(x.store.isTrusted(x.cwd, FOLDER.key, FOLDER.hash)).toBe(true);
   });
 
-  it.each(modes)('the consent question is never answered, mode %s', async (mode) => {
+  // W17: a deliberate change of the old rule (consent was never answered). Auto-approve means no card and no prompt; the row still names the host and the grant is recorded.
+  it.each(modes)('the consent question is answered by auto-approve and stays a card without it, mode %s', async (mode) => {
     const x = setup(mode, [{}], { consent: true });
     x.s.message('go');
-    const q = await x.question('trust');
-    expect(q).toMatchObject({ human: true });
-    expect(x.s.status()).toBe('waiting');
-    expect(x.data('answer')).toEqual([]);
-    x.s.answer(q.id, 'y');
+    if (mode === 'none') {
+      const q = await x.question('trust');
+      expect(q).not.toHaveProperty('human');
+      expect(x.s.status()).toBe('waiting');
+      expect(x.data('answer')).toEqual([]);
+      x.s.answer(q.id, 'y');
+      await x.s.idle();
+      return;
+    }
     await x.s.idle();
+    const q = x.data('question').find((d) => d.kind === 'trust');
+    expect(q.detail).toBe('the address');
+    expect(x.data('answer')).toContainEqual({ questionId: q.id, answer: 'y', by: 'auto' });
+    expect(x.open('trust')).toEqual([]);
+    expect(x.t.turns).toEqual(['go']);
+    expect(x.granted()).toBe(true);
   });
 });
 
