@@ -504,7 +504,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
   }));
 
-  const defaultProvider = () => defaultProviderOf(providers, readSetting(o.store, 'defaultProvider'));
+  const defaultProvider = () => defaultProviderOf(providers, readSetting(o.store, 'defaultProvider'), (id) => deps.providers?.facts(id)?.key !== 'missing');
 
   const view = (s: Session) => {
     const r = s.info();

@@ -346,9 +346,13 @@ export interface ProviderView {
   price?: { input: number; output?: number };
 }
 
-/** The provider new sessions use: the one the user chose (`defaultProvider` setting) if installed, else the one whose manifest says `default`, else the first installed. */
-export const defaultProviderOf = (views: ProviderView[], chosen: string): ProviderView | undefined =>
-  views.find((p) => p.id === chosen) ?? views.find((p) => p.default) ?? views[0];
+/**
+ * The provider new sessions use: the one the user chose (`defaultProvider` setting) if installed, else the manifest's `default` when it has its key
+ * or login, else the first provider that has one, else the manifest's `default`, else the first. `hasKey` says whether a provider's key is there
+ * (no `auth`: always): a user with no login for the default lands on one that works.
+ */
+export const defaultProviderOf = (views: ProviderView[], chosen: string, hasKey: (id: string) => boolean = () => true): ProviderView | undefined =>
+  views.find((p) => p.id === chosen) ?? views.find((p) => p.default && hasKey(p.id)) ?? views.find((p) => hasKey(p.id)) ?? views.find((p) => p.default) ?? views[0];
 
 /** Whether a provider can be used now, and the words for it: the one place that decides (the app only shows `words`). A missing key says so first, then the probe's own words. */
 export function readinessOf(probe: EngineProbe | undefined, facts: Pick<ProviderFacts, 'key' | 'keyEnv'> | undefined): { ready: boolean; words: string } {

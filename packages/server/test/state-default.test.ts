@@ -11,10 +11,10 @@ const served = async (w: Awaited<ReturnType<typeof boot>>) => (await w.api('GET'
 const MISSING: EngineProbe = { ...PROBE, installed: false, loggedIn: false, problems: ['The program is not installed.'] };
 
 describe('/api/state serves the default provider and each provider\'s readiness', () => {
-  it('a working probe: the default is Reins\' own loop, named; the CLI path is ready beside it', async () => {
+  it('a working probe: with no login for Reins\' own loop, the default is the provider that works (the CLI path), named and ready', async () => {
     const w = await boot();
     const s = await served(w);
-    expect(s.defaultProvider).toBe('claude-sub');
+    expect(s.defaultProvider).toBe('claude-code');
     expect(s.providers.find((p) => p.id === 'claude-code')).toMatchObject({ ready: true, words: 'ready' });
   });
 
