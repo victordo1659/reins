@@ -21,7 +21,7 @@
       "createdAt": "number",
       "cwd": "<CWD>",
       "effort": "medium",
-      "engine": "claude-code",
+      "engine": "claude-sub",
       "id": "string",
       "model": "claude-sonnet-5-5",
       "open": [],

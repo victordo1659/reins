@@ -134,7 +134,7 @@
         }
       ],
       "id": "claude-code",
-      "label": "Claude",
+      "label": "Claude Code (CLI)",
       "models": [
         {
           "id": "claude-opus-5-5",
@@ -219,7 +219,7 @@
         }
       ],
       "id": "claude-sub",
-      "label": "Claude (direct)",
+      "label": "Claude",
       "models": [
         {
           "id": "claude-opus-5-5",

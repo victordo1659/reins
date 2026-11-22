@@ -117,7 +117,7 @@ describe('GET /api/mods', () => {
     const r = await w.call('GET', '/api/mods');
     expect(r.status).toBe(200);
     const cc = r.json.mods.find((m: { id: string }) => m.id === 'claude-code');
-    expect(cc).toEqual({ id: 'claude-code', kind: 'provider', label: 'Claude', version: '1.0.0', enabled: true, bundled: true, source: 'bundled', problems: [], manifest: expect.objectContaining({ id: 'claude-code' }) });
+    expect(cc).toEqual({ id: 'claude-code', kind: 'provider', label: 'Claude Code (CLI)', version: '1.0.0', enabled: true, bundled: true, source: 'bundled', problems: [], manifest: expect.objectContaining({ id: 'claude-code' }) });
     expect(ids(r.json)).toEqual(expect.arrayContaining(['claude-code', 'claude-code-cli', 'openai-chat', 'anthropic-messages']));
     expect(r.json.firstRun).toBe(true);
     expect(r.json.problems).toEqual([]);
@@ -382,7 +382,7 @@ describe('PUT /api/mods/:id', () => {
     expect(await put('nothere', { label: 'x' })).toEqual([404, 'No mod `nothere` is installed.']);
     expect(await put('Bad..Id', { label: 'x' })).toEqual([400, BAD_ID_WORDS]);
     expect(read(w.modFile('alpha'))).toEqual(before);
-    expect(JSON.parse((await w.call('GET', '/api/mods')).text).mods.find((m: { id: string }) => m.id === 'claude-code').label).toBe('Claude');
+    expect(JSON.parse((await w.call('GET', '/api/mods')).text).mods.find((m: { id: string }) => m.id === 'claude-code').label).toBe('Claude Code (CLI)');
   });
 
   it('two edits at once leave one whole valid file', async () => {
