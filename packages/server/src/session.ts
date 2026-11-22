@@ -1594,7 +1594,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (pv.noCommit) return NO_COMMIT_WORDS;
     if (pv.dirty?.length) return DIRTY_WORDS;
     const context = contextOf(store.readLog(id), redactText);
-    const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\n\nThe whole job, for context:\n${context}` }));
+    // Each task runs on this chat's provider, model and effort (not the default provider): a chat on Reins' own loop fans out on it too.
+    const own = store.getSession(id)!;
+    const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\n\nThe whole job, for context:\n${context}`, ...(own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(own.effort ? { effort: own.effort } : {}) }));
     const spec = {
       ...specFromTasks(tasks, { ...(pv.check !== undefined ? { check: pv.check } : {}), ...(pv.install !== undefined ? { install: pv.install } : {}) }),
       ...(left !== undefined ? { capUsd: left } : {}),   // no cap unless the user set one for the chat

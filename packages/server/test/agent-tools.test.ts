@@ -361,6 +361,16 @@ describe('the agent tools', () => {
     expect((await none.card('stop')).status).toBe(409);
   });
 
+  it('10b: the tasks run on the chat\'s own provider, model and effort, not the default', async () => {
+    const w = await world([[turn(par())]], { auto: true });
+    w.store.updateSession(w.id, { model: 'claude-haiku-5-5', effort: 'low' });
+    await w.say('go');
+    await w.inPhase('running');
+    const tasks = w.store.listSessions().filter((x) => x.title?.startsWith('parallel: '));
+    expect(tasks.length).toBe(5);
+    for (const x of tasks) expect([x.engine, x.model, x.effort]).toEqual(['claude-code', 'claude-haiku-5-5', 'low']);
+  });
+
   it('11: a lean or subagent open gets no guidance and no tools', async () => {
     const files = { '.reins/workflows/sub.reins.md': SUB };
     const w = await world([[turn(step('reins_run_playbook', { name: 'sub' }))]], { auto: true, files });

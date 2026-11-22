@@ -3,17 +3,18 @@
 /** The raw request body of a plain run; the server's checkSpec fills in `slug` and `copy`. */
 export interface PlainSpec {
   title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;
-  tasks: Array<{ name: string; prompt: string; files: [] }>;
+  tasks: Array<{ name: string; prompt: string; files: []; model?: string; effort?: string }>;
 }
 
 /** One task of a plain run. `files: []` turns on wave mode, the only mode that keeps a task's changes out until its check passes. */
-const plainTask = (name: string, prompt: string) => ({ name, prompt, files: [] as [] });
+const plainTask = (t: { name: string; prompt: string; model?: string; effort?: string }) =>
+  ({ name: t.name, prompt: t.prompt, files: [] as [], ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });
 
 /** The agent's run: always fenced, no cap of its own (it takes the chat's limit, if the user set one). */
-export function specFromTasks(tasks: Array<{ name: string; prompt: string }>, o: { check?: string; install?: string }): PlainSpec {
+export function specFromTasks(tasks: Array<{ name: string; prompt: string; model?: string; effort?: string }>, o: { check?: string; install?: string }): PlainSpec {
   return {
     title: `${tasks.length} tasks at once`,
-    tasks: tasks.map((t) => plainTask(t.name, t.prompt)),
+    tasks: tasks.map(plainTask),
     approve: 'fence',
     ...(o.check !== undefined ? { gate: o.check } : {}),
     ...(o.install !== undefined ? { install: o.install } : {}),
@@ -24,7 +25,7 @@ export function specFromLines(text: string, o: { check?: string; install?: strin
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
   return {
     title: `${lines.length} tasks at once`,
-    tasks: lines.map((line, i) => plainTask(`${i + 1}. ${line}`.slice(0, 60), line)),
+    tasks: lines.map((line, i) => plainTask({ name: `${i + 1}. ${line}`.slice(0, 60), prompt: line })),
     ...(o.fence ? { approve: 'fence' as const } : {}),
     ...(o.check !== undefined ? { gate: o.check } : {}),
     ...(o.install !== undefined ? { install: o.install } : {}),
