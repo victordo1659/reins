@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import type { Policy, ToolRequest } from '@reins/core';
 import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
+import { AGENT_TOOL_SPECS } from '../src/agent-tools.js';
 import type { LeanArg } from '../src/mods/types.js';
 import { FAKE_CLAUDE, fakeSetup, until, type FakeTurn } from './helpers.js';
 
@@ -11,7 +12,7 @@ const LEAN: LeanArg[] = [{ flag: '--strict-mcp-config', need: true }, { flag: '-
 const bases: string[] = [];
 afterEach(() => { for (const b of bases.splice(0)) fs.rmSync(b, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
-async function open(turns: FakeTurn[], opts: { guidance?: string; onAgentTool?: (n: string, a: unknown) => Promise<string>; lean?: boolean }, approve?: (r: ToolRequest) => void) {
+async function open(turns: FakeTurn[], opts: { guidance?: string; onAgentTool?: (n: string, a: unknown) => Promise<string>; agentTools?: typeof AGENT_TOOL_SPECS; lean?: boolean }, approve?: (r: ToolRequest) => void) {
   const f = fakeSetup(turns);
   bases.push(f.base);
   const e = claudeEngine({
@@ -19,7 +20,7 @@ async function open(turns: FakeTurn[], opts: { guidance?: string; onAgentTool?: 
     onApprove: async (r) => { approve?.(r); return { behavior: 'allow' }; },
   });
   const { lean, ...rest } = opts;
-  const s = await e.open({ cwd: f.dir, policy: () => policy, ...rest, ...(lean ? { lean: true as const } : {}) });
+  const s = await e.open({ cwd: f.dir, policy: () => policy, ...rest, ...(rest.onAgentTool && !('agentTools' in rest) ? { agentTools: AGENT_TOOL_SPECS } : {}), ...(lean ? { lean: true as const } : {}) });
   await until(() => f.log().some((l) => l.kind === 'mcp'));
   return { f, s, entry: (kind: string) => f.log().find((l) => l.kind === kind) };
 }
@@ -45,11 +46,11 @@ describe('the guidance file', () => {
 
 describe('the agent tools flag', () => {
   const tool = async () => 'ok';
-  it('is set, and the three tools listed, only with onAgentTool on a non-lean open', async () => {
-    const on = await open([], { onAgentTool: tool });
+  it('is the JSON of the given list, and the tools listed, only with onAgentTool and a list on a non-lean open', async () => {
+    const on = await open([], { onAgentTool: tool, agentTools: AGENT_TOOL_SPECS });
     const m = on.entry('mcp');
     await on.s.close();
-    expect(m.env.REINS_AGENT_TOOLS).toBe('1');
+    expect(JSON.parse(m.env.REINS_AGENT_TOOLS)).toEqual(AGENT_TOOL_SPECS);
     expect(m.tools).toEqual(['approve', 'reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory', 'reins_find_playbook']);
     const off = await open([], {});
     const n = off.entry('mcp');
@@ -59,7 +60,7 @@ describe('the agent tools flag', () => {
   });
 
   it('is not set on a lean open, even with onAgentTool', async () => {
-    const { s, entry } = await open([], { onAgentTool: tool, lean: true });
+    const { s, entry } = await open([], { onAgentTool: tool, agentTools: AGENT_TOOL_SPECS, lean: true });
     const m = entry('mcp');
     await s.close();
     expect(m.env.REINS_AGENT_TOOLS).toBeUndefined();

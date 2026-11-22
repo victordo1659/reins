@@ -714,6 +714,9 @@
         "intent = { kind: 'now', text };",
         "if (it?.kind === 'now') queue.unshift(it.text);",
         "function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {"
+      ],
+      "packages/server/src/login.ts": [
+        "now?: () => number;"
       ]
     }
   },
@@ -851,6 +854,7 @@
       "packages/server/src/loop/engine.ts": [
         "type Prep = { text: string; isError: true; denied: boolean } | { run: () => Promise<ToolOut>; parallel: boolean; ask?: ToolRequest; same?: string };",
         "run: async () => {",
+        "run: async () => {",
         "const runIt = async (r: { run: () => Promise<ToolOut> }): Promise<ToolOut | undefined> => {",
         "if (ready.every((r) => 'run' in r && r.parallel)) {",
         "const outs = await Promise.all(ready.map((r) => runIt(r as { run: () => Promise<ToolOut> })));",
@@ -904,7 +908,8 @@
       ],
       "packages/server/src/loop/engine.ts": [
         "type Prep = { text: string; isError: true; denied: boolean } | { run: () => Promise<ToolOut>; parallel: boolean; ask?: ToolRequest; same?: string };",
-        "...(ask ? { ask, same: JSON.stringify([tool.name, target?.abs, target?.root, inside, target?.scope]) } : {}),"
+        "...(ask ? { ask, same: JSON.stringify([tool.name, target?.abs, target?.root, inside, target?.scope]) } : {}),",
+        "same: c.name,"
       ],
       "packages/server/src/session.ts": [
         "if (!moving && (cur.model ?? '') === model) { chose = { model: name, label: d.label }; return { to: 'same', label: d.label }; }"

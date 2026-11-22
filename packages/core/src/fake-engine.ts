@@ -31,6 +31,13 @@ export interface Decision {
   message?: string;
 }
 
+/** One tool the host answers through `onAgentTool`: its name, words for the model and JSON input schema. */
+export interface AgentToolSpec {
+  name: string;
+  description: string;
+  schema: Record<string, unknown>;
+}
+
 export interface OpenOptions {
   cwd?: string;
   sessionId?: string;
@@ -55,6 +62,10 @@ export interface OpenOptions {
   guidance?: string;
   /** Runs a Reins agent tool by its bare name and answers in words. Absent: the agent gets no such tools. */
   onAgentTool?: (name: string, args: unknown) => Promise<string>;
+  /** The Reins agent tools the host answers through `onAgentTool`, with their input schemas. */
+  agentTools?: AgentToolSpec[];
+  /** The work rules for an engine that brings none of its own. */
+  workRules?: string;
   /** The memory block, placed after the guidance; taken once at open. */
   memory?: string;
 }

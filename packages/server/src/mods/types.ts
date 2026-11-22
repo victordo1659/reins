@@ -60,6 +60,8 @@ export interface EngineHost {
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   /** What a CLI host adds to its settings and MCP config for this session (memory hooks, 7.2). None: nothing. */
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
+  /** Says one thing to the user in the chat (a login refreshed but not saved). None: nothing is said. */
+  note?: (text: string) => void;
 }
 
 /** The question a protocol wants answered before it starts a process in a folder, and what to say when it is not. */
@@ -201,7 +203,19 @@ export interface MemorySetting {
 }
 export interface MemoryAction { id: string; label: string; confirm?: string }
 export interface MemoryLimits { maxProjects: number; idleMinutes: number }
+/**
+ * A login file another app keeps, as a key source (bundled mods only): the file, the env var that moves its folder, the key under which
+ * `accessToken`, `refreshToken` and `expiresAt` live, and where an expired token is refreshed.
+ */
+export interface LoginSpec {
+  path: string;
+  dirEnv?: string;
+  at: string;
+  refresh: { url: string; clientId: string };
+}
 export interface HostConfig {
+  /** Tools the host answers itself through `onAgentTool` (an engine that has no MCP client). */
+  tools?: Array<{ name: string; description: string; schema: Record<string, unknown> }>;
   hooks?: Record<string, unknown[]>;
   mcpServers?: Record<string, unknown>;
   /** Tool names, as the host calls them, that the agent must not see. */
@@ -238,6 +252,8 @@ export interface MemoryBackend {
   doctor(): Promise<string[]>;
   /** `tools` overrides the backend's own tools setting for this call (a subagent asks for `off`). */
   hostConfig?(host: string, scope: MemoryScope, o?: { tools?: 'core' | 'all' | 'off' }): Promise<HostConfig | undefined>;
+  /** Runs one of the tools `hostConfig` listed for an engine with no MCP client, on the store of `scope`. The answer is text (an error too). */
+  callTool?(scope: MemoryScope, name: string, input: unknown, signal: AbortSignal): Promise<string>;
   /** One line for the tool `name` (a bare name, no prefix) of the MCP server `server`. Answers only for a server name this backend's own `hostConfig` registers. */
   toolText?(server: string, name: string): string | undefined;
 }
@@ -331,10 +347,12 @@ export interface ProviderManifest extends Manifest {
   default?: boolean;
   modelsUrl?: string;
   /** `style`: `bearer`, `header` (the header named in `header`) or `none`. */
-  auth?: { style: string; keyEnv: string[]; header?: string };
+  auth?: { style: string; keyEnv: string[]; header?: string; login?: LoginSpec };
   headers?: Record<string, string>;
   /** Messages wire: sent as the first system block, before Reins' own system text. */
   systemFirst?: string;
+  /** Plain file names at the project root the loop reads into its system prompt. Default `["AGENTS.md"]`. */
+  instructions?: string[];
   /** Where the model's reasoning text comes in the stream, and whether it is sent back on later assistant messages. */
   reasoning?: { field?: string; echo?: boolean };
   /** Deep-merged into every request body, under each model's `body` and the chosen effort's `body`. */

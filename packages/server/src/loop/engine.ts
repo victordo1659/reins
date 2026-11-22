@@ -127,6 +127,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const info = p.models.find((m) => m.id === model);
   const platform = deps.platform ?? process.platform;
   const toolsOn = info?.tools !== false;
+  // The Reins agent tools the host answers (onAgentTool); a loop tool of the same name wins. None when tools are off or the host cannot answer.
+  const hostTools = toolsOn && opts.onAgentTool ? (opts.agentTools ?? []).filter((a) => !offered(platform).some((t) => t.name === a.name)) : [];
   const keyEnv = p.auth?.keyEnv[0] ?? 'a key';
   // The card marker of this session: in its system prompt (trust note) and on every card it is sent.
   const nonce = nonceOf(h.home, sessionId);
@@ -438,6 +440,23 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     }
   }
 
+  /** A call to a Reins agent tool: always asked (the session's onApprove decides, no card for most), never in the parallel batch, run through onAgentTool. */
+  function hostPrep(c: Call, input: unknown): Prep {
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) return plain(`The input of ${c.name} must be a JSON object.`);
+    return {
+      parallel: false,
+      ask: { tool: c.name, input, id: c.id, agent: c.name },
+      same: c.name,
+      run: async () => {
+        try {
+          return { text: await opts.onAgentTool!(c.name, input) };
+        } catch (e) {
+          return { text: `${c.name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
+        }
+      },
+    };
+  }
+
   /**
    * Spec 4.5 steps 1 to 4 for one call, in order: the tool table, the input, confinement, `checkTool`, then whether it would have to ask.
    * It runs nothing. Any exception is a deny (fail closed, as the CLI's hooks do).
@@ -447,7 +466,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       if (entry.bad !== undefined) return plain(entry.bad);
       // Only what this platform offers: a model that calls the other platform's shell gets "no such tool", as for any invented name.
       const tool = toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined;
-      if (!tool) return plain(noTool(c.name, platform, toolsOn), true);
+      if (!tool) return hostTools.some((a) => a.name === c.name) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn), true);
       const wrong = checkInput(tool, entry.input);
       if (wrong) return plain(wrong);
       const args = entry.input as Record<string, unknown>;
@@ -573,7 +592,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     const system = systemPrompt({
       cwd,
       platform,
-      tools: toolsOn ? offered(platform).map((t) => t.name) : [],
+      tools: toolsOn ? [...offered(platform).map((t) => t.name), ...hostTools.map((t) => t.name)] : [],
       nonce,
       agents: readAgents({ cwd, home: h.home, platform, fs: deps.fs, redact: red, redactAll: redAll }),
       memory: opts.memory,
@@ -627,7 +646,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           model,
           system,
           messages: history,
-          ...(toolsOn ? { tools: toolSpecs(platform) } : {}),
+          ...(toolsOn ? { tools: [...toolSpecs(platform), ...hostTools] } : {}),
           ...(effort ? { effort } : {}),
           ...(info?.maxOutput !== undefined ? { maxOutput: info.maxOutput } : {}),
         };

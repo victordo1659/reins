@@ -4,7 +4,8 @@ import { PassThrough } from 'node:stream';
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { serveMcp } from '../src/mods/claude-code-cli/mcp.js';
+import { AGENT_TOOL_SPECS } from '../src/agent-tools.js';
+import { agentToolsOf, serveMcp } from '../src/mods/claude-code-cli/mcp.js';
 import { startHookServer } from '../src/mods/claude-code-cli/hooks.js';
 
 let close: (() => Promise<void>) | undefined;
@@ -76,7 +77,7 @@ describe('approval MCP server', () => {
     const open = (approveUrl: string, tools: boolean) => {
       const input = new PassThrough();
       const output = new PassThrough();
-      serveMcp(input, output, approveUrl, tools);
+      serveMcp(input, output, approveUrl, tools ? AGENT_TOOL_SPECS : []);
       return client(input, output);
     };
     const text = (r: any) => r.result.content[0].text as string;
@@ -88,7 +89,7 @@ describe('approval MCP server', () => {
       expect((await call('tools/call', { name: 'reins_parallel', arguments: {} })).error.code).toBe(-32601);
     });
 
-    it('with the flag it lists the four agent tools, every schema closed to extra fields', async () => {
+    it('with the list it lists the five agent tools, every schema closed to extra fields', async () => {
       const s = await serverWith();
       const tools = (await open(s.approveUrl, true)('tools/list', {})).result.tools;
       expect(tools.map((t: any) => t.name)).toEqual(NAMES);
@@ -108,6 +109,21 @@ describe('approval MCP server', () => {
       expect(by('reins_find_playbook').description).toBe('Find saved playbooks and Reins templates by what they do. Give a few words about the job. Returns the best matches with id, what it does and what it needs; run one with reins_run_playbook.');
       expect(by('reins_find_playbook').inputSchema.required).toEqual(['query']);
       expect(Object.keys(by('reins_find_playbook').inputSchema.properties)).toEqual(['query']);
+    });
+
+    it('lists only the tools it was given, with the spec\'s schema as inputSchema; a tool not given is no such method', async () => {
+      const s = await serverWith(async () => 'ran');
+      const [find] = AGENT_TOOL_SPECS.filter((t) => t.name === 'reins_find_playbook');
+      const call = (() => { const i = new PassThrough(); const o = new PassThrough(); serveMcp(i, o, s.approveUrl, [find!]); return client(i, o); })();
+      const tools = (await call('tools/list', {})).result.tools;
+      expect(tools.map((t: any) => t.name)).toEqual(['approve', 'reins_find_playbook']);
+      expect(tools[1].inputSchema).toEqual(find!.schema);
+      expect((await call('tools/call', { name: 'reins_memory', arguments: {} })).error.code).toBe(-32601);
+    });
+
+    it('agentToolsOf reads the env JSON and is empty for nothing, bad JSON or a wrong shape', () => {
+      expect(agentToolsOf(JSON.stringify(AGENT_TOOL_SPECS))).toEqual(AGENT_TOOL_SPECS);
+      for (const bad of [undefined, '', 'not json', '{}', '[1,{"name":"x"}]']) expect(agentToolsOf(bad)).toEqual([]);
     });
 
     it('a find call posts to /tool/ like the others', async () => {

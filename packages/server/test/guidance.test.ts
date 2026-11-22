@@ -39,7 +39,9 @@ describe('the guidance mod kind', () => {
     expect(check(gd('mine'))).toEqual([]);
     expect(check(gd('mine', { main: 'x.js' }))).toHaveLength(1);
     expect(check(gd('mine', { order: 'x' }))).toHaveLength(1);
-    expect(check(gd('mine', { protocol: undefined }))).toHaveLength(1);
+    expect(check(gd('mine', { protocol: undefined }))).toEqual([]); // no protocol: the words are for every protocol
+    expect(check(gd('mine', { part: 'work' }))).toEqual([]);
+    expect(check(gd('mine', { part: 'a\nb' }))).toHaveLength(1);
     expect(check(gd('mine', { protocol: 'a\nb' }))).toHaveLength(1);
     expect(check(gd('mine', { protocol: '' }))).toHaveLength(1);
     expect(check(gd('mine', { protocol: 'a'.repeat(101) }))).toHaveLength(1);

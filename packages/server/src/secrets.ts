@@ -1,12 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { freshen, loginStamp, LOGIN_SOURCE, readFilePair, readLogin, type FreshenOptions } from './login.js';
+import type { LoginSpec } from './mods/types.js';
 
 /** Provider id to key. A Map, so an id like `__proto__` or `constructor` is just an id (spec 8.1). */
 export type Secrets = Map<string, string>;
 
 /** What a manifest says about its key: the part `keyFor` reads. */
-export interface KeyAuth { id: string; auth?: { style: string; keyEnv: string[] } }
+export interface KeyAuth { id: string; auth?: { style: string; keyEnv: string[]; login?: LoginSpec } }
 
 export type Key = { kind: 'key'; key: string; source: string } | { kind: 'none' } | { kind: 'missing' };
 /** The only shape a status or API may carry: no value. */
@@ -75,7 +77,14 @@ export function clearKey(home: string, providerId: string) {
   if (secrets.delete(providerId)) writeSecrets(home, secrets);
 }
 
-/** The secrets entry first, else the first SET env var named in `auth.keyEnv` (an empty one is not set). `env` is the injected one, not `process.env`. */
+/** The folder a login file moves to: the value of its `dirEnv`, found the way the OS finds it. */
+const loginDir = (l: LoginSpec, env: NodeJS.ProcessEnv, platform: string): string | undefined =>
+  (l.dirEnv ? envGet(env, l.dirEnv, platform)?.trim() : undefined) || undefined;
+
+/**
+ * The secrets entry first, else the first SET env var named in `auth.keyEnv` (an empty one is not set), else the access token of the login file
+ * `auth.login` names (`login.ts`). `env` is the injected one, not `process.env`.
+ */
 export function keyFor(p: KeyAuth, secrets: Secrets, env: NodeJS.ProcessEnv, platform: string = process.platform): Key {
   if (!p.auth || p.auth.style === 'none') return { kind: 'none' };
   // Trimmed here, once, so the string that is sent is a string `knownSecrets` hides (a header would drop the edge whitespace on its own).
@@ -86,7 +95,22 @@ export function keyFor(p: KeyAuth, secrets: Secrets, env: NodeJS.ProcessEnv, pla
     const v = envGet(env, name, platform)?.trim();
     if (v) return { kind: 'key', key: v, source: name };
   }
+  const login = p.auth.login;
+  const pair = login && readLogin(login, loginDir(login, env, platform));
+  if (pair) return { kind: 'key', key: pair.access.trim(), source: LOGIN_SOURCE };
   return { kind: 'missing' };
+}
+
+/**
+ * Refreshes the provider's login file when it is the key that would be used (no saved key, no env key) and its token is about to end.
+ * Does nothing for a provider with no `auth.login`. Throws plain words when the login has ended.
+ */
+export function freshenFor(p: KeyAuth & { label?: string }, secrets: Secrets, env: NodeJS.ProcessEnv, o: Omit<FreshenOptions, 'dir'> = {}, platform: string = process.platform): Promise<void> {
+  const login = p.auth?.login;
+  if (!login) return Promise.resolve();
+  const k = keyFor(p, secrets, env, platform);
+  if (k.kind === 'key' && k.source !== LOGIN_SOURCE) return Promise.resolve();
+  return freshen(login, p.label ?? p.id, { ...o, dir: loginDir(login, env, platform) });
 }
 
 export function keyStatus(p: KeyAuth, secrets: Secrets, env: NodeJS.ProcessEnv, platform: string = process.platform): KeyStatus {
@@ -163,16 +187,18 @@ export class Redactor {
   private held = new Map<string, { name: string; n: number }>();
   private retired = new Map<string, string>();
 
-  constructor(private o: { home: string; env: NodeJS.ProcessEnv; keyEnvNames: () => string[]; platform?: string }) {
+  /** `logins`: the login files of the installed providers; their tokens are a third source, read here, so a pair another app rotated is hidden too. */
+  constructor(private o: { home: string; env: NodeJS.ProcessEnv; keyEnvNames: () => string[]; logins?: () => LoginSpec[]; platform?: string }) {
     this.refresh();
   }
 
   private stampNow(): string {
+    const logins = (this.o.logins?.() ?? []).map((l) => loginStamp(l, loginDir(l, this.o.env, this.o.platform ?? process.platform)));
     try {
       const s = fs.statSync(secretsFile(this.o.home));
       // An atomic replace gives a new inode (and a new change time) even when size and mtime come out equal.
-      return `${s.dev}:${s.ino}:${s.mtimeMs}:${s.ctimeMs}:${s.size}`;
-    } catch { return 'none'; }
+      return `${s.dev}:${s.ino}:${s.mtimeMs}:${s.ctimeMs}:${s.size}${logins.length ? `|${logins.join('|')}` : ''}`;
+    } catch { return logins.length ? `none|${logins.join('|')}` : 'none'; }
   }
 
   /**
@@ -183,7 +209,12 @@ export class Redactor {
   refresh() {
     this.stamp = this.stampNow();
     const next = new Map<string, string>();
-    for (const s of knownSecrets(readSecrets(this.o.home), this.o.env, this.o.keyEnvNames(), this.o.platform)) if (!next.has(s.value)) next.set(s.value, s.name);
+    const known = knownSecrets(readSecrets(this.o.home), this.o.env, this.o.keyEnvNames(), this.o.platform);
+    for (const l of this.o.logins?.() ?? []) {
+      const pair = readFilePair(l, loginDir(l, this.o.env, this.o.platform ?? process.platform));
+      for (const v of pair ? [pair.access, pair.refresh] : []) if (v.length >= MIN_SECRET) known.push({ value: v, name: LOGIN_SOURCE });
+    }
+    for (const s of known) if (!next.has(s.value)) next.set(s.value, s.name);
     for (const v of next.keys()) this.retired.delete(v);
     for (const [v, name] of this.live) if (!next.has(v)) this.retire(v, name);
     this.live = next;

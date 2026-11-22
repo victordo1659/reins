@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { showText } from '@reins/core';
 import { loadCommands, type CliCommand, type CliCtx, type Io } from './cli-command.js';
-import { redactEnvNames, shellEnvFrom, startMods } from './engines.js';
+import { redactEnvNames, redactLogins, shellEnvFrom, startMods } from './engines.js';
 import { Redactor } from './secrets.js';
 
 /** Split argv into positionals and --flags; a flag takes the next word unless it is boolean. */
@@ -44,7 +44,7 @@ export async function main(argv: string[], io: Io, commandsDir = fileURLToPath(n
   // The mods are loaded first for every command: the redactor needs the key names of all of them (a rejected mod included), because
   // everything the CLI prints, an error message too, passes through it.
   const mods = await startMods({ dir, env: io.env });
-  const redactor = new Redactor({ home: dir, env: io.env, keyEnvNames: () => redactEnvNames(mods) });
+  const redactor = new Redactor({ home: dir, env: io.env, keyEnvNames: () => redactEnvNames(mods), logins: () => redactLogins(mods) });
   try {
     // What the CLI says shows control, direction and zero-width characters written out (a path or a message can hold them), then hides keys.
     // Keys are hidden FIRST, on the original text: an escape inside a key (a soft hyphen) would otherwise stop the redactor from seeing it.

@@ -1,5 +1,6 @@
 // The pure checks and words of the agent's three tools (reins_parallel, reins_run_playbook, reins_save_playbook). The calls live in `session.ts`.
 import path from 'node:path';
+import type { AgentToolSpec } from '@reins/core';
 import { filesOverlap, globWords } from './job-files.js';
 import { loadWorkflowText } from './run-cli.js';
 import { KEY_IN_WORKFLOW } from './secrets.js';
@@ -29,6 +30,56 @@ export const moreMatchWords = (n: number) => `${n} more match; use more words.`;
 export const NEEDS_CHECK_WORDS = 'This playbook needs a test command, and none was found here.';
 export const notSavedWords = (why: string) => `Not saved: ${why}${why.endsWith('.') ? '' : '.'}`;
 export const NAME_TAKEN_WORDS = 'A playbook with that name already exists.';
+
+const closed = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
+
+/** The five Reins agent tools with their input schemas: the one source for the loop's request and the CLI's MCP server. */
+export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
+  {
+    name: 'reins_parallel',
+    description: 'Run 3 to 8 big, separate pieces of the job at the same time, each in its own copy of the project. Use it only when the pieces touch different folders and none needs another\'s result. Call it before you change any file. If it says no, do the job in this chat.',
+    schema: closed({
+      tasks: {
+        type: 'array',
+        items: closed({
+          name: { type: 'string', description: 'A short name for this piece.' },
+          prompt: { type: 'string', description: 'What to do in this piece, in full.' },
+          files: { type: 'array', items: { type: 'string' }, description: 'The folders this piece changes, like lib/**.' },
+        }, ['name', 'prompt', 'files']),
+      },
+    }, ['tasks']),
+  },
+  {
+    name: 'reins_run_playbook',
+    description: 'Run a playbook by its id, from your instructions or from reins_find_playbook. It starts when you end your turn.',
+    schema: closed({ name: { type: 'string', description: 'The playbook id.' }, task: { type: 'string', description: 'What the playbook should work on.' } }, ['name']),
+  },
+  {
+    name: 'reins_save_playbook',
+    description: 'Save a playbook for next time. Call it only after the user said yes.',
+    schema: closed({ name: { type: 'string', description: 'The playbook name.' }, text: { type: 'string', description: 'How to do this kind of job next time, in plain Markdown: the steps, files, commands and checks. Its first line says what the playbook is for. Reins turns it into a playbook; a whole .reins.md file is used as it is.' } }, ['name', 'text']),
+  },
+  {
+    name: 'reins_memory',
+    description: 'Save to your memory files, which are in your instructions in every later chat. user: about the user, every project. project: this project. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. All changes apply together or none do. Put all of a turn\'s changes in one call.',
+    schema: closed({
+      ops: {
+        type: 'array',
+        items: closed({
+          op: { type: 'string', enum: ['add', 'replace', 'remove'] },
+          target: { type: 'string', enum: ['user', 'project'] },
+          text: { type: 'string' },
+          old_text: { type: 'string' },
+        }, ['op', 'target']),
+      },
+    }, ['ops']),
+  },
+  {
+    name: 'reins_find_playbook',
+    description: 'Find saved playbooks and Reins templates by what they do. Give a few words about the job. Returns the best matches with id, what it does and what it needs; run one with reins_run_playbook.',
+    schema: closed({ query: { type: 'string', description: 'A few words about the job.' } }, ['query']),
+  },
+];
 
 export interface AgentTask { name: string; prompt: string; files: string[] }
 

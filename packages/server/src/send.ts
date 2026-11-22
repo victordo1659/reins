@@ -130,6 +130,11 @@ export function makeSend(o: {
   generation?: string;
   /** The address of the provider's model list as its wire defines it (query included), for the keyless exemption. None: `modelsUrl` or `<baseUrl>/models`. */
   listUrl?(mod: ProviderManifest): string | undefined;
+  /**
+   * Refreshes a login-file key that is about to end (`freshenFor`); throws plain words when the login has ended. Called FIRST, before the consent
+   * question: it sends nothing to the provider's address, so the consent, key and request steps below keep no await between them.
+   */
+  freshen?(mod: ProviderManifest): Promise<void>;
   fetch?: typeof fetch;
   platform?: string;
 }): SendWithKey {
@@ -258,6 +263,7 @@ export function makeSend(o: {
     // land in between (an `await` of a plain boolean still gives other tasks a turn). A callback that answers with a promise has to be awaited, and
     // then its answer is old: the last step before the request asks `consentNow` again (see below), and without one it is not consent.
     let heardInTime = false;
+    await o.freshen?.(m);
     if (!listing) {
       const asked = o.consent(m.id, base.origin);
       let granted: boolean;
