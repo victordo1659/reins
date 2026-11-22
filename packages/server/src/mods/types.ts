@@ -333,6 +333,8 @@ export interface ProviderManifest extends Manifest {
   /** `style`: `bearer`, `header` (the header named in `header`) or `none`. */
   auth?: { style: string; keyEnv: string[]; header?: string };
   headers?: Record<string, string>;
+  /** Messages wire: sent as the first system block, before Reins' own system text. */
+  systemFirst?: string;
   /** Where the model's reasoning text comes in the stream, and whether it is sent back on later assistant messages. */
   reasoning?: { field?: string; echo?: boolean };
   /** Deep-merged into every request body, under each model's `body` and the chosen effort's `body`. */

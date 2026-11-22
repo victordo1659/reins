@@ -94,7 +94,10 @@ function toMessages(req: ModelRequest): Obj[] {
 
 function requestBody(req: ModelRequest, p: ProviderManifest): Obj {
   const base: Obj = { model: req.model, max_tokens: size(req.maxOutput) ?? size(p.models.find((x) => x.id === req.model)?.maxOutput) ?? DEFAULT_MAX_TOKENS, messages: toMessages(req) };
-  if (req.system) base.system = req.system;
+  // `systemFirst`: a line the provider needs as its own first system block (a subscription login is refused without its app's line).
+  const first = typeof p.systemFirst === 'string' && p.systemFirst ? [{ type: 'text', text: p.systemFirst }] : [];
+  if (first.length) base.system = [...first, ...(req.system ? [{ type: 'text', text: req.system }] : [])];
+  else if (req.system) base.system = req.system;
   if (req.tools?.length) base.tools = req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema }));
   return setOwn(mergeBodies(base, p, req.model, req.effort), 'stream', true);
 }
