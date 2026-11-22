@@ -143,7 +143,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     };
     fs.mkdirSync(path.join(dir, 'mods', 'shown'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'mods', 'shown', 'mod.json'), JSON.stringify(shown, null, 2));
-    const env = { SHOWN_API_KEY: 'sk-shown-0123456789abcdef' };
+    const env = { SHOWN_API_KEY: 'sk-shown-0123456789abcdef', CLAUDE_CONFIG_DIR: path.join(root, 'no-login'), CLAUDE_CODE_OAUTH_TOKEN: '' };   // never the real login file
     const mods: Mods = await startMods({ dir, env });
     const store: Store = openStore(':memory:');
     const srv: Server = await startServer({

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { freshen, loginStamp, LOGIN_SOURCE, readFilePair, readLogin, type FreshenOptions } from './login.js';
+import { freshen, loginPath, LOGIN_SOURCE, readFilePair, readLogin, type FreshenOptions } from './login.js';
 import type { LoginSpec } from './mods/types.js';
 
 /** Provider id to key. A Map, so an id like `__proto__` or `constructor` is just an id (spec 8.1). */
@@ -192,13 +192,23 @@ export class Redactor {
     this.refresh();
   }
 
+  private loginsAt = -Infinity;
+  private loginPaths: string[] = [];
+
   private stampNow(): string {
-    const logins = (this.o.logins?.() ?? []).map((l) => loginStamp(l, loginDir(l, this.o.env, this.o.platform ?? process.platform)));
+    // ponytail: the login files' paths (the provider list and a realpath, seconds per turn on Windows when done on every redact) are worked out
+    // once a second; each file is still stat'ed every time, so a pair another app rotates is seen at once. A provider added within that second waits for it.
+    const now = Date.now();
+    if (now - this.loginsAt >= 1000) {
+      this.loginsAt = now;
+      this.loginPaths = (this.o.logins?.() ?? []).map((l) => loginPath(l, loginDir(l, this.o.env, this.o.platform ?? process.platform)));
+    }
+    const logins = this.loginPaths.map((p) => { try { const s = fs.statSync(p); return `${s.ino}:${s.mtimeMs}:${s.ctimeMs}:${s.size}`; } catch { return 'none'; } }).join('|');
     try {
       const s = fs.statSync(secretsFile(this.o.home));
       // An atomic replace gives a new inode (and a new change time) even when size and mtime come out equal.
-      return `${s.dev}:${s.ino}:${s.mtimeMs}:${s.ctimeMs}:${s.size}${logins.length ? `|${logins.join('|')}` : ''}`;
-    } catch { return logins.length ? `none|${logins.join('|')}` : 'none'; }
+      return `${s.dev}:${s.ino}:${s.mtimeMs}:${s.ctimeMs}:${s.size}${logins ? `|${logins}` : ''}`;
+    } catch { return logins ? `none|${logins}` : 'none'; }
   }
 
   /**
