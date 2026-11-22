@@ -160,7 +160,7 @@ const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 /** The answer of reins_find_playbook: the best 5 usable entries by how many query words they hold (id, label, purpose), ties in list order. Reads no file. */
 /**
  * The saved playbook a chat message fits, with its steps, so the agent reads them without a tool call (W15 benchmark: a playbook
- * the agent had to search for was reused in 2 of 4 chats; Claude Code and Hermes load a fitting skill by relevance).
+ * the agent had to search for was reused in 2 of 4 chats; other harnesses load a fitting skill by relevance).
  * `seen` holds the ids already given in this chat: each is given once.
  */
 // ponytail: word overlap (words of 4+ letters, 2 shared) on the id and purpose; a real relevance score if it fires wrongly.
