@@ -9,7 +9,8 @@ const reasoningField = (p: ProviderManifest) => p.reasoning?.field ?? 'reasoning
 /** The neutral conversation as chat messages. Every tool result is its own `tool` message, and comes before any text of the same turn. */
 function toMessages(req: ModelRequest, p: ProviderManifest): Obj[] {
   const out: Obj[] = [];
-  if (req.system) out.push({ role: 'system', content: req.system });
+  const system = [req.system, req.systemTail].filter(Boolean).join('\n\n');
+  if (system) out.push({ role: 'system', content: system });
   for (const m of req.messages) out.push(...(m.role === 'assistant' ? [assistant(m, p)] : user(m)));
   return out;
 }

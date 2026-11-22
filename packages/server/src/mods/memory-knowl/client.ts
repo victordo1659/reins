@@ -2,7 +2,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 
 export class ToolError extends Error {}
-export interface Tool { name: string; inputSchema: Record<string, unknown> }
+export interface Tool { name: string; description?: string; inputSchema: Record<string, unknown> }
 export type Answer = { content: Array<{ type: string; text?: string }>; isError?: boolean };
 export interface Client { tools: Tool[]; serverVersion: string; call(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<Answer>; close(): void; exited: Promise<void> }
 export interface QueryRow { id: string; category: string; title: string; content: string; truncated?: boolean; tags?: string[]; affectedPaths?: string[]; namespace?: string; score?: number | string }
@@ -121,6 +121,18 @@ const send = async (c: Client, tool: string, input: Record<string, unknown>, sig
 const jsonOf = (a: Answer): any => {
   try { return JSON.parse(textOf(a)); } catch { throw new ToolError('Memory answered in a form Reins cannot read.'); }
 };
+
+/** One tool call for an engine with no MCP client: the text of the answer, an error answer and a refused field too. Nothing throws but a stop. */
+export async function callText(c: Client, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<string> {
+  try {
+    checkCall(c.tools, name, input);
+    const a = await c.call(name, input, signal);
+    return a.content.map((b) => b.text ?? '').filter(Boolean).join('\n') || (a.isError ? 'Memory refused the call.' : 'Done.');
+  } catch (e) {
+    if (signal.aborted) throw e;
+    return e instanceof Error ? e.message.split('\n')[0]!.slice(0, 200) : 'Memory refused the call.';
+  }
+}
 
 export async function query(c: Client, q: { query?: string; id?: string; status?: string; tags?: string[]; limit?: number }, signal?: AbortSignal): Promise<QueryRow[]> {
   // explain:true is the single-store read: without it Knowl layers the owner's GLOBAL store into every answer and labels no row

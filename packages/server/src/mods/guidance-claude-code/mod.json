@@ -5,6 +5,5 @@
   "version": "1.0.0",
   "label": "How the agent picks the work",
   "description": "When to do a job directly, run a playbook, or split it into parallel tasks",
-  "order": 10,
-  "protocol": "claude-code-cli"
+  "order": 10
 }

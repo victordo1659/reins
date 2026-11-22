@@ -161,7 +161,7 @@ export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
     ...(o.heartbeatMs ? { heartbeatMs: o.heartbeatMs } : {}),
     ...(o.catalog ? { catalog: o.catalog } : {}),
     ...(o.redactor ? { redactor: o.redactor } : {}),
-    ...(o.env ? { env: o.env } : {}),
+    env: o.env ?? { ...process.env, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_OAUTH_TOKEN: '' }, // never the real login file or token of the machine running the tests
     ...(o.mods ? { mods: o.mods } : {}),
     ...(o.memory ? { memory: o.memory } : {}),
     machine: o.machine ?? idleMachine,

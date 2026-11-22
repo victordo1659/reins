@@ -1,0 +1,10 @@
+{
+  "reins": 1,
+  "id": "guidance-work",
+  "kind": "guidance",
+  "version": "1.0.0",
+  "label": "How the agent works",
+  "description": "The work rules for an engine that brings none of its own: edit with the edit tools, keep going, stay in the project",
+  "order": 10,
+  "part": "work"
+}

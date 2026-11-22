@@ -21,6 +21,8 @@ export interface FakeMemory {
   writeResult: { id: string; kind: string; duplicate?: true; replaced?: string } | { skipped: string };
   actions: MemoryAction[];
   hostConfig?: HostConfig;
+  /** The text `callTool` answers. */
+  toolAnswer: string;
   /** The store key `health` serves for a folder; undefined serves none. Default: 'fake-store'. `start` never serves it. */
   store?: (cwd: string) => string | undefined;
   /** The folder `health` says the next start would create (never `start`); undefined: none. */
@@ -46,6 +48,7 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
     writeResult: { id: 'n_1', kind: 'alpha' },
     actions: [{ id: 'check', label: 'Check' }],
     store: () => 'fake-store',
+    toolAnswer: 'tool answer',
     ...o,
     factory: () => backend,
   };
@@ -102,6 +105,7 @@ export function fakeMemory(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {
     }),
     doctor: () => call('doctor', [], () => ['fake memory ok']),
     hostConfig: (host, scope) => call('hostConfig', [host, scope], () => f.hostConfig),
+    callTool: (scope, name, input, signal) => call('callTool', [scope, name, input, signal], () => f.toolAnswer),
   };
   return f;
 }

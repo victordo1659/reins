@@ -82,12 +82,66 @@ describe('guidanceOf', () => {
     });
     expect(guidanceOf(m, PROTOCOL)).toBe('HIGH');
     expect(guidanceOf(m, 'openai-chat')).toBe('OTHER');
-    expect(guidanceOf(m, 'nobody')).toBeUndefined();
+    expect(guidanceOf(m, 'nobody')).toContain('reins_parallel'); // no mod names this protocol: the bundled general one answers
   });
 
   it('a disabled mod gives none', async () => {
     const m = await open({}, ['guidance-claude-code']);
     expect(guidanceOf(m, PROTOCOL)).toBeUndefined();
+  });
+});
+
+describe('guidanceOf: general mods and parts', () => {
+  it('a mod that names the protocol beats a general one; a general one serves any protocol', async () => {
+    const m = await open({
+      general: [gd('general', { order: 90, protocol: undefined }), { 'a.md': 'GENERAL' }],
+      named: [gd('named', { order: 5, protocol: 'openai-chat' }), { 'a.md': 'NAMED' }],
+    });
+    expect(guidanceOf(m, 'openai-chat')).toBe('NAMED');
+    expect(guidanceOf(m, 'anything-else')).toBe('GENERAL');
+  });
+
+  it('a part is returned only when asked for, and a plain ask never returns a part', async () => {
+    const m = await open({ extra: [gd('extra', { order: 99, protocol: undefined, part: 'bits' }), { 'a.md': 'BITS' }] });
+    expect(guidanceOf(m, PROTOCOL)).not.toContain('BITS');
+    expect(guidanceOf(m, PROTOCOL, 'bits')).toBe('BITS');
+    expect(guidanceOf(m, PROTOCOL, 'nope')).toBeUndefined();
+  });
+});
+
+describe('the shipped work rules', () => {
+  const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'mods');
+
+  it('load as part work for every protocol, hold the ten rules and name no provider', async () => {
+    const m = await open();
+    expect(m.mods.find((x) => x.id === 'guidance-work')).toMatchObject({ kind: 'guidance', source: 'bundled', problems: [] });
+    expect(m.problems).toEqual([]);
+    for (const proto of [PROTOCOL, 'anthropic-messages', 'openai-chat']) expect(guidanceOf(m, proto, 'work'), proto).toBeDefined();
+    const text = guidanceOf(m, 'anthropic-messages', 'work') ?? '';
+    for (const s of [
+      'Change files only with Edit and Write. Never change files with shell commands or scripts.',
+      'Read a file before you edit it. Prefer Edit to rewriting a whole file.',
+      'Find code with Grep and Glob. Read only the parts you need.',
+      'Put several independent tool calls in one reply.',
+      'After changes, run the project',
+      'Keep working until the job is done. When told to work alone, do not stop to ask.',
+      'Do not commit unless asked.',
+      'Stay inside the project folder.',
+      'Never run git push, git reset --hard, rm -rf or other destructive or outward-facing commands unless the user asked for them in this conversation.',
+      'Say when you are unsure.',
+    ]) expect(text, s).toContain(s);
+    expect(text).not.toMatch(/claude|anthropic|openai|knowl/i);
+    expect(text).not.toContain('â€”');
+    // the plain ask does not carry the work rules, and the work ask does not carry the guidance
+    expect(guidanceOf(m, PROTOCOL) ?? '').not.toContain('Say when you are unsure.');
+    expect(text).not.toContain('reins_parallel');
+  });
+
+  it('the guidance mod names no protocol, so loop chats get it too', async () => {
+    const man = JSON.parse(fs.readFileSync(path.join(dir, 'guidance-claude-code', 'mod.json'), 'utf8')) as Record<string, unknown>;
+    expect(man.protocol).toBeUndefined();
+    const m = await open();
+    expect(guidanceOf(m, 'anthropic-messages')).toContain('reins_find_playbook');
   });
 });
 
@@ -99,7 +153,7 @@ describe('the shipped guidance mod', () => {
     const text = guidanceOf(m, PROTOCOL) ?? '';
     expect(text).not.toBe('');
     expect(text).not.toContain('npm test');
-    expect(text).not.toContain('—');
+    expect(text).not.toContain('â€”');
     expect(text).toContain('Do not ask the user in the chat');
     expect(text).toContain('before you change any file');
     expect(text).toContain('reins_parallel');
@@ -147,8 +201,8 @@ describe('W15 guidance words', () => {
     const knowl = read('memory-knowl/guidance.md');
     expect(knowl).toContain('knowl_query');
     expect(knowl).toContain('knowl_store');
-    expect(text).not.toContain('—');
-    expect(knowl).not.toContain('—');
+    expect(text).not.toContain('â€”');
+    expect(knowl).not.toContain('â€”');
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(8 * 1024);
   });
 });

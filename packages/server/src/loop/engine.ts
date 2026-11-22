@@ -14,9 +14,9 @@ import { callsOf, flattenRounds, INTERRUPTED, pairUp, resultBlock, type Call } f
 import { confine, type FsLike } from './paths.js';
 import { bodyOf, classify, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
 import { openConversation, type StoreFs } from './store.js';
-import { readAgents, systemPrompt } from './system.js';
+import { readInstructions, systemPrompt } from './system.js';
 import { checkInput, cutText, noTool, offered, toolSpecs, type Target, type ToolCtx, type ToolOut } from './tools.js';
-import type { Block, Extra, ModelRequest, Msg, Usage, WireEvent } from './types.js';
+import type { Block, Extra, ModelRequest, Msg, ToolSpec, Usage, WireEvent } from './types.js';
 import { MAX_CALL_MS, MAX_REPLY } from './wire-util.js';
 
 // The pairing rules moved to pairs.ts; callers and tests still import `pairUp` from here.
@@ -129,6 +129,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const toolsOn = info?.tools !== false;
   // The Reins agent tools the host answers (onAgentTool); a loop tool of the same name wins. None when tools are off or the host cannot answer.
   const hostTools = toolsOn && opts.onAgentTool ? (opts.agentTools ?? []).filter((a) => !offered(platform).some((t) => t.name === a.name)) : [];
+  // The memory backend's tools and guidance (`hostConfig('reins')`), asked once at the first turn. Same rule: a loop name wins, then a Reins agent tool.
+  let backend: { tools: ToolSpec[]; guidance?: string } | undefined;
+  const listed = () => [...hostTools, ...(backend?.tools ?? [])];
   const keyEnv = p.auth?.keyEnv[0] ?? 'a key';
   // The card marker of this session: in its system prompt (trust note) and on every card it is sent.
   const nonce = nonceOf(h.home, sessionId);
@@ -466,7 +469,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       if (entry.bad !== undefined) return plain(entry.bad);
       // Only what this platform offers: a model that calls the other platform's shell gets "no such tool", as for any invented name.
       const tool = toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined;
-      if (!tool) return hostTools.some((a) => a.name === c.name) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn), true);
+      if (!tool) return listed().some((a) => a.name === c.name) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn), true);
       const wrong = checkInput(tool, entry.input);
       if (wrong) return plain(wrong);
       const args = entry.input as Record<string, unknown>;
@@ -588,13 +591,27 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     let lastUsage: Usage | undefined;
     let lastUnknown = false;
     const unknownAtStart = unknownCalls;
-    // Once per turn, not per model call: the project's AGENTS.md as the file tools would read it.
-    const system = systemPrompt({
+    if (!backend) {
+      backend = { tools: [] };
+      if (toolsOn && opts.onAgentTool && h.hostConfig) {
+        try {
+          const taken = new Set([...offered(platform).map((t) => t.name), ...hostTools.map((t) => t.name)]);
+          const cfg = await h.hostConfig('reins');
+          backend = { tools: (cfg?.tools ?? []).filter((t) => !taken.has(t.name)), ...(cfg?.guidance ? { guidance: cfg.guidance } : {}) };
+        } catch {
+          // The backend is down: the turn goes on without its tools.
+        }
+      }
+    }
+    // Once per turn, not per model call: the project's files as the file tools would read them.
+    const { system, tail } = systemPrompt({
       cwd,
       platform,
-      tools: toolsOn ? [...offered(platform).map((t) => t.name), ...hostTools.map((t) => t.name)] : [],
+      tools: toolsOn ? [...offered(platform).map((t) => t.name), ...listed().map((t) => t.name)] : [],
       nonce,
-      agents: readAgents({ cwd, home: h.home, platform, fs: deps.fs, redact: red, redactAll: redAll }),
+      workRules: opts.workRules,
+      guidance: [opts.guidance ?? '', backend.guidance ?? ''],
+      instructions: readInstructions({ cwd, home: h.home, platform, fs: deps.fs, redact: red, redactAll: redAll, names: p.instructions }),
       memory: opts.memory,
     });
 
@@ -645,8 +662,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         const req: ModelRequest = {
           model,
           system,
+          systemTail: tail,
           messages: history,
-          ...(toolsOn ? { tools: [...toolSpecs(platform), ...hostTools] } : {}),
+          ...(toolsOn ? { tools: [...toolSpecs(platform), ...listed()] } : {}),
           ...(effort ? { effort } : {}),
           ...(info?.maxOutput !== undefined ? { maxOutput: info.maxOutput } : {}),
         };

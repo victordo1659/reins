@@ -173,7 +173,7 @@ describe('GET /api/mods', () => {
     const broken = l.mods.find((m) => m.id === 'broken')!;
     expect(broken.problems.join(' ')).toMatch(/not valid JSON/);
     expect(l.mods.find((m) => m.id === 'claude-code')!.problems).toEqual([]);
-    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code']);
+    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code', 'claude-sub']);
   });
 
   it('answers 404 for a path it does not have, and needs the token, the Host and the Origin like every /api route', async () => {
@@ -198,7 +198,7 @@ describe('POST /api/mods/install', () => {
     const l = await w.list();
     expect(l.mods.find((m) => m.id === 'alpha')).toMatchObject({ source: 'installed', bundled: false, enabled: true, label: 'ALPHA', problems: [] });
     expect(l.chooser).toEqual([]);
-    expect((await w.state()).providers.map((p) => p.id)).toEqual(['alpha', 'beta', 'claude-code']);
+    expect((await w.state()).providers.map((p) => p.id)).toEqual(['alpha', 'beta', 'claude-code', 'claude-sub']);
   });
 
   it('works per id: an unknown, invalid, built-in or installed id fails with words and the others still install', async () => {
@@ -407,7 +407,7 @@ describe('POST /api/mods/:id/enable and disable', () => {
     const off = await w.call('POST', '/api/mods/alpha/disable');
     expect([off.status, off.json]).toEqual([200, { ok: true, id: 'alpha', enabled: false, reloaded: true }]);
     expect((await w.list()).mods.find((m) => m.id === 'alpha')).toMatchObject({ enabled: false, problems: [] });
-    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code']);
+    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code', 'claude-sub']);
     const s = await w.call('POST', '/api/sessions', { body: { cwd: w.proj, engine: 'alpha' } });
     expect([s.status, s.json.error]).toEqual([400, 'No provider `alpha` is installed.']);
     expect(read(path.join(w.dir, 'disabled-mods.json')).toString()).toContain('"alpha"');
@@ -417,7 +417,7 @@ describe('POST /api/mods/:id/enable and disable', () => {
     again.dispose();
     const on = await w.call('POST', '/api/mods/alpha/enable');
     expect([on.status, on.json.enabled]).toEqual([200, true]);
-    expect((await w.state()).providers.map((p) => p.id)).toEqual(['alpha', 'claude-code']);
+    expect((await w.state()).providers.map((p) => p.id)).toEqual(['alpha', 'claude-code', 'claude-sub']);
     expect((await w.call('POST', '/api/sessions', { body: { cwd: w.proj, engine: 'alpha' } })).status).toBe(200);
   });
 
@@ -425,9 +425,9 @@ describe('POST /api/mods/:id/enable and disable', () => {
     const w = await boot();
     expect((await w.call('POST', '/api/mods/claude-code/disable')).status).toBe(200);
     expect((await w.list()).mods.find((m) => m.id === 'claude-code')).toMatchObject({ enabled: false });
-    expect((await w.state()).providers).toEqual([]);
+    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-sub']);
     expect((await w.call('POST', '/api/mods/claude-code/enable')).status).toBe(200);
-    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code']);
+    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code', 'claude-sub']);
     const no = await w.call('POST', '/api/mods/nothere/disable');
     expect([no.status, no.json.error]).toEqual([404, 'No mod `nothere` is installed.']);
     const bad = await w.call('POST', '/api/mods/A%2FB/disable');
@@ -446,7 +446,7 @@ describe('DELETE /api/mods/:id', () => {
     expect(fs.existsSync(path.join(w.dir, 'mods', 'alpha'))).toBe(false);
     expect(ids(await w.list())).not.toContain('alpha');
     expect((await w.list()).chooser.map((c) => c.id)).toEqual(['alpha']);
-    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code']);
+    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code', 'claude-sub']);
     expect(readSecrets(w.dir).get('alpha')).toBe(KEY);
     // removing a disabled mod also drops its off mark, so a later install is on
     expect((await w.call('DELETE', '/api/mods/beta')).status).toBe(200);
@@ -462,7 +462,7 @@ describe('DELETE /api/mods/:id', () => {
       expect([id, r.status, r.json.error]).toEqual([id, 409, `\`${id}\` is built in and cannot be removed. You can disable it.`]);
     }
     expect(ids(await w.list())).toContain('claude-code');
-    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code']);
+    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code', 'claude-sub']);
     // a disabled built-in mod is still there and still cannot be removed
     await w.call('POST', '/api/mods/claude-code/disable');
     expect((await w.call('DELETE', '/api/mods/claude-code')).status).toBe(409);
@@ -580,11 +580,11 @@ describe('reload', () => {
     expect(r.json.problems.join(' ')).toMatch(/mods folder could not be read/);
     // the old state still answers
     expect((await w.list()).mods.find((m) => m.id === 'alpha')).toMatchObject({ enabled: true });
-    expect((await w.state()).providers.map((p) => p.id)).toEqual(['alpha', 'claude-code']);
+    expect((await w.state()).providers.map((p) => p.id)).toEqual(['alpha', 'claude-code', 'claude-sub']);
     expect(ids(w.mods)).toContain('alpha');
     fs.rmSync(path.join(w.dir, 'mods'));
     expect((await w.call('POST', '/api/mods/claude-code/enable')).json.reloaded).toBe(true);
-    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code']); // alpha was off and its folder is gone
+    expect((await w.state()).providers.map((p) => p.id)).toEqual(['claude-code', 'claude-sub']); // alpha was off and its folder is gone
   });
 
   it('swaps the registry inside the same Mods object, so an engine factory built earlier sees it', async () => {

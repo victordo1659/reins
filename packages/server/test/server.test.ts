@@ -48,7 +48,7 @@ describe('auth, Host and Origin (3b.6 1514-1521, 1552)', () => {
       const r = await w.api('POST', '/api/state/probe', { headers: { origin } });
       expect(r.status, origin).toBe(403);
     }
-    expect(w.probes()).toBe(1);
+    expect(w.probes()).toBe(2); // one probe for each bundled provider
     expect((await w.api('POST', '/api/state/probe', { headers: { origin: `http://127.0.0.1:${port}` } })).status).toBe(200);
     expect((await w.api('GET', '/api/state')).status).toBe(200);
   });
@@ -177,27 +177,27 @@ describe('body cap, errors and headers (3b.6 1520-1521, 1552)', () => {
 describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
   it('/api/state omits engineSessionId and never probes; POST /api/state/probe probes once more', async () => {
     const w = await boot([TURN]);
-    expect(w.probes()).toBe(1);
+    expect(w.probes()).toBe(2); // one probe for each bundled provider
     const id = await w.session({ model: 'sonnet', title: 't' });
     await w.say(id, 'hello');
     await w.settled(id, 1);
     expect(w.store.getSession(id)!.engineSessionId).toEqual(expect.any(String));
     const s = await w.api('GET', '/api/state');
-    expect(s.json.engines).toEqual([{ id: 'claude-code', ...PROBE }]);
+    expect(s.json.engines).toEqual([{ id: 'claude-code', ...PROBE }, { id: 'claude-sub', ...PROBE }]);
     expect(s.json.sessions).toEqual([expect.objectContaining({ id, cwd: w.cwd, engine: 'claude-code', model: 'sonnet', title: 't', autoApprove: false, status: 'idle' })]);
     expect(s.text).not.toContain('engineSessionId');
     await w.api('GET', '/api/state');
     await w.api('GET', '/api/state');
-    expect(w.probes()).toBe(1);
-    const p = await w.api('POST', '/api/state/probe');
     expect(w.probes()).toBe(2);
-    expect(p.json).toEqual({ engines: [{ id: 'claude-code', ...PROBE }] });
+    const p = await w.api('POST', '/api/state/probe');
+    expect(w.probes()).toBe(4);
+    expect(p.json).toEqual({ engines: [{ id: 'claude-code', ...PROBE }, { id: 'claude-sub', ...PROBE }] });
   });
 
   it('/api/state lists the providers with their models and nothing else of them', async () => {
     const w = await boot();
     const s = await w.api('GET', '/api/state');
-    expect(s.json.providers).toEqual([{
+    expect(s.json.providers.filter((p: { id: string }) => p.id === 'claude-code')).toEqual([{
       id: 'claude-code', label: 'Claude', defaultModel: 'claude-sonnet-5-5', defaultEffort: 'medium',
       efforts: [
         { id: 'low', label: 'Low', hint: 'Thinks less: faster and cheaper' }, { id: 'medium', label: 'Medium', hint: 'The usual balance' },
@@ -371,7 +371,7 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
   it('a probe that throws becomes an installed:false entry instead of stopping the server', async () => {
     const w = await boot([], { probe: async () => { throw new Error('no claude here'); } });
     const s = await w.api('GET', '/api/state');
-    expect(s.json.engines).toEqual([expect.objectContaining({ id: 'claude-code', installed: false, problems: [expect.stringContaining('no claude here')] })]);
+    expect(s.json.engines).toEqual(['claude-code', 'claude-sub'].map((id) => expect.objectContaining({ id, installed: false, problems: [expect.stringContaining('no claude here')] })));
   });
 
   it('a second answer to the same question is 409, and the first one still decides', async () => {
@@ -577,10 +577,10 @@ describe('the server names no provider: the default, an unknown one, one probe e
 
   it('start probes each installed provider exactly once, and /api/state lists a result for each', async () => {
     const x = await withLoopy();
-    expect([...x.probed].sort()).toEqual(['claude-code', 'loopy']);
+    expect([...x.probed].sort()).toEqual(['claude-code', 'claude-sub', 'loopy']);
     const s = await request(x.srv, 'GET', '/api/state');
-    expect(s.json.engines.map((e: { id: string }) => e.id).sort()).toEqual(['claude-code', 'loopy']);
-    expect(x.probed).toHaveLength(2);
+    expect(s.json.engines.map((e: { id: string }) => e.id).sort()).toEqual(['claude-code', 'claude-sub', 'loopy']);
+    expect(x.probed).toHaveLength(3);
     await x.done();
   });
 });

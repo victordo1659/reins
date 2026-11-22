@@ -26,6 +26,8 @@ export interface ToolSpec {
 export interface ModelRequest {
   model: string;
   system: string;
+  /** The per-session part of the system prompt (the trust note with its nonce), sent after `system` so a cache breakpoint can end the stable part. */
+  systemTail?: string;
   messages: Msg[];
   tools?: ToolSpec[];
   effort?: string;

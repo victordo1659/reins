@@ -80,9 +80,9 @@ export function fillTemplate(text: string, o: { name?: string; task?: string; te
 
 const MAX_GUIDANCE = 8 * 1024;
 
-/** The rules of the enabled `guidance` mod written for `protocol` (highest `order`): every .md file of its folder, in name order, joined with a blank line. Each must be a plain file inside the folder; 8 KB in all. A failure is logged with the mod id and gives undefined. */
-export function guidanceOf(mods: Mods, protocol: string): string | undefined {
-  const top = mods.registry.list<LoadedMod>('guidance').map((m) => ({ m, f: (m.manifest ?? {}) as { order?: number; protocol?: string } })).filter((x) => x.f.protocol === protocol).sort((a, b) => byOrder({ order: a.f.order ?? 0, id: a.m.id }, { order: b.f.order ?? 0, id: b.m.id })).pop();
+/** The rules of the enabled `guidance` mod for `protocol` and `part` (a mod that names the protocol first, then one that names none; highest `order`): every .md file of its folder, in name order, joined with a blank line. `part` undefined matches only mods with no part. Each must be a plain file inside the folder; 8 KB in all. A failure is logged with the mod id and gives undefined. */
+export function guidanceOf(mods: Mods, protocol: string, part?: string): string | undefined {
+  const top = mods.registry.list<LoadedMod>('guidance').map((m) => ({ m, f: (m.manifest ?? {}) as { order?: number; protocol?: string; part?: string } })).filter((x) => x.f.part === part && (x.f.protocol === undefined || x.f.protocol === protocol)).sort((a, b) => Number(a.f.protocol !== undefined) - Number(b.f.protocol !== undefined) || byOrder({ order: a.f.order ?? 0, id: a.m.id }, { order: b.f.order ?? 0, id: b.m.id })).pop();
   if (!top) return undefined;
   try {
     const dir = fs.realpathSync(top.m.dir);
