@@ -1,5 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
+import path from 'node:path';
 
 export default defineConfig({
   resolve: {
@@ -21,7 +23,7 @@ export default defineConfig({
       { extends: true, test: { name: 'core-copy', include: ['packages/core/test/**/*.test.ts'], setupFiles: ['packages/core/test/setup-pack.ts'], env: { REINS_PACK_MARK: 'copy' } } },
       // A bundled provider reads the machine's own login file and env token: server tests never see the real ones (a test that needs a login makes a fake one).
       // ponytail: live tests (*.real.test.ts, run by name, never by test-affected) keep the real login; a run that mixes both gives the live ones none.
-      { extends: true, test: { name: 'server', include: ['packages/server/test/**/*.test.ts', 'test/**/*.test.ts'], env: process.argv.some((a) => a.includes('.real.')) ? {} : { CLAUDE_CONFIG_DIR: 'packages/server/test/.no-login', CLAUDE_CODE_OAUTH_TOKEN: '' } } },
+      { extends: true, test: { name: 'server', include: ['packages/server/test/**/*.test.ts', 'test/**/*.test.ts'], env: process.argv.some((a) => a.includes('.real.')) ? {} : { CLAUDE_CONFIG_DIR: path.join(os.tmpdir(), 'reins-tests-no-login'), CLAUDE_CODE_OAUTH_TOKEN: '' } } },
       { extends: true, test: { name: 'app', include: ['packages/app/test/**/*.test.ts'], setupFiles: ['packages/app/test/setup-kinds.ts'] } },
     ],
   },
