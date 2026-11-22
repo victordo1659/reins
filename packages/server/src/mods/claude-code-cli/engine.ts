@@ -175,8 +175,9 @@ async function openSession(cfg: ClaudeConfig, opts: OpenOptions): Promise<Engine
   const mcpFile = path.join(dir, 'mcp.json');
   fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: files.mcpServers }));
   const noteFile = path.join(dir, 'reins-card-note.md');
-  // Trust note, guidance, the backend's guidance, then the memory block (never in a lean call).
-  fs.writeFileSync(noteFile, [trustNote(nonce), opts.guidance, files.guidance, opts.lean ? undefined : opts.memory].filter(Boolean).join('\n\n'));
+  // Guidance, the backend's guidance, the memory block (never in a lean call), then the trust note LAST: its code is new for every chat, and
+  // the model's prompt cache keeps only what comes before the first changed byte, so a code first made every chat pay for this whole note again.
+  fs.writeFileSync(noteFile, [opts.guidance, files.guidance, opts.lean ? undefined : opts.memory, trustNote(nonce)].filter(Boolean).join('\n\n'));
 
   // Our list less what the user turned back on, then the backend's names: a put-back never lifts a name the backend hides.
   const back = new Set(cfg.allowTools);

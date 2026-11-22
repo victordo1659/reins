@@ -25,7 +25,7 @@ import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_MCP, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
   BUSY_CHAT_WORDS, DIRTY_WORDS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, costLine, findPlaybooks, notSavedWords, playbookFile, playbookLookup, playbooksLine, saveCheck, type Playbook,
+  capWords as moneyWords, checkTasks, contextOf, costLine, findPlaybooks, notSavedWords, playbookFile, playbookFor, playbookLookup, playbooksLine, saveCheck, type Playbook,
 } from './agent-tools.js';
 import { specFromTasks } from './parallel-plain.js';
 import type { FolderTrust, HostConfig } from './mods/types.js';
@@ -889,6 +889,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   const compactCall = (s: EngineSession) => s.compact!();
+  const givenPlaybooks = new Set<string>();
 
   /** Compresses first when the known context is at or over autoCompressAt of the window; the reply's cost then includes the compaction's. */
   // ponytail: the window is the stream's (the usage row's); a model whose window is only in the catalog never auto-compresses; the compaction's cost is added to the reply it preceded.
@@ -936,6 +937,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         return pre ? handOver(s, pre, { text: '', events: [] }) : { text: '', events: [] };
       }
       sent = m;
+    }
+    // A saved playbook that fits the message comes with it, once per chat (plain chat only: a run has its own prompt).
+    const fit = !run && deps.agentTools && !deps.parallel?.fenced(id) ? playbookFor(text, deps.agentTools.workflows(cwd), givenPlaybooks) : undefined;
+    if (fit) {
+      givenPlaybooks.add(fit.id);
+      sent = `${fit.note}\n\n---\n\n${sent}`;
+      log('note', { text: `Saved playbook ${fit.id} fits this message: its steps were sent with it.` }, runId);
     }
     // The reply is judged with the room that is really left: the compaction's cost is a debit until the Run has it.
     debit = pre?.cost ?? 0;
