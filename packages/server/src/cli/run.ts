@@ -35,7 +35,7 @@ export const command: CliCommand = {
       store.close();
       return 1;
     }
-    const chosen = named ?? defaultProviderOf(installed, readSetting(store, 'defaultProvider'))?.id;
+    const chosen = named ?? defaultProviderOf(installed, readSetting(store, 'defaultProvider'), (id) => env.facts(id)?.key !== 'missing')?.id;
     if (!chosen) {
       err('No provider is installed.');
       store.close();

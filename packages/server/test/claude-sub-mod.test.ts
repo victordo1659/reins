@@ -36,7 +36,7 @@ describe('the claude-sub mod', () => {
       defaultModel: 'claude-sonnet-5-5',
       cacheWritePerInput: 1.25,
     });
-    expect(c.default).toBeUndefined(); // the default flips in T8, not here
+    expect(c.default).toBe(true); // Reins' own loop is the default; the CLI path is not
     expect(c.headers['anthropic-beta']).toBe('claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14');
     expect(c.headers['x-app']).toBe('cli');
     expect(c.efforts.map((e: any) => [e.id, e.body.output_config.effort])).toEqual(['low', 'medium', 'high', 'xhigh', 'max'].map((x) => [x, x]));

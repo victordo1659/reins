@@ -188,11 +188,11 @@ describe('the six run-start checks, in the app and in reins run (spec 10.2)', ()
     },
     {
       name: '6: a model block from a loop provider to a provider that keeps its own conversation', engine: 'p', body: MODEL('claude-code:claude-opus-5-5'),
-      words: 'Fake P keeps its own conversation, so Reins cannot move it to Claude. Start a new session for Claude.',
+      words: 'Fake P keeps its own conversation, so Reins cannot move it to Claude Code (CLI). Start a new session for Claude Code (CLI).',
     },
     {
       name: '6: and the other way round', engine: 'claude-code', body: MODEL('p:m'),
-      words: 'Claude keeps its own conversation, so Reins cannot move it to Fake P. Start a new session for Fake P.',
+      words: 'Claude Code (CLI) keeps its own conversation, so Reins cannot move it to Fake P. Start a new session for Fake P.',
     },
     // two failures: the first listed wins, wherever its step is in the file
     {

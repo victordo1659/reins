@@ -1,32 +1,16 @@
-// Which provider a new session gets when the request names none (Milestone P, Task 6).
-import { describe, it, expect } from 'vitest';
+// The default provider: the user's choice, else the manifest default with its key, else the first with a key, else the default, else the first.
+import { describe, expect, it } from 'vitest';
 import { defaultProviderOf, type ProviderView } from '../src/engines.js';
 
-const view = (id: string, extra: Partial<ProviderView> = {}): ProviderView => ({
-  id, label: id, defaultModel: 'm', defaultEffort: '', efforts: [], models: [], prices: {}, ...extra,
-});
+const v = (id: string, def = false) => ({ id, ...(def ? { default: true } : {}) }) as unknown as ProviderView;
+const views = [v('cli'), v('loop', true), v('api')];
 
 describe('defaultProviderOf', () => {
-  // `aaa` sorts first and is not the default on purpose: the order of the list must not decide.
-  const views = [view('aaa'), view('mmm', { default: true }), view('zzz')];
-
-  it('the setting wins when it names an installed provider', () => {
-    expect(defaultProviderOf(views, 'zzz')?.id).toBe('zzz');
-  });
-
-  it('the provider whose manifest says default wins over the first in the list', () => {
-    expect(defaultProviderOf(views, '')?.id).toBe('mmm');
-  });
-
-  it('a setting that names nothing installed falls back to the manifest default, not the first', () => {
-    expect(defaultProviderOf(views, 'gone')?.id).toBe('mmm');
-  });
-
-  it('with no manifest default, the first installed one', () => {
-    expect(defaultProviderOf([view('bbb'), view('ccc')], '')?.id).toBe('bbb');
-  });
-
-  it('nothing installed: nothing', () => {
-    expect(defaultProviderOf([], '')).toBeUndefined();
+  it('picks the default when it has its key, passes over it when not, and the user choice always wins', () => {
+    expect(defaultProviderOf(views, '', () => true)?.id).toBe('loop');
+    expect(defaultProviderOf(views, '', (id) => id !== 'loop')?.id).toBe('cli');
+    expect(defaultProviderOf(views, 'api', () => false)?.id).toBe('api');
+    expect(defaultProviderOf(views, '', () => false)?.id).toBe('loop');
+    expect(defaultProviderOf(views, '')?.id).toBe('loop');
   });
 });

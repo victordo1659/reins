@@ -198,7 +198,7 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
     const w = await boot();
     const s = await w.api('GET', '/api/state');
     expect(s.json.providers.filter((p: { id: string }) => p.id === 'claude-code')).toEqual([{
-      id: 'claude-code', label: 'Claude', defaultModel: 'claude-sonnet-5-5', defaultEffort: 'medium',
+      id: 'claude-code', label: 'Claude Code (CLI)', defaultModel: 'claude-sonnet-5-5', defaultEffort: 'medium',
       efforts: [
         { id: 'low', label: 'Low', hint: 'Thinks less: faster and cheaper' }, { id: 'medium', label: 'Medium', hint: 'The usual balance' },
         { id: 'high', label: 'High', hint: 'Thinks more on hard steps' }, { id: 'xhigh', label: 'Extra high', hint: 'Thinks the most: slowest and dearest' },
