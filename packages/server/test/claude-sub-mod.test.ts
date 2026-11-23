@@ -32,7 +32,13 @@ describe('the claude-sub mod', () => {
       systemFirst: "You are Claude Code, Anthropic's official CLI for Claude.",
       instructions: ['AGENTS.md', 'CLAUDE.md'],
       body: { cache_control: { type: 'ephemeral' }, thinking: { type: 'adaptive' } },
-      auth: { style: 'bearer', keyEnv: ['CLAUDE_CODE_OAUTH_TOKEN'], login: { path: '~/.claude/.credentials.json', dirEnv: 'CLAUDE_CONFIG_DIR', at: 'claudeAiOauth', refresh: { url: 'https://platform.claude.com/v1/oauth/token', clientId: '9d1c250a-e61b-44d9-88ed-5944d1962f5e' } } },
+      auth: { style: 'bearer', keyEnv: ['CLAUDE_CODE_OAUTH_TOKEN'], login: [
+          // Reins' own login (values as the spec took them from Hermes' code; not re-read from that file by this build, see the T1 report)
+          { path: 'logins/claude-sub.json', at: 'claudeAiOauth', refresh: { url: 'https://platform.claude.com/v1/oauth/token', clientId: '9d1c250a-e61b-44d9-88ed-5944d1962f5e' },
+            authorize: { url: 'https://claude.ai/oauth/authorize', redirect: 'https://console.anthropic.com/oauth/code/callback', scope: 'org:create_api_key user:profile user:inference', query: { code: 'true' } } },
+          // and the other app's file, read as an extra source
+          { path: '~/.claude/.credentials.json', dirEnv: 'CLAUDE_CONFIG_DIR', at: 'claudeAiOauth', refresh: { url: 'https://platform.claude.com/v1/oauth/token', clientId: '9d1c250a-e61b-44d9-88ed-5944d1962f5e' } },
+        ] },
       defaultModel: 'claude-sonnet-5-5',
       cacheWritePerInput: 1.25,
     });

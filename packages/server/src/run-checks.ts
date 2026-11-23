@@ -8,6 +8,8 @@ export interface ProviderFacts {
   id: string;
   label: string;
   conversation: 'own' | 'reins';
+  /** The manifest has a login Reins makes (`canLogIn`): a missing key then means "log in", not "paste a key". */
+  login?: boolean;
   /** `missing`: it needs a key and none is set. */
   key: 'set' | 'missing' | 'none';
   /** The env var names it reads its key from, for the words. */
@@ -37,7 +39,13 @@ export type ProviderStatus = { status: 'ok' } | { status: 'missing' | 'gone'; wo
 
 export const providerStatus = (id: string, installed: (id: string) => boolean): ProviderStatus =>
   installed(id) ? { status: 'ok' } : { status: retiredProviders.includes(id) ? 'gone' : 'missing', words: missingProviderWords(id) };
-export const noKeyWords = (f: Pick<ProviderFacts, 'label' | 'keyEnv'>) =>
+/** Whether the manifest has a login Reins makes itself (an `auth.login` entry with `authorize`): the user logs in, there is no key to paste. */
+export const canLogIn = (m: { auth?: { login?: unknown } }): boolean =>
+  [m.auth?.login].flat().some((l) => typeof l === 'object' && l !== null && 'authorize' in l);
+/** The one line for a provider with no key, no login, a login that ended or a sub the API refused: chat, status bar and run checks all say this. */
+export const noKeyWords = (f: Pick<ProviderFacts, 'label' | 'keyEnv'> & { login?: boolean | undefined }) => f.login
+  ? `Not logged in to ${f.label}. Log in: Settings > Providers, or reins login.`
+  :
   `${f.label} has no key. ${f.keyEnv.length ? `Set ${f.keyEnv.join(' or ')}, or add` : 'Add'} a key in Settings > Providers.`;
 
 /** One model a run would use: the session's own, or a step's, with the provider that step's name resolved to. */

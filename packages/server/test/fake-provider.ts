@@ -9,6 +9,10 @@ export type FakeReply = {
   usage?: Record<string, unknown>; split?: number; dropAfter?: number; badLine?: true; hangMs?: number;
   thinking?: { text: string; signature: string };
   redirectTo?: string; // a 307 to another origin
+  /** Only for a request whose last plain user text holds this (the first queued reply that fits is taken; none = any request). */
+  on?: string;
+  /** A pause before each SSE frame, so a client sees the text arrive. */
+  delayMs?: number;
 };
 
 export type FakeRequest = { path: string; headers: Record<string, string>; body: any };
@@ -114,6 +118,18 @@ function unpaired(wire: 'chat' | 'messages', body: any): string | undefined {
   return undefined;
 }
 
+/** The text of the last user message that is not only tool results, on either wire. */
+function lastUserText(body: any): string {
+  const msgs: any[] = Array.isArray(body?.messages) ? body.messages : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role !== 'user') continue;
+    const text = typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? m.content : []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n');
+    if (text) return text;
+  }
+  return '';
+}
+
 /** Whether a request carries any tool call or tool result. */
 function hasToolBlocks(wire: 'chat' | 'messages', body: any): boolean {
   return (Array.isArray(body?.messages) ? body.messages : []).some((m: any) =>
@@ -191,7 +207,9 @@ export async function startFakeProvider(o: { strictPairs?: boolean; toolBlocksFa
       res.end(JSON.stringify(wire === 'chat' ? { error: { message: bad } } : { type: 'error', error: { type: 'invalid_request_error', message: bad } }));
       return;
     }
-    const r = queue.shift();
+    const asked = lastUserText(body);
+    const at = queue.findIndex((q) => q.on === undefined || asked.includes(q.on));
+    const r = at < 0 ? undefined : queue.splice(at, 1)[0];
     if (!r) {
       res.writeHead(500, { 'content-type': 'text/plain' });
       res.end('fake provider: the reply queue was empty (a test forgot to push)');
@@ -216,6 +234,17 @@ export async function startFakeProvider(o: { strictPairs?: boolean; toolBlocksFa
       } else {
         const text = wire === 'chat' ? chatBody(r, body?.stream_options?.include_usage === true) : messagesBody(r);
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', ...r.headers });
+        if (r.delayMs) {
+          res.flushHeaders();
+          const frames = text.split('\n\n').filter(Boolean).map((f) => f + '\n\n');
+          const next = (): void => {
+            if (res.destroyed) return;
+            const f = frames.shift();
+            if (f === undefined) return void res.end();
+            res.write(f, () => setTimeout(next, r.delayMs).unref());
+          };
+          return next();
+        }
         if (r.dropAfter === undefined) return void res.end(text);
         res.flushHeaders();
         res.write(Buffer.from(text).subarray(0, r.dropAfter), () => res.socket?.destroy());

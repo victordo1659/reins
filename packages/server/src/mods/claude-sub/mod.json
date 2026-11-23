@@ -12,12 +12,25 @@
   "auth": {
     "style": "bearer",
     "keyEnv": ["CLAUDE_CODE_OAUTH_TOKEN"],
-    "login": {
-      "path": "~/.claude/.credentials.json",
-      "dirEnv": "CLAUDE_CONFIG_DIR",
-      "at": "claudeAiOauth",
-      "refresh": { "url": "https://platform.claude.com/v1/oauth/token", "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e" }
-    }
+    "login": [
+      {
+        "path": "logins/claude-sub.json",
+        "at": "claudeAiOauth",
+        "refresh": { "url": "https://platform.claude.com/v1/oauth/token", "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e" },
+        "authorize": {
+          "url": "https://claude.ai/oauth/authorize",
+          "redirect": "https://console.anthropic.com/oauth/code/callback",
+          "scope": "org:create_api_key user:profile user:inference",
+          "query": { "code": "true" }
+        }
+      },
+      {
+        "path": "~/.claude/.credentials.json",
+        "dirEnv": "CLAUDE_CONFIG_DIR",
+        "at": "claudeAiOauth",
+        "refresh": { "url": "https://platform.claude.com/v1/oauth/token", "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e" }
+      }
+    ]
   },
   "headers": {
     "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14",

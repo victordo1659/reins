@@ -129,6 +129,7 @@ describe('2. the words', () => {
   });
 
   const login = { path: '~/.x/creds.json', dirEnv: 'X_DIR', at: 'oauth', refresh: { url: 'https://auth.acme.test/token', clientId: 'cid-1' } };
+  const own = { path: 'logins/acme.json', at: 'oauth', refresh: login.refresh, authorize: { url: 'https://auth.acme.test/authorize', redirect: 'https://auth.acme.test/cb', scope: 'a:b', query: { code: 'true' } } };
   const withLogin = (l: unknown) => provider('acme', { auth: { style: 'bearer', keyEnv: ['ACME_API_KEY'], login: l } });
 
   it('auth.login is refused in a user mod', async () => {
@@ -145,8 +146,16 @@ describe('2. the words', () => {
     };
     const auth = (l: unknown) => ({ auth: { style: 'bearer', keyEnv: ['ACME_API_KEY'], login: l } });
     expect(await bundled(auth(login))).toEqual([]);
+    expect(await bundled(auth({ ...login, path: 'creds.json' }))).toEqual([]); // a plain relative path is a login kept in the Reins folder
+    expect(await bundled(auth([own, login]))).toEqual([]); // one entry or a list
+    for (const list of [[own, own], [], [login, login, login, login, login]]) expect(await bundled(auth(list)), JSON.stringify(list)).toHaveLength(1); // two `authorize`, none, five
     for (const bad of [
-      { ...login, path: 'creds.json' }, // neither `~/` nor absolute
+      { ...login, path: '../creds.json' }, // a relative path with `..`
+      { ...login, path: 'logins/creds' }, // a relative path that does not end in .json
+      { ...login, authorize: own.authorize }, // `authorize` on a `~` entry
+      { ...own, authorize: { ...own.authorize, redirect: 'http://auth.acme.test/cb' } },
+      { ...own, authorize: { ...own.authorize, scope: 'a\nb' } },
+      { ...own, authorize: { ...own.authorize, query: { code: 5 } } },
       { ...login, dirEnv: 'x dir' },
       { ...login, at: '' },
       { ...login, refresh: { ...login.refresh, url: 'http://auth.acme.test/token' } },

@@ -1,5 +1,6 @@
 import { CARDS, COND_PARAM_KEYS, COND_PARAM_LOOKS, CONDS, dataBlock, hasHiddenChars, menuProblem, ROW_CLASSES, turnNames, viewShapeProblem } from '@reins/core';
 import { styleProblems } from '../agents.js';
+import { FAR_PATH } from '../login.js';
 import { RESERVED_BODY } from '../loop/wire-util.js';
 import { questionRefusal } from '../questions/index.js';
 import { Registry } from './registry.js';
@@ -68,11 +69,18 @@ const HEADER_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 /** Text with everything outside printable ASCII written as \uXXXX, so a problem line shows what a name really holds. */
 const plain = (s: string) => cap(s, 40).replace(/[^ -~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const LOOKS_LIKE_KEY = /(^|\s)(sk-[\w-]{8,}|[A-Za-z0-9_-]{32,})$/;
-const LOGIN_PATH = /^(~\/|\/|[A-Za-z]:[\\/])/;
+const OWN_LOGIN_PATH = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\.json$/; // plain segments, no ..: a login made in Reins, kept in its folder
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 const CLIENT_ID = /^[A-Za-z0-9._-]{1,100}$/;
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MAX_INSTRUCTIONS = 5;
+const okAuthorize = (a: unknown): boolean => isObj(a) && httpsUrl(a.url) && httpsUrl(a.redirect) && oneLine(a.scope, 300)
+  && (a.query === undefined || (isObj(a.query) && Object.entries(a.query).every(([k, v]) => /^[A-Za-z0-9_-]{1,40}$/.test(k) && oneLine(v, 100))));
+const okLogin = (l: unknown): boolean => isObj(l) && isObj(l.refresh) && oneLine(l.path, 300) && oneLine(l.at, 100)
+  && (FAR_PATH.test(l.path) ? l.authorize === undefined : OWN_LOGIN_PATH.test(l.path))
+  && (l.dirEnv === undefined || (typeof l.dirEnv === 'string' && ENV_NAME.test(l.dirEnv)))
+  && httpsUrl(l.refresh.url) && typeof l.refresh.clientId === 'string' && CLIENT_ID.test(l.refresh.clientId)
+  && (l.authorize === undefined || okAuthorize(l.authorize));
 const httpsUrl = (v: unknown): boolean => {
   try {
     return typeof v === 'string' && new URL(v).protocol === 'https:';
@@ -141,12 +149,10 @@ registerKind({
         }
         // A login file is read from outside Reins and its token sent to the refresh address: bundled mods only (as `default`).
         if (auth.login !== undefined) {
-          const l = auth.login;
+          const ls = Array.isArray(auth.login) ? auth.login : [auth.login];
           if (source !== 'bundled') bad('`auth.login` is for bundled mods only: it reads a file outside Reins.');
-          else if (!isObj(l) || !isObj(l.refresh) || !oneLine(l.path, 300) || !LOGIN_PATH.test(l.path) || !oneLine(l.at, 100)
-            || (l.dirEnv !== undefined && !(typeof l.dirEnv === 'string' && ENV_NAME.test(l.dirEnv)))
-            || !httpsUrl(l.refresh.url) || !(typeof l.refresh.clientId === 'string' && CLIENT_ID.test(l.refresh.clientId))) {
-            bad('`auth.login` must be { "path": "~/..." or an absolute path, "at": ..., "refresh": { "url": an https address, "clientId": one plain word }, "dirEnv": an env name (optional) }.');
+          else if (ls.length < 1 || ls.length > 4 || !ls.every(okLogin) || ls.filter((l) => isObj(l) && l.authorize !== undefined).length > 1) {
+            bad('`auth.login` must be one entry or a list of up to 4: { "path": "~/..." or an absolute path (or plain folder names ending in .json for a login made in Reins), "at": ..., "refresh": { "url": an https address, "clientId": one plain word }, "dirEnv": an env name (optional), "authorize": { "url", "redirect", "scope", "query" } (only with a plain path, at most one entry) }.');
           }
         }
       }

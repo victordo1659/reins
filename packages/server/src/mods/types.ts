@@ -212,6 +212,8 @@ export interface LoginSpec {
   dirEnv?: string;
   at: string;
   refresh: { url: string; clientId: string };
+  /** A login made in Reins (the path is then relative, kept in the Reins folder): where the person is sent, where the page shows the code, what is asked for. */
+  authorize?: { url: string; redirect: string; scope: string; query?: Record<string, string> };
 }
 export interface HostConfig {
   /** Tools the host answers itself through `onAgentTool` (an engine that has no MCP client). */
@@ -347,7 +349,7 @@ export interface ProviderManifest extends Manifest {
   default?: boolean;
   modelsUrl?: string;
   /** `style`: `bearer`, `header` (the header named in `header`) or `none`. */
-  auth?: { style: string; keyEnv: string[]; header?: string; login?: LoginSpec };
+  auth?: { style: string; keyEnv: string[]; header?: string; login?: LoginSpec | LoginSpec[] };
   headers?: Record<string, string>;
   /** Messages wire: sent as the first system block, before Reins' own system text. */
   systemFirst?: string;

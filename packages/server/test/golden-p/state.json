@@ -220,6 +220,7 @@
       ],
       "id": "claude-sub",
       "label": "Claude",
+      "login": true,
       "models": [
         {
           "id": "claude-opus-5-5",
@@ -271,7 +272,7 @@
         }
       ],
       "ready": false,
-      "words": "key missing: set CLAUDE_CODE_OAUTH_TOKEN or add a key"
+      "words": "Not logged in to Claude. Log in: Settings > Providers, or reins login."
     }
   ]
 }

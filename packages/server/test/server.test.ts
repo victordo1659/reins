@@ -548,7 +548,7 @@ describe('the server names no provider: the default, an unknown one, one probe e
     const x = await withLoopy();
     const r = await x.create({});
     expect(r.status).toBe(200);
-    expect(r.json.engine).toBe('claude-code');
+    expect(r.json.engine).toBe('claude-sub'); // D4: the default stays the default with no login; nothing is passed over for a missing key
     await x.done();
   });
 
@@ -561,7 +561,7 @@ describe('the server names no provider: the default, an unknown one, one probe e
 
   it('a defaultProvider setting that names nothing installed falls back to the manifest default', async () => {
     const x = await withLoopy('gone');
-    expect((await x.create({})).json.engine).toBe('claude-code');
+    expect((await x.create({})).json.engine).toBe('claude-sub');
     await x.done();
   });
 

@@ -1,5 +1,5 @@
-﻿import { describe, it, expect } from 'vitest';
-import { BUILT_IN_LINE, cardsOf, installIds, needsLine, preTicked, resultLine, type ChooserEntry } from '../src/firstRunCards.js';
+import { describe, it, expect } from 'vitest';
+import { cardsOf, installIds, needsLine, preTicked, resultLine, type ChooserEntry } from '../src/firstRunCards.js';
 
 const entry = (id: string, over: Partial<ChooserEntry> = {}): ChooserEntry => ({
   id, label: id.toUpperCase(), description: `The ${id} provider`, protocol: 'openai-chat', host: `api.${id}.test`, keyEnv: [`${id.toUpperCase()}_KEY`], untested: true, local: false, ...over,
@@ -34,9 +34,5 @@ describe('first-run cards', () => {
   it('words one install result per id: installed, or the server words', () => {
     expect(resultLine({ id: 'alpha', ok: true })).toBe('alpha: installed.');
     expect(resultLine({ id: 'beta', ok: false, error: 'is already installed. Use Re-install to replace your copy.' })).toBe('beta: is already installed. Use Re-install to replace your copy.');
-  });
-
-  it('says that Claude Code is built in', () => {
-    expect(BUILT_IN_LINE).toBe('Claude Code is built in and ready if it is installed.');
   });
 });

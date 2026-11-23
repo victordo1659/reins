@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CARDS, CONDS, NODES, condAtoms, hasHiddenChars, parseWorkflow, type Step } from '@reins/core';
+import { beginLogin, endLogin, type PendingLogin } from '../login.js';
 import { MIN_SECRET, clearKey, envGet, keyStatus, readSecrets, secretsFile, setKey, type KeyStatus } from '../secrets.js';
 import { ConsentNeeded, ProviderChanged, ProviderError } from '../send.js';
 import { readBounded } from '../loop/bounded.js';
@@ -40,6 +41,8 @@ export interface ModEnv {
   holdsSecret: (text: string) => boolean;
   /** How long Test connection waits for the provider. None: 8 seconds. */
   testTimeoutMs?: number;
+  /** The fetch the login code is traded with (tests). None: the global one. */
+  loginFetch?: typeof fetch;
 }
 
 const MAX_MANIFEST = 256 * 1024;
@@ -711,6 +714,53 @@ export function putKey(env: ModEnv, id: unknown, b: Record<string, unknown>): Pr
       return fail(500, 'The key could not be saved.');
     }
     return { status: 200, body: { ok: true, keyStatus: stateOf(env, id, a) } };
+  });
+}
+
+// ---- POST /api/mods/:id/login
+
+/** What `loginStart` made, kept until the person pastes the code: per Reins folder and provider, replaced by a new start, gone after this long. */
+const pendingLogins = new Map<string, PendingLogin & { at: number }>();
+const LOGIN_WAIT_MS = 10 * 60_000;
+
+/** The provider's login that is made in Reins, and the provider's label. */
+function ownLoginOf(env: ModEnv, id: string) {
+  const found = wireProvider(env.mods, id);
+  const spec = [found?.manifest.auth?.login ?? []].flat().find((l) => l.authorize);
+  return found && spec ? { spec, manifest: found.manifest, label: cap(found.manifest.label || id, 60) } : undefined;
+}
+
+/** `{}`: the address to open in a browser to log in. */
+export function loginStart(env: ModEnv, id: unknown): Promise<Reply> {
+  if (!isModId(id)) return Promise.resolve(fail(400, BAD_ID));
+  const own = ownLoginOf(env, id);
+  if (!own) return Promise.resolve(fail(409, `${id$(id)} has no login to make in Reins.`));
+  const { url, ...pending } = beginLogin(own.spec);
+  pendingLogins.set(`${env.home}|${id}`, { ...pending, at: Date.now() });
+  return Promise.resolve({ status: 200, body: { url } });
+}
+
+/** `{ code }`: the text the page showed. The login is saved in the Reins folder. */
+export function loginFinish(env: ModEnv, id: unknown, b: Record<string, unknown>): Promise<Reply> {
+  if (!isModId(id)) return Promise.resolve(fail(400, BAD_ID));
+  if (typeof b.code !== 'string' || b.code.trim() === '') return Promise.resolve(fail(400, 'Paste the code the page showed.'));
+  const code = b.code;
+  return serial(env.home, async () => {
+    const own = ownLoginOf(env, id);
+    if (!own) return fail(409, `${id$(id)} has no login to make in Reins.`);
+    const mark = `${env.home}|${id}`;
+    const pending = pendingLogins.get(mark);
+    if (!pending || Date.now() - pending.at > LOGIN_WAIT_MS) {
+      pendingLogins.delete(mark);
+      return fail(400, 'That login took too long or was not started. Press Log in again.');
+    }
+    try {
+      await endLogin(own.spec, env.home, code, pending, { fetch: env.loginFetch });
+    } catch (e) {
+      return fail(400, env.redact(e instanceof Error ? e.message : 'The login did not work.', 300));
+    }
+    pendingLogins.delete(mark);
+    return { status: 200, body: { ok: true, message: `Logged in to ${own.label}.`, keyStatus: keyStatus(own.manifest, readSecrets(env.home), env.env, process.platform, env.home) } };
   });
 }
 

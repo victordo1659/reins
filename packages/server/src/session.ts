@@ -1069,13 +1069,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
   }
 
+  /** The `turn_failed` row says which provider to log in to when it has a login and the key is gone (none, ended, refused 401) or the API refused it (`auth`, 403 too). */
+  function loginOf(e: unknown): { login?: string } {
+    const engine = store.getSession(id)!.engine;
+    const f = deps.providers?.facts(engine);
+    return f?.login && (f.key === 'missing' || (e as { cls?: string } | null)?.cls === 'auth') ? { login: engine } : {};
+  }
+
   async function plainTurn(text: string, compact = false): Promise<boolean> {
     let res: TurnResult;
     turnOk = false;
     try {
       res = await (compact ? lent.compact!() : lent.turn(text));
     } catch (e) {
-      log('turn_failed', { error: msg(e) });
+      log('turn_failed', { error: msg(e), ...loginOf(e) });
       // A compression that was paid and failed (an empty summary): its spend is in the chat's figures. (A reply's is logged where it failed.)
       const paid = compact ? (e as { paid?: Paid } | null)?.paid : undefined;
       if (paid && (paid.cost !== undefined || paid.unknownCost)) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });

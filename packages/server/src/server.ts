@@ -9,7 +9,7 @@ import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, folderTrustFrom, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
-import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, setEnabled, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
+import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, setEnabled, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import type { Redactor } from './secrets.js';
 import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
@@ -504,7 +504,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
   }));
 
-  const defaultProvider = () => defaultProviderOf(providers, readSetting(o.store, 'defaultProvider'), (id) => deps.providers?.facts(id)?.key !== 'missing');
+  const defaultProvider = () => defaultProviderOf(providers, readSetting(o.store, 'defaultProvider'));
 
   const view = (s: Session) => {
     const r = s.info();
@@ -966,6 +966,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     else if (req.method === 'POST' && id !== undefined && action === 'reinstall') reply = await reinstallMod(env, id);
     else if (req.method === 'PUT' && id !== undefined && action === 'key') reply = (await given((b) => putKey(env, id, b))) as Reply;
     else if (req.method === 'DELETE' && id !== undefined && action === 'key') reply = await deleteKey(env, id);
+    else if (req.method === 'POST' && id !== undefined && action === 'login') reply = (await given((b) => (b.code === undefined ? loginStart(env, id) : loginFinish(env, id, b)))) as Reply;
     else if (req.method === 'POST' && id !== undefined && action === 'consent') reply = (await given((b) => setConsent(env, id, b))) as Reply;
     else if (req.method === 'DELETE' && id !== undefined && action === 'consent') reply = await revokeConsent(env, id);
     else if (req.method === 'POST' && id !== undefined && action === 'test') reply = await testConnection(env, id);
@@ -1224,7 +1225,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       // The live lists are asked for here (a keyed provider only with consent); the answer shows in the next state. Never rejects.
       for (const pr of providers) if (deps.providers!.installed(pr.id)) void live.refresh(pr.id);
       // Provider and model names come from manifests and the catalog: text a mod or a provider wrote.
-      return ok(hide({ sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)) })) }));
+      return ok(hide({ sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
     }
     if (req.method === 'POST' && p === '/api/state/probe') { engines = await probeNow(); return ok({ engines }); }
     if (req.method === 'GET' && p === '/api/tags') return ok({ tags: tagCatalogue() });

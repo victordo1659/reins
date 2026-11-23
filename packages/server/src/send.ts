@@ -1,5 +1,6 @@
 import { readBounded } from './loop/bounded.js';
-import { keyFor, redactCut, type Redactor, type Secrets } from './secrets.js';
+import { LOGIN_SOURCE } from './login.js';
+import { keyFor, markDeadKey, redactCut, type Redactor, type Secrets } from './secrets.js';
 import type { ProviderManifest, SendWithKey } from './mods/types.js';
 
 const isThenable = (v: unknown): v is PromiseLike<unknown> => typeof (v as { then?: unknown } | null | undefined)?.then === 'function';
@@ -113,6 +114,8 @@ class Local extends Error {
 export function makeSend(o: {
   secrets(): Secrets;
   env: NodeJS.ProcessEnv;
+  /** The Reins folder: where a login made in Reins is read from. None: such a login is not read. */
+  home?: string;
   redactor: Pick<Redactor, 'redact' | 'has' | 'safeLength'> & Partial<Pick<Redactor, 'learn' | 'hold'>>;
   consent(modId: string, origin: string): boolean | Promise<boolean>;
   /** The consent as it is at this very moment, answered at once (the store's `hasConsent`); asked right before the request starts. A promise is "no". */
@@ -281,7 +284,7 @@ export function makeSend(o: {
     } catch {
       return refuse(`\`${m.id}\` has a header that is not valid.`);
     }
-    const key = keyFor(m, o.secrets(), o.env, o.platform);
+    const key = keyFor(m, o.secrets(), o.env, o.platform, o.home);
     if (key.kind === 'missing') {
       const names = Array.isArray(m.auth?.keyEnv) ? m.auth.keyEnv : [];
       return refuse(`No key for ${label}. Add it in Settings${names.length ? ` or set ${names.join(' or ')}` : ''}.`);
@@ -329,6 +332,8 @@ export function makeSend(o: {
       const status: unknown = res.status;
       if (typeof status !== 'number' || !Number.isInteger(status) || status < 100 || status > 599) return refuse(`${label} answered with a status Reins cannot use, so the reply was not used.`);
       if (status >= 400) {
+        // A 401 to the token of a login file means the grant is dead (an ended subscription answers so): the login reads missing until it is made again. A 403 can be a model the plan lacks, so it is left.
+        if (status === 401 && key.kind === 'key' && key.source === LOGIN_SOURCE) markDeadKey(m, key.key, o.env, o.platform, o.home);
         const { text, over } = await readBounded(res, MAX_ERROR_READ);
         // A read cut by the limit may end inside a key: that end is dropped before anything is redacted.
         const detail = over ? text.slice(0, o.redactor.safeLength(text)) : text;

@@ -48,7 +48,7 @@ export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> 
 }
 
 /** What the server serves for a provider: ready or not, and the words. The app only shows them. */
-export interface ServedProvider { id: string; ready?: boolean; words?: string }
+export interface ServedProvider { id: string; ready?: boolean; words?: string; login?: boolean }
 
 /** The selected session's provider problem (spec 9.5): the words the server gave, or nothing when no session is selected or its provider is ready. */
 export function problemOf(providers: ServedProvider[], engine: string | undefined): string | undefined {

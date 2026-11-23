@@ -7,13 +7,14 @@ import type { EngineProbe } from '@reins/core';
 import type { Catalog } from '../src/catalog.js';
 import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import type { Question } from '../src/drive.js';
-import { BUNDLED_MODS } from '../src/engines.js';
+import { BUNDLED_MODS, makeEngineFrom, startMods } from '../src/engines.js';
 import { loadMods } from '../src/mods/loader.js';
 import type { Mods } from '../src/mods/types.js';
 import { startServer, type Server, type ServerOptions } from '../src/server.js';
-import type { Redactor } from '../src/secrets.js';
+import { setKey, type Redactor } from '../src/secrets.js';
 import { openStore, type LogRow, type Store } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup, until, type FakeTurn } from './helpers.js';
+import { startFakeProvider } from './fake-provider.js';
+import { FAKE_CLAUDE, FAKE_PROVIDER, fakeSetup, repliesOf, until, type FakeTurn, type LoopTurn } from './helpers.js';
 
 const undo: Array<() => unknown> = [];
 /** Call from `afterEach`: closes streams, servers and stores, then removes the temp folders. */
@@ -152,6 +153,7 @@ export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
   const fake = o.fake ?? fakeSetup(turns, o.delayMs);
   const dir = o.dir ?? tmpDir();
   const store = o.store ?? openStore(':memory:');
+  store.putSetting('defaultProvider', 'claude-code'); // a choice, so the default never moves under the old tests
   if (!o.fake) undo.push(() => rmTemp(fake.base));
   undo.push(() => { try { store.close(); } catch { /* closed by the test */ } });
   let probes = 0;
@@ -169,12 +171,18 @@ export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
       claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(beforeTool ? { beforeTool } : {}), onApprove, onLive }),
   });
   undo.push(() => srv.close());
+  undo.push(() => srv.close());
+  return { srv, store, dir, cwd: fake.dir, fake, probes: () => probes, ...worldApi(srv, store, fake.dir, 'claude-code') };
+}
+export type World = Awaited<ReturnType<typeof boot>>;
+
+/** What a test calls on a running server: raw requests, and the session, message, card, answer and log helpers. */
+function worldApi(srv: Server, store: Store, cwd: string, engine: string) {
   const api = (method: 'GET' | 'POST' | 'PUT', url: string, r: ReqOptions = {}) => request(srv, method, url, r);
-  const cwd = fake.dir;
   return {
-    srv, store, dir, cwd, fake, api, probes: () => probes,
+    api,
     async session(extra: Record<string, unknown> = {}): Promise<string> {
-      const r = await api('POST', '/api/sessions', { body: { cwd, engine: 'claude-code', ...extra } });
+      const r = await api('POST', '/api/sessions', { body: { cwd, engine, ...extra } });
       if (r.status !== 200) throw new Error(`POST /api/sessions: ${r.status} ${r.text}`);
       return r.json.id as string;
     },
@@ -190,4 +198,53 @@ export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
     }),
   };
 }
-export type World = Awaited<ReturnType<typeof boot>>;
+
+export interface LoopBootOptions extends Pick<BootOptions, 'heartbeatMs' | 'store' | 'dir' | 'catalog' | 'redactor' | 'machine' | 'memory'> {
+  /** The fake Messages server a restart test already has. */
+  provider?: Awaited<ReturnType<typeof startFakeProvider>>;
+  /** The models the test provider lists (the first is its default). */
+  models?: string[];
+}
+
+/**
+ * A server on a free port whose sessions run the real loop, on the real Messages wire, against the fake Messages server: the test provider
+ * (`FAKE_PROVIDER`) is a user mod in the temp home, with a key and its consent, and the default. `fake` is that server (`fake.requests` is what it saw).
+ */
+export async function bootLoop(turns: LoopTurn[] = [], o: LoopBootOptions = {}) {
+  const dir = o.dir ?? tmpDir();   // the Reins home
+  const cwd = tmpDir();            // the folder sessions work in
+  const store = o.store ?? openStore(':memory:');
+  undo.push(() => { try { store.close(); } catch { /* closed by the test */ } });
+  const fake = o.provider ?? await startFakeProvider();
+  if (!o.provider) undo.push(() => fake.close());
+  for (const t of turns) fake.push(...repliesOf(t));
+  const models = o.models ?? ['fake-model'];
+  const price = { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 1.25 };
+  const modDir = path.join(dir, 'mods', FAKE_PROVIDER);
+  fs.mkdirSync(modDir, { recursive: true });
+  fs.writeFileSync(path.join(modDir, 'mod.json'), JSON.stringify({
+    reins: 1, id: FAKE_PROVIDER, kind: 'provider', version: '1', label: 'Fake', protocol: 'anthropic-messages', baseUrl: fake.url,
+    auth: { style: 'header', header: 'x-api-key', keyEnv: ['FAKE_API_KEY'] },
+    defaultModel: models[0], models: models.map((id) => ({ id, context: 200_000, maxOutput: 8_000, price })),
+  }));
+  setKey(dir, FAKE_PROVIDER, 'sk-test-0123456789abcdef');
+  store.grantConsent(FAKE_PROVIDER, new URL(fake.url).origin);
+  store.putSetting('defaultProvider', FAKE_PROVIDER);
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_OAUTH_TOKEN: '' }; // never the real login file or token of the machine running the tests
+  const mods = await startMods({ dir, env: {} });
+  undo.push(() => mods.dispose());
+  const host = { env, home: dir };
+  const srv = await startServer({
+    store, dir, mods, env,
+    probe: async () => PROBE, // a real probe would spend a queued reply (and, in wave 1, run the real CLI)
+    makeEngine: makeEngineFrom(mods, host, (id, origin) => store.hasConsent(id, origin)),
+    ...(o.heartbeatMs ? { heartbeatMs: o.heartbeatMs } : {}),
+    ...(o.catalog ? { catalog: o.catalog } : {}),
+    ...(o.redactor ? { redactor: o.redactor } : {}),
+    ...(o.memory ? { memory: o.memory } : {}),
+    machine: o.machine ?? idleMachine,
+  });
+  undo.push(() => srv.close());
+  return { srv, store, dir, cwd, fake, ...worldApi(srv, store, cwd, FAKE_PROVIDER) };
+}
+export type LoopWorld = Awaited<ReturnType<typeof bootLoop>>;

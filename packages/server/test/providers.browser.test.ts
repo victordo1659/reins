@@ -90,7 +90,7 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
     const sh = rowOf('shown');
     await sh.waitFor();
     await sh.locator('.badge', { hasText: 'untested' }).waitFor();
-    await sh.getByText('key missing: set SHOWN_API_KEY or add a key').waitFor();
+    await sh.getByText(/has no key\. Set SHOWN_API_KEY, or add a key in Settings > Providers\./).waitFor();
     await sh.getByText(host).waitFor();
     const built = rowOf('claude-code');
     await built.waitFor();

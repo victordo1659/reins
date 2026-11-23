@@ -33,16 +33,22 @@ describe('/api/state serves the default provider and each provider\'s readiness'
 
 describe('readinessOf', () => {
   it('a missing key says so first, with the variable names, whatever the probe says', () => {
-    expect(readinessOf(PROBE, { key: 'missing', keyEnv: ['A_API_KEY', 'B_API_KEY'] })).toEqual({ ready: false, words: 'key missing: set A_API_KEY or B_API_KEY or add a key' });
-    expect(readinessOf(PROBE, { key: 'missing', keyEnv: [] })).toEqual({ ready: false, words: 'key missing: add a key' });
+    expect(readinessOf(PROBE, { key: 'missing', keyEnv: ['A_API_KEY', 'B_API_KEY'], label: 'Ab' })).toEqual({ ready: false, words: 'Ab has no key. Set A_API_KEY or B_API_KEY, or add a key in Settings > Providers.' });
+    expect(readinessOf(PROBE, { key: 'missing', keyEnv: [], label: 'Ab' })).toEqual({ ready: false, words: 'Ab has no key. Add a key in Settings > Providers.' });
+    // a provider with a login of its own says "log in", not "paste a key"
+    expect(readinessOf(PROBE, { key: 'missing', keyEnv: ['A_API_KEY'], label: 'Ab', login: true })).toEqual({ ready: false, words: 'Not logged in to Ab. Log in: Settings > Providers, or reins login.' });
   });
   it('not installed or not logged in: the probe words, or a plain fallback', () => {
-    expect(readinessOf(MISSING, { key: 'none', keyEnv: [] })).toEqual({ ready: false, words: 'The program is not installed.' });
+    expect(readinessOf(MISSING, { key: 'none', keyEnv: [], label: 'Ab' })).toEqual({ ready: false, words: 'The program is not installed.' });
     expect(readinessOf({ ...PROBE, loggedIn: false }, undefined)).toEqual({ ready: false, words: 'The engine is not ready.' });
   });
+  it('a key found now outranks an old probe that said "not logged in" (a login made since)', () => {
+    expect(readinessOf({ ...PROBE, loggedIn: false }, { key: 'set', keyEnv: [], label: 'Ab' })).toEqual({ ready: true, words: 'ready' });
+    expect(readinessOf({ ...MISSING, loggedIn: false }, { key: 'set', keyEnv: [], label: 'Ab' })).toEqual({ ready: false, words: 'The program is not installed.' });
+  });
   it('a working probe, a key set or none needed, or no probe yet: ready', () => {
-    expect(readinessOf(PROBE, { key: 'set', keyEnv: [] })).toEqual({ ready: true, words: 'ready' });
-    expect(readinessOf(PROBE, { key: 'none', keyEnv: [] })).toEqual({ ready: true, words: 'ready' });
+    expect(readinessOf(PROBE, { key: 'set', keyEnv: [], label: 'Ab' })).toEqual({ ready: true, words: 'ready' });
+    expect(readinessOf(PROBE, { key: 'none', keyEnv: [], label: 'Ab' })).toEqual({ ready: true, words: 'ready' });
     expect(readinessOf(undefined, undefined)).toEqual({ ready: true, words: 'ready' });
   });
 });

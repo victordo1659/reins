@@ -59,7 +59,7 @@ const realOrUndefined = (p: string) => {
   }
 };
 
-export const WORDS_FIXED = ['~/.reins', '~\\.reins', '$HOME/.reins', '${HOME}/.reins', '$env:USERPROFILE\\.reins', '%USERPROFILE%\\.reins', '%HOMEPATH%\\.reins', 'secrets.json', 'REINS_HOME'];
+export const WORDS_FIXED = ['~/.reins', '~\\.reins', '$HOME/.reins', '${HOME}/.reins', '$env:USERPROFILE\\.reins', '%USERPROFILE%\\.reins', '%HOMEPATH%\\.reins', 'secrets.json', 'logins/', 'REINS_HOME'];
 
 // The pattern sources: `.reins` as a whole name (not part of a longer word, `.reins-docs` or `x.reinsurance`; a dot after it is fine, Windows drops
 // trailing dots), and a secrets file name with a wildcard. Every pattern must stay linear in the length of the command: this runs before any

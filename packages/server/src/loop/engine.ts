@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { checkTool, USD_UNKNOWN, type Decision, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
 import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards.js';
 import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/types.js';
+import { canLogIn, noKeyWords } from '../run-checks.js';
 import { SETTINGS } from '../settings.js';
 import { chooseCut, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
 import { callCost, priceOf, USD_EPSILON } from './cost.js';
@@ -132,7 +133,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   // The memory backend's tools and guidance (`hostConfig('reins')`), asked once at the first turn. Same rule: a loop name wins, then a Reins agent tool.
   let backend: { tools: ToolSpec[]; guidance?: string } | undefined;
   const listed = () => [...hostTools, ...(backend?.tools ?? [])];
-  const keyEnv = p.auth?.keyEnv[0] ?? 'a key';
+  const login = canLogIn(p);
+  const noKey = () => noKeyWords({ label: p.label, keyEnv: p.auth?.keyEnv ?? [], login });
   // The card marker of this session: in its system prompt (trust note) and on every card it is sent.
   const nonce = nonceOf(h.home, sessionId);
   const onApprove = opts.onApprove ?? h.onApprove;
@@ -245,8 +247,16 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     const status = (e as { status?: number }).status;
     let what = '';
     if (cls === 'network') what = `Cannot reach ${new URL(p.baseUrl).host}: ${red(err.message, 500).replace(/\.$/, '')}.`;
-    else if (cls === 'refused') what = red(err.message, 500);
-    else if (cls === 'auth') what = keyEnv;
+    else if (cls === 'refused') {
+      // A login that ended during this turn (the refresh was refused): send says "no key"; the user needs the login words.
+      if (login && h.key?.(p).state === 'missing') return new Error(noKey());
+      what = red(err.message, 500);
+    }
+    else if (cls === 'auth') {
+      // A login provider: the same words as no login (the sub ended, or the login is not for this model), then what the provider said.
+      if (login) return Object.assign(new Error(`${noKey()} ${red(bodyOf(err.message), 500)}`.trim()), { cls });
+      what = p.auth?.keyEnv[0] ?? 'a key';
+    }
     else if (cls === 'notFound') what = model;
     else if (cls === 'context') return new Error(`${WORDS.context.say(p.label, status, model)} The provider said: ${red(bodyOf(err.message), 500)}`);
     else if (cls === 'bad' || cls === 'unpaired') what = red(bodyOf(err.message), 500);
@@ -866,7 +876,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   function begin(): AbortController {
     if (closed) throw new Error('the session is closed');
     if (turnAbort) throw new Error('a turn is already running');
-    if (h.key?.(p).state === 'missing') throw new Error(`${p.label} has no key. Set ${keyEnv}, or add a key in Settings > Providers.`);
+    if (h.key?.(p).state === 'missing') throw new Error(noKey());
     return (turnAbort = new AbortController());
   }
 

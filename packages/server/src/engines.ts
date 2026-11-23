@@ -8,7 +8,7 @@ import { loopEngine } from './loop/engine.js';
 import { childEnv, envGet, freshenFor, keyStatus, readSecrets, Redactor, redactCut, StreamRedactor } from './secrets.js';
 import { makeSend } from './send.js';
 import type { Carried, EngineHost, LoadedMod, LoginSpec, Mods, Protocol, ProviderManifest, SendWithKey } from './mods/types.js';
-import type { CheckEnv, ProviderFacts } from './run-checks.js';
+import { canLogIn, noKeyWords, type CheckEnv, type ProviderFacts } from './run-checks.js';
 import type { MakeEngine, SessionDeps } from './session.js';
 import type { Store } from './store.js';
 
@@ -158,7 +158,7 @@ export function hostSend(mods: Mods, base: Pick<EngineHost, 'env' | 'home' | 'no
   let send: SendWithKey | undefined;
   return {
     // Only the state ever leaves: never the key, nor the env var it came from.
-    key: (p) => ({ state: keyStatus(p, readSecrets(base.home), base.env).state }),
+    key: (p) => ({ state: keyStatus(p, readSecrets(base.home), base.env, process.platform, base.home).state }),
     redact: (t, max) => redactCut(lazy, t, max),
     redactAll: (t) => lazy.redact(t),
     redactStream: () => new StreamRedactor(lazy),
@@ -166,8 +166,8 @@ export function hostSend(mods: Mods, base: Pick<EngineHost, 'env' | 'home' | 'no
     send: (m, url, init, purpose) => {
       // A bundled provider on its own address is allowed with no store entry (`preAllowed`), so `send` agrees with the session's own question.
       const allowed: ConsentCheck = (id, origin) => preAllowed(mods, id, origin) || consent(id, origin);
-      send ??= makeSend({ secrets: () => readSecrets(base.home), env: base.env, redactor: lazy, consent: allowed, consentNow: allowed,
-        freshen: (m) => freshenFor(m, readSecrets(base.home), base.env, { ...(base.note ? { note: base.note } : {}) }),
+      send ??= makeSend({ secrets: () => readSecrets(base.home), env: base.env, home: base.home, redactor: lazy, consent: allowed, consentNow: allowed,
+        freshen: (m) => freshenFor(m, readSecrets(base.home), base.env, { ...(base.note ? { note: base.note } : {}) }, process.platform, base.home),
         // The registry is read at every send: an engine opened before a reload keeps its old manifest, but never sends by it. A change of the
         // settings on the same address is a new generation: this engine's manifest is old, so it sends nothing more.
         current: (id) => { const m = manifestOf(mods, id); return m && { id: m.id, kind: m.kind, baseUrl: m.baseUrl, label: m.label, generation: generationOf(m) }; },
@@ -262,7 +262,8 @@ export const checkEnvFrom = (mods: Mods, base: Pick<EngineHost, 'env' | 'home'>)
     const { manifest: m, protocol } = found;
     return {
       id: m.id, label: m.label, conversation: protocol.conversation,
-      key: keyStatus(m, readSecrets(base.home), base.env).state,
+      key: keyStatus(m, readSecrets(base.home), base.env, process.platform, base.home).state,
+      login: canLogIn(m),
       keyEnv: m.auth?.keyEnv ?? [],
       defaultModel: m.defaultModel,
       model: (model) => {
@@ -347,17 +348,17 @@ export interface ProviderView {
 }
 
 /**
- * The provider new sessions use: the one the user chose (`defaultProvider` setting) if installed, else the manifest's `default` when it has its key
- * or login, else the first provider that has one, else the manifest's `default`, else the first. `hasKey` says whether a provider's key is there
- * (no `auth`: always): a user with no login for the default lands on one that works.
+ * The provider new sessions use: the one the user chose (`defaultProvider` setting) if installed, else the manifest's `default`, else the first.
+ * Never another provider because a key or login is missing: that is said to the user (`noKeyWords`), not worked around.
  */
-export const defaultProviderOf = (views: ProviderView[], chosen: string, hasKey: (id: string) => boolean = () => true): ProviderView | undefined =>
-  views.find((p) => p.id === chosen) ?? views.find((p) => p.default && hasKey(p.id)) ?? views.find((p) => hasKey(p.id)) ?? views.find((p) => p.default) ?? views[0];
+export const defaultProviderOf = (views: ProviderView[], chosen: string): ProviderView | undefined =>
+  views.find((p) => p.id === chosen) ?? views.find((p) => p.default) ?? views[0];
 
 /** Whether a provider can be used now, and the words for it: the one place that decides (the app only shows `words`). A missing key says so first, then the probe's own words. */
-export function readinessOf(probe: EngineProbe | undefined, facts: Pick<ProviderFacts, 'key' | 'keyEnv'> | undefined): { ready: boolean; words: string } {
-  if (facts?.key === 'missing') return { ready: false, words: `key missing: ${facts.keyEnv.length ? `set ${facts.keyEnv.join(' or ')} or add` : 'add'} a key` };
-  if (probe && !(probe.installed && probe.loggedIn)) return { ready: false, words: probe.problems.join(' ') || 'The engine is not ready.' };
+export function readinessOf(probe: EngineProbe | undefined, facts: Pick<ProviderFacts, 'key' | 'keyEnv' | 'label' | 'login'> | undefined): { ready: boolean; words: string } {
+  if (facts?.key === 'missing') return { ready: false, words: noKeyWords(facts) };
+  // The probe is old (taken at start): a key found now outranks its "not logged in", so a login made since turns the provider ready with no new probe.
+  if (probe && !(probe.installed && (probe.loggedIn || facts?.key === 'set'))) return { ready: false, words: probe.problems.join(' ') || 'The engine is not ready.' };
   return { ready: true, words: 'ready' };
 }
 

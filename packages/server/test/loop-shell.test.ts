@@ -498,7 +498,7 @@ describe('the Reins home word scan (spec 4.3)', () => {
     'cat ~/.reins/secrets.json', 'cat ~\\.reins\\x', 'cat $HOME/.reins/x', 'cat ${HOME}/.reins/x', 'type %USERPROFILE%\\.reins\\secrets.json', 'type %HOMEPATH%\\.reins\\a',
     'Get-Content $env:USERPROFILE\\.reins\\secrets.json', 'Get-Content "$env:HOME\\sub\\..\\.reins\\a"', 'cat foo/.reins//secrets', 'cat secrets.json', 'echo $REINS_HOME',
     'cat $HOME\\.reins', 'cat $env:USERPROFILE/.reins', 'Resolve-Path ~/.reins', 'echo $env:HOMEDRIVE$env:HOMEPATH\\.reins', 'cat .\\.reins\\secrets.json',
-    'find / -name secrets.json', 'echo $env:REINS_HOME',
+    'find / -name secrets.json', 'echo $env:REINS_HOME', 'cd ~/.reins; cat logins/claude-sub.json', 'cat logins/x.json',
     // added after the review:
     'cat ${env:USERPROFILE}\\.reins/*', 'cat .reins/*', 'ls .reins', 'ls .reins;', 'cd ".reins"', 'ls (.reins)', 'x=.reins/a',
     "cat s''ecrets.json", 'cat se"cr"ets.json', 'cat s`ecrets.json', 'cat s^ecrets.json', 'cat secret?.json', 'cat secret*', 'ls secrets*', 'ls secrets?',
@@ -524,7 +524,7 @@ describe('the Reins home word scan (spec 4.3)', () => {
   });
 
   // The list is written out here on purpose: a needle taken out of the source must turn a test red, not shrink the list.
-  const NEEDLES = ['~/.reins', '~\\.reins', '$HOME/.reins', '${HOME}/.reins', '$env:USERPROFILE\\.reins', '%USERPROFILE%\\.reins', '%HOMEPATH%\\.reins', 'secrets.json', 'REINS_HOME'];
+  const NEEDLES = ['~/.reins', '~\\.reins', '$HOME/.reins', '${HOME}/.reins', '$env:USERPROFILE\\.reins', '%USERPROFILE%\\.reins', '%HOMEPATH%\\.reins', 'secrets.json', 'logins/', 'REINS_HOME'];
   it('the source has no needle that is not tested', () => {
     expect([...WORDS_FIXED]).toEqual(NEEDLES);
   });
