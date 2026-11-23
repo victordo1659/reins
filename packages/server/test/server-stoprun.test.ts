@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openRunOn } from '../src/server.js';
 import { until } from './helpers.js';
-import { boot, cleanup, type World } from './http-helpers.js';
+import { bootLoop, cleanup, type LoopWorld } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 90_000 });
@@ -43,14 +43,14 @@ function repoWith(commit = true) {
 type R = ReturnType<typeof repoWith>;
 
 const spec = (extra: Record<string, unknown> = {}) => ({ title: 'T', tasks: [{ name: 'Task A', playbook: 'a.reins.md' }, { name: 'Task B', playbook: 'b.reins.md' }], ...extra });
-const start = (w: World, R: R, extra: Record<string, unknown> = {}) => w.api('POST', '/api/parallel/start', { body: { cwd: R.repo, spec: spec(extra) } });
-const stop = (w: World, id: string) => w.api('POST', `/api/parallel/${id}/stop`, { body: {} });
-const row = (w: World, id: string) => w.store.listParallel().find((r) => r.id === id)!;
-const phaseIs = (w: World, id: string, ...p: string[]) => () => p.includes(row(w, id)?.phase ?? '');
+const start = (w: LoopWorld, R: R, extra: Record<string, unknown> = {}) => w.api('POST', '/api/parallel/start', { body: { cwd: R.repo, spec: spec(extra) } });
+const stop = (w: LoopWorld, id: string) => w.api('POST', `/api/parallel/${id}/stop`, { body: {} });
+const row = (w: LoopWorld, id: string) => w.store.listParallel().find((r) => r.id === id)!;
+const phaseIs = (w: LoopWorld, id: string, ...p: string[]) => () => p.includes(row(w, id)?.phase ?? '');
 
 describe('stop route', () => {
   it('answers { stopped, idle } and stops a running task', async () => {
-    const w = await boot([TURNS, TURNS]);
+    const w = await bootLoop([TURNS, TURNS]);
     const R = repoWith();
     const id = (await start(w, R)).json.id as string;
     await until(phaseIs(w, id, 'running', 'failed'), 60_000);
@@ -63,7 +63,7 @@ describe('stop route', () => {
   });
 
   it('during the install answers at once and ends the run failed with the words, no task session made', async () => {
-    const w = await boot([TURNS, TURNS]);
+    const w = await bootLoop([TURNS, TURNS]);
     const R = repoWith();
     const id = (await start(w, R, { install: `${NODE} slow.mjs` })).json.id as string;
     await until(() => fs.existsSync(R.marker), 30_000);
@@ -80,7 +80,7 @@ describe('stop route', () => {
   });
 
   it('right after the start ends the run before the install starts', async () => {
-    const w = await boot([TURNS, TURNS]);
+    const w = await bootLoop([TURNS, TURNS]);
     const R = repoWith();
     const id = (await start(w, R, { install: `${NODE} slow.mjs` })).json.id as string;
     expect(row(w, id).phase).toBe('setup');
@@ -95,7 +95,7 @@ describe('stop route', () => {
 
 describe('active()', () => {
   it('lists a run in setup, and not once it is running with idle tasks', async () => {
-    const w = await boot([TURNS, TURNS]);
+    const w = await bootLoop([TURNS, TURNS]);
     const R = repoWith();
     const id = (await start(w, R, { install: `${NODE} slow.mjs` })).json.id as string;
     expect(row(w, id).phase).toBe('setup');
@@ -108,7 +108,7 @@ describe('active()', () => {
 
 describe('preview', () => {
   it('has noCommit on a git folder with no commit, and not on one with a commit', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const none = repoWith(false);
     const body = (R: R) => ({ cwd: R.repo, spec: { title: 'T', tasks: [{ name: 'a', prompt: 'do it' }] } });
     const a = await w.api('POST', '/api/parallel/preview', { body: body(none) });

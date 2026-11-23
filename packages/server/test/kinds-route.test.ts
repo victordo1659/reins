@@ -10,7 +10,7 @@ import { hashFiles, readFolder } from '../src/mods/loader.js';
 import { startMods } from '../src/engines.js';
 import { startServer } from '../src/server.js';
 import { openStore } from '../src/store.js';
-import { boot, cleanup, PROBE, request } from './http-helpers.js';
+import { bootLoop, cleanup, PROBE, request } from './http-helpers.js';
 import { tempHome } from './mods-harness.js';
 import { PACK_DIR, packMods } from '../../core/test/pack.js';
 
@@ -34,13 +34,13 @@ async function withBeep(trusted: boolean, edit: (m: Record<string, any>) => void
   edit(m);
   h.writeMod('toy-beep', m, { 'index.js': code() });
   if (trusted) fs.writeFileSync(path.join(h.home, 'mod-trust.json'), JSON.stringify({ 'toy-beep': hashFiles(readFolder(path.join(h.modsDir, 'toy-beep'), 'toy-beep')) }));
-  return boot([], { dir: h.home });
+  return bootLoop([], { dir: h.home });
 }
-const kindsOf = async (w: Awaited<ReturnType<typeof boot>>) => (await w.api('GET', '/api/kinds')).json as { kinds: Array<Record<string, any>>; problems: string[] };
+const kindsOf = async (w: Awaited<ReturnType<typeof bootLoop>>) => (await w.api('GET', '/api/kinds')).json as { kinds: Array<Record<string, any>>; problems: string[] };
 
 describe('GET /api/kinds: the built-in views', () => {
   it('serves the 10 views of core and the views of the default pack, in kind order, as the JSON they are held in', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const r = await w.api('GET', '/api/kinds');
     expect(r.status).toBe(200);
     expect(r.json.problems).toEqual([]);
@@ -52,18 +52,18 @@ describe('GET /api/kinds: the built-in views', () => {
   });
 
   it('needs the token like every other route', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     expect((await w.api('GET', '/api/kinds', { auth: false })).status).toBe(401);
   });
 });
 
 describe('the test setup is the app project\'s only', () => {
-  it('vitest.config.ts: the app project has the kinds setup, core has the pack setup (M3 Task 1), the server has none', async () => {
+  it('vitest.config.ts: the app project has the kinds setup, core has the pack setup (M3 Task 1), the server has the env setup', async () => {
     const { default: config } = await import('../../../vitest.config.js');
     const projects = (config as { test: { projects: Array<{ test: { name: string; setupFiles?: string[] } }> } }).test.projects;
     // `core-copy` runs the core tests again with every pack block marked as a Customize copy of it (M3 fix round 2, E1): the same setup file.
     expect(projects.map((p) => p.test.name)).toEqual(['core', 'core-copy', 'server', 'app']);
-    expect(projects.map((p) => p.test.setupFiles)).toEqual([['packages/core/test/setup-pack.ts'], ['packages/core/test/setup-pack.ts'], undefined, ['packages/app/test/setup-kinds.ts']]);
+    expect(projects.map((p) => p.test.setupFiles)).toEqual([['packages/core/test/setup-pack.ts'], ['packages/core/test/setup-pack.ts'], ['packages/server/test/setup-env.ts'], ['packages/app/test/setup-kinds.ts']]);
   });
 
   it('in a server test file the app\'s KINDS has not been filled', async () => {

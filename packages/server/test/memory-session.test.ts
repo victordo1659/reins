@@ -36,7 +36,7 @@ function setup(script: TestTurn[] = [], o: { memory?: boolean; fake?: Partial<Om
   const calls: Array<{ fn: string; open: string[] }> = [];
   const memory = createMemory({ store, found: { id: 'fake-memory', factory: fake.factory }, host: memoryHost({ home: dir, helperEnv: () => ({}) }), openCwds: () => (closedNow() ? [] : [cwd]) });
   const deps = (withMemory: boolean): SessionDeps => ({
-    store, makeEngine, folderTrust: t.folderTrust, dir, ...(withMemory ? { memory: { ...memory, release: () => { calls.push({ fn: 'release', open: closedNow() ? [] : [cwd] }); memory.release(); } } } : {}),
+    store, makeEngine, dir, ...(withMemory ? { memory: { ...memory, release: () => { calls.push({ fn: 'release', open: closedNow() ? [] : [cwd] }); memory.release(); } } } : {}),
     ...(o.drafts ? { drafts: o.drafts } : {}),
   });
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });

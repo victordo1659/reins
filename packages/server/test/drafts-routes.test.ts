@@ -6,19 +6,19 @@ import { parseWorkflow, type RunSnapshot } from '@reins/core';
 import type { Draft } from '../src/growth-types.js';
 import { Redactor } from '../src/secrets.js';
 import { openStore } from '../src/store.js';
-import { boot, cleanup, tmpDir, type World } from './http-helpers.js';
+import { bootLoop, cleanup, tmpDir, type LoopWorld } from './http-helpers.js';
 import { fakeMemory } from './memory-fake.js';
 
 afterEach(cleanup);
 
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
+const TURN = { text: 'ONE' };
 const KEY = 'sk-test-0123456789abcdef';
 const FINISHED = ['do', 'ne'].join('');
 const WF = '---\nreins: 1\nname: sample\ntask: Add CSV export\nbudget: { turns: 10, minutes: 10 }\n---\n\n## phase plan\n> Plan it.\n\n## phase build\n> Build it.\n';
 const RECEIPT = { workflow: 'sample', status: FINISHED, totalTurns: 3, totalTimeMs: 1000, totalCostUsd: 0.5, unpricedTurns: 0 };
 
 /** A stored run of `sessionId` with a snapshot and a receipt row. */
-function seedRun(w: World, sessionId: string, runId: string, snapshot = true) {
+function seedRun(w: LoopWorld, sessionId: string, runId: string, snapshot = true) {
   w.store.createRun({ id: runId, workflowPath: path.join(w.dir, 'runs', `${runId}.reins.md`), cwd: w.cwd });
   if (snapshot) w.store.saveSnapshot(runId, { workflow: parseWorkflow(WF).workflow!, status: FINISHED, commandResults: [{ exitCode: 0 }], events: [] } as unknown as RunSnapshot);
   w.store.appendLog(sessionId, { type: 'receipt', runId, data: RECEIPT });
@@ -31,7 +31,7 @@ const noteDraft = (id: string, store: string): Draft => ({ id, store, cwd: '/x',
 
 async function world(o: { keys?: (cwd: string) => string; redactor?: Redactor; memory?: boolean } = {}) {
   const f = fakeMemory(o.keys ? { store: o.keys } : {});
-  const w = await boot([TURN], { ...(o.memory === false ? {} : { memory: f.factory }), ...(o.redactor ? { redactor: o.redactor } : {}) });
+  const w = await bootLoop([TURN], { ...(o.memory === false ? {} : { memory: f.factory }), ...(o.redactor ? { redactor: o.redactor } : {}) });
   const id = await w.session();
   seedRun(w, id, 'r1');
   return { f, w, id };
@@ -170,7 +170,7 @@ describe('autoSave and PUT /api/drafts/settings', () => {
   });
 
   it('works with no memory option too', async () => {
-    const w = await boot([TURN]);
+    const w = await bootLoop([TURN]);
     await w.session();
     expect((await w.api('PUT', '/api/drafts/settings', { body: { key: 'drafts.autoSave', value: true } })).status).toBe(200);
     expect((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.autoSave).toBe(true);
@@ -179,7 +179,7 @@ describe('autoSave and PUT /api/drafts/settings', () => {
 
 describe('a server with no memory option', () => {
   it('drafts list under the folder key; on and cost answer; preferences are 404', async () => {
-    const w = await boot([TURN]);
+    const w = await bootLoop([TURN]);
     const id = await w.session();
     seedRun(w, id, 'r1');
     const list = await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`);
@@ -214,7 +214,7 @@ describe('drafts.boot', () => {
     const file = openStore(path.join(dir, 'reins.db'));
     file.putDraft({ ...wfDraft('d_00000009', 'fake-store'), state: 'applying' });
     const f = fakeMemory();
-    const w = await boot([TURN], { store: file, memory: f.factory, dir });
+    const w = await bootLoop([TURN], { store: file, memory: f.factory, dir });
     expect(w.store.getDraft('d_00000009')).toMatchObject({ state: 'open', words: 'Approval was interrupted. Check the result and approve again.' });
   });
 });

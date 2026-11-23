@@ -42,7 +42,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     return { browser, fake };
   };
 
-  /** A server on a fresh home with the fixture catalog (plus a `claude-code` entry that must never be offered). */
+  /** A server on a fresh home with the fixture catalog (plus a `claude-sub` entry that must never be offered). */
   async function world(o: { done?: boolean } = {}) {
     const { browser, fake } = await need();
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-firstrun-b-')));
@@ -55,14 +55,15 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
       fs.mkdirSync(path.join(catalogDir, id), { recursive: true });
       fs.writeFileSync(path.join(catalogDir, id, 'mod.json'), fs.readFileSync(path.join(FIXTURES, id, 'mod.json'), 'utf8').replaceAll('__PORT__', port));
     }
-    fs.mkdirSync(path.join(catalogDir, 'claude-code'));
-    fs.writeFileSync(path.join(catalogDir, 'claude-code', 'mod.json'), fs.readFileSync(path.join(catalogDir, 'alpha', 'mod.json'), 'utf8').replace('"alpha"', '"claude-code"'));
-    const mods: Mods = await startMods({ dir, env: {} });
-    const redactor = new Redactor({ home: dir, env: {}, keyEnvNames: () => keyEnvNames(mods) });
+    fs.mkdirSync(path.join(catalogDir, 'claude-sub'));
+    fs.writeFileSync(path.join(catalogDir, 'claude-sub', 'mod.json'), fs.readFileSync(path.join(catalogDir, 'alpha', 'mod.json'), 'utf8').replace('"alpha"', '"claude-sub"'));
+    const env = { CLAUDE_CONFIG_DIR: path.join(root, 'no-login'), CLAUDE_CODE_OAUTH_TOKEN: '' };   // never the real login file or token of the machine running the test
+    const mods: Mods = await startMods({ dir, env });
+    const redactor = new Redactor({ home: dir, env, keyEnvNames: () => keyEnvNames(mods) });
     const store: Store = openStore(':memory:');
     const srv: Server = await startServer({
-      store, dir, appDir: APP, mods, env: {}, redactor, catalogDir, probe: async () => PROBE,
-      makeEngine: makeEngineFrom(mods, { env: {}, home: dir }, (id, origin) => store.hasConsent(id, origin)),
+      store, dir, appDir: APP, mods, env, redactor, catalogDir, probe: async () => PROBE,
+      makeEngine: makeEngineFrom(mods, { env, home: dir }, (id, origin) => store.hasConsent(id, origin)),
     });
     opened.push(async () => {
       await srv.close();
@@ -146,20 +147,20 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     // 4. a built-in replacement asks first; "Keep" writes nothing, the confirm writes it
     await go('Add-ons');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
-    await paste(asFile({ 'mod.json': JSON.stringify(prov('claude-code', { label: 'Mine' })) }));
-    await lines.getByText('replaces the built-in claude-code', { exact: true }).waitFor();
+    await paste(asFile({ 'mod.json': JSON.stringify(prov('claude-sub', { label: 'Mine' })) }));
+    await lines.getByText('replaces the built-in claude-sub', { exact: true }).waitFor();
     await panel.getByRole('button', { name: 'Import', exact: true }).click();
     const ask = panel.getByRole('dialog', { name: 'Replace the built-in provider' });
     await ask.waitFor();
-    expect(fs.existsSync(path.join(w.dir, 'mods', 'claude-code'))).toBe(false);
+    expect(fs.existsSync(path.join(w.dir, 'mods', 'claude-sub'))).toBe(false);
     await ask.getByRole('button', { name: 'Keep the built-in' }).click();
     await ask.waitFor({ state: 'detached' });
-    expect(fs.existsSync(path.join(w.dir, 'mods', 'claude-code'))).toBe(false);
+    expect(fs.existsSync(path.join(w.dir, 'mods', 'claude-sub'))).toBe(false);
     await panel.getByRole('button', { name: 'Import', exact: true }).click();
-    await ask.getByRole('button', { name: 'Replace the built-in claude-code' }).click();
+    await ask.getByRole('button', { name: 'Replace the built-in claude-sub' }).click();
     await go('Providers');
-    await rowOf('claude-code').getByText('replaces the built-in claude-code').waitFor();
-    expect(fs.existsSync(path.join(w.dir, 'mods', 'claude-code', 'mod.json'))).toBe(true);
+    await rowOf('claude-sub').getByText('replaces the built-in claude-sub').waitFor();
+    expect(fs.existsSync(path.join(w.dir, 'mods', 'claude-sub', 'mod.json'))).toBe(true);
 
     // 5. a refusal shows in place and Import stays off
     await go('Add-ons');

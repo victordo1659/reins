@@ -29,7 +29,7 @@ function setup(script: TestTurn[] = [], o: { fenced?: boolean; words?: string } 
   const cwd = tmp();
   const state = { fenced: o.fenced ?? true, words: o.words as string | undefined };
   const parallel: NonNullable<SessionDeps['parallel']> = { fenced: () => state.fenced, capWords: () => state.words };
-  const deps = { store, makeEngine: t.makeEngine, folderTrust: t.folderTrust, dir, parallel };
+  const deps = { store, makeEngine: t.makeEngine, dir, parallel };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
   const s = openSession(deps, row, true);
   const reopen = () => openSession(deps, store.getSession('s1')!);

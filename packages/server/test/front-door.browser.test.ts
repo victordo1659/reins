@@ -1,4 +1,4 @@
-// W5 V1b (spec 13.3): the front door in headless Chromium against a real server on a fresh home, the real loader and a fake provider server.
+// W5 V1b (spec 13.3): the front door in headless Chromium against a real server on a fresh home, the real loader, the real loop and a fake provider server.
 // It replaces the first two cases of firstrun.browser.test.ts (the first-run chooser is gone). No network, no real key.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -6,14 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { startMods } from '../src/engines.js';
-import { startServer, type Server } from '../src/server.js';
-import { openStore, type Store } from '../src/store.js';
-import type { Mods } from '../src/mods/types.js';
-import { startFakeProvider } from './fake-provider.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
-import { PROBE } from './http-helpers.js';
+import { browserLoop } from './browser-loop.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('./fixtures/catalog/', import.meta.url));
@@ -22,6 +15,7 @@ const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const SHOTS = path.resolve(fileURLToPath(new URL('../../../spike/tmp/w5-v1b/', import.meta.url)));
 const T = 180_000;
 const W = 15_000;
+const NO_LOGIN = 'Not logged in to Claude. Log in: Settings > Providers, or reins login.';   // `noKeyWords` for the shipped Claude provider (no-login.test.ts)
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 
 describe.skipIf(skip)('front door (W5 6.1)', () => {
@@ -32,31 +26,24 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
 
   it('shows the sentence, refuses a network path, opens a chat from a typed path, lists recent folders, and has Add a provider in Settings', async () => {
     fs.mkdirSync(SHOTS, { recursive: true });
-    const fake = await startFakeProvider();
-    const work = fakeSetup([]);   // a project folder (an empty one inside a temp base)
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-door-')));
     const dir = path.join(root, '.reins');
     const catalogDir = path.join(root, 'catalog');
-    fs.mkdirSync(dir, { recursive: true });
-    for (const id of ['alpha', 'beta']) {
-      fs.mkdirSync(path.join(catalogDir, id), { recursive: true });
-      fs.writeFileSync(path.join(catalogDir, id, 'mod.json'), fs.readFileSync(path.join(FIXTURES, id, 'mod.json'), 'utf8').replaceAll('__PORT__', new URL(fake.url).port));
-    }
-    const mods: Mods = await startMods({ dir, env: {} });
-    const store: Store = openStore(':memory:');
-    const srv: Server = await startServer({
-      store, dir, appDir: APP, mods, env: {}, catalogDir, probe: async () => PROBE,
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
+    // Claude is ready (a saved key) so the door shows no "No AI ready" line; the catalog providers point at the fake server
+    const { srv, store, cwd: work, close } = await browserLoop([], {
+      claudeSub: 'key', dir, server: { appDir: APP, catalogDir },
+      prep: (_home, url) => {
+        for (const id of ['alpha', 'beta']) {
+          fs.mkdirSync(path.join(catalogDir, id), { recursive: true });
+          fs.writeFileSync(path.join(catalogDir, id, 'mod.json'), fs.readFileSync(path.join(FIXTURES, id, 'mod.json'), 'utf8').replaceAll('__PORT__', new URL(url).port));
+        }
+      },
     });
     const browser: Browser = await chromium.launch();
     opened.push(async () => {
       await browser.close();
-      await srv.close();
-      store.close();
-      mods.dispose();
-      await fake.close();
-      for (const d of [root, work.base]) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ } }
+      await close();
+      try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
     });
     const page: Page = await (await browser.newContext()).newPage();
     page.setDefaultTimeout(W);
@@ -93,22 +80,22 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await page.screenshot({ path: path.join(SHOTS, 'front-door-02-refused.png') });
 
     // 3. a typed folder opens a chat in it (the same screen shows its message box)
-    await pathBox.fill(work.dir);
+    await pathBox.fill(work);
     await door.getByRole('button', { name: 'Open', exact: true }).click();
     await page.getByRole('textbox', { name: 'Message' }).waitFor();
     await door.waitFor({ state: 'detached' });
     expect(page.url()).toMatch(/#s=/);
-    expect(store.listSessions().map((s) => s.cwd)).toEqual([work.dir]);
+    expect(store.listSessions().map((s) => s.cwd)).toEqual([work]);
 
     // 4. a second visit, asking for the door (v=start; with a chat open and no address the app shows the board): the folder, its chat count and age
     await page.evaluate('location.hash = "v=start"');
     await page.reload();
     await door.waitFor();
     const recent = door.getByRole('region', { name: 'Recent folders' });
-    const item = recent.getByRole('button').filter({ hasText: path.basename(work.dir) });
+    const item = recent.getByRole('button').filter({ hasText: path.basename(work) });
     await item.waitFor();
     await item.getByText('1 chat . today', { exact: true }).waitFor();
-    await item.getByText(work.dir, { exact: true }).waitFor();
+    await item.getByText(work, { exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-03-recent.png') });
 
     // 5. Settings > Providers has Add a provider, closed, and opening it lists the catalog
@@ -132,33 +119,26 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     expect(bad).toEqual([]);
   }, T);
 
-  it('the program is missing and an API-key provider is ready: the door and Settings say the same, Use it moves the default, and Settings starts with Providers', async () => {
-    const fake = await startFakeProvider();
+  it('Claude has no login and an API-key provider is ready: the door and Settings say the same, Use it moves the default, and Settings starts with Providers', async () => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-door2-')));
     const dir = path.join(root, '.reins');
-    const MISSING = 'The program is not installed.';
-    const shown = {
-      reins: 1, id: 'shown', kind: 'provider', version: '1.0.0', label: 'Shown', protocol: 'openai-chat', untested: true, baseUrl: `${fake.url}/v1`,
-      auth: { style: 'bearer', keyEnv: ['SHOWN_API_KEY'] }, defaultModel: 'sm', models: [{ id: 'sm', price: { input: 1, output: 2 } }],
-    };
-    fs.mkdirSync(path.join(dir, 'mods', 'shown'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'mods', 'shown', 'mod.json'), JSON.stringify(shown, null, 2));
-    const env = { SHOWN_API_KEY: 'sk-shown-0123456789abcdef', CLAUDE_CONFIG_DIR: path.join(root, 'no-login'), CLAUDE_CODE_OAUTH_TOKEN: '' };   // never the real login file
-    const mods: Mods = await startMods({ dir, env });
-    const store: Store = openStore(':memory:');
-    const srv: Server = await startServer({
-      store, dir, appDir: APP, mods, env, catalogDir: path.join(root, 'no-catalog'),
-      probe: async (id) => (id === 'claude-code' ? { ...PROBE, installed: false, loggedIn: false, problems: [MISSING] } : PROBE),
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
+    const MISSING = NO_LOGIN;
+    const env = { ...process.env, SHOWN_API_KEY: 'sk-shown-0123456789abcdef', CLAUDE_CONFIG_DIR: path.join(root, 'no-login'), CLAUDE_CODE_OAUTH_TOKEN: '' };   // never the real login file
+    const { srv, close } = await browserLoop([], {
+      claudeSub: 'none', dir, env, server: { appDir: APP, catalogDir: path.join(root, 'no-catalog') },
+      prep: (home, url) => {
+        const shown = {
+          reins: 1, id: 'shown', kind: 'provider', version: '1.0.0', label: 'Shown', protocol: 'openai-chat', untested: true, baseUrl: `${url}/v1`,
+          auth: { style: 'bearer', keyEnv: ['SHOWN_API_KEY'] }, defaultModel: 'sm', models: [{ id: 'sm', price: { input: 1, output: 2 } }],
+        };
+        fs.mkdirSync(path.join(home, 'mods', 'shown'), { recursive: true });
+        fs.writeFileSync(path.join(home, 'mods', 'shown', 'mod.json'), JSON.stringify(shown, null, 2));
+      },
     });
     const browser: Browser = await chromium.launch();
     opened.push(async () => {
       await browser.close();
-      await srv.close();
-      store.close();
-      mods.dispose();
-      await fake.close();
+      await close();
       try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
     });
     const page: Page = await (await browser.newContext()).newPage();
@@ -174,14 +154,15 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await door.waitFor();
     await door.getByText(MISSING, { exact: false }).waitFor();
     await door.getByRole('button', { name: 'Open Settings' }).waitFor();
-    expect((await served()).defaultProvider).toBe('claude-code');
+    expect((await served()).defaultProvider).toBe('claude-sub');   // never another provider by itself
+    await door.getByRole('button', { name: 'Log in', exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-05-no-ai-api-key.png') });
 
     // 2. Settings: the same words for the same provider, and Providers comes first, then Safety, Memory and Add-ons
     await door.getByRole('button', { name: 'Open Settings' }).click();
     const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
-    await main.locator('li.prow[data-id="claude-code"]').getByText(MISSING, { exact: false }).waitFor();
+    await main.locator('li.prow[data-id="claude-sub"]').getByText(MISSING, { exact: false }).waitFor();
     await main.locator('li.prow[data-id="shown"] .pstatus', { hasText: 'ready' }).waitFor();
     const list = main.getByRole('navigation', { name: 'Settings sections' });
     expect(await list.getByRole('button').allInnerTexts()).toEqual(['Providers', 'Safety', 'Memory', 'Add-ons']);
@@ -199,4 +180,50 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await door.getByRole('button', { name: 'Open a project folder' }).waitFor();
     expect(await door.getByRole('button', { name: 'Open Settings' }).count()).toBe(0);
     expect(errors).toEqual([]);
-  }, T);});
+  }, T);
+
+  it('no Claude login: the door and the status bar say so with a Log in button, and a sent message gets the same line in the chat with the button; nothing is sent', async () => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-door3-')));
+    const { srv, cwd, fake, close } = await browserLoop([{ text: 'must not be asked' }], { claudeSub: 'none', dir: path.join(root, '.reins'), server: { appDir: APP, catalogDir: path.join(root, 'no-catalog') } });
+    const browser: Browser = await chromium.launch();
+    opened.push(async () => {
+      await browser.close();
+      await close();
+      try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
+    });
+    const page: Page = await (await browser.newContext()).newPage();
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    // 1. the door: the words and the button
+    await page.goto(srv.url);
+    const door = page.getByRole('main', { name: 'Front door' });
+    await door.waitFor();
+    await door.getByText(NO_LOGIN, { exact: false }).waitFor();
+    await door.getByRole('button', { name: 'Log in', exact: true }).waitFor();
+
+    // 2. a chat opened on a folder: the status bar shows the same words with the button
+    await door.getByRole('textbox', { name: 'Folder path' }).fill(cwd);
+    await door.getByRole('button', { name: 'Open', exact: true }).click();
+    const box = page.getByRole('textbox', { name: 'Message' });
+    await box.waitFor();
+    const bar = page.locator('.statusbar').getByRole('alert').filter({ hasText: NO_LOGIN });
+    await bar.waitFor();
+    await bar.getByRole('button', { name: 'Log in', exact: true }).waitFor();
+
+    // 3. a message: one line in the chat with the button, and no call to any provider
+    await box.fill('hello');
+    await box.press('Enter');
+    const line = page.locator('.row.bad', { hasText: NO_LOGIN });
+    await line.waitFor();
+    await line.getByRole('button', { name: 'Log in', exact: true }).waitFor();
+    expect(fake.requests.filter((r) => r.path.endsWith('/v1/messages'))).toEqual([]);
+
+    // 4. the button starts the login: the link to open and the box for the code
+    await line.getByRole('button', { name: 'Log in', exact: true }).click();
+    await line.getByRole('link', { name: 'Open the login page' }).waitFor();
+    await line.getByRole('textbox', { name: 'Login code' }).waitFor();
+    expect(errors).toEqual([]);
+  }, T);
+});

@@ -92,7 +92,7 @@ describe('the question the app receives', () => {
     const store = openStore(':memory:');
     const t = testEngine([{ tools: [{ tool: 'Bash', input: { command }, approve: true }] }]);
     const row = store.createSession({ id: 's1', cwd: tmp, engine: 'claude-code' });
-    const s = openSession({ store, makeEngine: t.makeEngine, folderTrust: t.folderTrust, dir: tmp }, row, true);
+    const s = openSession({ store, makeEngine: t.makeEngine, dir: tmp }, row, true);
     s.message('go');
     for (let i = 0; i < 600 && !store.readLog('s1').some((r) => r.type === 'question'); i++) await new Promise((r) => setTimeout(r, 5));
     const q = store.readLog('s1').find((r) => r.type === 'question')!.data as Question;

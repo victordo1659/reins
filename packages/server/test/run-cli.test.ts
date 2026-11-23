@@ -1,5 +1,5 @@
-// The whole `reins run` path against fake-claude (plan 15b 2.6, 2.8). Runs in CI on every OS:
-// no real claude, no cost. Each assertion is on the event log, not on the agent's words.
+// The whole `reins run` path against the real loop and the fake Messages server (plan 15b 2.6, 2.8). Runs in CI on every OS:
+// no real provider, no cost. Each assertion is on the event log, not on the agent's words.
 import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,14 +8,15 @@ import { PassThrough } from 'node:stream';
 import { receipt, type RunEventRecord } from '@reins/core';
 import { startRunCli, type RunCliOptions } from '../src/run-cli.js';
 import { openStore } from '../src/store.js';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { FAKE_CLAUDE, fakeSetup, alive, until } from './helpers.js';
+import { until } from './helpers.js';
+import { ask, cleanupAll, fakeHome, loopEngines, type FakeHome } from './cli-fake.js';
 
 import { register, type Decision, type Engine, type NodeType, type ToolRequest } from '@reins/core';
 import { split } from '../../core/test/fixtures/split.js';
 import { usePack } from './pack-helper.js';
 
 usePack(); // M3 Task 3: the built-in kinds are the default pack's mods; this file loads the pack once
+afterEach(cleanupAll);
 
 // The toy kind of core's op-registry.test.ts, declared again for this program (same types, so the merge holds).
 declare module '../../core/src/model.js' {
@@ -38,7 +39,11 @@ const hop: NodeType = {
 
 const EXAMPLE = path.resolve(__dirname, '../../../examples/upload-retry.reins.md');
 
-function drive(o: Omit<RunCliOptions, 'input' | 'output' | 'makeEngine'>, react?: (chunk: string, type: (l: string) => void) => void) {
+/** `n` plain replies (the text ONE): a workflow turn takes one each. */
+const plain = (n: number) => Array.from({ length: n }, () => ({}));
+
+async function drive(f: FakeHome, o: Omit<RunCliOptions, 'input' | 'output' | 'makeEngine' | 'cwd'>, react?: (chunk: string, type: (l: string) => void) => void) {
+  const { makeEngine } = await loopEngines(f);
   const input = new PassThrough();
   const output = new PassThrough();
   let text = '';
@@ -47,7 +52,7 @@ function drive(o: Omit<RunCliOptions, 'input' | 'output' | 'makeEngine'>, react?
     text += d;
     react?.(d, (l) => input.write(l + '\n'));
   });
-  const h = startRunCli({ ...o, input, output, makeEngine: ({ onApprove, onLive }) => claudeEngine({ bin: FAKE_CLAUDE, onApprove, onLive }) });
+  const h = startRunCli({ ...o, cwd: f.cwd, input, output, fullDetail: true, makeEngine });
   let pos = 0;
   return {
     h,
@@ -71,7 +76,7 @@ const stepOf = (evs: RunEventRecord[], i: number) => {
   return undefined;
 };
 
-describe('reins run against fake-claude', () => {
+describe('reins run against the fake provider', () => {
   it('runs upload-retry through every Phase 2 control', async () => {
     const f = fakeSetup([
       { fixture: 'claude-2.1.281-hook-deny.jsonl', delayMs: 150 },          // plan: Read (steer card lands), Edit (read-only deny)

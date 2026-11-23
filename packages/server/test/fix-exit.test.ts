@@ -1,16 +1,16 @@
-// Pipeline speed S3 T12: the exit test. A toy repo, the fake engine, the toy runner and an idle machine (a busy one in run 7). No model spend.
+// Pipeline speed S3 T12: the exit test. A toy repo, the fake Messages server, the toy runner and an idle machine (a busy one in run 7). No model spend.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MachineSample } from '../src/job-limits.js';
-import { until, fakeSetup } from './helpers.js';
-import { askedQuestion, boot, cleanup, openQuestions, toyRunnerMods, tmpDir, type World } from './http-helpers.js';
+import { until } from './helpers.js';
+import { askedQuestion, bootLoop, cleanup, openQuestions, toyRunnerInHome, tmpDir, type LoopWorld } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 120_000 });
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURNS = { text: 'REINS: done' };
 const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n';
 const PLAY = `${FRONT}## phase go\n> do it\n`;
 const NODE = `"${process.execPath}"`;
@@ -71,35 +71,38 @@ function toy() {
 }
 type R = ReturnType<typeof toy>;
 
-const row = (w: World, id: string) => w.store.listParallel().find((r) => r.id === id)!;
-const sid = (w: World, id: string, name: string) => row(w, id).tasks.find((t) => t.name === name)!.sessionId;
-const dirOf = (w: World, id: string, name: string) => row(w, id).job!.tasks.find((t) => t.name === name)!.dir;
-const lastStatus = (w: World, s: string) => (w.store.readLog(s).filter((r) => r.type === 'status').at(-1)?.data as { status?: string } | undefined)?.status;
-const phaseIs = (w: World, id: string, ...p: string[]) => () => p.includes(row(w, id)?.phase ?? '');
-const post = (w: World, id: string, action: string) => w.api('POST', `/api/parallel/${id}/${action}`, { body: {} });
-const texts = (w: World, s: string) => w.rows(s, 'message').map((r) => (r.data as { text?: string }).text ?? '');
-const hasText = (w: World, s: string, part: string) => texts(w, s).some((t) => t.includes(part));
-const why = (w: World, id: string, name: string) => row(w, id).job!.notMerged.find((x) => x.name === name)?.why;
+const row = (w: LoopWorld, id: string) => w.store.listParallel().find((r) => r.id === id)!;
+const sid = (w: LoopWorld, id: string, name: string) => row(w, id).tasks.find((t) => t.name === name)!.sessionId;
+const dirOf = (w: LoopWorld, id: string, name: string) => row(w, id).job!.tasks.find((t) => t.name === name)!.dir;
+const lastStatus = (w: LoopWorld, s: string) => (w.store.readLog(s).filter((r) => r.type === 'status').at(-1)?.data as { status?: string } | undefined)?.status;
+const phaseIs = (w: LoopWorld, id: string, ...p: string[]) => () => p.includes(row(w, id)?.phase ?? '');
+const post = (w: LoopWorld, id: string, action: string) => w.api('POST', `/api/parallel/${id}/${action}`, { body: {} });
+const texts = (w: LoopWorld, s: string) => w.rows(s, 'message').map((r) => (r.data as { text?: string }).text ?? '');
+const hasText = (w: LoopWorld, s: string, part: string) => texts(w, s).some((t) => t.includes(part));
+const why = (w: LoopWorld, id: string, name: string) => row(w, id).job!.notMerged.find((x) => x.name === name)?.why;
 const lines = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
-const words = (w: World, id: string) => row(w, id).job!.words ?? '';
-const waitsOf = async (w: World, id: string) => (await w.api('GET', '/api/parallel')).json.runs.find((x: { id: string }) => x.id === id).waits;
-const asks = async (w: World) => (await w.api('GET', '/api/jobs')).json.ask;
-const tries = (w: World, fixTries: number, redirects: number) => { w.store.putSetting('jobs.fixTries', fixTries); w.store.putSetting('jobs.redirects', redirects); };
-const openIn = (w: World, id: string) => row(w, id).tasks.flatMap((t) => openQuestions(w.store.readLog(t.sessionId)));
-const answerRows = (w: World, id: string) => row(w, id).tasks.flatMap((t) => w.rows(t.sessionId, 'answer'));
-const runFiles = (w: World) => { const d = path.join(w.dir, 'runs'); return fs.readdirSync(d).map((f) => fs.readFileSync(path.join(d, f), 'utf8')); };
+const words = (w: LoopWorld, id: string) => row(w, id).job!.words ?? '';
+const waitsOf = async (w: LoopWorld, id: string) => (await w.api('GET', '/api/parallel')).json.runs.find((x: { id: string }) => x.id === id).waits;
+const asks = async (w: LoopWorld) => (await w.api('GET', '/api/jobs')).json.ask;
+const tries = (w: LoopWorld, fixTries: number, redirects: number) => { w.store.putSetting('jobs.fixTries', fixTries); w.store.putSetting('jobs.redirects', redirects); };
+const openIn = (w: LoopWorld, id: string) => row(w, id).tasks.flatMap((t) => openQuestions(w.store.readLog(t.sessionId)));
+const answerRows = (w: LoopWorld, id: string) => row(w, id).tasks.flatMap((t) => w.rows(t.sessionId, 'answer'));
+const runFiles = (w: LoopWorld) => { const d = path.join(w.dir, 'runs'); return fs.readdirSync(d).map((f) => fs.readFileSync(path.join(d, f), 'utf8')); };
 
 const busy = (n: number) => { let cur = n; return { read: (): MachineSample => ({ cores: 64, ramGb: 256, freeGb: 256, busyCores: cur, apps: [], caseless: false }), set: (v: number) => { cur = v; } }; };
 
 type Opts = { when?: unknown[]; machine?: { read(): MachineSample } };
 async function world(o: Opts = {}) {
-  const fake = fakeSetup([TURNS, TURNS, TURNS, TURNS, TURNS, TURNS, TURNS, TURNS], 10, { when: o.when ?? [PLANS, REDOES] });
   const dir = tmpDir();
-  const w = await boot([], { fake, dir, mods: await toyRunnerMods(dir), ...(o.machine ? { machine: o.machine } : {}) });
+  toyRunnerInHome(dir);
+  // A rule answers every request whose user text holds has (a write rule also writes its file first), as many times as it is asked.
+  const rules = (o.when ?? [PLANS, REDOES]) as Array<{ has: string; text?: string; write?: { file: string; text: string } }>;
+  const turns = Array.from({ length: 30 }, () => rules.map((r) => ({ on: r.has, text: r.text ?? 'REINS: done', ...(r.write ? { tools: [{ name: 'Write', input: { file_path: r.write.file, content: r.write.text } }] } : {}) }))).flat();
+  const w = await bootLoop([...turns, ...Array.from({ length: 30 }, () => TURNS)], { dir, ...(o.machine ? { machine: o.machine } : {}) });
   w.store.putSetting('jobs.ceiling', { pct: 0, min: 4, max: 4 });
   return w;
 }
-async function begin(w: World, R: R, o: { fence?: boolean; gate?: string; extra?: Record<string, unknown>; tasks?: Array<Record<string, unknown>> } = {}) {
+async function begin(w: LoopWorld, R: R, o: { fence?: boolean; gate?: string; extra?: Record<string, unknown>; tasks?: Array<Record<string, unknown>> } = {}) {
   const tasks = (o.tasks ?? [{ name: 'A', files: ['src/a.txt'] }]).map((t) => ({ playbook: 'a.reins.md', ...t }));
   const spec = { title: 'T', gate: o.gate ?? R.gate('scan'), runner: 'toy-runner', ...(o.fence ? { approve: 'fence' } : {}), ...o.extra, tasks };
   const r = await w.api('POST', '/api/parallel/start', { body: { cwd: R.repo, spec } });
@@ -109,7 +112,7 @@ async function begin(w: World, R: R, o: { fence?: boolean; gate?: string; extra?
   return id;
 }
 /** The task writes its file and its run ends. A trust question, when one is asked, is answered by hand. */
-async function work(w: World, id: string, name: string, text: string, file = `src/${name.toLowerCase()}.txt`) {
+async function work(w: LoopWorld, id: string, name: string, text: string, file = `src/${name.toLowerCase()}.txt`) {
   const s = sid(w, id, name);
   const at = path.join(dirOf(w, id, name), file);
   fs.mkdirSync(path.dirname(at), { recursive: true });
@@ -120,7 +123,7 @@ async function work(w: World, id: string, name: string, text: string, file = `sr
   if (q) await w.answer(s, q.id, 'y');
   await until(() => w.rows(s, 'run_finished').length > 0 && lastStatus(w, s) === 'idle', 30_000);
 }
-const merged = (w: World, id: string, name: string) => () => row(w, id).job!.merged.includes(name);
+const merged = (w: LoopWorld, id: string, name: string) => () => row(w, id).job!.merged.includes(name);
 
 describe('the fix loop and the redirect, seven runs', () => {
   it('1 fixed with no owner step: red, undone, fix try 1 with the output quoted as data, merged again, green, B lands, auto-land done', async () => {

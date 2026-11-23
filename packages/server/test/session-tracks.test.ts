@@ -235,27 +235,22 @@ describe('a keyed answer', () => {
   });
 });
 
-// M2 task 14: the folder question once for tracks that start together, and what a server stop does with a run whose branches are at different places.
-const FOLDER = { hash: 'h1', key: 'k1', detail: 'the folder holds settings the provider runs', prompt: 'Trust this folder? [y / n]', refused: 'The folder is not trusted.', stopped: 'The session was stopped before the folder was trusted.' };
-const C = '## phase c\n> work-C\n\n## end\n\n';
+// M2 task 14: what a server stop does with a run whose branches are at different places.
 const A_GATE = '## phase a\n> work-A\n\n## gate\nid: ga\nuntil: you approve\n\n## end\n\n';
-const split3 = `## split\nnext: a\nnext: b\nnext: c\n\n${MAIN}${A}${B}${C}`;
 
-/** Like `setup`, with the folder question of a protocol (none = a protocol without `folderTrust`) and a way to open the same session again. */
-function setupT(plans: Record<string, Plan[]> = {}, folderTrust?: SessionDeps['folderTrust']) {
+/** Like `setup`, with a way to open the same session again. */
+function setupT(plans: Record<string, Plan[]> = {}) {
   const store = openStore(':memory:');
   const l = lab([...MARKERS, 'work-C'], plans);
   const cwd = tmp();
   const dir = tmp();
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
-  const deps: SessionDeps = { store, makeEngine: l.makeEngine, dir, ...(folderTrust ? { folderTrust } : {}) };
+  const deps: SessionDeps = { store, makeEngine: l.makeEngine, dir };
   const s = openSession(deps, row, true);
   closers.push(() => s.close());
   const open = (kind?: string) => openQuestions(store.readLog('s1')).filter((q) => !kind || q.kind === kind);
   const rows = (type: string) => store.readLog('s1').filter((r) => r.type === type);
-  const folderAsks = () => rows('question').filter((r) => (r.data as { prompt: string }).prompt === FOLDER.prompt);
-  const workflowTrust = async () => { await until(() => open('trust').some((q) => q.prompt !== FOLDER.prompt)); return open('trust').find((q) => q.prompt !== FOLDER.prompt)!; };
-  const folderQuestion = async () => { await until(() => open('trust').some((q) => q.prompt === FOLDER.prompt)); return open('trust').find((q) => q.prompt === FOLDER.prompt)!; };
+  const workflowTrust = async () => { await until(() => open('trust').length > 0); return open('trust')[0]!; };
   const go = async (body: string) => {
     const file = path.join(cwd, 'w.reins.md');
     fs.writeFileSync(file, FRONT + body);
@@ -263,51 +258,8 @@ function setupT(plans: Record<string, Plan[]> = {}, folderTrust?: SessionDeps['f
     s.answer((await workflowTrust()).id, 'y');
   };
   const reopen = () => { const s2 = openSession(deps, store.getSession('s1')!); closers.push(() => s2.close()); return s2; };
-  return { store, cwd, s, l, open, rows, folderAsks, folderQuestion, go, reopen };
+  return { store, cwd, s, l, open, rows, go, reopen };
 }
-const ask = (): SessionDeps['folderTrust'] => () => FOLDER;
-
-describe('a folder is trusted once for tracks that start together', () => {
-  it('three tracks that are the first step in an untrusted folder ask ONE folder question; a yes lets all three go on', async () => {
-    const x = setupT({}, ask());
-    await x.go(split3);
-    const q = await x.folderQuestion();
-    await sleep(150);   // the other two tracks have had time to ask
-    expect(x.folderAsks()).toHaveLength(1);
-    x.s.answer(q.id, 'y');
-    expect(await within(x.s.idle(), 3000)).not.toBe('timeout');
-    expect(x.folderAsks()).toHaveLength(1);
-    expect(x.store.isTrusted(x.cwd, FOLDER.key, FOLDER.hash)).toBe(true);
-    for (const m of ['work-A', 'work-B', 'work-C']) expect(x.l.of(m), m).toBeDefined();
-    expect(x.rows('run_finished')).toHaveLength(1);
-  });
-
-  it('a no refuses all three tracks with the same reason, asks once, and no process starts', async () => {
-    const x = setupT({}, ask());
-    await x.go(split3);
-    x.s.answer((await x.folderQuestion()).id, 'n');
-    await until(() => x.open('resume').length === 3);
-    expect(x.folderAsks()).toHaveLength(1);
-    expect(x.rows('note').filter((r) => (r.data as { text: string }).text === FOLDER.refused)).toHaveLength(1);
-    const failed = x.rows('say').filter((r) => (r.data as { text: string }).text.includes(`failed: ${FOLDER.refused}`));
-    expect(failed).toHaveLength(3);
-    expect(x.l.sessions).toHaveLength(0);
-    expect(x.store.isTrusted(x.cwd, FOLDER.key, FOLDER.hash)).toBe(false);
-    x.s.answer(x.open('resume')[0]!.id, 'stop');
-    expect(await within(x.s.idle(), 3000)).not.toBe('timeout');
-  });
-
-  it('a protocol without a folder question asks none', async () => {
-    let calls = 0;
-    const x = setupT({}, () => { calls++; return undefined; });
-    await x.go(split3);
-    expect(await within(x.s.idle(), 3000)).not.toBe('timeout');
-    expect(calls).toBeGreaterThan(0);   // it was asked about, and said nothing
-    expect(x.folderAsks()).toEqual([]);
-    expect(x.rows('question').filter((r) => (r.data as { kind: string }).kind === 'trust')).toHaveLength(1);   // the workflow's own
-    expect(x.rows('run_finished')).toHaveLength(1);
-  });
-});
 
 describe('a server stop with branches', () => {
   it('shutdown with both branches at a gate detaches the run, and Resume restores both from the saved snapshot', async () => {
@@ -371,36 +323,9 @@ describe('a track asks like the main run (a pin of what the host already does)',
     expect(x.t.opens.length).toBeGreaterThanOrEqual(4);   // three tracks and the main line
     for (const o of x.t.opens) for (const k of ['asks', 'step', 'title']) expect(k in o, k).toBe(false);
   });
-
-  it('with subagent approvals on deny, a track\'s own request is a card titled with `asks`, and a subagent block inside it is denied', async () => {
-    const x = setupE([{ tools: [{ tool: 'Bash', input: { command: 'ls' }, approve: true }, { tool: 'Bash', input: { command: 'pwd' }, approve: true, via: 'native child' }], text: 'REINS: done' }, {}], 1, { subagentApprovals: 'deny' });
-    await x.go();
-    await until(() => x.open('tool').length > 0);
-    expect(x.open('tool')[0]!.title).toBe('Split split-1');
-    x.s.answer(x.open('tool')[0]!.id, 'y');
-    expect(await within(x.s.idle(), 3000)).not.toBe('timeout');
-    expect(x.t.decisions.map((d) => d.behavior)).toEqual(['allow', 'deny']);
-  });
 });
 
-describe('fix round 1: what the folder map and shutdown must not remember or assume', () => {
-  it('a refused folder question is not remembered: a retried track asks again, and a yes lets it go on and is stored', async () => {
-    const x = setupT({}, ask());
-    await x.go(split2(A, B));
-    x.s.answer((await x.folderQuestion()).id, 'n');
-    await until(() => x.open('resume').length === 2);
-    expect(x.folderAsks()).toHaveLength(1);
-    x.s.answer(x.open('resume')[0]!.id, 'resume');   // the first track tries again, in the same folder, in the same server session
-    await until(() => x.folderAsks().length === 2);
-    x.s.answer((await x.folderQuestion()).id, 'y');
-    await until(() => x.l.sessions.length === 1);   // that track went on
-    expect(x.store.isTrusted(x.cwd, FOLDER.key, FOLDER.hash)).toBe(true);
-    x.s.answer(x.open('resume')[0]!.id, 'resume');   // the other one: trusted now, so no third question
-    expect(await within(x.s.idle(), 3000)).not.toBe('timeout');
-    expect(x.folderAsks()).toHaveLength(2);
-    expect(x.rows('run_finished')).toHaveLength(1);
-  });
-
+describe('fix round 1: what shutdown must not assume', () => {
   it('a run between two steps (nothing in flight, nothing open) is stopped by shutdown, not detached: it would carry on', async () => {
     const x = setupT();
     const save = x.store.saveSnapshot.bind(x.store);

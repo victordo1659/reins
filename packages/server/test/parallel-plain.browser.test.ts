@@ -1,4 +1,4 @@
-// W11 item 2: the plain "Run several tasks at once" form. Headless Chromium against a real server and a temp git repo; the fake engine runs the tasks.
+// W11 item 2: the plain "Run several tasks at once" form. Headless Chromium against a real server and a temp git repo; the real loop on the fake Messages server runs the tasks.
 // The form's own folder box is filled, so the test does not depend on which project the board is filtered to.
 import { describe, it, expect, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -6,11 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { startServer, type Server } from '../src/server.js';
-import { openStore, type Store } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
-import { PROBE, tmpDir, cleanup, idleMachine } from './http-helpers.js';
+import type { Server } from '../src/server.js';
+import { browserLoop } from './browser-loop.js';
+import type { LoopTurn } from './helpers.js';
+import { tmpDir, cleanup } from './http-helpers.js';
 import { toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -18,21 +17,18 @@ const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const T = 180_000;
 const W = 15_000;
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
 
 describe.skipIf(skip)('the plain run form (W11 item 2)', () => {
   let browser: Browser | undefined;
   let srv: Server | undefined;
-  let store: Store | undefined;
+  let close: (() => Promise<void>) | undefined;
   afterAll(async () => {
     await browser?.close();
-    await srv?.close();
-    store?.close();
+    await close?.();
     await cleanup();
   }, T);
 
   it('opens on the plain form, shows the words, saves a dirty folder, starts two tasks, and keeps the tasks-file form', async () => {
-    fakeSetup([TURN, TURN, TURN, TURN], 10);
     const base = tmpDir();
     const repo = path.join(base, 'repo');
     const plain = tmpDir();   // not a git project
@@ -49,20 +45,15 @@ describe.skipIf(skip)('the plain run form (W11 item 2)', () => {
     git('commit', '-q', '-m', 'first');
     fs.writeFileSync(path.join(repo, 'new.txt'), 'fresh\n');   // the dirty file
 
-    store = openStore(':memory:');
-    srv = await startServer({
-      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
-      probe: async () => PROBE,
-      machine: idleMachine,
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
-    });
+    const w = await browserLoop(Array.from({ length: 4 }, (): LoopTurn => ({ text: 'REINS: done' })), { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog') } });
+    close = w.close;
+    srv = w.srv;
     const api = async (method: string, url: string, body?: unknown) => {
       const r = await fetch(new URL(url, srv!.url), { method, headers: { Authorization: `Bearer ${srv!.token}`, 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       return { ok: r.ok, json: await r.json() as any };
     };
     // /api/check refuses a folder with no open chat, so open one in the repo, then save its check
-    const made = await api('POST', '/api/sessions', { cwd: repo, engine: 'claude-code' });
+    const made = await api('POST', '/api/sessions', { cwd: repo, engine: w.engine });
     expect(made.ok).toBe(true);
     const put = await api('PUT', '/api/check', { cwd: repo, command: 'node --version' });
     expect(put.ok).toBe(true);

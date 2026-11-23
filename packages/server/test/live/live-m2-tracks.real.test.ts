@@ -18,15 +18,13 @@ import type { LogRow } from '../../src/store.js';
 import { startFakeProvider } from '../fake-provider.js';
 import { openQuestions, request } from '../http-helpers.js';
 import {
-  LONG, MODE, PROVIDERS, SHELL, allowAll, call, conversationLines, costOf, liveSuite, rawUsage, record, sameCost, sleep, startWorld, sweep, tokens,
+  LONG, MODE, PROVIDERS, SHELL, allowAll, call, conversationLines, costOf, liveSuite, rawUsage, record, sleep, startWorld, sweep, tokens,
   type Handler, type World,
 } from './live-harness.js';
 
 type Fake = Awaited<ReturnType<typeof startFakeProvider>>;
 const MODEL = 'claude-haiku-5-5';
 const REAL = MODE === 'real';
-/** Row 4 on the claude CLI engine instead of the API (REINS_M2_ROW4=cli): for a machine with a CLI login and no API key. Real mode only; the rows say so. */
-const CLI4 = REAL && process.env.REINS_M2_ROW4 === 'cli';
 const ASSUMED = { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 };
 const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
 const DIST_CLI = path.join(REPO, 'packages', 'server', 'dist', 'cli.js');
@@ -181,7 +179,7 @@ const note = (w: World, e: Parameters<World['evidence']>[0]) => {
 
 const FILES = (w: World, n: number) => { for (let i = 1; i <= n; i++) fs.writeFileSync(path.join(w.proj, `f${String(i).padStart(2, '0')}.txt`), `file ${i}\n`); };
 
-liveSuite('M2 row 1: two branches on two engines (the claude CLI and an API provider)', { key: 'anthropic' }, () => {
+liveSuite('M2 row 1: two branches on two providers (the Claude login and an API provider)', { key: 'anthropic' }, () => {
   let w: World;
   let fakeB: Fake | undefined;
   let base: Set<number>;
@@ -197,8 +195,8 @@ liveSuite('M2 row 1: two branches on two engines (the claude CLI and an API prov
   }, LONG);
   afterAll(async () => { await w?.close(); await fakeB?.close(); }, LONG);
 
-  it('one branch is a turn on the API (the session engine), the other a subagent on the CLI; both finish; the receipt adds up', async () => {
-    const other = REAL ? 'claude-code' : 'alt';
+  it('one branch is a turn on the API (the session engine), the other a subagent on the Claude login; both finish; the receipt adds up', async () => {
+    const other = REAL ? 'claude-sub' : 'alt';
     w.script({ text: 'ALPHA', usage: tokens(900, 5) });
     fakeB?.push({ text: 'BRAVO', usage: tokens(700, 5) });
     const text = `${HEAD('two-engines', 0.4)}## split\nid: s\nnext: a\nnext: b\n\n${END}${phase('a', 'BRANCH-A: Reply with exactly the single word ALPHA and nothing else.')}${END}`
@@ -238,20 +236,19 @@ liveSuite('M2 row 1: two branches on two engines (the claude CLI and an API prov
     const sum = ta!.usd + tb!.usd;
     expect(near(sum, r.totalCostUsd)).toBe(true);
     expect(r.totalTurns).toBe(2);
-    if (REAL) expect(sameCost(ta!.usd, w.budget.spent)).toBe(true);      // only branch A is on a wire Reins counts itself
-    else expect(near(r.totalCostUsd, w.budget.spent)).toBe(true);        // dry: both branches are on a wire
+    expect(near(r.totalCostUsd, w.budget.spent)).toBe(true);             // both branches are on a wire Reins counts itself
     expect(w.budget.spent).toBeLessThan(0.4);
 
     const left = await noneLeft(base, 15_000);
     expect(namesOf(left)).toBe('none');
     note(w, {
-      row: `M2-1 two branches, two engines (${REAL ? 'API + claude CLI' : 'fake + fake'})`, pass: true,
+      row: `M2-1 two branches, two engines (${REAL ? 'API + Claude login' : 'fake + fake'})`, pass: true,
       counts: {
         trackStarted: 2, trackEnded: 2, aReply: JSON.stringify(aText.slice(0, 40)), bReply: JSON.stringify(bText.slice(0, 40)), aEndedText: JSON.stringify(aEnded.slice(0, 40)), bEndedText: JSON.stringify(bEnded.slice(0, 40)),
         trackAUsd: ta!.usd, trackBUsd: tb!.usd, sumUsd: Number(sum.toFixed(6)), totalCostUsd: r.totalCostUsd, totalTurns: r.totalTurns, budgetOwnCountUsd: Number(w.budget.spent.toFixed(6)),
         subagentStarted: JSON.stringify({ model: subStart.model, label: subStart.label }), runMs: ms, claudeProcessesLeft: namesOf(left),
       },
-      notes: [`the API branch's price: ${w.priceNote(MODEL)}`, REAL ? 'branch B (subagent step with model claude-code:claude-haiku-5-5) ran on the CLI; its dollars come from the CLI, not from a conversation file' : 'dry: branch B ran on a second fake provider'],
+      notes: [`the API branch's price: ${w.priceNote(MODEL)}`, REAL ? 'branch B (subagent step with model claude-sub:claude-haiku-5-5) ran on the Claude login through the loop' : 'dry: branch B ran on a second fake provider'],
     });
   }, LONG);
 });
@@ -267,14 +264,13 @@ liveSuite('M2 row 2: Stop with a tool approval open', { key: 'anthropic' }, () =
   afterAll(async () => { await w?.close(); }, LONG);
 
   it('the run ends stopped within seconds, the cards are closed and no process of ours is left', async () => {
-    // A network command: the claude CLI runs with acceptEdits, so a file write and a read-only command like Write-Output never ask; a web request does.
-    // The card is never answered, so nothing is sent.
+    // A network command. The card is never answered, so nothing is sent.
     const web = (x: string) => `Invoke-WebRequest -Uri https://example.com/${x} -UseBasicParsing`;
     const cmd = (x: string) => `Use the ${SHELL} tool to run exactly this command: ${web(x)}`;
     w.script({ ...call(SHELL, { command: web('a') }, 'toolu_a'), usage: tokens(900, 30) }, { ...call(SHELL, { command: web('b') }, 'toolu_b'), usage: tokens(900, 30) });
     const text = `${HEAD('stop-open', 0.4)}## split\nid: s\nnext: a\nnext: b\n\n${END}${phase('a', `BRANCH-A: ${cmd('a')}`)}${END}${phase('b', `BRANCH-B: ${cmd('b')}`)}${END}`;
-    // In real mode the branches run on the claude CLI (the session's engine); in dry mode on the fake wire.
-    const s = await w.session(REAL ? { engine: 'claude-code', model: MODEL } : {});
+    // In real mode the branches run on the Claude login (the session's provider); in dry mode on the fake wire.
+    const s = await w.session(REAL ? { engine: 'claude-sub', model: MODEL } : {});
     const yesButTools: Handler = (q) => (q.kind === 'trust' ? 'y' : q.kind === 'tool' ? undefined : q.kind === 'switch' ? 'n' : 'stop');
     const mark = await launch(w, s, 'stop-open', text);
     await w.pump(s, () => openQuestions(w.rows(s)).some((q) => q.kind === 'tool'), yesButTools, REAL ? 180_000 : 20_000);
@@ -296,9 +292,9 @@ liveSuite('M2 row 2: Stop with a tool approval open', { key: 'anthropic' }, () =
     expect(namesOf(left)).toBe('none');
     const closedBy = datas(w.rows(s), 'question_closed').map((d) => String(d.why ?? '')).filter(Boolean);
     note(w, {
-      row: `M2-2 Stop with a tool approval open (${REAL ? 'claude CLI' : 'fake'})`, pass: true,
+      row: `M2-2 Stop with a tool approval open (${REAL ? 'Claude login' : 'fake'})`, pass: true,
       counts: { toolCardsOpenAtStop: open.length, stopToEndMs: ms, runEnded: 'run_stopped', openQuestionsAfter: 0, newClaudeProcessesDuringRun: procsBefore.length, processesLeftAfter: namesOf(left), closedWhy: JSON.stringify([...new Set(closedBy)]) },
-      notes: [`${REAL ? 'the branches ran on the claude CLI engine (Haiku 5.5)' : 'dry: scripted tool calls on the fake wire'}`],
+      notes: [`${REAL ? 'the branches ran on the Claude login (Haiku 5.5)' : 'dry: scripted tool calls on the fake wire'}`],
     });
   }, LONG);
 });
@@ -392,7 +388,7 @@ function makeHome(baseUrl: string): Home {
   fs.mkdirSync(path.join(dir, 'mods', 'anthropic'), { recursive: true });
   fs.mkdirSync(proj, { recursive: true });
   const spec = PROVIDERS.anthropic;
-  const key = REAL ? process.env[spec.keyVar] || spec.shape() : spec.shape();   // on the CLI variant the API is never called: the made-up key only fills the manifest's variable
+  const key = REAL ? process.env[spec.keyVar] || spec.shape() : spec.shape();
   const m = JSON.parse(fs.readFileSync(path.join(CATALOG_DIR, 'anthropic', 'mod.json'), 'utf8')) as Record<string, any>;
   m.auth = { ...m.auth, keyEnv: [spec.keyVar] };
   delete m.catalog;
@@ -457,14 +453,13 @@ function convoCost(dir: string): number {
 }
 
 const STEPS = (name: string, usd: number) => {
-  // The CLI asks about a web request, not about Write-Output (acceptEdits and read-only commands pass by themselves).
-  const tool = (x: string) => `Use the ${SHELL} tool to run exactly this command: ${CLI4 ? `Invoke-WebRequest -Uri https://example.com/${x} -UseBasicParsing | Select-Object -ExpandProperty StatusCode` : `Write-Output ${x}`}`;
+  const tool = (x: string) => `Use the ${SHELL} tool to run exactly this command: Write-Output ${x}`;
   return `${HEAD(name, usd)}## split\nid: s\nnext: a1\nnext: b1\n\n${END}`
     + phase('a1', 'BRANCH-A step one: reply with exactly A1-DONE and nothing else.') + phase('a2', `BRANCH-A step two: ${tool('a2-done')}`) + END
     + phase('b1', 'BRANCH-B step one: reply with exactly B1-DONE and nothing else.') + phase('b2', `BRANCH-B step two: ${tool('b2-done')}`) + END;
 };
 
-describe.skipIf(!fs.existsSync(DIST_CLI) || (REAL && !CLI4 && !process.env[PROVIDERS.anthropic.keyVar]))('M2 row 4: restore mid-split after the server process was killed', () => {
+describe.skipIf(!fs.existsSync(DIST_CLI) || (REAL && !process.env[PROVIDERS.anthropic.keyVar]))('M2 row 4: restore mid-split after the server process was killed', () => {
   const homes: Home[] = [];
   const children: Child[] = [];
   const fakes: Array<{ close(): Promise<unknown> }> = [];
@@ -488,14 +483,11 @@ describe.skipIf(!fs.existsSync(DIST_CLI) || (REAL && !CLI4 && !process.env[PROVI
 
   /** Starts a server, a session and the split run, waits until both branches have a tool card open (in flight), and kills the process. */
   async function toTheKill(h: Home, fakesOf: Awaited<ReturnType<typeof providers>>, name: string) {
-    const base = baselineOf();
     const c1 = await startChild(h);
     children.push(c1);
-    if (!CLI4) {
-      const consent = await api(c1, 'POST', '/api/mods/anthropic/consent', { origin: new URL(REAL ? 'https://api.anthropic.com' : fakesOf.url).origin });
-      expect(consent.status).toBe(200);
-    }
-    const made = await api(c1, 'POST', '/api/sessions', { cwd: h.proj, engine: CLI4 ? 'claude-code' : 'anthropic', model: MODEL });
+    const consent = await api(c1, 'POST', '/api/mods/anthropic/consent', { origin: new URL(REAL ? 'https://api.anthropic.com' : fakesOf.url).origin });
+    expect(consent.status).toBe(200);
+    const made = await api(c1, 'POST', '/api/sessions', { cwd: h.proj, engine: 'anthropic', model: MODEL });
     expect(made.status).toBe(200);
     const sid = made.json.id as string;
     fs.writeFileSync(path.join(h.proj, `${name}.reins.md`), STEPS(name, 0.4));
@@ -504,19 +496,11 @@ describe.skipIf(!fs.existsSync(DIST_CLI) || (REAL && !CLI4 && !process.env[PROVI
     const rows = await pumpChild(c1, sid, (r) => ['a1', 'b1'].every((k) => openQuestions(r).some((q) => q.kind === 'tool' && q.owner === k)), trustAndTools, REAL ? 240_000 : 20_000);
     const rid = rows.find((r) => r.runId)!.runId!;
     const before = { rows, turnEnded: datas(rows, 'turn_ended'), cost: convoCost(h.dir) };
-    // A hard kill: no clean close, no detach. With the API only the server is killed (nothing else was started); on the CLI variant ONLY the server
-    // process is killed, not its tree, so what the claude processes do when their server dies shows, and is then cleaned up here.
-    if (CLI4) hardKill(c1.proc.pid, false); else killTree(c1);
+    // A hard kill: no clean close, no detach. Only the server is killed (nothing else was started).
+    killTree(c1);
     await c1.dead;
     expect(isLive(c1)).toBe(false);
-    let orphans = 'n/a';
-    if (CLI4) {
-      await sleep(5000);
-      const left = leftovers(base);
-      orphans = namesOf(left);
-      for (const p of left) hardKill(p.pid, true);
-    }
-    return { sid, rid, before, orphans };
+    return { sid, rid, before };
   }
 
   it('the finished steps are not run again, nothing is billed twice, and the run finishes', async () => {
@@ -561,8 +545,7 @@ describe.skipIf(!fs.existsSync(DIST_CLI) || (REAL && !CLI4 && !process.env[PROVI
     // is not below it by more than the calls that were cut off by the kill and so never ended a turn.
     const receipt = rows.find((r) => r.type === 'receipt' && r.runId === k.rid)!.data as any;
     const eachTurn = datas(rows, 'turn_ended').reduce((a, d) => a + Number(d.cost ?? 0), 0);
-    // The CLI variant has no conversation files of Reins's own to count: its check is the turns, the receipt and the track rows against each other.
-    const own = CLI4 ? eachTurn : convoCost(h.dir);
+    const own = convoCost(h.dir);
     expect(near(receipt.totalCostUsd, eachTurn)).toBe(true);
     expect(receipt.totalCostUsd).toBeLessThanOrEqual(own + NEAR);
     const lost = own - receipt.totalCostUsd;
@@ -573,14 +556,13 @@ describe.skipIf(!fs.existsSync(DIST_CLI) || (REAL && !CLI4 && !process.env[PROVI
     const swept = sweep(h.root, h.key, [{ name: 'server output 1', text: children[0]!.out.join('') }, { name: 'server output 2', text: c2.out.join('') }]);
     expect(swept.hits).toEqual([]);
     record({
-      row: `M2-4a restore mid-split after a hard server kill (${CLI4 ? 'CLI VARIANT: Haiku 5.5 on the claude CLI, not the API' : REAL ? 'Haiku 5.5 on the API' : 'fake'})`, model: MODEL, pass: true, cost: own, swept,
+      row: `M2-4a restore mid-split after a hard server kill (${REAL ? 'Haiku 5.5 on the API' : 'fake'})`, model: MODEL, pass: true, cost: own, swept,
       counts: {
-        claudeProcessesLeftByTheKill: k.orphans,
         finishedBeforeKill: JSON.stringify(stepsBefore), costBeforeKillUsd: Number(k.before.cost.toFixed(6)), stepsAnswered: JSON.stringify(turns.sort()),
         trackStarted: 2, trackEnded: 2, requestsAfterResume: REAL ? 'n/a' : sentAfter, resumeToEndMs: ms,
         receiptTotalUsd: receipt.totalCostUsd, sumOfTurnCostsUsd: Number(eachTurn.toFixed(6)), ownCountUsd: Number(own.toFixed(6)), cutOffCallsUsd: Number(lost.toFixed(6)), trackUsd: JSON.stringify((receipt.tracks ?? []).map((t: any) => [t.key, t.usd])),
       },
-      notes: [`the server was killed with taskkill /F${CLI4 ? ' (the server process only; leftovers were then killed by the test)' : ' /T'} while both branches had a tool card open; the second process was started on the same home and the run resumed through POST /resume`],
+      notes: [`the server was killed with taskkill /F /T while both branches had a tool card open; the second process was started on the same home and the run resumed through POST /resume`],
     }, { secrets: [h.key], ...(EVIDENCE ? { file: EVIDENCE } : {}) });
   }, LONG);
 
@@ -619,7 +601,7 @@ describe.skipIf(!fs.existsSync(DIST_CLI) || (REAL && !CLI4 && !process.env[PROVI
     const end = await pumpChild(c2, k.sid, (r) => r.some((x) => x.type === 'run_stopped' && x.runId === k.rid), () => 'stop', 60_000);
     expect(end.some((r) => r.type === 'run_stopped')).toBe(true);
     record({
-      row: `M2-4b restore after the mod's version changed (${CLI4 ? 'CLI VARIANT: claude CLI, not the API' : REAL ? 'API' : 'fake'})`, model: MODEL, pass: true, cost: convoCost(h.dir),
+      row: `M2-4b restore after the mod's version changed (${REAL ? 'API' : 'fake'})`, model: MODEL, pass: true, cost: convoCost(h.dir),
       counts: { pausedWith: JSON.stringify(text.slice(0, 160)), questionKind: q?.kind ?? 'none', turnsBeforeKill: turnsBefore, turnsRunAfterResume: 0, requestsToProviderAfterResume: REAL ? 'n/a' : sent() - sentBefore, endedBy: 'Stop' },
       notes: ['production wiring: the second process was `reins serve` from dist/cli.js (cli.ts -> serve.ts -> server.ts deps.kinds = kindVersions(mods)); mod.json version 1.0.0 -> 1.0.1 and the trust file rewritten'],
     }, { secrets: [h.key], ...(EVIDENCE ? { file: EVIDENCE } : {}) });

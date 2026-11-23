@@ -1,63 +1,65 @@
 // W5 V1c (spec 13.3, 8.1, 8.2): a tool question says what the tool would do in plain words with the JSON under Details, a long command opens Details by itself,
-// and a tool group lists plain lines. Headless Chromium, the built app, a real server and the fake engine.
+// and a tool group lists plain lines. Headless Chromium, the built app, a real server and the real loop on the fake Messages server.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { startServer, type Server } from '../src/server.js';
-import { openStore, type Store } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
-import { PROBE, tmpDir, request, cleanup, idleMachine } from './http-helpers.js';
+import type { Server } from '../src/server.js';
+import { browserLoop } from './browser-loop.js';
+import type { LoopTurn } from './helpers.js';
+import { tmpDir, request, cleanup } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const SHOTS = path.resolve(fileURLToPath(new URL('../../../spike/tmp/w5-v1c/', import.meta.url)));
-const APPROVAL = { fixture: 'claude-2.1.281-approval-allow-hold.jsonl', approve: true };
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
 const T = 180_000;
 const W = 15_000;
 
 describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
   let browser: Browser | undefined;
   let srv: Server | undefined;
-  let store: Store | undefined;
-  let base = '';
+  let close: (() => Promise<void>) | undefined;
   afterAll(async () => {
     await browser?.close();
-    await srv?.close();
-    store?.close();
+    await close?.();
     await cleanup();
-    if (base) fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }, T);
 
   it('the question headline is plain and the JSON is under Details; a long path opens Details by itself; the tool group lists plain lines', async () => {
     fs.mkdirSync(SHOTS, { recursive: true });
-    const fake = fakeSetup([APPROVAL, TURNS]);   // each chat has its own fake process, so each chat's first turn is the approval turn
-    base = fake.base;
-    // project folders whose paths make the recorded Edit's file over 120 characters (the words cut it) and over 200 (the prompt line is long, Details opens)
+    // The loop asks before a write only outside the project folder, so each chat reads a file in its own folder, then edits one elsewhere (the question).
+    // The edited files sit in folders whose paths are over 120 characters (the words cut it) and over 200 (the prompt line is long, Details opens).
+    const base = tmpDir();
     const folderOf = (file: number) => {
       const seg = Math.floor((file - base.length - '/src/upload.mjs'.length - 3) / 2);
       const dir = path.join(base, 'd'.repeat(seg), 'e'.repeat(seg));
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'src', 'upload.mjs'), 'one\n');
       return dir;
     };
+    const short = tmpDir();
+    fs.mkdirSync(path.join(short, 'src'));
+    fs.writeFileSync(path.join(short, 'src', 'upload.mjs'), 'one\n');
     const mid = folderOf(150);
     const deep = folderOf(215);
     expect(path.join(mid, 'src', 'upload.mjs').length).toBeGreaterThan(120);
     expect(path.join(deep, 'src', 'upload.mjs').length).toBeGreaterThan(200);
     expect(path.join(deep, 'src', 'upload.mjs').length).toBeLessThan(255);   // Windows refuses a path of 260
-    store = openStore(':memory:');
-    srv = await startServer({
-      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine,
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
-    });
-    const idA = (await request(srv, 'POST', '/api/sessions', { body: { cwd: fake.dir } })).json.id as string;
-    const idM = (await request(srv, 'POST', '/api/sessions', { body: { cwd: mid } })).json.id as string;
-    const idB = (await request(srv, 'POST', '/api/sessions', { body: { cwd: deep } })).json.id as string;
+    const projects = [tmpDir(), tmpDir(), tmpDir()];
+    const notes = projects.map((p) => path.join(p, 'notes.txt'));
+    for (const n of notes) fs.writeFileSync(n, 'notes\n');
+    const edited = [short, mid, deep].map((d) => path.join(d, 'src', 'upload.mjs'));
+    const w = await browserLoop(projects.map((_, i): LoopTurn => ({
+      on: `change upload ${'AMB'[i]}`,
+      tools: [{ name: 'Read', input: { file_path: notes[i] } }, { name: 'Edit', input: { file_path: edited[i], old_string: 'one', new_string: 'two' } }],
+    })), { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog') } });
+    close = w.close;
+    srv = w.srv;
+    const idA = (await request(srv, 'POST', '/api/sessions', { body: { cwd: projects[0] } })).json.id as string;
+    const idM = (await request(srv, 'POST', '/api/sessions', { body: { cwd: projects[1] } })).json.id as string;
+    const idB = (await request(srv, 'POST', '/api/sessions', { body: { cwd: projects[2] } })).json.id as string;
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
     page.setDefaultTimeout(W);
@@ -81,10 +83,10 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
 
     // 1. a short path: the headline says what the edit would do, the JSON is behind Details, closed
     await open(idA);
-    await box.fill('change upload');
+    await box.fill('change upload A');
     await box.press('Enter');
     await tool.waitFor();
-    const file = path.join(fake.dir, 'src', 'upload.mjs');   // the recorded Edit names src/upload.mjs under the chat's folder
+    const file = edited[0]!;   // the Edit names src/upload.mjs in a folder other than the chat's
     expect(await tool.locator('.qprompt').first().innerText()).toBe(`Change the file ${file}`);
     const details = tool.locator('details.qdetails');
     expect(await opened(details)).toBe(false);
@@ -109,7 +111,7 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
     await edit.waitFor();
     expect(await edit.locator('summary .sx-plain').innerText()).toBe(`Change the file ${file}`);
     const read = fold.locator('details.tool', { has: page.locator('summary b', { hasText: /^Read$/ }) });
-    expect(await read.locator('summary .sx-plain').innerText()).toBe(`Read the file ${file}`);   // no table line for Read: the loop tool's own plain words
+    expect(await read.locator('summary .sx-plain').innerText()).toBe(`Read the file ${notes[0]}`);   // no table line for Read: the loop tool's own plain words
     await edit.locator('summary').click();
     const inner = edit.locator('details.sx-detail');
     expect(await opened(inner)).toBe(false);
@@ -121,7 +123,7 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
 
     // 3a. a path of 121 to 200 characters: the words are cut and say "see Details" (looked at in the screenshot: Details stays closed, as `long` follows the 200 character rule)
     await open(idM);
-    await box.fill('change upload');
+    await box.fill('change upload M');
     await box.press('Enter');
     await tool.waitFor();
     expect(await tool.locator('.qprompt').first().innerText()).toMatch(/^Change the file .+ \(\d+ more characters, see Details\)$/);
@@ -131,13 +133,13 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
 
     // 3b. a path over 200 characters: the headline ends with "(N more characters, see Details)" and Details is open by itself
     await open(idB);
-    await box.fill('change upload');
+    await box.fill('change upload B');
     await box.press('Enter');
     await tool.waitFor();
     const long = await tool.locator('.qprompt').first().innerText();
     expect(long).toMatch(/^Change the file .+ \(\d+ more characters, see Details\)$/);
     expect(await opened(tool.locator('details.qdetails'))).toBe(true);
-    expect(JSON.parse(await tool.locator('pre.qdetail').innerText()).file_path).toBe(path.join(deep, 'src', 'upload.mjs'));
+    expect(JSON.parse(await tool.locator('pre.qdetail').innerText()).file_path).toBe(edited[2]);
     await shot('05-long-opens-details');
     await tool.getByRole('button', { name: 'Allow', exact: true }).click();
     await idle();

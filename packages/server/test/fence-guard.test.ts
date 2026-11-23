@@ -25,7 +25,7 @@ function chat(probe: Array<[string, string]>) {
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
   const seen: Array<string | null> = [];
   const s = openSession({
-    store, folderTrust: t.folderTrust, dir: tmp(),
+    store, dir: tmp(),
     makeEngine: (o) => {
       const e = t.makeEngine(o);
       const open = e.open.bind(e);

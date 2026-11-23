@@ -1,24 +1,20 @@
 // The Phase 3c smoke test (plan 15e 3c.12): the built app in headless Chromium against a real server,
-// with fake-claude behind the real claudeEngine and a fake folder picker.
+// with the real loop on the fake Messages server and a fake folder picker.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { startServer, type Server } from '../src/server.js';
-import { openStore, type Store } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
-import { PROBE, tmpDir, cleanup } from './http-helpers.js';
+import type { Server } from '../src/server.js';
+import { browserLoop } from './browser-loop.js';
+import type { LoopTurn } from './helpers.js';
+import { tmpDir, cleanup } from './http-helpers.js';
 import { toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
-const APPROVAL = 'claude-2.1.281-approval-allow-hold.jsonl';
-const MARKER = 'claude-2.1.281-card-marker-hook.jsonl';
 const T = 120_000;
 const W = 15_000;
 
@@ -32,29 +28,37 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
 
   let browser: Browser | undefined;
   let srv: Server | undefined;
-  let store: Store | undefined;
+  let close: (() => Promise<void>) | undefined;
+  const extra: Array<() => Promise<unknown>> = [];
   afterAll(async () => {
     await browser?.close();
-    await srv?.close();
-    store?.close();
+    await close?.();
+    for (const f of extra) await f();
     await cleanup();
   }, T);
 
   it('drives the whole app in a browser', async () => {
-    const fake = fakeSetup([TURNS, { fixture: APPROVAL, approve: true }, TURNS, { fixture: MARKER, delayMs: 150 }]);
-    const folderA = fake.dir;
+    // The loop asks before an edit only outside the project folder: the chat reads a file of its own folder, then edits one elsewhere (the question to deny).
+    const elsewhere = path.join(tmpDir(), 'upload.mjs');
+    fs.writeFileSync(elsewhere, 'one\n');
     const folderB = tmpDir();
-    const folders = [folderA, folderB];
+    const folders = [folderB];   // the chooser answers folder A (the chat's own folder, once it is known) and then this one
     let choose: () => void = () => {};   // the first chooser stays open until the test chooses, like the computer's own window
     const chooser = [{ promise: new Promise<void>((resolve) => { choose = resolve; }) }];
-    store = openStore(':memory:');
-    srv = await startServer({
-      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), // no catalog: a fresh home would show the first-run chooser instead of the app
-      probe: async () => PROBE,
-      pickFolder: async () => { await chooser.shift()?.promise; return folders.shift() ?? null; },
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
-    });
+    const read = { name: 'Read', input: { file_path: 'upload.mjs' } };
+    const w = await browserLoop([
+      { on: 'what does upload.mjs do?', text: 'ONE' },
+      { on: 'change upload', tools: [read, { name: 'Edit', input: { file_path: elsewhere, old_string: 'one', new_string: 'two' } }], text: 'ONE' },
+      { on: 'ship it', text: 'ONE' },
+      { tools: [read, read, read], delayMs: 150, text: 'ONE' },   // the steer 'End your answer with PINEAPPLE.' lands in the middle of it, so no `on`
+      { on: 'hello from b', text: 'ONE' },
+      ...Array.from({ length: 6 }, (): LoopTurn => ({ text: 'ONE' })),   // last, untagged: the new playbook's phases
+    ], { claudeSub: 'key', server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), pickFolder: async () => { await chooser.shift()?.promise; return folders.shift() ?? null; } } }); // no catalog: a fresh home would show the first-run chooser instead of the app
+    close = w.close;
+    srv = w.srv;
+    const folderA = w.cwd;
+    fs.writeFileSync(path.join(folderA, 'upload.mjs'), 'one\n');
+    folders.unshift(folderA);
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
     page.setDefaultTimeout(W);
@@ -569,6 +573,36 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await log.getByText('delivered during the reply').waitFor();
     expect(page.url()).not.toContain('token');
 
+    expect(errors).toEqual([]);
+  }, T);
+
+  it('no Claude login: the status bar shows the words and a Log in button, and a sent message gets the chat line with the button', async () => {
+    const NO_LOGIN = 'Not logged in to Claude. Log in: Settings > Providers, or reins login.';   // `noKeyWords` for the shipped Claude provider (no-login.test.ts)
+    const w = await browserLoop([{ text: 'must not be asked' }], { claudeSub: 'none', server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog') } });
+    extra.push(w.close);
+    const id = (await (await fetch(new URL('/api/sessions', w.srv.url), { method: 'POST', headers: { Authorization: `Bearer ${w.srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: w.cwd }) })).json() as { id: string }).id;
+    browser ??= await chromium.launch();
+    const page: Page = await (await browser.newContext()).newPage();
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(w.srv.url);
+    await page.getByRole('navigation', { name: 'Views' }).waitFor();
+    await page.evaluate(`location.hash = 's=${id}&v=sessions'`);
+    await page.reload();
+    const box = page.getByRole('textbox', { name: 'Message' });
+    await box.waitFor();
+    // the status bar: the words and the button
+    const bar = page.locator('.statusbar').getByRole('alert').filter({ hasText: NO_LOGIN });
+    await bar.waitFor();
+    await bar.getByRole('button', { name: 'Log in', exact: true }).waitFor();
+    // a message: one line in the chat with the button, and nothing sent to the provider
+    await box.fill('hello');
+    await box.press('Enter');
+    const line = page.locator('.row.bad', { hasText: NO_LOGIN });
+    await line.waitFor();
+    await line.getByRole('button', { name: 'Log in', exact: true }).waitFor();
+    expect(w.fake.requests.filter((r) => r.path.endsWith('/v1/messages'))).toEqual([]);
     expect(errors).toEqual([]);
   }, T);
 });

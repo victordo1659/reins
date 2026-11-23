@@ -6,7 +6,7 @@ import type { CatalogModel } from '../src/catalog.js';
 import { providerViews, startMods } from '../src/engines.js';
 import { SETTINGS, contextSize, contextWindow, detachedRuns, priceFor, stillOverAfterCompaction, readSetting, readJobSettings, switchEstimate, switchCheck } from '../src/settings.js';
 import { openStore, type LogRow } from '../src/store.js';
-import { boot, cleanup } from './http-helpers.js';
+import { bootLoop, cleanup } from './http-helpers.js';
 import { usePack } from './pack-helper.js';
 
 let seq = 0;
@@ -210,7 +210,7 @@ describe('priceFor', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-settings-'));
     const mods = await startMods({ dir, env: {} });
     try {
-      const claude = providerViews(mods).find((p) => p.id === 'claude-code')!;
+      const claude = providerViews(mods).find((p) => p.id === 'claude-sub')!;
       expect(claude.price).toBeUndefined();
       const pin = JSON.parse(fs.readFileSync(path.join(__dirname, 'golden-p', 'state.json'), 'utf8')).prices as Record<string, unknown>;
       for (const m of ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1']) expect(priceFor(claude, [], m, 10_000)).toEqual(pin[m]);
@@ -348,7 +348,7 @@ describe('engine.allowTools through the restore settings route (W15)', () => {
   usePack();
   afterEach(cleanup);
   it('GET has [], PUT takes names and refuses non-arrays and non-string items; an unknown key gets the new words', async () => {
-    const w = await boot([]);
+    const w = await bootLoop([]);
     const put = (key: string, value: unknown) => w.api('PUT', '/api/restore/settings', { body: { key, value } });
     expect((await w.api('GET', '/api/restore/settings')).json['engine.allowTools']).toEqual([]);
     expect((await put('engine.allowTools', 'Workflow')).status).toBe(400);

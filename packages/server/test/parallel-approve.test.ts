@@ -6,7 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkBody, parallelSeam } from '../src/parallel.js';
 import { openStore } from '../src/store.js';
-import { boot, cleanup, tmpDir, type World } from './http-helpers.js';
+import { bootLoop, cleanup, tmpDir, type LoopWorld } from './http-helpers.js';
 
 afterEach(cleanup);
 
@@ -22,7 +22,7 @@ function folders(...names: string[]) {
   const dirs = names.map((n) => { const d = path.join(root, n); fs.mkdirSync(d); return d; });
   return { base: root, repo, dirs };
 }
-const make = (w: World, f: ReturnType<typeof folders>, names: string[], extra: Record<string, unknown> = {}) =>
+const make = (w: LoopWorld, f: ReturnType<typeof folders>, names: string[], extra: Record<string, unknown> = {}) =>
   w.api('POST', '/api/parallel', { body: { title: 'Run', repo: f.repo, tasks: names.map((name, i) => ({ name, dir: f.dirs[i] })), ...extra } });
 
 describe('parallel approve (M7 T3)', () => {
@@ -64,13 +64,13 @@ describe('parallel approve (M7 T3)', () => {
   });
 
   it('the route stores approve fence, and refuses another word before any session exists', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const f = folders('a');
     const ok = await make(w, f, ['a'], { approve: 'fence' });
     expect(ok.status).toBe(200);
     expect((await w.api('GET', '/api/parallel')).json.runs[0].approve).toBe('fence');
     const g = folders('b');
-    const w2 = await boot();
+    const w2 = await bootLoop();
     const bad = await make(w2, g, ['b'], { approve: 'yes' });
     expect(bad.status).toBe(400);
     expect(bad.json.error).toBe(WORDS);

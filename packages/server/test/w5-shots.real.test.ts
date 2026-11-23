@@ -1,6 +1,6 @@
 // W5 V1d: screenshots of the front door, start panel, job card, restore, plain tool words, chat draft, model picker, settings and memory for the
 // orchestrator to look at. Off unless REINS_SHOTS=1 (and the app is built). Saves spike/tmp/w5-shots/<name>.png (1280x800) from the built app against
-// real servers, a real temp project, real git and the fake engine. Every state is reached by clicks; the waits are selectors and expect.poll.
+// real servers, a real temp project, real git and the real loop over the fake Messages server. Every state is reached by clicks; the waits are selectors and expect.poll.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,13 +8,13 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import { startMods } from '../src/engines.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import type { Mods } from '../src/mods/types.js';
+import { fakeLoop } from './fake-loop.js';
 import { startFakeProvider } from './fake-provider.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
+import type { LoopTurn } from './helpers.js';
 import { PROBE, tmpDir, request, cleanup, idleMachine } from './http-helpers.js';
 import { fakeMemory } from './memory-fake.js';
 
@@ -26,10 +26,11 @@ const skip = process.env.REINS_SHOTS !== '1' || !fs.existsSync(path.join(APP, 'i
 const T = 300_000;
 const W = 15_000;
 const VIEW = { width: 1280, height: 800 };
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
-const APPROVAL = { fixture: 'claude-2.1.281-approval-allow-hold.jsonl', approve: true };
+// A turn whose one tool asks the user first (a write under the default policy), then answers.
+const WRITES = (file: string): LoopTurn => ({ tools: [{ name: 'Write', input: { file_path: file, content: 'x\n' } }], text: 'done' });
+const PLAIN: LoopTurn[] = Array.from({ length: 12 }, () => ({}));
 const CREATES = '.fake-notes';
-const NO_AI = { ...PROBE, installed: false, loggedIn: false, problems: ['The AI program was not found on this computer.'] };
+const NO_AI = { ...PROBE, installed: false, loggedIn: false, problems: ['Not logged in to Claude. Log in: Settings > Providers, or reins login.'] };
 const SHOTS = [
   '01-front-door', '02-front-door-recent-no-ai', '03-start-panel', '03b-start-panel-check-saved', '04-composer-template-chip', '05-tool-question-short',
   '06-tool-question-long', '07-tool-group', '08-job-card-passed', '09-job-card-skipped', '10-restore-preview', '11-restored', '12-changes-job-picker',
@@ -67,16 +68,17 @@ describe.skipIf(skip)('W5 shots', () => {
     };
     return { page, errors, bad, shoot, gotoChat };
   }
-  const fakeServer = async (fake: ReturnType<typeof fakeSetup>, o: { memory?: ReturnType<typeof fakeMemory>; probe?: typeof PROBE } = {}) => {
+  /** A server whose sessions run the real loop on the fake Messages server (`loop.fake`); `turns` are queued on it. */
+  const fakeServer = async (turns: LoopTurn[], o: { memory?: ReturnType<typeof fakeMemory>; probe?: typeof PROBE } = {}) => {
     const store: Store = openStore(':memory:');
+    const home = tmpDir();
+    const loop = await fakeLoop({ dir: home, store, env: process.env, turns });
     const srv: Server = await startServer({
-      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => o.probe ?? PROBE, machine: idleMachine,
-      ...(o.memory ? { memory: o.memory.factory } : {}),
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
+      store, dir: home, appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => o.probe ?? PROBE, machine: idleMachine,
+      ...(o.memory ? { memory: o.memory.factory } : {}), mods: loop.mods, makeEngine: loop.makeEngine,
     });
-    closers.push(async () => { await srv.close(); store.close(); fs.rmSync(fake.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
-    return { store, srv };
+    closers.push(async () => { await srv.close(); await loop.close(); store.close(); });
+    return { store, srv, loop };
   };
   const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, stdio: 'pipe' });
   const idle = (page: Page) => page.locator('.statusbar [data-status="idle"]').waitFor();
@@ -90,16 +92,16 @@ describe.skipIf(skip)('W5 shots', () => {
 
   it('front door on a fresh home, then with recent folders and no AI ready', async () => {
     fs.mkdirSync(OUT, { recursive: true });
-    const a = await fakeServer(fakeSetup([]));
+    const a = await fakeServer([]);
     const p = await pageOf();
     await p.page.goto(a.srv.url);
     const door = p.page.getByRole('main', { name: 'Front door' });
     await door.getByRole('button', { name: 'Open a project folder' }).waitFor();
     await p.shoot('01-front-door');
 
-    const fake = fakeSetup([]);
-    const b = await fakeServer(fake, { probe: NO_AI });
-    const folders = ['shop-api', 'blog-site', 'notes-app'].map((n) => { const d = path.join(fake.base, n); fs.mkdirSync(d); return d; });
+    const b = await fakeServer([], { probe: NO_AI });
+    const base = tmpDir();
+    const folders = ['shop-api', 'blog-site', 'notes-app'].map((n) => { const d = path.join(base, n); fs.mkdirSync(d); return d; });
     for (const cwd of [...folders, folders[0]!]) expect((await request(b.srv, 'POST', '/api/sessions', { body: { cwd } })).status).toBe(200);
     const q = await pageOf();
     await q.page.goto(b.srv.url);
@@ -127,9 +129,8 @@ describe.skipIf(skip)('W5 shots', () => {
     const mods: Mods = await startMods({ dir, env: {} });
     const store: Store = openStore(':memory:');
     const srv: Server = await startServer({
-      store, dir, appDir: APP, mods, env: {}, catalogDir, probe: async (id) => (id === 'claude-code' ? NO_AI : PROBE), machine: idleMachine,
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
+      store, dir, appDir: APP, mods, env: {}, catalogDir, probe: async (id) => (id === 'claude-sub' ? NO_AI : PROBE), machine: idleMachine,
+      makeEngine: () => { throw new Error('this shot starts no engine'); },
     });
     closers.push(async () => { await srv.close(); store.close(); mods.dispose(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
     const installed = await request(srv, 'POST', '/api/mods/install', { body: { ids: ['alpha'] } });
@@ -156,8 +157,7 @@ describe.skipIf(skip)('W5 shots', () => {
   }, T);
 
   it('tool questions and the tool group in plain words', async () => {
-    const fake = fakeSetup([APPROVAL, TURNS]);
-    const { base } = fake;
+    const base = tmpDir();
     const folderOf = (file: number) => {
       const seg = Math.floor((file - base.length - '/src/upload.mjs'.length - 3) / 2);
       const dir = path.join(base, 'd'.repeat(seg), 'e'.repeat(seg));
@@ -165,8 +165,9 @@ describe.skipIf(skip)('W5 shots', () => {
       return dir;
     };
     const deep = folderOf(215);
-    const w = await fakeServer(fake);
-    const idA = (await request(w.srv, 'POST', '/api/sessions', { body: { cwd: fake.dir } })).json.id as string;
+    const shortDir = tmpDir();
+    const w = await fakeServer([WRITES(path.join(shortDir, 'src', 'upload.mjs')), WRITES(path.join(deep, 'src', 'upload.mjs'))]);
+    const idA = (await request(w.srv, 'POST', '/api/sessions', { body: { cwd: shortDir } })).json.id as string;
     const idB = (await request(w.srv, 'POST', '/api/sessions', { body: { cwd: deep } })).json.id as string;
     const p = await pageOf();
     const { page } = p;
@@ -199,14 +200,14 @@ describe.skipIf(skip)('W5 shots', () => {
 
   it('start panel, job cards, restore, changes, chat draft, model picker, settings, memory and the board', async () => {
     // a project in a real git repo with a test script; ignored.log is ignored and was there before the first job
-    const fake = fakeSetup([TURNS, TURNS, TURNS, TURNS, TURNS, TURNS], 10, {
-      when: [
-        { has: 'fix the discount', write: [{ file: 'cart.js', text: 'export const total = (a) => a * 0.9;\n' }, { file: 'cart.test.js', text: 'test\n' }, { file: '.gitignore', text: '' }] },
-        { has: 'tweak it', write: { file: 'tweak.txt', text: 'x\n' } },
-        { has: 'change the check', write: { file: 'package.json', text: JSON.stringify({ name: 'blog', scripts: { test: 'node -e 1' } }) } },
-      ],
-    });
-    const dir = fake.dir;
+    const write = (file_path: string, content: string) => ({ name: 'Write', input: { file_path, content } });
+    const turns: LoopTurn[] = [
+      { on: 'fix the discount', tools: [write('cart.js', 'export const total = (a) => a * 0.9;\n'), write('cart.test.js', 'test\n'), write('.gitignore', '')], text: 'done' },
+      { on: 'tweak it', tools: [write('tweak.txt', 'x\n')], text: 'done' },
+      { on: 'change the check', tools: [write('package.json', JSON.stringify({ name: 'blog', scripts: { test: 'node -e 1' } }))], text: 'done' },
+      ...PLAIN,
+    ];
+    const dir = tmpDir();
     const disk = (f: string) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8') : undefined);
     const files: Record<string, string> = { 'package.json': JSON.stringify({ name: 'shop', scripts: { test: 'node -e 0' } }), 'cart.js': 'export const total = (a) => a;\n', '.gitignore': 'ignored.log\n', 'ignored.log': 'kept\n' };
     for (const [f, t] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), t);
@@ -214,8 +215,8 @@ describe.skipIf(skip)('W5 shots', () => {
     git(dir, 'add', 'package.json', 'cart.js', '.gitignore');
     git(dir, 'commit', '-q', '-m', 'start');
     const mem = fakeMemory({ creates: CREATES, store: (cwd) => `store-of-${cwd}` });
-    const w = await fakeServer(fake, { memory: mem });
-    const id = (await request(w.srv, 'POST', '/api/sessions', { body: { cwd: dir } })).json.id as string;
+    const w = await fakeServer(turns, { memory: mem });
+    const id = (await request(w.srv, 'POST', '/api/sessions', { body: { cwd: dir, autoApprove: true } })).json.id as string;
     const p = await pageOf();
     const { page } = p;
     const box = page.getByRole('textbox', { name: 'Message' });
@@ -349,7 +350,7 @@ describe.skipIf(skip)('W5 shots', () => {
     // 09: a project whose check pin moves during the job: the card says the check was skipped and offers Run it
     const other = tmpDir();
     fs.writeFileSync(path.join(other, 'package.json'), JSON.stringify({ name: 'blog', scripts: { test: 'node -e 0' } }));
-    const id2 = (await request(w.srv, 'POST', '/api/sessions', { body: { cwd: other } })).json.id as string;
+    const id2 = (await request(w.srv, 'POST', '/api/sessions', { body: { cwd: other, autoApprove: true } })).json.id as string;
     expect((await request(w.srv, 'PUT', '/api/check', { body: { cwd: other, command: 'npm test' } })).status).toBe(200);
     await p.gotoChat(w.srv, id2);
     await box.fill('change the check');

@@ -21,7 +21,7 @@ import { commandsOf, hashCommands } from '../../src/trust.js';
 import { startFakeProvider } from '../fake-provider.js';
 import { openQuestions, request } from '../http-helpers.js';
 import {
-  LONG, MODE, PROVIDERS, SHELL, allowAll, asText, call, conversationLines, costOf, liveSuite, rawUsage, record, sameCost, sleep, startWorld, sweep, tokens,
+  LONG, MODE, PROVIDERS, SHELL, allowAll, asText, call, conversationLines, costOf, liveSuite, rawUsage, record, sleep, startWorld, sweep, tokens,
   type Handler, type SweepResult, type World,
 } from './live-harness.js';
 
@@ -33,7 +33,7 @@ const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
 const DIST_CLI = path.join(REPO, 'packages', 'server', 'dist', 'cli.js');
 /** Real runs are written to the file of this milestone; dry runs have the harness's own file, so a rehearsal never reads as evidence. */
 const EVIDENCE = REAL ? path.join(REPO, 'docs', 'plan', 'm3-real-checks.md') : undefined;
-/** The most any one row may cost by the Budget's own count (the claude CLI's dollars are on the receipt, never in this count). All six rows together stay under US$0.60. */
+/** The most any one row may cost by the Budget's own count (every provider's dollars are in this count). All six rows together stay under US$0.60. */
 const CAPS = { fork: 0.12, failed: 0.05, inline: 0.08, own: 0.08, envelope: 0.05, kill: 0.12 };
 
 const HEAD = (name: string, usd?: number) => `---\nreins: 1\nname: ${name}\nbudget: { turns: 40, minutes: 15${usd === undefined ? '' : `, usd: ${usd}`} }\nalways: []\n---\n\n`;
@@ -148,9 +148,9 @@ const convoText = (w: World, id: string): string => {
   return engine ? JSON.stringify(conversationLines(w.dir, engine)) : '';
 };
 
-// ---- row 1: a fork with a branch on the API and a branch on the claude CLI
+// ---- row 1: a fork with a branch on an API provider and a branch on the Claude login
 
-liveSuite('M3 row 1: a fork over two engines (an API provider and the claude CLI), then a turn that sees both', { key: 'anthropic' }, () => {
+liveSuite('M3 row 1: a fork over two providers (an API provider and the Claude login), then a turn that sees both', { key: 'anthropic' }, () => {
   let w: World;
   let fakeB: Fake | undefined;
   let base: Set<number>;
@@ -167,7 +167,7 @@ liveSuite('M3 row 1: a fork over two engines (an API provider and the claude CLI
   afterAll(async () => { await w?.close(); await fakeB?.close(); }, LONG);
 
   it('both branches run in their own sessions, fork_started and fork_done once, a cost per branch, and the turn after the fork gets both replies', async () => {
-    const other = REAL ? 'claude-code' : 'alt';
+    const other = REAL ? 'claude-sub' : 'alt';
     w.script({ text: 'ALPHA is the word of the first branch.', usage: tokens(900, 12) }, { text: 'The branches said ALPHA and BRAVO.', usage: tokens(1200, 12) });
     fakeB?.push({ text: 'BRAVO is the word of the second branch.', usage: tokens(700, 12) });
     const text = `${HEAD('fork-two-engines', CAPS.fork)}## fork\nid: f\nnext: a\nnext: b\n\n`
@@ -220,9 +220,7 @@ liveSuite('M3 row 1: a fork over two engines (an API provider and the claude CLI
     const finalCost = Number(finals[0]!.cost ?? 0);
     const sum = tracks.reduce((x, t) => x + t.usd, 0) + finalCost;
     expect(near(sum, r.totalCostUsd), `${sum} vs ${r.totalCostUsd}`).toBe(true);
-    const apiOwn = tracks[0]!.usd + finalCost;
-    if (REAL) expect(sameCost(apiOwn, w.budget.spent)).toBe(true);        // only the API branch and the final turn are on a wire Reins counts itself
-    else expect(near(r.totalCostUsd, w.budget.spent)).toBe(true);          // dry: both branches are on a wire
+    expect(near(r.totalCostUsd, w.budget.spent)).toBe(true);               // both branches are on a wire Reins counts itself
     expect(w.budget.spent).toBeLessThan(CAPS.fork);
 
     // The turn after the fork saw both results (the engine's conversation holds them, quoted) and mentions both.
@@ -236,13 +234,13 @@ liveSuite('M3 row 1: a fork over two engines (an API provider and the claude CLI
     const left = await noneLeft(base, 15_000);
     expect(namesOf(left)).toBe('none');
     note(w, {
-      row: `M3-1 fork over two engines (${REAL ? 'API + claude CLI' : 'fake + fake'})`, pass: true,
+      row: `M3-1 fork over two engines (${REAL ? 'API + Claude login' : 'fake + fake'})`, pass: true,
       counts: {
         forkStarted: 1, forkDone: 1, trackStarted: 2, trackEnded: 2, sessionsSeen: new Set(run.ids.values()).size, mainSessionDifferent: true,
         aReply: JSON.stringify(aEnded.slice(0, 60)), bReply: JSON.stringify(bEnded.slice(0, 60)), finalReply: JSON.stringify(finalText.slice(0, 80)),
         trackAUsd: tracks[0]!.usd, trackBUsd: tracks[1]!.usd, finalTurnUsd: finalCost, totalCostUsd: r.totalCostUsd, budgetOwnCountUsd: Number(w.budget.spent.toFixed(6)), runMs: ms, processesLeft: namesOf(left),
       },
-      notes: [`the API branch's price: ${w.priceNote(MODEL)}`, REAL ? 'branch b (subagent step with model claude-code:claude-haiku-5-5) ran on the CLI; its dollars come from the CLI, not from a conversation file' : 'dry: branch b ran on a second fake provider'],
+      notes: [`the API branch's price: ${w.priceNote(MODEL)}`, REAL ? 'branch b (subagent step with model claude-sub:claude-haiku-5-5) ran on the Claude login through the loop' : 'dry: branch b ran on a second fake provider'],
     });
   }, LONG);
 });
@@ -267,7 +265,7 @@ liveSuite('M3 row 2: a fork whose second branch fails: the other ends, the fork 
 
   it('branch a ends, the fork does not finish, branch b pauses alone with a readable reason, and Stop leaves nothing running', async () => {
     // The unknown model is on ANOTHER provider than the session's: the run-start check refuses an unknown model of the session's own provider, not of a second one.
-    const bogus = REAL ? 'claude-code:claude-no-such-model-0' : 'alt:no-such-model-0';
+    const bogus = REAL ? 'claude-sub:claude-no-such-model-0' : 'alt:no-such-model-0';
     w.script({ text: 'ALPHA is fine.', usage: tokens(900, 8) });
     fakeB?.push({ status: 404, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'error', error: { type: 'not_found_error', message: 'model: no-such-model-0' } }) });
     const text = `${HEAD('fork-failed')}## fork\nid: f\nnext: a\nnext: b\n\n`
@@ -316,7 +314,7 @@ liveSuite('M3 row 2: a fork whose second branch fails: the other ends, the fork 
     const left = await noneLeft(base, 15_000);
     expect(namesOf(left)).toBe('none');
     note(w, {
-      row: `M3-2 fork with a failed branch (${REAL ? 'API + claude CLI with an unknown model' : 'fake + fake with a 404'})`, pass: true,
+      row: `M3-2 fork with a failed branch (${REAL ? 'API + Claude login with an unknown model' : 'fake + fake with a 404'})`, pass: true,
       counts: {
         branchAEnded: true, forkDone: 0, finalTurns: 0, pauseRowsOfOtherTracks: 0, resumeCardsOpen: cards.length, reason: JSON.stringify((reason?.[0] ?? '').slice(0, 160)),
         stopToEndMs: stopMs, runEnded: 'run_stopped', openQuestionsAfter: 0, newClaudeProcessesDuringRun: procsBefore.length, processesLeftAfter: namesOf(left),

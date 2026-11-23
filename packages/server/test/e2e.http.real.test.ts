@@ -1,33 +1,28 @@
-// Phase 3b exit checks 1, 3, 5 and 6 over HTTP against the REAL claude (plan 15d line 1621). Costs money:
+// Phase 3b exit checks 1, 3, 5 and 6 over HTTP against the REAL Claude through Reins' own loop (plan 15d line 1621). Costs money:
 // only with REINS_E2E=1, run by hand, never in CI. Every assertion is on session_log, not on the model's words.
 import { describe, it, expect, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { claudeEngine, probeClaude } from '../src/mods/claude-code-cli/engine.js';
-import { findClaude } from '../src/mods/claude-code-cli/find.js';
 import { startServer } from '../src/server.js';
 import { openStore } from '../src/store.js';
 import { until } from './helpers.js';
-import { askedQuestion, cleanup, openQuestions, request, rowsOf, tmpDir } from './http-helpers.js';
+import { askedQuestion, cleanup, openQuestions, request, rowsOf } from './http-helpers.js';
+import { REAL_PROVIDER, realLoop } from './real-loop.js';
 
 afterEach(cleanup);
 
 const REPO = process.env.REINS_E2E_REPO ?? 'D:/coding/reins-scratch';
-const MODEL = process.env.REINS_E2E_MODEL ?? 'sonnet';
+const MODEL = process.env.REINS_E2E_MODEL ?? 'claude-sonnet-5-5';
 const EFFORT = process.env.REINS_E2E_EFFORT ?? 'medium';
 
 describe.skipIf(process.env.REINS_E2E !== '1')('Phase 3b exit checks 1, 3, 5, 6 on the real claude', () => {
   it('a plain turn, #read-only, #gate and a mid-turn steer card, over HTTP', async () => {
     spawnSync('git', ['checkout', '--', '.'], { cwd: REPO });
     spawnSync('git', ['clean', '-fd'], { cwd: REPO });
-    const bin = findClaude(process.env)!.path;
+    const real = await realLoop();
     const store = openStore(':memory:');
-    const srv = await startServer({
-      store, dir: tmpDir(), probe: () => probeClaude(bin),
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
-    });
+    const srv = await startServer({ store, dir: real.dir, mods: real.mods, env: process.env, probe: real.probe, makeEngine: real.makeEngine });
     try {
-      const open = async () => (await request(srv, 'POST', '/api/sessions', { body: { cwd: REPO, engine: 'claude', model: MODEL, effort: EFFORT } })).json.id as string;
+      const open = async () => (await request(srv, 'POST', '/api/sessions', { body: { cwd: REPO, engine: REAL_PROVIDER, model: MODEL, effort: EFFORT } })).json.id as string;
       const say = (id: string, text: string, tags?: unknown) => request(srv, 'POST', `/api/sessions/${id}/message`, { body: { text, ...(tags ? { tags } : {}) } });
       const engine = (id: string) => rowsOf(store, id, 'engine').map((r) => r.data as { type: string; reason?: string; channel?: string });
 
@@ -60,6 +55,7 @@ describe.skipIf(process.env.REINS_E2E !== '1')('Phase 3b exit checks 1, 3, 5, 6 
       expect(engine(six).filter((e) => e.type === 'card_delivered' && e.channel === 'mid-turn')).toHaveLength(1);
     } finally {
       await srv.close();
+      await real.mods.dispose();
       spawnSync('git', ['checkout', '--', '.'], { cwd: REPO });
       spawnSync('git', ['clean', '-fd'], { cwd: REPO });
     }

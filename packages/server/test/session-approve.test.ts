@@ -31,7 +31,7 @@ function setup(script: TestTurn[] = [], o: { approve?: 'fence'; autoApprove?: bo
   const parallel: NonNullable<SessionDeps['parallel']> = { fenced: () => state.fenced, capWords: () => state.words, approve: () => state.approve };
   let onApprove: ((r: ToolRequest) => Promise<{ behavior: string; message?: string }>) | undefined;
   const makeEngine: SessionDeps['makeEngine'] = (opts) => { onApprove = opts.onApprove as typeof onApprove; return t.makeEngine(opts); };
-  const deps = { store, makeEngine, folderTrust: t.folderTrust, dir, parallel };
+  const deps = { store, makeEngine, dir, parallel };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
   if (o.autoApprove) store.updateSession('s1', { autoApprove: true });
   const s = openSession(deps, row, true);

@@ -8,7 +8,7 @@ import type { Catalog } from '../src/catalog.js';
 import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import type { Question } from '../src/drive.js';
 import { BUNDLED_MODS, makeEngineFrom, startMods } from '../src/engines.js';
-import { loadMods } from '../src/mods/loader.js';
+import { hashFiles, loadMods, readFolder } from '../src/mods/loader.js';
 import type { Mods } from '../src/mods/types.js';
 import { startServer, type Server, type ServerOptions } from '../src/server.js';
 import { setKey, type Redactor } from '../src/secrets.js';
@@ -143,6 +143,15 @@ export async function toyRunnerMods(dir: string): Promise<Mods> {
   return loadMods({ bundledDir: BUNDLED_MODS, userDir: path.join(home, 'mods'), home, disabled: new Set(), trusted: () => true, env: {} });
 }
 
+/** The user mod 	oy-runner (see 	oyRunnerMods), written into the Reins home dir and trusted there, for a ootLoop that loads its own mods from the home. */
+export function toyRunnerInHome(dir: string): void {
+  const mod = path.join(dir, 'mods', 'toy-runner');
+  fs.mkdirSync(mod, { recursive: true });
+  fs.writeFileSync(path.join(mod, 'mod.json'), JSON.stringify({ reins: 1, id: 'toy-runner', kind: 'runner', version: '1.0.0', label: 'Toy runner', main: 'index.js' }));
+  fs.writeFileSync(path.join(mod, 'index.js'), TOY_RUNNER);
+  fs.writeFileSync(path.join(dir, 'mod-trust.json'), JSON.stringify({ 'toy-runner': hashFiles(readFolder(mod, 'toy-runner')) }));
+}
+
 /** An idle, large machine: a test through `boot` never reads the real one. */
 export const idleMachine: NonNullable<ServerOptions['machine']> = {
   read: () => ({ cores: 64, ramGb: 256, freeGb: 256, busyCores: 0, apps: [], caseless: false }),
@@ -204,6 +213,8 @@ export interface LoopBootOptions extends Pick<BootOptions, 'heartbeatMs' | 'stor
   provider?: Awaited<ReturnType<typeof startFakeProvider>>;
   /** The models the test provider lists (the first is its default). */
   models?: string[];
+  /** The automatic memory lanes (job notes, workflow suggestions) are on. */
+  autoMemory?: boolean;
 }
 
 /**
@@ -242,6 +253,7 @@ export async function bootLoop(turns: LoopTurn[] = [], o: LoopBootOptions = {}) 
     ...(o.catalog ? { catalog: o.catalog } : {}),
     ...(o.redactor ? { redactor: o.redactor } : {}),
     ...(o.memory ? { memory: o.memory } : {}),
+    ...(o.autoMemory ? { autoMemory: true } : {}),
     machine: o.machine ?? idleMachine,
   });
   undo.push(() => srv.close());

@@ -29,7 +29,7 @@ function setup(script: TestTurn[], cap?: number, deps: Partial<SessionDeps> = {}
   const cwd = tmp();
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
   const seen: LogRow[] = [];
-  const s = openSession({ store, makeEngine: t.makeEngine, folderTrust: t.folderTrust, dir: tmp(), onRow: (r) => seen.push(r), ...deps }, row, true);
+  const s = openSession({ store, makeEngine: t.makeEngine, dir: tmp(), onRow: (r) => seen.push(r), ...deps }, row, true);
   const log = () => store.readLog('s1');
   const open = () => {
     const l = log();

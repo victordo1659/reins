@@ -4,13 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Draft } from '../src/growth-types.js';
-import { boot, cleanup } from './http-helpers.js';
+import { bootLoop, cleanup } from './http-helpers.js';
 import { until } from './helpers.js';
 import { fakeMemory } from './memory-fake.js';
 
 afterEach(cleanup);
 
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
+const TURN = { text: 'ONE' };
 // a command in backticks, then `passes` (the cmd condition): it needs nothing on PATH and puts its command into commandResults
 const tick = String.fromCharCode(96);
 const arg = tick + JSON.stringify(process.execPath) + ' -e "process.exit(0)"' + tick + ' passes';
@@ -18,7 +18,7 @@ const q = (cwd: string) => encodeURIComponent(cwd);
 
 describe('a finished chat run becomes a playbook draft', () => {
   it('the draft row appears, the list has it, approve writes the file, the workflow list shows it, a second decide is 409', async () => {
-    const w = await boot([TURN, TURN, TURN], { memory: fakeMemory().factory });
+    const w = await bootLoop([TURN, TURN, TURN], { memory: fakeMemory().factory });
     const id = await w.session();
     expect((await w.say(id, 'export the report', [{ tag: 'repeat', arg }])).status).toBe(200);
     await until(() => w.rows(id, 'receipt').length > 0, 60_000);

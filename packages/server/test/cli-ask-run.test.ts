@@ -1,22 +1,27 @@
-// W13 T7: `reins "<prompt>"` follows a run the agent started, and `reins parallel` on a repo with no commit. In-process through main, the fake claude, a temp REINS_HOME.
+// W13 T7: `reins "<prompt>"` follows a run the agent started, and `reins parallel` on a repo with no commit. In-process through main, the fake provider, a temp REINS_HOME.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { main } from '../src/cli.js';
-import { FAKE_CLAUDE, fakeSetup, until } from './helpers.js';
-import { cleanup, request, tmpDir } from './http-helpers.js';
+import { until } from './helpers.js';
+import { cleanupAll, fakeHome } from './cli-fake.js';
+import { request, tmpDir } from './http-helpers.js';
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  await cleanup();
+  await cleanupAll();
 });
 vi.setConfig({ testTimeout: 120_000 });
 
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURN = { text: 'REINS: done' };
 const TASKS = [1, 2, 3].map((i) => ({ name: `lib${i}`, prompt: `Build lib${i}.`, files: [`lib${i}/**`] }));
-const CALL = { ...TURN, agentTool: { name: 'reins_parallel', input: { tasks: TASKS } } };
+/** The chat calls the agent's `reins_parallel` tool (slowly, so the test turns auto-approve on first); each task then answers its own prompt. `task` shapes those replies. */
+const CALL = (task: { hangMs?: number } = {}) => [
+  { ...TURN, on: 'build three libs', delayMs: 150, tools: [{ name: 'reins_parallel', input: { tasks: TASKS } }] },
+  ...TASKS.map((t) => ({ ...TURN, on: t.prompt, ...task })),
+];
 const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 function repo(commit = true) {
@@ -40,7 +45,7 @@ function reins(argv: string[], o: { home: string; cwd: string }) {
   const live = new Set<() => void>();
   let armed = 0;
   const onInterrupt = (h: () => void) => { armed++; live.add(h); return () => { live.delete(h); }; };
-  const done = main(argv, { stdout, stderr, stdin: new PassThrough(), cwd: o.cwd, tty: false, onInterrupt, env: { ...process.env, REINS_HOME: o.home, REINS_CLAUDE: FAKE_CLAUDE } });
+  const done = main(argv, { stdout, stderr, stdin: new PassThrough(), cwd: o.cwd, tty: false, onInterrupt, env: { ...process.env, REINS_HOME: o.home, CLAUDE_CONFIG_DIR: path.join(o.home, 'no-claude'), CLAUDE_CODE_OAUTH_TOKEN: '' } });
   return { done, said, armed: () => armed, press: () => [...live].forEach((h) => h()) };
 }
 const lockOf = (home: string) => JSON.parse(fs.readFileSync(path.join(home, '.reins', 'serve.lock'), 'utf8')) as { port: number; token: string };
@@ -59,9 +64,9 @@ async function autoApprove(home: string) {
 
 describe('reins "<prompt>" with a run', () => {
   it('follows the run the agent started and merges with no question under auto-approve, then exits by the run\'s end', async () => {
-    fakeSetup([CALL], 400);
-    const home = tmpDir();
-    const r = reins(['build three libs'], { home, cwd: repo() });
+    const f = await fakeHome(CALL(), { cwd: repo() });
+    const home = f.home;
+    const r = reins(['build three libs'], f);
     await autoApprove(home);
     expect(await r.done).toBe(0);
     expect(r.said.out).toContain('Started 3 tasks in parallel');
@@ -71,9 +76,10 @@ describe('reins "<prompt>" with a run', () => {
   });
 
   it('one Ctrl-C during the follow stops the run once and only the follow\'s handler fires', async () => {
-    fakeSetup([CALL], 400);
-    const home = tmpDir();
-    const r = reins(['build three libs'], { home, cwd: repo() });
+    // the tasks' first byte never comes, so they are running when the Ctrl-C comes
+    const f = await fakeHome(CALL({ hangMs: 60_000 }), { cwd: repo() });
+    const home = f.home;
+    const r = reins(['build three libs'], f);
     await autoApprove(home);
     await until(() => r.armed() >= 2, 60_000);
     r.press();
@@ -84,10 +90,10 @@ describe('reins "<prompt>" with a run', () => {
   });
 
   it('a chat with no run note exits as today and follows nothing', async () => {
-    fakeSetup([TURN]);
-    const r = reins(['say hi'], { home: tmpDir(), cwd: repo() });
+    const f = await fakeHome([TURN], { cwd: repo() });
+    const r = reins(['say hi'], f);
     expect(await r.done).toBe(0);
-    expect(r.said.out).toContain('ONE');
+    expect(r.said.out).toContain('REINS: done');
     expect(r.said.out).not.toContain('Done.');
     expect(r.armed()).toBe(1);
   });
@@ -95,8 +101,8 @@ describe('reins "<prompt>" with a run', () => {
 
 describe('reins parallel', () => {
   it('on a repo with no commit prints the words and exits 1', async () => {
-    fakeSetup([TURN]);
-    const r = reins(['parallel', 'tasks.txt'], { home: tmpDir(), cwd: repo(false) });
+    const f = await fakeHome([TURN], { cwd: repo(false) });
+    const r = reins(['parallel', 'tasks.txt'], f);
     expect(await r.done).toBe(1);
     expect(r.said.err).toContain('This git project has no saved version yet. Save once in git, then run this again.');
   });

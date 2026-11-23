@@ -1,20 +1,18 @@
 // W11 item 1: the alert when the AI needs you. A browser is asked only after the first send, the desktop app is on by default and asks nothing,
-// and a question reaches the user's desktop within two seconds. Headless Chromium, the built app, a real server and the fake engine.
+// and a question reaches the user's desktop within two seconds. Headless Chromium, the built app, a real server and the real loop on the fake Messages server.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { startServer, type Server } from '../src/server.js';
-import { openStore, type Store } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
-import { PROBE, tmpDir, request, cleanup, idleMachine } from './http-helpers.js';
+import type { Server } from '../src/server.js';
+import type { Store } from '../src/store.js';
+import { browserLoop } from './browser-loop.js';
+import { tmpDir, request, cleanup } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
-const APPROVAL = { fixture: 'claude-2.1.281-approval-allow-hold.jsonl', approve: true };
 const T = 180_000;
 const W = 15_000;
 const ELECTRON = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) reins-desktop/0.1.2 Chrome/140.0.0.0 Electron/45.0.0 Safari/537.36';
@@ -41,24 +39,24 @@ describe.skipIf(skip)('notifications (W11 item 1)', () => {
   let browser: Browser | undefined;
   let srv: Server | undefined;
   let store: Store | undefined;
+  let close: (() => Promise<void>) | undefined;
   afterAll(async () => {
     await browser?.close();
-    await srv?.close();
-    store?.close();
+    await close?.();
     await cleanup();
   }, T);
 
   it('asks nothing on load, offers after the first send, remembers No thanks; the desktop app is on and asks nothing; a question shows within 2 s', async () => {
-    const fake = fakeSetup([APPROVAL]);
-    store = openStore(':memory:');
-    srv = await startServer({
-      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine,
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
-    });
+    // an edit outside the project folder is a tool question under the loop's default rules
+    const elsewhere = path.join(tmpDir(), 'upload.mjs');
+    fs.writeFileSync(elsewhere, 'one\n');
+    const w = await browserLoop([{ on: 'change upload', tools: [{ name: 'Edit', input: { file_path: elsewhere, old_string: 'one', new_string: 'two' } }] }], { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog') } });
+    close = w.close;
+    store = w.store;
+    srv = w.srv;
     const make = async (cwd: string) => (await request(srv!, 'POST', '/api/sessions', { body: { cwd } })).json.id as string;
     const seeded = await make(tmpDir());
-    const asking = await make(fake.dir);
+    const asking = await make(w.cwd);
     browser = await chromium.launch();
     const errors: string[] = [];
     const open = async (script: string, ua?: string, hash = '') => {

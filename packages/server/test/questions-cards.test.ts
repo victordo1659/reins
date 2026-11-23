@@ -9,7 +9,7 @@ import { loadMods } from '../src/mods/loader.js';
 import type { LoadedMod, Mods } from '../src/mods/types.js';
 import { servedKinds } from '../src/mods/kinds-view.js';
 import { QUESTIONS, questionRefusal } from '../src/questions/index.js';
-import { boot, cleanup } from './http-helpers.js';
+import { bootLoop, cleanup } from './http-helpers.js';
 import { tempHome } from './mods-harness.js';
 
 // What the eight files under packages/app/src/questions held at HEAD 2b011c3, as data: the app's pin (app/test/questionsPin.test.ts) checks the answers.
@@ -84,7 +84,7 @@ describe('the eight question cards are core data', () => {
   });
 
   it('the route serves them, equal to the data, with no problem', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const r = await w.api('GET', '/api/kinds');
     expect(r.json.questions).toEqual(WANT);
     expect(r.json.problems).toEqual([]);
@@ -282,7 +282,7 @@ describe('the served conditions and cards', () => {
   });
 
   it('the route carries them', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const r = await w.api('GET', '/api/kinds');
     expect(r.json.conds.map((c: { t: string }) => c.t)).toEqual(COND_ORDER);
     expect(r.json.cards).toEqual([{ kind: 'guard', section: 'Guards', add: 'Add guard' }]);

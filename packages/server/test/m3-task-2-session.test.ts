@@ -33,7 +33,7 @@ async function detachedAtGate(o: { model?: string; text?: string; first?: string
   const dir = tmp();
   const cwd = tmp();
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code', ...(o.model ? { model: o.model } : {}) });
-  const open = (r = row) => openSession({ store, makeEngine, folderTrust: t.folderTrust, dir, describeModel: describeB }, r, true);
+  const open = (r = row) => openSession({ store, makeEngine, dir, describeModel: describeB }, r, true);
   const s = open();
   s.message('first');
   await s.idle();

@@ -57,7 +57,7 @@ function rig(o: { script?: TestTurn[]; safety?: boolean; fenced?: boolean; redac
   } as unknown as RestoreService;
   const redactor = o.redact ? new Redactor({ home: tmp(), env: { X_API_KEY: KEY }, keyEnvNames: () => ['X_API_KEY'] }) : undefined;
   const deps: SessionDeps = {
-    store, makeEngine: t.makeEngine, folderTrust: t.folderTrust, dir,
+    store, makeEngine: t.makeEngine, dir,
     ...(redactor ? { redactor } : {}),
     parallel: { fenced: () => o.fenced ?? false, capWords: () => st.capWords },
     ...(o.safety === false ? {} : {
@@ -450,7 +450,7 @@ describe('plain words (14, 14b, 15)', () => {
     const redactor = x.redactor!;
     const row = x.store.createSession({ id: 's2', cwd: tmp(), engine: 'claude-code' });
     const s2 = openSession({
-      store: x.store, makeEngine: x.t.makeEngine, folderTrust: x.t.folderTrust, dir: tmp(), redactor,
+      store: x.store, makeEngine: x.t.makeEngine, dir: tmp(), redactor,
       toolWords: (p, tn, i) => toolWords(src, p, tn, i, { redact: (z) => redactor.redact(z) }),
     }, row, true);
     s2.message('go');
@@ -460,16 +460,12 @@ describe('plain words (14, 14b, 15)', () => {
     expect(call.plain).toContain('[key X_API');
     for (let i = 0; i + 8 <= KEY.length; i++) expect(call.plain).not.toContain(KEY.slice(i, i + 8));
   });
-  it('a tool question has plain, and so does a subagent\'s (through subagentApprove)', async () => {
-    const x = rig({ script: [{ tools: [{ ...tool(), approve: true }, { ...tool(), approve: true, via: 'Explore' }] }], words: true });
+  it('a tool question has plain', async () => {
+    const x = rig({ script: [{ tools: [{ ...tool(), approve: true }] }], words: true });
     x.s.message('go');
     const q1 = await x.question('tool');
     expect(q1.plain).toBe('claude-code/Read');
     x.s.answer(q1.id, 'y');
-    await until(() => x.data('question').length === 2);
-    const q2 = x.data('question')[1] as Question;
-    expect(q2.plain).toBe('claude-code/Read');
-    x.s.answer(q2.id, 'y');
     await x.s.idle();
     const none = rig({ script: [{ tools: [{ ...tool(), approve: true }] }] });
     none.s.message('go');

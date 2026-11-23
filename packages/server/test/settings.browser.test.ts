@@ -66,7 +66,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     const auth = { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' };
     const api = async (p: string) => (await fetch(new URL(p, srv.url), { headers: auth })).json() as Promise<any>;
     const put = (p: string, key: string, value: unknown) => fetch(new URL(p, srv.url), { method: 'PUT', headers: auth, body: JSON.stringify({ key, value }) });
-    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: auth, body: JSON.stringify({ cwd: fs.mkdtempSync(path.join(os.tmpdir(), 'reins-settings-w-')), engine: 'claude-code' }) });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: auth, body: JSON.stringify({ cwd: fs.mkdtempSync(path.join(os.tmpdir(), 'reins-settings-w-')), engine: 'claude-sub' }) });
     expect(made.ok).toBe(true);
     const id = (await made.json() as { id: string }).id;
     await page.goto(srv.url);

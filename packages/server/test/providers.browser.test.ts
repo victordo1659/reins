@@ -52,13 +52,14 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
     };
     fs.mkdirSync(path.join(dir, 'mods', 'shown'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'mods', 'shown', 'mod.json'), JSON.stringify(shown, null, 2));
-    mods = await startMods({ dir, env: {} });
-    const redactor = new Redactor({ home: dir, env: {}, keyEnvNames: () => keyEnvNames(mods!) });
+    const env = { CLAUDE_CONFIG_DIR: path.join(root, 'no-login'), CLAUDE_CODE_OAUTH_TOKEN: '' };   // never the real login file or token of the machine running the test
+    mods = await startMods({ dir, env });
+    const redactor = new Redactor({ home: dir, env, keyEnvNames: () => keyEnvNames(mods!) });
     store = openStore(':memory:');
     const s = store;
     srv = await startServer({
-      store: s, dir, appDir: APP, mods, env: {}, redactor, probe: async () => PROBE,
-      makeEngine: makeEngineFrom(mods, { env: {}, home: dir }, (id, origin) => s.hasConsent(id, origin)),
+      store: s, dir, appDir: APP, mods, env, redactor, probe: async () => PROBE,
+      makeEngine: makeEngineFrom(mods, { env, home: dir }, (id, origin) => s.hasConsent(id, origin)),
     });
 
     browser = await chromium.launch();
@@ -86,15 +87,17 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
     await main.getByText(keysLine(path.join(dir, 'secrets.json')), { exact: true }).waitFor();
     await main.getByText(AGENTS_LINE, { exact: true }).waitFor();
 
-    // 2. a manifest with `untested: true` shows the badge and the key-missing words; the built-in program provider has no key or test buttons
+    // 2. a manifest with `untested: true` shows the badge and the key-missing words; the built-in Claude provider shows "not logged in" and a Log in button
     const sh = rowOf('shown');
     await sh.waitFor();
     await sh.locator('.badge', { hasText: 'untested' }).waitFor();
     await sh.getByText(/has no key\. Set SHOWN_API_KEY, or add a key in Settings > Providers\./).waitFor();
     await sh.getByText(host).waitFor();
-    const built = rowOf('claude-code');
+    // the built-in Claude provider has no login in this home: its row says so and offers Log in (no env, no saved login)
+    const built = rowOf('claude-sub');
     await built.waitFor();
-    expect(await built.getByRole('button', { name: /key|Test connection/i }).count()).toBe(0);
+    await built.getByText('not logged in').waitFor();
+    await built.getByRole('button', { name: 'Log in', exact: true }).waitFor();
     expect(await built.locator('.badge').count()).toBe(0);
 
     // 3. set a key on the manifest row: the field is empty afterwards and the page never shows the key

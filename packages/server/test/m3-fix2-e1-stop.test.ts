@@ -38,7 +38,7 @@ async function hanging(flags: { builtin?: true; pack?: true }, workerWaitMs: num
   const t = testEngine([{}]);
   const cwd = tmp();
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
-  const s = openSession({ store, makeEngine: t.makeEngine, folderTrust: t.folderTrust, dir: tmp(), workerWaitMs }, row, true);
+  const s = openSession({ store, makeEngine: t.makeEngine, dir: tmp(), workerWaitMs }, row, true);
   const file = path.join(cwd, 'w.reins.md');
   fs.writeFileSync(file, '---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## hangblock\n');
   expect(s.runFile(file)).toEqual({ ok: true });

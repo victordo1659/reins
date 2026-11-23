@@ -6,14 +6,14 @@ import { PassThrough } from 'node:stream';
 import { agentState } from '../src/agent-state.js';
 import { main } from '../src/cli.js';
 import type { LogRow } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup, until } from './helpers.js';
-import { cleanup, request, tmpDir } from './http-helpers.js';
+import { until } from './helpers.js';
+import { ask, cleanupAll, fakeHome } from './cli-fake.js';
+import { request, tmpDir } from './http-helpers.js';
 
-afterEach(cleanup);
+afterEach(cleanupAll);
 
 const T = 60_000;
-const APPROVAL = { fixture: 'claude-2.1.281-approval-allow-hold.jsonl', approve: true };
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
+const APPROVAL = { tools: [ask()] };
 
 function reins(argv: string[], o: { home: string; cwd: string; stop?: Promise<void> }) {
   const stdout = new PassThrough();
@@ -21,7 +21,7 @@ function reins(argv: string[], o: { home: string; cwd: string; stop?: Promise<vo
   const said = { out: '', err: '' };
   stdout.on('data', (d) => (said.out += d));
   stderr.on('data', (d) => (said.err += d));
-  const done = main(argv, { stdout, stderr, stdin: new PassThrough(), cwd: o.cwd, ...(o.stop ? { stop: o.stop } : {}), env: { ...process.env, REINS_HOME: o.home, REINS_CLAUDE: FAKE_CLAUDE } });
+  const done = main(argv, { stdout, stderr, stdin: new PassThrough(), cwd: o.cwd, ...(o.stop ? { stop: o.stop } : {}), env: { ...process.env, REINS_HOME: o.home, CLAUDE_CONFIG_DIR: path.join(o.home, 'no-claude'), CLAUDE_CODE_OAUTH_TOKEN: '' } });
   return { done, said };
 }
 const lockOf = (home: string) => JSON.parse(fs.readFileSync(path.join(home, '.reins', 'serve.lock'), 'utf8')) as { port: number; token: string };
@@ -37,13 +37,13 @@ describe('reins status', () => {
   }, T);
 
   it('a chat waiting on a tool question shows needs you with its plain words', async () => {
-    const f = fakeSetup([APPROVAL], 10);
-    const home = tmpDir();
+    const f = await fakeHome([APPROVAL]);
+    const home = f.home;
     let stop!: () => void;
-    const serving = reins(['serve'], { home, cwd: f.dir, stop: new Promise<void>((r) => { stop = r; }) });
+    const serving = reins(['serve'], { home, cwd: f.cwd, stop: new Promise<void>((r) => { stop = r; }) });
     await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')));
     const me = lockOf(home);
-    const asking = (await request(me, 'POST', '/api/sessions', { body: { cwd: f.dir, title: 'fix upload' } })).json.id as string;
+    const asking = (await request(me, 'POST', '/api/sessions', { body: { cwd: f.cwd, title: 'fix upload' } })).json.id as string;
     await request(me, 'POST', `/api/sessions/${asking}/message`, { body: { text: 'edit it' } });
     const rowsOf = async () => (await request(me, 'GET', `/api/sessions/${asking}/log`)).json.rows as LogRow[];
     for (let i = 0; i < 200 && !(await rowsOf()).some((r) => r.type === 'question'); i++) await new Promise((r) => setTimeout(r, 50));
@@ -52,24 +52,25 @@ describe('reins status', () => {
     const st = reins(['status'], { home, cwd: tmpDir() });
     expect(await st.done).toBe(0);
     const line = st.said.out.split('\n').find((l) => l.startsWith('needs you'))!;
-    expect(line, st.said.out).toContain(`${path.basename(f.dir)}  fix upload: ${(q.plain ?? q.prompt).split('\n')[0]}`);
+    expect(line, st.said.out).toContain(`${path.basename(f.cwd)}  fix upload: ${(q.plain ?? q.prompt).split('\n')[0]}`);
     expect(st.said.out).toContain('Open the app to answer: reins');
     stop();
     await serving.done;
   }, T);
 
   it('a chat in the middle of a turn shows running', async () => {
-    const f = fakeSetup([{ ...TURN, delayMs: 4000 }]);
-    const home = tmpDir();
+    // the reply's first byte is slow, so the chat is in the middle of its turn
+    const f = await fakeHome([{ hangMs: 30_000 }]);
+    const home = f.home;
     let stop!: () => void;
-    const serving = reins(['serve'], { home, cwd: f.dir, stop: new Promise<void>((r) => { stop = r; }) });
+    const serving = reins(['serve'], { home, cwd: f.cwd, stop: new Promise<void>((r) => { stop = r; }) });
     await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')));
     const me = lockOf(home);
-    const id = (await request(me, 'POST', '/api/sessions', { body: { cwd: f.dir, title: 'slow one' } })).json.id as string;
+    const id = (await request(me, 'POST', '/api/sessions', { body: { cwd: f.cwd, title: 'slow one' } })).json.id as string;
     await request(me, 'POST', `/api/sessions/${id}/message`, { body: { text: 'go' } });
     const st = reins(['status'], { home, cwd: tmpDir() });
     expect(await st.done).toBe(0);
-    expect(st.said.out).toContain(`running    ${path.basename(f.dir)}  slow one`);
+    expect(st.said.out).toContain(`running    ${path.basename(f.cwd)}  slow one`);
     stop();
     await serving.done;
   }, T);

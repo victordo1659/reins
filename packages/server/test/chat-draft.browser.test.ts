@@ -1,23 +1,19 @@
 // W5 V1c (spec 13.3, 9.1), changed by W6-U: Save as playbook from a kept job card opens a chat draft in the editor over the Playbooks rail (untick a message, Approve writes the file).
-// Headless Chromium, the built app, a real server, the fake engine and the fake memory backend.
+// Headless Chromium, the built app, a real server, the real loop on the fake Messages server and the fake memory backend.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from 'playwright';
 import { parseWorkflow } from '@reins/core';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { startServer, type Server } from '../src/server.js';
-import { openStore, type Store } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
-import { PROBE, tmpDir, request, cleanup, idleMachine } from './http-helpers.js';
+import { browserLoop } from './browser-loop.js';
+import { tmpDir, request, cleanup } from './http-helpers.js';
 import { fakeMemory } from './memory-fake.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const SHOTS = path.resolve(fileURLToPath(new URL('../../../spike/tmp/w5-v1c/', import.meta.url)));
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
 const T = 180_000;
 const W = 15_000;
 const ANSWER = 'Fixed the discount in cart.js.\n\nThe total now takes ten percent off. Remember that discounts apply before tax.';
@@ -33,20 +29,14 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
   /** A server with the fake memory, a chat on a folder with a test script, and two finished jobs ('fix the discount' and 'tweak it'), the second one Kept. */
   async function world(tag: string, o: { auto?: boolean } = {}) {
     fs.mkdirSync(SHOTS, { recursive: true });
-    const fake = fakeSetup([TURNS, TURNS], 10, {
-      when: [{ has: 'fix the discount', write: { file: 'cart.js', text: 'export const total = (a) => a * 0.9;\n' } }, { has: 'tweak it', write: { file: 'tweak.txt', text: 'x\n' }, text: ANSWER }],
-    });
-    const dir = fake.dir;
-    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'shop', scripts: { test: 'node -e 0' } }));
     const mem = fakeMemory();
-    const store: Store = openStore(':memory:');
-    const srv: Server = await startServer({
-      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine, memory: mem.factory, ...(o.auto ? { autoMemory: true } : {}),
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
-    });
+    const { srv, store, cwd: dir, close } = await browserLoop([
+      { on: 'fix the discount', tools: [{ name: 'Write', input: { file_path: 'cart.js', content: 'export const total = (a) => a * 0.9;\n' } }] },
+      { on: 'tweak it', tools: [{ name: 'Write', input: { file_path: 'tweak.txt', content: 'x\n' } }], text: ANSWER },
+    ], { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), memory: mem.factory, ...(o.auto ? { autoMemory: true } : {}) } });
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'shop', scripts: { test: 'node -e 0' } }));
     const browser = await chromium.launch();
-    closers.push(async () => { await browser.close(); await srv.close(); store.close(); fs.rmSync(fake.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+    closers.push(async () => { await browser.close(); await close(); });
     const id = (await request(srv, 'POST', '/api/sessions', { body: { cwd: dir } })).json.id as string;
     expect((await request(srv, 'PUT', '/api/check', { body: { cwd: dir, command: 'npm test' } })).status).toBe(200);
     const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();

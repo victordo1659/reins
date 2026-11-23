@@ -9,10 +9,11 @@ import path from 'node:path';
 import type { ToolRequest } from '@reins/core';
 import { DENY_CHAT } from '../src/approve-fence.js';
 import type { Question } from '../src/drive.js';
+import { shellToolName } from '../src/loop/tools.js';
 import { openSession } from '../src/session.js';
 import { openStore, type LogRow } from '../src/store.js';
-import { until } from './helpers.js';
-import { askedQuestion, boot, cleanup } from './http-helpers.js';
+import { FAKE_PROVIDER, until } from './helpers.js';
+import { askedQuestion, bootLoop, cleanup } from './http-helpers.js';
 import { testEngine, type TestTurn } from './test-engine.js';
 import { usePack } from './pack-helper.js';
 
@@ -26,18 +27,17 @@ afterEach(async () => {
 });
 
 const sh = (command: string) => ({ tool: 'Bash', input: { command }, approve: true });
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
-const APPROVE = { fixture: 'claude-2.1.281-approval-allow-hold.jsonl', approve: true };
+const TURN = { text: 'ONE' };
+const APPROVE = { tools: [{ name: shellToolName(process.platform), input: { command: 'echo hi' } }] };   // the shell asks under the default policy (a write inside the folder does not)
 
 /** A session of its own, with the test engine: the chat's own fence is a session matter. */
-function chat(script: TestTurn[], o: { folderFile?: boolean } = {}) {
+function chat(script: TestTurn[]) {
   const store = openStore(':memory:');
   const t = testEngine(script);
   const cwd = tmp();
-  if (o.folderFile) fs.writeFileSync(path.join(cwd, '.mcp.json'), '{}');   // a file the provider asks about before it starts
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
   let onApprove: ((r: ToolRequest) => Promise<unknown>) | undefined;
-  const s = openSession({ store, makeEngine: (o) => { onApprove = o.onApprove as typeof onApprove; return t.makeEngine(o); }, folderTrust: t.folderTrust, dir: tmp() }, row, true);
+  const s = openSession({ store, makeEngine: (o) => { onApprove = o.onApprove as typeof onApprove; return t.makeEngine(o); }, dir: tmp() }, row, true);
   const log = () => store.readLog('s1');
   const open = (kind: Question['kind']) => {
     const l = log();
@@ -51,12 +51,9 @@ function chat(script: TestTurn[], o: { folderFile?: boolean } = {}) {
 
 describe('approve: fence in the settings action', () => {
   it('an off-list tool is refused with DENY_CHAT and a safe shape is answered, both by the fence', async () => {
-    const x = chat([{ tools: [sh('npm run lint'), sh('git push origin main')] }], { folderFile: true });
+    const x = chat([{ tools: [sh('npm run lint'), sh('git push origin main')] }]);
     expect(x.s.settings({ approve: 'fence' })).toEqual({ ok: true });
     x.s.message('go');
-    const trust = await x.question('trust');   // the folder question is the user's: the fence does not answer it
-    expect(x.answers()).toEqual([]);
-    x.s.answer(trust.id, 'y');
     await x.s.idle();
     expect(x.answers().slice(-2)).toEqual([{ questionId: expect.any(String), answer: 'y', by: 'fence' }, { questionId: expect.any(String), answer: DENY_CHAT, by: 'fence' }]);
     expect(x.open('tool')).toEqual([]);
@@ -76,7 +73,7 @@ describe('approve: fence in the settings action', () => {
   });
 
   it('over HTTP: approve: x is 400, and capUsd 0 and "a" are 400 with the words', async () => {
-    const w = await boot([TURN]);
+    const w = await bootLoop([TURN]);
     const id = await w.session();
     const bad = await w.post(id, 'settings', { approve: 'x' });
     expect([bad.status, bad.json.error]).toEqual([400, 'approve must be fence.']);
@@ -91,7 +88,7 @@ describe('approve: fence in the settings action', () => {
 
 describe('active()', () => {
   it('is { busy: [], watchers: 0 } at rest; a stream makes watchers 1 and closing it 0', async () => {
-    const w = await boot([TURN]);
+    const w = await bootLoop([TURN]);
     expect(w.srv.active()).toEqual({ busy: [], watchers: 0 });
     const st = streamOnly(w.srv, undefined);
     await until(() => w.srv.active().watchers === 1);
@@ -100,7 +97,7 @@ describe('active()', () => {
   });
 
   it('a running chat is in busy', async () => {
-    const w = await boot([TURN], { delayMs: 600 });
+    const w = await bootLoop([{ hangMs: 600 }]);
     const id = await w.session({ title: 'Busy one' });
     expect((await w.say(id, 'go')).status).toBe(200);
     await until(() => w.srv.active().busy.length === 1);
@@ -135,7 +132,7 @@ function streamOnly(srv: { port: number; token: string }, only: string[] | undef
 
 describe('GET /api/stream?only=', () => {
   it('replays and streams only the named chats rows', async () => {
-    const w = await boot([TURN, TURN]);
+    const w = await bootLoop([{ text: 'ONE' }, { text: 'TWO' }]);
     const a = await w.session();
     const b = await w.session();
     const st = streamOnly(w.srv, [a]);
@@ -159,7 +156,7 @@ describe('GET /api/stream?only=', () => {
 
 describe('the chat view', () => {
   it('carries open: the pending question with its id, kind, prompt and plain words', async () => {
-    const w = await boot([APPROVE]);
+    const w = await bootLoop([APPROVE]);
     const id = await w.session();
     expect((await w.say(id, 'edit it')).status).toBe(200);
     const q = await askedQuestion(w.store, id, 'tool');
@@ -186,7 +183,7 @@ const SPEC = { tasks: [{ name: 'A', prompt: 'x', files: [] }] };
 
 describe('the parallel preview with a spec', () => {
   it('names the check: the one found when nothing is saved, with no open chat in the folder', async () => {
-    const w = await boot([TURN]);
+    const w = await bootLoop([TURN]);
     const repo = repoWith({ 'go.mod': 'module x\n' });
     const r = await w.api('POST', '/api/parallel/preview', { body: { cwd: repo, spec: SPEC } });
     expect(r.status).toBe(200);
@@ -194,9 +191,9 @@ describe('the parallel preview with a spec', () => {
   });
 
   it('the saved command wins over the found one, and a saved "no check" means none', async () => {
-    const w = await boot([TURN]);
+    const w = await bootLoop([TURN]);
     const repo = repoWith({ 'go.mod': 'module x\n' });
-    expect((await w.api('POST', '/api/sessions', { body: { cwd: repo, engine: 'claude-code' } })).status).toBe(200);
+    expect((await w.api('POST', '/api/sessions', { body: { cwd: repo, engine: FAKE_PROVIDER } })).status).toBe(200);
     expect((await w.api('PUT', '/api/check', { body: { cwd: repo, command: 'node chk.mjs' } })).status).toBe(200);
     expect((await w.api('POST', '/api/parallel/preview', { body: { cwd: repo, spec: SPEC } })).json.check).toBe('node chk.mjs');
     expect((await w.api('PUT', '/api/check', { body: { cwd: repo } })).status).toBe(200);
@@ -208,7 +205,7 @@ describe('the parallel preview with a spec', () => {
 
 describe('Settings > Safety', () => {
   it('GET has chatCapUsd 0 (no limit); PUT -1 is 400; 5 is 200 and read back', async () => {
-    const w = await boot([TURN]);
+    const w = await bootLoop([TURN]);
     expect((await w.api('GET', '/api/restore/settings')).json.chatCapUsd).toBe(0);
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'chatCapUsd', value: -1 } })).status).toBe(400);
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'chatCapUsd', value: 'a' } })).status).toBe(400);

@@ -42,7 +42,7 @@ describe.skipIf(skip)('W2c shots', () => {
     srv = await startServer({ store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, makeEngine: () => { throw new Error('this test starts no engine'); } });
     const api = (url: string, body: unknown) => fetch(new URL(url, srv!.url), { method: 'POST', headers: { Authorization: `Bearer ${srv!.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const session = async (title: string) => {
-      const id = ((await (await api('/api/sessions', { cwd: repo, engine: 'claude-code' })).json()) as { id: string }).id;
+      const id = ((await (await api('/api/sessions', { cwd: repo, engine: 'claude-sub' })).json()) as { id: string }).id;
       await api(`/api/sessions/${id}/settings`, { title });
       return id;
     };
@@ -50,7 +50,7 @@ describe.skipIf(skip)('W2c shots', () => {
       const add = (type: string, data: unknown) => store!.appendLog(id, { type, data, runId: 'r1' });
       add('run_started', { workflow: 'flow', steps: [{ id: 'plan', kind: 'phase' }], budget: { turns: 40, minutes: 60, usd: 4 } });
       agents.forEach(([agent, name, colour, from, good], i) => {
-        add('agent_started', { agent, slug: name.toLowerCase(), name, provider: 'claude-code', modelId: 'test-model', colour, cursor: { shape: 'M3 2L3 19L8 14L12 22L15 21L11 13L18 13Z', label: name } });
+        add('agent_started', { agent, slug: name.toLowerCase(), name, provider: 'claude-sub', modelId: 'test-model', colour, cursor: { shape: 'M3 2L3 19L8 14L12 22L15 21L11 13L18 13Z', label: name } });
         add('agent_edit', { agent, file: 'shared.txt', kind: 'edit', from, to: from, added: 1, removed: 0, call: `c${i}` });
         add('engine', { type: 'tool_call', tool: 'Edit', input: { file_path: 'shared.txt' }, id: `c${i}` });
         if (good) add('engine', { type: 'tool_result', tool: 'Edit', output: 'ok', id: `c${i}` });

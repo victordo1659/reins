@@ -173,7 +173,7 @@ function sess(o: { script?: Parameters<typeof testEngine>[0]; fenced?: boolean }
     return { ...b, hostConfig: (host, scope, o) => { calls.hostOverrides.push(o); return h(host, scope, o); } };
   };
   const deps: SessionDeps = {
-    store, dir, folderTrust: t.folderTrust, makeEngine: (e) => { made.push(e); return t.makeEngine(e); },
+    store, dir, makeEngine: (e) => { made.push(e); return t.makeEngine(e); },
     memory: createMemory({ store, found: { id: 'fake-memory', factory }, host: memoryHost({ home: dir, helperEnv: () => ({}) }), openCwds: () => [cwd] }),
     memoryFiles: {
       block: () => { calls.block++; return { text: '## Memory\nstub', skipped: ['Reins did not load x: it is over 1 MB.'] }; },

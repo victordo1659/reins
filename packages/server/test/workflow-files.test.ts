@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FakeEngine, Run, parseWorkflow, printCond } from '@reins/core';
 import { driveRun } from '../src/drive.js';
-import { boot, cleanup, tmpDir, type World } from './http-helpers.js';
+import { bootLoop, cleanup, tmpDir, type LoopWorld } from './http-helpers.js';
 
 afterEach(cleanup);
 
@@ -29,7 +29,7 @@ function call(srv: { port: number; token: string }, method: 'GET' | 'PUT' | 'POS
 }
 
 async function world() {
-  const w: World = await boot();
+  const w: LoopWorld = await bootLoop();
   const id = await w.session();
   const base = `/api/sessions/${id}`;
   const get = (p: string) => call(w.srv, 'GET', `${base}/workflow?path=${encodeURIComponent(p)}`);

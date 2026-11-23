@@ -3,13 +3,13 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Redactor } from '../src/secrets.js';
 import { KEY_IN_IDENTITY, type Store } from '../src/store.js';
-import { boot, cleanup, openStream, tmpDir } from './http-helpers.js';
+import { bootLoop, cleanup, openStream, tmpDir } from './http-helpers.js';
 import { until } from './helpers.js';
 import { fakeMemory, type FakeMemory } from './memory-fake.js';
 
 afterEach(cleanup);
 
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
+const TURN = { text: 'ONE' };
 const KEY = 'sk-test-0123456789abcdef';
 const OWN = { id: 'n_1', kind: 'alpha', title: 'Alpha note', text: 'Alpha text', own: true };
 const OTHER = { id: 'n_2', kind: 'beta', title: 'Beta note', text: 'Beta text', own: false, store: 'global' };
@@ -17,7 +17,7 @@ const called = (f: FakeMemory, fn: string) => f.calls.filter((c) => c.fn === fn)
 
 async function world(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {}, extra: { redactor?: Redactor } = {}) {
   const f = fakeMemory({ items: [OWN, OTHER], ...o });
-  const w = await boot([TURN], { memory: f.factory, ...extra });
+  const w = await bootLoop([TURN], { memory: f.factory, ...extra });
   const id = await w.session();
   const q = encodeURIComponent(w.cwd);
   return { f, w, id, q };
@@ -26,7 +26,7 @@ async function world(o: Partial<Omit<FakeMemory, 'factory' | 'calls'>> = {}, ext
 describe('GET /api/memory', () => {
   it('with no session: the view of the backend, the core defaults, no health', async () => {
     const f = fakeMemory();
-    const w = await boot([], { memory: f.factory });
+    const w = await bootLoop([], { memory: f.factory });
     const r = await w.api('GET', '/api/memory');
     expect(r.status).toBe(200);
     expect(r.json.on).toBe(true);
@@ -182,7 +182,7 @@ describe('replies are redacted', () => {
 
 describe('a server with no memory option', () => {
   it('answers off, 404 elsewhere, and a message goes through with no memory row', async () => {
-    const w = await boot([TURN]);
+    const w = await bootLoop([TURN]);
     const r = await w.api('GET', '/api/memory');
     expect(r.status).toBe(200);
     expect(r.json).toMatchObject({ on: false, backend: null, words: 'Memory is off for this server.' });
@@ -191,14 +191,15 @@ describe('a server with no memory option', () => {
     await w.say(id, 'hello');
     await w.settled(id, 1);
     expect(w.rows(id, 'memory')).toHaveLength(0);
-    expect(w.fake.log().find((e) => e.kind === 'user')!.text).toBe('hello');
+    expect(JSON.stringify(w.fake.requests[0]!.body.messages)).toContain('hello'); // nothing of memory is added to what the model sees
+    expect(JSON.stringify(w.fake.requests[0]!.body.messages)).not.toContain('memory');
   });
 });
 
 describe('the server starts and stops the backend', () => {
   it('a new session and each message warm the folder (health, then start); the last close stops the unused; close stops all after the sessions', async () => {
     const f = fakeMemory({ items: [OWN] });
-    const w = await boot([TURN], { memory: f.factory });
+    const w = await bootLoop([TURN], { memory: f.factory });
     expect(called(f, 'health')).toHaveLength(0);
     const id = await w.session();
     await until(() => called(f, 'start').length >= 1);
@@ -292,7 +293,7 @@ describe('tidy and ledger routes', () => {
 describe('the auto tidy (G18)', () => {
   it('a new session of a store with old usage makes one pass and hides what it picked; the next session of the folder makes none; a backend that is not ready records no report and asks no note', async () => {
     const f = fakeMemory({ items: [...NOTES] });
-    const w = await boot([TURN], { memory: f.factory });
+    const w = await bootLoop([TURN], { memory: f.factory });
     seedUsage(w, 'fake-store');
     await w.session();
     await until(() => curatorRows(w, 'fake-store').length === 3);
@@ -329,10 +330,10 @@ describe('GET /api/memory/cost', () => {
     const r = await w.api('GET', '/api/memory/cost');
     expect(r.status).toBe(200);
     expect(r.json).toMatchObject({ tokens: 3500, sessions: 2, unpriced: 1 });
-    expect(r.json.usd).toBeCloseTo(0.006, 8);
+    expect(r.json.usd).toBeCloseTo(0.003, 8); // 3000 priced tokens at the test provider's input price of 1 per million
     const closed = await w.post(other, 'close');
     expect(closed.status).toBe(200);
-    expect((await w.api('GET', '/api/memory/cost')).json).toEqual({ tokens: 3000, usd: 0.006, sessions: 1, unpriced: 0 });
+    expect((await w.api('GET', '/api/memory/cost')).json).toEqual({ tokens: 3000, usd: 0.003, sessions: 1, unpriced: 0 });
   });
 });
 
