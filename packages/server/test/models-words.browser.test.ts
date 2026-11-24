@@ -59,7 +59,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     // 1. price words on every option, rank words on the cheapest and the dearest; the line under the pickers says the chosen model's price and the effort's hint
     await model.waitFor();
     expect(await model.inputValue()).toBe('claude-sub:claude-sonnet-5-5');
-    expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'Other model...']);
+    expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'fake-model-1', 'fake-model-2', 'Other model...']); // the fake server's live list follows the catalog
     expect(await picked.innerText()).toBe('Reasoning: The usual balance');   // the price is on the model button only
     await shot('01-options');
 

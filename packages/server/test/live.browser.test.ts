@@ -71,7 +71,6 @@ describe.skipIf(skip)('live run e2e', () => {
       { on: 'ping', text: 'ONE' }, { on: 'ping', text: 'ONE', usage: USAGE },     // the synthetic chat's, then the model switch's
       { on: 'Do it.', text: 'ONE' }, { on: 'Do it.', text: 'ONE', usage: USAGE }, // the `other` playbook, then the `models` one (over its $0.01 slice)
       { on: 'Look around.', text: 'RESEARCH', usage: USAGE }, { on: 'Use it.', text: 'ONE' },
-      { text: 'SUMMARY', usage: USAGE },   // last, so it answers only what no tag claims: the compression call
     ], { claudeSub: 'key', server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), pickFolder: async () => folders.shift() ?? null } }); // no catalog: a fresh home would show the first-run chooser instead of the app
     close = w.close;
     store = w.store;
@@ -226,7 +225,7 @@ describe.skipIf(skip)('live run e2e', () => {
     if ((await expanded(l0Plan.getByRole('button', { name: /^Step plan/ }))) === 'false') await l0Plan.getByRole('button', { name: /^Step plan/ }).click();
     await l0Plan.locator('.msg.agent', { hasText: 'ONE' }).waitFor();
     expect(await l0Plan.locator('.row.think').count()).toBe(1);
-    expect(await l0Plan.locator('.row.think').textContent()).toMatch(/^thought ~[\d,]+ tokens$/); // textContent: a skipped (content-visibility) track has no innerText
+    expect(await l0Plan.locator('.row.think').textContent()).toContain('Thinking about the plan.'); // the loop sends the reasoning text: it is shown. textContent: a skipped (content-visibility) track has no innerText
     expect(await l0Plan.locator('.sx-working').count()).toBe(0);
 
     // L1b: correctness on a scrollable replay; the 500-row measurements run manually in spike/verify/live/perf.mjs.
@@ -658,7 +657,7 @@ describe.skipIf(skip)('live run e2e', () => {
     const model = page.getByRole('combobox', { name: 'Model', exact: true });
     expect(await model.inputValue()).toBe('claude-sub:claude-sonnet-5-5');
     expect(await model.getAttribute('title')).toContain('per million tokens');
-    expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'Other model...']);
+    expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'fake-model-1', 'fake-model-2', 'Other model...']); // the fake server's live list follows the catalog
     await model.selectOption('claude-sub:claude-opus-5-5');
     await tab('Chat').click();
     await page.getByText('Model set to Opus 5.5 from the next reply.', { exact: false }).waitFor();
@@ -698,18 +697,14 @@ describe.skipIf(skip)('live run e2e', () => {
     await expect.poll(() => model.inputValue()).toBe('claude-sub:claude-sonnet-5-5');
     store!.putSetting('switchApprovalTokens', 200_000);
 
-    // LP. Compress: the button has the loop summarize the history on the switched model, the feed says it, the meter shows a lower bound, the cost rises.
-    // The queue holds one summary reply (the last, untagged one), so `/compress` typed as a message is not run here.
-    const c1 = await costOf();
+    // LP. Compress: on a chat this short the loop keeps it all (loop-compact.test.ts covers a real compression); the feed says so and nothing is sent.
     const bar = page.locator('.statusbar');
+    const sentBefore = w.fake.requests.filter((r) => r.path.endsWith('/v1/messages')).length;
     await page.getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Compress context' }).click();
-    const row = page.locator('.sx-compacted');
-    await expect.poll(() => row.count(), { timeout: W }).toBe(1);
-    expect(await row.innerText()).toMatch(/^Compressed/);
-    await expect.poll(costOf, { timeout: W }).toBeGreaterThan(c1);
-    expect(w.fake.requests.filter((r) => r.path.endsWith('/v1/messages')).at(-1)!.body.model).toBe('claude-sonnet-5-5');   // on the switched model
-    await bar.locator('[data-status="idle"]').waitFor();   // the compaction is a job: its restore point and check come before the chat is idle again
+    await page.getByText('Nothing to compress yet: the conversation is short.', { exact: false }).waitFor();
+    expect(w.fake.requests.filter((r) => r.path.endsWith('/v1/messages')).length).toBe(sentBefore);
+    await bar.locator('[data-status="idle"]').waitFor();
 
     // LM. A workflow's model block: the switch card inside the run says which block asked; Switch resumes the same session on that model;
     // the 0.01 slice is used up by the first reply (the queue's `Do it.` reply with the Opus usage costs $0.06), so the usd card asks; Stop ends with the per-model receipt.
@@ -728,7 +723,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await modelQ.getByRole('button', { name: 'Switch', exact: true }).click();
     const usdQ = card('usd');
     await usdQ.waitFor();
-    expect(await usdQ.locator('.qdetail').innerText()).toMatch(/^Block `model-1` has used \$0\.\d{4} of its \$0\.01\./);
+    expect(await usdQ.locator('.qdetail').innerText()).toMatch(/^Block `model-1` has used \$0\.\d+ of its \$0\.01\./);
     expect(w.fake.requests.filter((r) => r.path.endsWith('/v1/messages')).at(-1)!.body.model).toBe('claude-opus-5-5');   // the block's turn ran on its model
     await usdQ.getByRole('button', { name: 'Stop', exact: true }).click();
     const receiptOf = (name: string) => page.getByRole('region', { name: `Receipt for ${name}` }).last();

@@ -1063,6 +1063,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       return false;
     }
     // No cost on the row already says "not known"; the flag is for a cost that leaves some of the spend out (a priced compaction, an unknown reply).
+    // A compression's text is the loop's own words ("Nothing to compress yet..."): the feed draws notes, not a turn's text.
+    if (compact && res.text) log('note', { text: res.text });
     if (!notSent) log('turn_ended', { text: res.text, cost: res.cost, ...(res.unknownCost && res.cost !== undefined ? { unknown: true } : {}) });
     turnOk = true;
     return true;

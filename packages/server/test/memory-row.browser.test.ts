@@ -34,7 +34,7 @@ describe.skipIf(skip)('W3 G1 the memory line of a chat reply', () => {
     store = openStore(':memory:');
     srv = await startServer({
       store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
-      probe: async () => PROBE, makeEngine: testEngine().makeEngine, memory: fake.factory, machine: idleMachine,
+      probe: async () => PROBE, makeEngine: testEngine().makeEngine, memory: fake.factory, machine: idleMachine, env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: 'fake-token' },   // logged in: no login alert (the engine is the test's)
     });
     const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: tmpDir(), engine: 'claude-sub' }) });
     expect(made.ok).toBe(true);
