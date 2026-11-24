@@ -33,10 +33,11 @@ export const NAME_TAKEN_WORDS = 'A playbook with that name already exists.';
 
 const closed = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
 
-/** The five Reins agent tools with their input schemas: the one source for the loop's request and the CLI's MCP server. */
+/** The five Reins agent tools with their input schemas and the plain words of their approval card: the one source for the loop's request and the feed. */
 export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_parallel',
+    words: 'Start these tasks in parallel, each in its own copy of the project: {tasks}.',
     description: 'Run 3 to 8 big, separate pieces of the job at the same time, each in its own copy of the project. Use it only when the pieces touch different folders and none needs another\'s result. Call it before you change any file. If it says no, do the job in this chat.',
     schema: closed({
       tasks: {
@@ -51,16 +52,19 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   },
   {
     name: 'reins_run_playbook',
+    words: 'Run the playbook {name}.',
     description: 'Run a playbook by its id, from your instructions or from reins_find_playbook. It starts when you end your turn.',
     schema: closed({ name: { type: 'string', description: 'The playbook id.' }, task: { type: 'string', description: 'What the playbook should work on.' } }, ['name']),
   },
   {
     name: 'reins_save_playbook',
+    words: 'Save a playbook named {name}.',
     description: 'Save a playbook for next time. Call it only after the user said yes.',
     schema: closed({ name: { type: 'string', description: 'The playbook name.' }, text: { type: 'string', description: 'How to do this kind of job next time, in plain Markdown: the steps, files, commands and checks. Its first line says what the playbook is for. Reins turns it into a playbook; a whole .reins.md file is used as it is.' } }, ['name', 'text']),
   },
   {
     name: 'reins_memory',
+    words: 'Change the memory files.',
     description: 'Save to your memory files, which are in your instructions in every later chat. user: about the user, every project. project: this project. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. All changes apply together or none do. Put all of a turn\'s changes in one call.',
     schema: closed({
       ops: {
@@ -76,6 +80,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   },
   {
     name: 'reins_find_playbook',
+    words: 'Look for a playbook: {query}.',
     description: 'Find saved playbooks and Reins templates by what they do. Give a few words about the job. Returns the best matches with id, what it does and what it needs; run one with reins_run_playbook.',
     schema: closed({ query: { type: 'string', description: 'A few words about the job.' } }, ['query']),
   },

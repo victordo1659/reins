@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LogRow } from '../src/store.js';
 import { chatMarkdown } from '../src/chat-export.js';
-import { boot } from './http-helpers.js';
+import { bootLoop } from './http-helpers.js';
 
 let seq = 0;
 const row = (type: string, data: unknown, ts = 1_700_000_000_000 + seq * 1000): LogRow => ({ sessionId: 's1', seq: ++seq, ts, type, data });
@@ -77,7 +77,7 @@ describe('chatMarkdown', () => {
 
 describe('GET /api/sessions/:id/export', () => {
   const get = async (title?: string) => {
-    const w = await boot();
+    const w = await bootLoop();
     const id = await w.session(title === undefined ? {} : { title });
     return w.api('GET', `/api/sessions/${id}/export`);
   };
@@ -105,7 +105,7 @@ describe('GET /api/sessions/:id/export', () => {
   });
 
   it('11: an unknown session is 404', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     expect((await w.api('GET', '/api/sessions/nope/export')).status).toBe(404);
   });
 });

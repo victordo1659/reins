@@ -83,7 +83,7 @@ describe.skipIf(skip)('W3 shots', () => {
     });
     const auth = { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' };
     const make = async (cwd: string) => {
-      const r = await fetch(new URL('/api/sessions', srv!.url), { method: 'POST', headers: auth, body: JSON.stringify({ cwd, engine: 'claude-code' }) });
+      const r = await fetch(new URL('/api/sessions', srv!.url), { method: 'POST', headers: auth, body: JSON.stringify({ cwd, engine: 'claude-sub' }) });
       expect(r.ok).toBe(true);
       return (await r.json() as { id: string }).id;
     };

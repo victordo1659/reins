@@ -20,7 +20,7 @@ vi.mock('../src/commands.js', () => ({
 const { runOptions } = await import('../src/drive.js');
 const { Redactor, setKey } = await import('../src/secrets.js');
 const { openStore, redactingStore } = await import('../src/store.js');
-const { askedQuestion, boot, cleanup, tmpDir } = await import('./http-helpers.js');
+const { askedQuestion, bootLoop, cleanup, tmpDir } = await import('./http-helpers.js');
 const { until } = await import('./helpers.js');
 
 const KEY = 'sk-test-0123456789abcdef';
@@ -41,7 +41,7 @@ describe('a command that rejects', () => {
     const dir = tmpDir();
     setKey(dir, 'p', KEY);
     const redactor = new Redactor({ home: dir, env: {}, keyEnvNames: () => [] });
-    const w = await boot([], { store: redactingStore(openStore(':memory:'), redactor), dir, redactor });
+    const w = await bootLoop([], { store: redactingStore(openStore(':memory:'), redactor), dir, redactor });
     const id = await w.session();
     script.calls = 0;
     const file = path.join(w.cwd, 'a.reins.md');

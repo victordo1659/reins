@@ -1,5 +1,5 @@
-// The whole `reins run` path against fake-claude (plan 15b 2.6, 2.8). Runs in CI on every OS:
-// no real claude, no cost. Each assertion is on the event log, not on the agent's words.
+// The whole `reins run` path against the real loop and the fake Messages server (plan 15b 2.6, 2.8). Runs in CI on every OS:
+// no real provider, no cost. Each assertion is on the event log, not on the agent's words.
 import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,14 +8,16 @@ import { PassThrough } from 'node:stream';
 import { receipt, type RunEventRecord } from '@reins/core';
 import { startRunCli, type RunCliOptions } from '../src/run-cli.js';
 import { openStore } from '../src/store.js';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { FAKE_CLAUDE, fakeSetup, alive, until } from './helpers.js';
+import { shellToolName } from '../src/loop/tools.js';
+import { repliesOf, until } from './helpers.js';
+import { ask, cleanupAll, fakeHome, loopEngines, type FakeHome } from './cli-fake.js';
 
 import { register, type Decision, type Engine, type NodeType, type ToolRequest } from '@reins/core';
 import { split } from '../../core/test/fixtures/split.js';
 import { usePack } from './pack-helper.js';
 
 usePack(); // M3 Task 3: the built-in kinds are the default pack's mods; this file loads the pack once
+afterEach(cleanupAll);
 
 // The toy kind of core's op-registry.test.ts, declared again for this program (same types, so the merge holds).
 declare module '../../core/src/model.js' {
@@ -38,7 +40,11 @@ const hop: NodeType = {
 
 const EXAMPLE = path.resolve(__dirname, '../../../examples/upload-retry.reins.md');
 
-function drive(o: Omit<RunCliOptions, 'input' | 'output' | 'makeEngine'>, react?: (chunk: string, type: (l: string) => void) => void) {
+/** `n` plain replies (the text ONE): a workflow turn takes one each. */
+const plain = (n: number) => Array.from({ length: n }, () => ({}));
+
+async function drive(f: FakeHome, o: Omit<RunCliOptions, 'input' | 'output' | 'makeEngine' | 'cwd'>, react?: (chunk: string, type: (l: string) => void) => void) {
+  const { makeEngine } = await loopEngines(f);
   const input = new PassThrough();
   const output = new PassThrough();
   let text = '';
@@ -47,7 +53,7 @@ function drive(o: Omit<RunCliOptions, 'input' | 'output' | 'makeEngine'>, react?
     text += d;
     react?.(d, (l) => input.write(l + '\n'));
   });
-  const h = startRunCli({ ...o, input, output, makeEngine: ({ onApprove, onLive }) => claudeEngine({ bin: FAKE_CLAUDE, onApprove, onLive }) });
+  const h = startRunCli({ ...o, cwd: f.cwd, input, output, fullDetail: true, makeEngine });
   let pos = 0;
   return {
     h,
@@ -65,27 +71,33 @@ function drive(o: Omit<RunCliOptions, 'input' | 'output' | 'makeEngine'>, react?
   };
 }
 
+const ASKED = new RegExp('\\? Allow ' + shellToolName(process.platform));
 const of = (evs: RunEventRecord[], type: RunEventRecord['type']) => evs.filter((e) => e.type === type);
 const stepOf = (evs: RunEventRecord[], i: number) => {
   for (let j = i; j >= 0; j--) if (evs[j]!.type === 'turn_started') return evs[j]!.data.step;
   return undefined;
 };
 
-describe('reins run against fake-claude', () => {
+describe('reins run against the fake provider', () => {
   it('runs upload-retry through every Phase 2 control', async () => {
-    const f = fakeSetup([
-      { fixture: 'claude-2.1.281-hook-deny.jsonl', delayMs: 150 },          // plan: Read (steer card lands), Edit (read-only deny)
-      { fixture: 'claude-2.1.281-turns.jsonl', turn: 1 },                  // "changes" at the gate
-      { fixture: 'claude-2.1.281-approval-allow-hold.jsonl', delayMs: 200 }, // implement: interrupted by a now card
-      { fixture: 'claude-2.1.281-hook-deny.jsonl' },                       // the now card's turn: Edit migrations (guard deny)
-      { fixture: 'claude-2.1.281-approval-allow-hold.jsonl', approve: true }, // fix 1: approval, allowed
-      { fixture: 'claude-2.1.281-approval-deny.jsonl', approve: true },    // fix 2: approval, denied
-      { fixture: 'claude-2.1.281-card-marker-hook.jsonl', delayMs: 200 },  // fix 3: stopped by a stop card
+    const read = { name: 'Read', input: { file_path: 'package.json' } };
+    const f = await fakeHome([
+      { delayMs: 150, tools: [read, { name: 'Edit', input: { file_path: 'notes.txt', old_string: 'a', new_string: 'b' } }] }, // plan: Read (steer card lands), Edit (read-only deny)
+      {},                                                                                                                      // "changes" at the gate
     ]);
-    fs.writeFileSync(path.join(f.dir, 'package.json'), JSON.stringify({ name: 'x', private: true, scripts: { test: 'node fail.mjs' } }));
-    fs.writeFileSync(path.join(f.dir, 'fail.mjs'), 'console.log("FAIL upload should retry: 503"); process.exit(1);');
+    // implement: a Read, then the next call never answers; a now card interrupts it (`on` keeps these two for implement's own calls)
+    const IMPL = 'Implement the approved plan';
+    f.fake.push({ on: IMPL, delayMs: 200, toolCalls: [{ id: 'toolu_i', name: read.name, args: JSON.stringify(read.input) }] }, { on: IMPL, text: 'HUNG', hangMs: 60_000 });
+    f.fake.push(
+      ...repliesOf({ tools: [{ name: 'Edit', input: { file_path: 'migrations/0001.sql', old_string: 'a', new_string: 'b' } }] }), // the now card's turn: guard deny
+      ...repliesOf({ tools: [ask()] }),                                                                                          // fix 1: approval, allowed
+      ...repliesOf({ tools: [ask()] }),                                                                                          // fix 2: approval, denied
+      ...repliesOf({ delayMs: 200, tools: [read, read, read] }),                                                                 // fix 3: stopped by a stop card
+      ...repliesOf({}), ...repliesOf({}), ...repliesOf({}), ...repliesOf({}), ...repliesOf({}), ...repliesOf({}),
+    );    fs.writeFileSync(path.join(f.cwd, 'package.json'), JSON.stringify({ name: 'x', private: true, scripts: { test: 'node fail.mjs' } }));
+    fs.writeFileSync(path.join(f.cwd, 'fail.mjs'), 'console.log("FAIL upload should retry: 503"); process.exit(1);');
     const store = openStore(':memory:');
-    const d = drive({ file: EXAMPLE, cwd: f.dir, store });
+    const d = await drive(f, { file: EXAMPLE, store });
 
     // plan: a typed line is a steer card, delivered mid-turn
     await d.waitFor(/── plan/);
@@ -105,9 +117,9 @@ describe('reins run against fake-claude', () => {
     await d.waitFor(/⛔ .*guarded/);
     // the test loop: approvals asked in the terminal
     await d.waitFor(/\$ npm test/);
-    await d.waitFor(/\? Allow Edit/);
+    await d.waitFor(ASKED);
     d.type('y');
-    await d.waitFor(/\? Allow Edit/);
+    await d.waitFor(ASKED);
     d.type('n not now');
     // fix 3: a stop card halts the run until we say resume
     await d.waitFor(/→ Read/);
@@ -133,8 +145,9 @@ describe('reins run against fake-claude', () => {
     // steer card delivered mid-turn in plan, inside this session's nonce marker
     const steer = evs.findIndex((e) => e.type === 'card_delivered' && e.data.channel === 'mid-turn' && /PINEAPPLE/.test(e.data.card));
     expect(stepOf(evs, steer)).toBe('plan');
-    const nonce = /\[REINS CARD ([0-9a-f]{32}): /.exec(f.log().find((l) => l.kind === 'args').note)![1];
-    expect(f.log().some((l) => l.kind === 'hook' && String(l.response.hookSpecificOutput?.additionalContext).includes(`[REINS CARD ${nonce}: `))).toBe(true);
+    const sent = JSON.stringify(f.fake.requests.map((r) => r.body));
+    const nonce = /\[REINS CARD ([0-9a-f]{32}): /.exec(sent)![1];
+    expect(new RegExp(`\\[REINS CARD ${nonce}: [^\\]]*\\][^\\[]*PINEAPPLE`).test(sent)).toBe(true);
     // the gate held: no turn between gate_paused and the changes request, and none of implement before approval
     const gp = evs.findIndex((e) => e.type === 'gate_paused');
     const ga = evs.findIndex((e) => e.type === 'gate_approved');
@@ -146,7 +159,7 @@ describe('reins run against fake-claude', () => {
     // the now card interrupted implement and was followed as the next turn; the guard held
     const nowIdx = evs.findIndex((e) => e.type === 'card_delivered' && e.data.channel === 'interrupt' && e.data.kind === 'now');
     expect(stepOf(evs, nowIdx)).toBe('implement');
-    expect(f.log().filter((l) => l.kind === 'interrupt').length).toBeGreaterThanOrEqual(2);
+    expect(of(evs, 'card_delivered').filter((e) => e.data.channel === 'interrupt').length).toBeGreaterThanOrEqual(2);
     const guard = evs.findIndex((e, i) => i > nowIdx && e.type === 'refusal' && /guarded/.test(e.data.reason));
     expect(guard).toBeGreaterThan(nowIdx);
     // approvals, both answers
@@ -168,18 +181,15 @@ describe('reins run against fake-claude', () => {
     expect(r.loopAttempts).toBe(6);
     expect(r.totalTurns).toBe(of(evs, 'turn_ended').length);
     expect(r.autoCardsFired).toBe(evs.filter((e) => e.type === 'card_queued' && e.data.source === 'auto').length);
-    // no claude process left behind
-    const pids = f.log().filter((l) => l.kind === 'args').map((l) => l.pid);
-    await until(() => pids.every((p) => !alive(p)));
     store.close();
   }, 120_000);
 
   it('--yes approves gates by itself', async () => {
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
+    const f = await fakeHome(plain(6));
+    const file = path.join(f.cwd, 'w.reins.md');
     fs.writeFileSync(file, '---\nreins: 1\nname: y\nbudget: { turns: 9, minutes: 9 }\nalways: []\n---\n\n## phase one\n> a\n\n## gate\nuntil: you approve\n\n## phase two\n> b\n');
     const store = openStore(':memory:');
-    const d = drive({ file, cwd: f.dir, store, yes: true });
+    const d = await drive(f, { file, store, yes: true });
     const res = await d.h.done;
     expect(res.status).toBe('done');
     expect(res.exitCode).toBe(0);
@@ -188,12 +198,12 @@ describe('reins run against fake-claude', () => {
   }, 60_000);
 
   it('an answer typed the instant a question prints still answers it (piped input)', async () => {
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
+    const f = await fakeHome(plain(6));
+    const file = path.join(f.cwd, 'w.reins.md');
     fs.writeFileSync(file, '---\nreins: 1\nname: q\nbudget: { turns: 9, minutes: 9 }\nalways: []\n---\n\n## phase one\n> a\n\n## gate\nuntil: you approve\n\n## phase two\n> b\n');
     const store = openStore(':memory:');
     // Answer synchronously, inside the very write that prints the prompt.
-    const d = drive({ file, cwd: f.dir, store }, (chunk, type) => { if (/approve \/ changes/.test(chunk)) type('approve'); });
+    const d = await drive(f, { file, store }, (chunk, type) => { if (/approve \/ changes/.test(chunk)) type('approve'); });
     const res = await Promise.race([d.h.done, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('the gate never got its answer')), 15_000))]);
     expect(res.status).toBe('done');
     expect(of(store.loadRun(res.runId)!.snapshot.events, 'card_queued')).toEqual([]);
@@ -201,11 +211,11 @@ describe('reins run against fake-claude', () => {
   }, 30_000);
 
   it('a model step says the terminal cannot switch models; the receipt names the model with its dollars and turns', async () => {
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
+    const f = await fakeHome(plain(6));
+    const file = path.join(f.cwd, 'w.reins.md');
     fs.writeFileSync(file, '---\nreins: 1\nname: m\nbudget: { turns: 9, minutes: 9 }\nalways: []\n---\n\n## model claude-opus-5-5\n\n## phase one\n> a\n');
     const store = openStore(':memory:');
-    const d = drive({ file, cwd: f.dir, store });
+    const d = await drive(f, { file, store });
     const res = await d.h.done;
     expect(res.status).toBe('done');
     expect(d.text()).toContain("· model-1: this runner cannot switch models; the steps run on the CLI's model");
@@ -219,28 +229,28 @@ describe('reins run against fake-claude', () => {
   }, 60_000);
 
   it('a subagent step prints when it starts and when it hands back, with its cost to 4 decimals', async () => {
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
-    fs.writeFileSync(file, '---\nreins: 1\nname: s\nbudget: { turns: 9, minutes: 9, usd: 2.00 }\nalways: []\n---\n\n## subagent research\nmodel: m1\nusd: 0.50\n> Look.\n\n## phase one\n> a\n');
+    const f = await fakeHome(plain(6));
+    const file = path.join(f.cwd, 'w.reins.md');
+    fs.writeFileSync(file, '---\nreins: 1\nname: s\nbudget: { turns: 9, minutes: 9, usd: 2.00 }\nalways: []\n---\n\n## subagent research\nmodel: fake-model\nusd: 0.50\n> Look.\n\n## phase one\n> a\n');
     const store = openStore(':memory:');
-    const d = drive({ file, cwd: f.dir, store });
+    const d = await drive(f, { file, store });
     const res = await d.h.done;
     expect(res.status).toBe('done');
     const evs = store.loadRun(res.runId)!.snapshot.events;
     const result = of(evs, 'subagent_result')[0]!;
     expect(result.data.step).toBe('subagent-1');
-    expect(d.text()).toContain('· subagent-1: subagent research started on m1');
+    expect(d.text()).toContain('· subagent-1: subagent research started on fake-model');
     expect(d.text()).toContain(`· subagent-1: handed back its result ($${Number(result.data.cost ?? 0).toFixed(4)})`);
-    expect(d.text().indexOf('started on m1')).toBeLessThan(d.text().indexOf('handed back its result'));
+    expect(d.text().indexOf('started on fake-model')).toBeLessThan(d.text().indexOf('handed back its result'));
     store.close();
   }, 60_000);
 
   it('a subagent over its slice prints the budget warning line', async () => {
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
-    fs.writeFileSync(file, '---\nreins: 1\nname: s\nbudget: { turns: 9, minutes: 9, usd: 2.00 }\nalways: []\n---\n\n## subagent research\nmodel: m1\nusd: 0.01\n> Look.\n\n## phase one\n> a\n');
+    const f = await fakeHome([{ usage: { input_tokens: 20_000, output_tokens: 20_000 } }, ...plain(5)]); // 0.06 dollars at the fake's prices, over the 0.01 slice
+    const file = path.join(f.cwd, 'w.reins.md');
+    fs.writeFileSync(file, '---\nreins: 1\nname: s\nbudget: { turns: 9, minutes: 9, usd: 2.00 }\nalways: []\n---\n\n## subagent research\nmodel: fake-model\nusd: 0.01\n> Look.\n\n## phase one\n> a\n');
     const store = openStore(':memory:');
-    const d = drive({ file, cwd: f.dir, store });
+    const d = await drive(f, { file, store });
     const res = await d.h.done;
     const warn = of(store.loadRun(res.runId)!.snapshot.events, 'budget_warning')[0]!;
     expect(warn).toBeDefined();
@@ -252,11 +262,11 @@ describe('reins run against fake-claude', () => {
     const head = '---\nreins: 1\nname: h\nbudget: { turns: 9, minutes: 9 }\nalways: []\n---\n\n';
     const dispose = register(hop);
     try {
-      const f = fakeSetup([]);
-      const file = path.join(f.dir, 'w.reins.md');
+      const f = await fakeHome(plain(6));
+      const file = path.join(f.cwd, 'w.reins.md');
       fs.writeFileSync(file, head + '## hop\n\n## phase one\n> a\n');
       const store = openStore(':memory:');
-      const d = drive({ file, cwd: f.dir, store });
+      const d = await drive(f, { file, store });
       const res = await d.h.done;
       expect(res.status).toBe('done');
       expect(res.receipt!.counts).toEqual({ hops: 1 });
@@ -268,11 +278,11 @@ describe('reins run against fake-claude', () => {
       dispose();
     }
 
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
+    const f = await fakeHome(plain(6));
+    const file = path.join(f.cwd, 'w.reins.md');
     fs.writeFileSync(file, head + '## phase one\n> a\n');
     const store = openStore(':memory:');
-    const d = drive({ file, cwd: f.dir, store });
+    const d = await drive(f, { file, store });
     const res = await d.h.done;
     expect(res.status).toBe('done');
     expect(res.receipt).not.toHaveProperty('counts');
@@ -281,26 +291,26 @@ describe('reins run against fake-claude', () => {
     store.close();
   }, 60_000);
 
-  it('check errors stop the run before claude starts', async () => {
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'bad.reins.md');
+  it('check errors stop the run before the model is called', async () => {
+    const f = await fakeHome(plain(6));
+    const file = path.join(f.cwd, 'bad.reins.md');
     fs.writeFileSync(file, '---\nreins: 1\nname: b\nbudget: { turns: 9, minutes: 9 }\n---\n\n## repeat\n\n### phase x\n> y\n');
     const store = openStore(':memory:');
-    const d = drive({ file, cwd: f.dir, store });
+    const d = await drive(f, { file, store });
     const res = await d.h.done;
     expect(res.exitCode).toBe(1);
     expect(d.text()).toMatch(/bad\.reins\.md:\d+:\d+: error: repeat step .* requires max/);
-    expect(f.log()).toEqual([]);
+    expect(f.fake.requests).toEqual([]);
     store.close();
   });
 
-  it('--resume picks the run up from the store and resumes the claude session', async () => {
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
+  it('--resume picks the run up from the store and carries the session on', async () => {
+    const f = await fakeHome(plain(6));
+    const file = path.join(f.cwd, 'w.reins.md');
     fs.writeFileSync(file, '---\nreins: 1\nname: r\nbudget: { turns: 9, minutes: 9 }\nalways: []\n---\n\n## phase one\n> a\n\n## gate\nuntil: you approve\n\n## phase two\n> b\n');
-    const dbFile = path.join(f.dir, 'reins.db');
+    const dbFile = path.join(f.cwd, 'reins.db');
     const store1 = openStore(dbFile);
-    const d1 = drive({ file, cwd: f.dir, store: store1 });
+    const d1 = await drive(f, { file, store: store1 });
     await d1.waitFor(/approve \/ changes/);
     d1.input.end(); // the terminal went away while the gate waits
     const first = await d1.h.done;
@@ -309,21 +319,21 @@ describe('reins run against fake-claude', () => {
     store1.close();
 
     const store2 = openStore(dbFile);
-    const d2 = drive({ resumeId: first.runId, cwd: f.dir, store: store2 });
+    const d2 = await drive(f, { resumeId: first.runId, store: store2 });
     await d2.waitFor(/approve \/ changes/);
     d2.type('approve');
     const second = await d2.h.done;
     expect(second.status).toBe('done');
-    const spawns = f.log().filter((l) => l.kind === 'args');
-    expect(spawns).toHaveLength(2);
-    const sid = spawns[0].args[spawns[0].args.indexOf('--session-id') + 1];
-    expect(spawns[1].args[spawns[1].args.indexOf('--resume') + 1]).toBe(sid);
+    // the resumed session carries the first one's talk: its first call holds more than the prompt
+    const calls = f.fake.requests.filter((r) => r.path.endsWith('/v1/messages'));
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.body.messages.length).toBeGreaterThan(calls[0]!.body.messages.length);
     expect(of(store2.loadRun(first.runId)!.snapshot.events, 'run_finished')).toHaveLength(1);
     store2.close();
   }, 60_000);
 });
 
-// M2 task 14: the terminal with branches. An engine of its own (no fake-claude): a track opens through `subagentEngine`, as the server's session does.
+// M2 task 14: the terminal with branches. An engine of its own (no provider): a track opens through `subagentEngine`, as the server's session does.
 describe('reins run with branches', () => {
   const FRONT = '---\nreins: 1\nname: w\nbudget: { turns: 20, minutes: 20 }\nalways: []\n---\n\n';
   const A = '## phase a\n> work-A\n\n## end\n\n';

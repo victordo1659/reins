@@ -1,18 +1,9 @@
 import type { Decision, EngineEvent, EngineSession, OpenOptions, TurnResult } from '@reins/core';
-import activateCli from '../src/mods/claude-code-cli/index.js';
-import type { FolderTrust, Protocol } from '../src/mods/types.js';
-import type { MakeEngine, SessionDeps } from '../src/session.js';
-
-/** The folder question of the claude-code-cli protocol, taken from the protocol itself: the test engine's provider carries it. */
-export const claudeFolderTrust: NonNullable<Protocol['folderTrust']> = (() => {
-  let protocol: Protocol | undefined;
-  activateCli({ env: {}, registerProtocol: (p) => { protocol = p; return () => {}; } });
-  return (cwd: string): FolderTrust | undefined => protocol!.folderTrust!(cwd);
-})();
+import type { MakeEngine } from '../src/session.js';
 
 export interface TestTurn {
   text?: string;                                                          // the result text (default 'ok')
-  tools?: Array<{ tool: string; input?: unknown; approve?: boolean; hold?: boolean; via?: string; result?: unknown; preTool?: boolean; id?: string }>;   // result: a tool_result event follows the call; preTool: the engine's beforeTool is called first; id: the call id on beforeTool, the call and the result
+  tools?: Array<{ tool: string; input?: unknown; approve?: boolean; hold?: boolean; result?: unknown; preTool?: boolean; id?: string }>;   // result: a tool_result event follows the call; preTool: the engine's beforeTool is called first; id: the call id on beforeTool, the call and the result
   thinking?: string;                                                      // a thinking event with this text, before the tools
   liveCost?: number;                                                      // a live cost event with this figure, after the usage
   hold?: boolean;                                                         // wait at the end of the turn
@@ -48,8 +39,6 @@ export function testEngine(script: TestTurn[] = []) {
     holdClose: () => {},
     releaseClose: () => {},
     makeEngine: undefined as unknown as MakeEngine,
-    /** For `SessionDeps.folderTrust`: every provider of a session test is the claude one. */
-    folderTrust: ((_provider, cwd) => claudeFolderTrust(cwd)) as NonNullable<SessionDeps['folderTrust']>,
   };
   let closeGate: Promise<void> | undefined;
   let openCloseGate: (() => void) | undefined;
@@ -91,7 +80,7 @@ export function testEngine(script: TestTurn[] = []) {
             if ('result' in tool) emit({ type: 'tool_result', tool: tool.tool, output: tool.result, ...(tool.id !== undefined ? { id: tool.id } : {}) });
             for (const card of opts.pendingCards?.() ?? []) emit({ type: 'card_delivered', card, channel: 'mid-turn' });
             if (tool.approve) {
-              const d = await onApprove({ tool: tool.tool, input, ...(tool.via !== undefined ? { via: tool.via } : {}) });
+              const d = await onApprove({ tool: tool.tool, input });
               state.decisions.push(d);
               emit({ type: 'hook', event: 'approve', tool: tool.tool, decision: d.behavior });
               if (d.behavior === 'deny') emit({ type: 'refusal', reason: d.message ?? 'denied' });

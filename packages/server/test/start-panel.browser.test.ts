@@ -1,22 +1,18 @@
 // W5 V1b (spec 13.3): the panel of an empty chat (templates, the check line, the memory folder question) in headless Chromium against a real server,
-// the fake engine and, for the folder question, a fake memory backend that serves `creates`.
+// the real loop on the fake Messages server and, for the folder question, a fake memory backend that serves `creates`.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { startServer, type Server } from '../src/server.js';
-import { openStore, type Store } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
-import { PROBE, tmpDir, request, cleanup, idleMachine } from './http-helpers.js';
+import { browserLoop } from './browser-loop.js';
+import { tmpDir, request, cleanup } from './http-helpers.js';
 import { fakeMemory } from './memory-fake.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const SHOTS = path.resolve(fileURLToPath(new URL('../../../spike/tmp/w5-v1b/', import.meta.url)));
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
 const T = 180_000;
 const W = 15_000;
 const CREATES = '.fake-notes';
@@ -34,15 +30,8 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
     browser ??= await chromium.launch();
     if (opened.length === 0) opened.push(() => browser?.close());
     fs.mkdirSync(SHOTS, { recursive: true });
-    const fake = fakeSetup([TURNS, TURNS, TURNS, TURNS, TURNS, TURNS]);
-    const store: Store = openStore(':memory:');
-    const srv: Server = await startServer({
-      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine,
-      ...(o.memory ? { memory: o.memory.factory } : {}),
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
-    });
-    opened.push(async () => { await srv.close(); store.close(); fs.rmSync(fake.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+    const { srv, store, cwd, close } = await browserLoop([{ text: 'ONE' }], { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), ...(o.memory ? { memory: o.memory.factory } : {}) } });
+    opened.push(close);
     const page: Page = await (await browser.newContext()).newPage();
     page.setDefaultTimeout(W);
     const errors: string[] = [];
@@ -60,7 +49,7 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
       await page.getByRole('textbox', { name: 'Message' }).waitFor();
       return r.json.id as string;
     };
-    return { fake, store, srv, page, errors, bad, chat };
+    return { cwd, store, srv, page, errors, bad, chat };
   }
   /** A project folder that has a test script. */
   const project = (script = 'node -e 0') => {
@@ -74,7 +63,7 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
     const { page } = w;
     await page.goto(w.srv.url);
     await page.getByRole('main', { name: 'Front door' }).waitFor();
-    await w.chat(w.fake.dir);   // a folder with no test command
+    await w.chat(w.cwd);   // a folder with no test command
     const panel = page.locator('.startp');
     await panel.waitFor();
     await panel.getByText('What should the AI do?', { exact: false }).waitFor();
@@ -95,7 +84,7 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
   it('picking a template and sending starts a run with that template; Set one saves a command and Fix failing tests then works', async () => {
     const w = await world();
     const { page } = w;
-    const id = await w.chat(w.fake.dir);
+    const id = await w.chat(w.cwd);
     const panel = page.locator('.startp');
     await panel.waitFor();
     // Set one: type a command, Enter; the line and the template follow

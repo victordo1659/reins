@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { freshen, loginPath, LOGIN_SOURCE, readFilePair, readLogin, type FreshenOptions } from './login.js';
+import { freshen, isOwn, loginPath, LOGIN_SOURCE, markDead, ownDir, readFilePair, readLogin, type FreshenOptions } from './login.js';
 import type { LoginSpec } from './mods/types.js';
 
 /** Provider id to key. A Map, so an id like `__proto__` or `constructor` is just an id (spec 8.1). */
 export type Secrets = Map<string, string>;
 
 /** What a manifest says about its key: the part `keyFor` reads. */
-export interface KeyAuth { id: string; auth?: { style: string; keyEnv: string[]; login?: LoginSpec } }
+export interface KeyAuth { id: string; auth?: { style: string; keyEnv: string[]; login?: LoginSpec | LoginSpec[] } }
 
 export type Key = { kind: 'key'; key: string; source: string } | { kind: 'none' } | { kind: 'missing' };
 /** The only shape a status or API may carry: no value. */
@@ -77,44 +77,71 @@ export function clearKey(home: string, providerId: string) {
   if (secrets.delete(providerId)) writeSecrets(home, secrets);
 }
 
-/** The folder a login file moves to: the value of its `dirEnv`, found the way the OS finds it. */
-const loginDir = (l: LoginSpec, env: NodeJS.ProcessEnv, platform: string): string | undefined =>
-  (l.dirEnv ? envGet(env, l.dirEnv, platform)?.trim() : undefined) || undefined;
+/** The folder a login file moves to: the value of its `dirEnv`, found the way the OS finds it; for a login made in Reins, its folder in `home`. */
+const loginDir = (l: LoginSpec, env: NodeJS.ProcessEnv, platform: string, home: string | undefined): string | undefined =>
+  isOwn(l) ? (home ? ownDir(home) : undefined) : (l.dirEnv ? envGet(env, l.dirEnv, platform)?.trim() : undefined) || undefined;
+
+interface Entry { l: LoginSpec; dir: string | undefined }
+/** The login files of a manifest with the folder each is read from; the ones made in Reins first. With no `home` those are left out: a relative path is never read from the cwd. */
+const entriesOf = (login: LoginSpec | LoginSpec[] | undefined, env: NodeJS.ProcessEnv, platform: string, home: string | undefined): Entry[] => {
+  const all = [login ?? []].flat().filter((l) => !isOwn(l) || home).map((l) => ({ l, dir: loginDir(l, env, platform, home) }));
+  return [...all.filter((e) => e.l.authorize), ...all.filter((e) => !e.l.authorize)];
+};
 
 /**
- * The secrets entry first, else the first SET env var named in `auth.keyEnv` (an empty one is not set), else the access token of the login file
- * `auth.login` names (`login.ts`). `env` is the injected one, not `process.env`.
+ * The secrets entry first, then the login made in Reins, else the first SET env var named in `auth.keyEnv` (an empty one is not set), else the access
+ * token of another login file `auth.login` names (`login.ts`). `env` is the injected one, not `process.env`. `home` is the Reins folder.
  */
-export function keyFor(p: KeyAuth, secrets: Secrets, env: NodeJS.ProcessEnv, platform: string = process.platform): Key {
+export function keyFor(p: KeyAuth, secrets: Secrets, env: NodeJS.ProcessEnv, platform: string = process.platform, home?: string): Key {
   if (!p.auth || p.auth.style === 'none') return { kind: 'none' };
   // Trimmed here, once, so the string that is sent is a string `knownSecrets` hides (a header would drop the edge whitespace on its own).
   // String.trim() removes Unicode whitespace, not only what a header drops: a key whose real value starts or ends with a no-break space is not supported.
   const own = secrets.get(p.id)?.trim();
   if (own) return { kind: 'key', key: own, source: 'Reins' };
+  const entries = entriesOf(p.auth.login, env, platform, home);
+  const fromLogin = (es: Entry[]): Key | undefined => {
+    for (const e of es) {
+      const pair = readLogin(e.l, e.dir);
+      if (pair) return { kind: 'key', key: pair.access.trim(), source: LOGIN_SOURCE };
+    }
+    return undefined;
+  };
+  // A login made in Reins comes before the env key: a stale token in the shell must not beat a login the person just made.
+  const mine = fromLogin(entries.filter((e) => e.l.authorize));
+  if (mine) return mine;
   for (const name of p.auth.keyEnv) {
     const v = envGet(env, name, platform)?.trim();
     if (v) return { kind: 'key', key: v, source: name };
   }
-  const login = p.auth.login;
-  const pair = login && readLogin(login, loginDir(login, env, platform));
-  if (pair) return { kind: 'key', key: pair.access.trim(), source: LOGIN_SOURCE };
-  return { kind: 'missing' };
+  return fromLogin(entries.filter((e) => !e.l.authorize)) ?? { kind: 'missing' };
+}
+
+/** The API refused the access token `key` as dead: every login of the provider that holds it reads as missing until its file is rewritten. */
+export function markDeadKey(p: KeyAuth, key: string, env: NodeJS.ProcessEnv, platform: string = process.platform, home?: string): void {
+  for (const e of entriesOf(p.auth?.login, env, platform, home)) if (readLogin(e.l, e.dir)?.access.trim() === key) markDead(e.l, e.dir);
 }
 
 /**
  * Refreshes the provider's login file when it is the key that would be used (no saved key, no env key) and its token is about to end.
  * Does nothing for a provider with no `auth.login`. Throws plain words when the login has ended.
  */
-export function freshenFor(p: KeyAuth & { label?: string }, secrets: Secrets, env: NodeJS.ProcessEnv, o: Omit<FreshenOptions, 'dir'> = {}, platform: string = process.platform): Promise<void> {
-  const login = p.auth?.login;
-  if (!login) return Promise.resolve();
-  const k = keyFor(p, secrets, env, platform);
-  if (k.kind === 'key' && k.source !== LOGIN_SOURCE) return Promise.resolve();
-  return freshen(login, p.label ?? p.id, { ...o, dir: loginDir(login, env, platform) });
+export async function freshenFor(p: KeyAuth & { label?: string }, secrets: Secrets, env: NodeJS.ProcessEnv, o: Omit<FreshenOptions, 'dir'> = {}, platform: string = process.platform, home?: string): Promise<void> {
+  const k = keyFor(p, secrets, env, platform, home);
+  if (k.kind === 'key' && k.source !== LOGIN_SOURCE) return;
+  const live = () => entriesOf(p.auth?.login, env, platform, home).filter((e) => readLogin(e.l, e.dir));
+  const [first] = live();
+  if (!first) return;
+  try {
+    await freshen(first.l, p.label ?? p.id, { ...o, dir: first.dir });
+  } catch (e) {
+    // This login has ended. Another one of the provider that still reads (the other app's file) serves the turn instead; only when none does, the words are said.
+    if (readLogin(first.l, first.dir) || !live().length) throw e;
+    await freshenFor(p, secrets, env, o, platform, home);
+  }
 }
 
-export function keyStatus(p: KeyAuth, secrets: Secrets, env: NodeJS.ProcessEnv, platform: string = process.platform): KeyStatus {
-  const k = keyFor(p, secrets, env, platform);
+export function keyStatus(p: KeyAuth, secrets: Secrets, env: NodeJS.ProcessEnv, platform: string = process.platform, home?: string): KeyStatus {
+  const k = keyFor(p, secrets, env, platform, home);
   return k.kind === 'key' ? { state: 'set', source: k.source } : { state: k.kind };
 }
 
@@ -201,7 +228,7 @@ export class Redactor {
     const now = Date.now();
     if (now - this.loginsAt >= 1000) {
       this.loginsAt = now;
-      this.loginPaths = (this.o.logins?.() ?? []).map((l) => loginPath(l, loginDir(l, this.o.env, this.o.platform ?? process.platform)));
+      this.loginPaths = entriesOf(this.o.logins?.(), this.o.env, this.o.platform ?? process.platform, this.o.home).map((e) => loginPath(e.l, e.dir));
     }
     const logins = this.loginPaths.map((p) => { try { const s = fs.statSync(p); return `${s.ino}:${s.mtimeMs}:${s.ctimeMs}:${s.size}`; } catch { return 'none'; } }).join('|');
     try {
@@ -220,8 +247,8 @@ export class Redactor {
     this.stamp = this.stampNow();
     const next = new Map<string, string>();
     const known = knownSecrets(readSecrets(this.o.home), this.o.env, this.o.keyEnvNames(), this.o.platform);
-    for (const l of this.o.logins?.() ?? []) {
-      const pair = readFilePair(l, loginDir(l, this.o.env, this.o.platform ?? process.platform));
+    for (const e of entriesOf(this.o.logins?.(), this.o.env, this.o.platform ?? process.platform, this.o.home)) {
+      const pair = readFilePair(e.l, e.dir);
       for (const v of pair ? [pair.access, pair.refresh] : []) if (v.length >= MIN_SECRET) known.push({ value: v, name: LOGIN_SOURCE });
     }
     for (const s of known) if (!next.has(s.value)) next.set(s.value, s.name);

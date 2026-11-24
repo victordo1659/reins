@@ -543,12 +543,11 @@ describe('(g) the consent route takes the origin from the manifest only (spec 7.
     expect(w.store.hasConsent('kp', originOf(w.b))).toBe(false);
   });
 
-  it('refuses a body that names no origin (A4), refuses a provider Reins does not send to, and DELETE revokes', async () => {
+  it('refuses a body that names no origin (A4), and DELETE revokes', async () => {
     const w = await boot();
     expect((await w.call('POST', '/api/mods/kp/consent')).status).toBe(409);
     expect(w.store.hasConsent('kp', originOf(w.a))).toBe(false);
     expect((await w.call('POST', '/api/mods/kp/consent', { body: { origin: originOf(w.a) } })).json).toMatchObject({ consent: 'granted' });
-    expect((await w.call('POST', '/api/mods/claude-code/consent')).status).toBe(404);
     expect((await w.call('POST', '/api/mods/nope/consent')).status).toBe(404);
     expect((await w.call('POST', '/api/mods/..%2Fx/consent')).status).toBe(400);
     expect((await w.call('DELETE', '/api/mods/kp/consent')).json).toEqual({ ok: true, consent: 'needed' });
@@ -583,17 +582,15 @@ describe('removing and re-installing a provider (spec 7.8)', () => {
 });
 
 describe('what the lists report (spec 8.1, 7.8)', () => {
-  it('/api/mods and /api/state carry the key STATE and the consent state, and a provider Reins does not send to carries neither', async () => {
+  it('/api/mods and /api/state carry the key STATE and the consent state', async () => {
     const w = await boot();
     const mods = (await w.call('GET', '/api/mods')).json.mods as Array<Record<string, any>>;
     expect(mods.find((m) => m.id === 'kp')).toMatchObject({ host: hostOf(w.a), key: { state: 'set', source: 'Reins' }, consent: 'needed' });
     expect(mods.find((m) => m.id === 'kl')).toMatchObject({ key: { state: 'none' }, consent: 'needed' });
-    expect(mods.find((m) => m.id === 'claude-code')).not.toHaveProperty('consent');
     await grant(w, 'kp');
     const state = (await w.call('GET', '/api/state')).json;
     expect(state.groups.find((g: { id: string }) => g.id === 'kp')).toMatchObject({ consent: 'granted' });
     expect(state.groups.find((g: { id: string }) => g.id === 'ko')).toMatchObject({ consent: 'needed' });
-    expect(state.groups.find((g: { id: string }) => g.id === 'claude-code')).not.toHaveProperty('consent');
   });
 });
 
@@ -691,10 +688,9 @@ describe('Test connection: the five results (spec 7.6)', () => {
     expect(w.a.requests[0]!.headers.authorization).toBeUndefined();
   });
 
-  it('a provider that is not installed, or that Reins does not send to, is a 404; a bad id is a 400', async () => {
+  it('a provider that is not installed is a 404; a bad id is a 400', async () => {
     const w = await boot();
     expect((await w.call('POST', '/api/mods/nope/test')).status).toBe(404);
-    expect((await w.call('POST', '/api/mods/claude-code/test')).status).toBe(404);
     expect((await w.call('POST', '/api/mods/..%2Fx/test')).status).toBe(400);
   });
 });
@@ -764,11 +760,10 @@ describe('PUT / DELETE /api/mods/:id/key (spec 8.1)', () => {
     expect((await put(w, 'kp', 'x'.repeat(4096))).status).toBe(200);
   });
 
-  it('a provider that is not installed is a 404, a keyless one and the CLI provider a 409, nothing is written for them', async () => {
+  it('a provider that is not installed is a 404, a keyless one a 409, nothing is written for them', async () => {
     const w = await boot();
     expect((await put(w, 'nope', KEY2)).status).toBe(404);
     expect((await put(w, 'kl', KEY2)).status).toBe(409);
-    expect((await put(w, 'claude-code', KEY2)).status).toBe(409);
     expect([...readSecrets(w.dir).keys()].sort()).toEqual(['dead', 'ko', 'kp']);
   });
 

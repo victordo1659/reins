@@ -1,22 +1,26 @@
-// Pipeline speed S3 T10b: the fix loop and the planner redirect through the server, over real HTTP with a fake engine and a toy runner.
+// Pipeline speed S3 T10b: the fix loop and the planner redirect through the server, over real HTTP with the fake Messages server behind the real loop, and a toy runner.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MachineSample } from '../src/job-limits.js';
-import { until, fakeSetup } from './helpers.js';
-import { askedQuestion, boot, cleanup, openQuestions, toyRunnerMods, tmpDir, type World } from './http-helpers.js';
+import { until, type LoopTurn } from './helpers.js';
+import { askedQuestion, bootLoop, cleanup, openQuestions, toyRunnerInHome, tmpDir } from './http-helpers.js';
+import { write } from './cli-fake.js';
 import { loopTmp } from './loop-harness.js';
 import { openStore, type Store } from '../src/store.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURNS: LoopTurn = { text: 'REINS: done' };
+type World = Awaited<ReturnType<typeof bootLoop>>;
 const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n';
 const PLAY = `${FRONT}## phase go\n> do it\n`;
 const NODE = `"${process.execPath}"`;
-const FIXED = { has: 'Your earlier approach', write: { file: 'bad.txt', text: 'ok' } };
-const PLANS = { has: 'You are its planner', text: 'DIRECTION: write ok into bad.txt\nREASON: the check reads it\nREINS: done' };
+/** A reply for the request whose last user text holds `on` (the first queued reply that fits is taken, so the most specific `on` goes first). */
+const writes = (on: string, file: string, text: string): LoopTurn => ({ ...TURNS, on, tools: [write(file, text)] });
+const FIXED = writes('Your earlier approach', 'bad.txt', 'ok');
+const PLANS: LoopTurn = { on: 'You are its planner', text: 'DIRECTION: write ok into bad.txt\nREASON: the check reads it\nREINS: done' };
 
 const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
@@ -64,12 +68,14 @@ const texts = (w: World, s: string) => w.rows(s, 'message').map((r) => (r.data a
 const hasText = (w: World, s: string, part: string) => texts(w, s).some((t) => t.includes(part));
 const why = (w: World, id: string, name: string) => row(w, id).job!.notMerged.find((x) => x.name === name)?.why;
 
-type Opts = { fence?: boolean; sessionAuto?: boolean; names?: string[]; extra?: Record<string, unknown>; when?: unknown[]; machine?: { read(): MachineSample }; store?: Store; dir?: string; fake?: ReturnType<typeof fakeSetup> };
-/** A world with the toy runner and a fake engine that follows `when`. A restart passes the store, dir and fake it already has. */
+type Opts = { fence?: boolean; sessionAuto?: boolean; names?: string[]; extra?: Record<string, unknown>; when?: LoopTurn[]; machine?: { read(): MachineSample }; store?: Store; dir?: string; provider?: World['fake'] };
+/** A world with the toy runner and a fake provider that answers by `when` (each reply three times, as a test may ask for it again), then plainly. A restart passes the store, dir and provider it already has. */
 async function world(o: Opts = {}) {
-  const fake = o.fake ?? fakeSetup([TURNS, TURNS, TURNS, TURNS, TURNS, TURNS], 10, { when: o.when ?? [FIXED, PLANS] });
+  const when = o.when ?? [FIXED, PLANS];
+  const turns = o.provider ? [] : [...when, ...when, ...when, TURNS, TURNS, TURNS, TURNS, TURNS, TURNS];
   const dir = o.dir ?? tmpDir();
-  const w = await boot([], { fake, dir, mods: await toyRunnerMods(dir), ...(o.store ? { store: o.store } : {}), ...(o.machine ? { machine: o.machine } : {}) });
+  toyRunnerInHome(dir);
+  const w = await bootLoop(turns, { dir, ...(o.provider ? { provider: o.provider } : {}), ...(o.store ? { store: o.store } : {}), ...(o.machine ? { machine: o.machine } : {}) });
   ceiling(w, 4);
   return w;
 }
@@ -136,7 +142,7 @@ describe('the fix loop', () => {
   });
 
   it('Stop all while the second check is held: it comes back red, and no further fix and no planner follow', async () => {
-    const w = await world({ when: [{ has: 'fix try', write: { file: 'try.txt', text: 'x' } }, PLANS] }); // the fix changes a file, but not bad.txt
+    const w = await world({ when: [writes('fix try', 'try.txt', 'x'), PLANS] }); // the fix changes a file, but not bad.txt
     tries(w, 2, 1);
     const R = repoWith();
     fs.writeFileSync(`${R.hold}.2`, '');
@@ -235,7 +241,7 @@ describe('the planner redirect', () => {
     await askedQuestion(w1.store, a, 'gate', 30_000);
     await w1.srv.close();
     w1.store.close();
-    const w2 = await world({ dir, store: openStore(file), fake: w1.fake });
+    const w2 = await world({ dir, store: openStore(file), provider: w1.fake });
     await until(() => w2.rows(a, 'question').filter((r) => (r.data as { kind?: string }).kind === 'gate').length === 2, 30_000);
     const open = openQuestions(w2.store.readLog(a)).filter((q) => q.kind === 'gate');
     expect(open).toHaveLength(1);
@@ -245,7 +251,7 @@ describe('the planner redirect', () => {
   });
 
   it('REINS: blocked from the planner under a fence: no question is left open, and the task fails with words', async () => {
-    const w = await world({ when: [{ has: 'You are its planner', text: 'REINS: blocked: x' }] });
+    const w = await world({ when: [{ on: 'You are its planner', text: 'REINS: blocked: x' }] });
     tries(w, 0, 1);
     const R = repoWith();
     const id = await begin(w, R, { fence: true });
@@ -278,7 +284,7 @@ describe('the planner redirect', () => {
   });
 
   it('a planner that gives nothing fails the task; no question stays open', async () => {
-    const w = await world({ when: [{ has: 'You are its planner', text: 'REINS: done' }] });
+    const w = await world({ when: [{ on: 'You are its planner', text: 'REINS: done' }] });
     tries(w, 0, 1);
     const R = repoWith();
     const id = await begin(w, R, { fence: true });

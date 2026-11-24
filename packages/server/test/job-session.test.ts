@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openStore } from '../src/store.js';
 import { until } from './helpers.js';
-import { askedQuestion, boot, cleanup, openQuestions, tmpDir, type World } from './http-helpers.js';
+import { askedQuestion, bootLoop, cleanup, openQuestions, tmpDir, type LoopWorld } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURNS = { text: 'REINS: done' };
 const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n';
 const PLAY = `${FRONT}## phase go\n> do it\n`;
 const WAITING = 'Waiting for a free slot.';
@@ -40,17 +40,17 @@ function repoWith() {
 type R = ReturnType<typeof repoWith>;
 
 const spec = (names = ['a', 'b', 'c']) => ({ title: 'T', tasks: names.map((name) => ({ name, playbook: 'a.reins.md' })) });
-const row = (w: World, id: string) => w.store.listParallel().find((r) => r.id === id)!;
-const phaseIs = (w: World, id: string, ...p: string[]) => () => p.includes(row(w, id)?.phase ?? '');
+const row = (w: LoopWorld, id: string) => w.store.listParallel().find((r) => r.id === id)!;
+const phaseIs = (w: LoopWorld, id: string, ...p: string[]) => () => p.includes(row(w, id)?.phase ?? '');
 const turns = () => [TURNS, TURNS, TURNS];
-const ceiling = (w: World, n: number) => w.store.putSetting('jobs.ceiling', { pct: 0, min: n, max: n });
-const notes = (w: World, sid: string, text: string) => w.rows(sid, 'note').filter((r) => (r.data as { text?: string }).text === text);
-const lastStatus = (w: World, sid: string) => (w.store.readLog(sid).filter((r) => r.type === 'status').at(-1)?.data as { status?: string } | undefined)?.status;
-const hasTrust = (w: World, sid: string) => openQuestions(w.store.readLog(sid)).some((q) => q.kind === 'trust');
-const post = (w: World, id: string, action: string) => w.api('POST', `/api/parallel/${id}/${action}`, { body: {} });
+const ceiling = (w: LoopWorld, n: number) => w.store.putSetting('jobs.ceiling', { pct: 0, min: n, max: n });
+const notes = (w: LoopWorld, sid: string, text: string) => w.rows(sid, 'note').filter((r) => (r.data as { text?: string }).text === text);
+const lastStatus = (w: LoopWorld, sid: string) => (w.store.readLog(sid).filter((r) => r.type === 'status').at(-1)?.data as { status?: string } | undefined)?.status;
+const hasTrust = (w: LoopWorld, sid: string) => openQuestions(w.store.readLog(sid)).some((q) => q.kind === 'trust');
+const post = (w: LoopWorld, id: string, action: string) => w.api('POST', `/api/parallel/${id}/${action}`, { body: {} });
 
 /** Three tasks at ceiling 2: `a` and `b` hold a slot on their trust question, `c` waits. */
-async function three(w: World, R: R, names?: string[]) {
+async function three(w: LoopWorld, R: R, names?: string[]) {
   ceiling(w, 2);
   const r = await w.api('POST', '/api/parallel/start', { body: { cwd: R.repo, spec: spec(names) } });
   expect(r.status).toBe(200);
@@ -65,7 +65,7 @@ async function three(w: World, R: R, names?: string[]) {
 
 describe('task sessions in the job queue', () => {
   it('holds the third task at ceiling 2 and starts it when a slot frees', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const { a, b, c } = await three(w, repoWith());
     expect(lastStatus(w, a)).toBe('waiting');
     expect(lastStatus(w, b)).toBe('waiting');
@@ -78,7 +78,7 @@ describe('task sessions in the job queue', () => {
   });
 
   it('refuses merge while a task is queued', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const { id } = await three(w, repoWith());
     const m = await post(w, id, 'merge');
     expect(m.status).toBe(409);
@@ -86,7 +86,7 @@ describe('task sessions in the job queue', () => {
   });
 
   it('stop all cancels the queued task before it starts', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const { id, c } = await three(w, repoWith());
     expect((await post(w, id, 'stop')).status).toBe(200);
     await until(() => notes(w, c, STOPPED).length > 0, 30_000);
@@ -96,7 +96,7 @@ describe('task sessions in the job queue', () => {
   });
 
   it('resume all runs a stopped, never-started task through the queue', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const { id, a, c } = await three(w, repoWith());
     await post(w, id, 'stop');
     await until(() => lastStatus(w, c) === 'idle', 30_000);
@@ -113,11 +113,11 @@ describe('task sessions in the job queue', () => {
     const dir = tmpDir();
     const file = path.join(tmpDir(), 'reins.db');
     const R = repoWith();
-    const w1 = await boot(turns(), { store: openStore(file), dir });
+    const w1 = await bootLoop(turns(), { store: openStore(file), dir });
     const { id, a, c } = await three(w1, R);
     await w1.srv.close();
     w1.store.close();
-    const w2 = await boot([], { store: openStore(file), dir, fake: w1.fake });
+    const w2 = await bootLoop([], { store: openStore(file), dir, provider: w1.fake });
     const listed = () => w2.api('GET', '/api/parallel').then((r) => r.json.runs.find((x: { id: string }) => x.id === id));
     expect((await listed()).unstarted).toContain('c');
     const res = await post(w2, id, 'resume');
@@ -131,7 +131,7 @@ describe('task sessions in the job queue', () => {
   it('a server close with a queued session returns, and the task is idle after a restart', async () => {
     const dir = tmpDir();
     const file = path.join(tmpDir(), 'reins.db');
-    const w1 = await boot(turns(), { store: openStore(file), dir });
+    const w1 = await bootLoop(turns(), { store: openStore(file), dir });
     const { c } = await three(w1, repoWith());
     const t0 = Date.now();
     await w1.srv.close();
@@ -141,7 +141,7 @@ describe('task sessions in the job queue', () => {
   });
 
   it('a plain session is not queued at the ceiling', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop([...turns(), TURNS, TURNS]);
     await three(w, repoWith());
     const p = await w.session();
     expect((await w.say(p, 'hi')).status).toBe(200);
@@ -150,7 +150,7 @@ describe('task sessions in the job queue', () => {
   });
 
   it('a chat message to a queued session stays queued', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const { c } = await three(w, repoWith());
     expect((await w.say(c, 'more')).status).toBe(200);
     expect(lastStatus(w, c)).toBe('running');
@@ -158,7 +158,7 @@ describe('task sessions in the job queue', () => {
   });
 
   it('a fitting task logs no waiting note', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     const r = await w.api('POST', '/api/parallel/start', { body: { cwd: R.repo, spec: spec() } });
@@ -174,16 +174,16 @@ describe('task sessions in the job queue', () => {
 const slow = () => [0, 1, 2].map(() => ({ ...TURNS, delayMs: 400 }));
 // Turns that outlast the test: a sibling that finished would free its slot and let the third task in, a race on a slow runner.
 const long = () => [0, 1, 2].map(() => ({ ...TURNS, delayMs: 60_000 }));
-const trustOf = async (w: World, sid: string) => (await askedQuestion(w.store, sid, 'trust', 30_000)).id;
-const idle = (w: World, ...ids: string[]) => until(() => ids.every((s) => lastStatus(w, s) === 'idle'), 30_000);
+const trustOf = async (w: LoopWorld, sid: string) => (await askedQuestion(w.store, sid, 'trust', 30_000)).id;
+const idle = (w: LoopWorld, ...ids: string[]) => until(() => ids.every((s) => lastStatus(w, s) === 'idle'), 30_000);
 
 describe('task sessions in the job queue, long turns and the edges', () => {
   it('a stopped running task keeps its slot until it is stopped again', async () => {
-    const w = await boot(long());
+    const w = await bootLoop(long());
     const { a, b, c } = await three(w, repoWith());
     await w.answer(a, await trustOf(w, a), 'y');
     await w.answer(b, await trustOf(w, b), 'y');
-    await until(() => w.fake.log().length >= 2, 30_000);
+    await until(() => w.fake.requests.length >= 2, 30_000);
     expect((await w.card(a, '', 'stop')).status).toBe(200);
     await askedQuestion(w.store, a, 'resume', 30_000);
     expect(hasTrust(w, c)).toBe(false);
@@ -195,11 +195,11 @@ describe('task sessions in the job queue, long turns and the edges', () => {
   });
 
   it('stop all, stop again, merge and clean leave the queued task as never ran', async () => {
-    const w = await boot(slow());
+    const w = await bootLoop(slow());
     const { id, a, b, c } = await three(w, repoWith());
     await w.answer(a, await trustOf(w, a), 'y');
     await w.answer(b, await trustOf(w, b), 'y');
-    await until(() => w.fake.log().length >= 2, 30_000);
+    await until(() => w.fake.requests.length >= 2, 30_000);
     await post(w, id, 'stop');
     await askedQuestion(w.store, a, 'resume', 30_000);
     await askedQuestion(w.store, b, 'resume', 30_000);
@@ -214,7 +214,7 @@ describe('task sessions in the job queue, long turns and the edges', () => {
   });
 
   it('resume all after the run is done restarts nothing', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const { id, a, b, c } = await three(w, repoWith());
     await post(w, id, 'stop');
     await idle(w, a, b, c);
@@ -227,7 +227,7 @@ describe('task sessions in the job queue, long turns and the edges', () => {
   });
 
   it('resume all at the ceiling queues the restarted tasks and starts them as slots free', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const { id, a, b, c } = await three(w, repoWith());
     await post(w, id, 'stop');
     await idle(w, a, b, c);
@@ -244,7 +244,7 @@ describe('task sessions in the job queue, long turns and the edges', () => {
   });
 
   it('closing a queued session frees its place: the next queued task takes the slot', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const { a, c, d } = await three(w, repoWith(), ['a', 'b', 'c', 'd']);
     await until(() => notes(w, d, WAITING).length > 0, 30_000);
     expect((await w.post(c, 'close')).status).toBe(200);
@@ -256,7 +256,7 @@ describe('task sessions in the job queue, long turns and the edges', () => {
   });
 
   it('a chat message to an idle task at the ceiling queues, then runs when a slot frees', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const { a, c } = await three(w, repoWith());
     await w.card(c, '', 'stop');
     await idle(w, c);

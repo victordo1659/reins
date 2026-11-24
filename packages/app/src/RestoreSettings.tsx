@@ -7,8 +7,6 @@ export type RestoreValues = Record<string, unknown>;
 /** One entry per line of the box; blank lines go. */
 export const skipFrom = (text: string): string[] => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
-/** Tool names typed with commas or on lines; blanks go. */
-export const toolsFrom = (text: string): string[] => text.split(/[,\r\n]/).map((l) => l.trim()).filter(Boolean);
 
 /** The folder the copies live in, written with the separator the home path uses. */
 export const restorePlace = (home: string): string => (home ? `${home}${home.includes('\\') ? '\\' : '/'}restore` : 'the Reins folder\\restore');
@@ -35,7 +33,6 @@ export function msFromSeconds(key: string, text: string): number | undefined {
 export function RestoreSettingsView({ values, home, save, saved }: { values: RestoreValues; home: string; save: (key: string, value: unknown) => void; saved?: boolean }): ReactNode {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const skip = Array.isArray(values['restore.skip']) ? (values['restore.skip'] as string[]).join('\n') : '';
-  const allow = Array.isArray(values['engine.allowTools']) ? (values['engine.allowTools'] as string[]).join(', ') : '';
   const flag = (key: string, label: string) => (
     <label><input type="checkbox" checked={values[key] === true} onChange={(e) => save(key, e.target.checked)} /> {label}</label>
   );
@@ -73,11 +70,6 @@ export function RestoreSettingsView({ values, home, save, saved }: { values: Res
               }} />
           </label>
           <p className="hint">0 means no limit. Reins asks before it spends more.</p>
-          <label className="ffield">Engine tools to turn back on
-            <input type="text" aria-label="Engine tools to turn back on" key={allow} defaultValue={allow}
-              onBlur={(e) => { const next = toolsFrom(e.target.value); if (next.join(', ') !== allow) save('engine.allowTools', next); }} />
-          </label>
-          <p className="hint">Reins turns off engine tools it replaces (schedules, worktrees, its own agent list). Name one here to turn it back on.</p>
           <label className="ffield">Leave these out (one per line)
             <textarea rows={3} value={drafts['restore.skip'] ?? skip} onChange={(e) => setDrafts((d) => ({ ...d, 'restore.skip': e.target.value }))}
               onBlur={() => { if (drafts['restore.skip'] !== undefined) { save('restore.skip', skipFrom(drafts['restore.skip'])); setDrafts((d) => { const { 'restore.skip': _gone, ...rest } = d; return rest; }); } }} />

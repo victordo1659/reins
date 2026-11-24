@@ -88,9 +88,6 @@ describe('turns', () => {
     const later = await mem.beforeTurn(turn({ fresh: false, owner: 'z' }));
     expect(later).toContain('Recalled:');
     expect(later).not.toContain('Standing:');
-
-    fake.health = { ...fake.health, skipStanding: true };
-    expect(await mem.beforeTurn(turn({ owner: 'y' }))).not.toContain('Standing:');
   });
 
   it('5: dedup against the standing tier and per owner; fresh resets one owner', async () => {

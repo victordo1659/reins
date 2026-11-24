@@ -12,6 +12,7 @@ import { setConds } from './condKinds.js';
 import { setQuestions } from './questions.js';
 import { Chat, type Provider } from './Chat.js';
 import { FrontDoor, recentFolders } from './FrontDoor.js';
+import { isLoginRow, LOGIN_EVENT } from './LogIn.js';
 import { StartPanel } from './StartPanel.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
 import { MemoryPage } from './MemoryPage.js';
@@ -148,7 +149,9 @@ export function App() {
         commit(finishReplay(stRef.current));
       });
       es.onmessage = (m) => {
-        buffer.push(JSON.parse(m.data));
+        const row: LogRow = JSON.parse(m.data);
+        buffer.push(row);
+        if (isLoginRow(row)) window.dispatchEvent(new Event(LOGIN_EVENT));
         // A timer, not requestAnimationFrame: rAF never fires in a background tab, so a waiting badge would never show.
         timer ??= setTimeout(flush, 16);
       };
@@ -162,6 +165,16 @@ export function App() {
     get<{ tags: TagEntry[] }>('/api/tags').then((r) => setCatalogue(r.tags)).catch(() => {});
     return () => { stopped = true; es?.close(); clearTimeout(timer); };
   }, [token]);
+
+  // A login was saved, or a row says one is needed: the status bar and the pickers show the provider's state as the server has it now.
+  useEffect(() => {
+    const reread = () => void get<{ sessions: SessionView[]; defaultProvider?: string; providers?: Provider[] }>('/api/state').then((r) => {
+      setDefaultProvider(r.defaultProvider ?? '');
+      setProviders(r.providers ?? []);
+    }).catch(() => {});
+    window.addEventListener(LOGIN_EVENT, reread);
+    return () => window.removeEventListener(LOGIN_EVENT, reread);
+  }, []);
 
   // Leaving Settings: a provider may have been installed, disabled or removed, so the lists, the probes and each session's provider status are read again.
   useEffect(() => {

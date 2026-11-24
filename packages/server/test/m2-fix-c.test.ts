@@ -161,7 +161,7 @@ describe('M3: a session saves the kinds of a run it starts and of one it resumes
     const store = openStore(':memory:');
     const t = testEngine([{ text: 'ok\nREINS: done' }, { text: 'ok\nREINS: done' }]);
     const cwd = h.home;
-    const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+    const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
     let kinds: Record<string, string> = { 'toy-beep': '1.0.0' };
     const deps: SessionDeps = { store, makeEngine: t.makeEngine, dir: h.home, kinds: () => kinds };
     const s = openSession(deps, row, true);

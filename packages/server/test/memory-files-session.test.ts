@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
-import { DENY_MCP } from '../src/approve-fence.js';
+import { DENY_AGENT } from '../src/approve-fence.js';
 import { NOT_APPROVED_WORDS } from '../src/agent-tools.js';
 import { WORDS, projectPath, userPath } from '../src/memory-files.js';
 import { createMemory, memoryHost } from '../src/memory.js';
@@ -61,7 +61,7 @@ async function world(scripts: ScriptedTurn[][], o: { auto?: boolean; memory?: Re
   closers.push(() => srv.close());
   const api = (method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) => request(srv, method, url, body === undefined ? {} : { body });
   const chat = async () => {
-    const id = (await api('POST', '/api/sessions', { cwd, engine: 'claude-code' })).json.id as string;
+    const id = (await api('POST', '/api/sessions', { cwd, engine: 'claude-sub' })).json.id as string;
     if (o.auto) await api('POST', `/api/sessions/${id}/settings`, { autoApprove: true });
     const say = async (text: string) => {
       const n = rowsOf(store, id, 'turn_ended').length;
@@ -153,8 +153,8 @@ describe('the move of old preferences', () => {
 const FRONT = '---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n';
 const SUB = `${FRONT}## subagent a\nmodel: m1\nusd: 0.50\n> A.\n\n## phase use\n> Use it.\n`;
 const ONE = `${FRONT}## phase one\n> One.\n`;
-const HC = { mcpServers: { fakemem: {} }, disallowedTools: ['mcp__fakemem__fake_hidden'] };
-const KEPT = { tool: 'mcp__fakemem__fake_store', input: { text: 'x' } };
+const HC = { tools: [{ name: 'fake_store', description: 'Saves a note.', schema: { type: 'object' } }] };
+const KEPT = { tool: 'fake_store', input: { text: 'x' }, agent: 'fake_store' };
 const MINE = { tool: TOOL, input: { ops: [] }, agent: 'reins_memory' };
 
 function sess(o: { script?: Parameters<typeof testEngine>[0]; fenced?: boolean } = {}) {
@@ -173,7 +173,7 @@ function sess(o: { script?: Parameters<typeof testEngine>[0]; fenced?: boolean }
     return { ...b, hostConfig: (host, scope, o) => { calls.hostOverrides.push(o); return h(host, scope, o); } };
   };
   const deps: SessionDeps = {
-    store, dir, folderTrust: t.folderTrust, makeEngine: (e) => { made.push(e); return t.makeEngine(e); },
+    store, dir, makeEngine: (e) => { made.push(e); return t.makeEngine(e); },
     memory: createMemory({ store, found: { id: 'fake-memory', factory }, host: memoryHost({ home: dir, helperEnv: () => ({}) }), openCwds: () => [cwd] }),
     memoryFiles: {
       block: () => { calls.block++; return { text: '## Memory\nstub', skipped: ['Reins did not load x: it is over 1 MB.'] }; },
@@ -182,7 +182,7 @@ function sess(o: { script?: Parameters<typeof testEngine>[0]; fenced?: boolean }
     },
     ...(o.fenced ? { parallel: { fenced: () => true, capWords: () => undefined, approve: () => 'fence' as const } } : {}),
   };
-  const s = openSession(deps, store.createSession({ id: 's1', cwd, engine: 'claude-code' }), true);
+  const s = openSession(deps, store.createSession({ id: 's1', cwd, engine: 'claude-sub' }), true);
   const rows = (type: string) => store.readLog('s1').filter((r) => r.type === type);
   const question = () => rows('question').length;
   return { s, t, made, fake, calls, rows, question, cwd };
@@ -209,7 +209,7 @@ describe('the session around the files', () => {
     expect(x.calls.move).toBe(0);
     expect(x.t.opens[0]!.onAgentTool).toBeUndefined();
     const d = await x.made[0]!.onApprove(MINE);
-    expect(d).toEqual({ behavior: 'deny', message: DENY_MCP.slice(2) });
+    expect(d).toEqual({ behavior: 'deny', message: DENY_AGENT.slice(2) });
     expect(x.calls.apply).toEqual([]);
   });
 
@@ -226,7 +226,7 @@ describe('the session around the files', () => {
     expect(sub.onAgentTool).toBeUndefined();
     expect(x.t.opens[1]!.memory).toBe('## Memory\nstub');
     expect(x.made).toHaveLength(2);
-    for (const m of x.made) await m.hostConfig!('claude');
+    for (const m of x.made) await m.hostConfig!('reins');
     expect(x.calls.hostOverrides).toHaveLength(2);
     expect(x.calls.hostOverrides).toContainEqual({ tools: 'off' });   // the subagent's
     expect(x.calls.hostOverrides).toContainEqual(undefined);          // the chat's keeps the backend's own setting
@@ -248,21 +248,21 @@ describe('the session around the files', () => {
     await x.s.close();
   });
 
-  it('the backend\'s kept tools ask nothing in a chat; another server\'s tool is still asked; a fenced chat denies', async () => {
+  it('the backend\'s own tools ask nothing in a chat; another tool is still asked; a fenced chat denies', async () => {
     const x = sess({ script: [{ tools: [{ tool: 'Read', hold: true }] }] });
     x.s.message('hi');
     await until(() => x.t.opens.length === 1 && x.s.status() === 'running', 10_000);
-    await x.made[0]!.hostConfig!('claude');
+    await x.made[0]!.hostConfig!('reins');
     expect((await x.made[0]!.onApprove(KEPT)).behavior).toBe('allow');
     expect(x.question()).toBe(0);
-    void x.made[0]!.onApprove({ tool: 'mcp__fakemem__fake_hidden', input: {} });   // a tool the config hides is not let through
+    void x.made[0]!.onApprove({ tool: 'other_tool', input: {} });   // a tool the config did not give is asked
     await until(() => x.question() === 1, 10_000);
     x.t.release();
     await x.s.idle();
     const f = sess({ fenced: true, script: [{ tools: [{ tool: 'Read', hold: true }] }] });
     f.s.message('hi');
     await until(() => f.t.opens.length === 1 && f.s.status() === 'running', 10_000);
-    await f.made[0]!.hostConfig!('claude');
+    await f.made[0]!.hostConfig!('reins');
     expect((await f.made[0]!.onApprove(KEPT)).behavior).toBe('deny');
     f.t.release();
     await f.s.idle();

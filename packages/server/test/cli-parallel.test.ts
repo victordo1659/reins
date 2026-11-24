@@ -9,17 +9,17 @@ import { main } from '../src/cli.js';
 import { folderKey } from '../src/growth-types.js';
 import { DIRTY, NOT_REPO, specFromLines } from '../src/parallel-plain.js';
 import { openStore } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
-import { cleanup, tmpDir } from './http-helpers.js';
+import { cleanupAll, fakeHome, write } from './cli-fake.js';
+import { tmpDir } from './http-helpers.js';
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  await cleanup();
+  await cleanupAll();
 });
 
 vi.setConfig({ testTimeout: 120_000 });
 
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURN = { text: 'REINS: done' };
 const TURNS = [TURN, TURN, TURN, TURN, TURN, TURN];
 const NODE = `"${process.execPath}"`;
 const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -48,7 +48,7 @@ function reins(argv: string[], o: { home: string; cwd: string; tty?: boolean; st
   stdout.on('data', (d) => (said.out += d));
   stderr.on('data', (d) => (said.err += d));
   if (o.stdin !== undefined) stdin.write(o.stdin);
-  const done = main(argv, { stdout, stderr, stdin, cwd: o.cwd, tty: o.tty === true, env: { ...process.env, REINS_HOME: o.home, REINS_CLAUDE: FAKE_CLAUDE } });
+  const done = main(argv, { stdout, stderr, stdin, cwd: o.cwd, tty: o.tty === true, env: { ...process.env, REINS_HOME: o.home, CLAUDE_CONFIG_DIR: path.join(o.home, 'no-claude'), CLAUDE_CODE_OAUTH_TOKEN: '' } });
   return { done, said, stdin };
 }
 
@@ -65,8 +65,7 @@ const spyFetch = () => vi.spyOn(globalThis, 'fetch');
 
 describe('reins parallel', () => {
   it('two lines start two tasks named 1. and 2., with the fence and no cap, and with no terminal it says how to merge', async () => {
-    fakeSetup(TURNS);
-    const home = tmpDir();
+    const { home } = await fakeHome(TURNS);
     const r = reins(['parallel', 'tasks.txt'], { home, cwd: repo() });
     expect(await r.done).toBe(0);
     const [run] = runsOf(home);
@@ -77,8 +76,7 @@ describe('reins parallel', () => {
   });
 
   it('--cap 3 gives capUsd 3; a bad --cap exits 1', async () => {
-    fakeSetup(TURNS);
-    const home = tmpDir();
+    const { home } = await fakeHome(TURNS);
     const r = reins(['parallel', 'tasks.txt', '--cap', '3'], { home, cwd: repo() });
     expect(await r.done).toBe(0);
     expect(runsOf(home)[0]!.capUsd).toBe(3);
@@ -88,18 +86,17 @@ describe('reins parallel', () => {
   });
 
   it('the spec it sends is the spec of specFromLines for the same text', async () => {
-    fakeSetup(TURNS);
+    const { home } = await fakeHome(TURNS);
     const text = 'fix the first thing\nfix the second thing\n';
     const spy = spyFetch();
     const cwd = repo(text);
-    expect(await reins(['parallel', 'tasks.txt'], { home: tmpDir(), cwd }).done).toBe(0);
+    expect(await reins(['parallel', 'tasks.txt'], { home, cwd }).done).toBe(0);
     const [sent] = startBodies(spy);
     expect(sent!.spec).toEqual(specFromLines(text, { fence: true }));
   });
 
   it('a dirty repo with no terminal prints the words and the files, exits 1 and starts nothing', async () => {
-    fakeSetup(TURNS);
-    const home = tmpDir();
+    const { home } = await fakeHome(TURNS);
     const spy = spyFetch();
     const cwd = repo();
     fs.writeFileSync(path.join(cwd, 'new-file.txt'), 'y');
@@ -112,7 +109,6 @@ describe('reins parallel', () => {
   });
 
   it('a folder that is not a git repo gets the words and exit 1', async () => {
-    fakeSetup(TURNS);
     const cwd = tmpDir();
     fs.writeFileSync(path.join(cwd, 'tasks.txt'), 'one\n');
     const r = reins(['parallel', 'tasks.txt'], { home: tmpDir(), cwd });
@@ -121,7 +117,6 @@ describe('reins parallel', () => {
   });
 
   it('a missing tasks file, or a file with no lines, exits 1', async () => {
-    fakeSetup(TURNS);
     const cwd = repo('\n\n');
     const none = reins(['parallel', 'nope.txt'], { home: tmpDir(), cwd });
     expect(await none.done).toBe(1);
@@ -132,8 +127,7 @@ describe('reins parallel', () => {
   });
 
   it('with a terminal and no check it asks Merge now? when the run waits for it, and y merges', async () => {
-    fakeSetup(TURNS);
-    const home = tmpDir();
+    const { home } = await fakeHome(TURNS);
     const r = reins(['parallel', 'tasks.txt'], { home, cwd: repo(), tty: true, stdin: 'y\n' });
     expect(await r.done).toBe(0);
     expect(r.said.out).toContain('Merge now? [y / n]');
@@ -141,8 +135,7 @@ describe('reins parallel', () => {
   });
 
   it('--merge <run id> merges a run that waited for the user', async () => {
-    fakeSetup(TURNS);
-    const home = tmpDir();
+    const { home } = await fakeHome(TURNS);
     const cwd = repo();
     expect(await reins(['parallel', 'tasks.txt'], { home, cwd }).done).toBe(0);
     const [run] = runsOf(home);
@@ -154,10 +147,7 @@ describe('reins parallel', () => {
   });
 
   it('Merge now? is not asked when the tasks first go idle: a red check, a fix turn, then the run lands itself', async () => {
-    const WRITES = [{ has: 'write a-bad', write: { file: 'src/a.txt', text: 'bad' } }];
-    const FIXES = { has: 'fix try 1', write: { file: 'src/a.txt', text: 'good' } };
-    fakeSetup(TURNS, 10, { when: [...WRITES, FIXES] });
-    const home = tmpDir();
+    const { home } = await fakeHome([{ ...TURN, on: 'write a-bad', tools: [write('src/a.txt', 'bad')] }, { ...TURN, on: 'fix try 1', tools: [write('src/a.txt', 'good')] }]);
     const cwd = repo('write a-bad\n', {
       'chk.mjs': 'import fs from "node:fs"; const bad = fs.existsSync("src/a.txt") && fs.readFileSync("src/a.txt", "utf8") === "bad"; if (bad) console.log("TOY-FAIL src/a.txt"); process.exitCode = bad ? 1 : 0;',
     });

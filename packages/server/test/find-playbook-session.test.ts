@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
 import { BUSY_CHAT_WORDS, NOT_APPROVED_WORDS } from '../src/agent-tools.js';
-import { DENY_MCP } from '../src/approve-fence.js';
+import { DENY_AGENT } from '../src/approve-fence.js';
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
 import { startServer } from '../src/server.js';
+import { setKey } from '../src/secrets.js';
 import { openStore } from '../src/store.js';
 import { testEngine } from './test-engine.js';
 import { cleanup, idleMachine, openQuestions, PROBE, request, rowsOf, tmpDir } from './http-helpers.js';
@@ -28,6 +29,7 @@ afterEach(async () => {
 /** A server whose chat runs the fake engine; `files` land in the chat folder. */
 async function world(scripts: ScriptedTurn[][], o: { auto?: boolean; files?: Record<string, string> } = {}) {
   const dir = tmpDir();
+  setKey(dir, 'claude-sub', 'sk-test-0123456789abcdef'); // a login the server finds: the chat's engine is the fake, but the send checks the provider
   const cwd = tmpDir();
   for (const [f, text] of Object.entries(o.files ?? {})) { fs.mkdirSync(path.dirname(path.join(cwd, f)), { recursive: true }); fs.writeFileSync(path.join(cwd, f), text); }
   const store = openStore(':memory:');
@@ -52,7 +54,7 @@ async function world(scripts: ScriptedTurn[][], o: { auto?: boolean; files?: Rec
   });
   closers.push(() => srv.close());
   const api = (method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) => request(srv, method, url, body === undefined ? {} : { body });
-  const id = (await api('POST', '/api/sessions', { cwd, engine: 'claude-code' })).json.id as string;
+  const id = (await api('POST', '/api/sessions', { cwd, engine: 'claude-sub' })).json.id as string;
   if (o.auto) await api('POST', `/api/sessions/${id}/settings`, { autoApprove: true });
   const rows = (type?: string) => rowsOf(store, id, type);
   const say = async (text: string) => {
@@ -115,11 +117,11 @@ describe('under a parallel fence', () => {
       store, dir: tmpDir(), makeEngine: (e) => { made.push(e); return t.makeEngine(e); },
       parallel: { fenced: () => true, capWords: () => undefined, approve: () => 'fence' as const },
     };
-    const s = openSession(deps, store.createSession({ id: 's1', cwd: tmpDir(), engine: 'claude-code' }), true);
+    const s = openSession(deps, store.createSession({ id: 's1', cwd: tmpDir(), engine: 'claude-sub' }), true);
     s.message('go');
     await s.idle();
     const d = await made[0]!.onApprove({ tool: 'mcp__reins__reins_find_playbook', input: { query: 'x' }, agent: 'reins_find_playbook' });
-    expect(d).toEqual({ behavior: 'deny', message: DENY_MCP.slice(2) });
+    expect(d).toEqual({ behavior: 'deny', message: DENY_AGENT.slice(2) });
   });
 });
 

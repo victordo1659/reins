@@ -12,7 +12,7 @@ import { startRunCli } from '../src/run-cli.js';
 import { childEnv, clearKey, keyFor, keyStatus, knownSecrets, readSecrets, Redactor, redactCut, setKey, StreamRedactor } from '../src/secrets.js';
 import { startServer } from '../src/server.js';
 import { openStore, redactingStore } from '../src/store.js';
-import { boot, cleanup, openStream, request, tmpDir } from './http-helpers.js';
+import { bootLoop, cleanup, openStream, request, tmpDir } from './http-helpers.js';
 import { until } from './helpers.js';
 import { tempHome } from './mods-harness.js';
 import { usePack } from './pack-helper.js';
@@ -271,7 +271,7 @@ describe('4. the sweep: no key bytes in any file, in the SSE body, or in what ap
     setKey(dir, 'p', KEY);
     const redactor = noEnv(dir);
     const store = redactingStore(openStore(path.join(dir, 'reins.db')), redactor);
-    const w = await boot([{ fixture: 'claude-2.1.281-turns.jsonl', turn: 0 }], { store, dir });
+    const w = await bootLoop([{}], { store, dir });
 
     // the raw SSE body, from the start
     let sse = '';
@@ -326,7 +326,7 @@ describe('4. the sweep: no key bytes in any file, in the SSE body, or in what ap
     const dir = tmpDir();
     setKey(dir, 'p', KEY);
     const store = redactingStore(openStore(':memory:'), noEnv(dir));
-    const w = await boot([], { store, dir });
+    const w = await bootLoop([], { store, dir });
     const id = await w.session();
     store.appendLog(id, { type: 'note', data: { text: `${KEY}` } });
     const s = openStream(w.srv);
@@ -372,7 +372,7 @@ describe('5. reins run: the terminal output', () => {
 });
 
 describe('6. childEnv', () => {
-  const env = { PATH: process.env.PATH ?? '/bin', X_API_KEY: KEY, Y_TOKEN: 'tok-test-0123456789', REINS_HOME: '/h', REINS_CLAUDE: 'c', KEEP: 'yes', SystemRoot: process.env.SystemRoot };
+  const env = { PATH: process.env.PATH ?? '/bin', X_API_KEY: KEY, Y_TOKEN: 'tok-test-0123456789', REINS_HOME: '/h', KEEP: 'yes', SystemRoot: process.env.SystemRoot };
 
   it('drops every installed keyEnv name and REINS_*, keeps PATH and the rest, and never adds a stored key', () => {
     const t = tempHome();
@@ -412,7 +412,7 @@ describe('doctor and problem lines', () => {
       const reins = path.join(t.home, '.reins');
       fs.mkdirSync(path.join(reins, 'mods', 'bad'), { recursive: true });
       fs.writeFileSync(path.join(reins, 'mods', 'bad', 'mod.json'), JSON.stringify({
-        reins: 1, id: 'bad', kind: 'provider', version: '1.0.0', label: 'Bad', protocol: 'claude-code-cli', baseUrl: KEY, defaultModel: 'm', models: [{ id: 'm' }],
+        reins: 1, id: 'bad', kind: 'provider', version: '1.0.0', label: 'Bad', protocol: 'anthropic-messages', baseUrl: KEY, defaultModel: 'm', models: [{ id: 'm' }],
       }));
       const run = async () => {
         const stdout = new PassThrough();

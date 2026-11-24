@@ -24,14 +24,13 @@ vi.mock('react/jsx-dev-runtime', async (orig) => {
 });
 
 import { Composer, warmChat } from '../src/Composer.js';
-import { RestoreSettingsView, toolsFrom } from '../src/RestoreSettings.js';
+import { RestoreSettingsView } from '../src/RestoreSettings.js';
 
 const focusOf = (id: string) => {
   seen.props.length = 0;
   renderToStaticMarkup(createElement(Composer, { id, cwd: '/w', busy: false, catalogue: [], takeRefill: (i: string) => i }));
   return seen.props.find((p) => p.id === 'chat-input')!.onFocus as () => void;
 };
-const tag = (s: string) => s.replace(/<[^>]*>/g, '').replace(/&#x27;/g, "'");
 
 beforeEach(() => api.post.mockClear());
 
@@ -55,32 +54,9 @@ describe('Composer warm', () => {
   });
 });
 
-describe('Settings > Safety > tools to turn back on', () => {
-  const view = (values: Record<string, unknown>, save = () => undefined) => renderToStaticMarkup(createElement(RestoreSettingsView, { values, home: '/h', save }));
-  it('toolsFrom splits on commas and lines, trims, drops blanks', () => {
-    expect(toolsFrom(' Workflow, CronList ,,\nTaskStop\r\n')).toEqual(['Workflow', 'CronList', 'TaskStop']);
-    expect(toolsFrom('')).toEqual([]);
-  });
-  it('the row shows the stored names, its label and the words, without a count', () => {
-    const raw = view({ 'engine.allowTools': ['Workflow', 'CronList'] });
-    expect(raw).toContain('aria-label="Engine tools to turn back on"');
-    expect(raw).toContain('value="Workflow, CronList"');
-    expect(tag(raw)).toContain('Reins turns off engine tools it replaces (schedules, worktrees, its own agent list). Name one here to turn it back on.');
-    expect(tag(raw)).not.toMatch(/\b14\b/);
-  });
-  it('no stored value shows an empty row', () => {
-    expect(view({})).toContain('value=""');
-  });
-  it('leaving the row saves the array; an unchanged row saves nothing', () => {
-    const save = vi.fn();
-    seen.props.length = 0;
-    view({ 'engine.allowTools': ['Workflow'] }, save);
-    const onBlur = seen.props.find((p) => p['aria-label'] === 'Engine tools to turn back on')!.onBlur as (e: unknown) => void;
-    onBlur({ target: { value: 'Workflow' } });
-    expect(save).not.toHaveBeenCalled();
-    onBlur({ target: { value: 'Workflow, CronList' } });
-    expect(save).toHaveBeenCalledWith('engine.allowTools', ['Workflow', 'CronList']);
-    onBlur({ target: { value: '' } });
-    expect(save).toHaveBeenLastCalledWith('engine.allowTools', []);
+describe('Settings > Safety', () => {
+  it('has no engine tools field', () => {
+    const raw = renderToStaticMarkup(createElement(RestoreSettingsView, { values: {}, home: '/h', save: () => undefined }));
+    expect(raw).not.toContain('Engine tools to turn back on');
   });
 });

@@ -9,7 +9,7 @@ const ORIGIN = 'https://api.example.test';
 /** Just enough of `Mods` for the consent code: one provider on a wire protocol, from the given source. */
 const modsOf = (source: ModSource): Mods => {
   const registry = new Registry();
-  registry.register('protocol-impl', 'wire', { conversation: 'reins' });
+  registry.register('protocol-impl', 'wire', { wire: {} });
   const manifest = { reins: 1, id: 'p', kind: 'provider', version: '1', label: 'P', protocol: 'wire', baseUrl: `${ORIGIN}/v1`, auth: { style: 'bearer', keyEnv: ['P_API_KEY'] }, defaultModel: 'm', models: [{ id: 'm' }] };
   registry.register('provider', 'p', { id: 'p', kind: 'provider', source, manifest });
   return { mods: [], registry, problems: [], dispose: () => {}, reload: async () => [], codeRan: () => undefined } as unknown as Mods;

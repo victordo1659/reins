@@ -13,7 +13,6 @@ const TOOLS = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./fixtures/knowl
 const DIR = fileURLToPath(new URL('../src/mods/memory-knowl/', import.meta.url));
 const NAMES: string[] = JSON.parse(fs.readFileSync(path.join(DIR, 'tools.json'), 'utf8'));
 const LIMITS = { maxProjects: 4, idleMinutes: 30 };
-const pre = (names: string[]) => names.map((n) => `mcp__knowl__${n}`);
 
 const tmps: string[] = [];
 const backends: MemoryBackend[] = [];
@@ -58,102 +57,33 @@ describe('the tools setting', () => {
     expect(s.words).not.toContain('costs tokens');
     expect(world().backend.settings.some((x) => x.key === 'agentTools')).toBe(false);
   });
-  it('an old stored core reads as all; only off hides', async () => {
+  it('an old stored core reads as all; only off gives no config', async () => {
     const cwd = project();
     const w = world();
     await started(w, cwd);
     for (const stored of [{ tools: 'core' }, { agentTools: true }, {}]) {
       w.backend.configure({ program: w.entry, ...stored }, LIMITS);
-      expect((await w.backend.hostConfig!('claude', { cwd }))!.disallowedTools).toBeUndefined();
+      expect((await w.backend.hostConfig!('reins', { cwd }))!.tools).toHaveLength(3);
     }
+  });
+  it('there is no hooks setting, and the off choice says Off', () => {
+    const b = world().backend;
+    expect(b.settings.some((x) => x.key === 'hooks')).toBe(false);
+    expect(b.settings.find((x) => x.key === 'tools')!.choices!.map((c) => c.label)).toEqual(['All tools', 'Off']);
   });
 });
 
 describe('what the agent gets', () => {
-  it('the default gives no tool list at all (nothing but off comes from Knowl), with the guidance', async () => {
-    const cwd = project();
-    const w = world();
-    await started(w, cwd);
-    const c = (await w.backend.hostConfig!('claude', { cwd }))!;
-    expect(c.disallowedTools).toBeUndefined();
-    expect(c.guidance).toBe(fs.readFileSync(path.join(DIR, 'guidance.md'), 'utf8').trim());
-    expect(c.guidance).toContain('knowl_store');
-  });
-  it('all hides none', async () => {
-    const cwd = project();
-    const w = world();
-    w.backend.configure({ program: w.entry, tools: 'all' }, LIMITS);
-    await started(w, cwd);
-    const c = (await w.backend.hostConfig!('claude', { cwd }))!;
-    expect(c.disallowedTools ?? []).toEqual([]);
-    expect(c.guidance).toBeDefined();
-  });
-  it('off, by the setting or by the override, hides all but knowl_hook and gives no guidance; the hooks stay', async () => {
-    const cwd = project();
-    const w = world();
-    await started(w, cwd);
-    const viaOverride = (await w.backend.hostConfig!('claude', { cwd }, { tools: 'off' }))!;
-    w.backend.configure({ program: w.entry, tools: 'off' }, LIMITS);
-    const viaSetting = (await w.backend.hostConfig!('claude', { cwd }))!;
-    for (const c of [viaOverride, viaSetting]) {
-      expect(c.disallowedTools).toEqual(pre(TOOLS.map((t) => t.name).filter((n) => n !== 'knowl_hook')));
-      expect(c.guidance).toBeUndefined();
-      expect(Object.keys(c.hooks!).length).toBeGreaterThan(0);
-    }
-  });
-  it('the override beats a setting of all', async () => {
-    const cwd = project();
-    const w = world();
-    w.backend.configure({ program: w.entry, tools: 'all' }, LIMITS);
-    await started(w, cwd);
-    expect((await w.backend.hostConfig!('claude', { cwd }, { tools: 'off' }))!.disallowedTools).toContain('mcp__knowl__knowl_query');
-  });
-  it('a tool a newer Knowl adds is hidden under off too (the list is the live one, not a fixed one)', async () => {
-    const cwd = project();
-    const w = world([...TOOLS, { name: 'knowl_brand_new', description: 'x', inputSchema: { type: 'object', properties: {} } }]);
-    await started(w, cwd);
-    const c = (await w.backend.hostConfig!('claude', { cwd }, { tools: 'off' }))!;
-    expect(c.disallowedTools).toContain('mcp__knowl__knowl_brand_new');
-    expect(c.disallowedTools).toHaveLength(34);
-  });
-  it('the list is read once per entry path and mtime, through the pooled client: no second process', async () => {
-    const cwd = project();
-    const w = world();
-    await started(w, cwd);
-    for (let i = 0; i < 3; i++) await w.backend.hostConfig!('claude', { cwd });
-    expect(serves(w.spawns)).toBe(1);
-    // the answer outlives the process: the cache holds it
-    await w.backend.stopAll();
-    const c = (await w.backend.hostConfig!('claude', { cwd }, { tools: 'off' }))!;
-    expect(c.disallowedTools).toHaveLength(33);
-    expect(serves(w.spawns)).toBe(1);
-  });
-  it('with no list known, the names come from tools.json and nothing starts; a new mtime forgets the list', async () => {
-    const cwd = project();
-    const w = world([...TOOLS, { name: 'knowl_brand_new', description: 'x', inputSchema: { type: 'object', properties: {} } }]);
-    const off = { tools: 'off' } as const;
-    const cold = (await w.backend.hostConfig!('claude', { cwd }, off))!;
-    expect(cold.disallowedTools).toEqual(pre(NAMES.filter((n) => n !== 'knowl_hook')));
-    expect(cold.disallowedTools).toHaveLength(33);
-    expect(w.spawns).toEqual([]);
-    await started(w, cwd);
-    expect((await w.backend.hostConfig!('claude', { cwd }, off))!.disallowedTools).toContain('mcp__knowl__knowl_brand_new');
-    await w.backend.stopAll();
-    const later = new Date(Date.now() + 60_000);
-    fs.utimesSync(w.entry, later, later);
-    expect((await w.backend.hostConfig!('claude', { cwd }, off))!.disallowedTools).not.toContain('mcp__knowl__knowl_brand_new');
-  });
   it('tools.json holds the 34 names of 5.28.1', () => {
     expect(NAMES).toEqual(TOOLS.map((t) => t.name));
   });
-  it('a project with its own hooks still gets none, and hooks: leave gives undefined', async () => {
+  it('the host claude gets nothing, starts nothing and reads nothing of the project, hooks or not', async () => {
     const own = project();
     fs.writeFileSync(path.join(own, '.mcp.json'), JSON.stringify({ mcpServers: { knowl: {} } }));
     const w = world();
     expect(await w.backend.hostConfig!('claude', { cwd: own })).toBeUndefined();
-    w.backend.configure({ program: w.entry, hooks: 'leave' }, LIMITS);
-    expect(await w.backend.hostConfig!('claude', { cwd: project() })).toBeUndefined();
     expect(await w.backend.hostConfig!('claude', { cwd: project() }, { tools: 'all' })).toBeUndefined();
+    expect(w.spawns).toEqual([]);
   });
 });
 
@@ -179,9 +109,6 @@ describe('the tools of an engine with no MCP client (host reins)', () => {
       expect(t.schema).toEqual(live.inputSchema);
     }
     expect(c.guidance).toBe(fs.readFileSync(path.join(DIR, 'guidance.md'), 'utf8').trim());
-    expect(c.hooks).toBeUndefined();
-    expect(c.mcpServers).toBeUndefined();
-    expect(c.disallowedTools).toBeUndefined();
   });
   it('the agent list is data in mod.json, and each name is a tool of 5.28.1', () => {
     const agent = JSON.parse(fs.readFileSync(path.join(DIR, 'mod.json'), 'utf8')).knowl.agent;

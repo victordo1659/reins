@@ -206,7 +206,8 @@ export const ROLE: Record<string, Fold> = {
     if (s) return true;
     w.plain ??= openPlain(w, row);
     closePlain(w, row.ts, 'failed', String(x.error ?? '').slice(0, 160));
-    return true;
+    // A login failure is also drawn as its row: it carries the Log in button.
+    return typeof x.login !== 'string';
   },
   gate_approved: () => true,
   run_resumed: () => true,

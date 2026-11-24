@@ -4,13 +4,14 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStore } from '../src/store.js';
-import { until } from './helpers.js';
-import { askedQuestion, boot, cleanup, openStream, tmpDir, type World } from './http-helpers.js';
+import { askedQuestion, bootLoop, cleanup, openStream, tmpDir } from './http-helpers.js';
+import { FAKE_PROVIDER, until } from './helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 90_000 });
+type World = Awaited<ReturnType<typeof bootLoop>>;
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURNS = { text: 'REINS: done' };
 const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n';
 const PLAY = `${FRONT}## phase go\n> do it\n`;
 
@@ -67,7 +68,7 @@ const ended = async (w: World, id: string) => ((await w.api('GET', '/api/paralle
 
 describe('Clean forgets the sessions of a removed worktree (T6)', () => {
   it('a clean run leaves no task session in the state, and the log stays in the database', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const id = await started(w, R);
     const ids = row(w, id).tasks.map((t) => t.sessionId);
@@ -86,7 +87,7 @@ describe('Clean forgets the sessions of a removed worktree (T6)', () => {
   });
 
   it('a worktree Clean keeps still shows', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const id = await started(w, R);
     const [a, b] = row(w, id).tasks.map((t) => t.sessionId) as [string, string];
@@ -107,7 +108,7 @@ describe('Clean forgets the sessions of a removed worktree (T6)', () => {
   });
 
   it('an unfinished clean keeps every session', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const id = await started(w, R);
     const ids = row(w, id).tasks.map((t) => t.sessionId);
@@ -126,7 +127,7 @@ describe('Clean forgets the sessions of a removed worktree (T6)', () => {
 
 describe('Start drops what can do nothing (T6)', () => {
   const mk = (store: ReturnType<typeof openStore>, id: string, cwd: string, closed: boolean) => {
-    store.createSession({ id, cwd, engine: 'claude-code' });
+    store.createSession({ id, cwd, engine: FAKE_PROVIDER });
     if (closed) store.appendLog(id, { type: 'status', data: { status: 'closed' } });
   };
 
@@ -142,7 +143,7 @@ describe('Start drops what can do nothing (T6)', () => {
     mk(store, 'closedlisted', gone, true);
     mk(store, 'idlelisted', gone, false);
     store.createParallel({ id: 'aaaaaaaaaaaa', title: 'r', tasks: [{ name: 'a', sessionId: 'closedlisted' }, { name: 'b', sessionId: 'idlelisted' }] });
-    const w = await boot([], { store, dir });
+    const w = await bootLoop([], { store, dir });
     const now = await stateIds(w);
     expect(now.sort()).toEqual(['closedhere', 'closedlisted', 'idlelisted']);
     const s = openStream(w.srv);
@@ -159,14 +160,14 @@ describe('Start drops what can do nothing (T6)', () => {
     const file = path.join(tmpDir(), 'reins.db');
     const store = openStore(file);
     const here = tmpDir();
-    store.createSession({ id: 'locked', cwd: here, engine: 'claude-code' });
+    store.createSession({ id: 'locked', cwd: here, engine: FAKE_PROVIDER });
     store.appendLog('locked', { type: 'status', data: { status: 'closed' } });
     const real = fs.statSync;
     const spy = vi.spyOn(fs, 'statSync').mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
       if (String(p) === here) throw Object.assign(new Error('denied'), { code: 'EPERM' });
       return (real as (...a: unknown[]) => unknown)(p, ...rest);
     }) as typeof fs.statSync);
-    const w = await boot([], { store, dir });
+    const w = await bootLoop([], { store, dir });
     spy.mockRestore();
     expect(await stateIds(w)).toContain('locked');
   });
@@ -174,7 +175,7 @@ describe('Start drops what can do nothing (T6)', () => {
 
 describe('GET /api/parallel says when a run has ended (T9)', () => {
   it('false while a task runs, true when every task has ended', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const id = await started(w, R);
     expect(await ended(w, id)).toBe(false);
@@ -183,7 +184,7 @@ describe('GET /api/parallel says when a run has ended (T9)', () => {
   });
 
   it('true for a task that never ran, and Merge calls it never ran', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const id = await started(w, R);
     const [a, b] = row(w, id).tasks.map((t) => t.sessionId) as [string, string];
@@ -198,7 +199,7 @@ describe('GET /api/parallel says when a run has ended (T9)', () => {
   });
 
   it('true for a created row whose session is idle', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const base = tmpDir();
     const repo = path.join(base, 'repo'), d = path.join(base, 'a');
     fs.mkdirSync(repo); fs.mkdirSync(d);

@@ -42,7 +42,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     });
     const folder = tmpDir();
     const auth = { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' };
-    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: auth, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: auth, body: JSON.stringify({ cwd: folder, engine: 'claude-sub' }) });
     expect(made.ok).toBe(true);
     const id = (await made.json() as { id: string }).id;
     const view = async () => (await fetch(new URL('/api/memory', srv!.url), { headers: auth })).json() as Promise<any>;
@@ -208,7 +208,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
       await vi.waitFor(async () => expect(await box.inputValue()).toBe(String(hi)));
     }
     // the cost line: two open sessions with memory rows, one whose model has no price
-    const other = await (await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: auth, body: JSON.stringify({ cwd: folder, engine: 'claude-code', model: 'claude-no-price-9' }) })).json() as { id: string };
+    const other = await (await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: auth, body: JSON.stringify({ cwd: folder, engine: 'claude-sub', model: 'claude-no-price-9' }) })).json() as { id: string };
     const sent = (sid: string, tokens: number) => store!.appendLog(sid, { type: 'memory', data: { op: 'recall', by: 'reins', backend: 'fake-memory', tokens, items: [] } });
     sent(id, 1000);
     sent(id, 2000);

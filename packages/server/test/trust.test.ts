@@ -1,52 +1,12 @@
-// The folder half of trust (plan 15d 3b.4): which files, one hash, the 4 KB detail.
-import { describe, it, expect, afterEach } from 'vitest';
-import fs from 'node:fs';
-import os from 'node:os';
+// The workflow half of trust (plan 15d 3b.6): which commands, one hash.
+import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { parseWorkflow, register, type NodeType, type Workflow } from '@reins/core';
-import { FOLDER_PATH, folderHash } from '../src/mods/claude-code-cli/folder.js';
 import { commandsOf, hashCommands } from '../src/trust.js';
 import { golden } from '../../core/test/golden-3a/stable.js';
 import { usePack } from './pack-helper.js';
 
 usePack(); // M3 Task 8: the conditions are the default pack's mods; commandsOf reads them from core
-
-const dirs: string[] = [];
-const folder = (files: Record<string, string> = {}) => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-trust-'));
-  dirs.push(d);
-  for (const [f, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true });
-    fs.writeFileSync(path.join(d, f), text);
-  }
-  return d;
-};
-afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
-
-describe('folderHash (3b.4)', () => {
-  it('is undefined when the folder has none of the three files, and the path key is .claude/', () => {
-    expect(folderHash(folder({ 'src/a.ts': 'x' }))).toBeUndefined();
-    expect(FOLDER_PATH).toBe('.claude/');
-  });
-
-  it('covers settings.json, settings.local.json and .mcp.json, and changes when any one changes', () => {
-    const files = { '.claude/settings.json': 'a', '.claude/settings.local.json': 'b', '.mcp.json': 'c' };
-    const base = folderHash(folder(files))!.hash;
-    expect(base).toMatch(/^[0-9a-f]{64}$/);
-    expect(folderHash(folder(files))!.hash).toBe(base);
-    for (const f of Object.keys(files)) {
-      expect(folderHash(folder({ ...files, [f]: 'changed' }))!.hash, f).not.toBe(base);
-    }
-    expect(folderHash(folder({ '.claude/settings.json': 'a' }))!.hash).not.toBe(base);
-  });
-
-  it('the detail lists each file with its content cut to 4 KB, and the hash covers all of it', () => {
-    const big = 'x'.repeat(5000);
-    const f = folderHash(folder({ '.mcp.json': big }))!;
-    expect(f.detail).toBe(`.mcp.json\n${'x'.repeat(4096)}`);
-    expect(f.hash).not.toBe(folderHash(folder({ '.mcp.json': big + 'y' }))!.hash);
-  });
-});
 
 const wf = (body: string, front = '') => parseWorkflow(`---\nreins: 1\nname: t\n${front}---\n\n${body}\n`).workflow!;
 const block = (body: string) => parseWorkflow(`---\nreins: 1\nblock: rp\n---\n\n${body}\n`).workflow!;

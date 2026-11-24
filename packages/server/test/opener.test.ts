@@ -6,10 +6,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli.js';
 import { takeLock } from '../src/lock.js';
 import { URL_PATTERN, openUrl } from '../src/opener.js';
-import { FAKE_CLAUDE, fakeSetup, until } from './helpers.js';
-import { cleanup, tmpDir } from './http-helpers.js';
+import { until } from './helpers.js';
+import { tmpDir } from './http-helpers.js';
+import { cleanupAll } from './cli-fake.js';
 
-afterEach(cleanup);
+afterEach(cleanupAll);
 
 const TOKEN = 'ab'.repeat(32);
 const URL_OK = `http://127.0.0.1:4242/#token=${TOKEN}`;
@@ -94,7 +95,7 @@ function run(argv: string[], home: string, open?: (url: string) => void) {
   const stopped = new Promise<void>((resolve) => { stop = resolve; });
   const done = main(argv, {
     stdout, stderr, stdin: new PassThrough(), stop: stopped, ...(open ? { open } : {}),
-    env: { ...process.env, REINS_HOME: home, REINS_CLAUDE: FAKE_CLAUDE },
+    env: { ...process.env, REINS_HOME: home },
   });
   return { done, stop, out: () => out, err: () => err };
 }
@@ -103,7 +104,6 @@ const ADDRESS = /http:\/\/127\.0\.0\.1:(\d+)\/#token=([0-9a-f]{64})/;
 
 describe('bare reins', () => {
   it('serves, opens the printed URL once, and prints the paste hint', async () => {
-    fakeSetup([]);
     const opened: string[] = [];
     const s = run([], tmpDir(), (u) => opened.push(u));
     await until(() => opened.length === 1);

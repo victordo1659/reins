@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
 import { BUSY_CHAT_WORDS, DIRTY_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, countWords, noFilesWords, overlapWords } from '../src/agent-tools.js';
-import { DENY_MCP } from '../src/approve-fence.js';
-import { Redactor, KEY_IN_WORKFLOW } from '../src/secrets.js';
+import { DENY_AGENT } from '../src/approve-fence.js';
+import { Redactor, KEY_IN_WORKFLOW, setKey } from '../src/secrets.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { startServer } from '../src/server.js';
 import { KEY_IN_IDENTITY, openStore } from '../src/store.js';
@@ -21,7 +21,7 @@ const PLAY = (usd?: number) => `${FRONT(usd)}## phase go\n> do it\n`;
 const SUB = `${FRONT(2)}## subagent research\n> Look.\n`;
 const BUSY = 'A job is already running in this repo.';
 
-const step = (agent: string, input: unknown) => ({ type: 'agent_tool' as const, tool: `mcp__reins__${agent}`, agent, input });
+const step = (agent: string, input: unknown) => ({ type: 'agent_tool' as const, tool: agent, agent, input });
 const turn = (...events: ReturnType<typeof step>[]): ScriptedTurn => ({ text: 'REINS: done', events });
 const five = (over: Record<string, unknown> = {}) => [1, 2, 3, 4, 5].map((i) => ({ name: `lib${i}`, prompt: `Build lib${i}.`, files: [`lib${i}/**`], ...(i === 1 ? over : {}) }));
 const par = (tasks: unknown = five()) => step('reins_parallel', { tasks });
@@ -51,6 +51,7 @@ afterEach(async () => {
 /** A server whose chats run the fake engine. The first engine made is the chat's, the next ones are task sessions' (`scripts` in order). */
 async function world(scripts: ScriptedTurn[][], o: RepoOpts & { redactor?: Redactor; auto?: boolean; cap?: number } = {}) {
   const dir = tmpDir();
+  setKey(dir, 'claude-sub', 'sk-test-0123456789abcdef'); // a login the server finds: the chat's engine is the fake, but the send checks the provider
   const repo = repoWith(o);
   const store = openStore(':memory:');
   closers.push(() => { try { store.close(); } catch { /* closed */ } });
@@ -74,7 +75,7 @@ async function world(scripts: ScriptedTurn[][], o: RepoOpts & { redactor?: Redac
   });
   closers.push(() => srv.close());
   const api = (method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) => request(srv, method, url, body === undefined ? {} : { body });
-  const made = await api('POST', '/api/sessions', { cwd: repo, engine: 'claude-code' });
+  const made = await api('POST', '/api/sessions', { cwd: repo, engine: 'claude-sub' });
   const id = made.json.id as string;
   if (o.auto) await api('POST', `/api/sessions/${id}/settings`, { autoApprove: true });
   if (o.cap !== undefined) await api('POST', `/api/sessions/${id}/settings`, { capUsd: o.cap });
@@ -133,7 +134,7 @@ describe('the agent tools', () => {
     expect(y.run()!.capUsd).toBeCloseTo(5, 5);
   });
 
-  it('3: the chat fence (reins ask --yes) says yes with no question; a task session has no tools and its step gets DENY_MCP', async () => {
+  it('3: the chat fence (reins ask --yes) says yes with no question; a task session has no tools and its step gets DENY_AGENT', async () => {
     const w = await world([[turn(par())]], { auto: true });
     await w.say('go');
     expect(w.engines[0]!.opens[0]!.onAgentTool).toBeTypeOf('function');
@@ -149,7 +150,7 @@ describe('the agent tools', () => {
     await sub.say('go');
     await sub.inPhase('running');
     await until(() => sub.decisions.length === 6, 30_000);
-    expect(sub.decisions.slice(1).every((d) => d.behavior === 'deny' && d.message === DENY_MCP.slice(2))).toBe(true);
+    expect(sub.decisions.slice(1).every((d) => d.behavior === 'deny' && d.message === DENY_AGENT.slice(2))).toBe(true);
     for (const e of sub.engines.slice(1)) {
       expect(e.opens[0]!.onAgentTool).toBeUndefined();
       expect(e.opens[0]!.guidance).toBeUndefined();
@@ -228,7 +229,7 @@ describe('the agent tools', () => {
     const f = new FakeEngine([turn(par())]);
     const out: string[] = [];
     const cwd = repoWith();
-    const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+    const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
     store.updateSession('s1', { autoApprove: true });
     const agentTools: NonNullable<SessionDeps['agentTools']> = {
       repoOf: async (c) => c, preview: async () => ({ status: 200, body: { dirty: [] } }),
@@ -330,7 +331,7 @@ describe('the agent tools', () => {
     expect(q.plain).toContain('Save a playbook named');
   });
 
-  it('10: Stop at idle stops the attached run: running, merging and in setup', async () => {
+  it('10: Stop at idle stops the attached run: running and merging', async () => {
     let release = () => {};
     const gate = new Promise<void>((r) => { release = r; });
     const held: ScriptedTurn[] = [{ text: 'REINS: done', hold: () => gate }];
@@ -350,13 +351,6 @@ describe('the agent tools', () => {
     m.store.patchParallel(m.run()!.id, { phase: 'merging' });
     expect((await m.card('stop')).status).toBe(200);
     expect(m.run()!.job!.halted).toBe(true);
-    const s = await world([[turn(par())]], { auto: true });
-    await s.say('go');
-    expect(s.run()!.phase).toBe('setup');
-    expect((await s.card('stop')).status).toBe(200);
-    await s.inPhase('failed', 'running');
-    expect(s.run()!.phase).toBe('failed');
-    expect(s.run()!.job!.words).toBe('Stopped before the tasks started.');
     const none = await world([[]], { auto: true });
     expect((await none.card('stop')).status).toBe(409);
   });
@@ -368,7 +362,7 @@ describe('the agent tools', () => {
     await w.inPhase('running');
     const tasks = w.store.listSessions().filter((x) => x.title?.startsWith('parallel: '));
     expect(tasks.length).toBe(5);
-    for (const x of tasks) expect([x.engine, x.model, x.effort]).toEqual(['claude-code', 'claude-haiku-5-5', 'low']);
+    for (const x of tasks) expect([x.engine, x.model, x.effort]).toEqual(['claude-sub', 'claude-haiku-5-5', 'low']);
   });
 
   it('11: a lean or subagent open gets no guidance and no tools', async () => {

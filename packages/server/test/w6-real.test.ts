@@ -1,20 +1,20 @@
-// W6 V1a (spec 14.2): the job-note lane and the memory page over the REAL bundled memory program in a temp world: a real server with `autoMemory`, real git, the real CLI
-// engine over the fake claude. (The lane that kept typed rules and told facts is gone: W14 T7.)
+// W6 V1a (spec 14.2): the job-note lane and the memory page over the REAL bundled memory program in a temp world: a real server with `autoMemory`, real git, the real loop
+// over the fake Messages server. (The lane that kept typed rules and told facts is gone: W14 T7.)
 // Not a `.real.test.` name: `test-affected --all` runs it. It needs the bundled package (REINS_REQUIRE_REAL=1 makes a missing one fail at import).
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import { openClient, store as storeNote } from '../src/mods/memory-knowl/client.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type LogRow, type Store } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup, until } from './helpers.js';
+import { fakeLoop } from './fake-loop.js';
+import { FAKE_PROVIDER, until, type LoopTurn } from './helpers.js';
 import { cleanup, idleMachine, PROBE, request, tmpDir } from './http-helpers.js';
 import { bundledEntry, knowlWorld } from './knowl-env.js';
 
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
-const LEAN = (JSON.parse(fs.readFileSync(new URL('../src/mods/claude-code/mod.json', import.meta.url), 'utf8')) as { lean: NonNullable<Parameters<typeof claudeEngine>[0]['lean']> }).lean;
+// 'make cart' writes a file; every other message is a plain reply (the fake takes the first queued reply that fits)
+const TURNS: LoopTurn[] = [{ on: 'make cart', tools: [{ name: 'Write', input: { file_path: 'cart.js', content: 'one\n' } }], text: 'done' }, ...Array.from({ length: 12 }, () => ({}))];
 // A folder the memory would create is asked about first (G15): the tests answer yes before the first message.
 const answerYes = (db: Store, root: string): void => {
   const real = fs.realpathSync.native(root);
@@ -25,30 +25,28 @@ const answerYes = (db: Store, root: string): void => {
 describe.skipIf(!bundledEntry)('the job-note lane and the memory page over the real memory program', () => {
   let world: ReturnType<typeof knowlWorld>;
   const closers: Array<() => Promise<void>> = [];
-  const bases: string[] = [];
   beforeAll(() => { world = knowlWorld(); });
   afterAll(() => world?.cleanup());
   afterEach(async () => {
     for (const c of closers.splice(0)) { try { await c(); } catch { /* closed by the test */ } }
     await cleanup();
-    for (const b of bases.splice(0)) { try { fs.rmSync(b, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* held by a closing process */ } }
   });
 
   /** One real server over one git repo. `before` runs while no server is up (a child of the memory program may write the repo's store then). */
   async function boot(name: string, before?: (repo: string) => Promise<void>) {
     const repo = world.repo(name);
     if (before) await before(repo);
-    const fake = fakeSetup([TURN, TURN, TURN, TURN, TURN, TURN], 10, { when: [{ has: 'make cart', write: { file: 'cart.js', text: 'one\n' } }] });
-    bases.push(fake.base);
     const db = openStore(':memory:');
     db.putSetting('memory.timeoutMs', 10_000);
     answerYes(db, repo);
+    const dir = tmpDir();
+    const loop = await fakeLoop({ dir, store: db, env: world.env, turns: TURNS });
+    const fake = loop.fake;
     const srv: Server = await startServer({
-      store: db, dir: tmpDir(), probe: async () => PROBE, machine: idleMachine, memory: 'mods', env: world.env, autoMemory: true,
-      makeEngine: ({ model, effort, onApprove, onLive }) => claudeEngine({ bin: FAKE_CLAUDE, lean: LEAN, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
+      store: db, dir, probe: async () => PROBE, machine: idleMachine, memory: 'mods', env: world.env, autoMemory: true, mods: loop.mods, makeEngine: loop.makeEngine,
     });
     let closed = false;
-    const close = async () => { if (closed) return; closed = true; await srv.close(); db.close(); };
+    const close = async () => { if (closed) return; closed = true; await srv.close(); await loop.close(); db.close(); };
     closers.push(close);
     const api = (method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) => request(srv, method, url, body === undefined ? {} : { body });
     const q = encodeURIComponent(repo);
@@ -66,7 +64,7 @@ describe.skipIf(!bundledEntry)('the job-note lane and the memory page over the r
     };
     const rows = (id: string, type: string): LogRow[] => db.readLog(id).filter((r) => r.type === type);
     const session = async () => {
-      const r = await api('POST', '/api/sessions', { cwd: repo, engine: 'claude-code' });
+      const r = await api('POST', '/api/sessions', { cwd: repo, engine: FAKE_PROVIDER, autoApprove: true });
       expect(r.status, r.text).toBe(200);
       return r.json.id as string;
     };

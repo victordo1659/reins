@@ -1,49 +1,42 @@
 // W5 V1c (spec 13.3, 8.4, 8.5, 10): the model options carry price words, a new chat from the Chats list keeps the folder's last model and effort (the API alone
-// does not), and money is shown with 4 decimals on the board. Headless Chromium, the built app, a real server and the fake engine.
+// does not), and money is shown with 4 decimals on the board. Headless Chromium, the built app, a real server and the real loop on the fake Messages server.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { startServer, type Server } from '../src/server.js';
-import { openStore, type Store } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
-import { PROBE, tmpDir, request, cleanup, idleMachine } from './http-helpers.js';
+import type { Server } from '../src/server.js';
+import type { Store } from '../src/store.js';
+import { browserLoop } from './browser-loop.js';
+import { tmpDir, request, cleanup } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const SHOTS = path.resolve(fileURLToPath(new URL('../../../spike/tmp/w5-v1c/', import.meta.url)));
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
 const T = 180_000;
 const W = 15_000;
-const HAIKU = 'claude-code:claude-haiku-5-5';
+const HAIKU = 'claude-sub:claude-haiku-5-5';
 
 describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8.5, 10)', () => {
   let browser: Browser | undefined;
   let srv: Server | undefined;
   let store: Store | undefined;
-  let base = '';
+  let close: (() => Promise<void>) | undefined;
   afterAll(async () => {
     await browser?.close();
-    await srv?.close();
-    store?.close();
+    await close?.();
     await cleanup();
-    if (base) fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }, T);
 
   it('options show price words; a new chat in the same folder keeps Haiku and Low; money shows 4 decimals on the board', async () => {
     fs.mkdirSync(SHOTS, { recursive: true });
-    const fake = fakeSetup([TURNS, TURNS]);
-    base = fake.base;
-    const dir = fake.dir;
-    store = openStore(':memory:');
-    srv = await startServer({
-      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine,
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
-    });
+    // the shipped Claude provider (its real models, prices and efforts) on the fake server; the one reply costs $0.0200 on Haiku: 100k in at $0.10/M, 20k out at $0.50/M
+    const w = await browserLoop([{ usage: { input_tokens: 100_000, output_tokens: 20_000 } }], { claudeSub: 'key', server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog') } });
+    close = w.close;
+    store = w.store;
+    srv = w.srv;
+    const dir = w.cwd;
     const id = (await request(srv, 'POST', '/api/sessions', { body: { cwd: dir } })).json.id as string;
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
@@ -65,8 +58,8 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
 
     // 1. price words on every option, rank words on the cheapest and the dearest; the line under the pickers says the chosen model's price and the effort's hint
     await model.waitFor();
-    expect(await model.inputValue()).toBe('claude-code:claude-sonnet-5-5');
-    expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'Other model...']);
+    expect(await model.inputValue()).toBe('claude-sub:claude-sonnet-5-5');
+    expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'fake-model-1', 'fake-model-2', 'Other model...']); // the fake server's live list follows the catalog
     expect(await picked.innerText()).toBe('Reasoning: The usual balance');   // the price is on the model button only
     await shot('01-options');
 
@@ -90,7 +83,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click();
     const board = page.getByRole('main', { name: 'Agents' });
     await board.waitFor();
-    await expect.poll(async () => (await board.locator('.agsum').innerText()).replace(/\s+/g, ' ')).toMatch(/\$0\.0641 Spent today$/);
+    await expect.poll(async () => (await board.locator('.agsum').innerText()).replace(/\s+/g, ' ')).toMatch(/\$0\.0200 Spent today$/);
     await shot('03-board-money');
 
     // 4. a new chat in the same folder, from the Chats list, keeps Haiku and Low; the page and the server agree

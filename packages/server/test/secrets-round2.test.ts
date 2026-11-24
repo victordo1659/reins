@@ -10,13 +10,13 @@ import { runCommand } from '../src/commands.js';
 import { startRunCli } from '../src/run-cli.js';
 import { childEnv, envGet, KEY_IN_WORKFLOW, keyFor, knownSecrets, Redactor, setKey, StreamRedactor } from '../src/secrets.js';
 import { openStore, redactingStore } from '../src/store.js';
-import { askedQuestion, boot, cleanup, openStream, tmpDir } from './http-helpers.js';
+import { askedQuestion, bootLoop, cleanup, openStream, tmpDir } from './http-helpers.js';
 import { until } from './helpers.js';
 import { tempHome } from './mods-harness.js';
 import { usePack } from './pack-helper.js';
 
 const KEY = 'sk-test-0123456789abcdef';
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
+const TURN = {};
 afterEach(cleanup);
 
 const redactorFor = (home: string, env: NodeJS.ProcessEnv = {}, names: string[] = [], platform?: string) =>
@@ -187,7 +187,7 @@ describe('A. a session logs a command in rows that are clean one by one', () => 
     const dir = tmpDir();
     setKey(dir, 'p', KEY);
     const redactor = redactorFor(dir);
-    const w = await boot([TURN], { store: redactingStore(openStore(':memory:'), redactor), dir, redactor });
+    const w = await bootLoop([TURN], { store: redactingStore(openStore(':memory:'), redactor), dir, redactor });
     const id = await w.session();
     fs.writeFileSync(path.join(w.cwd, 'print.mjs'), `const k = ${JSON.stringify(KEY)};
 process.stdout.write('go ' + k.slice(0, 9));
@@ -273,7 +273,7 @@ describe('B. the store: every string in, and every read', () => {
   it('a key registered after rows were written does not leave through the REST log or the SSE replay', async () => {
     const dir = tmpDir();
     const redactor = redactorFor(dir);
-    const w = await boot([], { store: redactingStore(openStore(':memory:'), redactor), dir, redactor });
+    const w = await bootLoop([], { store: redactingStore(openStore(':memory:'), redactor), dir, redactor });
     const id = await w.session();
     w.store.appendLog(id, { type: 'note', data: { text: KEY } });
     setKey(dir, 'p', KEY);                                            // no refresh(): the change on disk is seen
@@ -292,7 +292,7 @@ describe('C. workflow writes refuse a known key', () => {
     const dir = tmpDir();
     setKey(dir, 'p', KEY);
     const redactor = redactorFor(dir);
-    const w = await boot([TURN], { store: redactingStore(openStore(':memory:'), redactor), dir, redactor });
+    const w = await bootLoop([TURN], { store: redactingStore(openStore(':memory:'), redactor), dir, redactor });
     const id = await w.session();
 
     const refused = await w.api('POST', `/api/sessions/${id}/message`, { body: { text: `use ${KEY} here`, tags: [{ tag: 'read-only' }] } });
@@ -322,10 +322,13 @@ describe('D. the server cleans an env it is given', () => {
     const dir = tmpDir();
     fs.mkdirSync(path.join(dir, 'mods', 'keyed'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'mods', 'keyed', 'mod.json'), JSON.stringify({
-      reins: 1, id: 'keyed', kind: 'provider', version: '1.0.0', label: 'Keyed', protocol: 'claude-code-cli', baseUrl: 'https://example.com',
+      reins: 1, id: 'keyed', kind: 'provider', version: '1.0.0', label: 'Keyed', protocol: 'anthropic-messages', baseUrl: 'https://example.com',
       auth: { style: 'bearer', keyEnv: ['X_API_KEY'] }, defaultModel: 'm', models: [{ id: 'm' }],
     }));
-    const w = await boot([TURN], { dir, env: { ...process.env, X_API_KEY: KEY, REINS_HOME: '/somewhere', KEEP_ME: 'kept' } });
+    // bootLoop hands the server this process's env, so the full env is set here (and put back after)
+    const was = { ...process.env };
+    Object.assign(process.env, { X_API_KEY: KEY, REINS_HOME: '/somewhere', KEEP_ME: 'kept' });
+    const w = await bootLoop([TURN], { dir }).finally(() => { for (const k of ['X_API_KEY', 'REINS_HOME', 'KEEP_ME']) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } });
     const id = await w.session();
     fs.writeFileSync(path.join(w.cwd, 'env.mjs'), 'console.log(`${process.env.X_API_KEY ?? "none"}|${process.env.REINS_HOME ?? "none"}|${process.env.KEEP_ME ?? "none"}`);');
     const file = path.join(w.cwd, 'a.reins.md');
@@ -378,7 +381,7 @@ describe('E. diagnostics', () => {
       const mod = (id: string, value: string, name: string) => {
         fs.mkdirSync(path.join(reins, 'mods', id), { recursive: true });
         fs.writeFileSync(path.join(reins, 'mods', id, 'mod.json'), JSON.stringify({
-          reins: 1, id, kind: 'provider', version: '1.0.0', label: id, protocol: 'claude-code-cli', baseUrl: value, auth: { style: 'bearer', keyEnv: [name] },
+          reins: 1, id, kind: 'provider', version: '1.0.0', label: id, protocol: 'anthropic-messages', baseUrl: value, auth: { style: 'bearer', keyEnv: [name] },
           defaultModel: 'm', models: [{ id: 'm' }],
         }));
       };

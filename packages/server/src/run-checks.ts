@@ -7,7 +7,8 @@ import { modelStepsOf } from './trust.js';
 export interface ProviderFacts {
   id: string;
   label: string;
-  conversation: 'own' | 'reins';
+  /** The manifest has a login Reins makes (`canLogIn`): a missing key then means "log in", not "paste a key". */
+  login?: boolean;
   /** `missing`: it needs a key and none is set. */
   key: 'set' | 'missing' | 'none';
   /** The env var names it reads its key from, for the words. */
@@ -37,11 +38,17 @@ export type ProviderStatus = { status: 'ok' } | { status: 'missing' | 'gone'; wo
 
 export const providerStatus = (id: string, installed: (id: string) => boolean): ProviderStatus =>
   installed(id) ? { status: 'ok' } : { status: retiredProviders.includes(id) ? 'gone' : 'missing', words: missingProviderWords(id) };
-export const noKeyWords = (f: Pick<ProviderFacts, 'label' | 'keyEnv'>) =>
+/** Whether the manifest has a login Reins makes itself (an `auth.login` entry with `authorize`): the user logs in, there is no key to paste. */
+export const canLogIn = (m: { auth?: { login?: unknown } }): boolean =>
+  [m.auth?.login].flat().some((l) => typeof l === 'object' && l !== null && 'authorize' in l);
+/** The one line for a provider with no key, no login, a login that ended or a sub the API refused: chat, status bar and run checks all say this. */
+export const noKeyWords = (f: Pick<ProviderFacts, 'label' | 'keyEnv'> & { login?: boolean | undefined }) => f.login
+  ? `Not logged in to ${f.label}. Log in: Settings > Providers, or reins login.`
+  :
   `${f.label} has no key. ${f.keyEnv.length ? `Set ${f.keyEnv.join(' or ')}, or add` : 'Add'} a key in Settings > Providers.`;
 
 /** One model a run would use: the session's own, or a step's, with the provider that step's name resolved to. */
-interface Used { step?: string; switches?: boolean; provider: string; before: string; model: string; reasoning?: string }
+interface Used { step?: string; provider: string; model: string; reasoning?: string }
 interface Ctx { env: CheckEnv; w: Pick<Workflow, 'budget'>; used: Used[]; usd: string | undefined }
 type Check = (c: Ctx) => string | undefined;
 
@@ -74,26 +81,13 @@ const effort: Check = (c) => firstWords(c, (u, { m }) => {
     ? `Reasoning ${u.reasoning} in step \`${u.step}\` is not one of the levels of ${u.model}: ${m.efforts.join(', ')}.`
     : `${u.model} has no reasoning levels, so step \`${u.step}\` cannot set reasoning ${u.reasoning}.`;
 });
-// A provider that reports its own cost (conversation 'own') needs no price from Reins.
 const price: Check = (c) => {
   const n = c.w.budget.usd ?? c.usd;
   if (n === undefined) return undefined;
-  return firstWords(c, (u, { f, m }) =>
-    f.conversation === 'reins' && !m.priced ? `${u.model} has no price, so Reins cannot hold the $${n} budget. Add a price in Settings > Providers, or remove the budget.` : undefined);
+  return firstWords(c, (u, { m }) =>
+    !m.priced ? `${u.model} has no price, so Reins cannot hold the $${n} budget. Add a price in Settings > Providers, or remove the budget.` : undefined);
 };
-/** Spec 9.3: the words when a session cannot move between two providers because one of them keeps its own conversation; none when it can. */
-export const crossWords = (from: Pick<ProviderFacts, 'label' | 'conversation'> | undefined, to: Pick<ProviderFacts, 'label' | 'conversation'> | undefined) =>
-  from && to && from.conversation !== to.conversation
-    ? `${from.label} keeps its own conversation, so Reins cannot move it to ${to.label}. Start a new session for ${to.label}.`
-    : undefined;
-const conversation: Check = (c) => {
-  for (const u of c.used) {
-    const why = u.switches ? crossWords(c.env.facts(u.before), c.env.facts(u.provider)) : undefined;
-    if (why) return why;
-  }
-  return undefined;
-};
-const LATER: Check[] = [key, tools, effort, price, conversation];
+const LATER: Check[] = [key, tools, effort, price];
 
 /**
  * Check 1 (every model resolves to an installed provider, 9.2), which also works out who runs what.
@@ -103,12 +97,11 @@ function resolve(env: CheckEnv, session: RunSession, w: Workflow, resolveBlock: 
   if (!env.installed(session.provider)) return { error: missingProviderWords(session.provider) };
   let provider = session.provider;
   let model = session.model ?? env.facts(provider)?.defaultModel ?? '';
-  const used: Used[] = [{ provider, before: provider, model }];
+  const used: Used[] = [{ provider, model }];
   let usd: string | undefined;
   for (const s of modelStepsOf(w, resolveBlock)) {
     usd ??= s.usd;
     if (s.model === undefined && s.reasoning === undefined) continue;
-    const before = provider;
     let at = provider;
     let name = model;
     if (s.model !== undefined) {
@@ -120,7 +113,7 @@ function resolve(env: CheckEnv, session: RunSession, w: Workflow, resolveBlock: 
       at = p.provider;
       name = p.model;
     }
-    used.push({ step: s.step, switches: s.switches, provider: at, before, model: name, ...(s.reasoning !== undefined ? { reasoning: s.reasoning } : {}) });
+    used.push({ step: s.step, provider: at, model: name, ...(s.reasoning !== undefined ? { reasoning: s.reasoning } : {}) });
     if (s.switches) { provider = at; model = name; }
   }
   return { used, usd };
@@ -152,7 +145,7 @@ export function resolveSubagent(
   const model = 'model' in p ? p.model : same ? base.model : undefined;
   const level = o.reasoning ?? (same ? base.effort : undefined);
   const named = model ?? env.facts(p.provider)?.defaultModel ?? '';
-  const c: Ctx = { env, w: { budget: { turns: 0, minutes: 0 } }, usd: undefined, used: [{ step: o.step, provider: p.provider, before: base.provider, model: named, ...(o.reasoning !== undefined ? { reasoning: o.reasoning } : {}) }] };
+  const c: Ctx = { env, w: { budget: { turns: 0, minutes: 0 } }, usd: undefined, used: [{ step: o.step, provider: p.provider, model: named, ...(o.reasoning !== undefined ? { reasoning: o.reasoning } : {}) }] };
   for (const check of [key, tools, effort]) {
     const why = check(c);
     if (why) return { error: why };

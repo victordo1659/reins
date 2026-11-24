@@ -125,8 +125,8 @@ describe('B5: the session retires its engine before the next use', () => {
     const store = openStore(':memory:');
     const t = testEngine([{}, {}, {}]);
     const makeEngine: MakeEngine = (e) => t.makeEngine(e);
-    const row = store.createSession({ id: 's1', cwd: home.home, engine: 'claude-code' });
-    const s = openSession({ store, makeEngine, folderTrust: t.folderTrust, dir: home.home, generation }, row, true);
+    const row = store.createSession({ id: 's1', cwd: home.home, engine: 'claude-sub' });
+    const s = openSession({ store, makeEngine, dir: home.home, generation }, row, true);
     return { t, s };
   };
 

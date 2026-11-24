@@ -186,14 +186,6 @@ describe('the six run-start checks, in the app and in reins run (spec 10.2)', ()
       name: '5: a USD budget and a model with no price', engine: 'p', usd: 2.5, body: MODEL('np'),
       words: 'np has no price, so Reins cannot hold the $2.5 budget. Add a price in Settings > Providers, or remove the budget.',
     },
-    {
-      name: '6: a model block from a loop provider to a provider that keeps its own conversation', engine: 'p', body: MODEL('claude-code:claude-opus-5-5'),
-      words: 'Fake P keeps its own conversation, so Reins cannot move it to Claude Code (CLI). Start a new session for Claude Code (CLI).',
-    },
-    {
-      name: '6: and the other way round', engine: 'claude-code', body: MODEL('p:m'),
-      words: 'Claude Code (CLI) keeps its own conversation, so Reins cannot move it to Fake P. Start a new session for Fake P.',
-    },
     // two failures: the first listed wins, wherever its step is in the file
     {
       name: 'order 1 before 3', engine: 'p', body: '## model nt\n\n## model gone:y\n\n## phase go\n> Go.\n',
@@ -210,10 +202,6 @@ describe('the six run-start checks, in the app and in reins run (spec 10.2)', ()
     {
       name: 'order 4 before 5', engine: 'p', usd: 1, body: '## subagent r\nreasoning: max\n> Look.\n\n## model np\n',
       words: 'Reasoning max in step `subagent-1` is not one of the levels of m: low, high.',
-    },
-    {
-      name: 'order 5 before 6', engine: 'p', usd: 1, body: '## model np\n\n## model claude-code:claude-opus-5-5\n',
-      words: 'np has no price, so Reins cannot hold the $1 budget. Add a price in Settings > Providers, or remove the budget.',
     },
   ];
 

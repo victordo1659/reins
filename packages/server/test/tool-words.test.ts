@@ -1,25 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { fillWords, firstSentence, toolWords, type WordSources } from '../src/tool-words.js';
-import type { Protocol } from '../src/mods/types.js';
-import { loadPack } from './pack-helper.js';
 
 const KEY = 'sk-test-0123456789abcdefghijklmnopqrstuv';
 const hide = (s: string): string => s.split(KEY).join('[hidden]');
 
 function sources(over: Partial<WordSources> = {}): WordSources {
-  return { protocolWords: () => undefined, loopText: () => undefined, loopWords: () => undefined, served: () => undefined, ...over };
+  return { protocolWords: () => undefined, loopText: () => undefined, loopWords: () => undefined, ...over };
 }
 
 describe('toolWords sources', () => {
-  it('protocol words win over loop text, loop over served, served over generic', () => {
-    const all = sources({ protocolWords: () => ({ Bash: 'Run a command: {command}' }), loopText: () => 'Loop text. More.', served: () => 'Served.' });
+  it('protocol words win over loop text, loop text over generic', () => {
+    const all = sources({ protocolWords: () => ({ Bash: 'Run a command: {command}' }), loopText: () => 'Loop text. More.' });
     expect(toolWords(all, 'p', 'Bash', { command: 'ls' }).text).toBe('Run a command: ls');
-    const noProto = sources({ loopText: () => 'Loop text. More.', served: () => 'Served.' });
+    const noProto = sources({ loopText: () => 'Loop text. More.' });
     expect(toolWords(noProto, 'p', 'Bash', { command: 'ls' }).text).toBe('Loop text: ls');
-    const calls: Array<[string, string]> = [];
-    const served = sources({ served: (s, b) => { calls.push([s, b]); return 'Asks the store. Then more.'; } });
-    expect(toolWords(served, 'p', 'mcp__knowl__knowl_query', { query: 'q' }).text).toBe('Asks the store: q');
-    expect(calls).toEqual([['knowl', 'knowl_query']]);
   });
 
   it('loop words fill in where the provider table has no entry, and the table still wins', () => {
@@ -33,7 +27,7 @@ describe('toolWords sources', () => {
   });
 
   it('generic words', () => {
-    expect(toolWords(sources(), 'p', 'mcp__srv__do_it', { x: 'v' }).text).toBe('Use the tool do_it from srv: v');
+    expect(toolWords(sources(), 'p', 'do_it', { x: 'v' }).text).toBe('Use the tool do_it: v');
     expect(toolWords(sources(), 'p', 'Grep', { pattern: 'abc' }).text).toBe('Use the tool Grep: abc');
   });
 });
@@ -89,18 +83,5 @@ describe('redact before cut', () => {
     const odd = `sk-\u202e-test-0123456789abcdefghijklmnop`;
     const r = toolWords(sources(), 'p', 'T', { command: `x ${odd}` }, { redact: (s) => s.split(odd).join('[hidden]') });
     expect(r.text).toBe('Use the tool T: x [hidden]');
-  });
-});
-
-describe('registration', () => {
-  it('the claude-code-cli protocol carries its table', async () => {
-    const mods = await loadPack();
-    try {
-      const p = mods.registry.get<Protocol>('protocol-impl', 'claude-code-cli');
-      expect(p?.toolWords?.Bash).toBe('Run a command: {command}');
-      expect(p?.toolWords?.mcp__reins__reins_find_playbook).toBe('Look for a playbook: {query}.');
-    } finally {
-      mods.off();
-    }
   });
 });

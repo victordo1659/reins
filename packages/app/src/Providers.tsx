@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { ApiError, del, get, post, put } from './api.js';
 import { cx } from './generic.js';
 import { editBody, emptyModel, errorsByField, formToManifest, type AuthStyle, type ProviderForm } from './providerForm.js';
+import { LogIn } from './LogIn.js';
 import { needsYou, otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
 
 const url = (id: string, tail = '') => `/api/mods/${encodeURIComponent(id)}${tail}`;
@@ -194,6 +195,7 @@ export function Row({ row, used, reload, edit, customize, served, fold }: { row:
         <KindDetails row={row} />
         <div className="pactions">
           {info.canTest && <button onClick={() => void test()}>Test connection</button>}
+          {info.canLogIn && <LogIn id={row.id} onDone={() => void reload()} />}
           {info.canSetKey && <button onClick={() => setKeying(!keying)}>Set key</button>}
           {info.canClearKey && <button onClick={() => void run(() => del(url(row.id, '/key')))}>Clear key</button>}
           {info.canEdit && <button onClick={() => edit(row)}>Edit</button>}

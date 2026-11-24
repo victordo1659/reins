@@ -26,6 +26,8 @@ export const keysLine = (secretsPath: string) => `Keys you type here are saved i
 export const AGENTS_LINE = 'Sessions on API providers read AGENTS.md, and any other file the provider names.';
 
 export const usesKey = (r: ModRow) => r.manifest?.auth?.style === 'bearer' || r.manifest?.auth?.style === 'header';
+/** The manifest has a login made in Reins (an entry with uthorize): the row gets a Log in button. */
+export const canLogIn = (r: ModRow) => [r.manifest?.auth?.login].flat().some((l) => l?.authorize);
 
 /** What the server says of a provider: ready or not, and the words. The same fields the front door and the pickers read. */
 export interface Served { ready: boolean; words: string }
@@ -50,6 +52,7 @@ export function rowInfo(r: ModRow, served?: Served) {
   let host = r.host;
   if (!host) try { host = new URL(String(m.baseUrl)).host; } catch { /* a bundled row with no address */ }
   const key = usesKey(r);
+  const login = canLogIn(r);
   return {
     status: statusOf(r, served),
     host,
@@ -59,8 +62,9 @@ export function rowInfo(r: ModRow, served?: Served) {
     newer: newerLine(r),
     /** Shown instead of a value: the key itself is never in the list. */
     // Spec 8.1: the source after it when a variable supplies the key; the Reins file is the default and says nothing more.
-    keyShown: key ? (r.key?.state === 'set' ? (r.key.source && r.key.source !== 'Reins' ? `key set (${r.key.source})` : 'key set') : 'no key') : undefined,
+    keyShown: key ? (login ? (r.key?.state === 'set' ? 'logged in' : 'not logged in') : r.key?.state === 'set' ? (r.key.source && r.key.source !== 'Reins' ? `key set (${r.key.source})` : 'key set') : 'no key') : undefined,
     canSetKey: key,
+    canLogIn: login,
     canClearKey: key && r.key?.state === 'set' && r.key.source === 'Reins',
     // Only a provider Reins sends to has a host from the server, and only a working one can be asked.
     canTest: r.host !== undefined && r.enabled && r.problems.length === 0,

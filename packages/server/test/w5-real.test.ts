@@ -1,4 +1,4 @@
-// W5 V1c (spec 13.2): a real server, real git, the fake engine. A job writes two files in a folder that is not a git repo and has a test script that exits 0:
+// W5 V1c (spec 13.2): a real server, real git, the real loop on the fake Messages server. A job writes two files in a folder that is not a git repo and has a test script that exits 0:
 // one message gives one point row with both files and a passed check; Restore puts both back byte for byte; Undo restore brings the job's files back;
 // the folder never gains a .git. A fresh temp home and project; the real home is never read.
 import { spawnSync } from 'node:child_process';
@@ -6,32 +6,27 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { PointRow, RestorePreview } from '../src/safety-types.js';
-import { boot, cleanup } from './http-helpers.js';
-import { fakeSetup, type FakeTurn } from './helpers.js';
+import { bootLoop, cleanup } from './http-helpers.js';
+import type { LoopTurn } from './helpers.js';
 
 const git = spawnSync('git', ['--version']).status === 0;
 if (!git && process.env.REINS_REQUIRE_REAL === '1') throw new Error('git is required');
 
-const TURN: FakeTurn = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
 const JOB = 'A\r\nB job\r\n';   // CRLF on purpose: a restore must not touch line ends
 const ORIGINAL = Buffer.from('original\r\nline two\r\n');
+// the job: the model writes two files, one new, one over the original
+const TURN: LoopTurn = { tools: [{ name: 'Write', input: { file_path: 'a.txt', content: JOB } }, { name: 'Write', input: { file_path: 'b.txt', content: 'new file\n' } }], text: 'done' };
 const T = 120_000;
 
 describe.skipIf(!git)('W5 real: a job, its restore point, Restore and Undo restore (spec 13.2)', () => {
-  const bases: string[] = [];
-  afterAll(async () => {
-    await cleanup();
-    for (const b of bases) { try { fs.rmSync(b, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* held by a closing process */ } }
-  }, T);
+  afterAll(cleanup, T);
 
   it('one message: one point with both files and a passed check; Restore puts both back byte for byte; Undo restore brings them back; no .git appears', async () => {
-    const fake = fakeSetup([TURN, TURN], 10, { when: [{ has: 'rewrite two', write: [{ file: 'a.txt', text: JOB }, { file: 'b.txt', text: 'new file\n' }] }] });
-    bases.push(fake.base);
-    const dir = fake.dir;
+    const w = await bootLoop([TURN]);
+    const dir = w.cwd;
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'proof', scripts: { test: 'node -e 0' } }));
     fs.writeFileSync(path.join(dir, 'a.txt'), ORIGINAL);
-    const w = await boot([], { fake });
-    const id = await w.session();
+    const id = await w.session({ autoApprove: true });
     expect((await w.api('PUT', '/api/check', { body: { cwd: dir, command: 'npm test' } })).status).toBe(200);
     const disk = (f: string) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : undefined);
 

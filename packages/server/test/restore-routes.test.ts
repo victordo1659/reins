@@ -1,4 +1,4 @@
-// The W5 routes through HTTP (plan C2): restore points, check, templates, folder question, drafts, settings. Real git, the fake engine.
+// The W5 routes through HTTP (plan C2): restore points, check, templates, folder question, drafts, settings. Real git, the real loop on the fake Messages server.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,27 +7,24 @@ import { openStore, type LogRow } from '../src/store.js';
 import { startServer, type Server } from '../src/server.js';
 import { Redactor } from '../src/secrets.js';
 import type { PointRow, RestorePreview } from '../src/safety-types.js';
-import { boot, PROBE, idleMachine, tmpDir, type BootOptions } from './http-helpers.js';
-import { fakeSetup, until, type FakeTurn } from './helpers.js';
+import { bootLoop, cleanup, PROBE, idleMachine, tmpDir, type BootOptions, type LoopWorld } from './http-helpers.js';
+import { until } from './helpers.js';
 import { fakeMemory } from './memory-fake.js';
 import { testEngine } from './test-engine.js';
 
 const git = spawnSync('git', ['--version']).status === 0;
 if (!git && process.env.REINS_REQUIRE_REAL === '1') throw new Error('git is required');
 
-const TURN: FakeTurn = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
-const WRITE = { has: 'make cart', write: { file: 'cart.js', text: 'one\n' } };
-type W = Awaited<ReturnType<typeof boot>>;
+const TURN = { text: 'ONE' };
+const WRITE = { on: 'make cart', tools: [{ name: 'Write', input: { file_path: 'cart.js', content: 'one\n' } }] };
+type W = LoopWorld;
 
-const bases: string[] = [];
-// The server of the test closes in boot's own cleanup; a Windows folder it still holds is left to the temp sweep.
-afterEach(() => { for (const b of bases.splice(0)) { try { fs.rmSync(b, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* held by a closing process */ } } });
+afterEach(cleanup);
 
-/** A server whose fake engine writes `cart.js` for a message holding "make cart". */
-async function world(turns = [TURN, TURN, TURN], o: { delayMs?: number; memory?: BootOptions['memory'] } = {}) {
-  const fake = fakeSetup(turns, o.delayMs ?? 10, { when: [WRITE] });
-  bases.push(fake.base);
-  const w = await boot([], { fake, ...(o.memory ? { memory: o.memory } : {}) });
+/** A server whose fake model writes `cart.js` for a message holding "make cart" (and answers a message holding "slow" after 4 s, when asked to). */
+async function world(o: { slow?: boolean; memory?: BootOptions['memory'] } = {}) {
+  const rules = [...(o.slow ? [{ on: 'slow', delayMs: 4000 }] : []), WRITE];
+  const w = await bootLoop([...Array.from({ length: 10 }, () => rules).flat(), ...Array.from({ length: 10 }, () => TURN)], { ...(o.memory ? { memory: o.memory } : {}) });
   const id = await w.session();
   return { w, id };
 }
@@ -77,7 +74,7 @@ describe.skipIf(!git)('restore routes (real git)', () => {
   });
 
   it('4: apply is 409 while a turn runs (the real Session.status reaches the flow), and applies when idle', async () => {
-    const { w, id } = await world([TURN, { ...TURN, delayMs: 4000 }]);
+    const { w, id } = await world({ slow: true });
     await job(w, id);
     const pid = points(w, id)[0]!.id;
     const pv = (await w.api('GET', `/api/sessions/${id}/restore?point=${pid}&to=before`)).json as RestorePreview;
@@ -113,10 +110,10 @@ describe.skipIf(!git)('restore routes (real git)', () => {
     const words = 'Reins does not open network folders typed here. Use Open a project folder.';
     const typed = ['//srv/x/y', '/\\srv/x/y', ...(process.platform === 'win32' ? ['\\\\srv\\x\\y', '\\/srv/x/y'] : [])];
     for (const cwd of typed) {
-      const r = await w.api('POST', '/api/sessions', { body: { cwd, engine: 'claude-code' } });
+      const r = await w.api('POST', '/api/sessions', { body: { cwd, engine: 'claude-sub' } });
       expect([r.status, r.json.error]).toEqual([400, words]);
     }
-    expect((await w.api('POST', '/api/sessions', { body: { cwd: w.cwd, engine: 'claude-code' } })).status).toBe(200);
+    expect((await w.api('POST', '/api/sessions', { body: { cwd: w.cwd, engine: 'claude-sub' } })).status).toBe(200);
   });
 
   it('9: choose kept is 200 and logs a row; restored is 400', async () => {
@@ -176,7 +173,7 @@ describe.skipIf(!git)('restore routes (real git)', () => {
   it('13: restore settings: the 7 defaults, 0 days refused, 30 days kept', async () => {
     const { w } = await world();
     const got = await w.api('GET', '/api/restore/settings');
-    expect(got.json).toEqual({ 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/'], 'check.afterJob': true, 'engine.allowTools': [], 'check.timeoutMs': 600000, chatCapUsd: 0 });
+    expect(got.json).toEqual({ 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/'], 'check.afterJob': true, 'check.timeoutMs': 600000, chatCapUsd: 0 });
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'restore.keepDays', value: 0 } })).status).toBe(400);
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'restore.keepDays', value: 30 } })).status).toBe(200);
     expect((await w.api('GET', '/api/restore/settings')).json['restore.keepDays']).toBe(30);
@@ -185,32 +182,33 @@ describe.skipIf(!git)('restore routes (real git)', () => {
 
   it('14: the default provider is set to an installed one; an unknown id is 400', async () => {
     const { w } = await world();
-    expect((await w.api('PUT', '/api/providers/default', { body: { id: 'claude-code' } })).status).toBe(200);
-    expect(w.store.getSetting('defaultProvider')).toBe('claude-code');
+    expect((await w.api('PUT', '/api/providers/default', { body: { id: 'claude-sub' } })).status).toBe(200);
+    expect(w.store.getSetting('defaultProvider')).toBe('claude-sub');
     expect((await w.api('PUT', '/api/providers/default', { body: { id: 'nope' } })).status).toBe(400);
   });
 
   it('15: sameAsLast copies the newest chat of the folder; without it the default holds', async () => {
-    const { w, id } = await world();
+    const { w } = await world();
+    const id = await w.session({ engine: 'claude-sub' }); // the bundled provider: it lists models and efforts
     const st = await w.api('GET', '/api/state');
-    const prov = st.json.providers.find((p: { id: string }) => p.id === 'claude-code');
+    const prov = st.json.providers.find((p: { id: string }) => p.id === 'claude-sub');
     const haiku = prov.models.find((m: { label: string }) => /haiku/i.test(m.label)).id as string;
     const low = prov.efforts[0].id as string;
     expect((await w.api('POST', `/api/sessions/${id}/settings`, { body: { model: haiku, effort: low } })).status).toBe(200);
-    const same = (await w.api('POST', '/api/sessions', { body: { cwd: w.cwd, engine: 'claude-code', sameAsLast: true } })).json;
+    const same = (await w.api('POST', '/api/sessions', { body: { cwd: w.cwd, engine: 'claude-sub', sameAsLast: true } })).json;
     expect([same.model, same.effort]).toEqual([haiku, low]);
-    const plain = (await w.api('POST', '/api/sessions', { body: { cwd: w.cwd, engine: 'claude-code' } })).json;
+    const plain = (await w.api('POST', '/api/sessions', { body: { cwd: w.cwd, engine: 'claude-sub' } })).json;
     expect(plain.model).toBe(prov.defaultModel);
     // a model the provider no longer lists is not copied
     const elsewhere = tmpDir();
-    w.store.createSession({ id: 'old1', cwd: elsewhere, engine: 'claude-code', model: 'gone-model-9', effort: 'nope' });
-    const gone = (await w.api('POST', '/api/sessions', { body: { cwd: elsewhere, engine: 'claude-code', sameAsLast: true } })).json;
+    w.store.createSession({ id: 'old1', cwd: elsewhere, engine: 'claude-sub', model: 'gone-model-9', effort: 'nope' });
+    const gone = (await w.api('POST', '/api/sessions', { body: { cwd: elsewhere, engine: 'claude-sub', sameAsLast: true } })).json;
     expect([gone.model, gone.effort]).toEqual([prov.defaultModel, prov.defaultEffort]);
   });
 
   it('16: the memory folder question: creates is served, the answer is kept', async () => {
     const fm = fakeMemory({ creates: '/x/.fake' });
-    const { w } = await world([TURN], { memory: fm.factory });
+    const { w } = await world({ memory: fm.factory });
     const q = `/api/memory/folder?cwd=${encodeURIComponent(w.cwd)}`;
     expect((await w.api('GET', q)).json).toEqual({ creates: '/x/.fake', answer: 'yes' });   // no question by default: unanswered counts as yes
     expect((await w.api('PUT', '/api/memory/settings', { body: { key: 'memory.askFolder', value: true } })).status).toBe(200);
@@ -221,7 +219,7 @@ describe.skipIf(!git)('restore routes (real git)', () => {
   });
 
   it('17: a draft from a chat reaches the draft module; note drafts are gone', async () => {
-    const { w, id } = await world([TURN], { memory: fakeMemory().factory });
+    const { w, id } = await world({ memory: fakeMemory().factory });
     await job(w, id);
     const upTo = rowsOf(w, id).find((r) => r.type === 'point')!.seq;
     const a = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, upTo } });
@@ -243,7 +241,7 @@ describe('tool words carry the server redactor (S20)', () => {
     let srv: Server | undefined;
     try {
       srv = await startServer({ store, dir: tmpDir(), probe: async () => PROBE, makeEngine: eng.makeEngine, redactor, machine: idleMachine });
-      const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+      const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-sub' }) });
       const { id } = await made.json() as { id: string };
       const sent = await fetch(new URL(`/api/sessions/${id}/message`, srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'go' }) });
       expect(sent.status).toBe(200);

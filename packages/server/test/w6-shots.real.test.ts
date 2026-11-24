@@ -1,15 +1,15 @@
 // W6 V1c and W6-U: screenshots of the job card, the memory row and the suggested playbooks for the orchestrator to look at. Off unless REINS_SHOTS=1 (and the app is built).
-// Saves spike/tmp/w6-shots/<name>.png (1280x800) from the built app against a real server, the real CLI engine over the fake claude and the fake memory backend.
+// Saves spike/tmp/w6-shots/<name>.png (1280x800) from the built app against a real server, the real loop over the fake Messages server and the fake memory backend.
 // Every state is reached by clicks; the waits are selectors and expect.poll. (The shots of the deleted idle memory lane and of Settings > Preferences are gone: W14 T7.)
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup, until } from './helpers.js';
+import { fakeLoop, type FakeLoop } from './fake-loop.js';
+import { FAKE_PROVIDER, until, type LoopTurn } from './helpers.js';
 import { idleMachine, PROBE, request, tmpDir, cleanup } from './http-helpers.js';
 import { fakeMemory } from './memory-fake.js';
 
@@ -21,8 +21,9 @@ const T = 600_000;
 const W = 20_000;
 const VIEW = { width: 1280, height: 800 };
 const DAY = 86_400_000;
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
-const LEAN = (JSON.parse(fs.readFileSync(new URL('../src/mods/claude-code/mod.json', import.meta.url), 'utf8')) as { lean: NonNullable<Parameters<typeof claudeEngine>[0]['lean']> }).lean;
+// 'make cart' (twice: the job and the plain chat) writes a file, 'tell me the plan' answers once; every other message is a plain reply
+const MAKE_CART: LoopTurn = { on: 'make cart', tools: [{ name: 'Write', input: { file_path: 'cart.js', content: 'export const total = (a) => a * 0.9;\n' } }], text: 'done' };
+const TURNS: LoopTurn[] = [MAKE_CART, MAKE_CART, { on: 'tell me the plan', text: 'Here is the plan.' }, ...Array.from({ length: 24 }, () => ({}))];
 // a command in backticks, then `passes`: the check of a tagged run needs nothing on PATH
 const TICK = String.fromCharCode(96);
 const ARG = `${TICK}${JSON.stringify(process.execPath)} -e "process.exit(0)"${TICK} passes`;
@@ -36,21 +37,18 @@ describe.skipIf(skip)('W6 shots', () => {
   let browser: Browser | undefined;
   let srv: Server | undefined;
   let store: Store | undefined;
-  let base: string | undefined;
+  let loop: FakeLoop | undefined;
   afterAll(async () => {
     await browser?.close();
     await srv?.close();
+    await loop?.close();
     store?.close();
-    if (base) { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* held by a closing process */ } }
     await cleanup();
   }, T);
 
   it('saves the automatic memory rows, the page, the suggested playbooks and the settings', async () => {
     fs.mkdirSync(OUT, { recursive: true });
-    const when = [{ has: 'make cart', write: { file: 'cart.js', text: 'export const total = (a) => a * 0.9;\n' } }, { has: 'tell me the plan', text: 'Here is the plan.' }];
-    const fake = fakeSetup(Array.from({ length: 24 }, () => TURN), 10, { when });
-    base = fake.base;
-    const dir = fake.dir;
+    const dir = tmpDir();
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'shop', scripts: { test: 'node -e 0' } }));
     const flows = path.join(dir, '.reins', 'workflows');
     fs.mkdirSync(flows, { recursive: true });
@@ -65,15 +63,16 @@ describe.skipIf(skip)('W6 shots', () => {
       { id: 'n_6', kind: 'alpha', title: 'Old upload limit', text: 'Five megabytes.', own: true, live: true },
     );
     store = openStore(':memory:');
+    const home = tmpDir();
+    loop = await fakeLoop({ dir: home, store, env: process.env, turns: TURNS });
     srv = await startServer({
-      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine,
-      memory: f.factory, autoMemory: true,
-      makeEngine: ({ model, effort, onApprove, onLive }) => claudeEngine({ bin: FAKE_CLAUDE, lean: LEAN, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
+      store, dir: home, appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine,
+      memory: f.factory, autoMemory: true, mods: loop.mods, makeEngine: loop.makeEngine,
     });
     const s = srv;
     const api = (method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) => request(s, method, url, body === undefined ? {} : { body });
     const q = encodeURIComponent(dir);
-    const chat = async () => (await api('POST', '/api/sessions', { cwd: dir, engine: 'claude-code' })).json.id as string;
+    const chat = async () => (await api('POST', '/api/sessions', { cwd: dir, engine: FAKE_PROVIDER, autoApprove: true })).json.id as string;
     const rowsOf = (id: string, type: string) => store!.readLog(id).filter((r) => r.type === type);
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: VIEW })).newPage();
@@ -116,7 +115,7 @@ describe.skipIf(skip)('W6 shots', () => {
     // 19, 20 (W7): a plain chat job that passed its check, in a folder of its own (a confirmed check here would add a suggestion to later chats of `dir`), with the switch still on Ask
     const own = tmpDir();
     fs.writeFileSync(path.join(own, 'package.json'), JSON.stringify({ name: 'blog', scripts: { test: 'node -e 0' } }));
-    const plain = (await api('POST', '/api/sessions', { cwd: own, engine: 'claude-code' })).json.id as string;
+    const plain = (await api('POST', '/api/sessions', { cwd: own, engine: FAKE_PROVIDER, autoApprove: true })).json.id as string;
     expect((await api('PUT', '/api/check', { cwd: own, command: `"${process.execPath}" -e 0` })).status).toBe(200);
     await open(plain);
     await send('make cart');

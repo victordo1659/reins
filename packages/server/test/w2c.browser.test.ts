@@ -45,15 +45,15 @@ describe.skipIf(skip)('the file viewer with cursors (W2c D5)', () => {
       probe: async () => PROBE,
       makeEngine: () => { throw new Error('this test starts no engine'); },
     });
-    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: repo, engine: 'claude-code' }) });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: repo, engine: 'claude-sub' }) });
     expect(made.ok).toBe(true);
     const id = ((await made.json()) as { id: string }).id;
     await fetch(new URL(`/api/sessions/${id}/settings`, srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Two hands' }) });
 
     const add = (type: string, data: unknown) => store!.appendLog(id, { type, data, runId: 'r1' });
     add('run_started', { workflow: 'flow', steps: [{ id: 'plan', kind: 'phase' }], budget: { turns: 40, minutes: 60, usd: 4 } });
-    add('agent_started', { agent: 'ag1', slug: 'ada', name: 'Ada', provider: 'claude-code', modelId: 'test-model', colour: 'tomato', cursor: { shape: 'M3 2L3 19L8 14Z', label: 'Ada' } });
-    add('agent_started', { agent: 'ag2', slug: 'bo', name: 'Bo', provider: 'claude-code', modelId: 'test-model', colour: 'teal', cursor: { shape: 'M2 2L20 2L20 20L2 20Z', label: 'Bo' } });
+    add('agent_started', { agent: 'ag1', slug: 'ada', name: 'Ada', provider: 'claude-sub', modelId: 'test-model', colour: 'tomato', cursor: { shape: 'M3 2L3 19L8 14Z', label: 'Ada' } });
+    add('agent_started', { agent: 'ag2', slug: 'bo', name: 'Bo', provider: 'claude-sub', modelId: 'test-model', colour: 'teal', cursor: { shape: 'M2 2L20 2L20 20L2 20Z', label: 'Bo' } });
     add('agent_edit', { agent: 'ag1', file: 'shared.txt', kind: 'edit', from: 2, to: 2, added: 1, removed: 1, call: 'c1' });
     add('engine', { type: 'tool_call', tool: 'Edit', input: { file_path: 'shared.txt' }, id: 'c1' });
     add('engine', { type: 'tool_result', tool: 'Edit', output: 'ok', id: 'c1' });

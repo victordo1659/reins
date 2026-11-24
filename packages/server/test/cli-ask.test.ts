@@ -8,17 +8,19 @@ import type { CliCtx, Io } from '../src/cli-command.js';
 import type { Host } from '../src/cli-host.js';
 import { watch } from '../src/cli-terminal.js';
 import { openStore, type LogRow } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup, until } from './helpers.js';
-import { cleanup, request, tmpDir } from './http-helpers.js';
+import { until } from './helpers.js';
+import { ask, cleanupAll, fakeHome, toolResults, write } from './cli-fake.js';
+import { request, tmpDir } from './http-helpers.js';
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  await cleanup();
+  await cleanupAll();
 });
 
 const T = 60_000;
-const TURN = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
-const APPROVAL = { fixture: 'claude-2.1.281-approval-allow-hold.jsonl', approve: true };
+const TURN = {};
+/** A turn whose one tool call asks the user: a shell command. */
+const APPROVAL = { tools: [ask()] };
 
 /** One `reins ...` run: `home` and `cwd` are temp; `stdin` is what the user types; `tty` says whether anyone is at the terminal. */
 function reins(argv: string[], o: { home: string; cwd: string; tty?: boolean; stdin?: string; onInterrupt?: Io['onInterrupt'] }) {
@@ -31,31 +33,29 @@ function reins(argv: string[], o: { home: string; cwd: string; tty?: boolean; st
   if (o.stdin !== undefined) stdin.write(o.stdin);
   const done = main(argv, {
     stdout, stderr, stdin, cwd: o.cwd, tty: o.tty === true, ...(o.onInterrupt ? { onInterrupt: o.onInterrupt } : {}),
-    env: { ...process.env, REINS_HOME: o.home, REINS_CLAUDE: FAKE_CLAUDE },
+    env: { ...process.env, REINS_HOME: o.home, CLAUDE_CONFIG_DIR: path.join(o.home, 'no-claude'), CLAUDE_CODE_OAUTH_TOKEN: '' },
   });
   return { done, said, stdin };
 }
 const lockOf = (home: string) => JSON.parse(fs.readFileSync(path.join(home, '.reins', 'serve.lock'), 'utf8')) as { port: number; token: string };
-const approvals = (f: ReturnType<typeof fakeSetup>) => f.log().filter((e) => e.kind === 'approve').map((e) => e.decision as { behavior: string; message?: string });
 
 describe('reins "<prompt>"', () => {
   it('prints the reply, the cost and the folder line, and exits 0', async () => {
-    const f = fakeSetup([TURN]);
-    const r = reins(['say hi'], { home: tmpDir(), cwd: f.dir });
+    const f = await fakeHome([TURN]);
+    const r = reins(['say hi'], f);
     expect(await r.done).toBe(0);
-    expect(r.said.out).toContain(`Reins: working in ${f.dir}`);
+    expect(r.said.out).toContain(`Reins: working in ${f.cwd}`);
     expect(r.said.out).toContain('ONE');
     expect(r.said.out).toMatch(/Cost: \$\d/);
   }, T);
 
   it('reins ask <one word> is a prompt, and a bare plain word prints usage and the ask hint without starting anything', async () => {
-    const f = fakeSetup([TURN]);
-    const home = tmpDir();
-    const asked = reins(['ask', 'status'], { home, cwd: f.dir });
+    const f = await fakeHome([TURN]);
+    const asked = reins(['ask', 'status'], f);
     expect(await asked.done).toBe(0);
     expect(asked.said.out).toContain('ONE');
     const home2 = tmpDir();
-    const lone = reins(['hi'], { home: home2, cwd: f.dir });
+    const lone = reins(['hi'], { home: home2, cwd: f.cwd });
     expect(await lone.done).toBe(1);
     expect(lone.said.err).toContain('usage:');
     expect(lone.said.err).toContain('To ask the AI, use reins ask "<words>".');
@@ -64,24 +64,24 @@ describe('reins "<prompt>"', () => {
   }, T);
 
   it('ask with no words prints usage and exits 1', async () => {
-    const f = fakeSetup([TURN]);
-    const r = reins(['ask', '--cap', '5'], { home: tmpDir(), cwd: f.dir });
+    const f = await fakeHome([TURN]);
+    const r = reins(['ask', '--cap', '5'], f);
     expect(await r.done).toBe(1);
     expect(r.said.err).toContain('usage:');
   });
 
   it('a second run while the first is going is a client of the first: the first stays open for it, says so, and exits last', async () => {
-    const f = fakeSetup([APPROVAL]);
-    const home = tmpDir();
+    const f = await fakeHome([{ ...APPROVAL, on: 'first job' }, { ...APPROVAL, on: 'second job' }]);
+    const home = f.home;
     const order: string[] = [];
-    const one = reins(['first job'], { home, cwd: f.dir });
+    const one = reins(['first job'], f);
     void one.done.then(() => order.push('first'));
-    await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')));
+    await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')), 60_000);
     // the second job waits at a question for a person, long after the first job has ended
     const two = reins(['second job'], { home, cwd: tmpDir(), tty: true });
     void two.done.then(() => order.push('second'));
-    await until(() => two.said.out.includes('[y / n'));
-    await until(() => one.said.out.includes('needs you'));
+    await until(() => two.said.out.includes('[y / n'), 60_000);
+    await until(() => one.said.out.includes('needs you'), 60_000);
     expect(one.said.out).toContain('Reins stays open while the app or another job uses it. Press Ctrl-C to close it.');
     expect(one.said.out).toContain('  second job: needs you');
     expect(order).toEqual([]);
@@ -92,42 +92,45 @@ describe('reins "<prompt>"', () => {
   }, T);
 
   it('a tool question with a terminal: y approves it, n denies it', async () => {
-    const f = fakeSetup([APPROVAL]);
-    const yes = reins(['change upload'], { home: tmpDir(), cwd: f.dir, tty: true, stdin: 'y\n' });
+    const f = await fakeHome([APPROVAL]);
+    const yes = reins(['change upload'], { ...f, tty: true, stdin: 'y\n' });
     expect(await yes.done).toBe(0);
-    expect(approvals(f).map((d) => d.behavior)).toEqual(['allow']);
+    expect(toolResults(f).map((t) => t.error)).toEqual([false]);
+    expect(toolResults(f)[0]!.text).toContain('asked');
     expect(yes.said.out).toMatch(/\[y \/ n/);
-    const g = fakeSetup([APPROVAL]);
-    const no = reins(['change upload'], { home: tmpDir(), cwd: g.dir, tty: true, stdin: 'n\n' });
+    const g = await fakeHome([APPROVAL]);
+    const no = reins(['change upload'], { ...g, tty: true, stdin: 'n\n' });
     expect(await no.done).toBe(0);
-    expect(approvals(g).map((d) => d.behavior)).toEqual(['deny']);
+    expect(toolResults(g).map((t) => t.error)).toEqual([true]);
+    expect(toolResults(g)[0]!.text).not.toContain('asked');
   }, T);
 
   it('with no terminal it never waits: the question is answered n, in words, well inside 5 s of the job', async () => {
-    const f = fakeSetup([APPROVAL]);
+    const f = await fakeHome([APPROVAL]);
     // a `y` is waiting on stdin: with no terminal it is never read
-    const r = reins(['change upload'], { home: tmpDir(), cwd: f.dir, tty: false, stdin: 'y\n' });
+    const r = reins(['change upload'], { ...f, tty: false, stdin: 'y\n' });
     expect(await r.done).toBe(0);
     expect(r.said.out).toContain('Reins answered for you: n (no terminal to ask).');
-    expect(approvals(f)).toEqual([{ behavior: 'deny', message: expect.stringContaining('No one is at the terminal to ask. Run in a terminal, or pass --yes.') }]);
+    expect(toolResults(f)).toEqual([{ error: true, text: expect.stringContaining('No one is at the terminal to ask. Run in a terminal, or pass --yes.') }]);
   }, 10_000);
 
   it('an open question of an app chat in the same server is not answered by a no-terminal run', async () => {
-    const f = fakeSetup([APPROVAL], 150);
-    const home = tmpDir();
+    // the run's replies come slowly, so it is still watching when the app chat asks
+    const f = await fakeHome([{ ...APPROVAL, on: 'also edit', delayMs: 100 }, { ...APPROVAL, on: 'edit it' }]);
+    const home = f.home;
     let stop!: () => void;
     const serving = main(['serve'], {
-      stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), cwd: f.dir, stop: new Promise<void>((r) => { stop = r; }),
-      env: { ...process.env, REINS_HOME: home, REINS_CLAUDE: FAKE_CLAUDE },
+      stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), cwd: f.cwd, stop: new Promise<void>((r) => { stop = r; }),
+      env: f.env,
     });
-    await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')));
+    await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')), 60_000);
     const me = lockOf(home);
     const made = await request(me, 'POST', '/api/sessions', { body: { cwd: tmpDir() } });
     expect(made.status).toBe(200);
     const appChat = made.json.id as string;
     // the no-terminal run starts first; the app chat asks while it is watching, so its question is live to the run's stream
     const cli = reins(['also edit'], { home, cwd: tmpDir(), tty: false });
-    await until(() => cli.said.out.includes('working in'));
+    await until(() => cli.said.out.includes('working in'), 60_000);
     await request(me, 'POST', `/api/sessions/${appChat}/message`, { body: { text: 'edit it' } });
     const rowsOf = async () => (await request(me, 'GET', `/api/sessions/${appChat}/log`)).json.rows as LogRow[];
     expect(await cli.done).toBe(0);
@@ -140,37 +143,38 @@ describe('reins "<prompt>"', () => {
   }, T);
 
   it('--yes goes as the fence on the chat, never as auto-approve, and the words are printed once', async () => {
-    const f = fakeSetup([APPROVAL]);
+    const f = await fakeHome([APPROVAL]);
     const bodies: Array<{ url: string; body: unknown }> = [];
     const real = globalThis.fetch;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       if (init?.method === 'POST' && typeof init.body === 'string') bodies.push({ url: String(input), body: JSON.parse(init.body) });
       return real(input, init);
     });
-    const r = reins(['--yes', 'change upload'], { home: tmpDir(), cwd: f.dir });
+    const r = reins(['--yes', 'change upload'], f);
     expect(await r.done).toBe(0);
     const settings = bodies.filter((b) => b.url.endsWith('/settings'));
     expect(settings.map((b) => b.body)).toEqual([{ approve: 'fence' }]);
     expect(bodies.some((b) => JSON.stringify(b.body).includes('autoApprove'))).toBe(false);
     expect(r.said.out.split('--yes: Reins says yes to reading and editing files in this folder').length).toBe(2);
     expect(r.said.out).not.toContain('Reins answered for you');
-    expect(approvals(f).map((d) => d.behavior)).toEqual(['allow']);
+    // the fence answered the command's question, and refused it (it is not a file tool): auto-approve would have run it
+    expect(toolResults(f)).toEqual([{ error: true, text: expect.stringContaining('Not allowed with --yes') }]);
   }, T);
 
   it('--cap is sent as capUsd, and a bad one stops before anything starts', async () => {
-    const f = fakeSetup([TURN]);
+    const f = await fakeHome([TURN]);
     const bodies: unknown[] = [];
     const real = globalThis.fetch;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       if (init?.method === 'POST' && typeof init.body === 'string' && String(input).endsWith('/settings')) bodies.push(JSON.parse(init.body));
       return real(input, init);
     });
-    const ok = reins(['--cap', '0.5', 'hello there'], { home: tmpDir(), cwd: f.dir });
+    const ok = reins(['--cap', '0.5', 'hello there'], f);
     expect(await ok.done).toBe(0);
     expect(bodies).toEqual([{ capUsd: 0.5 }]);
     for (const bad of ['0', 'abc', '']) {
       const home = tmpDir();
-      const r = reins(['--cap', bad, 'hello there'], { home, cwd: f.dir });
+      const r = reins(['--cap', bad, 'hello there'], { home, cwd: f.cwd });
       expect(await r.done, bad).toBe(1);
       expect(r.said.err).toContain('--cap needs a dollar amount over 0, like --cap 5.');
       expect(fs.existsSync(path.join(home, '.reins', 'serve.lock'))).toBe(false);
@@ -178,9 +182,9 @@ describe('reins "<prompt>"', () => {
   }, T);
 
   it('a job that changes a file prints how to put it back, and the id is the point row\'s', async () => {
-    const f = fakeSetup([TURN], 10, { when: [{ has: 'make a file', write: { file: 'a.txt', text: 'x' } }] });
-    const home = tmpDir();
-    const r = reins(['make a file'], { home, cwd: f.dir });
+    const f = await fakeHome([{ on: 'make a file', tools: [write('a.txt', 'x')] }]);
+    const home = f.home;
+    const r = reins(['make a file'], f);
     expect(await r.done).toBe(0);
     const said = /Changed 1 file\. To put them back: reins undo (r_[0-9a-f]{8})/.exec(r.said.out);
     expect(said, r.said.out).not.toBeNull();
@@ -191,11 +195,12 @@ describe('reins "<prompt>"', () => {
   }, T);
 
   it('Ctrl-C twice while the job runs: the stop card, then the saving words, the point row is there and the code is 130', async () => {
-    const f = fakeSetup([APPROVAL], 10, { when: [{ has: 'make a file', write: { file: 'a.txt', text: 'x' } }] });
-    const home = tmpDir();
+    // the file is written first, so there is a change to save; the command is the open question the Ctrl-C finds
+    const f = await fakeHome([{ tools: [write('a.txt', 'x'), ask()] }]);
+    const home = f.home;
     let press!: () => void;
-    const r = reins(['make a file'], { home, cwd: f.dir, tty: true, onInterrupt: (h) => { press = h; return () => {}; } });
-    await until(() => r.said.out.includes('[y / n'));
+    const r = reins(['make a file'], { ...f, tty: true, onInterrupt: (h) => { press = h; return () => {}; } });
+    await until(() => r.said.out.includes('[y / n'), 60_000);
     press();
     press();
     expect(await r.done).toBe(130);

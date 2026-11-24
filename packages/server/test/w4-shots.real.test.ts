@@ -67,7 +67,7 @@ describe.skipIf(skip)('W4 shots', () => {
       const r = await fetch(new URL(url, srv!.url), { method, headers: { Authorization: `Bearer ${srv!.token}`, 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       return { status: r.status, json: await r.json() as any };
     };
-    const made = await call('POST', '/api/sessions', { cwd: folder, engine: 'claude-code' });
+    const made = await call('POST', '/api/sessions', { cwd: folder, engine: 'claude-sub' });
     expect(made.status).toBe(200);
     const sid = made.json.id as string;
 

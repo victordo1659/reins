@@ -1,11 +1,13 @@
 // reins check / print / doctor (plan 15b 2.7), in-process.
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { main } from '../src/cli.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
+import { cleanupAll, fakeHome } from './cli-fake.js';
+
+afterEach(cleanupAll);
 
 const EXAMPLES = path.resolve(__dirname, '../../../examples');
 
@@ -58,14 +60,12 @@ describe('reins print', () => {
 });
 
 describe('reins doctor', () => {
-  it('reports node, sqlite, each installed provider with its version and login, and memory', async () => {
-    fakeSetup([]);
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-home-'));
-    const r = await cli(['doctor'], { REINS_CLAUDE: FAKE_CLAUDE, REINS_HOME: home });
+  it('reports node, sqlite, each installed provider with its login, and memory', async () => {
+    const f = await fakeHome([{ text: 'pong' }]);
+    const r = await cli(['doctor'], f.env);
     expect(r.out).toMatch(/node\s+v\d+/);
     expect(r.out).toMatch(/node:sqlite\s+ok/);
-    expect(r.out).toMatch(/provider\s+claude-code/);
-    expect(r.out).toMatch(/version\s+2\.1\.281/);
+    expect(r.out).toMatch(/provider\s+fake/);
     expect(r.out).toMatch(/login\s+logged in/);
     expect(r.out).toMatch(/memory\s+\S/);
     expect(r.out).not.toMatch(/codex/);

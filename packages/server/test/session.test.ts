@@ -7,7 +7,6 @@ import type { Question } from '../src/drive.js';
 import { openSession, type MakeEngine } from '../src/session.js';
 import { contextSize } from '../src/settings.js';
 import { openStore, type LogRow } from '../src/store.js';
-import { folderHash } from '../src/mods/claude-code-cli/folder.js';
 import { hashCommands } from '../src/trust.js';
 import type { Decision, ToolRequest } from '@reins/core';
 import { testEngine, type TestTurn } from './test-engine.js';
@@ -33,9 +32,9 @@ function setup(script: TestTurn[] = [], o: { cwd?: string; dir?: string; autoApp
   const seen: LogRow[] = [];
   const dir = o.dir ?? tmp();
   const cwd = o.cwd ?? tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code', ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}) });
-  const s = openSession({ store, makeEngine, folderTrust: t.folderTrust, dir, onRow: (r) => seen.push(r), ...(o.describe ? { describeModel: o.describe } : {}), ...(o.levelLabel ? { describeEffort: (_e: string, id: string) => ({ listed: true, label: o.levelLabel!(id) }) } : {}) }, row, true);
-  const reopen = () => openSession({ store, makeEngine, folderTrust: t.folderTrust, dir, onRow: (r) => seen.push(r), ...(o.describe ? { describeModel: o.describe } : {}), ...(o.levelLabel ? { describeEffort: (_e: string, id: string) => ({ listed: true, label: o.levelLabel!(id) }) } : {}) }, store.getSession('s1')!);
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub', ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}) });
+  const s = openSession({ store, makeEngine, dir, onRow: (r) => seen.push(r), ...(o.describe ? { describeModel: o.describe } : {}), ...(o.levelLabel ? { describeEffort: (_e: string, id: string) => ({ listed: true, label: o.levelLabel!(id) }) } : {}) }, row, true);
+  const reopen = () => openSession({ store, makeEngine, dir, onRow: (r) => seen.push(r), ...(o.describe ? { describeModel: o.describe } : {}), ...(o.levelLabel ? { describeEffort: (_e: string, id: string) => ({ listed: true, label: o.levelLabel!(id) }) } : {}) }, store.getSession('s1')!);
   if (o.autoApprove) s.settings({ autoApprove: true });
   const log = () => store.readLog('s1');
   const rows = (type: string) => log().filter((r) => r.type === type);
@@ -319,87 +318,6 @@ describe('the engine session and its wrapper (3b.4)', () => {
     x.s.message('again');
     await x.s.idle();
     expect(x.t.opens).toHaveLength(2);
-  });
-});
-
-describe('folder trust (3b.4, exit check 11)', () => {
-  const claudeFolder = () => {
-    const cwd = tmp();
-    fs.mkdirSync(path.join(cwd, '.claude'));
-    fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), '{"hooks":{}}');
-    return cwd;
-  };
-
-  it('asks before the engine is opened, y stores the hash and opens, the same hash asks no more, a changed file asks again', async () => {
-    const cwd = claudeFolder();
-    const x = setup([{ text: 'ok' }], { cwd });
-    x.s.message('hi');
-    const q = await x.question('trust');
-    expect(x.t.opens).toHaveLength(0);
-    expect(q.detail).toContain('.claude/settings.json');
-    expect(q.detail).toContain('{"hooks":{}}');
-    x.s.answer(q.id, 'y');
-    await x.s.idle();
-    expect(x.t.opens).toHaveLength(1);
-    expect(x.store.isTrusted(cwd, '.claude/', folderHash(cwd)!.hash)).toBe(true);
-    await x.s.close();
-    x.s.message('again');
-    await x.s.idle();
-    expect(x.rows('question')).toHaveLength(1);
-    fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), '{"hooks":{"x":1}}');
-    await x.s.close();
-    x.s.message('third');
-    await x.question('trust').then((again) => expect(again.id).not.toBe(q.id));
-    expect(x.rows('question')).toHaveLength(2);
-    await x.s.close();
-  });
-
-  it('a now card typed while the engine waits on the trust question does not drop the text: it is sent first, the card after', async () => {
-    const x = setup([{ text: 'a' }, { text: 'b' }], { cwd: claudeFolder() });
-    x.s.message('typed');
-    const q = await x.question('trust');
-    expect(x.s.card('right now', 'now')).toEqual({ ok: true });
-    x.s.answer(q.id, 'y');
-    await x.s.idle();
-    expect(x.t.turns).toEqual(['typed', expect.stringContaining('right now')]);
-    expect(x.rows('turn_failed')).toEqual([]);
-    expect(x.rows('cards_unsent')).toEqual([]);
-  });
-
-  it('a now card typed while a run waits on the trust question: the step prompt is still sent, the card follows', async () => {
-    const x = setup([{ text: 'REINS: done' }, { text: 'REINS: done' }], { cwd: claudeFolder() });
-    x.s.message('go', [{ tag: 'read-only' }]);
-    const q = await x.question('trust');
-    expect(x.s.card('right now', 'now')).toEqual({ ok: true });
-    x.s.answer(q.id, 'y');
-    await x.s.idle();
-    expect(x.t.turns[0]).toContain('go');
-    expect(x.t.turns[0]).not.toContain('right now');
-    expect(x.t.turns.some((t) => t.includes('right now'))).toBe(true);
-  });
-
-  it('n logs a note and turn_failed, and nothing is spawned', async () => {
-    const x = setup([{ text: 'ok' }], { cwd: claudeFolder() });
-    x.s.message('hi');
-    const q = await x.question('trust');
-    x.s.answer(q.id, 'n');
-    await x.s.idle();
-    expect(x.t.opens).toHaveLength(0);
-    expect(x.data('note')).toEqual([{ text: expect.stringContaining('not trusted') }]);
-    expect(x.data('turn_failed')).toEqual([{ error: expect.stringContaining('not trusted') }]);
-    expect(x.s.status()).toBe('idle');
-  });
-
-  it('n inside a run: the turn rejects, the run detaches with the error, and nothing is spawned', async () => {
-    const x = setup([{ text: 'REINS: done' }], { cwd: claudeFolder() });
-    x.s.message('go', [{ tag: 'gate' }]);
-    const q = await x.question('trust');
-    expect(q.detail).toContain('.claude/settings.json');
-    x.s.answer(q.id, 'n');
-    await x.s.idle();
-    expect(x.t.opens).toHaveLength(0);
-    expect(x.rows('run_detached')).toEqual([expect.objectContaining({ data: { error: expect.stringContaining('not trusted') } })]);
-    expect(x.rows('receipt')).toEqual([]);
   });
 });
 
@@ -715,7 +633,7 @@ describe('/resume (3b.6, 3b.7)', () => {
   it('is 409 for an unknown run, another session\'s run, and a run that has ended', async () => {
     const x = setup([{ text: 'REINS: done' }]);
     expect(x.s.resume('nope')).toMatchObject({ ok: false, code: 409 });
-    x.store.createSession({ id: 's2', cwd: x.cwd, engine: 'claude-code' });
+    x.store.createSession({ id: 's2', cwd: x.cwd, engine: 'claude-sub' });
     x.store.appendLog('s2', { type: 'run_started', runId: 'r9' });
     x.store.createRun({ id: 'r9', workflowPath: '', cwd: x.cwd });
     x.store.saveSnapshot('r9', { events: [] } as any);
@@ -1600,7 +1518,7 @@ describe('compress (B)', () => {
       const eng = t.makeEngine(e);
       return { ...eng, open: async (o) => { const s = await eng.open(o); delete s.compact; return s; } };
     };
-    const row = store.createSession({ id: 's1', cwd: tmp(), engine: 'claude-code' });
+    const row = store.createSession({ id: 's1', cwd: tmp(), engine: 'claude-sub' });
     const s = openSession({ store, makeEngine, dir: tmp() }, row, true);
     s.message('one');
     await s.idle();
@@ -2020,12 +1938,6 @@ describe('subagent (D)', () => {
     { text: 'found it', cost: 0.06, total: 0.06, usage: 5000, model: 'model-h' },
     { text: 'used', cost: 0.02, usage: 1200 },
   ];
-  const claudeFolder = () => {
-    const cwd = tmp();
-    fs.mkdirSync(path.join(cwd, '.claude'));
-    fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), '{"hooks":{}}');
-    return cwd;
-  };
   /** A session that has had one plain reply (context 1,000 tokens), the provider list knowing model-h. */
   const ready = async (script: TestTurn[] = SCRIPT) => {
     const x = setup([...script], { describe: describeH }); // test-engine shifts its script: each test gets its own copy
@@ -2133,21 +2045,6 @@ describe('subagent (D)', () => {
     expect(x.rows('run_stopped')).toHaveLength(1);
   });
 
-  it('asks the folder trust question first, with the run id and before any open; n pauses the run at the subagent and nothing is spawned', async () => {
-    const x = setup([], { cwd: claudeFolder(), describe: describeH });
-    await go(x, `${FRONT_D}## subagent research\nmodel: model-h\n> Look.\n`);
-    await until(() => x.open().some((q) => q.kind === 'trust' && q.prompt.startsWith('This folder has Claude settings')));
-    const q = x.open().find((o) => o.kind === 'trust')!;
-    expect(x.t.opens).toHaveLength(0);
-    expect(x.rows('question').find((r) => (r.data as Question).id === q.id)!.runId).toBe(x.rows('run_started')[0]!.runId);
-    x.s.answer(q.id, 'n');
-    const r = await x.question('resume');
-    expect(says(x)).toContain("⏸ subagent-1: the subagent did not start (The folder's Claude settings are not trusted, so claude was not started.); Resume tries again");
-    expect(x.t.opens).toHaveLength(0);
-    x.s.answer(r.id, 'stop');
-    await x.s.idle();
-  });
-
   it('a model the provider does not list is refused at the run start, naming the subagent step', async () => {
     const x = setup([], { describe: describeH });
     const file = put(x.cwd, 'n.reins.md', `${FRONT_D}## subagent x\nmodel: nope\n> a\n`);
@@ -2219,76 +2116,6 @@ describe('subagent (D)', () => {
       expect(x.rows('run_finished')).toHaveLength(1);
     });
 
-    // Batch 4: the CLI's own Task-tool children, through the PARENT's engine (its request carries `via`).
-    const PHASE = `${FRONT_D}## phase use\n> Use it.\n`;
-    const taskTurn = (...via: Array<string | undefined>): TestTurn[] => [
-      { usage: 1000 },
-      { text: 'used', cost: 0.02, usage: 1200, tools: via.map((v) => ({ tool: 'Bash', input: { command: 'ls' }, approve: true, ...(v !== undefined ? { via: v } : {}) })) },
-    ];
-    const toolQuestions = (x: X) => x.rows('question').filter((r) => (r.data as Question).kind === 'tool');
-
-    it('a task child: a tool card on the run id titled exactly "Task probe child"; y allows it', async () => {
-      const x = await ready(taskTurn('probe child'));
-      await go(x, PHASE);
-      const q = await x.question('tool');
-      expect(q.title).toBe('Task probe child');
-      expect(q.prompt).toBe('? Allow Bash: ls  [y / n <reason>]');
-      expect(x.rows('question').find((r) => (r.data as Question).id === q.id)!.runId).toBe(runIdOf(x));
-      x.s.answer(q.id, 'y');
-      await x.s.idle();
-      expect(x.t.decisions).toEqual([{ behavior: 'allow' }]);
-    });
-
-    it('a long task description is cut to 80 characters in the card title', async () => {
-      const x = await ready(taskTurn('y'.repeat(200)));
-      await go(x, PHASE);
-      const q = await x.question('tool');
-      expect(q.title).toBe(`Task ${'y'.repeat(80)}`);
-      x.s.answer(q.id, 'y');
-      await x.s.idle();
-    });
-
-    it('a task child with deny: refused with the same message, a note naming "Task probe child", no card', async () => {
-      const x = await ready(taskTurn('probe child'));
-      x.store.putSetting('subagentApprovals', 'deny');
-      await go(x, PHASE);
-      await x.s.idle();
-      expect(toolQuestions(x)).toEqual([]);
-      expect(x.t.decisions).toEqual([{ behavior: 'deny', message: 'Denied by Reins: subagent approvals are set to deny. Carry on without this tool.' }]);
-      const note = x.rows('note').filter((r) => (r.data as { text: string }).text.startsWith('Denied Bash'));
-      expect(note).toEqual([expect.objectContaining({ runId: runIdOf(x), data: { text: 'Denied Bash for Task probe child: subagent approvals are set to deny.' } })]);
-    });
-
-    it('a task child with autoApprove and ask: answered y at once, no card stays open', async () => {
-      const x = await ready(taskTurn('probe child'));
-      x.s.settings({ autoApprove: true });
-      await go(x, PHASE);
-      await x.s.idle();
-      expect(x.t.decisions).toEqual([{ behavior: 'allow' }]);
-      expect(x.open()).toEqual([]);
-      expect(toolQuestions(x).map((r) => (r.data as Question).title)).toEqual(['Task probe child']);
-    });
-
-    it("a request with no via keeps today's card: no title", async () => {
-      const x = await ready(taskTurn(undefined));
-      await go(x, PHASE);
-      const q = await x.question('tool');
-      expect(q.title).toBeUndefined();
-      x.s.answer(q.id, 'y');
-      await x.s.idle();
-    });
-
-    it('the setting is read per request: ask for the first, deny for the next', async () => {
-      const x = await ready(taskTurn('probe child', 'probe child'));
-      await go(x, PHASE);
-      const q = await x.question('tool');
-      x.store.putSetting('subagentApprovals', 'deny');
-      x.s.answer(q.id, 'y');
-      await x.s.idle();
-      expect(x.t.decisions.map((d) => d.behavior)).toEqual(['allow', 'deny']);
-      expect(toolQuestions(x)).toHaveLength(1);
-    });
-
     it('deny wins over autoApprove', async () => {
       const x = await ready(WITH_TOOL);
       x.s.settings({ autoApprove: true });
@@ -2351,19 +2178,6 @@ describe('subagent (D)', () => {
       expect(times(x.t.closedIds, subId(x))).toBe(1);
       x.s.answer(r.id, 'stop');
       await x.s.idle();
-    });
-
-    it('a stop that arrives as the folder is trusted starts no subagent engine', async () => {
-      const x = setup([], { cwd: claudeFolder(), describe: describeH });
-      await go(x, `${FRONT_D}## subagent research\nmodel: model-h\n> Look.\n`);
-      await until(() => x.open().some((q) => q.kind === 'trust' && q.prompt.startsWith('This folder has Claude settings')));
-      const q = x.open().find((o) => o.kind === 'trust')!;
-      x.s.answer(q.id, 'y');
-      await x.s.close();
-      expect(x.t.opens).toHaveLength(0);
-      expect(x.t.closedIds).toEqual([]);
-      expect(x.rows('run_stopped')).toHaveLength(1);
-      expect(x.rows('subagent_started')).toEqual([]);
     });
   });
 
@@ -2478,8 +2292,8 @@ describe('M2 pins (task 3)', () => {
     const t = testEngine([{ hold: true }]);
     let approve!: (r: ToolRequest) => Promise<Decision>;
     const makeEngine: MakeEngine = (e) => { approve = e.onApprove; return t.makeEngine(e); };
-    const row = store.createSession({ id: 's1', cwd: tmp(), engine: 'claude-code' });
-    const s = openSession({ store, makeEngine, folderTrust: t.folderTrust, dir: tmp() }, row, true);
+    const row = store.createSession({ id: 's1', cwd: tmp(), engine: 'claude-sub' });
+    const s = openSession({ store, makeEngine, dir: tmp() }, row, true);
     const open = () => {
       const l = store.readLog('s1');
       return l.filter((r) => r.type === 'question').map((r) => r.data as Question)

@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from 'react';
+import { LogIn } from './LogIn.js';
 import { folderName } from './state.js';
 import './front-door.css';
 
 export interface Recent { cwd: string; name: string; chats: number; words: string }
-export interface ProviderLabel { id: string; label: string; ready?: boolean; words?: string }
-export interface AiLine { words: string; use?: ProviderLabel }
+export interface ProviderLabel { id: string; label: string; ready?: boolean; words?: string; login?: boolean }
+/** login: the id of the default, when its words are a missing login and it can be logged in to. */
+export interface AiLine { words: string; use?: ProviderLabel; login?: string }
 
 export const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 /** The same pattern as the server's `isNetworkForm`: asking the server would `statSync` a share, which can hang. */
@@ -32,7 +34,7 @@ export function aiLine(defaultProvider: string, providers: ProviderLabel[]): AiL
   const def = providers.find((p) => p.id === defaultProvider);
   if (!def || def.ready !== false) return undefined;
   const use = providers.find((p) => p.id !== def.id && p.ready === true);
-  return { words: def.words ?? '', ...(use ? { use: { id: use.id, label: use.label } } : {}) };
+  return { words: def.words ?? '', ...(use ? { use: { id: use.id, label: use.label } } : {}), ...(def.login ? { login: def.id } : {}) };
 }
 
 /** The first screen (spec 6.1). `onStart` answers the server's words when a folder is refused. */
@@ -63,6 +65,7 @@ export function FrontDoor({ recent, defaultProvider, providers, line, onOpen, on
       {(ai || chose) && (
         <p className="fd-ai" role="status">
           {chose || ai?.words}
+          {!chose && ai?.login && <LogIn id={ai.login} />}
           {!chose && <button onClick={onSettings}>Open Settings</button>}
           {!chose && ai?.use && <button onClick={() => void use(ai.use!)}>Use {ai.use.label} for new chats</button>}
         </p>

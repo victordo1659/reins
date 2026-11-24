@@ -22,11 +22,10 @@ async function until(f: () => boolean) {
 }
 
 type Mode = 'auto' | 'fence' | 'none';
-const FOLDER = { hash: 'h1', key: 'k1', detail: 'the folder holds settings the provider runs', prompt: 'Trust this folder? [y / n]', refused: 'The folder is not trusted.', stopped: 'The session was stopped before the folder was trusted.' };
 const CONSENT = { prompt: 'Send to the provider? [y / n]', detail: 'the address', refused: 'No consent.', stopped: 'Stopped before consent.' };
 const describeB = (_e: string, m: string) => ({ listed: true, label: m === 'model-b' ? 'B' : m, estimate: 0.01 });
 
-function setup(mode: Mode, script: TestTurn[] = [], o: { folder?: boolean; consent?: boolean } = {}) {
+function setup(mode: Mode, script: TestTurn[] = [], o: { consent?: boolean } = {}) {
   const store = openStore(':memory:');
   const t = testEngine(script);
   const cwd = tmp();
@@ -34,10 +33,9 @@ function setup(mode: Mode, script: TestTurn[] = [], o: { folder?: boolean; conse
   const parallel: NonNullable<SessionDeps['parallel']> = { fenced: () => true, capWords: () => undefined, approve: () => (mode === 'fence' ? 'fence' : undefined) };
   const deps: SessionDeps = {
     store, makeEngine: t.makeEngine, dir: tmp(), describeModel: describeB, ...(mode === 'fence' ? { parallel } : {}),
-    folderTrust: o.folder ? () => FOLDER : () => undefined,
     ...(o.consent ? { consent: () => (granted ? undefined : { ...CONSENT, grant: () => { granted = true; return true; } }) } : {}),
   };
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   if (mode === 'auto') store.updateSession('s1', { autoApprove: true });
   const s = openSession(deps, row, true);
   const log = () => store.readLog('s1');
@@ -98,21 +96,6 @@ describe('trust', () => {
     if (mode === 'none') return;
     expect(x.data('answer')).toContainEqual({ questionId: trust.id, answer: 'y', by: 'auto' });
     expect(x.open('trust')).toEqual([]);
-  });
-
-  it.each(modes)('the folder, mode %s', async (mode) => {
-    const x = setup(mode, [{}], { folder: true });
-    x.s.message('go');
-    if (mode === 'none') {
-      const q = await x.question('trust');
-      expect(x.s.status()).toBe('waiting');
-      x.s.answer(q.id, 'y');
-    }
-    await x.s.idle();
-    if (mode === 'none') return;
-    expect(x.autos()).toEqual([{ questionId: expect.any(String), answer: 'y', by: 'auto' }]);
-    expect(x.open('trust')).toEqual([]);
-    expect(x.store.isTrusted(x.cwd, FOLDER.key, FOLDER.hash)).toBe(true);
   });
 
   // W17: a deliberate change of the old rule (consent was never answered). Auto-approve means no card and no prompt; the row still names the host and the grant is recorded.

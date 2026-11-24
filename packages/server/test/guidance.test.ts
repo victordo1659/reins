@@ -10,7 +10,7 @@ import type { Mods } from '../src/mods/types.js';
 import { guidanceOf, listTemplates, templateText } from '../src/templates.js';
 import { tempHome } from './mods-harness.js';
 
-const PROTOCOL = 'claude-code-cli';
+const PROTOCOL = 'anthropic-messages';
 const gd = (id: string, over: Record<string, unknown> = {}) => ({
   reins: 1, id, kind: 'guidance', version: '1.0.0', label: id, description: `The ${id} mod`, order: 20, protocol: PROTOCOL, ...over,
 });
@@ -116,7 +116,7 @@ describe('the shipped work rules', () => {
     const m = await open();
     expect(m.mods.find((x) => x.id === 'guidance-work')).toMatchObject({ kind: 'guidance', source: 'bundled', problems: [] });
     expect(m.problems).toEqual([]);
-    for (const proto of [PROTOCOL, 'anthropic-messages', 'openai-chat']) expect(guidanceOf(m, proto, 'work'), proto).toBeDefined();
+    for (const proto of [PROTOCOL, 'openai-chat']) expect(guidanceOf(m, proto, 'work'), proto).toBeDefined();
     const text = guidanceOf(m, 'anthropic-messages', 'work') ?? '';
     for (const s of [
       'Change files only with Edit and Write. Never change files with shell commands or scripts.',

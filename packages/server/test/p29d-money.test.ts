@@ -202,9 +202,9 @@ describe('D4 (b): a compaction that was paid and a reply of unknown cost are an 
     const t = testEngine([...script]);
     const makeEngine: MakeEngine = t.makeEngine;
     const cwd = tmp();
-    const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+    const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
     store.putSetting('autoCompressAt', 0.5);
-    const s = openSession({ store, makeEngine, folderTrust: t.folderTrust, dir: tmp() }, row, true);
+    const s = openSession({ store, makeEngine, dir: tmp() }, row, true);
     try {
       s.message('one');
       await s.idle();

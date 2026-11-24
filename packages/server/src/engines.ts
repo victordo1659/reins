@@ -8,7 +8,7 @@ import { loopEngine } from './loop/engine.js';
 import { childEnv, envGet, freshenFor, keyStatus, readSecrets, Redactor, redactCut, StreamRedactor } from './secrets.js';
 import { makeSend } from './send.js';
 import type { Carried, EngineHost, LoadedMod, LoginSpec, Mods, Protocol, ProviderManifest, SendWithKey } from './mods/types.js';
-import type { CheckEnv, ProviderFacts } from './run-checks.js';
+import { canLogIn, noKeyWords, type CheckEnv, type ProviderFacts } from './run-checks.js';
 import type { MakeEngine, SessionDeps } from './session.js';
 import type { Store } from './store.js';
 
@@ -85,17 +85,17 @@ export function generationOf(m: ProviderManifest): string {
   return g;
 }
 
-/** The generation of the provider as installed NOW; undefined when it is gone or Reins does not send for it (the CLI provider). */
+/** The generation of the provider as installed NOW; undefined when it is gone. */
 export const providerGeneration = (mods: Mods, provider: string): string | undefined => {
   const found = resolve(mods, provider);
-  return found?.protocol.conversation === 'reins' ? generationOf(found.manifest) : undefined;
+  return found && generationOf(found.manifest);
 };
 
-/** The provider's manifest and its protocol, or undefined when either is not installed. */
+/** The provider's manifest and its protocol, or undefined when either is not installed or the protocol has no wire (a third-party mod written for another kind). */
 function resolve(mods: Mods, provider: string): { manifest: ProviderManifest; protocol: Protocol } | undefined {
   const manifest = manifestOf(mods, provider);
   const protocol = manifest && mods.registry.get<Protocol>('protocol-impl', manifest.protocol);
-  return manifest && protocol ? { manifest, protocol } : undefined;
+  return manifest && protocol?.wire ? { manifest, protocol } : undefined;
 }
 
 /** Every env var name any installed provider asks for its key (`auth.keyEnv`): the names `childEnv` drops and the redactor reads. */
@@ -122,7 +122,7 @@ export const redactLogins = (mods: Mods): LoginSpec[] =>
 
 /**
  * Whether Reins ships this provider: the installed mod of that id came with Reins (not from the user's folder) and `origin` is its own address.
- * Shipping it is the user's consent, as for the CLI path that sends the same login to the same host. A user copy of a bundled mod still asks.
+ * Shipping it is the user's consent. A user copy of a bundled mod still asks.
  */
 export const preAllowed = (mods: Mods, modId: string, origin: string): boolean => {
   const lm = mods.registry.get<LoadedMod>('provider', modId);
@@ -158,7 +158,7 @@ export function hostSend(mods: Mods, base: Pick<EngineHost, 'env' | 'home' | 'no
   let send: SendWithKey | undefined;
   return {
     // Only the state ever leaves: never the key, nor the env var it came from.
-    key: (p) => ({ state: keyStatus(p, readSecrets(base.home), base.env).state }),
+    key: (p) => ({ state: keyStatus(p, readSecrets(base.home), base.env, process.platform, base.home).state }),
     redact: (t, max) => redactCut(lazy, t, max),
     redactAll: (t) => lazy.redact(t),
     redactStream: () => new StreamRedactor(lazy),
@@ -166,8 +166,8 @@ export function hostSend(mods: Mods, base: Pick<EngineHost, 'env' | 'home' | 'no
     send: (m, url, init, purpose) => {
       // A bundled provider on its own address is allowed with no store entry (`preAllowed`), so `send` agrees with the session's own question.
       const allowed: ConsentCheck = (id, origin) => preAllowed(mods, id, origin) || consent(id, origin);
-      send ??= makeSend({ secrets: () => readSecrets(base.home), env: base.env, redactor: lazy, consent: allowed, consentNow: allowed,
-        freshen: (m) => freshenFor(m, readSecrets(base.home), base.env, { ...(base.note ? { note: base.note } : {}) }),
+      send ??= makeSend({ secrets: () => readSecrets(base.home), env: base.env, home: base.home, redactor: lazy, consent: allowed, consentNow: allowed,
+        freshen: (m) => freshenFor(m, readSecrets(base.home), base.env, { ...(base.note ? { note: base.note } : {}) }, process.platform, base.home),
         // The registry is read at every send: an engine opened before a reload keeps its old manifest, but never sends by it. A change of the
         // settings on the same address is a new generation: this engine's manifest is old, so it sends nothing more.
         current: (id) => { const m = manifestOf(mods, id); return m && { id: m.id, kind: m.kind, baseUrl: m.baseUrl, label: m.label, generation: generationOf(m) }; },
@@ -210,16 +210,15 @@ export function makeEngineFrom(mods: Mods, base: Pick<EngineHost, 'env' | 'home'
     if (!found) throw new Error(`The provider "${provider}" is not installed.`);
     const sent = hostSend(mods, base, consent, redactor, generationOf(found.manifest));
     const children = shellEnvFrom(mods, base.env, sent.holdsSecret!);
-    const host = { ...sent, ...base, helperEnv: children, shellEnv: children, ...rest };
-    // A 'reins' protocol is a wire: Reins owns the conversation and runs it in the API agent loop.
-    if (found.protocol.conversation === 'reins') return loopEngine(found.manifest, found.protocol.wire, host);
-    return found.protocol.engine(found.manifest, host);
+    const host = { ...sent, ...base, shellEnv: children, ...rest };
+    // A protocol is a wire: Reins owns the conversation and runs it in the API agent loop.
+    return loopEngine(found.manifest, found.protocol.wire, host);
   };
 }
 
 /**
  * What the live model lists (`live-models.ts`) read of the installed providers: the list through the provider's wire, which sends only through
- * `host.send` (spec 7.8), and whether the provider needs a key. A provider whose protocol has no list (the CLI) fetches nothing.
+ * `host.send` (spec 7.8), and whether the provider needs a key. A provider whose protocol has no list fetches nothing.
  */
 export const liveListSource = (mods: Mods, host: Pick<EngineHost, 'env' | 'home' | 'send' | 'redact'>) => ({
   fetchIds: (provider: string, signal: AbortSignal): Promise<string[] | undefined> | undefined => {
@@ -241,13 +240,9 @@ export const liveListSource = (mods: Mods, host: Pick<EngineHost, 'env' | 'home'
 
 export async function probeFrom(mods: Mods, provider: string, base: Pick<EngineHost, 'env' | 'home'>, redactor?: Redactor): Promise<EngineProbe> {
   const found = resolve(mods, provider);
-  const sent = hostSend(mods, base, undefined, redactor);
-  if (found?.protocol.conversation === 'reins') {
-    const host = { ...sent, ...base, onApprove: async () => ({ behavior: 'deny' as const }), onLive: () => {} };
-    return loopEngine(found.manifest, found.protocol.wire, host).probe();
-  }
-  if (!found?.protocol.probe) throw new Error(`The provider "${provider}" cannot be probed.`);
-  return found.protocol.probe(found.manifest, { ...base, helperEnv: shellEnvFrom(mods, base.env, sent.holdsSecret!) });
+  if (!found) throw new Error(`The provider "${provider}" cannot be probed.`);
+  const host = { ...hostSend(mods, base, undefined, redactor), ...base, onApprove: async () => ({ behavior: 'deny' as const }), onLive: () => {} };
+  return loopEngine(found.manifest, found.protocol.wire, host).probe();
 }
 
 /**
@@ -259,10 +254,11 @@ export const checkEnvFrom = (mods: Mods, base: Pick<EngineHost, 'env' | 'home'>)
   const facts = (id: string): ProviderFacts | undefined => {
     const found = resolve(mods, id);
     if (!found) return undefined;
-    const { manifest: m, protocol } = found;
+    const m = found.manifest;
     return {
-      id: m.id, label: m.label, conversation: protocol.conversation,
-      key: keyStatus(m, readSecrets(base.home), base.env).state,
+      id: m.id, label: m.label,
+      key: keyStatus(m, readSecrets(base.home), base.env, process.platform, base.home).state,
+      login: canLogIn(m),
       keyEnv: m.auth?.keyEnv ?? [],
       defaultModel: m.defaultModel,
       model: (model) => {
@@ -284,13 +280,10 @@ export const originOf = (address: string): string | undefined => {
   }
 };
 
-/** Whether Reins itself sends to this provider (a wire protocol), and so needs the user's yes first; the CLI provider talks for itself. */
-export const sendsFromReins = (mods: Mods, provider: string): boolean => resolve(mods, provider)?.protocol.conversation === 'reins';
-
-/** The origin of the provider's base address as installed NOW; undefined when it is gone, switched off, or Reins sends nothing to it. */
+/** The origin of the provider's base address as installed NOW; undefined when it is gone or switched off. */
 export const providerOrigin = (mods: Mods, provider: string): string | undefined => {
   const found = resolve(mods, provider);
-  return found?.protocol.conversation === 'reins' ? originOf(found.manifest.baseUrl) : undefined;
+  return found && originOf(found.manifest.baseUrl);
 };
 
 /**
@@ -300,7 +293,7 @@ export const providerOrigin = (mods: Mods, provider: string): string | undefined
 export function consentFrom(mods: Mods, store: Pick<Store, 'hasConsent' | 'grantConsent'>): NonNullable<SessionDeps['consent']> {
   return (provider) => {
     const found = resolve(mods, provider);
-    if (!found || found.protocol.conversation !== 'reins') return undefined;
+    if (!found) return undefined;
     const m = found.manifest;
     const origin = originOf(m.baseUrl);
     if (origin === undefined || preAllowed(mods, m.id, origin) || store.hasConsent(m.id, origin)) return undefined;
@@ -324,9 +317,6 @@ export function consentFrom(mods: Mods, store: Pick<Store, 'hasConsent' | 'grant
   };
 }
 
-export const folderTrustFrom = (mods: Mods): NonNullable<SessionDeps['folderTrust']> =>
-  (provider, cwd) => resolve(mods, provider)?.protocol.folderTrust?.(cwd);
-
 /** A provider as the picker, the header and the price lookups read it. */
 export interface ProviderView {
   id: string;
@@ -347,17 +337,17 @@ export interface ProviderView {
 }
 
 /**
- * The provider new sessions use: the one the user chose (`defaultProvider` setting) if installed, else the manifest's `default` when it has its key
- * or login, else the first provider that has one, else the manifest's `default`, else the first. `hasKey` says whether a provider's key is there
- * (no `auth`: always): a user with no login for the default lands on one that works.
+ * The provider new sessions use: the one the user chose (`defaultProvider` setting) if installed, else the manifest's `default`, else the first.
+ * Never another provider because a key or login is missing: that is said to the user (`noKeyWords`), not worked around.
  */
-export const defaultProviderOf = (views: ProviderView[], chosen: string, hasKey: (id: string) => boolean = () => true): ProviderView | undefined =>
-  views.find((p) => p.id === chosen) ?? views.find((p) => p.default && hasKey(p.id)) ?? views.find((p) => hasKey(p.id)) ?? views.find((p) => p.default) ?? views[0];
+export const defaultProviderOf = (views: ProviderView[], chosen: string): ProviderView | undefined =>
+  views.find((p) => p.id === chosen) ?? views.find((p) => p.default) ?? views[0];
 
 /** Whether a provider can be used now, and the words for it: the one place that decides (the app only shows `words`). A missing key says so first, then the probe's own words. */
-export function readinessOf(probe: EngineProbe | undefined, facts: Pick<ProviderFacts, 'key' | 'keyEnv'> | undefined): { ready: boolean; words: string } {
-  if (facts?.key === 'missing') return { ready: false, words: `key missing: ${facts.keyEnv.length ? `set ${facts.keyEnv.join(' or ')} or add` : 'add'} a key` };
-  if (probe && !(probe.installed && probe.loggedIn)) return { ready: false, words: probe.problems.join(' ') || 'The engine is not ready.' };
+export function readinessOf(probe: EngineProbe | undefined, facts: Pick<ProviderFacts, 'key' | 'keyEnv' | 'label' | 'login'> | undefined): { ready: boolean; words: string } {
+  if (facts?.key === 'missing') return { ready: false, words: noKeyWords(facts) };
+  // The probe is old (taken at start): a key found now outranks its "not logged in", so a login made since turns the provider ready with no new probe.
+  if (probe && !(probe.installed && (probe.loggedIn || facts?.key === 'set'))) return { ready: false, words: probe.problems.join(' ') || 'The engine is not ready.' };
   return { ready: true, words: 'ready' };
 }
 

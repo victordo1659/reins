@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { MachineSample } from '../src/job-limits.js';
 import { until } from './helpers.js';
-import { boot, cleanup, type World } from './http-helpers.js';
+import { bootLoop, cleanup, type LoopWorld } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 90_000 });
@@ -39,25 +39,25 @@ function repoWith() {
   return repo;
 }
 
-const jobs = (w: World) => w.api('GET', '/api/jobs');
+const jobs = (w: LoopWorld) => w.api('GET', '/api/jobs');
 /** Waits until GET /api/jobs satisfies `f` (`until` takes a sync check, so the last reply is kept). */
-async function seen(w: World, f: (s: any) => boolean) {
+async function seen(w: LoopWorld, f: (s: any) => boolean) {
   let cur: unknown;
   await until(() => { void jobs(w).then((r) => { cur = r.json; }); return cur !== undefined && f(cur); }, 30_000);
 }
-const answer = (w: World, id: string, a: unknown) => w.api('POST', '/api/jobs/answer', { body: { id, answer: a } });
-const put = (w: World, key: string, value: unknown) => w.api('PUT', '/api/jobs/settings', { body: { key, value } });
+const answer = (w: LoopWorld, id: string, a: unknown) => w.api('POST', '/api/jobs/answer', { body: { id, answer: a } });
+const put = (w: LoopWorld, key: string, value: unknown) => w.api('PUT', '/api/jobs/settings', { body: { key, value } });
 
 describe('job routes', () => {
   it('want the bearer token', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     expect((await w.api('GET', '/api/jobs', { auth: false })).status).toBe(401);
     expect((await w.api('POST', '/api/jobs/answer', { auth: false, body: {} })).status).toBe(401);
     expect((await w.api('PUT', '/api/jobs/settings', { auth: false, body: {} })).status).toBe(401);
   });
 
   it('GET shows the state of an idle queue', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const r = await jobs(w);
     expect(r.status).toBe(200);
     expect(r.json).toEqual({ slots: 16, running: [], waiting: [] });
@@ -65,7 +65,7 @@ describe('job routes', () => {
 
   it('a busy machine opens a question, answer start starts the job', async () => {
     const m = machine(63);
-    const w = await boot([], { machine: m });
+    const w = await bootLoop([], { machine: m });
     const repo = repoWith();
     const spec = { title: 'T', install: `${NODE} ok.mjs`, tasks: [{ name: 'Task A', playbook: 'a.reins.md' }] };
     expect((await w.api('POST', '/api/parallel/start', { body: { cwd: repo, spec } })).status).toBe(200);
@@ -82,7 +82,7 @@ describe('job routes', () => {
   });
 
   it('PUT changes the slots; a bad value or a foreign key is 400', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     expect((await put(w, 'jobs.ceiling', { pct: 0, min: 3, max: 3 })).status).toBe(200);
     expect((await jobs(w)).json.slots).toBe(3);
     expect((await put(w, 'jobs.ceiling', { pct: 0, min: 0, max: 3 })).status).toBe(400);

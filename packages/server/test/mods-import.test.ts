@@ -169,9 +169,9 @@ describe('export', () => {
   it('exports bundled mods as shipped, but never a file of the home', async () => {
     const w = await boot();
     fs.writeFileSync(path.join(w.dir, 'secrets.json'), JSON.stringify({ providers: { x: { key: KEY } } }));
-    const r = await w.call('GET', '/api/mods/claude-code/export');
+    const r = await w.call('GET', '/api/mods/claude-sub/export');
     expect(r.status).toBe(200);
-    const bundled = (await w.mod('claude-code'))!;
+    const bundled = (await w.mod('claude-sub'))!;
     expect(bundled.bundled).toBe(true);
     expect(Object.keys(r.json.files)).toContain('mod.json');
     expect(r.text).not.toContain(KEY);
@@ -252,15 +252,15 @@ describe('preview', () => {
     expect((await imp(w, provFile('acme'))).status).toBe(200);
     const mine = (await preview(w, provFile('acme'))).json.summary;
     expect([mine.replaces, mine.replacesLine]).toEqual(['your', 'replaces your acme']);
-    const cc = (await preview(w, provFile('claude-code', { protocol: 'claude-code-cli', auth: { style: 'none', keyEnv: [] } }))).json.summary;
-    expect([cc.replaces, cc.replacesLine]).toEqual(['builtin', 'replaces the built-in claude-code']);
+    const cc = (await preview(w, provFile('claude-sub', { protocol: 'openai-chat', auth: { style: 'none', keyEnv: [] } }))).json.summary;
+    expect([cc.replaces, cc.replacesLine]).toEqual(['builtin', 'replaces the built-in claude-sub']);
   });
 
   it('writes nothing: not a file, not a folder, not a scratch name, no modification time', async () => {
     const w = await boot({ prep: (dir) => { fs.mkdirSync(path.join(dir, 'mods', 'acme'), { recursive: true }); fs.writeFileSync(path.join(dir, 'mods', 'acme', 'mod.json'), text(prov('acme'))); } });
     await w.call('PUT', '/api/mods/acme/key', { body: { key: KEY } });
     const before = tree(w.root);
-    const cases = [provFile('acme'), provFile('other'), file(codeFiles(w, 'wire', '1')), file({ 'mod.json': '{nope' }), { reinsMod: 2, files: {} }, provFile('claude-code', { protocol: 'claude-code-cli', auth: { style: 'none', keyEnv: [] } })];
+    const cases = [provFile('acme'), provFile('other'), file(codeFiles(w, 'wire', '1')), file({ 'mod.json': '{nope' }), { reinsMod: 2, files: {} }, provFile('claude-sub', { protocol: 'openai-chat', auth: { style: 'none', keyEnv: [] } })];
     for (const c of cases) await preview(w, c);
     await preview(w, JSON.stringify(provFile('fresh')));
     expect(tree(w.root)).toEqual(before);
@@ -461,7 +461,7 @@ describe('import refuses', () => {
     ['protocol not installed', provFile('acme', { protocol: 'nope' })],
     ['address with a password', provFile('acme', { baseUrl: 'https://user:pw@api.acme.test/v1' })],
     ['key in a header', provFile('acme', { headers: { Authorization: 'sk-abcdefghijklmnop' } })],
-    ['other kind of a built-in id', file({ [NOT_ANY_FILE]: text({ reins: 1, id: 'claude-code-cli', kind: 'provider', version: '1', label: 'x', protocol: 'openai-chat', baseUrl: 'https://a.test/v1', defaultModel: 'm', models: [{ id: 'm' }] }) })],
+    ['other kind of a built-in id', file({ [NOT_ANY_FILE]: text({ reins: 1, id: 'anthropic-messages', kind: 'provider', version: '1', label: 'x', protocol: 'openai-chat', baseUrl: 'https://a.test/v1', defaultModel: 'm', models: [{ id: 'm' }] }) })],
   ];
   it.each(cases)('%s: refused by preview and by import, and nothing is written anywhere', async (_why, f) => {
     const w = await boot();
@@ -505,10 +505,10 @@ describe('import refuses', () => {
     expect((await imp(w, provFile('acme', { auth: { style: 'bearer', keyEnv: ['AWS_SECRET_ACCESS_KEY'] } }))).status).toBe(400);
     expect(tree(w.root)).toEqual(before);
     // a preview of a built-in replacement does not stand in for the yes
-    const cc = provFile('claude-code', { protocol: 'claude-code-cli', auth: { style: 'none', keyEnv: [] } });
+    const cc = provFile('claude-sub', { protocol: 'openai-chat', auth: { style: 'none', keyEnv: [] } });
     expect((await preview(w, cc)).status).toBe(200);
     expect((await imp(w, cc)).status).toBe(409);
-    expect(fs.existsSync(folder(w, 'claude-code'))).toBe(false);
+    expect(fs.existsSync(folder(w, 'claude-sub'))).toBe(false);
   });
 
   it('a link where the mod would go is not followed, not replaced, and what it points at is untouched', async () => {
@@ -542,16 +542,16 @@ describe('import refuses', () => {
 });
 
 describe('import over a built-in mod', () => {
-  const cc = (more: Record<string, unknown> = {}) => provFile('claude-code', { protocol: 'claude-code-cli', auth: { style: 'none', keyEnv: [] }, ...more });
+  const cc = (more: Record<string, unknown> = {}) => provFile('claude-sub', { protocol: 'openai-chat', auth: { style: 'none', keyEnv: [] }, ...more });
   it('needs replaceBuiltin true, and then says it replaces the built-in', async () => {
     const w = await boot();
     const before = tree(w.root);
     const no = await imp(w, cc());
-    expect([no.status, no.json.error]).toEqual([409, expect.stringContaining('replaces the built-in claude-code')]);
+    expect([no.status, no.json.error]).toEqual([409, expect.stringContaining('replaces the built-in claude-sub')]);
     expect(tree(w.root)).toEqual(before);
     const yes = await imp(w, cc(), { replaceBuiltin: true });
     expect([yes.status, yes.json.ok]).toEqual([200, true]);
-    expect(await w.mod('claude-code')).toMatchObject({ bundled: false, replaces: 'bundled', problems: [] });
+    expect(await w.mod('claude-sub')).toMatchObject({ bundled: false, replaces: 'bundled', problems: [] });
     // the copy the user has now is "your" copy: replacing it needs no second yes
     expect((await imp(w, cc({ version: '2.0.0' }))).status).toBe(200);
     expect((await imp(w, cc(), { replaceBuiltin: 'yes' })).status).toBe(400);
@@ -633,7 +633,7 @@ describe('import is atomic and serialized', () => {
 
 describe('the routes sit behind the same door as the rest', () => {
   const routes: Array<[string, string, unknown]> = [
-    ['GET', '/api/mods/claude-code/export', undefined],
+    ['GET', '/api/mods/claude-sub/export', undefined],
     ['POST', '/api/mods/import/preview', { file: provFile('acme') }],
     ['POST', '/api/mods/import', { file: provFile('acme') }],
   ];

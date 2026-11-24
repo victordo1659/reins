@@ -6,12 +6,13 @@ import { PassThrough } from 'node:stream';
 import { main } from '../src/cli.js';
 import { takeLock } from '../src/lock.js';
 import { openStore } from '../src/store.js';
-import { FAKE_CLAUDE, fakeSetup, until } from './helpers.js';
-import { cleanup, request, tmpDir } from './http-helpers.js';
+import { until } from './helpers.js';
+import { cleanupAll, fakeHome } from './cli-fake.js';
+import { request, tmpDir } from './http-helpers.js';
 
-afterEach(cleanup);
+afterEach(cleanupAll);
 
-function serve(argv: string[], home: string) {
+function serve(argv: string[], home: string, env: NodeJS.ProcessEnv = { ...process.env, REINS_HOME: home, CLAUDE_CONFIG_DIR: path.join(home, 'no-claude') }) {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   let out = '';
@@ -22,7 +23,7 @@ function serve(argv: string[], home: string) {
   const stopped = new Promise<void>((resolve) => { stop = resolve; });
   const done = main(argv, {
     stdout, stderr, stdin: new PassThrough(), stop: stopped,
-    env: { ...process.env, REINS_HOME: home, REINS_CLAUDE: FAKE_CLAUDE },
+    env,
   });
   return { done, stop, out: () => out, err: () => err };
 }
@@ -31,9 +32,8 @@ const ADDRESS = /http:\/\/127\.0\.0\.1:(\d+)\/#token=([0-9a-f]{64})/;
 
 describe('reins serve', () => {
   it('starts, prints the address with the token, holds serve.lock, and stopping releases it', async () => {
-    fakeSetup([]);
-    const home = tmpDir();
-    const s = serve(['serve', '--port', '0'], home);
+    const { home, env } = await fakeHome();
+    const s = serve(['serve', '--port', '0'], home, env);
     await until(() => ADDRESS.test(s.out()));
     const [, port, token] = ADDRESS.exec(s.out())!;
     const lockFile = path.join(home, '.reins', 'serve.lock');
@@ -41,7 +41,7 @@ describe('reins serve', () => {
     const me = { port: Number(port), token: token! };
     const state = await request(me, 'GET', '/api/state');
     expect(state.status).toBe(200);
-    expect(state.json.engines[0]).toMatchObject({ id: 'claude-code', installed: true, version: '2.1.281' });
+    expect(state.json.engines.find((e: { id: string }) => e.id === 'fake')).toMatchObject({ installed: true, loggedIn: true });
     expect(fs.existsSync(path.join(home, '.reins', 'reins.db'))).toBe(true);
     s.stop();
     expect(await s.done).toBe(0);
@@ -54,7 +54,7 @@ describe('reins serve', () => {
     const dbFile = path.join(home, '.reins', 'reins.db');
     const lockFile = path.join(home, '.reins', 'serve.lock');
     const seed = openStore(dbFile);
-    seed.createSession({ id: 's1', cwd: home, engine: 'claude-code' });
+    seed.createSession({ id: 's1', cwd: home, engine: 'fake' });
     seed.appendLog('s1', { type: 'question', data: { id: 'q', kind: 'tool', prompt: 'p' } });
     seed.close();
     expect(takeLock(lockFile, { pid: process.pid, port: 4242, token: 'tok' })).toEqual({ ok: true });

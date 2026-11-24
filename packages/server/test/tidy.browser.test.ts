@@ -51,7 +51,7 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
       const r = await fetch(new URL(url, srv!.url), { method, headers: { Authorization: `Bearer ${srv!.token}`, 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       return { status: r.status, json: await r.json() as any };
     };
-    expect((await call('POST', '/api/sessions', { cwd: folder, engine: 'claude-code' })).status).toBe(200);
+    expect((await call('POST', '/api/sessions', { cwd: folder, engine: 'claude-sub' })).status).toBe(200);
     store.touchUsage('fake-store', f.items.map((i) => ({ id: i.id, title: i.title })), Date.now() - 40 * DAY, 'seen');
     const called = (fn: string) => f.calls.filter((c) => c.fn === fn);
 

@@ -11,7 +11,6 @@ import { until } from './helpers.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 
-const FOLDER = { hash: 'h1', key: 'k1', detail: 'the folder holds settings the provider runs', prompt: 'Trust this folder? [y / n]', refused: 'The folder is not trusted.', stopped: 'Stopped.' };
 const CONSENT = { prompt: 'Send to the provider? [y / n]', detail: 'the address', refused: 'No consent.', stopped: 'Stopped before consent.', grant: () => true };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -22,7 +21,7 @@ afterEach(async () => {
 });
 
 /** One session on the test engine; `gate` holds the engine's open, `throws` makes it fail. */
-function setup(o: { consent?: boolean; folder?: boolean; fenced?: boolean; move?: string } = {}) {
+function setup(o: { consent?: boolean; fenced?: boolean; move?: string } = {}) {
   const store = openStore(':memory:');
   closers.push(() => { try { store.close(); } catch { /* closed */ } });
   const t = testEngine([{}, {}]);
@@ -34,12 +33,11 @@ function setup(o: { consent?: boolean; folder?: boolean; fenced?: boolean; move?
   };
   const deps: SessionDeps = {
     store, dir: tmpDir(), makeEngine,
-    ...(o.folder ? { folderTrust: () => FOLDER } : {}),
     ...(o.consent ? { consent: () => CONSENT } : {}),
     ...(o.fenced ? { parallel: { fenced: () => true, capWords: () => undefined, approve: () => undefined } } : {}),
     memoryFiles: { block: () => ({ skipped: [] }), move: async () => { moves.n++; return o.move; }, apply: async () => ({ answer: '', changes: [] }) },
   };
-  const s = openSession(deps, store.createSession({ id: 's1', cwd: tmpDir(), engine: 'claude-code' }), true);
+  const s = openSession(deps, store.createSession({ id: 's1', cwd: tmpDir(), engine: 'claude-sub' }), true);
   const rows = (type?: string) => store.readLog('s1').filter((r) => !type || r.type === type);
   const alive = () => t.opens.length - t.closes;
   return { s, t, hold, moves, rows, alive };
@@ -72,14 +70,6 @@ describe('warm on a session', () => {
 
   it('a chat with no consent yet gets no engine and no question', async () => {
     const x = setup({ consent: true });
-    expect(x.s.warm()).toEqual({ ok: true });
-    await wait(50);
-    expect(x.hold.opens).toBe(0);
-    expect(x.rows('question')).toEqual([]);
-  });
-
-  it('an untrusted folder gets no engine and no question', async () => {
-    const x = setup({ folder: true });
     expect(x.s.warm()).toEqual({ ok: true });
     await wait(50);
     expect(x.hold.opens).toBe(0);
@@ -179,7 +169,7 @@ describe('the one warm process', () => {
     const srv = await startServer({ store, dir, probe: async () => PROBE, machine: idleMachine, makeEngine: t.makeEngine });
     closers.push(() => srv.close());
     const api = (url: string, body: unknown = {}) => request(srv, 'POST', url, { body });
-    const chat = async () => (await api('/api/sessions', { cwd: tmpDir(), engine: 'claude-code' })).json.id as string;
+    const chat = async () => (await api('/api/sessions', { cwd: tmpDir(), engine: 'claude-sub' })).json.id as string;
     const warm = async (id: string) => expect((await api(`/api/sessions/${id}/warm`)).status).toBe(200);
     const say = async (id: string, text: string) => {
       const n = rowsOf(store, id, 'turn_ended').length;

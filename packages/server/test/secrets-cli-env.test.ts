@@ -32,10 +32,10 @@ describe('cli.ts: the cleaned env reaches the opener and the picker', () => {
       const reins = path.join(t.home, '.reins');
       fs.mkdirSync(path.join(reins, 'mods', 'keyed'), { recursive: true });
       fs.writeFileSync(path.join(reins, 'mods', 'keyed', 'mod.json'), JSON.stringify({
-        reins: 1, id: 'keyed', kind: 'provider', version: '1.0.0', label: 'Keyed', protocol: 'claude-code-cli', baseUrl: 'https://example.com',
+        reins: 1, id: 'keyed', kind: 'provider', version: '1.0.0', label: 'Keyed', protocol: 'anthropic-messages', baseUrl: 'https://example.com',
         auth: { style: 'bearer', keyEnv: ['X_API_KEY'] }, defaultModel: 'm', models: [{ id: 'm' }],
       }));
-      // no claude on this PATH: the probe at start-up spawns nothing
+      // nothing on this PATH: the probe at start-up spawns nothing
       const env = { REINS_HOME: t.home, PATH: path.join(t.home, 'empty'), X_API_KEY: KEY, DISPLAY: ':0', KEEP_ME: 'kept' };
       const stdout = new PassThrough();
       let out = '';

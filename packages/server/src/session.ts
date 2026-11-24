@@ -22,19 +22,19 @@ import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
-import { DENY_CHAT, DENY_MCP, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
+import { DENY_CHAT, DENY_AGENT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
   capWords as moneyWords, checkTasks, contextOf, costLine, findPlaybooks, notSavedWords, playbookFile, playbookFor, playbookLookup, playbooksLine, saveCheck, type Playbook,
 } from './agent-tools.js';
 import { specFromTasks } from './parallel-plain.js';
-import type { FolderTrust, HostConfig } from './mods/types.js';
+import type { HostConfig } from './mods/types.js';
 import type { AutoLane, Drafts } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
 import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } from './memory.js';
 import { parseModel } from './models.js';
-import { crossWords, missingProviderWords, noKeyWords, providerStatus, resolveSubagent, runChecks, type CheckEnv } from './run-checks.js';
+import { missingProviderWords, noKeyWords, providerStatus, resolveSubagent, runChecks, type CheckEnv } from './run-checks.js';
 import { commandsOf, hashCommands } from './trust.js';
 
 /** What a run's last model step chose, as the host recorded it: the name the step gave and the label shown. */
@@ -53,7 +53,7 @@ export type MakeEngine = (o: {
   onApprove: (r: ToolRequest) => Promise<Decision>;
   onLive: (e: EngineEvent) => void;
   /** The API agent loop's settings, read live (a getter); none = the defaults. */
-  settings?: { maxCallsPerTurn: number; allowTools?: string[] };
+  settings?: { maxCallsPerTurn: number };
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
@@ -73,8 +73,6 @@ export interface SessionDeps {
   kinds?: () => Record<string, string>;
   /** Hides secrets in streamed command output and refuses to save a workflow that holds one. None = nothing is hidden (tests). */
   redactor?: Redactor;
-  /** The folder question of a provider's protocol, if it has one (spec S4: asked for the engine being opened). */
-  folderTrust?: (provider: string, cwd: string) => FolderTrust | undefined;
   /** Which providers are installed and what they are (spec 10.2); none = only the session's own provider is known and the checks beyond the model list are skipped. */
   providers?: Pick<CheckEnv, 'installed' | 'facts'>;
   /** The question a provider wants answered before it is sent the user's prompts and key (spec 7.8), if it is not answered yet. */
@@ -401,23 +399,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       provider: cur.engine,
       ...(cur.model ? { model: cur.model } : {}),
       ...(cur.effort ? { effort: cur.effort } : {}),
-      // A request from the CLI's own task child is a card titled with the task, under the subagent approvals setting.
-      onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : r.via === undefined && backendTool(r.tool) ? Promise.resolve({ behavior: 'allow' as const }) : r.via !== undefined ? subagentApprove(`Task ${r.via.slice(0, 80).trim()}`, r) : askTool(toolIo(r), r)),
+      onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       ...(deps.memory ? { hostConfig: async (host: string) => {
         const c = await deps.memory!.hostConfig(host, cwd);
-        kept = c?.mcpServers ? { servers: Object.keys(c.mcpServers), hidden: new Set(c.disallowedTools ?? []) } : undefined;
         hosted = new Set((c?.tools ?? []).map((t) => t.name));
         return c;
       } } : {}),
     }));
   };
-  // The backend's own tools this chat's host config gave (set when the engine asks for it). They save and look up notes, so a chat never asks about them; a fenced run keeps the fence's answer.
-  let kept: { servers: string[]; hidden: Set<string> } | undefined;
-  // The backend tools an engine with no MCP client gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
+  // The backend tools the loop gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
   let hosted = new Set<string>();
-  const backendTool = (tool: string): boolean => !!kept && !fenceOn() && !deps.parallel?.fenced(id) && !kept.hidden.has(tool) && kept.servers.some((s) => tool.startsWith(`mcp__${s}__`));
 
   function retire(s: EngineSession) {
     const closing = s.close().catch(() => {});
@@ -583,15 +576,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return { to: 'switched', label: d.label };
   }
 
-  /** Why the session cannot move to `provider` (spec 9.3, 10.2), before anything is opened: not installed, no key, or the other kind of conversation. None = it can. */
+  /** Why the session cannot move to `provider` (spec 9.3, 10.2), before anything is opened: not installed or no key. None = it can. */
   function providerRefusal(provider: string): string | undefined {
     const cur = store.getSession(id)!;
     if (provider === cur.engine) return undefined;
     const env = checkEnv();
     if (!env.installed(provider)) return missingProviderWords(provider);
     const to = env.facts(provider);
-    if (to?.key === 'missing') return noKeyWords(to);
-    return crossWords(env.facts(cur.engine), to);
+    return to?.key === 'missing' ? noKeyWords(to) : undefined;
   }
 
   /** What the run-start checks read: the installed providers, and the session's provider list when the host has one. */
@@ -620,22 +612,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return { ...out, models: out.models.map((m) => ({ ...m, label: describe(engine, m.model, undefined).label })) };
   }
 
-  /** The folder questions open now, by key and hash: tracks that start together share one. */
-  const trusting = new Map<string, Promise<void>>();
-  /** What the folder holds that the provider's own process runs without asking: trusted once per hash, before a process of `provider` starts here. */
-  async function trustFolder(provider: string) {
-    const f = deps.folderTrust?.(provider, cwd);
-    if (!f || store.isTrusted(cwd, f.key, f.hash)) return;
-    // Single flight: tracks that start together in one folder share ONE question; its answer (a refusal too) is every waiter's.
-    const k = `${f.key}\n${f.hash}`;
-    let p = trusting.get(k);
-    if (!p) {
-      p = mustSayYes(f).then(() => { store.trust(cwd, f.key, f.hash); }).finally(() => { trusting.delete(k); });
-      trusting.set(k, p);
-    }
-    await p;
-  }
-
   /** A `trust` question that must be answered yes; a no (or a stop) leaves a note and throws its words. */
   async function mustSayYes(q: { detail: string; prompt: string; refused: string; stopped: string }) {
     const a = await ask({ id: questionId(), kind: 'trust', detail: q.detail, prompt: q.prompt });
@@ -655,11 +631,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
   }
 
-  /** Before a process or a request of `provider` starts: its consent, then its folder question (the session's own provider and a subagent's alike). */
-  async function allowProvider(provider: string) {
-    await askConsent(provider);
-    await trustFolder(provider);
-  }
+  /** Before a request of `provider` starts: its consent (the session's own provider and a subagent's alike). */
+  const allowProvider = askConsent;
 
   async function openEngine(): Promise<EngineSession | undefined> {
     cancelOpen = false;
@@ -781,8 +754,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function warm(): Ack {
     if (busy || closed || closingP || live || opening || deps.parallel?.fenced(id)) return OK;
     const provider = store.getSession(id)!.engine;
-    const f = deps.folderTrust?.(provider, cwd);
-    if (deps.consent?.(provider) || (f && !store.isTrusted(cwd, f.key, f.hash))) return OK;
+    if (deps.consent?.(provider)) return OK;
     turned = false;
     void ensureEngine(true).catch(() => {});
     return OK;
@@ -819,9 +791,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const e = deps.makeEngine({
       provider,
       ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}),
-      // A track's own requests are asked like the main run's; a native child task inside it (`via`) keeps the subagent exception the main engine has.
+      // A track's own requests are asked like the main run's.
       // Every question of this session belongs to its step (a track's key): it closes when this session's turn ends, not when another line's does.
-      onApprove: (x) => (o.asks && x.via === undefined ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(o.asks && x.via !== undefined ? `Task ${x.via.slice(0, 80).trim()}` : title, x, o.step)),
+      onApprove: (x) => (o.asks ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(title, x, o.step)),
       // usage, cost, compacted and hook measure or note the parent's context, so they stay out; the rest is kept under the step
       onLive: (ev) => {
         if (KEPT.has(ev.type)) { const plain = plainOf(provider, ev); log('engine', { ...ev, step: o.step, ...plain }, runId); }
@@ -832,8 +804,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
-    // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process; any other engine keeps `maxUsd`.
-    const live = o.usdRoom !== undefined && deps.providers?.facts(provider)?.conversation === 'reins';
+    // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process.
+    const live = o.usdRoom !== undefined;
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({ ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()) });
     try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
@@ -1069,13 +1041,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
   }
 
+  /** The `turn_failed` row says which provider to log in to when it has a login and the key is gone (none, ended, refused 401) or the API refused it (`auth`, 403 too). */
+  function loginOf(e: unknown): { login?: string } {
+    const engine = store.getSession(id)!.engine;
+    const f = deps.providers?.facts(engine);
+    return f?.login && (f.key === 'missing' || (e as { cls?: string } | null)?.cls === 'auth') ? { login: engine } : {};
+  }
+
   async function plainTurn(text: string, compact = false): Promise<boolean> {
     let res: TurnResult;
     turnOk = false;
     try {
       res = await (compact ? lent.compact!() : lent.turn(text));
     } catch (e) {
-      log('turn_failed', { error: msg(e) });
+      log('turn_failed', { error: msg(e), ...loginOf(e) });
       // A compression that was paid and failed (an empty summary): its spend is in the chat's figures. (A reply's is logged where it failed.)
       const paid = compact ? (e as { paid?: Paid } | null)?.paid : undefined;
       if (paid && (paid.cost !== undefined || paid.unknownCost)) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
@@ -1084,6 +1063,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       return false;
     }
     // No cost on the row already says "not known"; the flag is for a cost that leaves some of the spend out (a priced compaction, an unknown reply).
+    // A compression's text is the loop's own words ("Nothing to compress yet..."): the feed draws notes, not a turn's text.
+    if (compact && res.text) log('note', { text: res.text });
     if (!notSent) log('turn_ended', { text: res.text, cost: res.cost, ...(res.unknownCost && res.cost !== undefined ? { unknown: true } : {}) });
     turnOk = true;
     return true;
@@ -1523,7 +1504,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** The yes for one of the agent's tools: a parallel run's fence says no; the chat's own fence (reins ask --yes) says yes, as auto-approve does (parallel tasks are always fenced, a playbook runs in this fenced chat, a save writes inside the folder); auto-approve says yes at once (no card, no question row); else one tool question. A yes is good for one call. */
   async function agentApprove(r: ToolRequest): Promise<Decision> {
     const agent = r.agent!;
-    if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_MCP.slice(2) };
+    if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_AGENT.slice(2) };
     // A memory save never asks: it changes only the two memory files, the guards run in code, and the row it logs shows what it did. A playbook lookup only reads, so it never asks either.
     if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
       const cost = costWords(agent, r.input);

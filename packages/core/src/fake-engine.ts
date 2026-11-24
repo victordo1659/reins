@@ -18,8 +18,6 @@ export interface ToolRequest {
   input: any;
   /** The provider's id for this tool call, when it names one. */
   id?: string;
-  /** The title of the provider's own task (a child of the model's task tool) this call came from; absent for the model's own calls. */
-  via?: string;
   /** Why Reins asks, shown on the card ("outside the project"). Absent: the plain card. */
   reason?: string;
   /** The bare name of a Reins agent tool, set by the protocol's engine. */
@@ -36,6 +34,8 @@ export interface AgentToolSpec {
   name: string;
   description: string;
   schema: Record<string, unknown>;
+  /** Plain words for the approval card, with `{field}` holes filled from the input (like a loop tool's `words`). */
+  words?: string;
 }
 
 export interface OpenOptions {
@@ -56,8 +56,6 @@ export interface OpenOptions {
   maxUsd?: number;
   /** Live: the USD the run still allows now (the workflow's and the open slice's, the smaller), or undefined for no limit. */
   usdRoom?: () => number | undefined;
-  /** W6: a background call: no host additions, the provider's lean arguments. */
-  lean?: true;
   /** Rules for the agent, appended to the notes the protocol hands it. */
   guidance?: string;
   /** Runs a Reins agent tool by its bare name and answers in words. Absent: the agent gets no such tools. */

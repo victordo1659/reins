@@ -75,14 +75,14 @@ describe('a gated folder', () => {
 
   it('2: every other way in starts nothing: storeRun, warm, view, remember, tidy, route, hostConfig', async () => {
     const { mem, fake } = make();
-    fake.hostConfig = { hooks: {}, mcpServers: {} };
+    fake.hostConfig = { tools: [] };
     mem.storeRun({ sessionId: 's1', cwd, runId: 'r1', workflow: { name: 'w' }, receipt: { totalTurns: 1, totalTimeMs: 1, totalCostUsd: 0 } as never, rows: [], log: (type, data) => { logged.push({ type, data }); } });
     mem.warm(cwd);
     const v = await mem.view(cwd);
     const r = await mem.remember(cwd, { purpose: 'note', title: 't', text: 'x', inferred: false, by: {} } as never, { by: 'user' });
     const t = await mem.tidy(cwd, { auto: false });
     const l = await mem.items(cwd, { limit: 5 });
-    expect(await mem.hostConfig('claude', cwd)).toBeUndefined();
+    expect(await mem.hostConfig('reins', cwd)).toBeUndefined();
     await new Promise((ok) => setTimeout(ok, 20));
     expect(count(fake, 'start')).toBe(0);
     expect(count(fake, 'list')).toBe(0);
@@ -93,7 +93,7 @@ describe('a gated folder', () => {
     expect(memRows().some((x) => x.op === 'store')).toBe(false);
     // present: the same service hands out its host config once the folder is answered yes
     await mem.setFolder(cwd, 'yes');
-    expect(await mem.hostConfig('claude', cwd)).toEqual({ hooks: {}, mcpServers: {} });
+    expect(await mem.hostConfig('reins', cwd)).toEqual({ tools: [] });
   });
 
   it('3: yes starts once; no says the memory is off and starts nothing', async () => {

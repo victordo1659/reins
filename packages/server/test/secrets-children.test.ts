@@ -84,25 +84,6 @@ describe('spawn sites get the cleaned env', () => {
     noKey(seen);
   });
 
-  it.skipIf(process.platform !== 'win32')('the Claude engine: the taskkill of an interrupt that was not answered (Windows only: elsewhere no helper process is started)', async () => {
-    const { claudeEngine } = await import('../src/mods/claude-code-cli/engine.js');
-    const { FAKE_CLAUDE, fakeSetup, until } = await import('./helpers.js');
-    const f = fakeSetup([{ fixture: 'claude-2.1.281-card-marker-hook.jsonl', ignoreInterrupt: true }], 400);
-    const live: Array<{ type: string }> = [];
-    const s = await claudeEngine({
-      bin: FAKE_CLAUDE, helperEnv: () => clean, interruptTimeoutMs: 500,
-      onApprove: async () => ({ behavior: 'allow' }), onLive: (e) => live.push(e),
-    }).open({ cwd: f.dir, policy: () => ({ mode: 'write', guards: [], allowShell: true }) });
-    const turn = s.turn('slow');
-    await until(() => live.some((e) => e.type === 'tool_call'));
-    await s.interrupt();
-    await turn;
-    await s.close();
-    const kill = calls.filter((c) => /taskkill(\.exe)?$/i.test(c.command));
-    expect(kill.length).toBeGreaterThanOrEqual(1);
-    for (const c of kill) noKey(c.env);
-  }, 30_000);
-
   it.skipIf(process.platform !== 'win32')('proc.ts: taskkill (Windows only: skipped elsewhere, where no helper process is started)', () => {
     killTree(99999999, clean);
     const kill = calls.filter((c) => /taskkill(\.exe)?$/i.test(c.command));

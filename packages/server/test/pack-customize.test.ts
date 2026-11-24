@@ -412,7 +412,7 @@ describe('the real bundled folder', () => {
       const mods = await startMods({ dir: path.join(root, '.reins'), env: {} });
       try {
         expect(mods.problems).toEqual([]);
-        expect(mods.mods.map((m) => m.id)).toContain('claude-code-cli');
+        expect(mods.mods.map((m) => m.id)).toContain('anthropic-messages');
         const pack = packMods(BUNDLED_MODS);
         const kinds = pack.flatMap((p) => ((p.manifest as { provides?: { kinds?: string[] } }).provides?.kinds ?? []));
         for (const k of kinds) expect(NODES.has(k)).toBe(true);

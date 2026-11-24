@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +15,12 @@ const SOON_MS = 5 * 60_000;
 /** A token another process wrote is adopted only if it has more than this left. */
 const ADOPT_MS = 60_000;
 const DEAD = /invalid_grant|invalid_token|refresh_token_reused/;
+
+/** A path that names a file outside the Reins folder: `~/...` or an absolute one. Any other path is a login made in Reins. */
+export const FAR_PATH = /^(~\/|\/|[A-Za-z]:[\\/])/;
+/** Where the logins made in Reins live. The one place a relative `path` is resolved. */
+export const ownDir = (home: string) => path.join(home, 'logins');
+export const isOwn = (login: LoginSpec) => !FAR_PATH.test(login.path);
 
 /** The login file as a path: `~` expanded, the folder replaced by `dir` (the value of `dirEnv`) when given, symlinks resolved so a link is written through. */
 export function loginPath(login: LoginSpec, dir: string | undefined): string {
@@ -44,6 +51,11 @@ const kept = new Map<string, Pair>(); // a refreshed pair that could not be writ
 const dead = new Map<string, string>(); // path to the stamp of the file when its grant was found dead
 const inflight = new Map<string, Promise<void>>();
 const told = new Set<string>(); // paths whose save failure was already said
+
+/** The login reads as missing until its file is rewritten: its grant is dead (a refresh was refused, or the API answered 401 to its token). */
+export function markDead(login: LoginSpec, dir: string | undefined): void {
+  dead.set(loginPath(login, dir), loginStamp(login, dir));
+}
 
 /** The pair to use: the one held after a failed write unless the file has a newer one; nothing when the login is dead and the file has not changed since. */
 export function readLogin(login: LoginSpec, dir: string | undefined): Pair | undefined {
@@ -134,8 +146,8 @@ export function freshen(login: LoginSpec, label: string, o: FreshenOptions = {})
     const text = res.status === 400 || res.status === 401 ? await res.text().catch(() => '') : '';
     if (DEAD.test(text)) {
       if (adopt(held)) return;
-      dead.set(file, loginStamp(login, o.dir));
-      throw new Error(`Your ${label} login has ended. Log in again in the app it came from, or set the key by hand.`);
+      markDead(login, o.dir);
+      throw new Error(`Your ${label} login has ended. Log in again: Settings > Providers, or reins login.`);
     }
     if (stillValid) return;
     throw new Error(`Could not refresh your ${label} login (status ${res.status}). Try again.`);
@@ -144,4 +156,64 @@ export function freshen(login: LoginSpec, label: string, o: FreshenOptions = {})
   const p = Promise.resolve().then(work).finally(() => inflight.delete(file));
   inflight.set(file, p);
   return p;
+}
+
+/** What `endLogin` needs from `beginLogin`: kept by the caller until the person pastes the code. */
+export interface PendingLogin { verifier: string; state: string }
+
+/** The first half of a login made in Reins (OAuth with PKCE): the address to open, and the secrets to keep until the code comes back. */
+export function beginLogin(login: LoginSpec): PendingLogin & { url: string } {
+  const a = login.authorize;
+  if (!a) throw new Error('This provider cannot log in from Reins.');
+  const verifier = randomBytes(32).toString('base64url');
+  const state = randomBytes(24).toString('base64url');
+  const u = new URL(a.url);
+  const q = {
+    ...a.query, client_id: login.refresh.clientId, response_type: 'code', redirect_uri: a.redirect, scope: a.scope,
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', state,
+  };
+  for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
+  return { url: u.href, verifier, state };
+}
+
+/**
+ * The second half: the person pastes `code#state` from the page. The state must be the one `beginLogin` made; the code is traded for a pair at the
+ * token address (JSON, unlike the form of a refresh) and written under `at` in the Reins folder. A refresh of the old grant still in flight
+ * is awaited first, so its late write cannot cover the new login. Throws plain words.
+ */
+export async function endLogin(login: LoginSpec, home: string, pasted: string, pending: PendingLogin, o: { fetch?: typeof fetch; now?: () => number } = {}): Promise<void> {
+  const a = login.authorize;
+  if (!a) throw new Error('This provider cannot log in from Reins.');
+  const text = pasted.trim();
+  const cut = text.indexOf('#');
+  const code = cut < 0 ? text : text.slice(0, cut);
+  if (code === '' || cut < 0 || text.slice(cut + 1) !== pending.state) throw new Error('That code is from another login. Press Log in again.');
+  let res: Response;
+  try {
+    res = await (o.fetch ?? fetch)(login.refresh.url, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+      headers: { 'content-type': 'application/json', 'user-agent': 'axios/1.7.9' },
+      body: JSON.stringify({ grant_type: 'authorization_code', client_id: login.refresh.clientId, code, state: pending.state, redirect_uri: a.redirect, code_verifier: pending.verifier }),
+    });
+  } catch {
+    throw new Error('Could not reach the server to log in. Try again.');
+  }
+  const t = (res.status === 200 ? await res.json().catch(() => ({})) : {}) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown };
+  if (typeof t.access_token !== 'string' || t.access_token === '' || typeof t.refresh_token !== 'string' || t.refresh_token === '') {
+    throw new Error(`That code was not accepted (status ${res.status}). Press Log in again.`);
+  }
+  const dir = ownDir(home);
+  const file = loginPath(login, dir);
+  await inflight.get(file)?.catch(() => undefined);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, '', { mode: 0o600, flag: 'a' }); // replaceFile keeps the mode of the file it replaces: a new one starts private
+  replaceFile(file, JSON.stringify({
+    [login.at]: {
+      accessToken: t.access_token, refreshToken: t.refresh_token,
+      expiresAt: (o.now ?? Date.now)() + (typeof t.expires_in === 'number' ? t.expires_in : 3600) * 1000,
+      scopes: typeof t.scope === 'string' ? t.scope.split(' ').filter(Boolean) : [],
+    },
+  }));
 }

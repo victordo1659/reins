@@ -6,10 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
-import { FAKE_CLAUDE } from './helpers.js';
 import { cleanup, idleMachine, PROBE, request, tmpDir } from './http-helpers.js';
 import { knowlWorld } from './knowl-env.js';
 
@@ -42,8 +40,7 @@ describe.skipIf(skip)('W9 shots', () => {
     store = openStore(':memory:');
     srv = await startServer({
       store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine, memory: 'mods', env: world.env,
-      makeEngine: ({ model, effort, onApprove, onLive }) =>
-        claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), onApprove, onLive }),
+      makeEngine: () => { throw new Error('this shot starts no engine'); },
     });
     const made = await request(srv, 'POST', '/api/sessions', { body: { cwd: repo } });
     expect(made.status).toBe(200);

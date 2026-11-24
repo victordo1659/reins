@@ -49,7 +49,7 @@ describe.skipIf(skip)('W4 D2 the suggested playbooks by keyboard', () => {
       const r = await fetch(new URL(url, srv!.url), { method, headers: { Authorization: `Bearer ${srv!.token}`, 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       return { status: r.status, json: await r.json() as any };
     };
-    const made = await call('POST', '/api/sessions', { cwd: folder, engine: 'claude-code' });
+    const made = await call('POST', '/api/sessions', { cwd: folder, engine: 'claude-sub' });
     expect(made.status).toBe(200);
     const sessionId = made.json.id as string;
     store.createRun({ id: 'r1', workflowPath: path.join(home, 'runs', 'r1.reins.md'), cwd: folder });

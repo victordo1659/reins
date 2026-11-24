@@ -36,7 +36,7 @@ describe('the CLI output', () => {
   it('a known key with hidden characters inside a printed path is hidden, not written out', async () => {
     fs.mkdirSync(path.join(tmp, '.reins', 'mods', 'keyed'), { recursive: true });
     fs.writeFileSync(path.join(tmp, '.reins', 'mods', 'keyed', 'mod.json'), JSON.stringify({
-      reins: 1, id: 'keyed', kind: 'provider', version: '1.0.0', label: 'Keyed', protocol: 'claude-code-cli', baseUrl: 'https://example.com',
+      reins: 1, id: 'keyed', kind: 'provider', version: '1.0.0', label: 'Keyed', protocol: 'anthropic-messages', baseUrl: 'https://example.com',
       auth: { style: 'bearer', keyEnv: ['X_API_KEY'] }, defaultModel: 'm', models: [{ id: 'm' }],
     }));
     const file = path.join(tmp, `${KEY}.reins.md`);
@@ -86,8 +86,8 @@ describe('the app: the logged question', () => {
   it('the prompt and the detail of an approval hide the key and hold no raw hidden character', async () => {
     const store = openStore(':memory:');
     const t = testEngine([{ tools: [{ tool: 'Bash', input: { command: `echo ${KEY}` }, approve: true }] }]);
-    const row = store.createSession({ id: 's1', cwd: tmp, engine: 'claude-code' });
-    const s = openSession({ store, makeEngine: t.makeEngine, folderTrust: t.folderTrust, dir: tmp, redactor: redactor(tmp) }, row, true);
+    const row = store.createSession({ id: 's1', cwd: tmp, engine: 'claude-sub' });
+    const s = openSession({ store, makeEngine: t.makeEngine, dir: tmp, redactor: redactor(tmp) }, row, true);
     s.message('go');
     for (let i = 0; i < 600 && !store.readLog('s1').some((r) => r.type === 'question'); i++) await new Promise((r) => setTimeout(r, 5));
     const q = store.readLog('s1').find((r) => r.type === 'question')!.data as Question;

@@ -52,7 +52,7 @@ describe.skipIf(!bundledEntry)('the server over the bundled memory backend, real
     try {
     const api = (method: 'GET' | 'POST', url: string, body?: unknown) => request(srv, method, url, body === undefined ? {} : { body });
     const session = async (cwd: string) => {
-      const r = await api('POST', '/api/sessions', { cwd, engine: 'claude-code' });
+      const r = await api('POST', '/api/sessions', { cwd, engine: 'claude-sub' });
       expect(r.status, r.text).toBe(200);
       return r.json.id as string;
     };

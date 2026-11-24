@@ -4,7 +4,6 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { RunEventRecord, RunSnapshot } from '@reins/core';
 import type { AutoCall, Draft, DraftBody, DraftBy, DraftState, LedgerBy, LedgerRow, Preference, StoreKey, UsageRow } from './growth-types.js';
-import { renamedProviders } from './mods/retired.js';
 import type { Redactor } from './secrets.js';
 
 export const defaultStorePath = () => path.join(os.homedir(), '.reins', 'reins.db');
@@ -302,17 +301,6 @@ export function openStore(file: string) {
   const hasCol = (table: string, col: string) => (db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col);
   for (const [table, col, type] of [['memory_ledger', 'from_session', 'text'], ['memory_ledger', 'from_seq', 'integer'], ['memory_ledger', 'replaced', 'text'], ['memory_ledger', 'what', 'text'], ['preferences', 'by', 'text']]) {
     if (!hasCol(table, col)) db.exec(`alter table ${table} add column "${col}" ${type}`);
-  }
-  // P: a provider whose id changed keeps its sessions (their CLI session ids resume as before). `sessions.engine` is the only column that holds a
-  // provider id. One transaction for all renames; a second open finds nothing to change.
-  const rename = db.prepare('update sessions set engine = ? where engine = ?');
-  db.exec('begin');
-  try {
-    for (const [from, to] of Object.entries(renamedProviders)) rename.run(to, from);
-    db.exec('commit');
-  } catch (e) {
-    db.exec('rollback');
-    throw e;
   }
   const insRun = db.prepare('insert into runs (id, workflow_path, cwd, created_at) values (?, ?, ?, ?)');
   const insEvent = db.prepare('insert into events (run_id, id, ts, type, data) values (?, ?, ?, ?, ?)');

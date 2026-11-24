@@ -68,7 +68,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
       return { ok: r.ok, json: await r.json() as any };
     };
     const make = async (cwd: string, title: string) => {
-      const r = await api('POST', '/api/sessions', { cwd, engine: 'claude-code' });
+      const r = await api('POST', '/api/sessions', { cwd, engine: 'claude-sub' });
       expect(r.ok).toBe(true);
       await api('POST', `/api/sessions/${r.json.id}/settings`, { title });
       return r.json.id as string;

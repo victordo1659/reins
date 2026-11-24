@@ -3,12 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createStreamParser } from '../src/mods/claude-code-cli/stream.js';
 import { openSession } from '../src/session.js';
 import { openStore } from '../src/store.js';
 import { testEngine, type TestTurn } from './test-engine.js';
 import { usePack } from './pack-helper.js';
-import { boot, cleanup } from './http-helpers.js';
+import { bootLoop, cleanup } from './http-helpers.js';
 
 usePack();
 
@@ -20,8 +19,8 @@ function setup(script: TestTurn[]) {
   const store = openStore(':memory:');
   const t = testEngine(script);
   const cwd = tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
-  const s = openSession({ store, makeEngine: t.makeEngine, folderTrust: t.folderTrust, dir: tmp() }, row, true);
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
+  const s = openSession({ store, makeEngine: t.makeEngine, dir: tmp() }, row, true);
   const data = (type: string) => store.readLog('s1').filter((r) => r.type === type).map((r) => r.data as any);
   return { store, t, s, cwd, data };
 }
@@ -57,26 +56,16 @@ describe('agent_edit names its call and track', () => {
     await x.s.shutdown();
   });
 
-  it('through boot with fake-claude, agent_edit.call equals the engine tool_result id', async () => {
-    const w = await boot([{ fixture: 'claude-2.1.281-approval-allow-hold.jsonl', turn: 0 }]);
+  it('through the loop, agent_edit.call equals the engine tool_result id', async () => {
+    const w = await bootLoop([{ tools: [{ name: 'Read', input: { file_path: 'src/upload.mjs' } }, { name: 'Edit', input: { file_path: 'src/upload.mjs', old_string: 'flakyPut()', new_string: 'retry(flakyPut)' } }], text: 'done' }]);
     fs.mkdirSync(path.join(w.cwd, 'src'));
     fs.writeFileSync(path.join(w.cwd, 'src', 'upload.mjs'), 'export function upload() { return flakyPut(); }\n');
-    const id = await w.session();
+    const id = await w.session({ autoApprove: true });
     await w.say(id, 'add retries');
     await w.settled(id, 1);
     const call = (w.rows(id, 'agent_edit')[0]!.data as { call?: string }).call;
     expect(call).toEqual(expect.any(String));
     const results = w.rows(id, 'engine').map((r) => r.data as { type: string; id?: string }).filter((d) => d.type === 'tool_result');
     expect(results.map((d) => d.id)).toContain(call);
-  });
-
-  it('a recorded approval denial is a tool_result with error and the id of its call (real stream rows)', () => {
-    const lines = fs.readFileSync(path.resolve(__dirname, '../../../spike/fixtures/claude-2.1.281-approval-deny.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-    const parse = createStreamParser();
-    const ev = lines.flatMap((m) => parse(m).events) as Array<{ type: string; tool?: string; id?: string; error?: true }>;
-    const call = ev.find((e) => e.type === 'tool_call' && e.tool === 'Edit')!;
-    const back = ev.find((e) => e.type === 'tool_result' && e.tool === 'Edit')!;
-    expect(call.id).toEqual(expect.any(String));
-    expect(back).toMatchObject({ id: call.id, error: true });
   });
 });

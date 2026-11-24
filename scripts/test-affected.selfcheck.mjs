@@ -41,9 +41,9 @@ try {
   const m1 = fps();
   assert.notEqual(m1['y.test.ts'], m0['y.test.ts'], 'a server mod changes core tests (the setup loads every mod)');
   assert.notEqual(m1['scan.test.ts'], m0['scan.test.ts'], 'a test that walks directories sees an example change');
-  put('packages/server/test/fake-claude.mjs', 'a');
+  put('packages/server/test/helper.mjs', 'a');
   const m2 = fps();
-  put('packages/server/test/fake-claude.mjs', 'b');
+  put('packages/server/test/helper.mjs', 'b');
   assert.notEqual(fps()['y.test.ts'], m2['y.test.ts'], 'a helper script referenced by URL counts');
   // vitest json: a retried-then-passed test is `passed` with failureMessages from the failed attempts
   const t = (name, status, failureMessages = []) => ({ name: join(root, name), status, assertionResults: [{ status, failureMessages }] });

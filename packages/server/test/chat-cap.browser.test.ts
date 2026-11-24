@@ -50,7 +50,7 @@ describe.skipIf(skip)('the per-chat limit in the app (W12)', () => {
     const auth = { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' };
     const api = async (p: string) => (await fetch(new URL(p, srv.url), { headers: auth })).json() as Promise<any>;
     const post = (p: string, body: unknown) => fetch(new URL(p, srv.url), { method: 'POST', headers: auth, body: JSON.stringify(body) });
-    const made = await post('/api/sessions', { cwd: fs.mkdtempSync(path.join(os.tmpdir(), 'reins-chatcap-w-')), engine: 'claude-code' });
+    const made = await post('/api/sessions', { cwd: fs.mkdtempSync(path.join(os.tmpdir(), 'reins-chatcap-w-')), engine: 'claude-sub' });
     expect(made.ok).toBe(true);
     const id = (await made.json() as { id: string }).id;
     const page: Page = await (await browser.newContext({ viewport: { width: 900, height: 700 } })).newPage();

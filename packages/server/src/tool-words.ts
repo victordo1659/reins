@@ -4,7 +4,6 @@ export interface WordSources {
   protocolWords(provider: string): Record<string, string> | undefined;
   loopText(tool: string): string | undefined;
   loopWords(tool: string): string | undefined;
-  served(server: string, bare: string): string | undefined;
 }
 
 const CUT = 120;
@@ -50,10 +49,8 @@ export function toolWords(src: WordSources, provider: string, tool: string, inpu
     const more = [...table.matchAll(/\{(\w+)\}/g)].reduce((n, m) => n + (typeof f[m[1]!] === 'string' ? piece(f[m[1]!] as string, o.redact).more : 0), 0);
     return { text: fillWords(table, input, o.redact), more };
   }
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
-  const lead = src.loopText(tool) ?? (mcp ? src.served(mcp[1]!, mcp[2]!) : undefined);
+  const lead = src.loopText(tool);
   const d = detail(input, o.redact);
-  const head = lead !== undefined ? firstSentence(lead)
-    : mcp ? `Use the tool ${mcp[2]} from ${mcp[1]}` : `Use the tool ${tool}`;
+  const head = lead !== undefined ? firstSentence(lead) : `Use the tool ${tool}`;
   return { text: d.text ? `${head}: ${d.text}` : head, more: d.more };
 }

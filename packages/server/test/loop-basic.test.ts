@@ -124,9 +124,9 @@ describe('missing key (8.2)', () => {
     expect(await r.engine.probe()).toMatchObject({ installed: true, loggedIn: false, problems: [] });
   });
 
-  it('a manifest with no env name says "a key"', async () => {
+  it('a manifest with no env name just says to add a key', async () => {
     const r = await make('openai-chat', { noKey: true, manifest: { auth: { style: 'bearer', keyEnv: [] } } });
-    await expect((await r.open()).turn('hi')).rejects.toThrow('Fake has no key. Set a key, or add a key in Settings > Providers.');
+    await expect((await r.open()).turn('hi')).rejects.toThrow('Fake has no key. Add a key in Settings > Providers.');
   });
 
   it('a keyless provider works with no key, and probe makes no request', async () => {
@@ -299,7 +299,7 @@ describe('security', () => {
 });
 
 describe('engine registration (3.2)', () => {
-  it('a wire protocol gets the loop; the Claude CLI keeps its engine; consent is asked, not assumed', async () => {
+  it('a wire protocol gets the loop; consent is asked, not assumed', async () => {
     const home = tempHome();
     try {
       home.writeMod('fakeprov', {
@@ -312,7 +312,6 @@ describe('engine registration (3.2)', () => {
         const make = makeEngineFrom(mods, host);
         const o = { onApprove: async () => ({ behavior: 'allow' as const }), onLive: () => {} };
         expect(make({ provider: 'fakeprov', ...o }).id).toBe('fakeprov');
-        expect(make({ provider: 'claude-code', ...o }).id).toBe('claude');
         expect(await probeFrom(mods, 'fakeprov', host)).toMatchObject({ installed: true, loggedIn: false, problems: [] });
         setKey(home.home, 'fakeprov', KEY);
         expect(await probeFrom(mods, 'fakeprov', host)).toMatchObject({ loggedIn: true });

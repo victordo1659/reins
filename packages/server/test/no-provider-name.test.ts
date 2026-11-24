@@ -51,19 +51,9 @@ function hit(line: string, names: string[]): string | undefined {
 // Exact text per line; a stale entry fails.
 const ALLOW: Array<{ file: string; text: string; reason: string }> = [
   {
-    file: 'packages/app/src/firstRunCards.ts',
-    text: "export const BUILT_IN_LINE = 'Claude Code is built in and ready if it is installed.';",
-    reason: 'the fixed sentence of spec 7.3 on the first-run screen names the built-in program; no card or id of it is in the app',
-  },
-  {
     file: 'packages/server/src/approve-fence.ts',
     text: "const PROTECTED = new Set(['.claude', '.git', '.mcp.json']);",
     reason: 'M7: folder names the fence never auto-approves a path through (a CLI settings folder can grant permissions); a folder name, not a provider',
-  },
-  {
-    file: 'packages/server/src/parallel-run.ts',
-    text: "// Instruction files that git ignores but an agent needs. Not .claude/ or .mcp.json: they would raise a folder-trust question per worktree.",
-    reason: 'M8: a comment naming the CLI settings folder that is deliberately not copied into a task worktree; a folder name, not a provider',
   },
   {
     file: 'packages/server/src/parallel-run.ts',

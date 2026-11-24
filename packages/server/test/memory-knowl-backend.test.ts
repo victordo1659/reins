@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enumOf } from '../src/mods/memory-knowl/client.js';
-import activate, { knowlBackend, ownKnowlHooks, WARM_QUERY } from '../src/mods/memory-knowl/index.js';
+import activate, { knowlBackend, WARM_QUERY } from '../src/mods/memory-knowl/index.js';
 import type { MemoryBackend, MemoryHost } from '../src/mods/types.js';
 import { PACK_DIR, packMods } from '../../core/test/pack.js';
 import { checkReal } from './knowl-env.js';
@@ -444,43 +444,12 @@ describe('9b pack, feedback, hidden rows', () => {
   });
 });
 
-describe('10 ownKnowlHooks', () => {
-  const dir = (files: Record<string, unknown>) => {
-    const root = tmp();
-    for (const [f, v] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
-      fs.writeFileSync(path.join(root, f), typeof v === 'string' ? v : JSON.stringify(v));
-    }
-    return root;
-  };
-  const hooks = (h: unknown) => ({ hooks: { PreToolUse: [{ matcher: '', hooks: [h] }] } });
-  it('sees a command hook, an mcp_tool hook of the host, and a server named for the memory program', () => {
-    expect(ownKnowlHooks(dir({ '.claude/settings.json': hooks({ type: 'command', command: 'knowl agent-hook claude PreToolUse --json' }) }))).toBe(true);
-    expect(ownKnowlHooks(dir({ '.claude/settings.local.json': hooks({ type: 'mcp_tool', server: 'knowl', tool: 'knowl_hook', input: { host: 'claude' } }) }))).toBe(true);
-    expect(ownKnowlHooks(dir({ '.mcp.json': { mcpServers: { knowl: { command: 'knowl' } } } }))).toBe(true);
-  });
-  it("is false for the user's other hooks, an unrelated server, nothing, or a broken file", () => {
-    expect(ownKnowlHooks(dir({ '.claude/settings.json': hooks({ type: 'mcp_tool', server: 'knowl', tool: 'knowl_other', input: { host: 'claude' } }) }))).toBe(false);
-    expect(ownKnowlHooks(dir({ '.mcp.json': { mcpServers: { other: {} } } }))).toBe(false);
-    expect(ownKnowlHooks(dir({}))).toBe(false);
-    expect(ownKnowlHooks(dir({ '.claude/settings.json': '{ not json' }))).toBe(false);
-  });
-  it('sets skipStanding on the health of that project and on no other', async () => {
-    const w = world();
-    const own = project();
-    fs.writeFileSync(path.join(own, '.mcp.json'), JSON.stringify({ mcpServers: { knowl: {} } }));
-    expect((await ready(w, own)).skipStanding).toBe(true);
-    expect((await w.backend.health({ cwd: own })).skipStanding).toBe(true);
-    expect((await ready(w, project())).skipStanding).toBeUndefined();
-  });
-});
-
 describe('11 settings and the program path', () => {
-  it('lists the four settings with their types, defaults and words', () => {
+  it('lists the three settings with their types, defaults and words; there is no hooks setting and the off choice says Off', () => {
     const b = world().backend;
-    expect(b.settings.map((s) => [s.key, s.type, s.default])).toEqual([['program', 'path', ''], ['hooks', 'choice', 'reins'], ['tools', 'choice', 'all'], ['embeddings', 'boolean', false]]);
+    expect(b.settings.map((s) => [s.key, s.type, s.default])).toEqual([['program', 'path', ''], ['tools', 'choice', 'all'], ['embeddings', 'boolean', false]]);
     expect(b.settings.find((s) => s.key === 'embeddings')!.shownWith).toBe('program');
-    expect(b.settings.find((s) => s.key === 'hooks')!.choices!.map((c) => c.value)).toEqual(['reins', 'leave']);
+    expect(b.settings.find((s) => s.key === 'tools')!.choices!.map((c) => c.label)).toEqual(['All tools', 'Off']);
     expect(b.settings.find((s) => s.key === 'tools')!.choices!.map((c) => c.value)).toEqual(['all', 'off']);
     expect(b.settings.find((s) => s.key === 'embeddings')!.words).toBe('Let your Knowl download its search model (about 53 MB from huggingface.co).');
   });
@@ -495,7 +464,6 @@ describe('11 settings and the program path', () => {
     expect(b.check('program', program({ name: 'left-pad' }))).toBeTruthy();
     expect(b.check('program', path.join(tmp(), 'x'.repeat(400), 'dist', 'index.js'))).toBeTruthy();
     expect(b.check('program', path.join(tmp(), 'missing', 'dist', 'index.js'))).toBeTruthy();
-    expect(b.check('hooks', 'reins')).toBeUndefined();
   });
   it('a set program is the one spawned; embeddings on lifts the model download guard only then', async () => {
     const p = program();
@@ -521,16 +489,16 @@ describe('11 settings and the program path', () => {
     w.backend.configure({ program: program() }, LIMITS);
     await vi.waitFor(() => expect(w.spawns[0]!.closed).toBe(true));
   });
-  it('settingsLines names the program in use and the licence; a project with its own hooks says so', async () => {
+  it('settingsLines names the program in use and the licence, and speaks of apps, not Claude sessions', async () => {
     const w = world();
     const lines = (await w.backend.settingsLines()).map((l) => l.text);
     expect(lines[0]).toMatch(/^Knowl used by Reins: bundled \d+\.\d+\.\d+/);
     expect(lines).toContain('Knowl is open source under Apache-2.0.');
     expect(lines.some((l) => /npm i -g @dat999zx\/knowl/.test(l) && l.includes('>=5.28.1 <6.0.0'))).toBe(true);
+    expect(lines.some((l) => l.includes('close the apps that use it') && !l.includes('Claude sessions'))).toBe(true);
     const own = project();
     fs.writeFileSync(path.join(own, '.mcp.json'), JSON.stringify({ mcpServers: { knowl: {} } }));
-    expect((await w.backend.settingsLines({ cwd: own })).map((l) => l.text)).toContain('This project has its own Knowl hooks; they use the knowl on your PATH and add their own memory text.');
-    expect((await w.backend.settingsLines({ cwd: project() })).map((l) => l.text).some((l) => l.startsWith('This project has its own'))).toBe(false);
+    expect((await w.backend.settingsLines({ cwd: own })).map((l) => l.text).some((l) => l.startsWith('This project has its own'))).toBe(false);
     const p = program({ version: '5.29.0' });
     w.backend.configure({ program: p }, LIMITS);
     expect((await w.backend.settingsLines()).map((l) => l.text)[0]).toBe(`Knowl used by Reins: installed 5.29.0 at ${p}`);
@@ -549,12 +517,12 @@ describe('12 packaging facts and actions', () => {
   it('the memory mod is not a pack mod', () => {
     expect(packMods(PACK_DIR).map((m) => m.id)).not.toContain('memory-knowl');
   });
-  it('writeTools are the write names and their Claude form', () => {
+  it('writeTools are the write names and nothing else', () => {
     const mod = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../src/mods/memory-knowl/mod.json', import.meta.url)), 'utf8')).knowl.write as string[];
     const got = world().backend.writeTools;
-    expect(got).toEqual(mod.flatMap((n) => [n, `mcp__knowl__${n}`]));
+    expect(got).toEqual(mod);
     expect(got).toContain('knowl_store');
-    expect(got).toContain('mcp__knowl__knowl_decide');
+    expect(got.some((n) => n.startsWith('mcp__'))).toBe(false);
   });
   it('lists the six actions', () => {
     expect(world().backend.actions().map((a) => a.id)).toEqual(['check', 'backup', 'restart', 'find', 'bundled', 'license']);

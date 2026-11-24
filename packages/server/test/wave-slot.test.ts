@@ -6,12 +6,13 @@ import path from 'node:path';
 import { doingWords } from '../src/parallel-wave.js';
 import type { ParallelJob } from '../src/parallel-run.js';
 import { until } from './helpers.js';
-import { askedQuestion, boot, cleanup, type World } from './http-helpers.js';
+import { askedQuestion, bootLoop, cleanup } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURNS = { text: 'REINS: done' };
+type World = Awaited<ReturnType<typeof bootLoop>>;
 const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n';
 const PLAY = `${FRONT}## phase go\n> do it\n`;
 const NODE = `"${process.execPath}"`;
@@ -77,7 +78,7 @@ async function finish(w: World, id: string, name: string, edit?: [string, string
 
 describe('the getting-ready note', () => {
   it('no waiting note when a slot is free', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     const id = await begin(w, R, spec(R, [{ name: 'A', files: ['a.txt'] }]));
@@ -88,7 +89,7 @@ describe('the getting-ready note', () => {
   });
 
   it('stop during a held catch-up install still stops the task before it starts', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     fs.writeFileSync(`${R.hold}.inst`, '');

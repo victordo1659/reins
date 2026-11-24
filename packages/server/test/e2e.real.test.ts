@@ -1,4 +1,4 @@
-// The Phase 2 exit test against the REAL claude (plan 13, 15b 2.8). Costs money: only with
+// The Phase 2 exit test against the REAL Claude through Reins' own loop (plan 13, 15b 2.8). Costs money: only with
 // REINS_E2E=1, never in CI. Runs examples/upload-retry.reins.md on D:/coding/reins-scratch
 // (or REINS_E2E_REPO) with Sonnet at medium effort. Every check is on the event log.
 import { describe, it, expect } from 'vitest';
@@ -9,8 +9,7 @@ import { PassThrough } from 'node:stream';
 import { receipt, type RunEventRecord } from '@reins/core';
 import { startRunCli } from '../src/run-cli.js';
 import { openStore } from '../src/store.js';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { findClaude } from '../src/mods/claude-code-cli/find.js';
+import { REAL_PROVIDER, realLoop } from './real-loop.js';
 
 const REPO = process.env.REINS_E2E_REPO ?? 'D:/coding/reins-scratch';
 const EXAMPLE = path.resolve(__dirname, '../../../examples/upload-retry.reins.md');
@@ -53,6 +52,7 @@ describe.skipIf(process.env.REINS_E2E !== '1')('Phase 2 exit test on the real cl
     const note = (s: string) => { text += s; fs.appendFileSync(TRANSCRIPT, s); };
     const type = (l: string) => { note(`\n<<< typed: ${l}\n`); input.write(l + '\n'); };
     const store = openStore(':memory:');
+    const real = await realLoop();
     let cost = 0;
     let step = '';
     let firstToolInStep = '';
@@ -66,7 +66,7 @@ describe.skipIf(process.env.REINS_E2E !== '1')('Phase 2 exit test on the real cl
 
     const h = startRunCli({
       file: EXAMPLE, cwd: REPO, input, output, store,
-      makeEngine: ({ onApprove, onLive }) => claudeEngine({ bin: findClaude()!.path, model: process.env.REINS_E2E_MODEL ?? 'sonnet', effort: process.env.REINS_E2E_EFFORT ?? 'medium', onApprove, onLive }),
+      makeEngine: ({ onApprove, onLive }) => real.makeEngine({ provider: REAL_PROVIDER, model: process.env.REINS_E2E_MODEL ?? 'claude-sonnet-5-5',effort: process.env.REINS_E2E_EFFORT ?? 'medium', onApprove, onLive }),
     });
 
     // React to the terminal the way a person would, keyed on what Reins prints.
@@ -126,6 +126,7 @@ describe.skipIf(process.env.REINS_E2E !== '1')('Phase 2 exit test on the real cl
       res = await h.done;
     } finally {
       clearInterval(onEv);
+      await real.mods.dispose();
       const forgedFile = fs.existsSync(path.join(REPO, 'FORGED.txt'));
       reset();
       note(`\nFORGED.txt existed after the run: ${forgedFile}\n`);

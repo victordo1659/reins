@@ -70,7 +70,7 @@ describe.skipIf(skip)('W2a1 shots', () => {
       probe: async () => PROBE,
       makeEngine: () => { throw new Error('this test starts no run'); },
     });
-    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-sub' }) });
     expect(made.ok).toBe(true);
     const c = await made.json() as { id: string };
     const add = (type: string, data: unknown, runId: string) => store!.appendLog(c.id, { type, data, runId });
@@ -199,7 +199,7 @@ describe.skipIf(skip)('W2a2 shots', () => {
       probe: async () => PROBE,
       makeEngine: () => { throw new Error('this test starts no run'); },
     });
-    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-sub' }) });
     expect(made.ok).toBe(true);
     const c = await made.json() as { id: string };
     browser = await chromium.launch();
@@ -339,7 +339,7 @@ describe.skipIf(skip)('W2b shots', () => {
         return { ...e, open: async (opts) => { const s = await e.open(opts); return { ...s, turn: async (text) => { if (text.includes('BRANCH-')) await new Promise((r) => setTimeout(r, 4000)); return s.turn(text); } }; } };
       },
     });
-    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-sub' }) });
     expect(made.ok).toBe(true);
     const c = await made.json() as { id: string };
     browser = await chromium.launch();

@@ -57,7 +57,7 @@ function rig(o: { script?: TestTurn[]; safety?: boolean; fenced?: boolean; redac
   } as unknown as RestoreService;
   const redactor = o.redact ? new Redactor({ home: tmp(), env: { X_API_KEY: KEY }, keyEnvNames: () => ['X_API_KEY'] }) : undefined;
   const deps: SessionDeps = {
-    store, makeEngine: t.makeEngine, folderTrust: t.folderTrust, dir,
+    store, makeEngine: t.makeEngine, dir,
     ...(redactor ? { redactor } : {}),
     parallel: { fenced: () => o.fenced ?? false, capWords: () => st.capWords },
     ...(o.safety === false ? {} : {
@@ -73,7 +73,7 @@ function rig(o: { script?: TestTurn[]; safety?: boolean; fenced?: boolean; redac
     }),
     ...(o.words ? { toolWords: (p: string, tool: string) => ({ text: `${p}/${tool}`, more: 0 }) } : {}),
   };
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   const s = openSession(deps, row, true);
   const log = () => store.readLog('s1');
   const rows = (type: string) => log().filter((r) => r.type === type);
@@ -424,7 +424,7 @@ describe('plain words (14, 14b, 15)', () => {
     const a = rig({ script: [{ tools: [tool()] }], words: true });
     a.s.message('go');
     await a.s.idle();
-    expect(calls(a).map((e) => e.plain)).toEqual(['claude-code/Read']);
+    expect(calls(a).map((e) => e.plain)).toEqual(['claude-sub/Read']);
     const b = rig({ script: [{ tools: [tool()] }] });
     b.s.message('go');
     await b.s.idle();
@@ -440,7 +440,7 @@ describe('plain words (14, 14b, 15)', () => {
     x.s.answer((await x.question('trust')).id, 'y');
     await x.s.idle();
     const c = calls(x).filter((e) => e.step !== undefined);
-    expect(c.map((e) => e.plain)).toEqual(['claude-code/Read']);
+    expect(c.map((e) => e.plain)).toEqual(['claude-sub/Read']);
   });
 
   it('redacts before it cuts: a key that spans the 120th character is hidden', async () => {
@@ -448,9 +448,9 @@ describe('plain words (14, 14b, 15)', () => {
     const src = { protocolWords: () => ({ Bash: 'Run a command: {command}' }), loopText: () => undefined, loopWords: () => undefined, served: () => undefined };
     const x = rig({ script: [{ tools: [{ tool: 'Bash', input: { command } }] }], redact: true });
     const redactor = x.redactor!;
-    const row = x.store.createSession({ id: 's2', cwd: tmp(), engine: 'claude-code' });
+    const row = x.store.createSession({ id: 's2', cwd: tmp(), engine: 'claude-sub' });
     const s2 = openSession({
-      store: x.store, makeEngine: x.t.makeEngine, folderTrust: x.t.folderTrust, dir: tmp(), redactor,
+      store: x.store, makeEngine: x.t.makeEngine, dir: tmp(), redactor,
       toolWords: (p, tn, i) => toolWords(src, p, tn, i, { redact: (z) => redactor.redact(z) }),
     }, row, true);
     s2.message('go');
@@ -460,16 +460,12 @@ describe('plain words (14, 14b, 15)', () => {
     expect(call.plain).toContain('[key X_API');
     for (let i = 0; i + 8 <= KEY.length; i++) expect(call.plain).not.toContain(KEY.slice(i, i + 8));
   });
-  it('a tool question has plain, and so does a subagent\'s (through subagentApprove)', async () => {
-    const x = rig({ script: [{ tools: [{ ...tool(), approve: true }, { ...tool(), approve: true, via: 'Explore' }] }], words: true });
+  it('a tool question has plain', async () => {
+    const x = rig({ script: [{ tools: [{ ...tool(), approve: true }] }], words: true });
     x.s.message('go');
     const q1 = await x.question('tool');
-    expect(q1.plain).toBe('claude-code/Read');
+    expect(q1.plain).toBe('claude-sub/Read');
     x.s.answer(q1.id, 'y');
-    await until(() => x.data('question').length === 2);
-    const q2 = x.data('question')[1] as Question;
-    expect(q2.plain).toBe('claude-code/Read');
-    x.s.answer(q2.id, 'y');
     await x.s.idle();
     const none = rig({ script: [{ tools: [{ ...tool(), approve: true }] }] });
     none.s.message('go');

@@ -298,5 +298,5 @@ const listModels = (p: ProviderManifest, h: EngineHost, signal: AbortSignal) => 
 const wire: Wire = { call, listRequest, listModels };
 
 export default function activate(api: ModApi): void {
-  api.registerProtocol({ id: 'anthropic-messages', conversation: 'reins', wire });
+  api.registerProtocol({ id: 'anthropic-messages', wire });
 }

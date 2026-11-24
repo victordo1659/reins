@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ToolRequest } from '@reins/core';
-import { DENY_MCP, DENY_OFF } from '../src/approve-fence.js';
+import { DENY_OFF } from '../src/approve-fence.js';
 import type { Question } from '../src/drive.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { openStore } from '../src/store.js';
@@ -31,8 +31,8 @@ function setup(script: TestTurn[] = [], o: { approve?: 'fence'; autoApprove?: bo
   const parallel: NonNullable<SessionDeps['parallel']> = { fenced: () => state.fenced, capWords: () => state.words, approve: () => state.approve };
   let onApprove: ((r: ToolRequest) => Promise<{ behavior: string; message?: string }>) | undefined;
   const makeEngine: SessionDeps['makeEngine'] = (opts) => { onApprove = opts.onApprove as typeof onApprove; return t.makeEngine(opts); };
-  const deps = { store, makeEngine, folderTrust: t.folderTrust, dir, parallel };
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const deps = { store, makeEngine, dir, parallel };
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   if (o.autoApprove) store.updateSession('s1', { autoApprove: true });
   const s = openSession(deps, row, true);
   const log = () => store.readLog('s1');
@@ -63,14 +63,6 @@ describe('the main engine', () => {
     expect(x.data('answer')).toEqual([{ questionId: expect.any(String), answer: 'y', by: 'fence' }, { questionId: expect.any(String), answer: DENY_OFF, by: 'fence' }]);
     expect(x.open('tool')).toEqual([]);
     expect(x.t.decisions).toEqual([{ behavior: 'allow' }, { behavior: 'deny', message: `The user said no: ${DENY_OFF.slice(2)}` }]);
-  });
-
-  it('denies an mcp call with the words and by: fence', async () => {
-    const x = setup([{ tools: [{ tool: 'mcp__knowl__knowl_query', input: { query: 'x' }, approve: true }] }], { approve: 'fence' });
-    x.s.message('go');
-    await x.s.idle();
-    expect(x.data('answer')).toEqual([{ questionId: expect.any(String), answer: DENY_MCP, by: 'fence' }]);
-    expect(x.t.decisions).toEqual([{ behavior: 'deny', message: 'The user said no: MCP tools are off in this fenced parallel run; carry on with the plan and the code.' }]);
   });
 
   it('a request with a reason (its real path is outside) is refused with the off-list words, not a card', async () => {

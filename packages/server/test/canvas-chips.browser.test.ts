@@ -86,7 +86,7 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
       probe: async () => PROBE,
       makeEngine: () => { throw new Error('this test starts no run'); },
     });
-    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-sub' }) });
     expect(made.ok).toBe(true);
     const c = await made.json() as { id: string };
     const add = (type: string, data: unknown) => store!.appendLog(c.id, { type, data, runId: 'run-chips' });
@@ -191,7 +191,7 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
       probe: async () => PROBE,
       makeEngine: () => { throw new Error('this test starts no run'); },
     });
-    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+    const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-sub' }) });
     expect(made.ok).toBe(true);
     const c = await made.json() as { id: string };
     browser = await chromium.launch();

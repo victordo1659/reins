@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { CARDS, CONDS, NODES, Run, checkMode, compileProgram, opOf, parseCond, parseWorkflow, policyOf, printCond, printWorkflow, receipt, turnInstr, validate } from '@reins/core';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { CARDS, CONDS, FakeEngine, NODES, Run, checkMode, compileProgram, opOf, parseCond, parseWorkflow, policyOf, printCond, printWorkflow, receipt, turnInstr, validate } from '@reins/core';
 import { harness } from '../../core/test/m1-harness.js';
 import { kindOf, kindsInOrder } from '../src/mods/kinds.js';
 import { startMods } from '../src/engines.js';
@@ -15,8 +15,6 @@ import { dropCarried, hashFiles, loadMods, readFolder } from '../src/mods/loader
 import type { Carried, LoadedMod, Mods } from '../src/mods/types.js';
 import { startRunCli } from '../src/run-cli.js';
 import { openStore } from '../src/store.js';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
 import { tempHome } from './mods-harness.js';
 import { usePack } from './pack-helper.js';
 
@@ -86,8 +84,9 @@ describe('toy-beep: a block mod, from one folder to `reins run`', () => {
   it('`reins run` prints the block\'s line and the count tail line', async () => {
     installBeep();
     await load();
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-toy-block-'));
+    onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+    const file = path.join(dir, 'w.reins.md');
     fs.writeFileSync(file, text);
     const input = new PassThrough();
     const output = new PassThrough();
@@ -96,8 +95,8 @@ describe('toy-beep: a block mod, from one folder to `reins run`', () => {
     output.on('data', (d: string) => { out += d; });
     const store = openStore(':memory:');
     const res = await startRunCli({
-      file, cwd: f.dir, input, output, store,
-      makeEngine: ({ onApprove, onLive }) => claudeEngine({ bin: FAKE_CLAUDE, onApprove, onLive }),
+      file, cwd: dir, input, output, store,
+      makeEngine: () => new FakeEngine(),
     }).done;
     expect(res.status).toBe('done');
     expect(res.receipt!.counts).toEqual({ beeps: 1 });
@@ -236,7 +235,7 @@ describe('the api registers only what `provides` lists, and a refusal leaves not
     expect(() => api.registerBlock(baseNode())).toThrow(words);
     expect(() => api.registerCondition({ t: 'ping', parse: () => null, print: () => '', judge: 'agent' })).toThrow(words);
     expect(() => api.registerCard({ kind: 'zap' })).toThrow(words);
-    expect(() => api.registerProtocol({ id: 'late', conversation: 'reins', wire: {} })).toThrow(words);
+    expect(() => api.registerProtocol({ id: 'late', wire: {} })).toThrow(words);
     expect(coreNow()).toBe(before);
     expect(api.core.turnInstr).toBe(turnInstr);
   });
@@ -611,7 +610,7 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
   });
 
   it('a live mod (a protocol) is NOT carried: its code runs again and its registration goes with the load', async () => {
-    h.writeMod('wire', { reins: 1, id: 'wire', kind: 'protocol', version: '1.0.0', label: 'Wire', main: 'index.js' }, { 'index.js': code("globalThis.__acts = (globalThis.__acts ?? 0) + 1; api.registerProtocol({ id: 'wire-p', conversation: 'reins', wire: {} });") });
+    h.writeMod('wire', { reins: 1, id: 'wire', kind: 'protocol', version: '1.0.0', label: 'Wire', main: 'index.js' }, { 'index.js': code("globalThis.__acts = (globalThis.__acts ?? 0) + 1; api.registerProtocol({ id: 'wire-p', wire: {} });") });
     trust('wire');
     const mods = await start();
     const first = mods.registry;
@@ -623,7 +622,7 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
   });
 
   it('only startOnly mods are written to the carry map', async () => {
-    h.writeMod('wire', { reins: 1, id: 'wire', kind: 'protocol', version: '1.0.0', label: 'Wire', main: 'index.js' }, { 'index.js': code("api.registerProtocol({ id: 'wire-p', conversation: 'reins', wire: {} });") });
+    h.writeMod('wire', { reins: 1, id: 'wire', kind: 'protocol', version: '1.0.0', label: 'Wire', main: 'index.js' }, { 'index.js': code("api.registerProtocol({ id: 'wire-p', wire: {} });") });
     countedBlock();
     const carry = new Map<string, Carried>();
     loaded.push(await loadMods({ bundledDir: path.join(h.home, 'no-bundled'), userDir: h.modsDir, home: h.home, disabled: new Set(), trusted: () => true, env: {}, carry }));
