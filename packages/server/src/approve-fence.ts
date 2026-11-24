@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { ToolRequest } from '@reins/core';
 import { confine } from './loop/paths.js';
 
-export const DENY_MCP = 'n MCP tools are off in this fenced parallel run; carry on with the plan and the code.';
+export const DENY_AGENT = 'n Reins tools are off in this fenced parallel run; carry on with the plan and the code.';
 /** The owner's rule: a fenced run never waits on a card. A request off the list is refused with these words and the agent carries on. */
 export const DENY_OFF = 'n Not allowed in a fenced parallel run: only the file tools inside the task folder and the test, lint and typecheck commands are. Use the test command and carry on.';
 /** The same for the CLI's --yes on one chat. */
@@ -58,7 +58,6 @@ export function fenceAnswer(r: ToolRequest, cwd: string, home: string): string |
   try {
     if (r.reason !== undefined) return undefined; // Reins asked on purpose (the real path is outside): a human decides
     if (typeof r.tool !== 'string') return undefined;
-    if (r.tool.startsWith('mcp__')) return DENY_MCP;
     const rule = Object.prototype.hasOwnProperty.call(RULES, r.tool) ? RULES[r.tool] : undefined;
     if (!rule || r.input === null || typeof r.input !== 'object') return undefined;
     const input = r.input as Record<string, unknown>;

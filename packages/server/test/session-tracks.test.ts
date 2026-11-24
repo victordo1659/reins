@@ -111,7 +111,7 @@ function setup(plans: Record<string, Plan[]> = {}) {
   const store = openStore(':memory:');
   const l = lab(MARKERS, plans);
   const cwd = tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   const s = openSession({ store, makeEngine: l.makeEngine, dir: tmp() }, row, true);
   closers.push(() => s.close());
   const open = (kind?: string) => openQuestions(store.readLog('s1')).filter((q) => !kind || q.kind === kind);
@@ -244,7 +244,7 @@ function setupT(plans: Record<string, Plan[]> = {}) {
   const l = lab([...MARKERS, 'work-C'], plans);
   const cwd = tmp();
   const dir = tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   const deps: SessionDeps = { store, makeEngine: l.makeEngine, dir };
   const s = openSession(deps, row, true);
   closers.push(() => s.close());
@@ -301,7 +301,7 @@ describe('a track asks like the main run (a pin of what the host already does)',
     const store = openStore(':memory:');
     const t = testEngine(script);
     const cwd = tmp();
-    const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+    const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
     for (const [k, v] of Object.entries(settings)) store.putSetting(k, v);
     const s = openSession({ store, makeEngine: t.makeEngine, dir: tmp() }, row, true);
     closers.push(() => s.close());

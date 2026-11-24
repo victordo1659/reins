@@ -8,8 +8,6 @@ import { fileURLToPath } from 'node:url';
 //  1. In .ts/.tsx: a quoted colour literal (#rgb, #rgba, #rrggbb, #rrggbbaa, rgb(, rgba(, hsl(, oklch() outside an agent-style mod folder. .css theme colours are not hits.
 //  2. A palette value (any case) or the cursor shape of any agent-style manifest anywhere outside its folder (css included); its mod id as a whole quoted literal.
 //  3. A models[].id of any provider manifest as a whole quoted literal outside that provider's folder.
-// Exception to rule 3, by design: 'haiku' at packages/server/src/mods/claude-code-cli/engine.ts (`'--model', 'haiku'`) is the CLI's own alias for its probe, not a
-// manifest id, so rule 3 does not see it. Moving it into the manifest is deferred.
 // Limits: named colours ('red') and strings put together at run time are not seen; .json and .mjs files and desktop/ are not scanned, so a palette in app/src/theme.json goes unseen; the cursor component file of W2 needs its own rule.
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -60,7 +58,7 @@ function hitsIn(text: string, rel: string, lists: Lists = LISTS): Array<{ n: num
     const rules: number[] = [];
     if (code && !inStyle && COLOUR.test(c)) rules.push(1);
     if (lists.styles.some((s) => outside(s.dir) && (s.palette.some((p) => lower.includes(p.toLowerCase())) || (s.shape !== '' && c.includes(s.shape)) || new RegExp(`(['"\`])${esc(s.id)}\\1`).test(c)))) rules.push(2);
-    // An id that several providers list (claude-code and anthropic both have Sonnet) may stand in the folder of any of them.
+    // An id that several providers list (claude-sub and anthropic both have Sonnet) may stand in the folder of any of them.
     if (lists.models.some((x) => new RegExp(`(['"\`])${esc(x.id)}\\1`).test(c) && lists.models.every((y) => y.id !== x.id || outside(y.dir)))) rules.push(3);
     return rules.map((rule) => ({ n: i + 1, rule, text: raw.trim() }));
   });
@@ -98,7 +96,7 @@ describe('no agent look or model id outside the manifest that owns it', () => {
   });
 
   it('the owner folders are quiet', () => {
-    expect(hitsIn("const m = 'claude-opus-5-5';", 'packages/server/src/mods/claude-code/index.ts')).toEqual([]);
+    expect(hitsIn("const m = 'claude-opus-5-5';", 'packages/server/src/mods/claude-sub/index.ts')).toEqual([]);
     expect(hitsIn("const c = '#5b8def';", `${LISTS.styles[0]!.dir}index.ts`)).toEqual([]);
     expect(hitsIn("const m = 'claude-opus-5-5';", 'packages/server/src/mods/anthropic-messages/index.ts').map((h) => h.rule)).toEqual([3]);
   });

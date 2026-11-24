@@ -254,7 +254,7 @@ describe('a user copy of a bundled mod may cover only what the built-in itself p
   });
 
   it('a copy of a protocol mod covers its own protocol, and cannot cover another protocol mod\'s', async () => {
-    const proto = (id: string, tag: string, protocol = id) => `export default function activate(api) { api.registerProtocol({ id: ${JSON.stringify(protocol)}, conversation: 'reins', wire: { call() {}, tag: ${JSON.stringify(tag)} } }); }\n`;
+    const proto = (id: string, tag: string, protocol = id) => `export default function activate(api) { api.registerProtocol({ id: ${JSON.stringify(protocol)}, wire: { call() {}, tag: ${JSON.stringify(tag)} } }); }\n`;
     const man = (id: string) => ({ reins: 1, id, kind: 'protocol', version: '1.0.0', label: id, main: 'index.js' });
     putBundled('pproto', man('pproto'), { 'index.js': proto('pproto', 'built-in') });
     putBundled('pproto2', man('pproto2'), { 'index.js': proto('pproto2', 'built-in-2') });

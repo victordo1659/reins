@@ -36,12 +36,12 @@ function makePack(): string {
 }
 
 describe('which project runs the setup', () => {
-  it('the core project ran it (vitest.config.ts); the server and app projects have none', async () => {
+  it('the core project ran it (vitest.config.ts); the server runs only its env setup and the app has its own', async () => {
     expect((globalThis as unknown as { __packSetup?: string }).__packSetup).toBe(PACK_DIR);
     const config = (await import('../../../vitest.config.js')).default as { test: { projects: Array<{ test: { name: string; setupFiles?: string[] } }> } };
     const setups = Object.fromEntries(config.test.projects.map((p) => [p.test.name, p.test.setupFiles ?? []]));
     expect(setups.core).toEqual(['packages/core/test/setup-pack.ts']);
-    expect(setups.server).toEqual([]);
+    expect(setups.server).toEqual(['packages/server/test/setup-env.ts']);
     expect(setups.app).toEqual(['packages/app/test/setup-kinds.ts']);
   });
 });
@@ -89,7 +89,7 @@ describe('registerPack', () => {
     expect(PACK_DIR.replaceAll('\\', '/')).toMatch(/packages\/server\/src\/mods\/$/);
     expect(fs.existsSync(PACK_DIR)).toBe(true);
     const ids = packMods(PACK_DIR).map((p) => p.id);
-    expect(ids).not.toContain('claude-code-cli'); // a bundled mod that is not in the pack
+    expect(ids).not.toContain('claude-sub'); // a bundled mod that is not in the pack
     for (const p of packMods(PACK_DIR)) {
       for (const k of (p.manifest as { provides?: { kinds?: string[] } }).provides?.kinds ?? []) expect(NODES.has(k)).toBe(true);
     }

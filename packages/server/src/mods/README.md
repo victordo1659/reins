@@ -44,7 +44,7 @@ A protocol mod is a folder with a `mod.json` and one file of code:
 { "reins": 1, "id": "toy-echo", "kind": "protocol", "version": "1.0.0", "label": "Toy echo wire", "main": "index.js" }
 ```
 
-`main` must default-export a function. Reins calls it once with `{ env, registerProtocol }`. It registers a protocol with `conversation: 'reins'` (Reins keeps the history and runs the agent loop; the wire only makes one model call). The other value, `'own'`, is for a program that keeps its own conversation, and is not covered here.
+`main` must default-export a function. Reins calls it once with `{ env, registerProtocol }`. It registers a protocol: an `id` and a `wire`. Reins keeps the history and runs the agent loop; the wire only makes one model call.
 
 The wire has one required method. `call(req, provider, host, signal)` is an async generator of events: `text`, `thinking`, `tool_call` (once, complete, with `args` as JSON text), `usage`, and a last `done`. `host.send` is the only way to reach the network: it adds the key, asks for consent and hides the key in errors. `host.redact` cleans any text you put in an error. A stream that ends before it is complete must throw (it is tried again, and nothing of it is kept). A reply that carried no usage at all yields `{ type: 'usage', usage, unknown: true }`: its cost is then unknown, never 0, and a USD budget stops honestly. The loop cuts a reply over 4 MiB or a call over 30 minutes. A provider's `body` (and a model's, and a reasoning level's) is merged into every request, but it cannot name `model`, `messages`, `tools`, `stream` or `stream_options`: Reins writes those.
 
@@ -88,7 +88,7 @@ const wire = {
 };
 
 export default function activate(api) {
-  api.registerProtocol({ id: 'toy-echo', conversation: 'reins', wire });
+  api.registerProtocol({ id: 'toy-echo', wire });
 }
 ```
 
@@ -119,11 +119,10 @@ The agent in a loop session has file tools (read, write, edit, glob, grep) and a
 
 Do not treat the approval as optional. Read the command before you say yes.
 
-## Things that differ from the CLI program provider
+## Things to know about loop sessions
 
 - Loop sessions (API providers) read `AGENTS.md` from the project folder, not `CLAUDE.md`. They do not read `.claude/` settings either. Put shared rules in `AGENTS.md`.
-- The CLI program provider keeps its own environment. It needs its own login variables, so Reins does not strip them. If you set an API key variable that the program reads, the program uses it and bills that key. The probe warns about it.
-- A conversation with a loop session is a file in `<home>/conversations/`. Switching between two loop providers keeps it. Switching between a loop provider and the CLI program is not allowed in one session.
+- A conversation with a loop session is a file in `<home>/conversations/`. Switching between two providers keeps it.
 
 ## Test a provider with the fake server
 
@@ -165,6 +164,19 @@ await fake.close();
 - An environment variable (the name in `keyEnv`) always works instead, and is the safer choice on a shared machine.
 - Reins hides every known key in what it shows, logs and saves: events, the conversation file, error text, command output and exports. Hiding is a safety net, not a promise: a command you approve can still print a key it finds.
 - Removing a provider keeps its key in `secrets.json`, so installing it again finds it. Clear the key first if you want it gone.
+
+## Logins (bundled providers only)
+
+A bundled provider can use a login instead of a key. `auth.login` is one entry or a list of up to 4. The order Reins reads them in: a key saved in Settings; an entry with `authorize` (a login made in Reins); the `keyEnv` variable; the other entries. The first that gives a token is used.
+
+An entry is `{ "path", "at", "refresh": { "url", "clientId" } }`, with an optional `dirEnv` and `authorize`:
+
+- `path` and `at`: the file, and the object in it that holds `accessToken`, `refreshToken` and `expiresAt`. A path that starts with `~` or is absolute is another program's file: it is read as it is and written back on a refresh. A plain path ending in `.json` (`logins/claude-sub.json`) is a file Reins made, in `<home>`.
+- `refresh`: where an ended token is renewed. The new token is written back to the same file.
+- `dirEnv`: an environment variable that names the folder of the file.
+- `authorize`: `{ "url", "redirect", "scope", "query" }`, on a plain path only and on one entry at most. It lets Reins make the login itself (Settings > Providers > Log in, or `reins login`): the user opens the address, signs in and pastes the code back (PKCE).
+
+When a login has ended, or the provider answers 401, the chat says so with a Log in button and the status bar shows it. Reins never moves to another provider because of it. A user provider mod cannot carry `auth.login`.
 
 ## Block, condition and card mods
 
@@ -247,23 +259,6 @@ Two places use a template. Both use `{...}` placeholders. Neither runs code.
 
 - A data block's `turn`, in the manifest. `{attr}` is replaced by the step's attribute of that name. `{a|b}` uses `a` if the step sets it, and `b` if not. Each name must be in `provides.attrs`. A filled value is one line of at most 1000 characters, and the whole prompt is at most 16 KB. A turn has no formats.
 - A view's `sub` (the small text on the face) and `rows` (feed rows). `{path}` reads a value by dots, such as `{attrs.playbook}`. `{a|b|c}` takes the first one that has text. `{path:usd}` shows dollars, such as `$0.0123`. `{path:count}` shows a number with separators, such as `1,234`. A template that does not parse is shown as its own text. The filler reads only the object's own values, never a getter.
-
-### Lean arguments of a provider
-
-A provider that runs through a program can say which arguments make a small background call. They go in its manifest as `lean`, a list of at most 10 entries:
-
-```json
-"lean": [
-  { "flag": "--strict-mcp-config", "need": true },
-  { "flag": "--tools", "value": "" }
-]
-```
-
-- `flag`: one of `--strict-mcp-config`, `--setting-sources`, `--no-session-persistence`, `--disable-slash-commands`, `--tools`. These only take things away; any other flag is refused.
-- `value`: optional, one line of 0 to 100 characters.
-- `need`: optional, only `true`.
-
-Reins reads the program's help once per program file and skips an entry whose flag is not listed. When an entry with `need: true` is not listed, Reins refuses the call and says so, instead of running a heavier one.
 
 ### Data blocks
 

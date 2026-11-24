@@ -327,34 +327,15 @@ describe('fix and resume counts', () => {
   });
 });
 
-describe('engine.allowTools (W15)', () => {
-  it('is [] by default and takes an array of strings only', () => {
-    const s = SETTINGS['engine.allowTools'];
-    expect(s.default).toEqual([]);
-    for (const good of [[], ['Workflow'], ['a', 'b']]) expect(s.valid(good)).toBe(true);
-    for (const bad of ['Workflow', null, 3, {}, [1], ['a', 2], [null]]) expect(s.valid(bad)).toBe(false);
-  });
-  it('reads back, and a bad stored value reads as the default', () => {
-    const store = openStore(':memory:');
-    store.putSetting('engine.allowTools', ['Workflow']);
-    expect(readSetting(store, 'engine.allowTools')).toEqual(['Workflow']);
-    store.putSetting('engine.allowTools', 'Workflow');
-    expect(readSetting(store, 'engine.allowTools')).toEqual([]);
-    store.close();
-  });
-});
-
-describe('engine.allowTools through the restore settings route (W15)', () => {
+describe('the restore settings route', () => {
   usePack();
   afterEach(cleanup);
-  it('GET has [], PUT takes names and refuses non-arrays and non-string items; an unknown key gets the new words', async () => {
+  it('an old engine.allowTools is not a setting any more: not served, and a PUT of it is refused; an unknown key gets the words', async () => {
     const w = await bootLoop([]);
+    w.store.putSetting('engine.allowTools', ['Workflow']);
     const put = (key: string, value: unknown) => w.api('PUT', '/api/restore/settings', { body: { key, value } });
-    expect((await w.api('GET', '/api/restore/settings')).json['engine.allowTools']).toEqual([]);
-    expect((await put('engine.allowTools', 'Workflow')).status).toBe(400);
-    expect((await put('engine.allowTools', ['a', 2])).status).toBe(400);
-    expect((await put('engine.allowTools', ['Workflow', 'CronList'])).status).toBe(200);
-    expect((await w.api('GET', '/api/restore/settings')).json['engine.allowTools']).toEqual(['Workflow', 'CronList']);
+    expect((await w.api('GET', '/api/restore/settings')).json).not.toHaveProperty('engine.allowTools');
+    expect((await put('engine.allowTools', ['Workflow'])).status).toBe(400);
     const bad = await put('nope', 1);
     expect(bad.status).toBe(400);
     expect(JSON.stringify(bad.json)).toContain('key must be a known setting.');

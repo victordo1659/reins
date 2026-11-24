@@ -27,7 +27,7 @@ function setup(script: TestTurn[], text = WORKFLOW) {
   const store = openStore(':memory:');
   const t = testEngine(script);
   const cwd = tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   const s = openSession({ store, makeEngine: t.makeEngine, dir: tmp() }, row, true);
   const asked = (kind: string) => {
     const l = store.readLog('s1');

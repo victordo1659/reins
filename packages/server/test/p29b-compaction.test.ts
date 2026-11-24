@@ -71,7 +71,7 @@ function scripted(script: TestTurn[], o: { origin?: () => string } = {}) {
     };
   };
   const cwd = tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   store.putSetting('autoCompressAt', 0.5);
   const s = openSession({ store, makeEngine, dir: tmp(), ...(o.origin ? { origin: o.origin } : {}) }, row, true);
   const go = async (usd: string) => {

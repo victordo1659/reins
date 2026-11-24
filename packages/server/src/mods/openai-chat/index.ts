@@ -173,5 +173,5 @@ const listModels = (p: ProviderManifest, h: EngineHost, signal: AbortSignal) => 
 const wire: Wire = { call, listRequest, listModels };
 
 export default function activate(api: ModApi): void {
-  api.registerProtocol({ id: 'openai-chat', conversation: 'reins', wire });
+  api.registerProtocol({ id: 'openai-chat', wire });
 }

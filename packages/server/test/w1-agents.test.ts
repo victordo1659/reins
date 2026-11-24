@@ -35,7 +35,7 @@ function rig(o: Opt = {}) {
   const peers: Record<string, string[]> = {};
   const dir = tmp();
   const open = (sid: string, cwd = tmp(), model?: string) => {
-    const row = store.createSession({ id: sid, cwd, engine: 'claude-code', ...(model ? { model } : {}) });
+    const row = store.createSession({ id: sid, cwd, engine: 'claude-sub', ...(model ? { model } : {}) });
     const s = openSession({
       store, makeEngine: t.makeEngine, dir, describeModel,
       ...(o.hold ? { parallel: o.hold } : {}),
@@ -78,7 +78,7 @@ describe('agent rows (spec test 1)', () => {
       expect(d.cursor).toEqual({ shape: 'M0 0L1 1Z', label: d.agent });
     }
     expect(rowsA.map((d) => d.colour)).toEqual(['#111111', '#222222', '#333333', '#111111']);
-    expect(rowsA[0]).toMatchObject({ slug: 'sonnet-5-5', provider: 'claude-code', modelId: 'claude-sonnet-5-5' });
+    expect(rowsA[0]).toMatchObject({ slug: 'sonnet-5-5', provider: 'claude-sub', modelId: 'claude-sonnet-5-5' });
     expect(x.rows('s1', 'agent_started').every((r) => r.runId !== undefined)).toBe(true);
     await runWf(x, h, PLAIN_WF, 'w2.reins.md');
     expect(x.data('s1', 'agent_started').at(-1).agent).toBe('sonnet-5-5-1');
@@ -202,7 +202,7 @@ describe('announce is a record (review blocking 1, B)', () => {
     x.store.updateSession('s1', { engine: 'other' });
     h.s.message('again');
     await h.s.idle();
-    expect(x.data('s1', 'agent_started').map((d) => [d.agent, d.provider])).toEqual([['sonnet-5-5-1', 'claude-code'], ['sonnet-5-5-2', 'other']]);
+    expect(x.data('s1', 'agent_started').map((d) => [d.agent, d.provider])).toEqual([['sonnet-5-5-1', 'claude-sub'], ['sonnet-5-5-2', 'other']]);
   });
 });
 

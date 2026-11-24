@@ -33,7 +33,7 @@ function setup(script: TestTurn[], settings: Record<string, unknown> = {}) {
   const store = openStore(':memory:');
   const t = testEngine(script);
   const cwd = tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   store.putSetting('autoCompressAt', 0.5);
   for (const [k, v] of Object.entries(settings)) store.putSetting(k, v);
   const s = openSession({ store, makeEngine: t.makeEngine, dir: tmp() }, row, true);

@@ -86,6 +86,8 @@ beforeAll(async () => {
   store.appendLog('gone1', { type: 'message', data: { role: 'user', text: 'an earlier question' } });
   store.createSession({ id: 'old1', cwd: proj, engine: 'claude', model: 'old' });
   store.appendLog('old1', { type: 'message', data: { role: 'user', text: 'an older question' } });
+  store.createSession({ id: 'cli1', cwd: proj, engine: 'claude-code', model: 'old' });
+  store.appendLog('cli1', { type: 'message', data: { role: 'user', text: 'a CLI-era question' } });
   // The user's yes (spec 7.8, Task 21) for the providers that answer in this file; their live lists are empty, so no extra ids show.
   for (const [id, fake] of [['p', p], ['other', q], ['nokey', p]] as const) store.grantConsent(id, new URL(fake.url).origin);
   p.list.data = [];
@@ -275,6 +277,17 @@ describe('a provider that is not installed (spec 9.4)', () => {
     const r = await A().post('/api/sessions/old1/message', { text: 'hello' });
     expect([r.status, r.json.error]).toEqual([409, 'This session uses claude, which no longer exists. Start a new session.']);
     expect(JSON.stringify((await A().get('/api/sessions/old1/log')).json.rows)).toContain('an older question');
+  });
+
+  it('a session from the CLI era (claude-code) is read-only: its log shows, sending, a card and resume get the "no longer exists" words, and the state says gone', async () => {
+    const words = 'This session uses claude-code, which no longer exists. Start a new session.';
+    for (const [route, body] of [['message', { text: 'hello' }], ['card', { kind: 'steer', text: 'x' }], ['resume', { runId: 'r' }]] as const) {
+      const r = await A().post(`/api/sessions/cli1/${route}`, body);
+      expect([route, r.status, r.json.error]).toEqual([route, 409, words]);
+    }
+    expect(JSON.stringify((await A().get('/api/sessions/cli1/log')).json.rows)).toContain('a CLI-era question');
+    expect((await state()).sessions.find((x) => x.id === 'cli1')!.provider).toEqual({ status: 'gone', words });
+    expect(w.store.readLog('cli1').some((x) => JSON.stringify(x.data).includes('hello'))).toBe(false);
   });
 
   it('a card, compress and resume are refused the same way, and the header does not switch it', async () => {

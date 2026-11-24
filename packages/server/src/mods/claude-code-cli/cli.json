@@ -1,9 +1,0 @@
-{
-  "disallowedTools": [
-    "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger",
-    "EnterWorktree", "ExitWorktree",
-    "Workflow",
-    "DesignSync", "ReportFindings", "PushNotification",
-    "ListAgents", "SendMessage", "TaskStop"
-  ]
-}

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
 import { BUSY_CHAT_WORDS, DIRTY_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, countWords, noFilesWords, overlapWords } from '../src/agent-tools.js';
-import { DENY_MCP } from '../src/approve-fence.js';
+import { DENY_AGENT } from '../src/approve-fence.js';
 import { Redactor, KEY_IN_WORKFLOW, setKey } from '../src/secrets.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { startServer } from '../src/server.js';
@@ -21,7 +21,7 @@ const PLAY = (usd?: number) => `${FRONT(usd)}## phase go\n> do it\n`;
 const SUB = `${FRONT(2)}## subagent research\n> Look.\n`;
 const BUSY = 'A job is already running in this repo.';
 
-const step = (agent: string, input: unknown) => ({ type: 'agent_tool' as const, tool: `mcp__reins__${agent}`, agent, input });
+const step = (agent: string, input: unknown) => ({ type: 'agent_tool' as const, tool: agent, agent, input });
 const turn = (...events: ReturnType<typeof step>[]): ScriptedTurn => ({ text: 'REINS: done', events });
 const five = (over: Record<string, unknown> = {}) => [1, 2, 3, 4, 5].map((i) => ({ name: `lib${i}`, prompt: `Build lib${i}.`, files: [`lib${i}/**`], ...(i === 1 ? over : {}) }));
 const par = (tasks: unknown = five()) => step('reins_parallel', { tasks });
@@ -119,8 +119,7 @@ describe('the agent tools', () => {
     const w = await world([[turn(par())]], { cap: 5 });
     await w.api('POST', `/api/sessions/${w.id}/message`, { text: 'go' });
     const q = await askedQuestion(w.store, w.id, 'tool');
-    // The task names were in the CLI adapter's word table; the loop gives the agent tools only the generic line (open item in the T6 report).
-    expect(q.plain).toContain('reins_parallel');
+    expect(q.plain).toContain('lib1, lib2, lib3, lib4, lib5');
     expect(q.plain).toContain('Up to $5 in all.');
     expect(q.plain).toContain('This chat has spent');
     expect(openQuestions(w.rows())).toHaveLength(1);
@@ -135,7 +134,7 @@ describe('the agent tools', () => {
     expect(y.run()!.capUsd).toBeCloseTo(5, 5);
   });
 
-  it('3: the chat fence (reins ask --yes) says yes with no question; a task session has no tools and its step gets DENY_MCP', async () => {
+  it('3: the chat fence (reins ask --yes) says yes with no question; a task session has no tools and its step gets DENY_AGENT', async () => {
     const w = await world([[turn(par())]], { auto: true });
     await w.say('go');
     expect(w.engines[0]!.opens[0]!.onAgentTool).toBeTypeOf('function');
@@ -151,7 +150,7 @@ describe('the agent tools', () => {
     await sub.say('go');
     await sub.inPhase('running');
     await until(() => sub.decisions.length === 6, 30_000);
-    expect(sub.decisions.slice(1).every((d) => d.behavior === 'deny' && d.message === DENY_MCP.slice(2))).toBe(true);
+    expect(sub.decisions.slice(1).every((d) => d.behavior === 'deny' && d.message === DENY_AGENT.slice(2))).toBe(true);
     for (const e of sub.engines.slice(1)) {
       expect(e.opens[0]!.onAgentTool).toBeUndefined();
       expect(e.opens[0]!.guidance).toBeUndefined();
@@ -329,7 +328,7 @@ describe('the agent tools', () => {
     await card.api('POST', `/api/sessions/${card.id}/message`, { text: 'go' });
     const q = await askedQuestion(card.store, card.id, 'tool');
     expect(JSON.stringify(q)).not.toContain(KEY);
-    expect(q.plain).toContain('reins_save_playbook'); // the loop's own words for the tool (the CLI's table is gone)
+    expect(q.plain).toContain('Save a playbook named');
   });
 
   it('10: Stop at idle stops the attached run: running and merging', async () => {

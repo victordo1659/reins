@@ -24,7 +24,7 @@ beforeEach(async () => {
   a = await startFakeProvider();
   setKey(home.home, 'p', KEY);
   mods = await startMods({ dir: home.home, env: {} });
-  wire = (mods.registry.get<Protocol>('protocol-impl', 'openai-chat') as Extract<Protocol, { conversation: 'reins' }>).wire;
+  wire = (mods.registry.get<Protocol>('protocol-impl', 'openai-chat') as Protocol).wire;
   urls = [];
 });
 afterEach(async () => {
@@ -78,7 +78,6 @@ describe('the protocol is registered', () => {
     const m = mods.mods.find((x) => x.id === 'openai-chat')!;
     expect(m).toMatchObject({ kind: 'protocol', source: 'bundled', problems: [], hasCode: true });
     const p = mods.registry.get<Protocol>('protocol-impl', 'openai-chat')!;
-    expect(p.conversation).toBe('reins');
     expect(typeof (p as { wire: Wire }).wire.call).toBe('function');
     expect(typeof (p as { wire: Wire }).wire.listModels).toBe('function');
   });

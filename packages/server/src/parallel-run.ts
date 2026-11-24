@@ -19,7 +19,7 @@ export type CheckResult = Awaited<ReturnType<typeof runCommand>> & { flaky?: str
 
 // ponytail: one timeout for install and gate; a field when a repo's gate passes an hour.
 const JOB_MS = 60 * 60_000;
-// Instruction files that git ignores but an agent needs. Not .claude/ or .mcp.json: they would raise a folder-trust question per worktree.
+// Instruction files that git ignores but an agent needs. Not hook or tool-config folders: a copy of those would run in every worktree.
 const IGNORED_BUT_NEEDED = ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'KNOWL.md', '.reins/MEMORY.md'];
 // Ends a signing prompt or a stuck hook, which nobody could cancel.
 const GIT_MS = 5 * 60_000;

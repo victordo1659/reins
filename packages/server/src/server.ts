@@ -8,7 +8,7 @@ import { parseWorkflow, printWorkflow, type EngineProbe, type Workflow } from '@
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
-import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, folderTrustFrom, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
+import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
 import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, setEnabled, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import type { Redactor } from './secrets.js';
 import { createLiveModels } from './live-models.js';
@@ -40,7 +40,7 @@ import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { TEMPLATE_NAME, stepsIn, type Playbook } from './agent-tools.js';
+import { AGENT_TOOL_SPECS, TEMPLATE_NAME, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, draftsRefusal, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
@@ -112,7 +112,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'engine.allowTools'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
@@ -289,7 +289,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { listed: !!found, label: found?.label ?? id };
   };
   // The settings are read when a turn starts, so a change in Settings counts from the next reply.
-  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get allowTools() { return readSetting(o.store, 'engine.allowTools'); } };
+  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); } };
   // What Settings > Providers acts on. `send` is the one function that attaches a key; Test connection uses nothing else.
   const modEnv = () => ({
     home: o.dir, catalogDir: o.catalogDir ?? CATALOG_DIR, mods, consent: consentStore, send: o.send ?? sender.send!, env: o.env ?? process.env, redact: sender.redact!,
@@ -323,7 +323,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     afterJob: () => readSetting(o.store, 'check.afterJob'),
     on: () => readSetting(o.store, 'restore.on'),
   };
-  const loopTools = [...TOOLS];
+  const loopTools: Array<{ name: string; description: string; words?: string | undefined }> = [...TOOLS, ...AGENT_TOOL_SPECS];
   const wordSources: WordSources = {
     protocolWords: (provider) => {
       const m = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
@@ -331,7 +331,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     },
     loopText: (tool) => loopTools.find((x) => x.name === tool)?.description,
     loopWords: (tool) => loopTools.find((x) => x.name === tool)?.words,
-    served: (server, bare) => memory?.toolText(server, bare),
   };
   const flowDeps = { restore, store: o.store, keepDays: () => readRestore(o.store).keepDays };
   /** A throw inside the restore flow is a plain 500, never a hung request. */
@@ -394,7 +393,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     ask: (sessionId, q) => sessions.get(sessionId)?.question({ kind: 'gate', ...q }) ?? Promise.resolve(null),
   };
   const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
-  const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, folderTrust: folderTrustFrom(mods), providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
   // The memory files (W14): the block read at an engine open, the tool's batch, and the one-time move of old preferences into the project file.
   const fileBudgets = () => { const c = readMemory(o.store); return { user: c.userTokens, project: c.projectTokens }; };
@@ -1312,7 +1311,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok({
         'restore.on': readSetting(o.store, 'restore.on'), 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip,
         'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
-        chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'engine.allowTools': readSetting(o.store, 'engine.allowTools'),
+        chatCapUsd: readSetting(o.store, 'chatCapUsd'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {

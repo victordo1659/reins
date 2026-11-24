@@ -22,7 +22,7 @@ function chat(probe: Array<[string, string]>) {
   const store = openStore(':memory:');
   const t = testEngine([{ text: 'ok' }]);
   const cwd = tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   const seen: Array<string | null> = [];
   const s = openSession({
     store, dir: tmp(),

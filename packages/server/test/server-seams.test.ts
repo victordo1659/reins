@@ -35,7 +35,7 @@ function chat(script: TestTurn[]) {
   const store = openStore(':memory:');
   const t = testEngine(script);
   const cwd = tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   let onApprove: ((r: ToolRequest) => Promise<unknown>) | undefined;
   const s = openSession({ store, makeEngine: (o) => { onApprove = o.onApprove as typeof onApprove; return t.makeEngine(o); }, dir: tmp() }, row, true);
   const log = () => store.readLog('s1');

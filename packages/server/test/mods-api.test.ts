@@ -110,8 +110,8 @@ async function boot(o: { catalog?: boolean; prep?: (dir: string) => void } = {})
 const read = (f: string) => fs.readFileSync(f);
 const ids = (w: { mods: Array<{ id: string }> }) => w.mods.map((m) => m.id);
 const BAD_ID_WORDS = 'That is not a valid mod id.';
-/** The provider ids the state serves; the retired CLI provider (`claude-code`) is not counted, whether or not its folder is still shipped. */
-const providerIds = async (w: World) => (await w.state()).providers.map((p) => p.id).filter((id) => id !== 'claude-code');
+/** The provider ids the state serves; as served. */
+const providerIds = async (w: World) => (await w.state()).providers.map((p) => p.id);
 
 describe('GET /api/mods', () => {
   it('lists the mods with their fields, the first-run flag and the chooser', async () => {

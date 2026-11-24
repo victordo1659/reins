@@ -1,4 +1,4 @@
-// Milestone P, Task 29 phase C (S7): sessions made before P carry engine `claude`; opening the store moves them to `claude-code`, once.
+// Milestone P, Task 29 phase C (S7): the store leaves a session's engine id as it is at open (the old rename of `claude` is gone).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,37 +14,21 @@ const dbFile = () => {
 };
 
 describe('the store at open', () => {
-  it('moves engine claude to claude-code, keeps the CLI session id and everything else, and leaves other ids alone', () => {
+  it('moves no engine id at open: an old CLI session keeps its id (both old ids are retired, so the session reads as gone)', () => {
     const file = dbFile();
     const a = openStore(file);
     a.createSession({ id: 'old', cwd: 'C:\\work', engine: 'claude', model: 'm', title: 'kept' });
     a.updateSession('old', { engineSessionId: 'cli-session-1' });
+    a.createSession({ id: 'cli', cwd: 'C:\\work', engine: 'claude-code' });
     a.createSession({ id: 'other', cwd: 'C:\\work', engine: 'deepseek' });
-    a.createSession({ id: 'already', cwd: 'C:\\work', engine: 'claude-code' });
-    a.createSession({ id: 'lookalike', cwd: 'C:\\work', engine: 'claude-x' });
     a.close();
 
     const b = openStore(file);
     const get = (id: string) => b.getSession(id)!;
-    expect(get('old')).toMatchObject({ engine: 'claude-code', engineSessionId: 'cli-session-1', model: 'm', title: 'kept', cwd: 'C:\\work' });
+    expect(get('old')).toMatchObject({ engine: 'claude', engineSessionId: 'cli-session-1', model: 'm', title: 'kept', cwd: 'C:\\work' });
+    expect(get('cli').engine).toBe('claude-code');
     expect(get('other').engine).toBe('deepseek');
-    expect(get('already').engine).toBe('claude-code');
-    expect(get('lookalike').engine).toBe('claude-x');
     b.close();
-  });
-
-  it('opening again changes nothing (idempotent)', () => {
-    const file = dbFile();
-    const a = openStore(file);
-    a.createSession({ id: 'old', cwd: 'C:\\work', engine: 'claude' });
-    a.close();
-    const b = openStore(file);
-    const once = JSON.stringify(b.listSessions());
-    b.close();
-    const c = openStore(file);
-    expect(JSON.stringify(c.listSessions())).toBe(once);
-    expect(c.getSession('old')!.engine).toBe('claude-code');
-    c.close();
   });
 
   it('an empty store opens', () => {

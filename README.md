@@ -19,7 +19,7 @@ reins                  # starts the app and opens your browser
 
 It needs **Node 22.12+**. Run `reins doctor` to check.
 
-Reins uses [Claude Code](https://claude.com/claude-code) with your own login by default; 11 other providers can be added in Settings. Undo needs Git 2.26 or newer (Claude Code on Windows already needs Git).
+Reins runs its own agent loop. Log in with your Claude subscription (Settings > Providers, or `reins login`), or add one of 11 other providers in Settings. Undo needs Git 2.26 or newer.
 
 ## What you see
 
@@ -112,7 +112,7 @@ reins serve [--port <n>]       the local server, without opening a browser
 ## Safety
 
 - The server listens on `127.0.0.1` only and needs the token from the link `reins` prints.
-- `run` commands need your OK the first time. A change to the project's `.claude/` hooks or MCP config asks again.
+- `run` commands need your OK the first time.
 - State (runs, sessions) is one SQLite file in `~/.reins/`.
 
 ## Limits

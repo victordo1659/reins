@@ -105,10 +105,6 @@ registerKind({
   activate: record,
 });
 
-// W6: the flags of a provider's lean call. They only take things away; a manifest cannot name another one.
-const LEAN_FLAGS = ['--strict-mcp-config', '--setting-sources', '--no-session-persistence', '--disable-slash-commands', '--tools'];
-const MAX_LEAN = 10;
-
 registerKind({
   id: 'provider',
   label: 'Providers',
@@ -240,17 +236,6 @@ registerKind({
       if (isStr(raw.defaultModel) && !ids.has(raw.defaultModel)) bad(`\`defaultModel\` \`${cap(raw.defaultModel)}\` is not in \`models\`.`);
     }
     if (!isStr(raw.defaultModel)) bad('`defaultModel` is missing.');
-    if (raw.lean !== undefined) {
-      if (!Array.isArray(raw.lean) || raw.lean.length > MAX_LEAN) bad(`\`lean\` must be a list of at most ${MAX_LEAN} entries.`);
-      else {
-        for (const a of raw.lean) {
-          if (full()) break;
-          if (!isObj(a) || typeof a.flag !== 'string' || !LEAN_FLAGS.includes(a.flag)) bad(`\`lean\` entries need a \`flag\` from: ${LEAN_FLAGS.join(', ')}.`);
-          else if (a.value !== undefined && !(typeof a.value === 'string' && a.value.length <= 100 && !hasHiddenChars(a.value))) bad(`\`lean\` \`${a.flag}\` \`value\` must be one line of 0 to 100 characters.`);
-          else if (a.need !== undefined && a.need !== true) bad(`\`lean\` \`${a.flag}\` \`need\` can only be true.`);
-        }
-      }
-    }
     return out;
   },
 });

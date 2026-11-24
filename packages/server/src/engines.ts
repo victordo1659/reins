@@ -85,17 +85,17 @@ export function generationOf(m: ProviderManifest): string {
   return g;
 }
 
-/** The generation of the provider as installed NOW; undefined when it is gone or Reins does not send for it (the CLI provider). */
+/** The generation of the provider as installed NOW; undefined when it is gone. */
 export const providerGeneration = (mods: Mods, provider: string): string | undefined => {
   const found = resolve(mods, provider);
-  return found?.protocol.conversation === 'reins' ? generationOf(found.manifest) : undefined;
+  return found && generationOf(found.manifest);
 };
 
-/** The provider's manifest and its protocol, or undefined when either is not installed. */
+/** The provider's manifest and its protocol, or undefined when either is not installed or the protocol has no wire (a third-party mod written for another kind). */
 function resolve(mods: Mods, provider: string): { manifest: ProviderManifest; protocol: Protocol } | undefined {
   const manifest = manifestOf(mods, provider);
   const protocol = manifest && mods.registry.get<Protocol>('protocol-impl', manifest.protocol);
-  return manifest && protocol ? { manifest, protocol } : undefined;
+  return manifest && protocol?.wire ? { manifest, protocol } : undefined;
 }
 
 /** Every env var name any installed provider asks for its key (`auth.keyEnv`): the names `childEnv` drops and the redactor reads. */
@@ -122,7 +122,7 @@ export const redactLogins = (mods: Mods): LoginSpec[] =>
 
 /**
  * Whether Reins ships this provider: the installed mod of that id came with Reins (not from the user's folder) and `origin` is its own address.
- * Shipping it is the user's consent, as for the CLI path that sends the same login to the same host. A user copy of a bundled mod still asks.
+ * Shipping it is the user's consent. A user copy of a bundled mod still asks.
  */
 export const preAllowed = (mods: Mods, modId: string, origin: string): boolean => {
   const lm = mods.registry.get<LoadedMod>('provider', modId);
@@ -210,16 +210,15 @@ export function makeEngineFrom(mods: Mods, base: Pick<EngineHost, 'env' | 'home'
     if (!found) throw new Error(`The provider "${provider}" is not installed.`);
     const sent = hostSend(mods, base, consent, redactor, generationOf(found.manifest));
     const children = shellEnvFrom(mods, base.env, sent.holdsSecret!);
-    const host = { ...sent, ...base, helperEnv: children, shellEnv: children, ...rest };
-    // A 'reins' protocol is a wire: Reins owns the conversation and runs it in the API agent loop.
-    if (found.protocol.conversation === 'reins') return loopEngine(found.manifest, found.protocol.wire, host);
-    return found.protocol.engine(found.manifest, host);
+    const host = { ...sent, ...base, shellEnv: children, ...rest };
+    // A protocol is a wire: Reins owns the conversation and runs it in the API agent loop.
+    return loopEngine(found.manifest, found.protocol.wire, host);
   };
 }
 
 /**
  * What the live model lists (`live-models.ts`) read of the installed providers: the list through the provider's wire, which sends only through
- * `host.send` (spec 7.8), and whether the provider needs a key. A provider whose protocol has no list (the CLI) fetches nothing.
+ * `host.send` (spec 7.8), and whether the provider needs a key. A provider whose protocol has no list fetches nothing.
  */
 export const liveListSource = (mods: Mods, host: Pick<EngineHost, 'env' | 'home' | 'send' | 'redact'>) => ({
   fetchIds: (provider: string, signal: AbortSignal): Promise<string[] | undefined> | undefined => {
@@ -241,13 +240,9 @@ export const liveListSource = (mods: Mods, host: Pick<EngineHost, 'env' | 'home'
 
 export async function probeFrom(mods: Mods, provider: string, base: Pick<EngineHost, 'env' | 'home'>, redactor?: Redactor): Promise<EngineProbe> {
   const found = resolve(mods, provider);
-  const sent = hostSend(mods, base, undefined, redactor);
-  if (found?.protocol.conversation === 'reins') {
-    const host = { ...sent, ...base, onApprove: async () => ({ behavior: 'deny' as const }), onLive: () => {} };
-    return loopEngine(found.manifest, found.protocol.wire, host).probe();
-  }
-  if (!found?.protocol.probe) throw new Error(`The provider "${provider}" cannot be probed.`);
-  return found.protocol.probe(found.manifest, { ...base, helperEnv: shellEnvFrom(mods, base.env, sent.holdsSecret!) });
+  if (!found) throw new Error(`The provider "${provider}" cannot be probed.`);
+  const host = { ...hostSend(mods, base, undefined, redactor), ...base, onApprove: async () => ({ behavior: 'deny' as const }), onLive: () => {} };
+  return loopEngine(found.manifest, found.protocol.wire, host).probe();
 }
 
 /**
@@ -259,9 +254,9 @@ export const checkEnvFrom = (mods: Mods, base: Pick<EngineHost, 'env' | 'home'>)
   const facts = (id: string): ProviderFacts | undefined => {
     const found = resolve(mods, id);
     if (!found) return undefined;
-    const { manifest: m, protocol } = found;
+    const m = found.manifest;
     return {
-      id: m.id, label: m.label, conversation: protocol.conversation,
+      id: m.id, label: m.label,
       key: keyStatus(m, readSecrets(base.home), base.env, process.platform, base.home).state,
       login: canLogIn(m),
       keyEnv: m.auth?.keyEnv ?? [],
@@ -285,13 +280,10 @@ export const originOf = (address: string): string | undefined => {
   }
 };
 
-/** Whether Reins itself sends to this provider (a wire protocol), and so needs the user's yes first; the CLI provider talks for itself. */
-export const sendsFromReins = (mods: Mods, provider: string): boolean => resolve(mods, provider)?.protocol.conversation === 'reins';
-
-/** The origin of the provider's base address as installed NOW; undefined when it is gone, switched off, or Reins sends nothing to it. */
+/** The origin of the provider's base address as installed NOW; undefined when it is gone or switched off. */
 export const providerOrigin = (mods: Mods, provider: string): string | undefined => {
   const found = resolve(mods, provider);
-  return found?.protocol.conversation === 'reins' ? originOf(found.manifest.baseUrl) : undefined;
+  return found && originOf(found.manifest.baseUrl);
 };
 
 /**
@@ -301,7 +293,7 @@ export const providerOrigin = (mods: Mods, provider: string): string | undefined
 export function consentFrom(mods: Mods, store: Pick<Store, 'hasConsent' | 'grantConsent'>): NonNullable<SessionDeps['consent']> {
   return (provider) => {
     const found = resolve(mods, provider);
-    if (!found || found.protocol.conversation !== 'reins') return undefined;
+    if (!found) return undefined;
     const m = found.manifest;
     const origin = originOf(m.baseUrl);
     if (origin === undefined || preAllowed(mods, m.id, origin) || store.hasConsent(m.id, origin)) return undefined;
@@ -324,9 +316,6 @@ export function consentFrom(mods: Mods, store: Pick<Store, 'hasConsent' | 'grant
     };
   };
 }
-
-export const folderTrustFrom = (mods: Mods): NonNullable<SessionDeps['folderTrust']> =>
-  (provider, cwd) => resolve(mods, provider)?.protocol.folderTrust?.(cwd);
 
 /** A provider as the picker, the header and the price lookups read it. */
 export interface ProviderView {

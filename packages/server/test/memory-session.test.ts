@@ -39,7 +39,7 @@ function setup(script: TestTurn[] = [], o: { memory?: boolean; fake?: Partial<Om
     store, makeEngine, dir, ...(withMemory ? { memory: { ...memory, release: () => { calls.push({ fn: 'release', open: closedNow() ? [] : [cwd] }); memory.release(); } } } : {}),
     ...(o.drafts ? { drafts: o.drafts } : {}),
   });
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   const s = openSession(deps(o.memory !== false), row, true);
   const reopen = () => openSession(deps(true), store.getSession('s1')!);
   const log = () => store.readLog('s1');

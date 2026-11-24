@@ -1,4 +1,4 @@
-import type { CardType, CondType, Decision, Engine, EngineEvent, EngineProbe, NodeType, ToolRequest, checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
+import type { CardType, CondType, Decision, EngineEvent, NodeType, ToolRequest, checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
 import type { ModelRequest, WireEvent } from '../loop/types.js';
 import type { KeyStatus } from '../secrets.js';
 import type { Registry } from './registry.js';
@@ -22,8 +22,6 @@ export interface EngineHost {
   onLive(e: EngineEvent): void;
   /** The injected env (cli.ts `io.env`), never `process.env` directly (spec S2). */
   env: NodeJS.ProcessEnv;
-  /** The same scrubbed env as `shellEnv`, worked out when a helper process (taskkill, a probe's `--version`) starts. The provider's own process keeps `env`. */
-  helperEnv?: () => NodeJS.ProcessEnv;
   /**
    * The env a shell command gets, worked out on EVERY call: `env` without the key names of the providers installed now, every REINS_* var,
    * and every var whose value holds a known secret. None: the loop's shell tool refuses to run.
@@ -51,30 +49,17 @@ export interface EngineHost {
    */
   redactStream?: () => { push(text: string): string; end(): string };
   /** The API agent loop's settings, read on every turn (a getter works). None: the defaults. */
-  settings?: { maxCallsPerTurn: number; allowTools?: string[] };
+  settings?: { maxCallsPerTurn: number };
   /** Whether the provider's key is set, missing, or not needed. Never the key. None: the loop does not check before a request. */
   key?(p: ProviderManifest): KeyStatus;
   /** The wire calls this for every chunk it receives (`parseSse`'s third argument): the loop's stall timer. The loop sets it per call. */
   heartbeat?: () => void;
   /** Called when a tool the agent asked for is about to be tried, with its raw input (CLI: when the PreToolUse guard allows; loop: after the approval). Asked and located; the tool may still be refused or fail, confirm with its tool_result. Never throws into the engine. None: nothing is called. */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
-  /** What a CLI host adds to its settings and MCP config for this session (memory hooks, 7.2). None: nothing. */
+  /** What the memory backend adds for this session (the tools the loop offers, 7.2). None: nothing. */
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
   /** Says one thing to the user in the chat (a login refreshed but not saved). None: nothing is said. */
   note?: (text: string) => void;
-}
-
-/** The question a protocol wants answered before it starts a process in a folder, and what to say when it is not. */
-export interface FolderTrust {
-  hash: string;
-  detail: string;
-  prompt: string;
-  /** The note and error when the answer is no. */
-  refused: string;
-  /** The note and error when the session was stopped while the question was open. */
-  stopped: string;
-  /** The key the answer is stored under, with the folder (`store.trust(cwd, key, hash)`). */
-  key: string;
 }
 
 /** One call to a model API (spec 3.2). The wire turns the neutral request into its protocol and the stream back into events. */
@@ -89,33 +74,13 @@ export interface Wire {
   listModels?(p: ProviderManifest, h: EngineHost, signal: AbortSignal): Promise<string[] | undefined>;
 }
 
-/**
- * What a protocol mod hands over. `'reins'`: Reins owns the history and the protocol is a wire. `'own'`: the engine keeps it (the CLI).
- * The members of the other variant are `?: undefined`, so `protocol.engine` and the like read as optional on the union.
- */
-export type Protocol =
-  | {
-      id: string;
-      conversation: 'reins';
-      wire: Wire;
-      engine?: undefined;
-      probe?: undefined;
-      folderTrust?: undefined;
-      /** Plain words for this protocol's own tools, by tool name: a sentence with {field} holes filled from the input (G12). */
-      toolWords?: Record<string, string>;
-    }
-  | {
-      id: string;
-      conversation: 'own';
-      wire?: undefined;
-      capabilities: EngineProbe['capabilities'];
-      engine(p: ProviderManifest, h: EngineHost): Engine;
-      /** A probe opens no conversation, so it needs only the environment. */
-      probe?(p: ProviderManifest, h: Pick<EngineHost, 'env' | 'helperEnv' | 'home'>): Promise<EngineProbe>;
-      folderTrust?(cwd: string): FolderTrust | undefined;
-      /** Plain words for this protocol's own tools, by tool name: a sentence with {field} holes filled from the input (G12). */
-      toolWords?: Record<string, string>;
-    };
+/** What a protocol mod hands over: a wire. Reins owns the history and runs the agent loop; the wire makes one model call. */
+export interface Protocol {
+  id: string;
+  wire: Wire;
+  /** Plain words for this protocol's own tools, by tool name: a sentence with {field} holes filled from the input (G12). */
+  toolWords?: Record<string, string>;
+}
 
 /** What a runner mod registers. `failed` returns [] for "cannot tell", which keeps the whole-check retry. */
 export interface Runner {
@@ -171,8 +136,6 @@ export interface MemoryWrite {
   /** W6: one live note per key in a store: a write with a key supersedes the backend's own earlier note of that key. 1 to 60 of [a-z0-9-]. */
   key?: string;
 }
-/** W6: one argument of a provider's lean call; used only when the CLI's help lists `flag`. */
-export interface LeanArg { flag: string; value?: string; need?: true }
 export type MemoryCan = 'pack' | 'recall' | 'write' | 'edit' | 'hide' | 'feedback' | 'history' | 'note';
 export interface MemoryHealth {
   state: 'starting' | 'ready' | 'error' | 'unsupported' | 'stopped';
@@ -185,8 +148,6 @@ export interface MemoryHealth {
   /** Served words: the kinds an edit may pick, and the status words the page shows. */
   kinds: string[];
   statuses: string[];
-  /** The project injects its own standing notes: the service sends no standing tier. */
-  skipStanding?: true;
   /** An opaque key of the store this folder resolves to, served on every answer whatever the state; two folders of one project give the same key. */
   store?: string;
   /** The folder the next start would create for this project; served by `health` without starting anything. Absent: it exists, or none is made. */
@@ -218,10 +179,6 @@ export interface LoginSpec {
 export interface HostConfig {
   /** Tools the host answers itself through `onAgentTool` (an engine that has no MCP client). */
   tools?: Array<{ name: string; description: string; schema: Record<string, unknown> }>;
-  hooks?: Record<string, unknown[]>;
-  mcpServers?: Record<string, unknown>;
-  /** Tool names, as the host calls them, that the agent must not see. */
-  disallowedTools?: string[];
   /** Words for the agent's instructions about the tools this config gives. */
   guidance?: string;
 }
@@ -334,7 +291,6 @@ export interface ProviderModel {
   maxOutput?: number;
   tools?: boolean;
   efforts?: string[];
-  // `output` is optional: the Claude CLI reports its own cost, so its table holds only the input and cache-write prices.
   price?: { input: number; output?: number; cacheRead?: number; cacheWrite?: number };
   body?: Record<string, unknown>;
   /** A short plain line about the model, written by the provider mod. */
@@ -370,7 +326,6 @@ export interface ProviderManifest extends Manifest {
   /** What the provider bills a cache write at, as a multiple of the catalog's input price. */
   cacheWritePerInput?: number;
   untested?: boolean;
-  lean?: LeanArg[];
 }
 
 export interface ProtocolManifest extends Manifest {

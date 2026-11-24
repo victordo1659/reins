@@ -429,7 +429,7 @@ export function createMemory(o: {
         const l0: string[] = [];
         const l0Items: NonNullable<MemoryRow['items']> = [];
         const l0Titles = new Set<string>();
-        if (t.fresh && !h.skipStanding && c.alwaysTokens > 0 && can.has('pack')) {
+        if (t.fresh && c.alwaysTokens > 0 && can.has('pack')) {
           tried = true;
           const p = await within((s) => backend.pack(scope, { tokens: c.alwaysTokens }, s), left(), t.signal);
           const room = Math.min(c.alwaysTokens, budget) * 4;

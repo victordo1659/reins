@@ -235,7 +235,7 @@ describe('the api registers only what `provides` lists, and a refusal leaves not
     expect(() => api.registerBlock(baseNode())).toThrow(words);
     expect(() => api.registerCondition({ t: 'ping', parse: () => null, print: () => '', judge: 'agent' })).toThrow(words);
     expect(() => api.registerCard({ kind: 'zap' })).toThrow(words);
-    expect(() => api.registerProtocol({ id: 'late', conversation: 'reins', wire: {} })).toThrow(words);
+    expect(() => api.registerProtocol({ id: 'late', wire: {} })).toThrow(words);
     expect(coreNow()).toBe(before);
     expect(api.core.turnInstr).toBe(turnInstr);
   });
@@ -610,7 +610,7 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
   });
 
   it('a live mod (a protocol) is NOT carried: its code runs again and its registration goes with the load', async () => {
-    h.writeMod('wire', { reins: 1, id: 'wire', kind: 'protocol', version: '1.0.0', label: 'Wire', main: 'index.js' }, { 'index.js': code("globalThis.__acts = (globalThis.__acts ?? 0) + 1; api.registerProtocol({ id: 'wire-p', conversation: 'reins', wire: {} });") });
+    h.writeMod('wire', { reins: 1, id: 'wire', kind: 'protocol', version: '1.0.0', label: 'Wire', main: 'index.js' }, { 'index.js': code("globalThis.__acts = (globalThis.__acts ?? 0) + 1; api.registerProtocol({ id: 'wire-p', wire: {} });") });
     trust('wire');
     const mods = await start();
     const first = mods.registry;
@@ -622,7 +622,7 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
   });
 
   it('only startOnly mods are written to the carry map', async () => {
-    h.writeMod('wire', { reins: 1, id: 'wire', kind: 'protocol', version: '1.0.0', label: 'Wire', main: 'index.js' }, { 'index.js': code("api.registerProtocol({ id: 'wire-p', conversation: 'reins', wire: {} });") });
+    h.writeMod('wire', { reins: 1, id: 'wire', kind: 'protocol', version: '1.0.0', label: 'Wire', main: 'index.js' }, { 'index.js': code("api.registerProtocol({ id: 'wire-p', wire: {} });") });
     countedBlock();
     const carry = new Map<string, Carried>();
     loaded.push(await loadMods({ bundledDir: path.join(h.home, 'no-bundled'), userDir: h.modsDir, home: h.home, disabled: new Set(), trusted: () => true, env: {}, carry }));

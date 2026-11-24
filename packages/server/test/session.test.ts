@@ -32,7 +32,7 @@ function setup(script: TestTurn[] = [], o: { cwd?: string; dir?: string; autoApp
   const seen: LogRow[] = [];
   const dir = o.dir ?? tmp();
   const cwd = o.cwd ?? tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code', ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}) });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub', ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}) });
   const s = openSession({ store, makeEngine, dir, onRow: (r) => seen.push(r), ...(o.describe ? { describeModel: o.describe } : {}), ...(o.levelLabel ? { describeEffort: (_e: string, id: string) => ({ listed: true, label: o.levelLabel!(id) }) } : {}) }, row, true);
   const reopen = () => openSession({ store, makeEngine, dir, onRow: (r) => seen.push(r), ...(o.describe ? { describeModel: o.describe } : {}), ...(o.levelLabel ? { describeEffort: (_e: string, id: string) => ({ listed: true, label: o.levelLabel!(id) }) } : {}) }, store.getSession('s1')!);
   if (o.autoApprove) s.settings({ autoApprove: true });
@@ -633,7 +633,7 @@ describe('/resume (3b.6, 3b.7)', () => {
   it('is 409 for an unknown run, another session\'s run, and a run that has ended', async () => {
     const x = setup([{ text: 'REINS: done' }]);
     expect(x.s.resume('nope')).toMatchObject({ ok: false, code: 409 });
-    x.store.createSession({ id: 's2', cwd: x.cwd, engine: 'claude-code' });
+    x.store.createSession({ id: 's2', cwd: x.cwd, engine: 'claude-sub' });
     x.store.appendLog('s2', { type: 'run_started', runId: 'r9' });
     x.store.createRun({ id: 'r9', workflowPath: '', cwd: x.cwd });
     x.store.saveSnapshot('r9', { events: [] } as any);
@@ -1518,7 +1518,7 @@ describe('compress (B)', () => {
       const eng = t.makeEngine(e);
       return { ...eng, open: async (o) => { const s = await eng.open(o); delete s.compact; return s; } };
     };
-    const row = store.createSession({ id: 's1', cwd: tmp(), engine: 'claude-code' });
+    const row = store.createSession({ id: 's1', cwd: tmp(), engine: 'claude-sub' });
     const s = openSession({ store, makeEngine, dir: tmp() }, row, true);
     s.message('one');
     await s.idle();
@@ -2292,7 +2292,7 @@ describe('M2 pins (task 3)', () => {
     const t = testEngine([{ hold: true }]);
     let approve!: (r: ToolRequest) => Promise<Decision>;
     const makeEngine: MakeEngine = (e) => { approve = e.onApprove; return t.makeEngine(e); };
-    const row = store.createSession({ id: 's1', cwd: tmp(), engine: 'claude-code' });
+    const row = store.createSession({ id: 's1', cwd: tmp(), engine: 'claude-sub' });
     const s = openSession({ store, makeEngine, dir: tmp() }, row, true);
     const open = () => {
       const l = store.readLog('s1');

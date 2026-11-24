@@ -49,12 +49,11 @@ describe('backend hostConfig', () => {
     expect(c.tools!.length).toBeGreaterThan(0);
     for (const t of c.tools!) expect(t).toMatchObject({ name: expect.any(String), description: expect.any(String), schema: expect.anything() });
     expect(c.guidance).toBeTruthy();
-    expect(c.hooks).toBeUndefined();
-    expect(c.mcpServers).toBeUndefined();
   });
-  it('is undefined for another host', async () => {
+  it('is undefined for another host, the host claude included', async () => {
     const w = world();
     expect(await w.backend.hostConfig!('other', { cwd: project() })).toBeUndefined();
+    expect(await w.backend.hostConfig!('claude', { cwd: project() })).toBeUndefined();
     expect(w.spawns).toEqual([]);
   });
 });

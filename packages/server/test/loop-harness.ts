@@ -54,7 +54,7 @@ export async function rig(wireId: WireId, o: {
   const fake = await startFakeProvider({ ...(o.strictPairs ? { strictPairs: true } : {}), ...(o.toolBlocksFail ? { toolBlocksFail: true } : {}) });
   if (!o.noKey) setKey(home.home, 'p', KEY);
   const mods = await startMods({ dir: home.home, env: {} });
-  const wire = o.wire ?? (mods.registry.get<Protocol>('protocol-impl', wireId) as Extract<Protocol, { conversation: 'reins' }>).wire;
+  const wire = o.wire ?? (mods.registry.get<Protocol>('protocol-impl', wireId) as Protocol).wire;
   const auth = wireId === 'openai-chat' ? { style: 'bearer', keyEnv: ['P_API_KEY'] } : { style: 'header', header: 'x-api-key', keyEnv: ['P_API_KEY'] };
   const p: ProviderManifest = {
     reins: 1, id: 'p', kind: 'provider', version: '1', label: 'Fake', protocol: wireId,

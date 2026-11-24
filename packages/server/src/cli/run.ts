@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { CliCommand } from '../cli-command.js';
-import { checkEnvFrom, defaultProviderOf, makeEngineFrom, providerViews, sendsFromReins } from '../engines.js';
+import { checkEnvFrom, defaultProviderOf, makeEngineFrom, providerViews } from '../engines.js';
 import { parseModel } from '../models.js';
 import { missingProviderWords, resolveSubagent, runChecks } from '../run-checks.js';
 import { startRunCli } from '../run-cli.js';
@@ -58,7 +58,7 @@ export const command: CliCommand = {
     const effort = typeof flags.effort === 'string' ? flags.effort : undefined;
     // `reins run` asks no consent question: a provider answers only where the app already recorded the user's yes for its address.
     const engineOf = makeEngineFrom(mods, { env: io.env, home: dir }, (id, origin) => store.hasConsent(id, origin), redactor);
-    const settings = { get maxCallsPerTurn() { return readSetting(store, 'maxCallsPerTurn'); }, get allowTools() { return readSetting(store, 'engine.allowTools'); } };
+    const settings = { get maxCallsPerTurn() { return readSetting(store, 'maxCallsPerTurn'); } };
     const h = startRunCli({
       kinds: kindVersions(mods),
       ...(pos[0] ? { file: pos[0] } : {}),
@@ -70,13 +70,13 @@ export const command: CliCommand = {
       redactor,
       env: c.children,
       yes: flags.yes === true,
-      fullDetail: sendsFromReins(mods, provider),
+      fullDetail: true,
       refuse: (w, resolveBlock) => runChecks(env, { provider, model }, w, resolveBlock),
       makeEngine: (cb) => engineOf({ provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}), settings, ...cb }),
       subagentEngine: (s, cb) => {
         const r = resolveSubagent(env, { provider, model, effort }, s);
         if ('error' in r) return r;
-        return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), fullDetail: sendsFromReins(mods, r.provider) };
+        return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), fullDetail: true };
       },
     });
     const onSigint = () => h.sigint();

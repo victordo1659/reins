@@ -274,11 +274,11 @@ const originOf = (address: unknown): string | undefined => {
   }
 };
 
-/** An installed, enabled provider that Reins itself sends to (a wire protocol), with its protocol. The CLI provider is not one. */
-function wireProvider(mods: Mods, id: string): { manifest: ProviderManifest; protocol: Extract<Protocol, { conversation: 'reins' }> } | undefined {
+/** An installed, enabled provider with its protocol (a wire). */
+function wireProvider(mods: Mods, id: string): { manifest: ProviderManifest; protocol: Protocol } | undefined {
   const manifest = mods.registry.get<LoadedMod>('provider', id)?.manifest as ProviderManifest | undefined;
   const protocol = manifest && mods.registry.get<Protocol>('protocol-impl', manifest.protocol);
-  return manifest && protocol?.conversation === 'reins' ? { manifest, protocol } : undefined;
+  return manifest && protocol?.wire ? { manifest, protocol } : undefined;
 }
 
 /** What the settings page shows of a provider's key and consent: states only, never a value (spec 8.1). `needed` = no yes for the CURRENT origin. */
@@ -395,11 +395,11 @@ async function runsHere(raw: Record<string, unknown>): Promise<boolean> {
   }
 }
 
-/** The catalog providers not installed yet. `claude-code` is built in and never offered. `local`: it runs on this machine now (see `runsHere`). */
+/** The catalog providers not installed yet. `local`: it runs on this machine now (see `runsHere`). */
 async function chooser(env: ModEnv, probe: boolean) {
   const entries = catalogIds(env).flatMap((id) => {
     const raw = readCatalog(env, id);
-    if (!raw || id === 'claude-code' || exists(env, id) || problemsOf(env, raw, id).length) return [];
+    if (!raw || exists(env, id) || problemsOf(env, raw, id).length) return [];
     const auth = isObj(raw.auth) && Array.isArray(raw.auth.keyEnv) ? raw.auth.keyEnv.filter((x): x is string => typeof x === 'string') : [];
     let host = '';
     try { host = new URL(String(raw.baseUrl)).host; } catch { /* validated above */ }
@@ -508,7 +508,7 @@ export function addCustom(env: ModEnv, b: Record<string, unknown>): Promise<Repl
     const problems = problemsOf(env, raw, id);
     if (problems.length) return refusal(problems);
     const impl = env.mods.registry.get<Protocol>('protocol-impl', raw.protocol as string);
-    if (impl?.conversation !== 'reins') return fail(400, `${id$(id)}: \`protocol\` ${show(raw.protocol)} is not an API protocol. A custom endpoint needs one.`);
+    if (!impl?.wire) return fail(400, `${id$(id)}: \`protocol\` ${show(raw.protocol)} is not an API protocol. A custom endpoint needs one.`);
     const text = JSON.stringify(raw, null, 2) + '\n';
     if (Buffer.byteLength(text) > MAX_MANIFEST) return fail(400, 'The manifest is larger than 256 KB.');
     try {

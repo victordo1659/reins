@@ -76,7 +76,7 @@ export function makeCtx(root) {
     read, hash, imports, setups,
     global: group(cfgFiles),
     mods: group([...walk(join(root, 'packages/server/src/mods')), ...walk(join(root, 'packages/server/test/fixtures')),
-      ...walk(join(root, 'packages/server/test'), (f) => /\.mjs$/.test(f))]), // fake-claude.mjs is referenced by URL, never imported
+      ...walk(join(root, 'packages/server/test'), (f) => /\.mjs$/.test(f))]), // a helper script such as fake-knowl.mjs is referenced by URL, never imported
     scan: group([...pkgs.flatMap((d) => walk(join(d, 'src'))), ...walk(join(root, 'examples'))]),
     appAndServerSrc: group([...walk(join(root, 'packages/app/src')), ...walk(join(root, 'packages/server/src'))]),
   };

@@ -134,7 +134,7 @@ async function bootUsd(wire: WireId, usd: number) {
   const cwd = path.join(tmp, 'proj');
   const row = store.createSession({ id: 's1', cwd, engine: 'p' });
   const opens: OpenOptions[] = [];
-  const facts = { id: 'p', label: 'Fake', conversation: 'reins', key: 'set', keyEnv: [], defaultModel: 'm', model: () => ({ tools: true, efforts: [], priced: true }) };
+  const facts = { id: 'p', label: 'Fake', key: 'set', keyEnv: [], defaultModel: 'm', model: () => ({ tools: true, efforts: [], priced: true }) };
   const s = openSession({
     store, dir: r.host.home,
     providers: { installed: () => true, facts: () => facts as never },

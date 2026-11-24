@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- No Claude Code CLI (W18): Reins runs only its own agent loop. The provider "Claude Code (CLI)" is gone. Chats that ran on it stay readable but can no longer send, switch or resume; start a new chat. Log in with Claude (Settings > Providers > Log in, or `reins login`): Reins keeps its own login, renews it itself, and still reads `CLAUDE_CODE_OAUTH_TOKEN` and Claude Code's login file as extra sources. When the login is missing or has ended (or the subscription ran out), the chat says so with a Log in button and the status bar shows it; Reins never moves to another provider for it. If you use another provider, pick it in Settings > Providers > Use for new chats. Mod authors: `conversation` and `lean` are gone, a protocol is a wire; `auth.login` takes one entry or a list. The engine setting "Engine tools to turn back on" is gone.
+
 ## 0.3.0
 
 - Command line for everyone (W12): `reins "<prompt>"` (or `reins ask "<prompt>"`) does one job in the current folder, in the terminal. `reins history` lists the jobs that changed files, `reins undo [<id>]` puts a job's files back, `reins parallel <tasks.txt>` runs one task per line on its own copy, `reins status` shows what is running and what needs you. They talk to the one Reins server; when none runs, the command starts one and closes it when it is done. Without a terminal Reins never waits: it says no to what it would ask and prints what it answered.

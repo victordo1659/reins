@@ -19,7 +19,7 @@ function setup(script: TestTurn[]) {
   const store = openStore(':memory:');
   const t = testEngine(script);
   const cwd = tmp();
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   const s = openSession({ store, makeEngine: t.makeEngine, dir: tmp() }, row, true);
   const data = (type: string) => store.readLog('s1').filter((r) => r.type === type).map((r) => r.data as any);
   return { store, t, s, cwd, data };

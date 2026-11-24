@@ -41,5 +41,5 @@ const wire = {
 
 // A code mod default-exports this; it is called once with `{ env, registerProtocol }`.
 export default function activate(api) {
-  api.registerProtocol({ id: 'toy-echo', conversation: 'reins', wire });
+  api.registerProtocol({ id: 'toy-echo', wire });
 }

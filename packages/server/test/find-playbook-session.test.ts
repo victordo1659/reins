@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
 import { BUSY_CHAT_WORDS, NOT_APPROVED_WORDS } from '../src/agent-tools.js';
-import { DENY_MCP } from '../src/approve-fence.js';
+import { DENY_AGENT } from '../src/approve-fence.js';
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
 import { startServer } from '../src/server.js';
 import { setKey } from '../src/secrets.js';
@@ -121,7 +121,7 @@ describe('under a parallel fence', () => {
     s.message('go');
     await s.idle();
     const d = await made[0]!.onApprove({ tool: 'mcp__reins__reins_find_playbook', input: { query: 'x' }, agent: 'reins_find_playbook' });
-    expect(d).toEqual({ behavior: 'deny', message: DENY_MCP.slice(2) });
+    expect(d).toEqual({ behavior: 'deny', message: DENY_AGENT.slice(2) });
   });
 });
 

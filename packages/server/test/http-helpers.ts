@@ -1,11 +1,10 @@
-// Shared by server.test.ts and exit.test.ts: a real server over real HTTP, with fake-claude as the engine.
+// Shared by the server tests: a real server over real HTTP, running the real loop against the fake Messages server.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { EngineProbe } from '@reins/core';
 import type { Catalog } from '../src/catalog.js';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import type { Question } from '../src/drive.js';
 import { BUNDLED_MODS, makeEngineFrom, startMods } from '../src/engines.js';
 import { hashFiles, loadMods, readFolder } from '../src/mods/loader.js';
@@ -14,7 +13,7 @@ import { startServer, type Server, type ServerOptions } from '../src/server.js';
 import { setKey, type Redactor } from '../src/secrets.js';
 import { openStore, type LogRow, type Store } from '../src/store.js';
 import { startFakeProvider } from './fake-provider.js';
-import { FAKE_CLAUDE, FAKE_PROVIDER, fakeSetup, repliesOf, until, type FakeTurn, type LoopTurn } from './helpers.js';
+import { FAKE_PROVIDER, repliesOf, until, type LoopTurn } from './helpers.js';
 
 const undo: Array<() => unknown> = [];
 /** Call from `afterEach`: closes streams, servers and stores, then removes the temp folders. */
@@ -111,19 +110,13 @@ export async function askedQuestion(store: Store, id: string, kind?: Question['k
   return openQuestions(store.readLog(id)).find((q) => !kind || q.kind === kind)!;
 }
 
-type Fake = ReturnType<typeof fakeSetup>;
 export interface BootOptions {
-  delayMs?: number;
   heartbeatMs?: number;
-  probe?: () => Promise<EngineProbe>;
   store?: Store;                                  // a restart test passes a file store, and the fake it already has
   dir?: string;
-  fake?: Fake;
   catalog?: Catalog;                              // the model catalog; none = the provider file's list only, no network
   redactor?: Redactor;                            // secrets to hide (secrets.test.ts); none = nothing is hidden
-  env?: NodeJS.ProcessEnv;                        // the env workflow commands start from (secrets.test.ts); none = this process's
   machine?: ServerOptions['machine'];             // what the job queue reads of the machine; none = idleMachine
-  mods?: ServerOptions['mods'];                   // loaded mods (`toyRunnerMods`); none = the bundled ones, loaded by the server
   memory?: ServerOptions['memory'];               // the memory backend (a fake's factory); none = memory off
 }
 
@@ -156,34 +149,6 @@ export function toyRunnerInHome(dir: string): void {
 export const idleMachine: NonNullable<ServerOptions['machine']> = {
   read: () => ({ cores: 64, ramGb: 256, freeGb: 256, busyCores: 0, apps: [], caseless: false }),
 };
-
-/** A server on a free port. Sessions run in `cwd` (the fake's temp folder); the fake's log and script sit in `fake.base`, outside it. */
-export async function boot(turns: FakeTurn[] = [], o: BootOptions = {}) {
-  const fake = o.fake ?? fakeSetup(turns, o.delayMs);
-  const dir = o.dir ?? tmpDir();
-  const store = o.store ?? openStore(':memory:');
-  store.putSetting('defaultProvider', 'claude-code'); // a choice, so the default never moves under the old tests
-  if (!o.fake) undo.push(() => rmTemp(fake.base));
-  undo.push(() => { try { store.close(); } catch { /* closed by the test */ } });
-  let probes = 0;
-  const srv: Server = await startServer({
-    store, dir,
-    probe: o.probe ?? (async () => { probes++; return PROBE; }),
-    ...(o.heartbeatMs ? { heartbeatMs: o.heartbeatMs } : {}),
-    ...(o.catalog ? { catalog: o.catalog } : {}),
-    ...(o.redactor ? { redactor: o.redactor } : {}),
-    env: o.env ?? { ...process.env, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_OAUTH_TOKEN: '' }, // never the real login file or token of the machine running the tests
-    ...(o.mods ? { mods: o.mods } : {}),
-    ...(o.memory ? { memory: o.memory } : {}),
-    machine: o.machine ?? idleMachine,
-    makeEngine: ({ model, effort, onApprove, onLive, beforeTool }) =>
-      claudeEngine({ bin: FAKE_CLAUDE, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(beforeTool ? { beforeTool } : {}), onApprove, onLive }),
-  });
-  undo.push(() => srv.close());
-  undo.push(() => srv.close());
-  return { srv, store, dir, cwd: fake.dir, fake, probes: () => probes, ...worldApi(srv, store, fake.dir, 'claude-code') };
-}
-export type World = Awaited<ReturnType<typeof boot>>;
 
 /** What a test calls on a running server: raw requests, and the session, message, card, answer and log helpers. */
 function worldApi(srv: Server, store: Store, cwd: string, engine: string) {

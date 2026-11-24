@@ -35,7 +35,7 @@ function setup(mode: Mode, script: TestTurn[] = [], o: { consent?: boolean } = {
     store, makeEngine: t.makeEngine, dir: tmp(), describeModel: describeB, ...(mode === 'fence' ? { parallel } : {}),
     ...(o.consent ? { consent: () => (granted ? undefined : { ...CONSENT, grant: () => { granted = true; return true; } }) } : {}),
   };
-  const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   if (mode === 'auto') store.updateSession('s1', { autoApprove: true });
   const s = openSession(deps, row, true);
   const log = () => store.readLog('s1');

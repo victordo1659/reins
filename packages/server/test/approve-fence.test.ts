@@ -3,7 +3,7 @@ import { describe, it, expect, afterAll, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DENY_GIT, DENY_MCP, fenceAnswer, fenceTrusts, shellOk } from '../src/approve-fence.js';
+import { DENY_GIT, DENY_AGENT, fenceAnswer, fenceTrusts, shellOk } from '../src/approve-fence.js';
 
 const made: string[] = [];
 const tmp = () => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-fence-'))); made.push(d); return d; };
@@ -152,9 +152,9 @@ describe('fenceAnswer', () => {
     expect(a('Bash', { command: 5 })).toBeUndefined();
   });
 
-  it('MCP is denied; other tools are cards', () => {
-    expect(a('mcp__knowl__knowl_query', { query: 'x' })).toBe(DENY_MCP);
-    expect(DENY_MCP).toBe('n MCP tools are off in this fenced parallel run; carry on with the plan and the code.');
+  it('a tool with no rule is a card (an mcp__ name is not special any more); the agent-tool denial words are fixed', () => {
+    expect(a('mcp__knowl__knowl_query', { query: 'x' })).toBeUndefined();
+    expect(DENY_AGENT).toBe('n Reins tools are off in this fenced parallel run; carry on with the plan and the code.');
     for (const t of ['Task', 'WebFetch', 'WebSearch', 'Whatever']) expect(a(t, {})).toBeUndefined();
   });
 

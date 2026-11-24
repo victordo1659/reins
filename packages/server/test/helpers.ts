@@ -1,23 +1,4 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { FakeReply } from './fake-provider.js';
-
-export const FAKE_CLAUDE = fileURLToPath(new URL('./fake-claude.mjs', import.meta.url));
-
-export interface FakeTurn {
-  fixture: string;
-  turn?: number;
-  approve?: boolean;
-  text?: string;
-  ignoreInterrupt?: boolean;
-  delayMs?: number;
-  /** With `cumulative`: the result carries no modelUsage. */
-  noModelUsage?: boolean;
-  /** With `cumulative`: the raw per-model running totals the result carries, instead of the fake's own sums. */
-  modelUsage?: Record<string, number>;
-}
 
 /** The id of the test provider `bootLoop` installs: a user mod on the Messages wire, pointed at the fake server. */
 export const FAKE_PROVIDER = 'fake';
@@ -47,22 +28,6 @@ export function repliesOf(t: LoopTurn): FakeReply[] {
   if (t.think) replies[0] = { ...replies[0]!, thinking: { text: t.think, signature: 'sig' } };
   if (t.hangMs) replies[0] = { ...replies[0]!, hangMs: t.hangMs };
   return replies;
-}
-
-/** A temp project folder (`dir`, empty, inside `base`) plus a fake-claude script and log in `base`, so no restore point sees them; `log()` reads what the fake saw. Remove `base`. */
-export function fakeSetup(turns: FakeTurn[], delayMs = 10, extra: Record<string, unknown> = {}) {
-  // realpath: the fake reports process.cwd(), which is the real path (macOS /var → /private/var).
-  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-fake-')));
-  const dir = path.join(base, 'work');
-  fs.mkdirSync(dir);
-  const logFile = path.join(base, '.fake-log.jsonl');
-  const scriptFile = path.join(base, '.fake-script.json');
-  fs.writeFileSync(scriptFile, JSON.stringify({ log: logFile, delayMs, turns, ...extra }));
-  process.env.FAKE_CLAUDE_SCRIPT = scriptFile;
-  return {
-    dir, base,
-    log: (): any[] => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
-  };
 }
 
 export function alive(pid: number): boolean {
