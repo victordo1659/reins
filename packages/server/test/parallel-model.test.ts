@@ -3,9 +3,10 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkBody } from '../src/parallel.js';
-import { boot, cleanup, tmpDir, type World } from './http-helpers.js';
+import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
 
 afterEach(cleanup);
+type World = Awaited<ReturnType<typeof bootLoop>>;
 
 const T = 20_000;
 
@@ -52,7 +53,7 @@ describe('parallel routes with a model per task (M6 T1)', () => {
   };
 
   it('an unknown bare model is refused and nothing is created', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const r = await make(w, folders('a', 'b'), [{}, { model: 'claude-nope-9' }]);
     expect(r.status).toBe(400);
     expect(r.json.error).toContain('task b');
@@ -61,7 +62,7 @@ describe('parallel routes with a model per task (M6 T1)', () => {
   }, T);
 
   it('an unknown reasoning level is refused and nothing is created', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const r = await make(w, folders('a', 'b'), [{}, { effort: 'turbo' }]);
     expect(r.status).toBe(400);
     expect(r.json.error).toBe('task b: Unknown reasoning level.');
@@ -69,7 +70,7 @@ describe('parallel routes with a model per task (M6 T1)', () => {
   }, T);
 
   it('a model of a provider that is not installed is refused', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const r = await make(w, folders('a', 'b'), [{}, { model: 'zz-no-such:x' }]);
     expect(r.status).toBe(400);
     expect(r.json.error).toMatch(/^task b: Unknown model/);
@@ -77,7 +78,8 @@ describe('parallel routes with a model per task (M6 T1)', () => {
   }, T);
 
   it('a task with a model and effort gets them, a task without keeps the defaults', async () => {
-    const w = await boot();
+    const w = await bootLoop();
+    w.store.putSetting('defaultProvider', 'claude-sub'); // nothing is sent here; the shipped provider is the one with reasoning levels
     const f = folders('a', 'b');
     const r = await make(w, f, [{ model: 'claude-haiku-5-5', effort: 'low' }, {}]);
     expect(r.status).toBe(200);
@@ -89,10 +91,10 @@ describe('parallel routes with a model per task (M6 T1)', () => {
   }, T);
 
   it('a typed provider:model is accepted although no list has it', async () => {
-    const w = await boot();
-    const r = await make(w, folders('a'), [{ model: 'claude-code:claude-x-1' }]);
+    const w = await bootLoop();
+    const r = await make(w, folders('a'), [{ model: 'fake:fake-x-1' }]);
     expect(r.status).toBe(200);
     const sessions = (await w.api('GET', '/api/state')).json.sessions as Array<{ id: string; model: string }>;
-    expect(sessions.find((s) => s.id === r.json.tasks[0].sessionId)!.model).toBe('claude-x-1');
+    expect(sessions.find((s) => s.id === r.json.tasks[0].sessionId)!.model).toBe('fake-x-1');
   }, T);
 });

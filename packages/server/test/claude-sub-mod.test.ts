@@ -14,14 +14,13 @@ const opened: Mods[] = [];
 afterAll(() => { for (const m of opened) m.dispose(); for (const h of homes) h.cleanup(); });
 
 describe('the claude-sub mod', () => {
-  it('loads as a bundled provider with no problems, next to the CLI one', async () => {
+  it('loads as a bundled provider with no problems', async () => {
     const h = tempHome();
     homes.push(h);
     const m = await startMods({ dir: h.home, env: {} });
     opened.push(m);
     expect(m.problems).toEqual([]);
     expect(m.mods.find((x) => x.id === 'claude-sub')).toMatchObject({ kind: 'provider', source: 'bundled', problems: [] });
-    expect(m.mods.find((x) => x.id === 'claude-code')).toMatchObject({ kind: 'provider', source: 'bundled', problems: [] });
   });
 
   it('says what the spec says: login, identity line, caching, models and efforts', () => {
@@ -42,13 +41,12 @@ describe('the claude-sub mod', () => {
       defaultModel: 'claude-sonnet-5-5',
       cacheWritePerInput: 1.25,
     });
-    expect(c.default).toBe(true); // Reins' own loop is the default; the CLI path is not
+    expect(c.default).toBe(true); // Reins' own loop is the default
     expect(c.headers['anthropic-beta']).toBe('claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14');
     expect(c.headers['x-app']).toBe('cli');
     expect(c.efforts.map((e: any) => [e.id, e.body.output_config.effort])).toEqual(['low', 'medium', 'high', 'xhigh', 'max'].map((x) => [x, x]));
-    // the same four models as the CLI mod, each with a full price
-    const cli = json('src/mods/claude-code/mod.json');
-    expect(c.models.map((x: any) => x.id).sort()).toEqual(cli.models.map((x: any) => x.id).sort());
+    // the default model is listed, and every model has a full price
+    expect(c.models.map((x: any) => x.id)).toContain(c.defaultModel);
     for (const x of c.models) expect(x.price, x.id).toEqual({ input: expect.any(Number), output: x.price.input * 5, cacheRead: x.price.input / 10, cacheWrite: x.price.input * 1.25 });
   });
 });

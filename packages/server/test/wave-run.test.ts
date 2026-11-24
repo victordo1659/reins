@@ -1,16 +1,17 @@
-// Pipeline speed S2 T8: the wave through the server. Setup, the queue seam, the routes and a restart, over real HTTP with a fake engine.
+// Pipeline speed S2 T8: the wave through the server. Setup, the queue seam, the routes and a restart, over real HTTP with the fake Messages server behind the real loop.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStore } from '../src/store.js';
 import { until } from './helpers.js';
-import { askedQuestion, boot, cleanup, openQuestions, tmpDir, type World } from './http-helpers.js';
+import { askedQuestion, bootLoop, cleanup, openQuestions, tmpDir } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURNS = { text: 'REINS: done' };
+type World = Awaited<ReturnType<typeof bootLoop>>;
 const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n';
 const PLAY = `${FRONT}## phase go\n> do it\n`;
 const NODE = `"${process.execPath}"`;
@@ -83,7 +84,7 @@ const waitsOf = async (w: World, id: string) => (await w.api('GET', '/api/parall
 
 describe('setup', () => {
   it('a spec with needs gets a run branch, a .run folder, sessions, and installs the run branch and the tasks with no needs', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     const id = await begin(w, R, spec(R, [{ name: 'A' }, { name: 'B', needs: ['A'] }]));
@@ -98,7 +99,7 @@ describe('setup', () => {
   });
 
   it('an old spec has no run branch and no .run', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     const id = await begin(w, R, { title: 'T', tasks: [{ name: 'A', playbook: 'a.reins.md' }, { name: 'B', playbook: 'a.reins.md' }] });
@@ -107,7 +108,7 @@ describe('setup', () => {
   });
 
   it('gateWeight shows on the check job', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     fs.writeFileSync(`${R.hold}.hold`, '');
@@ -123,7 +124,7 @@ describe('setup', () => {
 
 describe('the queue seam', () => {
   it('a task with an unmet need waits, then catches up and installs when the need merges', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     const id = await begin(w, R, spec(R, [{ name: 'A' }, { name: 'B', needs: ['A'] }]));
@@ -144,7 +145,7 @@ describe('the queue seam', () => {
   });
 
   it('a task that shares files with a finished, unlanded task does not start until it lands', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 4);
     const R = repoWith();
     fs.writeFileSync(`${R.hold}.hold`, '');
@@ -161,7 +162,7 @@ describe('the queue seam', () => {
   });
 
   it('a chat message to a merged task starts at once, makes no second merge, and its edit shows in the words at Merge', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     const id = await begin(w, R, spec(R, [{ name: 'A', files: ['a.txt'] }]));
@@ -182,7 +183,7 @@ describe('the queue seam', () => {
 
 describe('stop and close', () => {
   it('stop all cancels a waiting task; Merge lands the rest and the task never ran', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     const id = await begin(w, R, spec(R, [{ name: 'A' }, { name: 'B', needs: ['A'] }]));
@@ -200,7 +201,7 @@ describe('stop and close', () => {
   });
 
   it('stop during a slow catch-up install stops the task before it starts', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     fs.writeFileSync(`${R.hold}.inst`, '');
@@ -214,7 +215,7 @@ describe('stop and close', () => {
 
   it('a server close during a held catch-up install returns in time', async () => {
     const dir = tmpDir();
-    const w = await boot(turns(), { store: openStore(path.join(tmpDir(), 'reins.db')), dir });
+    const w = await bootLoop(turns(), { store: openStore(path.join(tmpDir(), 'reins.db')), dir });
     ceiling(w, 3);
     const R = repoWith();
     fs.writeFileSync(`${R.hold}.inst`, '');
@@ -230,7 +231,7 @@ describe('stop and close', () => {
 
 describe('merge and clean while the lane works', () => {
   it('Merge and Clean get 409 during a check', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     fs.writeFileSync(`${R.hold}.hold`, '');
@@ -247,7 +248,7 @@ describe('merge and clean while the lane works', () => {
   });
 
   it('ended is false while the lane checks', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     fs.writeFileSync(`${R.hold}.hold`, '');
@@ -261,7 +262,7 @@ describe('merge and clean while the lane works', () => {
   });
 
   it('Merge with a finished task not landed kicks the lane, answers 409, and the next Merge works', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     const id = await begin(w, R, spec(R, [{ name: 'A', files: ['a.txt'] }]));
@@ -278,7 +279,7 @@ describe('merge and clean while the lane works', () => {
   });
 
   it('Clean after a land removes .run and the branches', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     const id = await begin(w, R, spec(R, [{ name: 'A', files: ['a.txt'] }]));
@@ -293,7 +294,7 @@ describe('merge and clean while the lane works', () => {
   });
 
   it('Clean after an undo keeps the undone task on disk', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     ceiling(w, 3);
     const R = repoWith();
     const id = await begin(w, R, spec(R, [{ name: 'A', files: ['bad.txt'] }], { gate: R.gate }));
@@ -310,7 +311,7 @@ describe('merge and clean while the lane works', () => {
 describe('restart', () => {
   it('a kill during a check: the check runs again, the tip keeps the merge', async () => {
     const dir = tmpDir(), file = path.join(tmpDir(), 'reins.db');
-    const w1 = await boot(turns(), { store: openStore(file), dir });
+    const w1 = await bootLoop(turns(), { store: openStore(file), dir });
     ceiling(w1, 3);
     const R = repoWith();
     fs.writeFileSync(`${R.hold}.hold`, '');
@@ -320,7 +321,7 @@ describe('restart', () => {
     await w1.srv.close();
     w1.store.close();
     fs.rmSync(`${R.hold}.hold`);
-    const w2 = await boot([], { store: openStore(file), dir, fake: w1.fake });
+    const w2 = await bootLoop([], { store: openStore(file), dir, provider: w1.fake });
     await until(() => row(w2, id).job!.checking === undefined && lines(R.log).length === 2, 30_000);
     expect(merged(w2, id)).toEqual(['A']);
     expect(g(row(w2, id).job!.runBranch!.dir, 'log', '--merges', '--format=%s')).toBe('parallel: merge A');
@@ -328,7 +329,7 @@ describe('restart', () => {
 
   it('a kill with an ended, unlanded task: the restart lands it', async () => {
     const dir = tmpDir(), file = path.join(tmpDir(), 'reins.db');
-    const w1 = await boot(turns(), { store: openStore(file), dir });
+    const w1 = await bootLoop(turns(), { store: openStore(file), dir });
     ceiling(w1, 3);
     const R = repoWith();
     const id = await begin(w1, R, spec(R, [{ name: 'A', files: ['a.txt'] }]));
@@ -337,13 +338,13 @@ describe('restart', () => {
     w1.store.patchParallel(id, { phase: 'running' });
     await w1.srv.close();
     w1.store.close();
-    const w2 = await boot([], { store: openStore(file), dir, fake: w1.fake });
+    const w2 = await bootLoop([], { store: openStore(file), dir, provider: w1.fake });
     await until(() => merged(w2, id).includes('A'), 30_000);
   });
 
   it('a kill with a queued task: it reads unstarted, and Resume all starts it with ready', async () => {
     const dir = tmpDir(), file = path.join(tmpDir(), 'reins.db');
-    const w1 = await boot(turns(), { store: openStore(file), dir });
+    const w1 = await bootLoop(turns(), { store: openStore(file), dir });
     ceiling(w1, 3);
     const R = repoWith();
     const id = await begin(w1, R, spec(R, [{ name: 'A' }, { name: 'B', needs: ['A'] }]));
@@ -351,7 +352,7 @@ describe('restart', () => {
     await askedQuestion(w1.store, sid(w1, id, 'A'), 'trust', 30_000);
     await w1.srv.close();
     w1.store.close();
-    const w2 = await boot([], { store: openStore(file), dir, fake: w1.fake });
+    const w2 = await bootLoop([], { store: openStore(file), dir, provider: w1.fake });
     const b = sid(w2, id, 'B');
     const listed = () => w2.api('GET', '/api/parallel').then((r) => r.json.runs.find((x: { id: string }) => x.id === id));
     expect((await listed()).unstarted).toContain('B');

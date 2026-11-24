@@ -83,13 +83,13 @@ async function boot() {
 describe('the catalog folder', () => {
   it('holds exactly the 11 providers of the spec table, and never the built-in one', () => {
     expect(folders).toEqual(TABLE.map((t) => t[0]).sort());
-    expect(folders).not.toContain('claude-code');
+    expect(folders).not.toContain('claude-sub');
   });
 
   it('every id equals its folder, is unique, is a valid id and is not a bundled name', async () => {
     const { mods } = await boot();
     const bundled = new Set(mods.mods.filter((m) => m.source === 'bundled').map((m) => m.id));
-    expect(bundled.has('claude-code')).toBe(true);
+    expect(bundled.has('claude-sub')).toBe(true);
     const seen = new Set<string>();
     for (const { folder, raw } of entries) {
       expect(raw.id).toBe(folder);

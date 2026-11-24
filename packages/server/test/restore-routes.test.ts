@@ -110,10 +110,10 @@ describe.skipIf(!git)('restore routes (real git)', () => {
     const words = 'Reins does not open network folders typed here. Use Open a project folder.';
     const typed = ['//srv/x/y', '/\\srv/x/y', ...(process.platform === 'win32' ? ['\\\\srv\\x\\y', '\\/srv/x/y'] : [])];
     for (const cwd of typed) {
-      const r = await w.api('POST', '/api/sessions', { body: { cwd, engine: 'claude-code' } });
+      const r = await w.api('POST', '/api/sessions', { body: { cwd, engine: 'claude-sub' } });
       expect([r.status, r.json.error]).toEqual([400, words]);
     }
-    expect((await w.api('POST', '/api/sessions', { body: { cwd: w.cwd, engine: 'claude-code' } })).status).toBe(200);
+    expect((await w.api('POST', '/api/sessions', { body: { cwd: w.cwd, engine: 'claude-sub' } })).status).toBe(200);
   });
 
   it('9: choose kept is 200 and logs a row; restored is 400', async () => {
@@ -182,8 +182,8 @@ describe.skipIf(!git)('restore routes (real git)', () => {
 
   it('14: the default provider is set to an installed one; an unknown id is 400', async () => {
     const { w } = await world();
-    expect((await w.api('PUT', '/api/providers/default', { body: { id: 'claude-code' } })).status).toBe(200);
-    expect(w.store.getSetting('defaultProvider')).toBe('claude-code');
+    expect((await w.api('PUT', '/api/providers/default', { body: { id: 'claude-sub' } })).status).toBe(200);
+    expect(w.store.getSetting('defaultProvider')).toBe('claude-sub');
     expect((await w.api('PUT', '/api/providers/default', { body: { id: 'nope' } })).status).toBe(400);
   });
 
@@ -241,7 +241,7 @@ describe('tool words carry the server redactor (S20)', () => {
     let srv: Server | undefined;
     try {
       srv = await startServer({ store, dir: tmpDir(), probe: async () => PROBE, makeEngine: eng.makeEngine, redactor, machine: idleMachine });
-      const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-code' }) });
+      const made = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: folder, engine: 'claude-sub' }) });
       const { id } = await made.json() as { id: string };
       const sent = await fetch(new URL(`/api/sessions/${id}/message`, srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'go' }) });
       expect(sent.status).toBe(200);

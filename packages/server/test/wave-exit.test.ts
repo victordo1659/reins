@@ -1,15 +1,16 @@
-// Pipeline speed S2 T10: the exit test. A toy repo, four tasks, a held merge check, the fake engine and an idle machine. No model spend.
+// Pipeline speed S2 T10: the exit test. A toy repo, four tasks, a held merge check, the fake Messages server and an idle machine. No model spend.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { until } from './helpers.js';
-import { askedQuestion, boot, cleanup, openQuestions, type World } from './http-helpers.js';
+import { askedQuestion, bootLoop, cleanup, openQuestions } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 120_000 });
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURNS = { text: 'REINS: done' };
+type World = Awaited<ReturnType<typeof bootLoop>>;
 const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n';
 const PLAY = `${FRONT}## phase go\n> do it\n`;
 const NODE = `"${process.execPath}"`;
@@ -107,7 +108,7 @@ async function capped(w: World) {
 
 describe('a wave of four tasks', () => {
   it('green: D starts during A\'s check, C waits for B, the lane lands in spec order, Merge adds no fifth check', async () => {
-    const w = await boot([TURNS, TURNS, TURNS, TURNS]);
+    const w = await bootLoop([TURNS, TURNS, TURNS, TURNS]);
     const R = toy();
     const trail: string[] = [];
     const see = (s: string) => trail.push(s);
@@ -199,7 +200,7 @@ describe('a wave of four tasks', () => {
   });
 
   it('red: A is undone, D keeps running and brings A back through its own merge, C waits and Stop all then Merge lands the rest', async () => {
-    const w = await boot([TURNS, TURNS, TURNS, TURNS]);
+    const w = await bootLoop([TURNS, TURNS, TURNS, TURNS]);
     const R = toy();
     const trail: string[] = [];
     const see = (s: string) => trail.push(s);

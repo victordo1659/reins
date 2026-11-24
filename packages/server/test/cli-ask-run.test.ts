@@ -50,7 +50,7 @@ function reins(argv: string[], o: { home: string; cwd: string }) {
 }
 const lockOf = (home: string) => JSON.parse(fs.readFileSync(path.join(home, '.reins', 'serve.lock'), 'utf8')) as { port: number; token: string };
 
-/** Turns auto-approve on for the CLI's chat once it exists, before the fake claude reaches its tool call. */
+/** Turns auto-approve on for the CLI's chat once it exists, before the fake provider reaches its tool call. */
 async function autoApprove(home: string) {
   await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')));
   const me = lockOf(home);

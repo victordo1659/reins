@@ -120,7 +120,6 @@ const say = async (id: string, text: string) => {
 };
 const settings = (id: string, body: unknown) => A().post(`/api/sessions/${id}/settings`, body);
 const state = async () => (await A().get('/api/state')).json as { sessions: StateSession[]; groups: ProviderGroup[]; providers: Array<{ id: string; models: unknown[] }> };
-const labelOf = async (id: string) => (await state()).groups.find((g) => g.id === id)!.label;
 const row = (id: string) => w.store.getSession(id)!;
 
 /** Answers every trust question of a run until it ends (or `until` gives up). */
@@ -194,46 +193,12 @@ describe('a switch between two loop providers keeps the conversation (spec 9.3)'
   });
 });
 
-describe('a switch across the two kinds of conversation is refused before anything opens (spec 9.3)', () => {
-  const words = (from: string, to: string) => `${from} keeps its own conversation, so Reins cannot move it to ${to}. Start a new session for ${to}.`;
-
-  it('the CLI to a loop provider', async () => {
-    const id = await create('claude-code');
-    const before = { ...row(id) };
-    w.made.length = 0;
-    const r = await settings(id, { model: 'p:m' });
-    expect([r.status, r.json.error]).toEqual([409, words(await labelOf('claude-code'), 'Fake P')]);
-    expect(row(id)).toEqual(before);
-    expect(w.made).toEqual([]);
-    expect(w.store.readLog(id).some((x) => x.type === 'settings')).toBe(false);
-  });
-
-  it('a loop provider to the CLI', async () => {
-    const id = await create('p');
-    const before = { ...row(id) };
-    w.made.length = 0;
-    const r = await settings(id, { model: 'claude-code:claude-sonnet-5-5' });
-    expect([r.status, r.json.error]).toEqual([409, words('Fake P', await labelOf('claude-code'))]);
-    expect(row(id)).toEqual(before);
-    expect(w.made).toEqual([]);
-  });
-
-  it('a mid-run model block that crosses the kinds keeps the model (the run-start check refuses it first)', async () => {
-    const id = await create('p');
-    const refused = await A().post(`/api/sessions/${id}/run`, { path: putWorkflow('## model claude-code:claude-sonnet-5-5\n\n## phase go\n> Go.\n') });
-    expect([refused.status, refused.json.error]).toEqual([400, words('Fake P', await labelOf('claude-code'))]);
-    expect(row(id).engine).toBe('p');
-  });
-
-  it('the state says where each session may switch', async () => {
-    const cli = await create('claude-code');
+describe('the state says where each session may switch', () => {
+  it('another provider with a key is allowed; one with no key says why', async () => {
     const loop = await create('p');
     const s = await state();
     const sw = (id: string) => s.sessions.find((x) => x.id === id)!.switchTo;
-    expect(sw(cli).find((x) => x.provider === 'p')).toEqual({ provider: 'p', allowed: false, why: words(s.groups.find((g) => g.id === 'claude-code')!.label, 'Fake P') });
-    expect(sw(cli).find((x) => x.provider === 'claude-code')).toEqual({ provider: 'claude-code', allowed: true });
     expect(sw(loop).find((x) => x.provider === 'other')).toEqual({ provider: 'other', allowed: true });
-    expect(sw(loop).find((x) => x.provider === 'claude-code')!.allowed).toBe(false);
     expect(sw(loop).find((x) => x.provider === 'nokey')!.why).toBe('No Key has no key. Set NOKEY_API_KEY, or add a key in Settings > Providers.');
   });
 });

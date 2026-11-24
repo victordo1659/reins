@@ -20,7 +20,7 @@ const provider = (extra: object = {}) => ({
   defaultModel: 'm1', models: [{ id: 'm1' }], ...extra,
 });
 const problems = async (manifest: unknown, raw?: string) => {
-  for (const id of ['anthropic-messages', 'claude-code-cli', 'openai-chat']) {
+  for (const id of ['anthropic-messages', 'openai-chat']) {
     fs.mkdirSync(path.join(bundledDir, id), { recursive: true });
     fs.writeFileSync(path.join(bundledDir, id, 'mod.json'), JSON.stringify({ reins: 1, id, kind: 'protocol', version: '1.0.0', label: id }));
   }

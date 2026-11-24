@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { CARDS, CONDS, NODES, Run, checkMode, compileProgram, opOf, parseCond, parseWorkflow, policyOf, printCond, printWorkflow, receipt, turnInstr, validate } from '@reins/core';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { CARDS, CONDS, FakeEngine, NODES, Run, checkMode, compileProgram, opOf, parseCond, parseWorkflow, policyOf, printCond, printWorkflow, receipt, turnInstr, validate } from '@reins/core';
 import { harness } from '../../core/test/m1-harness.js';
 import { kindOf, kindsInOrder } from '../src/mods/kinds.js';
 import { startMods } from '../src/engines.js';
@@ -15,8 +15,6 @@ import { dropCarried, hashFiles, loadMods, readFolder } from '../src/mods/loader
 import type { Carried, LoadedMod, Mods } from '../src/mods/types.js';
 import { startRunCli } from '../src/run-cli.js';
 import { openStore } from '../src/store.js';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
 import { tempHome } from './mods-harness.js';
 import { usePack } from './pack-helper.js';
 
@@ -86,8 +84,9 @@ describe('toy-beep: a block mod, from one folder to `reins run`', () => {
   it('`reins run` prints the block\'s line and the count tail line', async () => {
     installBeep();
     await load();
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-toy-block-'));
+    onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+    const file = path.join(dir, 'w.reins.md');
     fs.writeFileSync(file, text);
     const input = new PassThrough();
     const output = new PassThrough();
@@ -96,8 +95,8 @@ describe('toy-beep: a block mod, from one folder to `reins run`', () => {
     output.on('data', (d: string) => { out += d; });
     const store = openStore(':memory:');
     const res = await startRunCli({
-      file, cwd: f.dir, input, output, store,
-      makeEngine: ({ onApprove, onLive }) => claudeEngine({ bin: FAKE_CLAUDE, onApprove, onLive }),
+      file, cwd: dir, input, output, store,
+      makeEngine: () => new FakeEngine(),
     }).done;
     expect(res.status).toBe('done');
     expect(res.receipt!.counts).toEqual({ beeps: 1 });

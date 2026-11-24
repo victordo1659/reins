@@ -1,20 +1,22 @@
-// Pipeline speed S3 T10b gaps: the planner's job slot, a runner's group caps, and a planner whose engine dies. Real HTTP, fake engine, toy runner.
+// Pipeline speed S3 T10b gaps: the planner's job slot, a runner's group caps, and a planner whose model call fails. Real HTTP, the fake Messages server behind the real loop, toy runner.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BUNDLED_MODS } from '../src/engines.js';
-import { loadMods } from '../src/mods/loader.js';
-import type { Mods } from '../src/mods/types.js';
-import { until, fakeSetup } from './helpers.js';
-import { boot, cleanup, openQuestions, toyRunnerMods, tmpDir, type World } from './http-helpers.js';
+import { hashFiles, readFolder } from '../src/mods/loader.js';
+import { until } from './helpers.js';
+import { bootLoop, cleanup, openQuestions, toyRunnerInHome, tmpDir } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
-const HELD = { ...TURNS, delayMs: 60_000 }; // a turn that is still going when the test has looked
-const DEAD = { fixture: 'claude-2.1.281-turns.jsonl', turn: 999 }; // no such turn: the fake engine throws and exits
+const TURNS = { text: 'REINS: done' };
+type World = Awaited<ReturnType<typeof bootLoop>>;
+/** The planner's turn is still going when the test has looked. `on` keeps it for the planner (the first reply that fits is taken). */
+const PLANNER = 'You are its planner';
+const HELD = { ...TURNS, on: PLANNER, hangMs: 60_000 };
+/** A model call the provider refuses for good (a 400): the planner's turn fails. */
+const DEAD = { on: PLANNER, status: 400, body: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'no' } }) };
 const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n';
 const PLAY = `${FRONT}## phase go\n> do it\n`;
 const NODE = `"${process.execPath}"`;
@@ -56,9 +58,8 @@ function repoWith() {
 type R = ReturnType<typeof repoWith>;
 
 /** A user runner `toy-runner` that suggests `slow: 1`, and puts each failed file in group `slow`, run by `slow.mjs` (held by a file in `hold`). */
-async function slowMods(dir: string, hold: string): Promise<Mods> {
-  const home = path.join(dir, 'toy-home');
-  const mod = path.join(home, 'mods', 'toy-runner');
+function slowInHome(dir: string, hold: string): void {
+  const mod = path.join(dir, 'mods', 'toy-runner');
   fs.mkdirSync(mod, { recursive: true });
   fs.writeFileSync(path.join(mod, 'mod.json'), JSON.stringify({ reins: 1, id: 'toy-runner', kind: 'runner', version: '1.0.0', label: 'Toy runner', main: 'index.js' }));
   fs.writeFileSync(path.join(mod, 'index.js'), `export default function (api) { api.registerRunner({
@@ -67,7 +68,7 @@ async function slowMods(dir: string, hold: string): Promise<Mods> {
   jobs: (files) => files.map((file) => ({ file, group: 'slow' })),
   suggests: { slow: 1 },
 }); }\n`);
-  return loadMods({ bundledDir: BUNDLED_MODS, userDir: path.join(home, 'mods'), home, disabled: new Set(), trusted: () => true, env: {} });
+  fs.writeFileSync(path.join(dir, 'mod-trust.json'), JSON.stringify({ 'toy-runner': hashFiles(readFolder(mod, 'toy-runner')) }));
 }
 
 const row = (w: World, id: string) => w.store.listParallel().find((r) => r.id === id)!;
@@ -104,8 +105,9 @@ const noQuestion = (w: World, id: string) => { for (const t of row(w, id).tasks)
 describe('the planner turn and its slot', () => {
   it('a running planner turn is a running job, and its slot counts against the ceiling', async () => {
     const dir = tmpDir();
-    const fake = fakeSetup([TURNS, TURNS, HELD, TURNS], 10, { when: [] }); // A, B, then the planner (held), then B again
-    const w = await boot([], { fake, dir, mods: await toyRunnerMods(dir) });
+    toyRunnerInHome(dir);
+    const w = await bootLoop([], { dir });
+    w.fake.push(HELD, TURNS, TURNS, TURNS); // the planner (held); A, B, then B again
     ceiling(w, 4);
     w.store.putSetting('jobs.fixTries', 0);
     w.store.putSetting('jobs.redirects', 1);
@@ -130,7 +132,8 @@ describe('a runner\'s group caps', () => {
   async function twoHeld(setting?: Record<string, number>) {
     const dir = tmpDir();
     const R = repoWith();
-    const w = await boot([], { fake: fakeSetup([TURNS, TURNS], 10, { when: [] }), dir, mods: await slowMods(dir, R.hold) });
+    slowInHome(dir, R.hold);
+    const w = await bootLoop([TURNS, TURNS], { dir });
     ceiling(w, 4);
     w.store.putSetting('jobs.fixTries', 0);
     w.store.putSetting('jobs.redirects', 0);
@@ -162,8 +165,9 @@ describe('a runner\'s group caps', () => {
 describe('a planner whose engine dies', () => {
   it('the task fails with words, no question is left open, and no planner job is left', async () => {
     const dir = tmpDir();
-    const fake = fakeSetup([TURNS, DEAD], 10, { when: [] }); // the task, then the planner
-    const w = await boot([], { fake, dir, mods: await toyRunnerMods(dir) });
+    toyRunnerInHome(dir);
+    const w = await bootLoop([], { dir });
+    w.fake.push(DEAD, TURNS, TURNS); // the planner's call fails; the task answers plainly
     ceiling(w, 4);
     w.store.putSetting('jobs.fixTries', 0);
     w.store.putSetting('jobs.redirects', 1);

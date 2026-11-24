@@ -1,21 +1,24 @@
 // The terminal bytes of `reins run`, recorded before the drive.ts move (plan 15d 3b.8, last unit test).
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { startRunCli } from '../src/run-cli.js';
 import { openStore } from '../src/store.js';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { FAKE_CLAUDE, fakeSetup, type FakeTurn } from './helpers.js';
+import { shellToolName } from '../src/loop/tools.js';
+import type { LoopTurn } from './helpers.js';
+import { ask, cleanupAll, fakeHome, loopEngines } from './cli-fake.js';
 import { usePack } from './pack-helper.js';
 
 usePack(); // M3 Task 3: the built-in kinds are the default pack's mods; this file loads the pack once
+afterEach(cleanupAll);
 
 const GOLDEN = path.join(__dirname, 'golden-3b');
 
 function normalise(text: string, cwd: string): string {
   return text
     .replace(/\r\n/g, '\n')
+    .split(shellToolName(process.platform)).join('<SHELL>') // the shell tool is Bash on POSIX and PowerShell on Windows
     .split(cwd).join('<CWD>')
     .split(cwd.replace(/\\/g, '/')).join('<CWD>')
     .replace(/<CWD>[^\s:,\]]*/g, (m) => m.replace(/\\/g, '/')) // a Windows path prints with \, Linux and macOS with /
@@ -36,9 +39,10 @@ function golden(name: string, text: string) {
 }
 
 /** Run a workflow through `reins run`, typing each answer the moment its prompt has been printed. */
-async function play(name: string, workflow: string, script: FakeTurn[], o: { yes?: boolean; answers?: Array<[RegExp, string]> }) {
-  const f = fakeSetup(script);
-  const file = path.join(f.dir, 'wf.reins.md');
+async function play(name: string, workflow: string, script: LoopTurn[], o: { yes?: boolean; answers?: Array<[RegExp, string]> }) {
+  const f = await fakeHome(script);
+  const { makeEngine } = await loopEngines(f);
+  const file = path.join(f.cwd, 'wf.reins.md');
   fs.writeFileSync(file, workflow);
   const input = new PassThrough();
   const output = new PassThrough();
@@ -59,12 +63,11 @@ async function play(name: string, workflow: string, script: FakeTurn[], o: { yes
   });
   const store = openStore(':memory:');
   const h = startRunCli({
-    file, cwd: f.dir, input, output, store, ...(o.yes ? { yes: true } : {}),
-    makeEngine: ({ onApprove, onLive }) => claudeEngine({ bin: FAKE_CLAUDE, onApprove, onLive }),
+    file, cwd: f.cwd, input, output, store, fullDetail: true, makeEngine, ...(o.yes ? { yes: true } : {}),
   });
   const res = await h.done;
   expect(answers, 'every scripted answer was used').toEqual([]);
-  golden(`${name}.txt`, normalise(text, f.dir));
+  golden(`${name}.txt`, normalise(text, f.cwd));
   store.close();
   return res;
 }
@@ -83,8 +86,8 @@ describe('reins run terminal output is recorded before the drive.ts move', () =>
       '## repeat', 'until: tests pass', 'max: 2', '', '### phase fix', '> Fix it.', '',
     ].join('\n');
     const res = await play('yes', wf, [
-      { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 },
-      { fixture: 'claude-2.1.281-turns.jsonl', turn: 1 },
+      {},                      // plan
+      { text: 'looks fine' },  // the judge
     ], { yes: true });
     expect(res.status).toBe('done');
   });
@@ -100,16 +103,17 @@ describe('reins run terminal output is recorded before the drive.ts move', () =>
       '## repeat', 'until: tests pass', 'max: 1', '', '### phase fix', '> Fix.', '',
     ].join('\n');
     const res = await play('answers', wf, [
-      { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: blocked: need input' },
-      { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 },
-      { fixture: 'claude-2.1.281-approval-allow-hold.jsonl', approve: true },
-      { fixture: 'claude-2.1.281-approval-deny.jsonl', approve: true },
-      { fixture: 'claude-2.1.281-turns.jsonl', turn: 1 },
+      { text: 'REINS: blocked: need input' },
+      {},                        // blocked again, after the note
+      { tools: [ask()], text: 'Edited.' },        // edit-one: allowed
+      { tools: [ask()], text: 'Not allowed.' },   // edit-two: denied
+      { text: 'ok' },            // the judge
+      ...Array.from({ length: 6 }, () => ({})),
     ], {
       answers: [
         [/resume \[note\] \/ stop\n/, 'resume carry on'],
-        [/\? Allow Edit[^\n]*\n/, 'y'],
-        [/\? Allow Edit[^\n]*\n/, 'n not now'],
+        [new RegExp('\\? Allow ' + shellToolName(process.platform) + '[^\\n]*\\n'), 'y'],
+        [new RegExp('\\? Allow ' + shellToolName(process.platform) + '[^\\n]*\\n'), 'n not now'],
         [/approve \/ changes <note> \/ stop\n/, 'blah'],
         [/Type approve, changes <note>, or stop\.\n/, 'changes tweak it'],
         [/approve \/ changes <note> \/ stop\n/, 'approve'],

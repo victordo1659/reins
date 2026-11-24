@@ -1,16 +1,15 @@
 // M1 acceptance, core half: a block that no src file knows runs end to end from two registrations. Nothing under packages/*/src changed for it.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, onTestFinished } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { register, NODES, parseWorkflow, printWorkflow, validate, compileProgram, receipt, Run } from '@reins/core';
+import { register, FakeEngine, NODES, parseWorkflow, printWorkflow, validate, compileProgram, receipt, Run } from '@reins/core';
 import { harness } from '../../core/test/m1-harness.js';
 import { beep } from '../../core/test/fixtures/beep.js';
 import { startRunCli } from '../src/run-cli.js';
 import { openStore } from '../src/store.js';
 import { commandsOf } from '../src/trust.js';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
 import { usePack } from './pack-helper.js';
 
 usePack(); // M3 Task 3: the built-in kinds are the default pack's mods; this file loads the pack once
@@ -43,8 +42,9 @@ describe('a toy block: two registrations and nothing else', () => {
 
   it('`reins run` prints the block\'s line and the count tail line; the trust list has no command from it', async () => {
     disposers.push(register(beep));
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-toy-kind-'));
+    onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+    const file = path.join(dir, 'w.reins.md');
     fs.writeFileSync(file, text);
     const input = new PassThrough();
     const output = new PassThrough();
@@ -53,8 +53,8 @@ describe('a toy block: two registrations and nothing else', () => {
     output.on('data', (d: string) => { out += d; });
     const store = openStore(':memory:');
     const res = await startRunCli({
-      file, cwd: f.dir, input, output, store,
-      makeEngine: ({ onApprove, onLive }) => claudeEngine({ bin: FAKE_CLAUDE, onApprove, onLive }),
+      file, cwd: dir, input, output, store,
+      makeEngine: () => new FakeEngine(),
     }).done;
     expect(res.status).toBe('done');
     expect(res.receipt!.counts).toEqual({ beeps: 1 });

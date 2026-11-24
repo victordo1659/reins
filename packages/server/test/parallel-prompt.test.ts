@@ -1,16 +1,18 @@
-// W11 item 2 (server): a task that carries a prompt, the spec preview, and Save them in git, over real HTTP with a fake engine.
+// W11 item 2 (server): a task that carries a prompt, the spec preview, and Save them in git, over real HTTP with the fake Messages server behind the real loop.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkSpec } from '../src/parallel.js';
-import { until, fakeSetup } from './helpers.js';
-import { boot, cleanup, tmpDir, type World } from './http-helpers.js';
+import { until, type LoopTurn } from './helpers.js';
+import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
+import { write } from './cli-fake.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 90_000 });
+type World = Awaited<ReturnType<typeof bootLoop>>;
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURNS = { text: 'REINS: done' };
 const NODE = `"${process.execPath}"`;
 const SAVED = 'Saved by Reins before running tasks';
 const NAME_WORDS = 'Git does not know your name yet. Ask the AI in a chat to "set my git name and email", then come back.';
@@ -55,9 +57,11 @@ const ceiling = (w: World, tries = 0, redirects = 0) => {
   w.store.putSetting('jobs.fixTries', tries);
   w.store.putSetting('jobs.redirects', redirects);
 };
-const WRITES = { has: 'Write ok into a.txt', write: { file: 'a.txt', text: 'ok' } };
-const world = async (when: unknown[] = [WRITES], tries = 0, redirects = 0) => {
-  const w = await boot([], { fake: fakeSetup([TURNS, TURNS, TURNS, TURNS], 10, { when }) });
+/** A reply for the request whose last user text holds `on`: it writes `file`, then says done. The most specific `on` goes first (the first reply that fits is taken). */
+const writes = (on: string, file: string, text: string): LoopTurn => ({ ...TURNS, on, tools: [write(file, text)] });
+const WRITES = writes('Write ok into a.txt', 'a.txt', 'ok');
+const world = async (when: LoopTurn[] = [WRITES], tries = 0, redirects = 0) => {
+  const w = await bootLoop([...when, TURNS, TURNS, TURNS, TURNS]);
   ceiling(w, tries, redirects);
   return w;
 };
@@ -118,9 +122,9 @@ describe('a prompt task in a run', () => {
 
   it('the planner is told the prompt', async () => {
     const when = [
-      { has: 'You are its planner', text: 'DIRECTION: write ok into bad.txt\nREASON: the check reads it\nREINS: done' },
-      { has: 'Your earlier approach', write: { file: 'bad.txt', text: 'ok' } },
-      { has: 'Write bad into bad.txt', write: { file: 'bad.txt', text: 'bad' } },
+      { on: 'You are its planner', text: 'DIRECTION: write ok into bad.txt\nREASON: the check reads it\nREINS: done' },
+      writes('Your earlier approach', 'bad.txt', 'ok'),
+      writes('Write bad into bad.txt', 'bad.txt', 'bad'),
     ];
     const w = await world(when, 0, 1);
     const R = repoWith();
@@ -136,7 +140,7 @@ describe('preview with a spec', () => {
   const body = (cwd: string, extra: Record<string, unknown> = {}) => ({ cwd, spec: { tasks: [{ name: 'A', prompt: 'x', files: [] }] }, ...extra });
 
   it('a folder that is not a repo answers notRepo, a file and a spec together or neither are 400', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const R = repoWith();
     expect((await w.api('POST', '/api/parallel/preview', { body: body(tmpDir()) })).json).toEqual({ notRepo: true });
     for (const b of [body(R.repo, { file: 'tasks.json' }), { cwd: R.repo }]) {
@@ -148,7 +152,7 @@ describe('preview with a spec', () => {
   });
 
   it('dirty lists a changed and an untracked file; install is npm ci only with a lockfile', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const R = repoWith({ files: { 'tracked.txt': 'a' } });
     let r = await w.api('POST', '/api/parallel/preview', { body: body(R.repo) });
     expect(r.status).toBe(200);
@@ -169,7 +173,7 @@ describe('save', () => {
   const dirty = (R: R) => g(R.repo, 'status', '--porcelain');
 
   it('commits the listed changes and leaves the tree clean', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const R = repoWith();
     fs.writeFileSync(path.join(R.repo, 'one.txt'), '1');
     fs.writeFileSync(path.join(R.repo, 'two.txt'), '2');
@@ -185,7 +189,9 @@ describe('save', () => {
     bases.push(path.dirname(empty));
     fs.writeFileSync(empty, '[user]\n\tuseConfigOnly = true\n');
     const env = { ...process.env, GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', EMAIL: '', GIT_AUTHOR_EMAIL: '', GIT_COMMITTER_EMAIL: '' };
-    const w = await boot([], { env });
+    const was = { ...process.env };
+    Object.assign(process.env, env); // bootLoop hands the server this process's env
+    const w = await bootLoop([]).finally(() => { for (const k of Object.keys(env)) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } });
     const R = repoWith({ identity: false });
     fs.writeFileSync(path.join(R.repo, 'one.txt'), '1');
     const r = await save(w, R, ['one.txt']);
@@ -196,7 +202,7 @@ describe('save', () => {
   });
 
   it('refuses a secret-looking path and leaves the tree as it was; .env.example is fine', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const R = repoWith();
     fs.writeFileSync(path.join(R.repo, '.env'), 'KEY=1');
     fs.writeFileSync(path.join(R.repo, 'a.txt'), '1');
@@ -210,7 +216,7 @@ describe('save', () => {
   });
 
   it('sees a secret inside a new folder', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const R = repoWith();
     fs.mkdirSync(path.join(R.repo, 'api'));
     fs.writeFileSync(path.join(R.repo, 'api', '.env'), 'KEY=1');
@@ -221,7 +227,7 @@ describe('save', () => {
   });
 
   it('refuses a list that is not what is changed now', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const R = repoWith();
     fs.writeFileSync(path.join(R.repo, 'a.txt'), '1');
     for (const files of [[], ['a.txt', 'b.txt'], ['b.txt']]) {
@@ -233,7 +239,7 @@ describe('save', () => {
   });
 
   it('refuses in the middle of a merge, a folder that is no repo, and a bad body', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const R = repoWith();
     fs.writeFileSync(path.join(R.repo, 'a.txt'), '1');
     fs.writeFileSync(path.join(R.repo, '.git', 'MERGE_HEAD'), g(R.repo, 'rev-parse', 'HEAD') + '\n');

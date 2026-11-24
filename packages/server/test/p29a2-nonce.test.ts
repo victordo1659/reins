@@ -1,5 +1,5 @@
 // Milestone P, Task 29 phase A, fix round, items 7 to 10: the card marker of a conversation is the same on every reopen (after 2,000 other
-// conversations, after a restart, in the CLI engine too), roots are refused as folders, a key-bearing workflow path is answered before OK, and no second
+// conversations, after a restart), roots are refused as folders, a key-bearing workflow path is answered before OK, and no second
 // Redactor exists beside the process's one.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,10 +7,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { nonceOf } from '../src/cards.js';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import { projectFolderWords, TOO_WIDE_WORDS } from '../src/session.js';
 import { rig, type Rig } from './loop-harness.js';
-import { FAKE_CLAUDE, fakeSetup, until } from './helpers.js';
 import { usePack } from './pack-helper.js';
 
 usePack(); // M3 Task 3: the built-in kinds are the default pack's mods; this file loads the pack once
@@ -61,22 +59,6 @@ describe('item 10: one card marker per conversation, kept with the Reins folder'
     expect((await markerOf(first.id)).marker).toBe(first.marker);
   }, 60_000);
 
-  it('the CLI engine reuses it too: two opens of the same session carry the same marker in the trust note', async () => {
-    const f = fakeSetup([]);
-    const e = claudeEngine({ bin: FAKE_CLAUDE, home: tmp, onApprove: async () => ({ behavior: 'allow' }), onLive: () => {} });
-    const sessionId = randomUUID();
-    const a = await e.open({ cwd: f.dir, sessionId, policy: () => ({ mode: 'write', guards: [], allowShell: true }) });
-    await until(() => f.log().filter((l) => l.kind === 'args').length === 1);
-    await a.close();
-    const b = await e.open({ cwd: f.dir, sessionId, policy: () => ({ mode: 'write', guards: [], allowShell: true }) });
-    await until(() => f.log().filter((l) => l.kind === 'args').length === 2);
-    await b.close();
-    const [la, lb] = f.log().filter((l) => l.kind === 'args');
-    const nonceA = /\[REINS CARD ([0-9a-f]{32}): /.exec(la.note)![1];
-    expect(nonceA).toBe(/\[REINS CARD ([0-9a-f]{32}): /.exec(lb.note)![1]);
-    expect(nonceA).toBe(nonceOf(tmp, sessionId));
-  }, 30_000);
-
   it('the marker cannot be worked out from the conversation id alone: the key file is private to the Reins folder', () => {
     nonceOf(tmp, 'c1');
     const file = path.join(tmp, 'card-key');
@@ -118,14 +100,14 @@ describe('item 8: the worker is plain too when an identity write is refused afte
     setKey(home, 'p', SECRET);
     const store = redactingStore(openStore(':memory:'), new Redactor({ home, env: {}, keyEnvNames: () => [] }));
     const t = testEngine([]);
-    const row = store.createSession({ id: 's1', cwd, engine: 'claude-code' });
+    const row = store.createSession({ id: 's1', cwd, engine: 'p' });
     // No `redactor` in the deps: the early check is off, so only the worker fallback is under test.
-    const s = openSession({ store, makeEngine: t.makeEngine, folderTrust: t.folderTrust, dir: home }, row, true);
+    const s = openSession({ store, makeEngine: t.makeEngine, dir: home }, row, true);
     const file = path.join(cwd, `${SECRET}.reins.md`);
     fs.writeFileSync(file, '---\nreins: 1\nname: a\nbudget: { turns: 5, minutes: 5 }\nalways: []\n---\n\n## phase one\n> Do it.\n');
     expect(s.runFile(file)).toEqual({ ok: true });
-    // The folder of the CLI engine may ask for its trust first: say yes to any open question until the run row is refused.
     const notes = () => store.readLog('s1').filter((r) => r.type === 'note').map((r) => (r.data as { text: string }).text);
+    // The playbook asks to trust its commands first: say yes to any open question until the run row is refused.
     for (let i = 0; i < 1000 && !notes().some((t) => /saved key/.test(t)); i++) {
       const log = store.readLog('s1');
       for (const q of log.filter((r) => r.type === 'question')) {

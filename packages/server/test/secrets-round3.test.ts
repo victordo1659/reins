@@ -7,7 +7,8 @@ import { PassThrough } from 'node:stream';
 import { main } from '../src/cli.js';
 import { KEY_IN_WORKFLOW, Redactor, setKey } from '../src/secrets.js';
 import { KEY_IN_IDENTITY, openStore, redactingStore } from '../src/store.js';
-import { boot, cleanup, tmpDir } from './http-helpers.js';
+import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
+import { FAKE_PROVIDER } from './helpers.js';
 import { tempHome } from './mods-harness.js';
 import { usePack } from './pack-helper.js';
 
@@ -100,11 +101,11 @@ describe('2. identity fields are refused, not merged', () => {
   it('a session written before the key was known is hidden, and /api/state does not fail', async () => {
     const dir = tmpDir();
     const inner = openStore(':memory:');
-    inner.createSession({ id: `old-${KEY}`, cwd: tmpDir(), engine: 'claude-code' });
-    inner.createSession({ id: 'fine', cwd: tmpDir(), engine: 'claude-code' });
+    inner.createSession({ id: `old-${KEY}`, cwd: tmpDir(), engine: FAKE_PROVIDER });
+    inner.createSession({ id: 'fine', cwd: tmpDir(), engine: FAKE_PROVIDER });
     setKey(dir, 'a', KEY);
     const redactor = redactorFor(dir);
-    const w = await boot([], { store: redactingStore(inner, redactor), dir, redactor });
+    const w = await bootLoop([], { store: redactingStore(inner, redactor), dir, redactor });
     const state = await w.api('GET', '/api/state');
     expect(state.status).toBe(200);
     expect(state.text).not.toContain(KEY);
@@ -180,11 +181,11 @@ describe('5. provider metadata', () => {
     setKey(dir, 'a', KEY);
     fs.mkdirSync(path.join(dir, 'mods', 'keyed'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'mods', 'keyed', 'mod.json'), JSON.stringify({
-      reins: 1, id: 'keyed', kind: 'provider', version: '1.0.0', label: `Keyed ${KEY}`, protocol: 'claude-code-cli', baseUrl: 'https://example.com',
+      reins: 1, id: 'keyed', kind: 'provider', version: '1.0.0', label: `Keyed ${KEY}`, protocol: 'anthropic-messages', baseUrl: 'https://example.com',
       defaultModel: 'm', models: [{ id: 'm', label: `Model ${KEY}` }],
     }));
     const redactor = redactorFor(dir);
-    const w = await boot([], { dir, redactor });
+    const w = await bootLoop([], { dir, redactor });
     const state = await w.api('GET', '/api/state');
     const keyed = (state.json.providers as Array<{ id: string; label: string; models: Array<{ label: string }> }>).find((p) => p.id === 'keyed');
     expect(keyed, state.text).toBeDefined();                     // the mod loaded: the test is about a real provider

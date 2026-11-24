@@ -147,7 +147,7 @@ describe('a user mod cannot be the default provider (S4)', () => {
       const mods = await startMods({ dir: root, env: {} });
       try {
         expect(mods.mods.find((m) => m.id === 'aaa')?.problems.join(' ')).toContain(WORDS);
-        expect(mods.mods.find((m) => m.id === 'claude-code')?.problems).toEqual([]);
+        expect(mods.mods.find((m) => m.id === 'claude-sub')?.problems).toEqual([]);
       } finally { mods.dispose(); }
     } finally { rm(root); }
   });
@@ -208,7 +208,7 @@ describe('POST /api/mods/:id/trust (S5)', () => {
   it('guards: not installed, bundled, a mod with no code, a bad id', async () => {
     const w = await boot();
     expect((await w.call('POST', '/api/mods/nope/trust', { hash: 'a' })).status).toBe(404);
-    expect((await w.call('POST', '/api/mods/claude-code/trust', { hash: 'a' })).status).toBe(409);
+    expect((await w.call('POST', '/api/mods/claude-sub/trust', { hash: 'a' })).status).toBe(409);
     await w.call('POST', '/api/mods/import', { file: file(prov('acme')) });
     expect((await w.call('POST', '/api/mods/acme/trust', { hash: 'a' })).status).toBe(409);
     expect((await w.call('POST', '/api/mods/..%2Fx/trust', { hash: 'a' })).status).toBe(400);

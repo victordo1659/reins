@@ -55,7 +55,7 @@ describe('the agent-style kind', () => {
       }
     }
     expect(count).toBeGreaterThan(20);
-    expect(made.get('claude-code')).toBe('sonnet-5-5');
+    expect(made.get('claude-sub')).toBe('sonnet-5-5');
     expect(made.get('anthropic')).toBe('sonnet-5-5');
   });
 

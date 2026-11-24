@@ -299,7 +299,7 @@ describe('security', () => {
 });
 
 describe('engine registration (3.2)', () => {
-  it('a wire protocol gets the loop; the Claude CLI keeps its engine; consent is asked, not assumed', async () => {
+  it('a wire protocol gets the loop; consent is asked, not assumed', async () => {
     const home = tempHome();
     try {
       home.writeMod('fakeprov', {
@@ -312,7 +312,6 @@ describe('engine registration (3.2)', () => {
         const make = makeEngineFrom(mods, host);
         const o = { onApprove: async () => ({ behavior: 'allow' as const }), onLive: () => {} };
         expect(make({ provider: 'fakeprov', ...o }).id).toBe('fakeprov');
-        expect(make({ provider: 'claude-code', ...o }).id).toBe('claude');
         expect(await probeFrom(mods, 'fakeprov', host)).toMatchObject({ installed: true, loggedIn: false, problems: [] });
         setKey(home.home, 'fakeprov', KEY);
         expect(await probeFrom(mods, 'fakeprov', host)).toMatchObject({ loggedIn: true });

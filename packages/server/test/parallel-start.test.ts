@@ -6,12 +6,13 @@ import path from 'node:path';
 import { Redactor } from '../src/secrets.js';
 import { KEY_IN_IDENTITY, openStore } from '../src/store.js';
 import { until } from './helpers.js';
-import { askedQuestion, boot, cleanup, tmpDir, type World } from './http-helpers.js';
+import { askedQuestion, bootLoop, cleanup, tmpDir } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0, text: 'REINS: done' };
+const TURNS = { text: 'REINS: done' };
+type World = Awaited<ReturnType<typeof bootLoop>>;
 const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n';
 const PLAY = `${FRONT}## phase go\n> do it\n`;
 const NODE = `"${process.execPath}"`;
@@ -76,7 +77,7 @@ const clean = (w: World, id: string) => w.api('POST', `/api/parallel/${id}/clean
 
 describe('preview', () => {
   it('returns the repo and a spec with slugs', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const R = repoWith();
     const r = await w.api('POST', '/api/parallel/preview', { body: { cwd: path.join(R.repo), file: 'tasks.json' } });
     expect(r.status).toBe(200);
@@ -89,7 +90,7 @@ describe('preview', () => {
 
   it('refuses with the words', async () => {
     const redactor = new Redactor({ home: tmpDir(), env: { P_API_KEY: KEY }, keyEnvNames: () => ['P_API_KEY'] });
-    const w = await boot([], { redactor });
+    const w = await bootLoop([], { redactor });
     const R = repoWith();
     const outside = path.join(R.base, 'out.json');
     fs.writeFileSync(outside, '{}');
@@ -110,7 +111,7 @@ describe('preview', () => {
 
   it('refuses a repo under the Reins folder', async () => {
     const R = repoWith();
-    const w = await boot([], { dir: R.base });
+    const w = await bootLoop([], { dir: R.base });
     const r = await w.api('POST', '/api/parallel/preview', { body: { cwd: R.repo, file: 'tasks.json' } });
     expect(r.status).toBe(400);
     expect(r.json.error).toBe('A repo under the Reins folder cannot start a run.');
@@ -119,7 +120,7 @@ describe('preview', () => {
 
 describe('start refusals', () => {
   it('a dirty tree is a 409 with no row, and the key is free afterwards', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     fs.writeFileSync(path.join(R.repo, 'dirty.txt'), 'x');
     const r = await start(w, R);
@@ -134,7 +135,7 @@ describe('start refusals', () => {
   });
 
   it('an unknown model is a 400 with no row and no worktree', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const r = await start(w, R, spec({ tasks: [{ name: 'Task A', playbook: 'a.reins.md', model: 'no-such-model-x' }] }));
     expect(r.status).toBe(400);
@@ -143,7 +144,7 @@ describe('start refusals', () => {
   });
 
   it('a bad spec is a 400 with no row', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const r = await start(w, R, { title: 'T', tasks: [] });
     expect(r.status).toBe(400);
@@ -162,7 +163,7 @@ describe('start refusals', () => {
     ['the repo', (R: R) => R.repo],
     ['under the repo', (R: R) => path.join(R.repo, 'sub')],
   ])('dir %s is refused with no row', async (_n, make) => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const r = await start(w, R, spec(), { dir: make(R) });
     expect(r.status).toBe(400);
@@ -172,12 +173,12 @@ describe('start refusals', () => {
 
   it('dir under the Reins folder is refused, and so is a repo under it', async () => {
     const R = repoWith();
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const r = await start(w, R, spec(), { dir: path.join(w.dir, 'runs') });
     expect(r.status).toBe(400);
     expect(r.json.error).toBe(DIR);
     expect(w.store.listParallel()).toEqual([]);
-    const under = await boot(turns(), { dir: R.base });
+    const under = await bootLoop(turns(), { dir: R.base });
     const u = await start(under, R);
     expect(u.status).toBe(400);
     expect(u.json.error).toBe('A repo under the Reins folder cannot start a run.');
@@ -185,7 +186,7 @@ describe('start refusals', () => {
 
   it('a key in the spec is refused', async () => {
     const redactor = new Redactor({ home: tmpDir(), env: { P_API_KEY: KEY }, keyEnvNames: () => ['P_API_KEY'] });
-    const w = await boot(turns(), { redactor });
+    const w = await bootLoop(turns(), { redactor });
     const R = repoWith();
     const r = await start(w, R, spec({ title: KEY }));
     expect(r.status).toBe(400);
@@ -196,7 +197,7 @@ describe('start refusals', () => {
 
 describe('one job per repo', () => {
   it('two concurrent starts: one 200, one 409, one row', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const rs = await Promise.all([start(w, R), start(w, R)]);
     expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
@@ -206,7 +207,7 @@ describe('one job per repo', () => {
   });
 
   it('two concurrent merges: one 200, one 409; merge against clean the same', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const id = await started(w, R);
     await finishAll(w, id);
@@ -221,7 +222,7 @@ describe('one job per repo', () => {
   });
 
   it('a start or merge while a job runs is a 409', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const r = await start(w, R, spec({ install: `${NODE} sleep.mjs` }));
     expect(r.status).toBe(200);
@@ -237,7 +238,7 @@ describe('one job per repo', () => {
 
 describe('the whole run', () => {
   it('starts, runs, merges, gates and cleans', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const r = await start(w, R, spec({ gate: `${NODE} ok.mjs` }));
     expect(r.status).toBe(200);
@@ -279,7 +280,7 @@ describe('the whole run', () => {
   });
 
   it('refuses merge on a run made by POST /api/parallel, and clean while running', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const dirA = path.join(R.base, 'a');
     fs.mkdirSync(dirA);
@@ -297,7 +298,7 @@ describe('the whole run', () => {
   });
 
   it('a task whose trust card was refused does not block the run', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const id = await started(w, R);
     const [a, b] = row(w, id).tasks.map((t) => t.sessionId) as [string, string];
@@ -319,7 +320,7 @@ describe('the whole run', () => {
   });
 
   it('a failed install fails the run; merge is refused and clean removes everything', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const r = await start(w, R, spec({ install: `${NODE} nomark.mjs` }));
     const id = r.json.id as string;
@@ -337,7 +338,7 @@ describe('the whole run', () => {
   });
 
   it('a done run whose clean throws stays done', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const id = await started(w, R);
     await finishAll(w, id);
@@ -353,7 +354,7 @@ describe('the whole run', () => {
   });
 
   it('resume all on a setup row is an empty 200', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     const R = repoWith();
     const r = await start(w, R, spec({ install: `${NODE} sleep.mjs` }));
     expect(row(w, r.json.id).phase).toBe('setup');
@@ -365,7 +366,7 @@ describe('the whole run', () => {
 
 describe('the job queue', () => {
   it('a server close while a gate is queued leaves the phase as it was', async () => {
-    const w = await boot(turns());
+    const w = await bootLoop(turns());
     w.store.putSetting('jobs.ceiling', { pct: 0, min: 1, max: 1 });
     const R = repoWith(), R2 = repoWith();
     const b = await started(w, R, spec({ gate: `${NODE} ok.mjs` }));
@@ -390,7 +391,7 @@ describe('restart', () => {
     const dir = tmpDir();
     const file = path.join(tmpDir(), 'reins.db');
     const R = repoWith();
-    const w1 = await boot(turns(), { store: openStore(file), dir });
+    const w1 = await bootLoop(turns(), { store: openStore(file), dir });
     const id = await started(w1, R, spec({ gate: `${NODE} sleep.mjs` }));
     await finishAll(w1, id);
     touch(w1, id, 0);
@@ -402,7 +403,7 @@ describe('restart', () => {
     expect(Date.now() - t0).toBeLessThan(15_000);
     w1.store.close();
 
-    const w2 = await boot([], { store: openStore(file), dir, fake: w1.fake });
+    const w2 = await bootLoop([], { store: openStore(file), dir, provider: w1.fake });
     const back = row(w2, id);
     expect(back.phase).toBe('interrupted');
     expect(back.job!.words).toContain('gating');

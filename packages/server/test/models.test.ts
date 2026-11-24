@@ -50,7 +50,7 @@ describe('the bundled Claude effort levels', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-models-'));
     const mods = await startMods({ dir: home, env: {} });
     try {
-      const claude = providerViews(mods).find((p) => p.id === 'claude-code')!;
+      const claude = providerViews(mods).find((p) => p.id === 'claude-sub')!;
       expect(claude.efforts.map((e) => e.hint)).toEqual([
         'Thinks less: faster and cheaper', 'The usual balance', 'Thinks more on hard steps',
         'Thinks the most: slowest and dearest', 'Thinks the most: slowest and dearest',

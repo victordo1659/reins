@@ -29,7 +29,7 @@ const writeBundled = (id: string, manifest: unknown) => {
   fs.writeFileSync(path.join(dir, 'mod.json'), JSON.stringify(manifest));
 };
 const baseProtocols = () => {
-  for (const id of ['anthropic-messages', 'claude-code-cli', 'openai-chat']) writeBundled(id, protocol(id));
+  for (const id of ['anthropic-messages', 'openai-chat']) writeBundled(id, protocol(id));
 };
 const load = (o: Partial<LoadOptions> = {}) =>
   loadMods({ bundledDir, userDir: h.modsDir, home: h.home, disabled: new Set(), trusted: () => false, env: {}, ...o });
@@ -95,7 +95,7 @@ describe('2. the words', () => {
 
   it('a protocol that is not installed', async () => {
     const { problems } = await problemOf('deepseek', provider('deepseek', { protocol: 'openai-compat' }));
-    expect(problems).toEqual(['`deepseek`: `protocol` is `openai-compat`, which is not installed. Installed: anthropic-messages, claude-code-cli, openai-chat.']);
+    expect(problems).toEqual(['`deepseek`: `protocol` is `openai-compat`, which is not installed. Installed: anthropic-messages, openai-chat.']);
   });
 
   it('defaultModel not in models', async () => {

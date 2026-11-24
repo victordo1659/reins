@@ -143,7 +143,7 @@ export async function toyRunnerMods(dir: string): Promise<Mods> {
   return loadMods({ bundledDir: BUNDLED_MODS, userDir: path.join(home, 'mods'), home, disabled: new Set(), trusted: () => true, env: {} });
 }
 
-/** The user mod 	oy-runner (see 	oyRunnerMods), written into the Reins home dir and trusted there, for a ootLoop that loads its own mods from the home. */
+/** The user mod toy-runner (see toyRunnerMods), written into the Reins home dir and trusted there, for a bootLoop that loads its own mods from the home. */
 export function toyRunnerInHome(dir: string): void {
   const mod = path.join(dir, 'mods', 'toy-runner');
   fs.mkdirSync(mod, { recursive: true });
@@ -215,6 +215,10 @@ export interface LoopBootOptions extends Pick<BootOptions, 'heartbeatMs' | 'stor
   models?: string[];
   /** The automatic memory lanes (job notes, workflow suggestions) are on. */
   autoMemory?: boolean;
+  /** A probe of the server's own (default: counts its calls in `probes()` and answers `PROBE`). */
+  probe?: () => Promise<EngineProbe>;
+  /** The catalog key the test provider's manifest names, so a model catalog adds its models to the list. */
+  catalogKey?: string;
 }
 
 /**
@@ -235,6 +239,7 @@ export async function bootLoop(turns: LoopTurn[] = [], o: LoopBootOptions = {}) 
   fs.mkdirSync(modDir, { recursive: true });
   fs.writeFileSync(path.join(modDir, 'mod.json'), JSON.stringify({
     reins: 1, id: FAKE_PROVIDER, kind: 'provider', version: '1', label: 'Fake', protocol: 'anthropic-messages', baseUrl: fake.url,
+    ...(o.catalogKey ? { catalog: o.catalogKey, cacheWritePerInput: 1.25 } : {}), // the catalog price needs the cache write multiple to be used
     auth: { style: 'header', header: 'x-api-key', keyEnv: ['FAKE_API_KEY'] },
     defaultModel: models[0], models: models.map((id) => ({ id, context: 200_000, maxOutput: 8_000, price })),
   }));
@@ -245,9 +250,10 @@ export async function bootLoop(turns: LoopTurn[] = [], o: LoopBootOptions = {}) 
   const mods = await startMods({ dir, env: {} });
   undo.push(() => mods.dispose());
   const host = { env, home: dir };
+  let probes = 0;
   const srv = await startServer({
     store, dir, mods, env,
-    probe: async () => PROBE, // a real probe would spend a queued reply (and, in wave 1, run the real CLI)
+    probe: o.probe ?? (async () => { probes++; return PROBE; }), // a real probe would spend a queued reply
     makeEngine: makeEngineFrom(mods, host, (id, origin) => store.hasConsent(id, origin)),
     ...(o.heartbeatMs ? { heartbeatMs: o.heartbeatMs } : {}),
     ...(o.catalog ? { catalog: o.catalog } : {}),
@@ -257,6 +263,6 @@ export async function bootLoop(turns: LoopTurn[] = [], o: LoopBootOptions = {}) 
     machine: o.machine ?? idleMachine,
   });
   undo.push(() => srv.close());
-  return { srv, store, dir, cwd, fake, ...worldApi(srv, store, cwd, FAKE_PROVIDER) };
+  return { srv, store, dir, cwd, fake, probes: () => probes, ...worldApi(srv, store, cwd, FAKE_PROVIDER) };
 }
 export type LoopWorld = Awaited<ReturnType<typeof bootLoop>>;

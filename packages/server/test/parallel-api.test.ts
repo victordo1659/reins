@@ -1,16 +1,19 @@
-// M5 T7: the parallel run routes over real HTTP, with fake-claude behind the real claudeEngine.
+// M5 T7: the parallel run routes over real HTTP, with the fake Messages server behind the real loop.
 import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Redactor } from '../src/secrets.js';
 import { KEY_IN_IDENTITY, openStore } from '../src/store.js';
 import { until } from './helpers.js';
-import { askedQuestion, boot, cleanup, tmpDir, type World } from './http-helpers.js';
+import { askedQuestion, bootLoop, cleanup, tmpDir } from './http-helpers.js';
 
 afterEach(cleanup);
+type World = Awaited<ReturnType<typeof bootLoop>>;
+/** The model calls the fake has answered or is answering. */
+const calls = (w: World) => w.fake.requests.filter((r) => r.path.endsWith('/v1/messages')).length;
 
 const T = 20_000;
-const TURNS = { fixture: 'claude-2.1.281-turns.jsonl', turn: 0 };
+const TURNS = { text: 'REINS: done' };
 const KEY = 'sk-test-abcdefghijklmnop1234';
 const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n';
 const WITH_BLOCK = `${FRONT}## playbook rp\n\n## gate\nuntil: you approve\n\n## phase go\n> do it\n`;
@@ -30,7 +33,7 @@ const sessionIds = (w: World) => w.store.listSessions().map((s) => s.id);
 
 describe('parallel routes (M5 T7)', () => {
   it('create lists the run and titles its sessions', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const f = folders('a', 'b');
     const r = await make(w, f, ['a', 'b']);
     expect(r.status).toBe(200);
@@ -45,7 +48,7 @@ describe('parallel routes (M5 T7)', () => {
   }, T);
 
   it('a bad second dir creates no session and no run', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const f = folders('a');
     const r = await w.api('POST', '/api/parallel', { body: { title: 'Run', repo: f.repo, tasks: [{ name: 'a', dir: f.dirs[0] }, { name: 'b', dir: path.join(f.base, 'missing') }] } });
     expect(r.status).toBe(400);
@@ -56,7 +59,7 @@ describe('parallel routes (M5 T7)', () => {
 
   it('a saved key in a second dir creates no session and no run', async () => {
     const redactor = new Redactor({ home: tmpDir(), env: { P_API_KEY: KEY }, keyEnvNames: () => ['P_API_KEY'] });
-    const w = await boot([], { redactor });
+    const w = await bootLoop([], { redactor });
     const f = folders('a', KEY);
     const r = await make(w, f, ['a', 'b']);
     expect(r.status).toBe(400);
@@ -66,7 +69,7 @@ describe('parallel routes (M5 T7)', () => {
   }, T);
 
   it('a dir above the repo is refused', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const f = folders('a');
     const r = await w.api('POST', '/api/parallel', { body: { title: 'Run', repo: f.repo, tasks: [{ name: 'a', dir: f.dirs[0] }, { name: 'up', dir: f.base }] } });
     expect(r.status).toBe(400);
@@ -74,7 +77,7 @@ describe('parallel routes (M5 T7)', () => {
   }, T);
 
   it('at the cap a message fails with the words, resume all is a 409, and a raised cap lets the next message go', async () => {
-    const w = await boot([TURNS]);
+    const w = await bootLoop([TURNS]);
     const f = folders('a');
     const r = await make(w, f, ['a'], { capUsd: 1 });
     const id = r.json.tasks[0].sessionId as string;
@@ -83,7 +86,7 @@ describe('parallel routes (M5 T7)', () => {
     await w.say(id, 'go');
     await until(() => w.rows(id, 'turn_failed').length === 1);
     expect(JSON.stringify(w.rows(id, 'turn_failed')[0]!.data)).toContain(words);
-    expect(w.fake.log()).toEqual([]);
+    expect(calls(w)).toBe(0);
     const res = await w.api('POST', `/api/parallel/${r.json.id}/resume`, { body: {} });
     expect(res.status).toBe(409);
     expect(res.json.error).toContain(words);
@@ -91,19 +94,19 @@ describe('parallel routes (M5 T7)', () => {
     expect((await w.api('GET', '/api/parallel')).json.runs[0].capUsd).toBe(5);
     await w.say(id, 'go again');
     await w.settled(id, 2);
-    expect(w.fake.log().length).toBeGreaterThan(0);
+    expect(calls(w)).toBeGreaterThan(0);
     expect((await w.api('POST', `/api/parallel/${r.json.id}/cap`, { body: { usd: 0 } })).status).toBe(400);
     expect((await w.api('POST', `/api/parallel/${r.json.id}/cap`, { body: { usd: null } })).status).toBe(200);
     expect((await w.api('GET', '/api/parallel')).json.runs[0].capUsd).toBeUndefined();
   }, T);
 
   it('stop all stops the session mid-turn and reports the idle one', async () => {
-    const w = await boot([{ ...TURNS, delayMs: 400 }]);
+    const w = await bootLoop([{ ...TURNS, delayMs: 400 }]);
     const f = folders('a', 'b');
     const r = await make(w, f, ['a', 'b']);
     const [a, b] = r.json.tasks.map((t: { sessionId: string }) => t.sessionId) as string[];
     await w.say(a!, 'go');
-    await until(() => w.fake.log().length > 0);
+    await until(() => calls(w) > 0);
     const s = await w.api('POST', `/api/parallel/${r.json.id}/stop`, { body: {} });
     expect(s.status).toBe(200);
     expect(s.json).toEqual({ stopped: [a], idle: [b] });
@@ -111,7 +114,7 @@ describe('parallel routes (M5 T7)', () => {
   }, T);
 
   it('resume all continues a task that Stop all paused with a resume question', async () => {
-    const w = await boot([{ ...TURNS, text: 'REINS: done', delayMs: 300 }]);
+    const w = await bootLoop([{ ...TURNS, delayMs: 300 }, TURNS]);
     const f = folders('a');
     const r = await make(w, f, ['a']);
     const a = r.json.tasks[0].sessionId as string;
@@ -119,7 +122,7 @@ describe('parallel routes (M5 T7)', () => {
     fs.writeFileSync(wf, `${FRONT}## phase go\n> do it\n`);
     expect((await w.post(a, 'run', { path: wf })).status).toBe(200);
     await w.answer(a, (await askedQuestion(w.store, a, 'trust')).id, 'y');
-    await until(() => w.fake.log().length > 0);
+    await until(() => calls(w) > 0);
     expect((await w.api('POST', `/api/parallel/${r.json.id}/stop`, { body: {} })).json.stopped).toEqual([a]);
     const q = await askedQuestion(w.store, a, 'resume', 15_000);
     const res = await w.api('POST', `/api/parallel/${r.json.id}/resume`, { body: {} });
@@ -130,7 +133,7 @@ describe('parallel routes (M5 T7)', () => {
   }, 40_000);
 
   it('resume all leaves a task waiting on a question that is not a resume', async () => {
-    const w = await boot([{ ...TURNS, text: 'REINS: done' }]);
+    const w = await bootLoop([{ ...TURNS, text: 'REINS: done' }]);
     const f = folders('a');
     const r = await make(w, f, ['a']);
     const a = r.json.tasks[0].sessionId as string;
@@ -148,7 +151,7 @@ describe('parallel routes (M5 T7)', () => {
     const dir = tmpDir();
     const file = path.join(tmpDir(), 'reins.db');
     const f = folders('a', 'b', 'c');
-    const w1 = await boot([{ ...TURNS, text: 'REINS: done' }], { store: openStore(file), dir });
+    const w1 = await bootLoop([TURNS, TURNS], { store: openStore(file), dir });
     const r = await make(w1, f, ['a', 'b', 'c']);
     const c = r.json.tasks[2].sessionId as string;
     fs.mkdirSync(path.join(f.dirs[2]!, 'blocks'));
@@ -162,7 +165,7 @@ describe('parallel routes (M5 T7)', () => {
     w1.store.close();
     fs.rmSync(f.dirs[0]!, { recursive: true, force: true });
 
-    const w2 = await boot([], { store: openStore(file), dir, fake: w1.fake });
+    const w2 = await bootLoop([], { store: openStore(file), dir, provider: w1.fake });
     expect((await w2.api('GET', '/api/parallel')).json.runs).toHaveLength(1);
     const res = await w2.api('POST', `/api/parallel/${r.json.id}/resume`, { body: {} });
     expect(res.status).toBe(200);
@@ -173,7 +176,7 @@ describe('parallel routes (M5 T7)', () => {
   }, T);
 
   it('forget removes the record and keeps the sessions; an unknown id is a 404', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     const f = folders('a');
     const r = await make(w, f, ['a']);
     expect((await w.api('POST', `/api/parallel/${r.json.id}/forget`, { body: {} })).status).toBe(200);
@@ -185,7 +188,7 @@ describe('parallel routes (M5 T7)', () => {
   }, T);
 
   it('/api/state keeps its keys', async () => {
-    const w = await boot();
+    const w = await bootLoop();
     await make(w, folders('a'), ['a']);
     expect(Object.keys((await w.api('GET', '/api/state')).json).sort()).toEqual(['defaultProvider', 'engines', 'groups', 'providers', 'sessions']);
   }, T);

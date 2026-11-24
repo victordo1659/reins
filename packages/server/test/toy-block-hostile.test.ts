@@ -10,9 +10,7 @@ import { loadMods } from '../src/mods/loader.js';
 import type { LoadedMod, Mods } from '../src/mods/types.js';
 import { startRunCli } from '../src/run-cli.js';
 import { openStore } from '../src/store.js';
-import { claudeEngine } from '../src/mods/claude-code-cli/engine.js';
 import { commandsOf, hashCommands } from '../src/trust.js';
-import { FAKE_CLAUDE, fakeSetup } from './helpers.js';
 import { tempHome } from './mods-harness.js';
 import { usePack } from './pack-helper.js';
 
@@ -311,8 +309,9 @@ describe('what a mod prints in `reins run` is one visible, capped line', () => {
       }),
     );
     await load();
-    const f = fakeSetup([]);
-    const file = path.join(f.dir, 'w.reins.md');
+    const dir = path.join(h.home, 'work');
+    fs.mkdirSync(dir);
+    const file = path.join(dir, 'w.reins.md');
     fs.writeFileSync(file, head + '## hostile\n');
     const input = new PassThrough();
     const output = new PassThrough();
@@ -321,8 +320,8 @@ describe('what a mod prints in `reins run` is one visible, capped line', () => {
     output.on('data', (d: string) => { out += d; });
     const store = openStore(':memory:');
     const res = await startRunCli({
-      file, cwd: f.dir, input, output, store,
-      makeEngine: ({ onApprove, onLive }) => claudeEngine({ bin: FAKE_CLAUDE, onApprove, onLive }),
+      file, cwd: dir, input, output, store,
+      makeEngine: () => new FakeEngine(),
     }).done;
     expect(res.status).toBe('done');
     expect(out).not.toContain(String.fromCharCode(27));

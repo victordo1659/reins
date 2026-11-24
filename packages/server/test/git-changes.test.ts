@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { changesOf, parseNumstat, parseOthers } from '../src/git-changes.js';
 import { Redactor } from '../src/secrets.js';
-import { boot, cleanup, tmpDir } from './http-helpers.js';
+import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
 
 afterEach(cleanup);
 
@@ -47,7 +47,7 @@ describe('changes routes', () => {
     fs.rmSync(path.join(d, 'b.txt'));
     put(d, 'img.bin', Buffer.from([0, 9, 9, 9, 9]));
     put(d, 'new file.txt', 'hello\n');
-    const w = await boot();
+    const w = await bootLoop();
     const id = await w.session({ cwd: d });
     const r = await w.api('GET', `/api/sessions/${id}/changes`);
     expect(r.status).toBe(200);
@@ -73,7 +73,7 @@ describe('changes routes', () => {
   it('a path outside the list is a 400, an option too', async () => {
     const d = repo();
     put(d, 'a.txt', 'two\n');
-    const w = await boot();
+    const w = await bootLoop();
     const id = await w.session({ cwd: d });
     expect((await w.api('GET', `/api/sessions/${id}/changes?file=other.txt`)).status).toBe(400);
     expect((await w.api('GET', `/api/sessions/${id}/changes?file=--output%3Dx`)).status).toBe(400);
@@ -85,7 +85,7 @@ describe('changes routes', () => {
     const d = tmpDir();
     git(d, 'init', '-q', '-b', 'main');
     put(d, 'a.txt', 'x\n');
-    const w = await boot();
+    const w = await bootLoop();
     const id = await w.session({ cwd: d });
     const r = await w.api('GET', `/api/sessions/${id}/changes`);
     expect(r.json.files).toEqual([{ path: 'a.txt', add: null, del: null, untracked: true }]);
@@ -94,7 +94,7 @@ describe('changes routes', () => {
 
   it('no git, or the folder gone, is empty and not an error', async () => {
     const plain = tmpDir();
-    const w = await boot();
+    const w = await bootLoop();
     const id = await w.session({ cwd: plain });
     expect((await w.api('GET', `/api/sessions/${id}/changes`)).json).toEqual({ base: '', files: [] });
     expect((await w.api('GET', `/api/sessions/${id}/branch`)).json).toEqual({});
@@ -109,7 +109,7 @@ describe('changes routes', () => {
 
   it('needs the bearer token', async () => {
     const d = repo();
-    const w = await boot();
+    const w = await bootLoop();
     const id = await w.session({ cwd: d });
     expect((await w.api('GET', `/api/sessions/${id}/changes`, { auth: false })).status).toBe(401);
     expect((await w.api('GET', `/api/sessions/${id}/branch`, { auth: false })).status).toBe(401);
@@ -123,7 +123,7 @@ describe('changes routes', () => {
     git(d, 'config', 'diff.external', hook.replace(/\\/g, '/'));
     git(d, 'config', 'core.fsmonitor', hook.replace(/\\/g, '/'));
     put(d, 'a.txt', 'two\n');
-    const w = await boot();
+    const w = await bootLoop();
     const id = await w.session({ cwd: d });
     const r = await w.api('GET', `/api/sessions/${id}/changes?file=a.txt`);
     expect(r.json.diff).toContain('+two');
@@ -145,7 +145,7 @@ describe('changes routes', () => {
     const head = git(d, 'rev-parse', 'HEAD');
     put(d, 'a.txt', 'one\ntwo\n');
     git(d, 'commit', '-q', '-am', 'task work');
-    const w = await boot();
+    const w = await bootLoop();
     const id = await w.session({ cwd: d });
     expect((await w.api('GET', `/api/sessions/${id}/changes`)).json.files).toEqual([]);
     w.store.createParallel({ id: 'p1', title: 'run', tasks: [{ name: 'a', sessionId: id }], phase: 'running', job: { repo: d, branch: 'main', head, folder: d, tasks: [], words: '', merged: [], notMerged: [], gateResult: 'not run' } });
@@ -161,7 +161,7 @@ describe('changes routes', () => {
     fs.rmSync(path.join(d, 'b.txt'));
     put(d, 'img.bin', Buffer.from([0, 9, 9, 9, 9]));
     put(d, 'big.txt', Buffer.alloc(3 * 1024 * 1024, 97));
-    const w = await boot();
+    const w = await bootLoop();
     const id = await w.session({ cwd: d });
     const at = (f: string) => w.api('GET', `/api/sessions/${id}/changes?file=${encodeURIComponent(f)}&text=1`);
     expect((await at('a.txt')).json).toEqual({ text: 'one\ntwo\n' });
@@ -177,7 +177,7 @@ describe('changes routes', () => {
 
   it('text=1 refuses a hard-linked alias of a file in the Reins home', async () => {
     const d = repo();
-    const w = await boot();
+    const w = await bootLoop();
     const secret = path.join(w.dir, 'secret.txt');
     fs.writeFileSync(secret, 'private\n');
     try {
@@ -195,7 +195,7 @@ describe('changes routes', () => {
     const redactor = new Redactor({ home: tmpDir(), env: { P_API_KEY: KEY }, keyEnvNames: () => ['P_API_KEY'] });
     const d = repo();
     put(d, 'a.txt', `token ${KEY}\n`);
-    const w = await boot([], { redactor });
+    const w = await bootLoop([], { redactor });
     const id = await w.session({ cwd: d });
     const r = await w.api('GET', `/api/sessions/${id}/changes?file=a.txt`);
     expect(r.status).toBe(200);
@@ -208,7 +208,7 @@ describe('changes routes', () => {
     const d = repo();
     put(d, 'a.txt', `token ${KEY}\n`);
     put(d, 'new.txt', `key=${KEY}\n`);
-    const w = await boot([], { redactor });
+    const w = await bootLoop([], { redactor });
     const id = await w.session({ cwd: d });
     for (const f of ['a.txt', 'new.txt']) {
       const r = await w.api('GET', `/api/sessions/${id}/changes?file=${f}&text=1`);
