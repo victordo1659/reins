@@ -1,4 +1,4 @@
-// W4 E1: a chat run ends and the server drafts a playbook from it; the user approves; the file is a playbook the workflow list shows.
+// W4 E1, W19: a chat run ends and the server drafts nothing by itself; the user saves it as a playbook, approves, and the file is a playbook the workflow list shows.
 // A real server over the fake engine and the fake memory backend: it needs no Knowl, so it always runs.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,26 +16,24 @@ const tick = String.fromCharCode(96);
 const arg = tick + JSON.stringify(process.execPath) + ' -e "process.exit(0)"' + tick + ' passes';
 const q = (cwd: string) => encodeURIComponent(cwd);
 
-describe('a finished chat run becomes a playbook draft', () => {
-  it('the draft row appears, the list has it, approve writes the file, the workflow list shows it, a second decide is 409', async () => {
+describe('a finished chat run does not become a playbook draft by itself', () => {
+  it('a tagged run with a passing command logs a receipt and no draft row; Save as playbook makes the draft, approve writes the file, the workflow list shows it, a second decide is 409', async () => {
     const w = await bootLoop([TURN, TURN, TURN], { memory: fakeMemory().factory });
     const id = await w.session();
     expect((await w.say(id, 'export the report', [{ tag: 'repeat', arg }])).status).toBe(200);
     await until(() => w.rows(id, 'receipt').length > 0, 60_000);
-    await until(() => w.rows(id, 'draft').length > 0, 30_000);
+    await new Promise((r) => setTimeout(r, 1000));   // a draft row, if one were coming, is logged right after the receipt
+    expect(w.rows(id, 'draft')).toEqual([]);
+    expect(((await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`)).json.drafts as Draft[])).toEqual([]);
 
-    const row = w.rows(id, 'draft')[0]!.data as { id: string; what: string; by: string; title: string };
-    expect(w.rows(id, 'draft')).toHaveLength(1);
-    expect(row).toMatchObject({ what: 'workflow', by: 'auto' });
-    expect(row.id).toMatch(/^d_[0-9a-f]{8}$/);
+    const runId = w.rows(id, 'receipt')[0]!.runId!;
+    const made = await w.api('POST', '/api/drafts', { body: { cwd: w.cwd, sessionId: id, runId } });
+    expect(made.status, made.text).toBe(200);
+    const mine = made.json.draft as Draft;
+    expect(mine).toMatchObject({ state: 'open', by: 'user', sessionId: id, body: { what: 'workflow' } });
+    const name = (mine.body as { name: string }).name;
 
-    const list = await w.api('GET', `/api/drafts?cwd=${q(w.cwd)}`);
-    expect(list.status).toBe(200);
-    const mine = (list.json.drafts as Draft[]).find((d) => d.id === row.id);
-    expect(mine, list.text).toMatchObject({ state: 'open', by: 'auto', sessionId: id, body: { what: 'workflow' } });
-    const name = (mine!.body as { name: string }).name;
-
-    const ok = await w.api('POST', `/api/drafts/${row.id}/decide`, { body: { cwd: w.cwd, to: 'approved' } });
+    const ok = await w.api('POST', `/api/drafts/${mine.id}/decide`, { body: { cwd: w.cwd, to: 'approved' } });
     expect(ok.status, ok.text).toBe(200);
     expect(ok.json.draft.state).toBe('approved');
     const file = path.join(w.cwd, '.reins', 'workflows', `${name}.reins.md`);
@@ -47,7 +45,7 @@ describe('a finished chat run becomes a playbook draft', () => {
     expect(found, wf.text).toBeDefined();
     expect((found!.diagnostics ?? []).filter((d) => (d.severity ?? d.level) === 'error')).toEqual([]);
 
-    const again = await w.api('POST', `/api/drafts/${row.id}/decide`, { body: { cwd: w.cwd, to: 'approved' } });
+    const again = await w.api('POST', `/api/drafts/${mine.id}/decide`, { body: { cwd: w.cwd, to: 'approved' } });
     expect(again.status).toBe(409);
   });
 });

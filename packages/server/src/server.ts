@@ -40,9 +40,9 @@ import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { AGENT_TOOL_SPECS, TEMPLATE_NAME, stepsIn, type Playbook } from './agent-tools.js';
+import { AGENT_TOOL_SPECS, TEMPLATE_NAME, blocksLine, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, draftsRefusal, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -52,7 +52,6 @@ import { apply as applyRestore, preview as previewRestore } from './restore-flow
 import type { PointRow, ProjectCheck } from './safety-types.js';
 import { checkModsOf, fillTemplate, guidanceOf, listTemplates, templateText } from './templates.js';
 import { createAutoJobs } from './auto-jobs.js';
-import { createAutoSuggest } from './auto-suggest.js';
 import { toolWords, type WordSources } from './tool-words.js';
 import { TOOLS } from './loop/tools.js';
 import { folderKey, type AutoLane, type LedgerBy } from './growth-types.js';
@@ -89,7 +88,7 @@ export interface ServerOptions {
   machine?: { read(): MachineSample };
   /** Memory. Absent: off (O3). 'mods': the memory mod in force. A function: a test's backend. */
   memory?: 'mods' | MemoryFactory;
-  /** W6: the automatic memory lanes (job notes and workflow suggestions). Absent: none (tests). Needs `memory`. */
+  /** W6: the automatic memory lane (job notes). Absent: none (tests). Needs `memory`. */
   autoMemory?: boolean;
 }
 /** What holds a server open: chats at work (`running`, or `waiting` on a question) and the streams the app or a client has open. */
@@ -420,7 +419,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return `Moved ${prefs.length} preferences of this project into .reins/MEMORY.md; edit .reins/MEMORY.md to clean them.`;
     },
   };
-  deps.drafts = drafts;
   deps.safety = safety;
   // The chat limit reaches Reins' own loop only for a model with a price (the loop refuses a limit it cannot hold).
   deps.priced = (provider, named) => {
@@ -428,12 +426,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const name = named ?? man?.defaultModel;
     return !!man && name !== undefined && !!priceOf(man, name);
   };
-  // The lanes: built only when asked for and a memory service exists. Each pass is nobody's reply to wait for (`SessionDeps.auto`).
+  // The lane (job notes): built only when asked for and a memory service exists. Each pass is nobody's reply to wait for (`SessionDeps.auto`).
   let lanes: AutoLane[] = [];
   if (o.autoMemory && memory) {
     const jobs = createAutoJobs({ store: o.store, memory, core: () => readMemory(o.store), red: redact });
-    const suggest = createAutoSuggest({ store: o.store, drafts });
-    lanes = [jobs, suggest];
+    lanes = [jobs];
     deps.auto = { idle: (i) => { for (const l of lanes) l.idle(i); } };
   }
   deps.toolWords = (provider, tool, input) => toolWords(wordSources, provider, tool, input, { redact });
@@ -458,7 +455,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     phase: (rid) => runById(rid)?.phase,
     guidance: (provider) => {
       const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
-      return man ? guidanceOf(mods, man.protocol) : undefined;
+      const text = man ? guidanceOf(mods, man.protocol) : undefined;
+      // The block kinds a playbook can use, from the enabled block mods (data, so a custom block mod appears); after the rules, before the playbooks line. Condition mods are not listed.
+      const blocks = blocksLine(mods.registry.list<LoadedMod>('block').map((m) => { const mf = m.manifest as { description?: string; view?: { kind?: string } }; return { kind: mf.view?.kind ?? m.id, ...(mf.description ? { description: mf.description } : {}) }; }));
+      return text && blocks ? `${text}\n\n${blocks}` : text;
     },
     templates: () => listTemplates(mods).map((t): Playbook => {
       const text = templateText(mods, t.id);
@@ -1163,18 +1163,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         }
         if (!str(sessionId) || !str(runId)) return fail(400, 'sessionId and runId must be strings.');
         if ([cwd, sessionId, runId].some((v) => o.redactor?.has(v))) return fail(400, KEY_IN_IDENTITY);
-        const made = await drafts.fromRun({ sessionId, cwd, runId, by: 'user' });
+        const made = await drafts.fromRun({ sessionId, cwd, runId });
         return made ? fromDraft(made) : fail(404, 'No such run in this session.');
       }
-    }
-    if (req.method === 'PUT' && p === '/api/drafts/settings') {
-      const r = await parse(req);
-      if ('fail' in r) return r.fail;
-      const { key, value } = r.b as { key?: unknown; value?: unknown };
-      const no = draftsRefusal(key, value);
-      if (no !== undefined) return fail(400, no);
-      o.store.putSetting(key as string, value);
-      return ok();
     }
     const dm = /^\/api\/drafts\/([^/]+)(?:\/(decide))?$/.exec(p);
     if (!dm) return fail(404, 'Not found.');

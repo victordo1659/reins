@@ -34,7 +34,7 @@ describe.skipIf(skip)('W4 D2 the suggested playbooks by keyboard', () => {
     await cleanup();
   }, T);
 
-  it('opens, edits, approves and discards suggested playbooks; Accept, No and Always on the rail; opens the saved file in the editor', async () => {
+  it('opens, edits, approves and discards suggested playbooks; Accept and No on the rail; opens the saved file in the editor', async () => {
     const folder = tmpDir();
     const home = tmpDir();
     const f = fakeMemory();
@@ -80,8 +80,8 @@ describe.skipIf(skip)('W4 D2 the suggested playbooks by keyboard', () => {
 
     const press = async (l: Locator) => { await l.focus(); await page.keyboard.press('Enter'); };
     const focused = (l: Locator) => l.evaluate((el) => (el as unknown as { matches(s: string): boolean }).matches(':focus'));
-    // W6-U: the drafts are the Suggested section of the Playbooks rail; a title opens the editor over the playbook tab
-    const waiting = page.locator('section.group', { has: page.locator('header', { hasText: /^Suggested$/ }) });
+    // W6-U: the drafts are the Drafts section of the Playbooks rail; a title opens the editor over the playbook tab
+    const waiting = page.locator('section.group', { has: page.locator('header', { hasText: /^Drafts$/ }) });
     const row = (title: string) => waiting.locator('.sugg-row').filter({ hasText: title });
     const open = (title: string) => row(title).getByRole('button', { name: title, exact: true });
     const over = page.getByRole('dialog', { name: 'Suggested playbook' });
@@ -102,15 +102,12 @@ describe.skipIf(skip)('W4 D2 the suggested playbooks by keyboard', () => {
     const target = async () => (await page.locator('.memd-path').getAttribute('title'))!;
     const saved = (id: string) => page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes(`/api/drafts/${id}`));
 
-    // 1. the Playbooks rail: the two playbook drafts under Suggested, each with Accept and No; the old note draft is not listed; the switch is on Ask
+    // 1. the Playbooks rail: the two playbook drafts under Drafts, each with Accept and No; the old note draft is not listed; no switch and no per-day box
     await openChat(page);
     await rail();
     await expect.poll(() => waiting.locator('.sugg-row').count()).toBe(2);
     expect(await row('add-csv-export').innerText()).toMatch(/add-csv-export\s+Accept\s+No/);
     expect(await waiting.getByText('Rate limit').count()).toBe(0);
-    const switchBox = page.getByRole('group', { name: 'Save suggested playbooks' });
-    expect(await switchBox.getByRole('button', { name: 'Ask', exact: true }).getAttribute('aria-pressed')).toBe('true');
-    expect(await switchBox.getByRole('button', { name: 'Always', exact: true }).getAttribute('aria-pressed')).toBe('false');
 
     // 2. a title opens the editor by keyboard: focus is on the draft heading; the source line, the steps, the target
     await press(open('add-csv-export'));
@@ -267,7 +264,7 @@ describe.skipIf(skip)('W4 D2 the suggested playbooks by keyboard', () => {
     await expect.poll(() => row('second-flow').count()).toBe(0);
     expect(store.getDraft(wfB.id)?.state).toBe('discarded');
 
-    // 11. the rail's own buttons, with memory off (a playbook draft needs no memory): Accept saves the file, No drops a draft, Always saves and turns the switch on
+    // 11. the rail's own buttons, with memory off (a playbook draft needs no memory): Accept saves the file, No drops a draft
     expect((await call('PUT', '/api/memory/settings', { key: 'memory.on', value: false })).status).toBe(200);
     const wfC = await draftOf('third-flow');
     const wfD = await draftOf('fourth-flow');
@@ -285,10 +282,7 @@ describe.skipIf(skip)('W4 D2 the suggested playbooks by keyboard', () => {
     await expect.poll(() => row('fourth-flow').count()).toBe(0);
     expect(store.getDraft(wfD.id)?.state).toBe('discarded');
     expect(fs.existsSync(path.join(folder, '.reins', 'workflows', 'fourth-flow.reins.md'))).toBe(false);
-    await press(page.getByRole('group', { name: 'Save suggested playbooks' }).getByRole('button', { name: 'Always', exact: true }));
-    await expect.poll(async () => (await call('GET', `/api/drafts?cwd=${encodeURIComponent(folder)}`)).json.autoSave).toBe(true);
-    await expect.poll(() => page.getByRole('group', { name: 'Save suggested playbooks' }).getByRole('button', { name: 'Always', exact: true }).getAttribute('aria-pressed')).toBe('true');
-    expect(store.getDraft(wfE.id)?.state).toBe('open');   // the switch saves later suggestions; a waiting one still waits
+    expect(store.getDraft(wfE.id)?.state).toBe('open');   // a waiting one still waits
     expect(store.getDraft('d_0000000a')?.state).toBe('open');   // the old note draft was never touched
     expect(f.writes).toEqual([]);   // no draft wrote a note to memory
     expect(errors).toEqual([]);

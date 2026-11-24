@@ -9,7 +9,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { fakeLoop, type FakeLoop } from './fake-loop.js';
-import { FAKE_PROVIDER, until, type LoopTurn } from './helpers.js';
+import { FAKE_PROVIDER, type LoopTurn } from './helpers.js';
 import { idleMachine, PROBE, request, tmpDir, cleanup } from './http-helpers.js';
 import { fakeMemory } from './memory-fake.js';
 
@@ -71,7 +71,6 @@ describe.skipIf(skip)('W6 shots', () => {
     });
     const s = srv;
     const api = (method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) => request(s, method, url, body === undefined ? {} : { body });
-    const q = encodeURIComponent(dir);
     const chat = async () => (await api('POST', '/api/sessions', { cwd: dir, engine: FAKE_PROVIDER, autoApprove: true })).json.id as string;
     const rowsOf = (id: string, type: string) => store!.readLog(id).filter((r) => r.type === type);
     browser = await chromium.launch();
@@ -112,73 +111,27 @@ describe.skipIf(skip)('W6 shots', () => {
     await mem.scrollIntoViewIfNeeded();
     await shoot('07-memory-row-details');
 
-    // 19, 20 (W7): a plain chat job that passed its check, in a folder of its own (a confirmed check here would add a suggestion to later chats of `dir`), with the switch still on Ask
+    // 19, 20 (W7, W19): a plain chat job that passed its check, in a folder of its own: Reins offers no playbook by itself (only the agent may), so no suggestion row and no draft
     const own = tmpDir();
     fs.writeFileSync(path.join(own, 'package.json'), JSON.stringify({ name: 'blog', scripts: { test: 'node -e 0' } }));
     const plain = (await api('POST', '/api/sessions', { cwd: own, engine: FAKE_PROVIDER, autoApprove: true })).json.id as string;
     expect((await api('PUT', '/api/check', { cwd: own, command: `"${process.execPath}" -e 0` })).status).toBe(200);
     await open(plain);
     await send('make cart');
-    const plainRow = page.locator('.row', { hasText: /^Suggested playbook: .*\.\s+Accept\s+No\s+Always$/ });
-    await plainRow.waitFor({ timeout: 60_000 });
     await idle();
-    await plainRow.scrollIntoViewIfNeeded();
-    await shoot('19-chat-suggestion');
-    await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
-    const sw = page.getByRole('group', { name: 'Save suggested playbooks' });
-    await sw.getByRole('button', { name: 'Ask', exact: true }).waitFor();
-    expect(await sw.getByRole('button', { name: 'Ask', exact: true }).getAttribute('aria-pressed')).toBe('true');
-    const perDay = page.getByRole('spinbutton', { name: 'Suggest after chats, per day', exact: true });
-    await perDay.waitFor();
-    await expect.poll(() => perDay.inputValue()).toBe('3');
-    await shoot('20-rail-chat-per-day');
-    await page.getByRole('button', { name: 'Chats', exact: true }).click();
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await page.locator('.row', { hasText: /^Suggested playbook: / }).count()).toBe(0);
+    expect(rowsOf(plain, 'draft')).toEqual([]);
 
-    // 12, 14: a chat with a message and a tagged run that ends; its chip and no button under the user's text; the run ends with a suggested playbook
+    // 12: a chat with a message and a tagged run that ends; its chip and no button under the user's text; the run ends with no suggestion either
     const run = await chat();
     await open(run);
     expect((await api('POST', `/api/sessions/${run}/message`, { text: 'export the report', tags: [{ tag: 'repeat', arg: ARG }] })).status).toBe(200);
-    const suggest = page.locator('.row', { hasText: /^Suggested playbook: .*\.\s+Accept\s+No\s+Always$/ });
-    await suggest.waitFor();
     await idle();
+    expect(rowsOf(run, 'draft')).toEqual([]);
     expect(await page.locator('.msg.user button').count()).toBe(0);
     await page.locator('.msg.user').first().scrollIntoViewIfNeeded();
     await shoot('12-user-messages');
-    await suggest.scrollIntoViewIfNeeded();
-    await shoot('14-suggestion-row');
-
-    // 13 and 18: the Playbooks rail with the suggestion, then its editor over the playbook tab with the rail still on the left
-    await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
-    const sugg = page.locator('section.group', { has: page.locator('header', { hasText: /^Suggested$/ }) });
-    await sugg.waitFor();
-    await page.getByRole('group', { name: 'Save suggested playbooks' }).waitFor();
-    await shoot('13-playbooks-rail-suggestion');
-    await sugg.locator('.sugg-row button.item').first().click();
-    await page.getByRole('dialog', { name: 'Suggested playbook' }).getByRole('heading', { name: 'Draft playbook' }).waitFor();
-    await page.locator('.memd-target').waitFor();
-    await shoot('18-editor-from-rail');
-    await page.keyboard.press('Escape');
-    await page.getByRole('dialog', { name: 'Suggested playbook' }).waitFor({ state: 'detached' });
-
-    // 15: Always on the row saves it and turns the switch on; the next run's line says Saved, with Open
-    await page.getByRole('button', { name: 'Chats', exact: true }).click();
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
-    await suggest.getByRole('button', { name: 'Always', exact: true }).click();
-    await page.locator('.row', { hasText: /^Saved as playbook .*\.\s+Open$/ }).first().waitFor();
-    await expect.poll(async () => (await api('GET', `/api/drafts?cwd=${q}`)).json.autoSave).toBe(true);
-    const before = rowsOf(run, 'draft').length;
-    expect((await api('POST', `/api/sessions/${run}/message`, { text: 'export it again', tags: [{ tag: 'repeat', arg: ARG }] })).status).toBe(200);
-    await until(() => rowsOf(run, 'draft').length > before, 60_000);
-    await idle();
-    const last = rowsOf(run, 'draft').at(-1)!.data as { saved?: string };
-    expect(typeof last.saved).toBe('string');
-    const saved = page.locator('.row', { hasText: /^Saved as playbook .*\.\s+Open$/ }).last();
-    await saved.scrollIntoViewIfNeeded();
-    await shoot('15-saved-by-always');
-    await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
-    await page.getByRole('group', { name: 'Save suggested playbooks' }).getByRole('button', { name: 'Always', exact: true }).waitFor();
-    await expect.poll(() => page.getByRole('group', { name: 'Save suggested playbooks' }).getByRole('button', { name: 'Always', exact: true }).getAttribute('aria-pressed')).toBe('true');
-    await shoot('15b-rail-always');
 
     // 17: the Memory page as the notes view: no tabs, the page line, the notes, and the tidy line after a pass that hid two old notes
     store.touchUsage('fake-store', f.items.slice(0, 6).map((i) => ({ id: i.id, title: i.title })), Date.now() - 40 * DAY, 'seen');

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseWorkflow, type RunSnapshot } from '@reins/core';
 import { createDrafts } from '../src/drafts.js';
-import { folderKey, type Draft, type DraftFail, type DraftRow, type GrowthMemory } from '../src/growth-types.js';
+import { folderKey, type Draft, type DraftFail, type GrowthMemory } from '../src/growth-types.js';
 import { offered, toolSpecs } from '../src/loop/tools.js';
 import { KEY_IN_WORKFLOW, Redactor } from '../src/secrets.js';
 import { openStore } from '../src/store.js';
@@ -43,7 +43,7 @@ const fakeMemory = (state: { on: boolean; keys?: Record<string, string>; fns: Fn
   } as unknown as GrowthMemory;
 };
 
-interface Over { id?: string; text?: string; status?: string; results?: Array<{ exitCode: number }>; file?: string; draftRuns?: boolean; autoSave?: boolean; memory?: boolean | 'none'; session?: string; at?: number; redact?: boolean }
+interface Over { id?: string; text?: string; status?: string; results?: Array<{ exitCode: number }>; file?: string; memory?: boolean | 'none'; session?: string; at?: number; redact?: boolean }
 function setup(over: Over = {}) {
   const store = openStore(':memory:');
   const mem = { on: over.memory !== false, keys: {} as Record<string, string>, fns: {} as Fns };
@@ -59,8 +59,6 @@ function setup(over: Over = {}) {
   store.createRun({ id, workflowPath: file, cwd: A });
   store.saveSnapshot(id, snap);
   store.appendLog(session, { type: 'receipt', runId: id, data: { ...RECEIPT, status: over.status ?? FINISHED } });
-  if (over.draftRuns === false) store.putSetting('memory.draftRuns', false);
-  if (over.autoSave !== undefined) store.putSetting('drafts.autoSave', over.autoSave);
   return { store, d, mem, open, t, id, session };
 }
 type S = ReturnType<typeof setup>;
@@ -76,9 +74,8 @@ const fail = (r: unknown): DraftFail => {
   expect(!!r && typeof r === 'object' && 'error' in r, JSON.stringify(r)).toBe(true);
   return r as DraftFail;
 };
-const make = async (s: S, cwd = A) => made(await s.d.fromRun({ sessionId: s.session, cwd, runId: s.id, by: 'user' }));
+const make = async (s: S, cwd = A) => made(await s.d.fromRun({ sessionId: s.session, cwd, runId: s.id }));
 const target = (cwd: string, name: string) => path.join(cwd, '.reins', 'workflows', `${name}.reins.md`);
-const noRow = () => vi.fn<(type: 'draft', data: DraftRow) => void>();
 
 describe('states', () => {
   it('create gives open; approve gives approved and writes; discard gives discarded; a decided draft cannot change', async () => {
@@ -89,20 +86,20 @@ describe('states', () => {
     const ok = made(await s.d.decide(a.id, A, 'approved'));
     expect(ok).toMatchObject({ state: 'approved', words: 'Saved to .reins/workflows/add-csv-export.reins.md.' });
     expect(fs.existsSync(target(A, 'add-csv-export'))).toBe(true);
-    const b = made(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'user' }));
+    const b = made(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1' }));
     expect(made(await s.d.decide(b.id, A, 'discarded')).state).toBe('discarded');
     expect(fail(await s.d.change(b.id, A, { name: 'zzz' }))).toEqual({ error: 'This draft was already decided.', code: 409 });
   });
 
   it('fromRun refuses a gone run, a run of another session, a closed folder', async () => {
     const s = setup();
-    expect(fail(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'nope', by: 'user' }))).toEqual({ error: 'That run is no longer stored.', code: 404 });
+    expect(fail(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'nope' }))).toEqual({ error: 'That run is no longer stored.', code: 404 });
     s.store.createRun({ id: 'r9', workflowPath: path.join(home, 'runs', 'r9.reins.md'), cwd: A });
     s.store.saveSnapshot('r9', s.store.loadRun('r1')!.snapshot);
     s.store.createSession({ id: 's2', cwd: A, engine: 'x' });
     s.store.appendLog('s2', { type: 'receipt', runId: 'r9', data: RECEIPT });
-    expect(fail(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r9', by: 'user' }))).toEqual({ error: 'No such run in this session.', code: 404 });
-    expect(fail(await s.d.fromRun({ sessionId: 's1', cwd: path.join(tmp, 'c'), runId: 'r1', by: 'user' })).code).toBe(400);
+    expect(fail(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r9' }))).toEqual({ error: 'No such run in this session.', code: 404 });
+    expect(fail(await s.d.fromRun({ sessionId: 's1', cwd: path.join(tmp, 'c'), runId: 'r1' })).code).toBe(400);
   });
 });
 
@@ -221,69 +218,6 @@ describe('boot', () => {
     expect(s.store.getDraft('d_00000001')).toMatchObject({ state: 'open', words: 'Approval was interrupted. Check the result and approve again.' });
     expect(s.store.getDraft('d_00000002')).toBeUndefined();
     expect(s.store.getDraft('d_00000003')?.state).toBe('discarded');
-  });
-});
-
-describe('auto draft (G6)', () => {
-  const base = async (over: Over) => {
-    const s = setup(over);
-    const log = noRow();
-    const r = await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'auto', log });
-    return { s, r, log };
-  };
-
-  it('auto fromRun with the switch off (the default) makes one open draft, one row without saved, and no file', async () => {
-    const { s, r, log } = await base({});
-    expect(made(r)).toMatchObject({ by: 'auto', state: 'open' });
-    expect(s.store.countDrafts('k')).toBe(1);
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(log.mock.calls[0]).toEqual(['draft', { id: made(r).id, what: 'workflow', title: 'add-csv-export', by: 'auto' }]);
-    expect(fs.existsSync(path.join(A, '.reins', 'workflows'))).toBe(false);
-  });
-
-  it('auto fromRun with the switch on writes the file, the draft is approved, and the row has saved', async () => {
-    const { s, r, log } = await base({ autoSave: true });
-    expect(made(r)).toMatchObject({ by: 'auto', state: 'approved' });
-    expect(s.store.getDraft(made(r).id)?.state).toBe('approved');
-    expect(fs.existsSync(target(A, 'add-csv-export'))).toBe(true);
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(log.mock.calls[0]).toEqual(['draft', { id: made(r).id, what: 'workflow', title: 'add-csv-export', by: 'auto', saved: target(A, 'add-csv-export') }]);
-  });
-
-  it('chatPerDay 0 leaves run suggestions on', async () => {
-    const s = setup();
-    s.store.putSetting('drafts.chatPerDay', 0);
-    const r = await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'auto', log: noRow() });
-    expect(made(r)).toMatchObject({ by: 'auto', state: 'open' });
-  });
-  it('with the switch on and a name clash the draft stays open and the row has no saved', async () => {
-    const s = setup({ autoSave: true });
-    fs.mkdirSync(path.dirname(target(A, 'add-csv-export')), { recursive: true });
-    const log = noRow();
-    // the run names its file after the stem; plant a different file at the name the draft will get, after the name is picked
-    const real = fs.existsSync;
-    const spy = vi.spyOn(fs, 'existsSync').mockImplementation((p) => (String(p) === target(A, 'add-csv-export') ? false : real(p)));
-    fs.writeFileSync(target(A, 'add-csv-export'), 'something else');
-    const r = await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'auto', log });
-    spy.mockRestore();
-    expect(made(r).state).toBe('open');
-    expect(fs.readFileSync(target(A, 'add-csv-export'), 'utf8')).toBe('something else');
-    expect(log.mock.calls[0]![1]).not.toHaveProperty('saved');
-  });
-
-  it.each<[string, Over]>([
-    ['status stopped', { status: 'stopped' }],
-    ['no exit 0', { results: [{ exitCode: 1 }] }],
-    ['no command result', { results: [] }],
-    ['a file under .reins/workflows', { file: 'project' }],
-    ['memory off', { memory: false }],
-    ['no memory service', { memory: 'none' }],
-    ['draftRuns false', { draftRuns: false }],
-  ])('%s gives undefined and no row', async (_n, over) => {
-    const { s, r, log } = await base(over);
-    expect(r).toBeUndefined();
-    expect(log).not.toHaveBeenCalled();
-    expect(s.store.countDrafts('k')).toBe(0);
   });
 });
 
@@ -410,30 +344,26 @@ describe('stored note and hide drafts (test 3)', () => {
   it('open note drafts do not count toward the 20 cap (20 of them, still room); 20 workflow drafts do', async () => {
     const s = setup();
     for (let i = 0; i < 20; i++) s.store.putDraft(noteDraft({ id: `d_1${String(i).padStart(7, '0')}` }));
-    expect(made(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'user' })).state).toBe('open');
+    expect(made(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1' })).state).toBe('open');
     for (let i = 0; i < 19; i++) s.store.putDraft(wfDraft(i));
-    expect(fail(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'user' })).error).toContain('20');
-    expect(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'auto' })).toBeUndefined();
+    expect(fail(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1' })).error).toContain('20');
   });
 
-  it('list answers autoSave: false by default, true once the switch is on', async () => {
+  it('list answers the drafts and no settings', async () => {
     const s = setup();
-    expect(await s.d.list(A)).toEqual({ drafts: [], autoSave: false, chatPerDay: 3 });
-    s.store.putSetting('drafts.autoSave', true);
-    expect(await s.d.list(A)).toEqual({ drafts: [], autoSave: true, chatPerDay: 3 });
+    expect(await s.d.list(A)).toEqual({ drafts: [] });
   });
 });
 
 describe('caps (test 10)', () => {
-  it('20 open drafts refuse the 21st; an auto call gets undefined; one discard makes room', async () => {
+  it('20 open drafts refuse the 21st; one discard makes room', async () => {
     const s = setup();
     for (let i = 0; i < 20; i++) s.store.putDraft(wfDraft(i));
-    const f = fail(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'user' }));
+    const f = fail(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1' }));
     expect(f.error).toContain('20');
-    expect(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'auto' })).toBeUndefined();
     expect(s.store.countDrafts('k')).toBe(20);
     made(await s.d.decide(s.store.listDrafts('k', ['open'])[0]!.id, A, 'discarded'));
-    expect(made(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1', by: 'user' })).state).toBe('open');
+    expect(made(await s.d.fromRun({ sessionId: 's1', cwd: A, runId: 'r1' })).state).toBe('open');
   });
 });
 

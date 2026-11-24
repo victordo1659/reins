@@ -240,7 +240,6 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     const memory = async () => (await w.api('/api/memory')) as any;
     for (const [label, read] of [
       ['Write a note when a playbook finishes well', (v: any) => v.core.storeRuns],
-      ['Suggest a playbook after a chat or run that passed a check', (v: any) => v.core.draftRuns],
       ['Remember and recall for me', (v: any) => v.on],
     ] as const) {
       const box = mem.getByRole('checkbox', { name: label });

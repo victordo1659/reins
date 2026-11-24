@@ -24,7 +24,7 @@ async function until(f: () => boolean) {
 
 const NOTE = { id: 'n_9', kind: 'alpha', title: 'Earlier note', text: 'It was decided.', own: true };
 
-function setup(script: TestTurn[] = [], o: { memory?: boolean; fake?: Partial<Omit<FakeMemory, 'factory' | 'calls'>>; drafts?: SessionDeps['drafts'] } = {}) {
+function setup(script: TestTurn[] = [], o: { memory?: boolean; fake?: Partial<Omit<FakeMemory, 'factory' | 'calls'>> } = {}) {
   const store = openStore(':memory:');
   const t = testEngine(script);
   const fake = fakeMemory(o.fake);
@@ -37,7 +37,6 @@ function setup(script: TestTurn[] = [], o: { memory?: boolean; fake?: Partial<Om
   const memory = createMemory({ store, found: { id: 'fake-memory', factory: fake.factory }, host: memoryHost({ home: dir, helperEnv: () => ({}) }), openCwds: () => (closedNow() ? [] : [cwd]) });
   const deps = (withMemory: boolean): SessionDeps => ({
     store, makeEngine, dir, ...(withMemory ? { memory: { ...memory, release: () => { calls.push({ fn: 'release', open: closedNow() ? [] : [cwd] }); memory.release(); } } } : {}),
-    ...(o.drafts ? { drafts: o.drafts } : {}),
   });
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   const s = openSession(deps(o.memory !== false), row, true);
@@ -68,14 +67,6 @@ const SUB = `${FRONT}## subagent a\nmodel: m1\nusd: 0.50\n> A.\n\n## phase use\n
 const ONE = `${FRONT}## phase one\n> One.\n`;
 const DONE = { text: 'REINS: done' };
 
-/** A recording `deps.drafts`: `fromRun` logs one draft row through the `log` it is given. */
-function fakeDrafts() {
-  const from: Array<Parameters<NonNullable<SessionDeps['drafts']>['fromRun']>[0]> = [];
-  return {
-    from,
-    fromRun: async (o: (typeof from)[number]) => { from.push(o); o.log?.('draft', { id: 'd_00000001', what: 'workflow', title: 'w', by: 'auto' }); return undefined; },
-  };
-}
 describe('the injected block', () => {
   it('a first message carries Standing, a second one does not (fresh once per conversation)', async () => {
     const x = setup([{}, {}], { fake: { items: [NOTE] } });
@@ -246,42 +237,26 @@ describe('release and hostConfig', () => {
   });
 });
 
-describe('W4: propose and the automatic draft (C1)', () => {
-  it('with deps.drafts no engine gets a propose key (the Remember tool is gone)', async () => {
-    const d = fakeDrafts();
-    const x = setup([{}], { drafts: d });
-    x.s.message('hi');
-    await x.s.idle();
-    expect(x.made.length).toBeGreaterThan(0);
-    expect(x.made.every((m) => !('propose' in m))).toBe(true);
-  });
-  it('a run that ends calls fromRun once with the auto request, after its receipt row; the draft row carries the run id', async () => {
-    const d = fakeDrafts();
-    const x = setup([DONE], { drafts: d });
+describe('W19: no automatic draft', () => {
+  it('a run that ends with a passing command logs a receipt and no draft row', async () => {
+    const x = setup([DONE]);
     x.s.settings({ autoApprove: true });
-    fs.writeFileSync(path.join(x.cwd, 'w.reins.md'), ONE);
+    fs.writeFileSync(path.join(x.cwd, 'w.reins.md'), `${FRONT}## run \`node -e 0\`\n\n## phase one\n> One.\n`);
     expect(x.s.runFile(path.join(x.cwd, 'w.reins.md'))).toEqual({ ok: true });
     await x.s.idle();
-    await until(() => x.rows('draft').length === 1);
-    const rid = x.rows('receipt')[0]!.runId!;
-    expect(rid).toBeDefined();
-    expect(d.from).toHaveLength(1);
-    expect(d.from[0]).toMatchObject({ sessionId: 's1', cwd: x.cwd, runId: rid, by: 'auto' });
-    const types = x.log().map((r) => r.type);
-    expect(types.indexOf('draft')).toBeGreaterThan(types.indexOf('receipt'));
-    expect(x.rows('draft')[0]!.runId).toBe(rid);
+    await until(() => x.rows('receipt').length === 1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(x.rows('draft')).toEqual([]);
   });
 
-  it('a run that detaches does not call fromRun; no deps.drafts calls nothing (the ended run above is the present case)', async () => {
-    const d = fakeDrafts();
-    const x = setup([{ reject: 'boom' }], { drafts: d });
+  it('a run that detaches logs no draft row either', async () => {
+    const x = setup([{ reject: 'boom' }]);
     x.s.settings({ autoApprove: true });
     fs.writeFileSync(path.join(x.cwd, 'w.reins.md'), ONE);
     expect(x.s.runFile(path.join(x.cwd, 'w.reins.md'))).toEqual({ ok: true });
     await x.s.idle();
     await new Promise((r) => setTimeout(r, 50));
     expect(x.rows('run_detached')).toHaveLength(1);
-    expect(d.from).toEqual([]);
     expect(x.rows('draft')).toEqual([]);
   });
 });

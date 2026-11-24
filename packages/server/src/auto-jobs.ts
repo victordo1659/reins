@@ -4,7 +4,7 @@ import type { PointChoice, PointRow } from './safety-types.js';
 import type { MemoryCore } from './settings.js';
 import type { LogRow, Store } from './store.js';
 
-export const SETTLE_MS = 5000;
+const SETTLE_MS = 5000;
 // What `remember` and `hide` answer for a folder with no open chat (memory.ts NOT_OPEN).
 const NOT_OPEN = /folder of an open session/;
 const LEDGER_ROWS = 200;
@@ -15,13 +15,13 @@ const sameDay = (a: number, b: number): boolean => new Date(a).toDateString() ==
 const isIdle = (r: LogRow): boolean => r.type === 'status' && dataOf<{ status?: unknown }>(r)?.status === 'idle';
 /** A lane's first sight of a session, read at the idle: the seq of the idle row before the job that just ended (0 for a new chat), so older history is never read.
  *  Log order, not row.ts: a clock that steps back (WSL resyncs it) must not drop the job. */
-export function firstSeen(rows: LogRow[]): number {
+function firstSeen(rows: LogRow[]): number {
   const idles = rows.filter(isIdle);
   return idles.length > 1 ? idles[idles.length - 2]!.seq : 0;
 }
 
 /** A message the user typed to start a job: role user, not sent by Reins, not from the cards. */
-export function isTask(r: LogRow): boolean {
+function isTask(r: LogRow): boolean {
   const m = r.type === 'message' ? dataOf<{ role?: unknown; by?: unknown; fromCards?: unknown }>(r) : undefined;
   return m?.role === 'user' && !m.by && m.fromCards !== true;
 }

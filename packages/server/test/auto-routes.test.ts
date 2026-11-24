@@ -1,4 +1,4 @@
-// W6 C2: the automatic memory lanes (job notes, workflow suggestions) through HTTP. Real git, the real loop against the fake Messages server, the fake memory backend.
+// W6 C2: the automatic memory lane (job notes) through HTTP. Real git, the real loop against the fake Messages server, the fake memory backend.
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LogRow, Store } from '../src/store.js';
@@ -51,14 +51,14 @@ describe('the automatic memory wiring', { timeout: 90_000 }, () => {
     expect(w.f.writes[0]!).toMatchObject({ key: expect.stringMatching(/^job-/) });
   });
 
-  it('the lanes are jobs and suggest: a passed job leaves one job note and one suggested playbook, and nothing else', async () => {
+  it('the one lane is jobs: a passed job leaves one job note and no suggested playbook (W19), and nothing else', async () => {
     const w = await world({ auto: true });
     expect((await w.api('PUT', '/api/check', { cwd: w.cwd, command: `"${process.execPath}" -e 0` })).status).toBe(200);
     await w.say('make cart');
     await w.idle();
     await wait(() => w.rows('auto_job').length === 1);
-    await wait(() => w.rows('draft').length === 1);
-    expect(w.rows('draft')[0]!.data).toMatchObject({ what: 'workflow', by: 'auto' });
+    await new Promise((r) => setTimeout(r, 600));
+    expect(w.rows('draft')).toHaveLength(0);
     await new Promise((r) => setTimeout(r, 600));
     expect(w.rows('auto')).toHaveLength(0);
     expect(w.rows('auto_spent')).toHaveLength(0);

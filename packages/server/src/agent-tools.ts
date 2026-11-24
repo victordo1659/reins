@@ -211,6 +211,23 @@ export function playbooksLine(templates: Playbook[], workflows: Playbook[], chat
   return !line ? '' : more > 0 ? `${head}${line} (and ${more} more: reins_find_playbook finds them by words).` : `${head}${line}.`;
 }
 
+/** `Blocks a playbook can use here: phase (A titled turn), fork (...).` for the guidance: each enabled block's kind and its description cut to one line of 60 characters; cut to 1 KB with a count; empty when none. A custom block mod shows up with no code change. */
+export function blocksLine(blocks: Array<{ kind: string; description?: string }>): string {
+  const head = 'Blocks a playbook can use here: ';
+  let line = '';
+  let named = 0;
+  for (const x of blocks) {
+    const what = (x.description ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, '').slice(0, LINE_PURPOSE);
+    const entry = what ? `${x.kind} (${what})` : x.kind;
+    const next = line ? `${line}, ${entry}` : entry;
+    if (Buffer.byteLength(head + next) + 20 > LINE_BYTES) break;   // room for ` (and N more).`
+    line = next;
+    named++;
+  }
+  const more = blocks.length - named;
+  return !line ? '' : more > 0 ? `${head}${line} (and ${more} more).` : `${head}${line}.`;
+}
+
 const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /** The answer of reins_find_playbook: the best 5 usable entries by how many query words they hold (id, label, purpose), ties in list order. Reads no file. */

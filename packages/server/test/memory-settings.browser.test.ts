@@ -176,10 +176,6 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await budget.fill('1000');
     await budget.blur();
     await vi.waitFor(async () => expect((await view()).core.projectTokens).toBe(1000));
-    const draftBox = mem.getByRole('checkbox', { name: 'Suggest a playbook after a chat or run that passed a check' });
-    expect(await draftBox.isChecked()).toBe(true);
-    await draftBox.uncheck();
-    await vi.waitFor(async () => expect((await view()).core.draftRuns).toBe(false));
     const tidy = mem.getByRole('group', { name: 'Tidy' });
     const auto = tidy.getByRole('checkbox', { name: 'Tidy on its own' });
     expect(await auto.isChecked()).toBe(true);

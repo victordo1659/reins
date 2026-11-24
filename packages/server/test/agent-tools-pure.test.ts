@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  TEMPLATE_NAME, checkTasks, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, playbookFile, playbookFor, saveCheck, stepsIn,
+  TEMPLATE_NAME, blocksLine, checkTasks, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, playbookFile, playbookFor, saveCheck, stepsIn,
   NAME_TAKEN_WORDS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
   type Playbook,
 } from '../src/agent-tools.js';
@@ -287,5 +287,26 @@ describe('playbookFor', () => {
     expect(playbookFor(chat2, [{ ...saved, steps: undefined }], new Set())).toBeUndefined();
     const decoy = { id: 'write-test', purpose: 'Write a unit test.', steps: 'x' };
     expect(playbookFor(chat2, [decoy, saved], new Set())?.id).toBe('add-endpoint');
+  });
+});
+
+describe('blocksLine', () => {
+  const b = (kind: string, description?: string) => ({ kind, ...(description !== undefined ? { description } : {}) });
+  it('lists the kinds with what they do, in the order given', () => {
+    expect(blocksLine([b('phase', 'A titled turn'), b('fork', 'Run branches side by side')])).toBe('Blocks a playbook can use here: phase (A titled turn), fork (Run branches side by side).');
+  });
+  it('a custom block mod appears with no code change, a long description is cut to one line of 60 characters', () => {
+    const line = blocksLine([b('phase', 'A titled turn'), b('lint-pass', `Line one\nline two ${'x'.repeat(100)}`)]);
+    expect(line).toContain('lint-pass (Line one line two ');
+    expect(line).not.toContain('\n');
+    expect(line).not.toContain('x'.repeat(61));
+  });
+  it('is cut to 1 KB with the rest counted', () => {
+    const line = blocksLine(Array.from({ length: 60 }, (_, i) => b(`block-${i}`, 'y'.repeat(60))));
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(1024);
+    expect(line).toMatch(/\(and \d+ more\)\.$/);
+  });
+  it('is empty with no blocks', () => {
+    expect(blocksLine([])).toBe('');
   });
 });
