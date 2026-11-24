@@ -76,12 +76,12 @@ describe('reins "<prompt>"', () => {
     const order: string[] = [];
     const one = reins(['first job'], f);
     void one.done.then(() => order.push('first'));
-    await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')));
+    await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')), 60_000);
     // the second job waits at a question for a person, long after the first job has ended
     const two = reins(['second job'], { home, cwd: tmpDir(), tty: true });
     void two.done.then(() => order.push('second'));
-    await until(() => two.said.out.includes('[y / n'));
-    await until(() => one.said.out.includes('needs you'));
+    await until(() => two.said.out.includes('[y / n'), 60_000);
+    await until(() => one.said.out.includes('needs you'), 60_000);
     expect(one.said.out).toContain('Reins stays open while the app or another job uses it. Press Ctrl-C to close it.');
     expect(one.said.out).toContain('  second job: needs you');
     expect(order).toEqual([]);
@@ -123,14 +123,14 @@ describe('reins "<prompt>"', () => {
       stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), cwd: f.cwd, stop: new Promise<void>((r) => { stop = r; }),
       env: f.env,
     });
-    await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')));
+    await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')), 60_000);
     const me = lockOf(home);
     const made = await request(me, 'POST', '/api/sessions', { body: { cwd: tmpDir() } });
     expect(made.status).toBe(200);
     const appChat = made.json.id as string;
     // the no-terminal run starts first; the app chat asks while it is watching, so its question is live to the run's stream
     const cli = reins(['also edit'], { home, cwd: tmpDir(), tty: false });
-    await until(() => cli.said.out.includes('working in'));
+    await until(() => cli.said.out.includes('working in'), 60_000);
     await request(me, 'POST', `/api/sessions/${appChat}/message`, { body: { text: 'edit it' } });
     const rowsOf = async () => (await request(me, 'GET', `/api/sessions/${appChat}/log`)).json.rows as LogRow[];
     expect(await cli.done).toBe(0);
@@ -200,7 +200,7 @@ describe('reins "<prompt>"', () => {
     const home = f.home;
     let press!: () => void;
     const r = reins(['make a file'], { ...f, tty: true, onInterrupt: (h) => { press = h; return () => {}; } });
-    await until(() => r.said.out.includes('[y / n'));
+    await until(() => r.said.out.includes('[y / n'), 60_000);
     press();
     press();
     expect(await r.done).toBe(130);

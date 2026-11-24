@@ -433,7 +433,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     store = openStore(':memory:');
     srv = await startServer({
       store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
-      probe: async () => PROBE,
+      probe: async () => PROBE, env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: 'fake-token' },   // the run starts: the session's provider needs a login (a fake one; the engine is the test's)
       makeEngine: (o) => {
         const e = eng.makeEngine(o);
         return { ...e, open: async (opts) => { const s = await e.open(opts); return { ...s, turn: async (text) => { if (text.includes('BRANCH-')) await new Promise((r) => setTimeout(r, 1500)); return s.turn(text); } }; } };
