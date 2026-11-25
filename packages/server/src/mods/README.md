@@ -171,10 +171,15 @@ A bundled provider can use a login instead of a key. `auth.login` is one entry o
 
 An entry is `{ "path", "at", "refresh": { "url", "clientId" } }`, with an optional `dirEnv` and `authorize`:
 
+- `names`: `{ "access", "refresh", "expires" }`, for a file that keeps the three fields under other names. With no `expires`, the expiry is the `exp` of the access token (a JWT); a token with no `exp` reads as missing. Every other field of the file is left as it is.
 - `path` and `at`: the file, and the object in it that holds `accessToken`, `refreshToken` and `expiresAt`. A path that starts with `~` or is absolute is another program's file: it is read as it is and written back on a refresh. A plain path ending in `.json` (`logins/claude-sub.json`) is a file Reins made, in `<home>`.
 - `refresh`: where an ended token is renewed. The new token is written back to the same file.
 - `dirEnv`: an environment variable that names the folder of the file.
-- `authorize`: `{ "url", "redirect", "scope", "query" }`, on a plain path only and on one entry at most. It lets Reins make the login itself (Settings > Providers > Log in, or `reins login`): the user opens the address, signs in and pastes the code back (PKCE).
+- `authorize`: `{ "url", "redirect", "scope", "query", "form" }`, on a plain path only and on one entry at most. It lets Reins make the login itself (Settings > Providers > Log in, or `reins login`): the user opens the address, signs in and pastes the code back (PKCE). The `redirect` is an https address, or `http://localhost:<port>/...` (or `127.0.0.1`) for a provider whose client may only redirect there: Reins does not listen on it, the page does not load, and the user pastes the address from the address bar (the code and state in it are used). `form: true` trades the code as a form instead of JSON.
+
+A 401 or 403 from the `refresh` address, or a 400 that says the grant is gone, ends the login: the chat shows the Log in button.
+
+`auth.claimHeaders` (bundled providers only) sends parts of the login token as headers: `{ "Header-Name": [["claim", "field"], ...] }`, up to 4 headers with up to 4 paths each. The token is read as a JWT; for each header the first path that holds a non-empty string is sent. A token that is not a JWT sends none. They go only where the key goes.
 
 When a login has ended, or the provider answers 401, the chat says so with a Log in button and the status bar shows it. Reins never moves to another provider because of it. A user provider mod cannot carry `auth.login`.
 

@@ -1,7 +1,7 @@
 // Spec 4.9: which failures are tried again, how long to wait, and the words of the final error.
 import { ConsentNeeded, isSendRefusal, ProviderChanged, ProviderError } from '../send.js';
 
-export type ErrorClass = 'rate' | 'server' | 'network' | 'stall' | 'auth' | 'notFound' | 'bad' | 'unpaired' | 'context' | 'redirect' | 'consent' | 'refused';
+export type ErrorClass = 'rate' | 'limit' | 'server' | 'network' | 'stall' | 'auth' | 'notFound' | 'bad' | 'unpaired' | 'context' | 'redirect' | 'consent' | 'refused';
 
 /** Calls made in all for a rate limit, a server error or a network failure. */
 export const TRIES = 4;
@@ -13,6 +13,8 @@ const BACKOFF_S = [1, 2, 4, 8];
 /** What the final error says. `who` is the provider's label; `code` the HTTP status; `what` the host, the model id or the body. */
 export const WORDS: Record<ErrorClass, { retry: boolean; say(who: string, code: number | undefined, what: string): string }> = {
   rate: { retry: true, say: (who) => `${who} is rate limiting (429); tried ${TRIES} times.` },
+  // The plan's own window (hours, not seconds), or a plan with no access: waiting a few seconds does not help. `what` is the body (it carries the reset time).
+  limit: { retry: false, say: (who, _code, body) => `${who} says your plan's usage limit is reached: ${body}` },
   server: { retry: true, say: (who, code) => `${who} had a server error (${code}).` },
   network: { retry: true, say: (_who, _code, what) => what },
   stall: { retry: false, say: (who) => `${who} stopped sending for ${STALL_MS / 1000} s.` },
@@ -51,6 +53,8 @@ const UNPAIRED: RegExp[] = [
   /unexpected tool_use_id\b.{0,80}\btool_result/,
   /tool_result.{0,60}\b(corresponding|matching) tool_use/,
   /tool_call_id\b.{0,80}\b(no|without) (corresponding|matching) tool (call|result|message)/,
+  /no tool output found for function call/,
+  /no tool call found for function call output/,
 ];
 export const isUnpaired = (body: string): boolean => {
   const t = body.toLowerCase().replace(/['"`]/g, '');
@@ -73,6 +77,9 @@ export const isContextTooLong = (body: string): boolean => {
   return CONTEXT.some((re) => re.test(t));
 };
 
+// A 429 is the plan's own limit (not a burst to wait out) when its body says so: the usage window is reached, or the plan has no access.
+const LIMIT = /usage_limit_reached|usage_not_included|insufficient_quota/;
+
 /** The class of a thrown error: a ProviderError by its status; the redirect and consent refusals by what send.ts makes of them; anything else is a network failure. */
 export function classify(err: unknown): ErrorClass {
   if (err instanceof ConsentNeeded || err instanceof ProviderChanged) return 'consent'; // refused before sending: not tried again
@@ -83,6 +90,7 @@ export function classify(err: unknown): ErrorClass {
       if (isUnpaired(body)) return 'unpaired';
       if (isContextTooLong(body)) return 'context';
     }
+    if (err.status === 429 && LIMIT.test(bodyOf(err.message).toLowerCase())) return 'limit';
     return classifyStatus(err.status);
   }
   // send.ts rewrites a refused redirect to this one sentence.

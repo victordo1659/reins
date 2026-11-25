@@ -194,3 +194,67 @@ describe('Redactor reads the login file itself', () => {
     expect(r.redact('x acc-cc-rotated y ref-cc-rotated')).toBe('x [key login file] y [key login file]');
   });
 });
+
+// W21 T1: another file shape (Codex's `tokens` object, no expiry field), and a dead login told as dead.
+const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const jwt = (claims: Record<string, unknown>) => `${b64({ alg: 'none' })}.${b64(claims)}.sig`;
+const NAMES = { access: 'access_token', refresh: 'refresh_token' };
+const codexSpec = (over: Partial<LoginSpec> = {}) => fileSpec({ at: 'tokens', names: NAMES, ...over });
+const putCodex = (access: string, extra: Record<string, unknown> = {}) =>
+  fs.writeFileSync(file, JSON.stringify({ auth_mode: 'chatgpt', tokens: { id_token: 'id-tok-0001', access_token: access, refresh_token: 'ref-old-0001', account_id: 'acct-1', ...extra }, last_refresh: 'then' }));
+const expSec = (ms: number) => Math.floor(ms / 1000);
+
+describe('login file with its own field names', () => {
+  it('reads the pair under `names`, the expiry from the JWT exp (seconds) times 1000', () => {
+    const access = jwt({ exp: expSec(NOW) + 600 });
+    putCodex(access);
+    expect(readLogin(codexSpec(), undefined)).toEqual({ access, refresh: 'ref-old-0001', expires: (expSec(NOW) + 600) * 1000 });
+  });
+
+  it('an access token that is not a JWT, or has no exp, reads as missing', () => {
+    putCodex('not-a-jwt-token');
+    expect(readLogin(codexSpec(), undefined)).toBeUndefined();
+    putCodex(jwt({ sub: 'x' }));
+    expect(readLogin(codexSpec(), undefined)).toBeUndefined();
+  });
+
+  it('names.expires reads a stored expiry instead', () => {
+    fs.writeFileSync(file, JSON.stringify({ tokens: { a: 'acc-old-0001', r: 'ref-old-0001', e: NOW + 5 } }));
+    expect(readLogin(codexSpec({ names: { access: 'a', refresh: 'r', expires: 'e' } }), undefined)).toEqual({ access: 'acc-old-0001', refresh: 'ref-old-0001', expires: NOW + 5 });
+  });
+
+  it('a refresh writes the new tokens under the names and keeps every other field (the id token untouched)', async () => {
+    putCodex(jwt({ exp: expSec(NOW) - 1 }));
+    const next = jwt({ exp: expSec(NOW) + 7200 });
+    await run(codexSpec(), endpoint({ body: { access_token: next, refresh_token: 'ref-new-0002', id_token: 'id-from-server', expires_in: 7200 } }).fetchFn);
+    const f = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    expect(f).toEqual({
+      auth_mode: 'chatgpt', last_refresh: 'then',
+      tokens: { id_token: 'id-tok-0001', access_token: next, refresh_token: 'ref-new-0002', account_id: 'acct-1' },
+    });
+    expect(readLogin(codexSpec(), undefined)?.expires).toBe((expSec(NOW) + 7200) * 1000);
+  });
+});
+
+describe('a login that has ended', () => {
+  it.each([401, 403])('a %i from the token address is dead whatever the body', async (status) => {
+    put();
+    const l = fileSpec();
+    await expect(run(l, endpoint({ status, body: { error: 'something_new' } }).fetchFn)).rejects.toThrow(/Your Claude login has ended.*Log in again/);
+    expect(readLogin(l, undefined)).toBeUndefined();
+  });
+
+  it.each(['refresh_token_expired', 'refresh_token_invalidated'])('%s is dead', async (error) => {
+    put();
+    const l = fileSpec();
+    await expect(run(l, endpoint({ status: 400, body: { error } }).fetchFn)).rejects.toThrow(/has ended/);
+    expect(readLogin(l, undefined)).toBeUndefined();
+  });
+
+  it('another failure still says Try again and does not end the login', async () => {
+    put();
+    const l = fileSpec();
+    await expect(run(l, endpoint({ status: 500, body: { error: 'oops' } }).fetchFn)).rejects.toThrow(/status 500\). Try again/);
+    expect(readLogin(l, undefined)).toBeDefined();
+  });
+});

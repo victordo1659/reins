@@ -1,6 +1,8 @@
 // What both wires share: the caps of one reply, the deep merge, whole-number counts, the errors a wire builds, and the model list.
 import type { EngineHost, ProviderManifest } from '../mods/types.js';
+import { ProviderError } from '../send.js';
 import { readBounded } from './bounded.js';
+import type { Usage } from './types.js';
 
 /** What a wire keeps of one reply, in characters (the loop bounds the whole reply, see MAX_REPLY), and the model list in bytes. */
 export const MAX_ARGS = 4 * 1024 * 1024;
@@ -41,7 +43,7 @@ export function accumulate(into: Obj, k: string, v: unknown) {
  * the user was shown), the conversation, the tools, and the stream settings. The validator refuses a manifest that names them; `mergeBodies`
  * keeps them from Reins as the second layer.
  */
-export const RESERVED_BODY = ['model', 'messages', 'tools', 'stream', 'stream_options'] as const;
+export const RESERVED_BODY = ['model', 'messages', 'tools', 'stream', 'stream_options', 'input', 'instructions'] as const;
 
 /**
  * The manifest body, then the model's, then the chosen effort's, merged over `base` (later wins). The RESERVED_BODY keys are Reins's: they come
@@ -80,8 +82,10 @@ export const HIDDEN = 'The request failed and its details were hidden.';
  */
 export function failures(h: EngineHost, p: ProviderManifest) {
   const own = new WeakSet<Error>();
-  const fail = (what: (who: string) => string, provider?: string): Error => {
+  /** With a `status` the error is a ProviderError that reads `<label> answered <status>: <text>`, so the loop classes it as it does an HTTP answer. */
+  const fail = (what: (who: string) => string, provider?: string, status?: number): Error => {
     let e: Error;
+    if (status !== undefined) what = (who) => `${who} answered ${status}`;
     try {
       const head = what(p.label);
       const max = head.length + 2 + MAX_ERROR_TEXT;
@@ -92,9 +96,9 @@ export function failures(h: EngineHost, p: ProviderManifest) {
         if (typeof got !== 'string' || got.length > max) throw new Error('the sanitizer broke its contract');
         text = got;
       }
-      e = new Error(text);
+      e = status !== undefined ? new ProviderError(text, status) : new Error(text);
     } catch {
-      e = new Error(HIDDEN); // the sanitizer itself failed: a constant, and it is not asked again
+      e = status !== undefined ? new ProviderError(HIDDEN, status) : new Error(HIDDEN); // the sanitizer itself failed: a constant, and it is not asked again
     }
     own.add(e);
     return e;
@@ -109,13 +113,33 @@ export function failures(h: EngineHost, p: ProviderManifest) {
   return { fail, own, foreign };
 }
 
-/** The model ids of a list: strings, and the `id` of an object that has a string one; anything else in the list is dropped. Sorted, each once. */
+/**
+ * Spec 4.7: `input` is what the prompt count (`prompt_tokens`, or the `input_tokens` spelling) holds beyond the cache reads and writes.
+ * `output` is `completion_tokens` or the `output_tokens` spelling. `reasoning` is informational and kept apart: billing uses `output`,
+ * and not every provider's completion count is known to include it, so it is not clamped to `output`.
+ * The `*_tokens_details` objects of the chat and the Responses spellings are both read.
+ */
+export function usageOf(u: Obj | undefined): Usage {
+  const prompt = isObj(u?.prompt_tokens_details) ? u.prompt_tokens_details : isObj(u?.input_tokens_details) ? u.input_tokens_details : {};
+  const completion = isObj(u?.completion_tokens_details) ? u.completion_tokens_details : isObj(u?.output_tokens_details) ? u.output_tokens_details : {};
+  const cacheRead = count(prompt.cached_tokens) || count(u?.prompt_cache_hit_tokens) || count(u?.cache_read_input_tokens);
+  const cacheWrite = count(u?.cache_creation_input_tokens) || count(prompt.cache_write_tokens);
+  return {
+    input: Math.max(0, (count(u?.prompt_tokens) || count(u?.input_tokens)) - cacheRead - cacheWrite),
+    output: count(u?.completion_tokens) || count(u?.output_tokens),
+    cacheRead,
+    cacheWrite,
+    reasoning: count(completion.reasoning_tokens),
+  };
+}
+
+/** The model ids of a list: strings, and the `id` (or `slug`) of an object that has a string one; anything else in the list is dropped. Sorted, each once. */
 export function modelIdsFrom(list: unknown[]): string[] {
-  const ids = list.flatMap((x: unknown) => (typeof x === 'string' ? [x] : isObj(x) && typeof x.id === 'string' ? [x.id] : []));
+  const ids = list.flatMap((x: unknown) => (typeof x === 'string' ? [x] : isObj(x) && typeof x.id === 'string' ? [x.id] : isObj(x) && typeof x.slug === 'string' ? [x.slug] : []));
   return [...new Set(ids)].sort();
 }
 
-/** `{ data: [{ id }] }`, or a bare list. Sorted; undefined when the request or the reading fails, the body is over 1 MiB, or nothing is listed. */
+/** `{ data: [{ id }] }`, `{ models: [{ slug }] }`, or a bare list. Sorted; undefined when the request or the reading fails, the body is over 1 MiB, or nothing is listed. */
 export async function listModelIds(req: { manifest: ProviderManifest; url: string; headers: Record<string, string> }, h: EngineHost, signal: AbortSignal): Promise<string[] | undefined> {
   try {
     if (!h.send) return undefined;
@@ -123,7 +147,7 @@ export async function listModelIds(req: { manifest: ProviderManifest; url: strin
     const { text, over } = await readBounded(res, MAX_LIST);
     if (over) return undefined;
     const body: unknown = JSON.parse(text);
-    const list = Array.isArray(body) ? body : isObj(body) && Array.isArray(body.data) ? body.data : undefined;
+    const list = Array.isArray(body) ? body : isObj(body) && Array.isArray(body.data) ? body.data : isObj(body) && Array.isArray(body.models) ? body.models : undefined;
     const ids = modelIdsFrom(list ?? []);
     return ids.length ? ids : undefined;
   } catch {

@@ -14,7 +14,18 @@ export interface Pair { access: string; refresh: string; expires: number }
 const SOON_MS = 5 * 60_000;
 /** A token another process wrote is adopted only if it has more than this left. */
 const ADOPT_MS = 60_000;
-const DEAD = /invalid_grant|invalid_token|refresh_token_reused/;
+const DEAD = /invalid_grant|invalid_token|refresh_token_reused|refresh_token_expired|refresh_token_invalidated/;
+
+/** The claims of a JWT (the second part, base64url JSON), or undefined for anything else. Never throws. */
+export function jwtClaims(token: string): Record<string, unknown> | undefined {
+  try {
+    const part = token.split('.')[1];
+    const c: unknown = part ? JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) : undefined;
+    return typeof c === 'object' && c !== null && !Array.isArray(c) ? (c as Record<string, unknown>) : undefined;
+  } catch { return undefined; }
+}
+
+const namesOf = (login: LoginSpec) => ({ access: login.names?.access ?? 'accessToken', refresh: login.names?.refresh ?? 'refreshToken', expires: login.names ? login.names.expires : 'expiresAt' });
 
 /** A path that names a file outside the Reins folder: `~/...` or an absolute one. Any other path is a login made in Reins. */
 export const FAR_PATH = /^(~\/|\/|[A-Za-z]:[\\/])/;
@@ -33,8 +44,14 @@ export function loginPath(login: LoginSpec, dir: string | undefined): string {
 export function readFilePair(login: LoginSpec, dir: string | undefined): Pair | undefined {
   try {
     const o = (JSON.parse(fs.readFileSync(loginPath(login, dir), 'utf8')) as Record<string, Record<string, unknown> | undefined>)[login.at];
-    if (typeof o?.accessToken !== 'string' || o.accessToken === '' || typeof o.refreshToken !== 'string' || typeof o.expiresAt !== 'number') return undefined;
-    return { access: o.accessToken, refresh: o.refreshToken, expires: o.expiresAt };
+    const n = namesOf(login);
+    const access = o?.[n.access];
+    const refresh = o?.[n.refresh];
+    if (typeof access !== 'string' || access === '' || typeof refresh !== 'string') return undefined;
+    const stored = n.expires ? o?.[n.expires] : undefined;
+    const exp = n.expires ? undefined : jwtClaims(access)?.exp;
+    const expires = n.expires ? stored : typeof exp === 'number' ? exp * 1000 : undefined;
+    return typeof expires === 'number' ? { access, refresh, expires } : undefined;
   } catch { return undefined; }
 }
 
@@ -78,10 +95,11 @@ export interface FreshenOptions {
   write?: (file: string, text: string) => void;
 }
 
-/** One rewrite of the file: the three fields under `at` replaced, every other field kept (`scopes` most of all). */
+/** One rewrite of the file: the fields under `at` replaced (the expiry only where the file stores one), every other field kept (`scopes` most of all). */
 function save(login: LoginSpec, file: string, p: Pair, write: (f: string, t: string) => void) {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, Record<string, unknown>>;
-  raw[login.at] = { ...raw[login.at], accessToken: p.access, refreshToken: p.refresh, expiresAt: p.expires };
+  const n = namesOf(login);
+  raw[login.at] = { ...raw[login.at], [n.access]: p.access, [n.refresh]: p.refresh, ...(n.expires ? { [n.expires]: p.expires } : {}) };
   write(file, JSON.stringify(raw));
 }
 
@@ -143,8 +161,9 @@ export function freshen(login: LoginSpec, label: string, o: FreshenOptions = {})
         return;
       }
     }
-    const text = res.status === 400 || res.status === 401 ? await res.text().catch(() => '') : '';
-    if (DEAD.test(text)) {
+    const text = res.status === 400 ? await res.text().catch(() => '') : '';
+    // A 401 or 403 from the token address is a dead login whatever the body; a 400 only with one of the words.
+    if (res.status === 401 || res.status === 403 || DEAD.test(text)) {
       if (adopt(held)) return;
       markDead(login, o.dir);
       throw new Error(`Your ${label} login has ended. Log in again: Settings > Providers, or reins login.`);
@@ -177,25 +196,33 @@ export function beginLogin(login: LoginSpec): PendingLogin & { url: string } {
 }
 
 /**
- * The second half: the person pastes `code#state` from the page. The state must be the one `beginLogin` made; the code is traded for a pair at the
- * token address (JSON, unlike the form of a refresh) and written under `at` in the Reins folder. A refresh of the old grant still in flight
+ * The second half: the person pastes `code#state` from the page, or the address the browser landed on. The state must be the one `beginLogin` made; the code is traded for a pair at the
+ * token address (JSON, or a form when `authorize.form`) and written under `at` in the Reins folder. A refresh of the old grant still in flight
  * is awaited first, so its late write cannot cover the new login. Throws plain words.
  */
 export async function endLogin(login: LoginSpec, home: string, pasted: string, pending: PendingLogin, o: { fetch?: typeof fetch; now?: () => number } = {}): Promise<void> {
   const a = login.authorize;
   if (!a) throw new Error('This provider cannot log in from Reins.');
   const text = pasted.trim();
+  // The address the browser landed on (`?code=...&state=...`), or the `code#state` the page shows.
+  let q: URLSearchParams | undefined;
+  try { q = /^https?:$/.test(new URL(text).protocol) ? new URL(text).searchParams : undefined; } catch { /* not an address */ }
+  const denied = q?.get('error');
+  if (denied) throw new Error(`The login was not allowed (${denied.slice(0, 60)}). Press Log in again.`);
   const cut = text.indexOf('#');
-  const code = cut < 0 ? text : text.slice(0, cut);
-  if (code === '' || cut < 0 || text.slice(cut + 1) !== pending.state) throw new Error('That code is from another login. Press Log in again.');
+  const code = q ? q.get('code') ?? '' : cut < 0 ? text : text.slice(0, cut);
+  const state = q ? q.get('state') : cut < 0 ? undefined : text.slice(cut + 1);
+  if (code === '' || state !== pending.state) throw new Error('That code is from another login. Press Log in again.');
   let res: Response;
   try {
     res = await (o.fetch ?? fetch)(login.refresh.url, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(15_000),
-      headers: { 'content-type': 'application/json', 'user-agent': 'axios/1.7.9' },
-      body: JSON.stringify({ grant_type: 'authorization_code', client_id: login.refresh.clientId, code, state: pending.state, redirect_uri: a.redirect, code_verifier: pending.verifier }),
+      headers: { 'content-type': a.form ? 'application/x-www-form-urlencoded' : 'application/json', 'user-agent': 'axios/1.7.9' },
+      body: a.form
+        ? new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: a.redirect, client_id: login.refresh.clientId, code_verifier: pending.verifier }).toString()
+        : JSON.stringify({ grant_type: 'authorization_code', client_id: login.refresh.clientId, code, state: pending.state, redirect_uri: a.redirect, code_verifier: pending.verifier }),
     });
   } catch {
     throw new Error('Could not reach the server to log in. Try again.');
@@ -209,10 +236,11 @@ export async function endLogin(login: LoginSpec, home: string, pasted: string, p
   await inflight.get(file)?.catch(() => undefined);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, '', { mode: 0o600, flag: 'a' }); // replaceFile keeps the mode of the file it replaces: a new one starts private
+  const n = namesOf(login);
   replaceFile(file, JSON.stringify({
     [login.at]: {
-      accessToken: t.access_token, refreshToken: t.refresh_token,
-      expiresAt: (o.now ?? Date.now)() + (typeof t.expires_in === 'number' ? t.expires_in : 3600) * 1000,
+      [n.access]: t.access_token, [n.refresh]: t.refresh_token,
+      ...(n.expires ? { [n.expires]: (o.now ?? Date.now)() + (typeof t.expires_in === 'number' ? t.expires_in : 3600) * 1000 } : {}),
       scopes: typeof t.scope === 'string' ? t.scope.split(' ').filter(Boolean) : [],
     },
   }));
