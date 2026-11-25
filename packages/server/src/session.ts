@@ -120,6 +120,8 @@ export interface SessionDeps {
     templateText(id: string): { text: string; label: string; bundled: boolean } | { error: string };
     workflows(cwd: string): Array<Playbook & { path: string }>;
     writeWorkflow(cwd: string, file: string, text: string): { status: number; body: unknown };
+    /** W20: a draft of this chat's job as a playbook (the user's own Save path), for reins_suggest_playbook. None: the tool says it cannot. */
+    suggest?(cwd: string, sessionId: string, upTo: number, name?: string): Promise<{ id: string; title: string } | { error: string }>;
   };
   /** W17: the data-driven work rules for `provider`'s engine, or none. Passed to every open (chat, parallel task, subagent). */
   workRules?: (provider: string) => string | undefined;
@@ -668,6 +670,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(models ? { costBaseByModel: models } : {}),
       policy: () => fence(run?.policy() ?? PLAIN),
       pendingCards: () => (run ? run.takeCards() : queue.splice(0)),
+      ...(tools?.suggest ? { hostNotes: bigJobNote } : {}),
       // The run borrows this session, so its USD room is read here live; the chat limit's room joins it (the less of the two) while the chat holds the job.
       usdRoom: () => {
         const own = run?.usdRoom();
@@ -1503,7 +1506,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const agent = r.agent!;
     if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_AGENT.slice(2) };
     // A memory save never asks: it changes only the two memory files, the guards run in code, and the row it logs shows what it did. A playbook lookup only reads, so it never asks either.
-    if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
+    if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && agent !== 'reins_suggest_playbook' && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
       const cost = costWords(agent, r.input);
       const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
       const d = await askTool({ ...io, words }, r);
@@ -1528,10 +1531,43 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (name === 'reins_parallel') return await callParallel(a);
       if (name === 'reins_run_playbook') return callPlaybook(a);
       if (name === 'reins_save_playbook') return callSave(a);
+      if (name === 'reins_suggest_playbook') return await callSuggest(a);
       return `There is no tool ${name}.`;
     } catch (e) {
       return `Not done: Reins could not run this tool (${redactText(msg(e))}). Do the job in this chat.`;
     }
+  }
+
+  // ponytail: a fixed bar for "this job is big", from the W20 real runs (small jobs: 4 tool calls in 1 file; large: 11 to 14 calls in 3 files).
+  // Only when Reins tells the agent the facts; the agent still decides. A setting if users want another bar.
+  const BIG_CALLS = 10;
+  const BIG_FILES = 3;
+  let bigNotedAt = -1;
+  /** One note per user message, once its job is big: the facts and the choice, for the agent. None after a suggestion in this chat. */
+  function bigJobNote(): string[] {
+    const rows = store.readLog(id);
+    if (rows.some((r) => r.type === 'draft')) return [];
+    let start = -1;
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i]!.type === 'message' && (rows[i]!.data as { role?: unknown }).role === 'user') { start = i; break; }
+    if (start < 0 || rows[start]!.seq === bigNotedAt) return [];
+    const job = rows.slice(start);
+    const calls = job.filter((r) => r.type === 'engine' && (r.data as { type?: unknown }).type === 'tool_call').length;
+    const files = new Set(job.filter((r) => r.type === 'agent_edit').map((r) => (r.data as { file?: unknown }).file)).size;
+    if (calls < BIG_CALLS || files < BIG_FILES) return [];
+    bigNotedAt = rows[start]!.seq;
+    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files so far. If the user does this kind of job again and its steps fit the blocks in your instructions, call reins_suggest_playbook as your last step. If not, carry on and ignore this note.`];
+  }
+
+  /** reins_suggest_playbook: once per chat, a draft of this chat's job through the user's own Save path; its row is the Accept / No card. */
+  async function callSuggest(a: Record<string, unknown>): Promise<string> {
+    const make = deps.agentTools?.suggest;
+    if (!make) return 'Reins cannot suggest a playbook here.';
+    const rows = store.readLog(id);
+    if (rows.some((r) => r.type === 'draft')) return 'A playbook was already suggested in this chat.';
+    const made = await make(cwd, id, rows.at(-1)?.seq ?? 0, typeof a.name === 'string' ? a.name : undefined);
+    if ('error' in made) return `Not suggested: ${made.error}`;
+    log('draft', { id: made.id, what: 'workflow', title: made.title, by: 'agent' });
+    return 'Suggested: the user sees a Save card for it. Do not ask again in words.';
   }
 
   /** A backend tool of `hostConfig`: through the memory backend's own client; a Stop aborts the wait like any memory wait. */

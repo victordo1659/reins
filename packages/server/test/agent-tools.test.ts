@@ -408,4 +408,14 @@ describe('the agent tools', () => {
     expect(await call('reins_parallel', { tasks: five() })).toBe(NOT_APPROVED_WORDS);
     expect(w.store.listParallel()).toHaveLength(1);
   });
+
+  it('15: suggest asks nothing with auto-approve off, logs one agent draft card under the given name, and a second call in the chat is refused', async () => {
+    const sug = (name: string) => turn(step('reins_suggest_playbook', { name, why: 'It comes back every week.' }));
+    const w = await world([[sug('add-resource'), sug('again')]]);
+    await w.say('Add a labels resource the way boards are done.');
+    await w.say('one more');
+    expect(w.rows('question')).toEqual([]);
+    expect(w.words()).toEqual(['Suggested: the user sees a Save card for it. Do not ask again in words.', 'A playbook was already suggested in this chat.']);
+    expect(w.rows('draft').map((r) => r.data)).toEqual([expect.objectContaining({ what: 'workflow', title: 'add-resource', by: 'agent' })]);
+  });
 });
