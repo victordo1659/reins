@@ -653,7 +653,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const fenced = !!deps.parallel?.fenced(id);
     const moved = files && !fenced ? await files.move(cwd).catch(() => undefined) : undefined;
     const block = files?.block(cwd);
-    const agentSpecs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : !!tools));
+    const agentSpecs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : t.name === 'reins_suggest_playbook' ? !!tools?.suggest : !!tools));
     // The work rules go to every open (a task needs them even without the agent tools); an engine with its own prompt ignores them.
     const workRules = deps.workRules?.(store.getSession(id)!.engine);
     if (moved) log('note', { text: moved });
