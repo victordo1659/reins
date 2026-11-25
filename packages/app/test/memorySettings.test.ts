@@ -9,7 +9,7 @@ vi.mock('../src/api.js', () => ({ get: vi.fn(() => new Promise(() => undefined))
 const loaded = vi.hoisted(() => ({ on: false, seen: 0 }));
 vi.mock('react', async (orig) => {
   const real = await orig<typeof import('react')>();
-  const core = { storeRuns: true, draftRuns: true, curator: true, storeChats: true, askFolder: false, userTokens: 500, projectTokens: 1000, hardCap: false, turnTokens: 400, recallItems: 5, alwaysTokens: 200, staleDays: 14, hideDays: 30, notUseful: 3, tidyHours: 24 };
+  const core = { storeRuns: true, curator: true, storeChats: true, askFolder: false, userTokens: 500, projectTokens: 1000, hardCap: false, turnTokens: 400, recallItems: 5, alwaysTokens: 200, staleDays: 14, hideDays: 30, notUseful: 3, tidyHours: 24 };
   const view = { on: true, cwd: '', core, settings: [], lines: [], actions: [] };
   return { ...real, useState: ((init: unknown) => (loaded.on && loaded.seen++ === 0 ? real.useState(view) : real.useState(init))) as typeof real.useState };
 });
@@ -65,11 +65,11 @@ describe('Settings > Memory > chat notes', () => {
 });
 
 describe('Settings > Memory > the page', () => {
-  it('the draft checkbox names chats and runs', () => {
+  it('has no playbook-suggestion checkbox (W19: only the agent offers a playbook)', () => {
     loaded.on = true; loaded.seen = 0;
     const out = tag(html(createElement(MemorySettings, {})));
     loaded.on = false;
-    expect(out).toContain('Suggest a playbook after a chat or run that passed a check');
+    expect(out).not.toContain('Suggest a playbook');
     expect(out).not.toContain('Offer a draft playbook');
   });
   it('has the Memory files group, no Preferences group, no automatic words; the 7 numbers sit under More', () => {

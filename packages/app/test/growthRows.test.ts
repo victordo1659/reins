@@ -4,10 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
 import type { Actions, Ctx } from '../src/rows.js';
 import type { Sess } from '../src/state.js';
-import { alwaysOn, draftLine, render as renderDraft, type as draftType } from '../src/rows/draft.js';
+import { draftLine, render as renderDraft, type as draftType } from '../src/rows/draft.js';
 import { render as renderMessage } from '../src/rows/message.js';
 import { render as renderReceipt } from '../src/rows/receipt.js';
-import { post, put } from '../src/api.js';
 
 vi.mock('../src/api.js', async (orig) => ({ ...(await orig<typeof import('../src/api.js')>()), get: vi.fn(() => Promise.resolve({})), post: vi.fn(() => Promise.resolve({})), put: vi.fn(() => Promise.resolve({})) }));
 
@@ -65,7 +64,7 @@ describe('message row', () => {
 describe('draft row', () => {
   const D = { id: 'd_0123abcd', what: 'workflow' as const, title: 'csv-export', by: 'auto' as const };
   const reply = (state: string, target?: string) => ({ draft: { id: D.id, state } as never, ...(target ? { preview: { target } as never } : {}) });
-  const hooks = (over: { openPlaybook?: (f: string) => void; refused?: string } = {}) => ({ accept: vi.fn<() => void>(), no: vi.fn<() => void>(), always: vi.fn<() => void>(), ...over });
+  const hooks = (over: { openPlaybook?: (f: string) => void; refused?: string } = {}) => ({ accept: vi.fn<() => void>(), no: vi.fn<() => void>(), ...over });
   const names = (n: ReactNode) => buttons(n).map((b) => html(b.props.children as never));
   const click = (n: ReactNode, label: string) => buttons(n).find((b) => html(b.props.children as never) === label)!.props.onClick!();
 
@@ -85,13 +84,13 @@ describe('draft row', () => {
     expect(open).toHaveBeenCalledWith('/w/.reins/workflows/csv-export.reins.md');
     expect(html(renderDraft(row('draft', { ...D, saved: '/f' }), ctxOf()))).toContain('Saved as playbook csv-export.');
   });
-  it('open: Suggested playbook with Accept, No, Always, each calling its hook', () => {
+  it('open: Suggested playbook with Accept and No, each calling its hook', () => {
     const h = hooks();
     const line = draftLine(D, reply('open'), h);
     expect(html(line)).toContain('Suggested playbook: csv-export.');
-    expect(names(line)).toEqual(['Accept', 'No', 'Always']);
-    click(line, 'Accept'); click(line, 'No'); click(line, 'Always');
-    expect([h.accept.mock.calls.length, h.no.mock.calls.length, h.always.mock.calls.length]).toEqual([1, 1, 1]);
+    expect(names(line)).toEqual(['Accept', 'No']);
+    click(line, 'Accept'); click(line, 'No');
+    expect([h.accept.mock.calls.length, h.no.mock.calls.length]).toEqual([1, 1]);
   });
   it('approved: Saved as playbook with Open on the preview target; discarded: Not saved; neither has Accept', () => {
     const open = vi.fn();
@@ -110,14 +109,14 @@ describe('draft row', () => {
     expect(names(draftLine(D, undefined, hooks()))).toEqual([]);
     const refused = draftLine(D, reply('open'), hooks({ refused: 'A playbook with that name exists.' }));
     expect(html(refused)).toContain('A playbook with that name exists.');
-    expect(names(refused)).toEqual(['Accept', 'No', 'Always']);
+    expect(names(refused)).toEqual(['Accept', 'No']);
   });
   it('a chat suggestion row draws like a run row', () => {
     const chat = { id: D.id, what: 'workflow' as const, title: 'csv-export', by: 'auto' as const };
     expect(row('draft', chat).runId).toBeUndefined();
     const open = draftLine(chat, reply('open'), hooks());
     expect(html(open)).toContain('Suggested playbook: csv-export.');
-    expect(names(open)).toEqual(['Accept', 'No', 'Always']);
+    expect(names(open)).toEqual(['Accept', 'No']);
     const saved = draftLine({ ...chat, saved: '/w/p.reins.md' }, reply('approved', '/w/p.reins.md'), hooks());
     expect(html(saved)).toContain('Saved as playbook csv-export.');
     expect(names(saved)).toEqual(['Open']);
@@ -129,24 +128,5 @@ describe('draft row', () => {
     expect(html(line)).toContain('a1 proposed a note: T.');
     expect(names(line)).toEqual([]);
     expect(html(draftLine({ id: 'd_0123abcd', what: 'note', title: 'T', by: 'agent' }, undefined, hooks()))).toContain('The agent proposed a note: T.');
-  });
-  it('Always decides approved first, then sends the pinned PUT', async () => {
-    const calls: string[] = [];
-    vi.mocked(post).mockImplementationOnce(((u: string, b: unknown) => { calls.push(`post ${u} ${JSON.stringify(b)}`); return Promise.resolve({ draft: { state: 'approved' } }); }) as never);
-    vi.mocked(put).mockImplementationOnce(((u: string, b: unknown) => { calls.push(`put ${u} ${JSON.stringify(b)}`); return Promise.resolve({}); }) as never);
-    await alwaysOn('/w', 'd_0123abcd');
-    expect(calls).toEqual(['post /api/drafts/d_0123abcd/decide {"cwd":"/w","to":"approved"}', 'put /api/drafts/settings {"key":"drafts.autoSave","value":true}']);
-  });
-  it('a refused decide sends no PUT (pair: an approved one sends one)', async () => {
-    vi.mocked(put).mockClear();
-    vi.mocked(post).mockRejectedValueOnce(new Error('A playbook with that name exists.'));
-    await expect(alwaysOn('/w', 'd_0123abcd')).rejects.toThrow('A playbook with that name exists.');
-    expect(put).toHaveBeenCalledTimes(0);
-    vi.mocked(post).mockResolvedValueOnce({ draft: { state: 'open' } });
-    await alwaysOn('/w', 'd_0123abcd');
-    expect(put).toHaveBeenCalledTimes(0);
-    vi.mocked(post).mockResolvedValueOnce({ draft: { state: 'approved' } });
-    await alwaysOn('/w', 'd_0123abcd');
-    expect(put).toHaveBeenCalledTimes(1);
   });
 });

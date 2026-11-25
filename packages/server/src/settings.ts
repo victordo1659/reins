@@ -69,17 +69,12 @@ export const SETTINGS = {
   'memory.idleMinutes': { default: 30, valid: Number.isInteger },
   'memory.maxProjects': { default: 4, valid: Number.isInteger },
   'memory.storeRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
-  // Memory (W4): playbook drafts after a chat run, and the tidy pass. Numbers are read through readMemory, which clamps.
+  // Memory (W4): the tidy pass. Numbers are read through readMemory, which clamps.
   // W14: the budgets of the two memory files in tokens (0 = none) and whether a write that would pass one is refused. Read through readMemory.
   'memory.userTokens': { default: 500, valid: Number.isInteger },
   'memory.projectTokens': { default: 1000, valid: Number.isInteger },
   'memory.hardCap': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
-  'memory.draftRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.curator': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
-  // W6-U: a playbook Reins suggests after a run is saved at once (true) or waits for Accept (false).
-  'drafts.autoSave': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
-  // W7: at most this many playbooks Reins suggests after plain chats, per project per day. Read through readDrafts, which clamps.
-  'drafts.chatPerDay': { default: 3, valid: Number.isInteger },
   'memory.staleDays': { default: 14, valid: Number.isInteger },
   'memory.hideDays': { default: 30, valid: Number.isInteger },
   'memory.notUseful': { default: 2, valid: Number.isInteger },
@@ -114,24 +109,9 @@ export const MEMORY_RANGES = {
   'memory.timeoutMs': [200, 10_000], 'memory.idleMinutes': [1, 1440], 'memory.maxProjects': [1, 16],
   'memory.userTokens': [0, Number.MAX_SAFE_INTEGER], 'memory.projectTokens': [0, Number.MAX_SAFE_INTEGER], 'memory.staleDays': [1, 365], 'memory.hideDays': [2, 730], 'memory.notUseful': [0, 10], 'memory.tidyHours': [1, 720],
 } as const;
-/** Each whole-number drafts setting: its smallest and largest value. */
-export const DRAFT_RANGES = { 'drafts.chatPerDay': [0, 20] } as const;
-export interface DraftSettings { autoSave: boolean; chatPerDay: number }
-/** The drafts settings, each number clamped into its range. */
-export function readDrafts(db: Store): DraftSettings {
-  const [lo, hi] = DRAFT_RANGES['drafts.chatPerDay'];
-  return { autoSave: readSetting(db, 'drafts.autoSave'), chatPerDay: Math.min(Math.max(readSetting(db, 'drafts.chatPerDay'), lo), hi) };
-}
-/** Undefined when `key` is a drafts setting and `value` is allowed; else the words that refuse it. */
-export function draftsRefusal(key: unknown, value: unknown): string | undefined {
-  if (key === 'drafts.autoSave') return typeof value === 'boolean' ? undefined : 'drafts.autoSave takes true or false.';
-  if (typeof key !== 'string' || !Object.hasOwn(DRAFT_RANGES, key)) return 'key must be a drafts setting.';
-  const [lo, hi] = DRAFT_RANGES[key as keyof typeof DRAFT_RANGES];
-  return Number.isInteger(value) && (value as number) >= lo && (value as number) <= hi ? undefined : `${key} takes a whole number from ${lo} to ${hi}.`;
-}
 export interface MemoryCore {
   on: boolean; scope: 'project'; alwaysTokens: number; turnTokens: number; recallItems: number; timeoutMs: number; idleMinutes: number; maxProjects: number; storeRuns: boolean;
-  userTokens: number; projectTokens: number; hardCap: boolean; draftRuns: boolean; curator: boolean; staleDays: number; hideDays: number; notUseful: number; tidyHours: number;
+  userTokens: number; projectTokens: number; hardCap: boolean; curator: boolean; staleDays: number; hideDays: number; notUseful: number; tidyHours: number;
   storeChats: boolean; askFolder: boolean;
 }
 const clampMemory = (store: Store, key: keyof typeof MEMORY_RANGES): number => {
@@ -144,7 +124,7 @@ export function readMemory(db: Store): MemoryCore {
     on: readSetting(db, 'memory.on'), scope: readSetting(db, 'memory.scope'), storeRuns: readSetting(db, 'memory.storeRuns'),
     alwaysTokens: clampMemory(db, 'memory.alwaysTokens'), turnTokens: clampMemory(db, 'memory.turnTokens'), recallItems: clampMemory(db, 'memory.recallItems'),
     timeoutMs: clampMemory(db, 'memory.timeoutMs'), idleMinutes: clampMemory(db, 'memory.idleMinutes'), maxProjects: clampMemory(db, 'memory.maxProjects'),
-    userTokens: clampMemory(db, 'memory.userTokens'), projectTokens: clampMemory(db, 'memory.projectTokens'), hardCap: readSetting(db, 'memory.hardCap'), draftRuns: readSetting(db, 'memory.draftRuns'), curator: readSetting(db, 'memory.curator'),
+    userTokens: clampMemory(db, 'memory.userTokens'), projectTokens: clampMemory(db, 'memory.projectTokens'), hardCap: readSetting(db, 'memory.hardCap'), curator: readSetting(db, 'memory.curator'),
     staleDays: clampMemory(db, 'memory.staleDays'), hideDays: clampMemory(db, 'memory.hideDays'), notUseful: clampMemory(db, 'memory.notUseful'), tidyHours: clampMemory(db, 'memory.tidyHours'),
     storeChats: readSetting(db, 'memory.storeChats'), askFolder: readSetting(db, 'memory.askFolder'),
   };
@@ -163,7 +143,7 @@ export function readRestore(store: Store): RestoreSettings {
 }
 /** Undefined when `key` is a core memory setting and `value` is allowed; else the words that refuse it. */
 export function memoryRefusal(key: string, value: unknown): string | undefined {
-  if (key === 'memory.on' || key === 'memory.storeRuns' || key === 'memory.draftRuns' || key === 'memory.curator' || key === 'memory.storeChats' || key === 'memory.askFolder' || key === 'memory.hardCap') return typeof value === 'boolean' ? undefined : `${key} takes true or false.`;
+  if (key === 'memory.on' || key === 'memory.storeRuns' || key === 'memory.curator' || key === 'memory.storeChats' || key === 'memory.askFolder' || key === 'memory.hardCap') return typeof value === 'boolean' ? undefined : `${key} takes true or false.`;
   if (key === 'memory.scope') return value === 'project' ? undefined : 'memory.scope takes only project.';
   if (!Object.hasOwn(MEMORY_RANGES, key)) return 'key must be a memory setting.';
   const [lo, hi] = MEMORY_RANGES[key as keyof typeof MEMORY_RANGES];

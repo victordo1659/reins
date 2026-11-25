@@ -32,7 +32,7 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     await cleanup();
   }, T);
 
-  it('saves a run into the editor, answers a suggested playbook row with Accept and Always, and a sent message has no preference button', async () => {
+  it('saves a run into the editor, answers a suggested playbook row with Accept, and a sent message has no preference button', async () => {
     const fake = fakeMemory({ packText: '' });
     store = openStore(':memory:');
     srv = await startServer({
@@ -88,7 +88,7 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     expect(await page.getByRole('button', { name: 'Make this a preference' }).count()).toBe(0);
     expect(await page.locator('[data-grow="prefer"]').count()).toBe(0);
 
-    // 3. a suggested playbook row: one line with Accept, No and Always; Accept saves it and the line turns into Saved with Open
+    // 3. a suggested playbook row: one line with Accept and No; Accept saves it and the line turns into Saved with Open
     const runId = (store.readLog(id).find((r) => r.type === 'receipt') as { runId?: string }).runId!;
     const mk = async (name: string) => {
       const r = await call('POST', '/api/drafts', { cwd: folder, sessionId: id, runId });
@@ -106,7 +106,7 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     const line = (words: string) => page.locator('.row', { hasText: words });
     const alpha = line('Suggested playbook: alpha-flow.');
     await alpha.waitFor();
-    expect(await alpha.innerText()).toMatch(/^Suggested playbook: alpha-flow\.\s+Accept\s+No\s+Always$/);
+    expect(await alpha.innerText()).toMatch(/^Suggested playbook: alpha-flow\.\s+Accept\s+No$/);
     expect(await page.locator('[data-grow="draft"]').count()).toBe(0);   // no Review button any more
     // the old note row is plain text with no button
     const note = line('a1 proposed a note: Rate limit.');
@@ -119,15 +119,13 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     expect(fs.existsSync(path.join(folder, '.reins', 'workflows', 'alpha-flow.reins.md'))).toBe(true);
     await saved.getByRole('button', { name: 'Open', exact: true }).click();
     await page.locator('.ebar b', { hasText: 'alpha-flow.reins.md' }).waitFor();
-    // Always saves this one and turns the switch on
+    // the second row is answered the same way
     await page.getByRole('button', { name: 'Chats', exact: true }).click();
     await page.getByRole('tab', { name: 'Chat', exact: true }).click();
     const beta = line('Suggested playbook: beta-flow.');
     await beta.waitFor();
-    expect((await call('GET', `/api/drafts?cwd=${encodeURIComponent(folder)}`)).json.autoSave).toBe(false);
-    await beta.getByRole('button', { name: 'Always', exact: true }).click();
+    await beta.getByRole('button', { name: 'Accept', exact: true }).click();
     await line('Saved as playbook beta-flow.').waitFor();
-    await expect.poll(async () => (await call('GET', `/api/drafts?cwd=${encodeURIComponent(folder)}`)).json.autoSave).toBe(true);
     expect(fs.existsSync(path.join(folder, '.reins', 'workflows', 'beta-flow.reins.md'))).toBe(true);
     expect(store.getDraft(first)?.state).toBe('approved');
     expect(store.getDraft(second)?.state).toBe('approved');

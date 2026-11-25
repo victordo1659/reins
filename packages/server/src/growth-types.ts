@@ -77,7 +77,7 @@ export interface WorkflowPreview {
   chat?: { messages: number; files: string[]; checks: CheckResult[] };
 }
 
-/** The data of a session row of type 'draft'. `saved`: the file Reins wrote because drafts.autoSave was on. 'note' and 'agent' are in logs from before W6-U only. */
+/** The data of a session row of type 'draft'. `saved`: the file Reins wrote because the autoSave setting was on, before W19. 'note' and 'agent' are in logs from before W6-U only. */
 export interface DraftRow { id: string; what: 'workflow' | 'note'; title: string; by: 'auto' | 'agent'; agent?: string; saved?: string }
 
 export interface Preference {
@@ -169,9 +169,8 @@ export interface GrowthMemory {
 export type DraftFail = { error: string; code: 400 | 404 | 409 };
 /** `drafts.ts` (B2a, B2b). The only module that creates or changes a draft, and the only owner of the draft caps. */
 export interface Drafts {
-  /** `by: 'auto'` answers undefined unless G6 holds. Logs one 'draft' row through `log` when it made one. */
-  fromRun(o: { sessionId: string; cwd: string; runId: string; by: 'user' | 'auto'; log?: (type: 'draft', data: DraftRow) => void }): Promise<{ draft: Draft } | DraftFail | undefined>;
-  list(cwd: string): Promise<{ drafts: Draft[]; tidy?: TidyReport; autoSave: boolean; chatPerDay: number } | DraftFail>;
+  fromRun(o: { sessionId: string; cwd: string; runId: string }): Promise<{ draft: Draft } | DraftFail | undefined>;
+  list(cwd: string): Promise<{ drafts: Draft[]; tidy?: TidyReport } | DraftFail>;
   get(id: string, cwd: string): Promise<{ draft: Draft; preview?: WorkflowPreview } | DraftFail>;
   change(id: string, cwd: string, patch: DraftPatch): Promise<{ draft: Draft; preview?: WorkflowPreview } | DraftFail>;
   decide(id: string, cwd: string, to: 'approved' | 'discarded'): Promise<{ draft: Draft } | DraftFail>;

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { folderKey } from '../src/growth-types.js';
-import { MEMORY_RANGES, SETTINGS, draftsRefusal, memoryRefusal, readDrafts, readMemory, readRestore } from '../src/settings.js';
+import { MEMORY_RANGES, SETTINGS, memoryRefusal, readMemory, readRestore } from '../src/settings.js';
 import type { Store } from '../src/store.js';
 
 const fake = (stored: Record<string, unknown> = {}) => ({ getSetting: (k: string) => stored[k] }) as unknown as Store;
@@ -13,7 +13,7 @@ const field = (k: string) => k.slice('memory.'.length) as keyof ReturnType<typeo
 
 describe('readMemory', () => {
   it('an empty store reads as the defaults', () => {
-    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, userTokens: 500, projectTokens: 1000, hardCap: false, draftRuns: true, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, storeChats: true, askFolder: false });
+    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 500, turnTokens: 1200, recallItems: 3, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, userTokens: 500, projectTokens: 1000, hardCap: false, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, storeChats: true, askFolder: false });
   });
 
   it('readMemory reads storeChats and askFolder with their defaults', () => {
@@ -104,22 +104,24 @@ describe('memoryRefusal', () => {
     expect(memoryRefusal('memory.hardCap', 1)).toBe('memory.hardCap takes true or false.');
   });
 
-  it('the W4 booleans take true or false only', () => {
-    for (const k of ['memory.draftRuns', 'memory.curator']) {
+  it('the W4 boolean takes true or false only', () => {
+    for (const k of ['memory.curator']) {
       expect(memoryRefusal(k, true), k).toBeUndefined();
       expect(memoryRefusal(k, false), k).toBeUndefined();
     }
-    expect(memoryRefusal('memory.draftRuns', 1)).toBe('memory.draftRuns takes true or false.');
     expect(memoryRefusal('memory.curator', 'yes')).toBe('memory.curator takes true or false.');
   });
 
   it('a stored W4 boolean is read, a wrong type reads as the default', () => {
-    expect(readMemory(fake({ 'memory.draftRuns': false, 'memory.curator': false }))).toMatchObject({ draftRuns: false, curator: false });
-    expect(readMemory(fake({ 'memory.draftRuns': 'no' }))).toMatchObject({ draftRuns: true });
+    expect(readMemory(fake({ 'memory.curator': false }))).toMatchObject({ curator: false });
+    expect(readMemory(fake({ 'memory.curator': 'no' }))).toMatchObject({ curator: true });
   });
 
   it('a key that is not a core memory setting', () => {
     expect(memoryRefusal('jobs.ceiling', 1)).toBe('key must be a memory setting.');
+    // W19: Reins no longer suggests playbooks by itself, so these settings are gone
+    expect(memoryRefusal('memory.draftRuns', true)).toBe('key must be a memory setting.');
+    expect(Object.keys(SETTINGS).filter((k) => /draftRuns|drafts\./.test(k))).toEqual([]);
   });
 });
 
@@ -165,25 +167,5 @@ describe('readRestore and the W5 settings', () => {
     expect(SETTINGS['check.timeoutMs'].valid(9999)).toBe(false);
     expect(SETTINGS['check.timeoutMs'].valid(10000)).toBe(true);
     expect(SETTINGS['check.timeoutMs'].valid(3600001)).toBe(false);
-  });
-});
-
-describe('readDrafts and draftsRefusal', () => {
-  it('readDrafts clamps and falls back', () => {
-    expect(readDrafts(fake())).toEqual({ autoSave: false, chatPerDay: 3 });
-    expect(readDrafts(fake({ 'drafts.chatPerDay': 999 })).chatPerDay).toBe(20);
-    expect(readDrafts(fake({ 'drafts.chatPerDay': -1 })).chatPerDay).toBe(0);
-    expect(readDrafts(fake({ 'drafts.chatPerDay': 'x' })).chatPerDay).toBe(3);
-    expect(readDrafts(fake({ 'drafts.autoSave': true })).autoSave).toBe(true);
-  });
-
-  it('draftsRefusal words', () => {
-    expect(draftsRefusal('drafts.autoSave', true)).toBeUndefined();
-    expect(draftsRefusal('drafts.autoSave', 'yes')).toBe('drafts.autoSave takes true or false.');
-    expect(draftsRefusal('memory.on', false)).toBe('key must be a drafts setting.');
-    expect(draftsRefusal(7, 1)).toBe('key must be a drafts setting.');
-    expect(draftsRefusal('drafts.chatPerDay', 0)).toBeUndefined();
-    expect(draftsRefusal('drafts.chatPerDay', 20)).toBeUndefined();
-    for (const v of [21, -1, 2.5, '3']) expect(draftsRefusal('drafts.chatPerDay', v)).toBe('drafts.chatPerDay takes a whole number from 0 to 20.');
   });
 });

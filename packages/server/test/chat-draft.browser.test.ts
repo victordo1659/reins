@@ -142,25 +142,4 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     expect(w.errors).toEqual([]);
     expect(w.bad).toEqual([]);
   }, T);
-
-  it('saving a playbook by hand settles the automatic suggestion of the same chat', async () => {
-    const w = await world('c', { auto: true });
-    const { page } = w;
-    // the automatic suggestion (draft A) is made after job 1 goes idle: wait for its row before saving by hand
-    const suggested = page.locator('.row', { hasText: /^Suggested playbook: .*\.\s+Accept\s+No\s+Always$/ });
-    await suggested.first().waitFor({ timeout: 40_000 });
-    await w.second.getByRole('button', { name: 'Save as playbook', exact: true }).click();
-    await page.getByRole('heading', { name: HEAD }).waitFor();
-    await page.getByRole('button', { name: 'Approve', exact: true }).click();
-    await page.getByRole('button', { name: 'Open in editor' }).waitFor();
-    // a mounted row reads its draft once, so reload before reading A's row (the chat remembers its Playbook tab: go back to Chat)
-    await page.reload();
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
-    await page.getByRole('textbox', { name: 'Message' }).waitFor();
-    const gone = page.locator('.row', { hasText: /^Not saved: .*A playbook from this chat was saved\.$/ });
-    await gone.first().waitFor();
-    expect(await page.getByRole('button', { name: 'Accept', exact: true }).count()).toBe(0);
-    expect(await page.locator('header', { hasText: /^Suggested$/ }).count()).toBe(0);
-    expect(w.errors).toEqual([]);
-  }, T);
 });

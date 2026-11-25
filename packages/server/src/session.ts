@@ -29,7 +29,7 @@ import {
 } from './agent-tools.js';
 import { specFromTasks } from './parallel-plain.js';
 import type { HostConfig } from './mods/types.js';
-import type { AutoLane, Drafts } from './growth-types.js';
+import type { AutoLane } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
 import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } from './memory.js';
@@ -87,8 +87,6 @@ export interface SessionDeps {
   agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
   /** Memory (W3). None: no memory. */
   memory?: SessionMemory;
-  /** W4 drafts. None: no automatic drafts and no Remember tool. */
-  drafts?: Pick<Drafts, 'fromRun'>;
   /** W6 automatic memory: told when a job ends; nothing awaits it. None: no automatic memory. */
   auto?: Pick<AutoLane, 'idle'>;
   /** W5 restore points and the check after a job. None: no point, no check, no card. */
@@ -1152,7 +1150,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const rec = labelled(receipt(r.getEvents()), rid);
     log('receipt', rec, rid);
     if (deps.memory && !stopping && r.getEvents().some((e) => e.type === 'run_finished')) deps.memory.storeRun({ sessionId: id, cwd, runId: rid, workflow: { name: wf.name, ...(wf.task ? { task: wf.task } : {}) }, receipt: rec, rows: store.readLog(id).filter((x) => x.runId === rid), ...agentOf(agent), log: (type, data) => log(type, data, rid) });
-    if (deps.drafts && !stopping) void deps.drafts.fromRun({ sessionId: id, cwd, runId: rid, by: 'auto', log: (t, d) => log(t, d, rid) }).catch(() => undefined);
     const all = [...cards, ...queue.splice(0)];
     if (r.status === 'done' && !stopping && all.length) return all.join('\n\n');
     if (all.length) log('cards_unsent', { cards: all });

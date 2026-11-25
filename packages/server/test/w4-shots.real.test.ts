@@ -101,7 +101,7 @@ describe.skipIf(skip)('W4 shots', () => {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     const shoot = (name: string) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
     const press = async (l: Locator) => { await l.focus(); await page.keyboard.press('Enter'); };
-    const waiting = page.locator('section.group', { has: page.locator('header', { hasText: /^Suggested$/ }) });
+    const waiting = page.locator('section.group', { has: page.locator('header', { hasText: /^Drafts$/ }) });
     const open = (title: string) => waiting.locator('.sugg-row').filter({ hasText: title }).getByRole('button', { name: title, exact: true });
     const gotoSession = async () => {
       await page.goto(srv!.url);

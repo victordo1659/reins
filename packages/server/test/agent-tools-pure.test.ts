@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  TEMPLATE_NAME, checkTasks, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, playbookFile, playbookFor, saveCheck, stepsIn,
+  TEMPLATE_NAME, blocksLine, checkTasks, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, playbookFile, playbookFor, saveCheck, stepsIn,
   NAME_TAKEN_WORDS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
   type Playbook,
 } from '../src/agent-tools.js';
@@ -217,12 +217,12 @@ describe('findPlaybooks', () => {
     expect(lines[5]).toBe('2 more match; use more words.');
   });
   it('no match gives the no-match words, the query cut to 60', () => {
-    expect(run('nothing here', [t('a')])).toBe('No playbook matches "nothing here". Do the job in this chat.');
-    expect(run('x'.repeat(100), [t('a')])).toBe(`No playbook matches "${'x'.repeat(60)}". Do the job in this chat.`);
+    expect(run('nothing here', [t('a')])).toBe('No playbook matches "nothing here". Do the job in this chat. If it turns out large, with several steps that fit the blocks, and the user does it again, offer in one line at the end to save it as a playbook.');
+    expect(run('x'.repeat(100), [t('a')])).toBe(`No playbook matches "${'x'.repeat(60)}". Do the job in this chat. If it turns out large, with several steps that fit the blocks, and the user does it again, offer in one line at the end to save it as a playbook.`);
     expect(run('', [t('a')])).toMatch(/^No playbook matches/);
   });
   it('a path-like query is only words', () => {
-    expect(run('../../etc', [t('add-endpoint')])).toBe('No playbook matches "../../etc". Do the job in this chat.');
+    expect(run('../../etc', [t('add-endpoint')])).toMatch(/^No playbook matches "\.\.\/\.\.\/etc"\. Do the job in this chat\./);
   });
 });
 
@@ -287,5 +287,26 @@ describe('playbookFor', () => {
     expect(playbookFor(chat2, [{ ...saved, steps: undefined }], new Set())).toBeUndefined();
     const decoy = { id: 'write-test', purpose: 'Write a unit test.', steps: 'x' };
     expect(playbookFor(chat2, [decoy, saved], new Set())?.id).toBe('add-endpoint');
+  });
+});
+
+describe('blocksLine', () => {
+  const b = (kind: string, description?: string) => ({ kind, ...(description !== undefined ? { description } : {}) });
+  it('lists the kinds with what they do, in the order given', () => {
+    expect(blocksLine([b('phase', 'A titled turn'), b('fork', 'Run branches side by side')])).toBe('Blocks a playbook can use here: phase (A titled turn), fork (Run branches side by side).');
+  });
+  it('a custom block mod appears with no code change, a long description is cut to one line of 60 characters', () => {
+    const line = blocksLine([b('phase', 'A titled turn'), b('lint-pass', `Line one\nline two ${'x'.repeat(100)}`)]);
+    expect(line).toContain('lint-pass (Line one line two ');
+    expect(line).not.toContain('\n');
+    expect(line).not.toContain('x'.repeat(61));
+  });
+  it('is cut to 1 KB with the rest counted', () => {
+    const line = blocksLine(Array.from({ length: 60 }, (_, i) => b(`block-${i}`, 'y'.repeat(60))));
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(1024);
+    expect(line).toMatch(/\(and \d+ more\)\.$/);
+  });
+  it('is empty with no blocks', () => {
+    expect(blocksLine([])).toBe('');
   });
 });

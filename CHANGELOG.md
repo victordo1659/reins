@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- The agent decides when to offer a playbook (W19): Reins no longer suggests playbooks by itself after a chat or a run. The agent offers to save a job only when it was large, will come back and needs steps like the blocks of the playbook (it now sees the enabled block kinds). The settings drafts.chatPerDay, drafts.autoSave and memory.draftRuns, the per-day box and the Ask / Always switch are gone; Save as playbook on a chat or run still makes a draft.
 - No Claude Code CLI (W18): Reins runs only its own agent loop. The provider "Claude Code (CLI)" is gone. Chats that ran on it stay readable but can no longer send, switch or resume; start a new chat. Log in with Claude (Settings > Providers > Log in, or `reins login`): Reins keeps its own login, renews it itself, and still reads `CLAUDE_CODE_OAUTH_TOKEN` and Claude Code's login file as extra sources. When the login is missing or has ended (or the subscription ran out), the chat says so with a Log in button and the status bar shows it; Reins never moves to another provider for it. If you use another provider, pick it in Settings > Providers > Use for new chats. Mod authors: `conversation` and `lean` are gone, a protocol is a wire; `auth.login` takes one entry or a list. The engine setting "Engine tools to turn back on" is gone.
 
 ## 0.3.0

@@ -25,7 +25,7 @@ const money = (n: number) => `$${+n.toFixed(2)}`;
 export const capWords = (left: number, need: number) => no(`this chat's spending limit has ${money(left)} left, and this needs up to ${money(need)}. Do the job in this chat.`);
 export const SPEND_UNKNOWN_WORDS = no('this chat\'s spending so far is not known, so Reins cannot keep it under its limit. Do the job in this chat.');
 export const unknownPlaybookWords = (name: string) => `There is no playbook "${name}". Call reins_find_playbook to find one.`;
-export const noMatchWords = (query: string) => `No playbook matches "${query.slice(0, 60)}". Do the job in this chat.`;
+export const noMatchWords = (query: string) => `No playbook matches "${query.slice(0, 60)}". Do the job in this chat. If it turns out large, with several steps that fit the blocks, and the user does it again, offer in one line at the end to save it as a playbook.`;
 export const moreMatchWords = (n: number) => `${n} more match; use more words.`;
 export const NEEDS_CHECK_WORDS = 'This playbook needs a test command, and none was found here.';
 export const notSavedWords = (why: string) => `Not saved: ${why}${why.endsWith('.') ? '' : '.'}`;
@@ -209,6 +209,23 @@ export function playbooksLine(templates: Playbook[], workflows: Playbook[], chat
   }
   const more = ok.length - named;
   return !line ? '' : more > 0 ? `${head}${line} (and ${more} more: reins_find_playbook finds them by words).` : `${head}${line}.`;
+}
+
+/** `Blocks a playbook can use here: phase (A titled turn), fork (...).` for the guidance: each enabled block's kind and its description cut to one line of 60 characters; cut to 1 KB with a count; empty when none. A custom block mod shows up with no code change. */
+export function blocksLine(blocks: Array<{ kind: string; description?: string }>): string {
+  const head = 'Blocks a playbook can use here: ';
+  let line = '';
+  let named = 0;
+  for (const x of blocks) {
+    const what = (x.description ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, '').slice(0, LINE_PURPOSE);
+    const entry = what ? `${x.kind} (${what})` : x.kind;
+    const next = line ? `${line}, ${entry}` : entry;
+    if (Buffer.byteLength(head + next) + 20 > LINE_BYTES) break;   // room for ` (and N more).`
+    line = next;
+    named++;
+  }
+  const more = blocks.length - named;
+  return !line ? '' : more > 0 ? `${head}${line} (and ${more} more).` : `${head}${line}.`;
 }
 
 const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
