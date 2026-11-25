@@ -25,7 +25,7 @@ const money = (n: number) => `$${+n.toFixed(2)}`;
 export const capWords = (left: number, need: number) => no(`this chat's spending limit has ${money(left)} left, and this needs up to ${money(need)}. Do the job in this chat.`);
 export const SPEND_UNKNOWN_WORDS = no('this chat\'s spending so far is not known, so Reins cannot keep it under its limit. Do the job in this chat.');
 export const unknownPlaybookWords = (name: string) => `There is no playbook "${name}". Call reins_find_playbook to find one.`;
-export const noMatchWords = (query: string) => `No playbook matches "${query.slice(0, 60)}". Do the job in this chat.`;
+export const noMatchWords = (query: string) => `No playbook matches "${query.slice(0, 60)}". Do the job in this chat. If it turns out large, with several steps that fit the blocks, and the user does it again, offer in one line at the end to save it as a playbook.`;
 export const moreMatchWords = (n: number) => `${n} more match; use more words.`;
 export const NEEDS_CHECK_WORDS = 'This playbook needs a test command, and none was found here.';
 export const notSavedWords = (why: string) => `Not saved: ${why}${why.endsWith('.') ? '' : '.'}`;
