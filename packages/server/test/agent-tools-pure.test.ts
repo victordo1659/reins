@@ -217,8 +217,8 @@ describe('findPlaybooks', () => {
     expect(lines[5]).toBe('2 more match; use more words.');
   });
   it('no match gives the no-match words, the query cut to 60', () => {
-    expect(run('nothing here', [t('a')])).toBe('No playbook matches "nothing here". Do the job in this chat. If it turns out large, with several steps that fit the blocks, and the user does it again, offer in one line at the end to save it as a playbook.');
-    expect(run('x'.repeat(100), [t('a')])).toBe(`No playbook matches "${'x'.repeat(60)}". Do the job in this chat. If it turns out large, with several steps that fit the blocks, and the user does it again, offer in one line at the end to save it as a playbook.`);
+    expect(run('nothing here', [t('a')])).toBe('No playbook matches "nothing here". Do the job in this chat. If it turns out large, with several steps that fit the blocks, and the user does it again, call reins_suggest_playbook as your last step.');
+    expect(run('x'.repeat(100), [t('a')])).toBe(`No playbook matches "${'x'.repeat(60)}". Do the job in this chat. If it turns out large, with several steps that fit the blocks, and the user does it again, call reins_suggest_playbook as your last step.`);
     expect(run('', [t('a')])).toMatch(/^No playbook matches/);
   });
   it('a path-like query is only words', () => {

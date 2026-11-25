@@ -16,7 +16,7 @@ const finished = (s: RunSnapshot): boolean => s.status === 'done';
 
 /** W5: the draft made from a plain chat (spec 9.1). `Drafts` is growth-types.ts; the server reads this through the returned type. */
 export interface ChatDrafts {
-  fromChat(o: { cwd: string; sessionId: string; upTo: number }): Promise<{ draft: Draft } | DraftFail | undefined>;
+  fromChat(o: { cwd: string; sessionId: string; upTo: number; name?: string }): Promise<{ draft: Draft } | DraftFail | undefined>;
 }
 
 const DAY = 86_400_000;
@@ -167,7 +167,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       const points = rows.filter((r) => r.type === 'point').map((r) => r.data as PointRow);
       const from: ChatFrom = { sessionId: o.sessionId, chat: true, seqs: messages.map((m) => m.seq), upTo: o.upTo, files: [...new Set(points.flatMap((p) => p.files.map((f) => f.path)))], checks: points.flatMap((p) => (p.check ? [p.check] : [])) };
       const def = chatDefaults(messages);
-      const stem = def.name || `chat-${o.sessionId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`.slice(0, 64).replace(/-+$/, '');
+      const stem = (o.name !== undefined && NAME.test(o.name) ? o.name : undefined) || def.name || `chat-${o.sessionId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`.slice(0, 64).replace(/-+$/, '');
       let name = stem;
       for (let n = 2; fs.existsSync(path.join(o.cwd, '.reins', 'workflows', `${name}.reins.md`)); n++) name = `${stem}-${n}`;
       const body: WorkflowDraft = { what: 'workflow', from, name, scope: 'project', task: def.task, keep: def.keep };

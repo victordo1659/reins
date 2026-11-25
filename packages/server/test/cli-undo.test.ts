@@ -45,6 +45,7 @@ describe('reins history and reins undo', () => {
     expect(ids(h.said.out)).toHaveLength(1);
     expect(h.said.out).toContain('1 file');
     expect(h.said.out).toContain('make a');
+    expect(h.said.out).not.toContain('undefined');
     expect(h.said.out).not.toContain('[undone]');
     const g = await fakeHome([TURN]);
     const none = reins(['history'], { home, cwd: g.cwd });

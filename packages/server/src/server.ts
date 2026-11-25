@@ -479,6 +479,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       });
     },
     writeWorkflow: (cwd, file, text) => writeWorkflow(cwd, o.dir, file, text, true, o.redactor?.has),
+    suggest: async (cwd, sessionId, upTo, name) => {
+      const r = await drafts.fromChat({ cwd, sessionId, upTo, ...(name !== undefined ? { name } : {}) });
+      return !r ? { error: 'This chat is not open here.' } : 'error' in r ? { error: r.error } : { id: r.draft.id, title: r.draft.title };
+    },
   };
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {

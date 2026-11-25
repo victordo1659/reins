@@ -16,11 +16,14 @@ export async function jobsOf(host: Host, cwd: string): Promise<Job[]> {
   const jobs: Job[] = [];
   for (const s of (state.json?.sessions ?? []).filter((x) => folderKey(x.cwd) === here)) {
     const rows = (await host.call<{ rows: LogRow[] }>('GET', `/api/sessions/${s.id}/log`)).json?.rows ?? [];
+    // A chat with no title is named by its first message, as the app names it.
+    const first = rows.find((r) => r.type === 'message' && (r.data as { role?: unknown } | null)?.role === 'user')?.data as { text?: unknown } | undefined;
+    const title = s.title || (typeof first?.text === 'string' ? first.text.replace(/\s+/g, ' ').trim().slice(0, 60) : '') || s.id;
     for (const r of rows) {
       const p = r.type === 'point' ? (r.data as PointRow | null) : null;
       if (!p?.before || p.files.length === 0) continue;
       const last = rows.filter((x) => x.type === 'point_choice' && (x.data as PointChoice | null)?.id === p.id).pop()?.data as PointChoice | undefined;
-      jobs.push({ id: p.id, sessionId: s.id, title: s.title, ended: p.ended, files: p.files.length, undone: last?.to === 'restored' });
+      jobs.push({ id: p.id, sessionId: s.id, title, ended: p.ended, files: p.files.length, undone: last?.to === 'restored' });
     }
   }
   return jobs.sort((a, b) => b.ended - a.ended);

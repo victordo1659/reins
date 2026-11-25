@@ -52,6 +52,8 @@ export interface OpenOptions {
   policy: () => Policy;
   onApprove?: (req: ToolRequest) => Promise<Decision>;
   pendingCards?: () => string[];
+  /** W20: Reins' own notes for the agent after a tool round (plain text, not a user card); none: no notes. */
+  hostNotes?: () => string[];
   /** The provider's own cap on this process's spend (a subagent's room); undefined = none. */
   maxUsd?: number;
   /** Live: the USD the run still allows now (the workflow's and the open slice's, the smaller), or undefined for no limit. */

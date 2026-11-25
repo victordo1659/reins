@@ -860,6 +860,15 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           results.push(...wrapped);
           if (!placed) history.push(message);
         }
+        // Reins' own notes (not the user's): plain text after the results and cards. A host that throws gives none.
+        let notes: string[] = [];
+        try {
+          const got: unknown = opts.hostNotes?.();
+          if (Array.isArray(got)) notes = got.filter((x): x is string => typeof x === 'string' && x !== '');
+        } catch {
+          notes = [];
+        }
+        if (notes.length && results.length) results.push(...notes.map((text): Block => ({ type: 'text', text })));
         if (message.blocks.length) save(() => convo.appendMsg(message, p.protocol));
       }
     } catch (e) {
