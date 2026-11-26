@@ -297,6 +297,8 @@ function commonProblems(raw: Record<string, unknown>, f: Pick<Found, 'folder' | 
     if (typeof raw[key] !== 'string' || raw[key] === '') out.push(...bad(`\`${key}\` is missing.`));
   }
   if (raw.main !== undefined && canonMain(raw.main) === undefined) out.push(...bad('`main` must be a file inside the mod folder.'));
+  // One code point (no U+FE0F, which `hasHiddenChars` refuses): the card shows it as is.
+  if (raw.icon !== undefined && (typeof raw.icon !== 'string' || !/^\p{Extended_Pictographic}$/u.test(raw.icon))) out.push(...bad('`icon` must be one emoji or symbol (one character).'));
   return out;
 }
 
@@ -765,7 +767,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
   for (const m of mods) {
     if (m.kind !== 'block' || (m.enabled && !m.problems.length) || !isModId(m.id)) continue;
     const p = (m.manifest as { provides?: { kinds?: unknown } } | undefined)?.provides;
-    const why = !m.enabled ? 'switched off in Settings' : waiting.has(m) ? 'waiting for your trust in Settings' : 'not loaded (Settings says why)';
+    const why = !m.enabled ? 'removed (add it back in Settings > Mods)' : waiting.has(m) ? 'waiting for your trust in Settings' : 'not loaded (Settings says why)';
     for (const k of Array.isArray(p?.kinds) ? p.kinds : []) {
       if (typeof k === 'string' && KIND_NAME.test(k) && !NODES.has(k) && !absent.has(k)) absent.set(k, `it comes with the mod ${m.id}, which is ${why}`);
     }

@@ -1,5 +1,5 @@
 // M3 fix D, item 10: a workflow that uses a block whose mod is not in force gets more than a bare `Unknown step kind`: the line says which mod the block comes
-// with and why it is not here (switched off in Settings, waiting for trust, did not load). One place makes the line (core's `unknownKind`, from the loader's
+// with and why it is not here (removed, waiting for trust, did not load). One place makes the line (core's `unknownKind`, from the loader's
 // `ABSENT_KINDS`), so the parse, `validate`, the editor's check, `reins check`, `reins run` and the chat's tags all say the same words. A kind nobody brings
 // keeps the bare line, and nothing outlives the load that wrote it.
 import fs from 'node:fs';
@@ -19,7 +19,7 @@ import { tempHome } from './mods-harness.js';
 const cleanups: Array<() => void> = [];
 afterEach(() => { for (const c of cleanups.splice(0).reverse()) c(); });
 const head = '---\nreins: 1\nname: t\nbudget: { turns: 5, minutes: 5 }\nalways: []\n---\n\n';
-const OFF = 'Unknown step kind "verify": it comes with the mod verify, which is switched off in Settings';
+const OFF = 'Unknown step kind "verify": it comes with the mod verify, which is removed (add it back in Settings > Mods)';
 
 async function start(prep: (h: ReturnType<typeof tempHome>) => void = () => {}) {
   const h = tempHome();
@@ -61,7 +61,7 @@ describe('a pack mod switched off', () => {
   });
   it('a mod that is switched on again says nothing, and a stopped load leaves no words behind', async () => {
     const a = await start(off('verify'));
-    expect(ABSENT_KINDS.get('verify')).toMatch(/switched off in Settings/);
+    expect(ABSENT_KINDS.get('verify')).toMatch(/removed \(add it back in Settings > Mods\)/);
     a.mods.dispose();
     expect(ABSENT_KINDS.has('verify')).toBe(false);
     await start();
@@ -75,7 +75,7 @@ describe('a pack mod switched off', () => {
   });
   it('two mods off give two hints, each its own', async () => {
     await start(off('verify', 'say'));
-    expect(messages(`${head}## verify\nverify: a\n\n## say\nsay: b\n`)).toEqual(expect.arrayContaining([OFF, 'Unknown step kind "say": it comes with the mod say, which is switched off in Settings']));
+    expect(messages(`${head}## verify\nverify: a\n\n## say\nsay: b\n`)).toEqual(expect.arrayContaining([OFF, 'Unknown step kind "say": it comes with the mod say, which is removed (add it back in Settings > Mods)']));
   });
 });
 
@@ -94,7 +94,7 @@ describe('a user mod that is not in force', () => {
   });
   it('a mod that is switched off', async () => {
     await start((h) => { blockMod('mine', 'minek', works('minek'))(h); trust(h.home, 'mine'); off('mine')(h); });
-    expect(messages(`${head}## minek\n> x\n`)).toContain('Unknown step kind "minek": it comes with the mod mine, which is switched off in Settings');
+    expect(messages(`${head}## minek\n> x\n`)).toContain('Unknown step kind "minek": it comes with the mod mine, which is removed (add it back in Settings > Mods)');
   });
   it('only a block mod can stand behind a block: a switched-off condition mod that lists kinds adds no hint', async () => {
     await start((h) => {
@@ -139,7 +139,7 @@ describe('the other places that say it', () => {
     await start(off('verify'));
     const r = taggedWorkflow('hello', [{ tag: 'verify' }]);
     expect(r.ok).toBe(false);
-    expect((r as { error: string }).error).toBe('unknown tag "verify": it comes with the mod verify, which is switched off in Settings');
+    expect((r as { error: string }).error).toBe('unknown tag "verify": it comes with the mod verify, which is removed (add it back in Settings > Mods)');
     const nope = taggedWorkflow('hello', [{ tag: 'nothing-here' }]);
     expect((nope as { error: string }).error).toBe('unknown tag "nothing-here"');
   });

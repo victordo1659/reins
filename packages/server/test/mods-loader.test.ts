@@ -1034,3 +1034,52 @@ describe('the trust hash', () => {
     expect(hashFiles([f('a', 'xb'), f('c', 'y')])).not.toBe(hashFiles([f('a', 'x'), f('bc', 'y')]));
   });
 });
+
+describe('W22 card data: icon, requires, a shipped mod removed', () => {
+  const ICON = '`acme`: `icon` must be one emoji or symbol (one character).';
+  const problemsOf = async (extra: object) => {
+    baseProtocols();
+    h.writeMod('acme', provider('acme', extra));
+    return find((await load()).mods, 'acme')!.problems;
+  };
+
+  it('an icon of one pictographic code point loads', async () => {
+    expect(await problemsOf({ icon: '\u{1F680}' })).toEqual([]);
+  });
+
+  it.each([
+    ['two code points', '\u{1F680}\u{1F680}'],
+    ['with U+FE0F', '❤️'],
+    ['a letter', 'A'],
+    ['empty', ''],
+    ['not text', 5],
+  ])('an icon that is %s gives one problem line', async (_n, icon) => {
+    expect(await problemsOf({ icon })).toEqual([ICON]);
+  });
+
+  it('a long or two-line provider description loads', async () => {
+    expect(await problemsOf({ description: `first line\nsecond line ${'x'.repeat(400)}` })).toEqual([]);
+  });
+
+  it('the provider kind requires the protocol it names, and a protocol requires nothing', () => {
+    expect(kindOf('provider')!.requires!({ protocol: 'openai-chat' })).toEqual(['openai-chat']);
+    expect(kindOf('provider')!.requires!({})).toEqual([]);
+    expect(kindOf('protocol')!.requires).toBeUndefined();
+  });
+
+  it('every shipped mod that is not required, in the off list at once: no problem, phase and end on, no provider', async () => {
+    const real = fileURLToPath(new URL('../src/mods/', import.meta.url));
+    const dirs = fs.readdirSync(real, { withFileTypes: true }).filter((d) => fs.existsSync(path.join(real, d.name, 'mod.json')));
+    const off = dirs.filter((d) => JSON.parse(fs.readFileSync(path.join(real, d.name, 'mod.json'), 'utf8')).required !== true).map((d) => d.name);
+    expect(off.length).toBeGreaterThan(40);
+    const { mods, registry, dispose } = await loadMods({ bundledDir: real, userDir: h.modsDir, home: h.home, disabled: new Set(off), trusted: () => false, env: {} });
+    try {
+      expect(mods.flatMap((m) => m.problems)).toEqual([]);
+      for (const id of ['phase', 'end']) expect(find(mods, id), id).toMatchObject({ enabled: true });
+      for (const id of off) expect(find(mods, id), id).toMatchObject({ enabled: false });
+      expect(registry.ids('provider')).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+});

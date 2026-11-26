@@ -153,6 +153,33 @@ describe('the catalog folder', () => {
   });
 });
 
+describe('card data of every shipped and catalog manifest', () => {
+  const SHIPPED = fileURLToPath(new URL('../src/mods/', import.meta.url));
+  const shipped = fs.readdirSync(SHIPPED, { withFileTypes: true })
+    .filter((d) => fs.existsSync(path.join(SHIPPED, d.name, 'mod.json')))
+    .map((d) => ({ folder: d.name, raw: JSON.parse(fs.readFileSync(path.join(SHIPPED, d.name, 'mod.json'), 'utf8')) as Record<string, unknown> }));
+  const all = [...shipped, ...entries.map((e) => ({ folder: e.folder, raw: e.raw as Record<string, unknown> }))];
+
+  it('has one line of description, 1 to 300, no hidden character', () => {
+    expect(all.length).toBeGreaterThanOrEqual(55);
+    for (const { folder, raw } of all) {
+      const d = raw.description;
+      expect(typeof d, folder).toBe('string');
+      expect((d as string).length, folder).toBeGreaterThanOrEqual(1);
+      expect((d as string).length, folder).toBeLessThanOrEqual(300);
+      expect(d, folder).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}︀-️]/u);
+    }
+  });
+
+  it('gives claude-sub, chatgpt-sub and the 11 catalog providers an icon of one pictographic code point', () => {
+    const wanted = [...entries.map((e) => e.folder), 'claude-sub', 'chatgpt-sub'];
+    for (const id of wanted) {
+      const raw = all.find((x) => x.folder === id)!.raw;
+      expect(raw.icon, id).toMatch(/^\p{Extended_Pictographic}$/u);
+    }
+  });
+});
+
 describe('the catalog through the install route', () => {
   it('offers all 11 untested, installs them, and the list shows them without problems', async () => {
     const w = await boot();

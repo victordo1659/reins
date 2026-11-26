@@ -126,6 +126,7 @@ registerKind({
   id: 'provider',
   label: 'Providers',
   after: ['protocol'],
+  requires: (raw) => (isStr(raw.protocol) ? [raw.protocol] : []),
   activate: record,
   validate(raw, { id, registry, source }) {
     const out: Problem[] = [];

@@ -5,6 +5,7 @@
   "version": "1.0.0",
   "label": "Anthropic",
   "description": "Claude models through Anthropic's own API.",
+  "icon": "🤖",
   "homepage": "https://console.anthropic.com/",
   "protocol": "anthropic-messages",
   "baseUrl": "https://api.anthropic.com",

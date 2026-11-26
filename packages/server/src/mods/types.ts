@@ -374,6 +374,8 @@ export interface ModKind {
   data?(raw: Record<string, unknown>): ((api: ModApi) => void) | undefined;
   /** Kinds whose mods load before this kind's (a provider after protocol). */
   after?: string[];
+  /** The ids of other mods this manifest cannot work without (a provider: its protocol), read from data the manifest already holds. */
+  requires?(raw: Record<string, unknown>): string[];
   /** The mod's registrations in core take effect when the server starts, not live (block, condition, card). */
   startOnly?: true;
 }

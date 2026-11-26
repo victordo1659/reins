@@ -153,7 +153,7 @@ describe('the default pack, started by the real loader in a temp home', () => {
         for (const k of kindsOf(p as never)) {
           expect(NODES.has(k), `${p.id}: ${k}`).toBe(false);
           expect(unknownKind(k), `${p.id}: ${k}`).toBe(true);
-          expect(new Set(unknownLines(k)), `${p.id}: ${k}`).toEqual(new Set([`Unknown step kind "${k}": it comes with the mod ${p.id}, which is switched off in Settings`]));
+          expect(new Set(unknownLines(k)), `${p.id}: ${k}`).toEqual(new Set([`Unknown step kind "${k}": it comes with the mod ${p.id}, which is removed (add it back in Settings > Mods)`]));
         }
       } finally {
         mods.dispose();
