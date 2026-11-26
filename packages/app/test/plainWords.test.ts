@@ -86,7 +86,7 @@ describe('chat words in the rails', () => {
   const props = { state: { sessions: {} } as State, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, pathBox: null };
   it('the activity bar shows a word under each icon, and keeps its other labels', () => {
     const html = renderToStaticMarkup(createElement(Activity, { side: 'sessions', settings: false, needs: false, theme: 'dark', onSide: () => {}, onSettings: () => {}, onMarketplace: () => {}, onTheme: () => {} }));
-    for (const w of ['Chats', 'Playbooks', 'Agents', 'Memory', 'Market', 'Settings']) expect(html).toMatch(new RegExp(`class="ilabel"[^>]*>${w}<`));
+    for (const w of ['Chats', 'Playbooks', 'Agents', 'Memory', 'Mods', 'Settings']) expect(html).toMatch(new RegExp(`class="ilabel"[^>]*>${w}<`));
     expect(html).toContain('aria-label="Views"');
     expect(html).toContain('aria-label="Settings"');
     expect(html).toContain('aria-label="Chats"');
