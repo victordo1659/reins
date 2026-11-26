@@ -269,6 +269,9 @@
       ],
       "packages/server/src/cli/parallel.ts": [
         "if (run.phase === 'done') {"
+      ],
+      "packages/server/src/mods/openai-responses/index.ts": [
+        "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}) };"
       ]
     }
   },
@@ -492,8 +495,8 @@
         "model: string;"
       ],
       "packages/server/src/loop/wire-util.ts": [
-        "export const RESERVED_BODY = ['model', 'messages', 'tools', 'stream', 'stream_options'] as const;",
-        "export function mergeBodies(base: Obj, p: ProviderManifest, model: string, effort: string | undefined): Obj {"
+        "export function mergeBodies(base: Obj, p: ProviderManifest, model: string, effort: string | undefined): Obj {",
+        "export const RESERVED_BODY = ['model', 'messages', 'tools', 'stream', 'stream_options', 'input', 'instructions'] as const;"
       ],
       "packages/server/src/models.ts": [
         "export type ParsedModel = { provider: string; model: string };",
@@ -601,6 +604,9 @@
         "const plainTask = (t: { name: string; prompt: string; model?: string; effort?: string }) =>",
         "({ name: t.name, prompt: t.prompt, files: [] as [], ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });",
         "export function specFromTasks(tasks: Array<{ name: string; prompt: string; model?: string; effort?: string }>, o: { check?: string; install?: string }): PlainSpec {"
+      ],
+      "packages/server/src/mods/openai-responses/index.ts": [
+        "const base: Obj = { model: req.model, instructions: [req.system, req.systemTail].filter(Boolean).join('\\n\\n'), input: toInput(req) };"
       ]
     }
   },
@@ -758,6 +764,10 @@
       ],
       "packages/server/src/cli/parallel.ts": [
         "id: string; phase?: string; ended: boolean;"
+      ],
+      "packages/server/src/mods/openai-responses/index.ts": [
+        "const phase = typeof m.extra?.phase === 'string' ? { phase: m.extra.phase } : {};",
+        "} else if (item.type === 'message' && typeof item.phase === 'string' && item.phase !== '') setOwn(messageExtra, 'phase', item.phase);"
       ]
     }
   },
@@ -929,7 +939,8 @@
         "context: { retry: false, say: (_who, _code, model) => `The conversation is too long for ${model} even after compressing.` },",
         "redirect: { retry: false, say: (who) => `${who} answered with a redirect to another address; Reins does not follow it with your key.` },",
         "consent: { retry: false, say: (_who, _code, what) => what },",
-        "refused: { retry: false, say: (_who, _code, what) => what },"
+        "refused: { retry: false, say: (_who, _code, what) => what },",
+        "limit: { retry: false, say: (who, _code, body) => `${who} says your plan's usage limit is reached: ${body}` },"
       ],
       "packages/server/src/session.ts": [
         "say: (text) => log('say', { text }, runId),"
