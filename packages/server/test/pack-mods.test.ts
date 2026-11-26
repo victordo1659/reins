@@ -13,7 +13,7 @@ import ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NODES, parseWorkflow, validate } from '@reins/core';
 import { startMods } from '../src/engines.js';
-import { customizeMod, setEnabled, type ModEnv } from '../src/mods/actions.js';
+import { customizeMod, removeMod, type ModEnv } from '../src/mods/actions.js';
 import type { Mods } from '../src/mods/types.js';
 import { PACK_DIR, packMods, packProblems } from '../../core/test/pack.js';
 import { loadPack } from './pack-helper.js';
@@ -136,12 +136,12 @@ describe('the default pack, started by the real loader in a temp home', () => {
     expect([...NODES.keys()].filter((k) => wanted.includes(k))).toEqual(wanted);
   });
 
-  it('a pack mod that is not required can be switched off: its kinds are gone from core after a restart; a required one cannot', async () => {
+  it('a pack mod that is not required can be removed: its kinds are gone from core after a restart; a required one cannot', async () => {
     for (const p of packs) {
       const h = tempHome();
       let mods = await startMods({ dir: h.home, env: {} });
       try {
-        const r = await setEnabled(envOf(h.home, () => mods), p.id, false);
+        const r = await removeMod(envOf(h.home, () => mods), p.id);
         if (REQUIRED.includes(p.id)) {
           expect(r.status, p.id).toBe(409);
           expect(fs.existsSync(path.join(h.home, 'disabled-mods.json'))).toBe(false);
@@ -162,7 +162,7 @@ describe('the default pack, started by the real loader in a temp home', () => {
     }
   });
 
-  it('a hand-edited off list that names a required mod does not switch it off', async () => {
+  it('a hand-edited off list that names a required mod does not remove it', async () => {
     for (const id of REQUIRED.filter((r) => packs.some((p) => p.id === r))) {
       const h = tempHome();
       fs.writeFileSync(path.join(h.home, 'disabled-mods.json'), JSON.stringify([id]));

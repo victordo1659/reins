@@ -1,4 +1,4 @@
-// M3 Task 1 (the app half): a Settings row of a required mod has no Disable button; a built-in pack mod offers Customize; a copy that has fallen behind the built-in
+// M3 Task 1 (the app half): a Settings row of a required mod has no Remove button (W22: and no Disable button at all); a built-in pack mod offers Customize; a copy that has fallen behind the built-in
 // says so. Rendered with react-dom/server (no browser), the rows are the server's JSON.
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -27,12 +27,13 @@ describe('Customize in the import dialog', () => {
 });
 
 describe('Settings rows of the default pack', () => {
-  it('a required mod has no Disable button; an optional one has; both are in the pack', () => {
-    expect(rowInfo(row({ required: true })).canDisable).toBe(false);
-    expect(rowInfo(row()).canDisable).toBe(true);
-    expect(buttons(render(row({ required: true })))).not.toContain('Disable');
-    expect(buttons(render(row()))).toContain('Disable');
-    expect(buttons(render(row({ enabled: false })))).toContain('Enable');
+  it('a required mod has no Remove button; an optional one has; neither has Disable or Enable; both are in the pack', () => {
+    expect(rowInfo(row({ required: true })).canRemove).toBe(false);
+    expect(rowInfo(row()).canRemove).toBe(true);
+    expect(buttons(render(row({ required: true })))).not.toContain('Remove');
+    expect(buttons(render(row()))).toContain('Remove');
+    for (const r of [row(), row({ required: true }), row({ enabled: false })]) expect(buttons(render(r))).not.toContain('Disable');
+    expect(buttons(render(row({ enabled: false })))).not.toContain('Enable');
   });
 
   it('a built-in pack mod offers Customize; a user mod, a built-in outside the pack, and a copy do not', () => {

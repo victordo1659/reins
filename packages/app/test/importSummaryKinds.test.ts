@@ -72,7 +72,7 @@ describe('a kind mod in the Settings list', () => {
     for (const s of ['ready', 'applies after a restart.', 'adds the block `beep`']) expect(carried).toContain(s);
     expect(carried).not.toContain('invalid');
     expect(draw(row({ trust: 'restart', problems: ['`toy-beep`: restart to run the new code.'] }))).toContain('restart to run the new code');
-    expect(draw(row({ enabled: false, notices: ['`toy-beep`: applies after a restart.'] }))).toContain('disabled');
+    expect(draw(row({ enabled: false, notices: ['`toy-beep`: applies after a restart.'] }))).not.toContain('disabled');   // W22: no disabled word; the row is dim
   });
 
   it('draws the words as text', () => {

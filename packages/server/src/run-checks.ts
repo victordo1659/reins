@@ -31,9 +31,9 @@ export interface RunSession { provider: string; model?: string | undefined }
 
 export const missingProviderWords = (id: string) => retiredProviders.includes(id)
   ? `This session uses ${id}, which no longer exists. Start a new session.`
-  : `This session uses ${id}, which is not installed. Install it in Settings > Providers, or start a new session.`;
+  : `This session uses ${id}, which is not installed. Add it in Settings > Mods, or start a new session.`;
 
-/** What the UI shows of a session's provider: `ok`, `missing` (not installed or disabled; installing fixes it) or `gone` (retired; only a new session helps). */
+/** What the UI shows of a session's provider: `ok`, `missing` (not installed or removed; adding it fixes it) or `gone` (retired; only a new session helps). */
 export type ProviderStatus = { status: 'ok' } | { status: 'missing' | 'gone'; words: string };
 
 export const providerStatus = (id: string, installed: (id: string) => boolean): ProviderStatus =>

@@ -853,7 +853,7 @@ describe('an engine that is already open never sends to an address other than th
     await s.close();
   });
 
-  it.each([['removed', () => ['DELETE', '/api/mods/kp'] as const], ['switched off', () => ['POST', '/api/mods/kp/disable'] as const]])('the host send: a provider %s while its engine is open sends nothing, consent or not', async (_how, how) => {
+  it.each([['removed', () => ['DELETE', '/api/mods/kp'] as const]])('the host send: a provider %s while its engine is open sends nothing, consent or not', async (_how, how) => {
     const w = await boot();
     w.store.grantConsent('kp', originOf(w.a));
     const s = await engineFor(w, 'kp').open({ cwd: w.proj, policy: () => ({}) as never });

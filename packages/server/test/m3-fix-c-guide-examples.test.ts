@@ -470,12 +470,12 @@ describe('guide: Customize and the built-in being newer', () => {
     expect(say).toMatchObject({ bundled: true, pack: 'default' });
     const phase = before.find((m) => m.id === 'phase');
     expect(phase).toMatchObject({ required: true, pack: 'default' });
-    // a required mod has no off switch
-    const { setEnabled, removeMod } = await import('../src/mods/actions.js');
-    expect((await setEnabled(w.env, 'phase', false)).status).toBe(409);
-    expect((await setEnabled(w.env, 'say', false)).status).toBe(200);
-    expect((await setEnabled(w.env, 'say', true)).status).toBe(200);
-    expect((await removeMod(w.env, 'say')).status).toBe(409);
+    // a required mod cannot be removed; a shipped one goes on the off list, and Customize of it says to add it back first
+    const { installMods, removeMod } = await import('../src/mods/actions.js');
+    expect((await removeMod(w.env, 'phase')).status).toBe(409);
+    expect((await removeMod(w.env, 'say')).status).toBe(200);
+    expect((await customizeMod(w.env, 'say', { trust: true })).status).toBe(409);
+    expect((await installMods(w.env, ['say'])).status).toBe(200);
     // Customize
     const copy = await customizeMod(w.env, 'say', { trust: true });
     expect(copy.status, JSON.stringify(copy.body)).toBe(200);
@@ -490,11 +490,12 @@ describe('guide: Customize and the built-in being newer', () => {
     // removing the copy goes back to the built-in
     expect((await removeMod(w.env, 'say')).status).toBe(200);
     expect(fs.existsSync(folder)).toBe(false);
-    // a copy of a required mod is required too (the loader keys it by id), so it has no off switch either
+    // a copy of a required mod is required too (the loader keys it by id), but Remove deletes the copy; the built-in cannot be removed
     expect((await customizeMod(w.env, 'phase', { trust: true })).status).toBe(200);
     const after = body(await listMods(w.env)).mods as any[];
     expect(after.filter((m) => m.id === 'phase').map((m) => [m.bundled, m.required])).toContainEqual([false, true]);
-    expect((await setEnabled(w.env, 'phase', false)).status).toBe(409);
+    expect((await removeMod(w.env, 'phase')).status).toBe(200);
+    expect((await removeMod(w.env, 'phase')).status).toBe(409);
   });
 
   it('isNewer: the built-in is newer when its version is higher', () => {

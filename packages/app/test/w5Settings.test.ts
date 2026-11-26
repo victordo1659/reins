@@ -1,35 +1,62 @@
-// W5 D4: the chooser in Settings, restore settings, the chat draft header, the tidy words, the memory folder question, the New playbook templates.
-import { createElement, isValidElement, type ReactNode } from 'react';
+// W5 D4 (W22: the Marketplace list instead of the chooser): restore settings, the chat draft header, the tidy words, the memory folder question, the New playbook templates.
+import { createElement, isValidElement, type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { TemplateInfo } from '@reins/server/safety-types.js';
 import type { WorkflowDraft } from '@reins/server/growth-types.js';
-import type { ChooserEntry } from '../src/firstRunCards.js';
-import { ProviderChooser } from '../src/ProviderChooser.js';
+import { Marketplace, ModStore } from '../src/ModStore.js';
+import type { KindRow } from '../src/Providers.js';
+import type { ModsData } from '../src/settings/index.js';
+import type { ChooserEntry } from '../src/store.js';
 import { RestoreSettingsView, msFromSeconds, restorePlace, skipFrom } from '../src/RestoreSettings.js';
 import { chatHeading } from '../src/DraftPlaybook.js';
 import { FolderQuestion, MemoryPage, PAGE_LINE, tidyLine } from '../src/MemoryPage.js';
 import { templateChoices, templateUrl } from '../src/TextTab.js';
 
 const html = (n: ReactNode) => renderToStaticMarkup(n as never);
-const card = (id: string, local = false): ChooserEntry => ({ id, label: id.toUpperCase(), description: `About ${id}`, protocol: 'p', host: 'h.test', keyEnv: [], untested: false, local });
+const card = (id: string): ChooserEntry => ({ id, label: id.toUpperCase(), description: `About ${id}`, protocol: 'p', host: 'h.test', keyEnv: [], untested: false, kind: 'provider', version: '1.0.0', requires: [], installed: false, source: 'catalog' });
 
-describe('ProviderChooser', () => {
-  it('with nothing ticked: heading, Install disabled, and the line under it', () => {
-    const out = html(createElement(ProviderChooser, { cards: [card('a'), card('b')], onInstalled: () => undefined }));
-    expect(out).toContain('Add a provider');
-    expect(out).toMatch(/<button[^>]*disabled=""[^>]*>Install<\/button>/);
-    expect(out).toContain('Tick a provider to install it.');
-    expect(out).not.toContain('Skip');
+describe('ModStore (the Marketplace list)', () => {
+  const rows: KindRow[] = [
+    { id: 'one', kind: 'provider', label: 'One', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'The first.', requires: [] },
+    { id: 'gone', kind: 'provider', label: 'Gone', enabled: false, bundled: true, source: 'bundled', problems: [], description: 'Taken out.', requires: [] },
+    { id: 'beep', kind: 'block', label: 'Beep', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'A block.', requires: [] },
+  ];
+  const mods = (over: Partial<ModsData> = {}): ModsData => ({ rows, kinds: [{ id: 'provider', label: 'Providers' }, { id: 'block', label: 'Blocks' }], secretsPath: '', chooser: [card('a')], served: {}, defaultProvider: 'one', loaded: true, reload: async () => undefined, ...over });
+  const store = (m: ModsData, p: Partial<ComponentProps<typeof ModStore>> = {}) => html(createElement(ModStore, { mods: m, ...p }));
+
+  it('an installed card is a Row with one Remove button; a removed or catalog card has Add and no Remove', () => {
+    const out = store(mods(), { kind: '', status: 'installed' });
+    expect(out).toContain('data-id="one"');
+    expect(out.match(/>Remove</g)).toHaveLength(2);   // One and Beep, one each
+    const one = out.slice(out.indexOf('data-id="one"'), out.indexOf('data-id="beep"'));
+    expect(one.match(/>Remove</g)).toHaveLength(1);
+    expect(one).not.toContain('>Add<');
+    const rest = store(mods(), { kind: '', status: 'available' });
+    expect(rest).toContain('data-id="gone"');
+    expect(rest).toContain('data-id="a"');
+    expect(rest.match(/>Add</g)).toHaveLength(2);
+    expect(rest).not.toContain('>Remove<');
   });
-  it('with one ticked: Install is enabled and the line is gone (pair)', () => {
-    const out = html(createElement(ProviderChooser, { cards: [card('a', true), card('b')], onInstalled: () => undefined }));
-    expect(out).not.toMatch(/<button[^>]*disabled=""[^>]*>Install<\/button>/);
-    expect(out).toMatch(/>Install<\/button>/);
-    expect(out).not.toContain('Tick a provider to install it.');
+  it('opens on the kind it is given, with a search box, and Next-step mode lists installed providers only', () => {
+    const out = store(mods(), { kind: 'provider' });
+    expect(out).toContain('aria-label="Search mods"');
+    expect(out).toContain('data-id="one"');
+    expect(out).not.toContain('data-id="beep"');
+    const next = store(mods(), { installedProviders: true });
+    expect(next).toContain('data-id="one"');
+    expect(next).not.toContain('data-id="gone"');
+    expect(next).not.toContain('data-id="a"');
+    expect(next).not.toContain('Search mods');
+  });
+  it('the Marketplace dialog carries its title and words', () => {
+    const out = html(createElement(Marketplace, { open: true, onClose: () => undefined }));
+    expect(out).toMatch(/<dialog[^>]*aria-label="Marketplace"/);
+    expect(out).toContain('<h2>Marketplace</h2>');
+    expect(html(createElement(Marketplace, { open: true, title: 'Welcome to Reins', onClose: () => undefined }))).toContain('<h2>Welcome to Reins</h2>');
+    expect(html(createElement(Marketplace, { open: false, onClose: () => undefined }))).not.toContain('<h2>');
   });
 });
-
 describe('RestoreSettings', () => {
   const values = { 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/', 'dist/'], 'check.afterJob': true, 'check.timeoutMs': 600000 };
   const out = html(createElement(RestoreSettingsView, { values, home: 'C:\\Users\\me\\.reins', save: () => undefined }));

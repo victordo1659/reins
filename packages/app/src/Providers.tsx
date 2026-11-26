@@ -4,6 +4,7 @@ import { cx } from './generic.js';
 import { editBody, emptyModel, errorsByField, formToManifest, type AuthStyle, type ProviderForm } from './providerForm.js';
 import { LogIn } from './LogIn.js';
 import { needsYou, otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
+import { sourceLine } from './store.js';
 
 const url = (id: string, tail = '') => `/api/mods/${encodeURIComponent(id)}${tail}`;
 const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
@@ -139,9 +140,15 @@ export function KindDetails({ row }: { row: KindRow }) {
   );
 }
 
-/** One row of either list: a provider, or a protocol and other mods. `used` = labels of the providers that use this mod. */
-export function Row({ row, used, reload, edit, customize, served, fold }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit: (r: ModRow) => void; customize?: (file: string) => void; served?: Served; fold?: boolean }) {
-  const info = rowInfo(row, served);
+/** The card's icon: the mod's own code point, else the first letter of its label (CSS makes the letter a badge). */
+export const ModIcon = ({ icon, label }: { icon?: string; label: string }) => <span className="micon" aria-hidden="true">{icon || label.slice(0, 1).toUpperCase()}</span>;
+
+/** The Remove confirm: what goes and what stays (a built-in or catalog mod keeps its key or login; the user's own is deleted; a copy gives the built-in back). */
+const removeWords = (row: KindRow) => `Remove ${row.label}? ${!row.bundled && row.source === 'custom' && row.replaces !== 'bundled' ? 'Its files are deleted. Export it first to keep a copy.' : row.replaces === 'bundled' ? 'Your copy is deleted and the built-in comes back.' : 'Add it back any time from Mods. Your key or login stays. Clear key first to forget it.'}`;
+
+/** One row of either list: a provider, or a protocol and other mods. `used` = labels of the installed providers that need this mod; `next` = the provider new chats will use if this one is removed. Edit shows only when `edit` is given. */
+export function Row({ row, used, reload, edit, customize, served, fold, next }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit?: (r: ModRow) => void; customize?: (file: string) => void; served?: Served; fold?: boolean; next?: string }) {
+  const info = rowInfo(row, served, used);
   const provider = row.kind === 'provider';
   const [msg, setMsg] = useState('');
   const [bad, setBad] = useState(false);
@@ -149,7 +156,7 @@ export function Row({ row, used, reload, edit, customize, served, fold }: { row:
   const [ask, setAsk] = useState<{ host: string; origin: string } | undefined>();
   const [draft, setDraft] = useState('');
   const [keying, setKeying] = useState(false);
-  const [sure, setSure] = useState<'remove' | 'disable' | undefined>();
+  const [sure, setSure] = useState(false);
   const [trusting, setTrusting] = useState(false);
   // A folded card opens when it needs you and stays open after that, so a click on Trust does not shut it.
   const opened = useRef(false);
@@ -198,19 +205,20 @@ export function Row({ row, used, reload, edit, customize, served, fold }: { row:
           {info.canLogIn && <LogIn id={row.id} onDone={() => void reload()} />}
           {info.canSetKey && <button onClick={() => setKeying(!keying)}>Set key</button>}
           {info.canClearKey && <button onClick={() => void run(() => del(url(row.id, '/key')))}>Clear key</button>}
-          {info.canEdit && <button onClick={() => edit(row)}>Edit</button>}
+          {info.canEdit && edit && <button onClick={() => edit(row)}>Edit</button>}
           {info.canTrust && <button onClick={() => setTrusting(true)}>Trust</button>}
-          {info.canDisable && <button onClick={() => (row.enabled && used.length ? setSure('disable') : void run(() => post(url(row.id, row.enabled ? '/disable' : '/enable'))))}>{row.enabled ? 'Disable' : 'Enable'}</button>}
           {info.canCustomize && customize && <button onClick={() => void copyIt()}>Customize</button>}
           {!row.bundled && <button onClick={() => void exportIt()}>Export</button>}
           {info.canReinstall && <button onClick={() => void run(() => post(url(row.id, '/reinstall')))}>Re-install</button>}
-          {info.canRemove && !sure && <button className="danger" onClick={() => setSure('remove')}>Remove</button>}
+          {info.canRemove && !sure && <button className="danger" onClick={() => setSure(true)}>{row.replaces === 'bundled' ? 'Remove my copy' : 'Remove'}</button>}
+          {info.partOf && <span className="hint">Part of Reins</span>}
+          {row.enabled && !info.canRemove && !info.partOf && used.length > 0 && <span className="hint">needed by {used.join(', ')}</span>}
         </div>
         {sure && (
           <div className="pconfirm" role="alert">
-            {sure === 'remove' ? `Remove ${row.label}?${provider ? ' Its saved key stays.' : ''}` : `Disable ${row.label}?`}{used.length > 0 && ` ${stopsLine(used)}`}
-            <button className="danger" onClick={() => void run(() => (sure === 'remove' ? del(url(row.id)) : post(url(row.id, '/disable'))), () => setSure(undefined))}>{sure === 'remove' ? `Remove ${row.id}` : `Disable ${row.id}`}</button>
-            <button onClick={() => setSure(undefined)}>Keep</button>
+            {removeWords(row)}{next && ` New chats will use ${next}.`}{used.length > 0 && ` ${stopsLine(used)}`}
+            <button className="danger" onClick={() => void run(() => del(url(row.id)), () => setSure(false))}>{`Remove ${row.id}`}</button>
+            <button onClick={() => setSure(false)}>Keep</button>
           </div>
         )}
         {trusting && (
@@ -241,11 +249,13 @@ export function Row({ row, used, reload, edit, customize, served, fold }: { row:
       <li className={cx('prow', !row.enabled && 'dim')} data-id={row.id}>
         <details open={opened.current}>
           <summary className="phead">
+            <ModIcon icon={row.icon} label={row.label} />
             <b>{row.label}</b>
             {row.bundled && <span className="hint">Built-in</span>}
             {info.status !== 'ready' && <span className="pstatus">{info.status}</span>}
           </summary>
-          <code>{row.id}</code>
+          {row.description && <p className="pdesc">{row.description}</p>}
+          <code>{row.id}</code> <span className="hint">{sourceLine(row)}</span>
           {body}
         </details>
       </li>

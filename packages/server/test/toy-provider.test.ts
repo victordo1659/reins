@@ -106,7 +106,7 @@ const approveUntil = (w: World, id: string, done: () => boolean) => until(() => 
   return done();
 }, 20_000);
 
-const WORDS = (id: string) => `This session uses ${id}, which is not installed. Install it in Settings > Providers, or start a new session.`;
+const WORDS = (id: string) => `This session uses ${id}, which is not installed. Add it in Settings > Mods, or start a new session.`;
 
 describe('a provider is one folder: a toy wire and a toy provider go through every surface', () => {
   let a: World;
@@ -234,15 +234,17 @@ describe('a provider is one folder: a toy wire and a toy provider go through eve
     expect(await modOf(b, 'toy')).toMatchObject({ enabled: true, problems: [], key: { state: 'missing' }, consent: 'needed' }); // keys and yes answers stay in their home
   });
 
-  it('disable greys the session with the 9.4 words and refuses a reply; enable restores it', async () => {
-    expect((await a.call('POST', '/api/mods/toy/disable')).status).toBe(200);
+  it('removing greys the session with the 9.4 words and refuses a reply; adding back restores it', async () => {
+    // an old home's off list (a removed mod), read at the next reload: every change route reloads, so an install that finds nothing does
+    fs.writeFileSync(path.join(a.dir, 'disabled-mods.json'), '["toy"]');
+    await a.call('POST', '/api/mods/install', { ids: ['none-here'] });
     expect(await modOf(a, 'toy')).toMatchObject({ enabled: false });
     expect((await state(a)).sessions.find((x) => x.id === session)!.provider).toEqual({ status: 'missing', words: WORDS('toy') });
     expect((await state(a)).groups.map((g) => g.id)).not.toContain('toy');
     const refused = await a.call('POST', `/api/sessions/${session}/message`, { text: 'are you there?' });
     expect([refused.status, refused.json.error]).toEqual([409, WORDS('toy')]);
 
-    expect((await a.call('POST', '/api/mods/toy/enable')).status).toBe(200);
+    expect((await a.call('POST', '/api/mods/install', { ids: ['toy'] })).status).toBe(200);
     expect((await state(a)).sessions.find((x) => x.id === session)!.provider).toEqual({ status: 'ok' });
     expect((await state(a)).groups.map((g) => g.id)).toContain('toy');
     a.fake.push({ text: 'one' }, { text: 'two' });

@@ -1,10 +1,10 @@
-// The settings actions for provider mods (spec 7.3 to 7.5): list, install, custom, edit, enable, disable, remove, re-install.
+// The settings actions for mods (spec 7.3 to 7.5): list, install (add), custom, edit, remove, re-install.
 // Plain functions over a Reins home and the loaded mods; the server only routes to them. Every manifest is checked with the loader's own
 // `validateMod` before a byte is written, a file is written whole (temp file, then rename), and the loader is asked to read again after.
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CARDS, CONDS, NODES, condAtoms, hasHiddenChars, parseWorkflow, type Step } from '@reins/core';
+import { CARDS, CONDS, NODES, condAtoms, hasHiddenChars, parseWorkflow, type Registry, type Step } from '@reins/core';
 import { beginLogin, endLogin, type PendingLogin } from '../login.js';
 import { MIN_SECRET, clearKey, envGet, keyStatus, readSecrets, secretsFile, setKey, type KeyStatus } from '../secrets.js';
 import { ConsentNeeded, ProviderChanged, ProviderError } from '../send.js';
@@ -12,7 +12,7 @@ import { readBounded } from '../loop/bounded.js';
 import { classify, WORDS } from '../loop/retry.js';
 import { modelIdsFrom } from '../loop/wire-util.js';
 import { cleanIds } from '../live-models.js';
-import { cap, kindsInOrder, show } from './kinds.js';
+import { cap, kindOf, kindsInOrder, show } from './kinds.js';
 import { canonMain, caseAlias, hashFiles, isModId, parseManifest, readFolder, REQUIRED_TAIL, validateMod } from './loader.js';
 import type { LoadedMod, Mods, Protocol, ProviderManifest, SendWithKey } from './types.js';
 
@@ -52,10 +52,10 @@ const id$ = (id: string) => `\`${cap(id, 40)}\``;
 
 const modsDir = (home: string) => path.join(home, 'mods');
 const disabledFile = (home: string) => path.join(home, 'disabled-mods.json');
-/** The marker `POST /api/mods/first-run/done` (Skip) and a first install write. */
+/** The marker `POST /api/mods/first-run/done` writes (Start or Not now of the welcome). Nothing else writes it. */
 export const firstRunFile = (home: string) => path.join(home, 'first-run-done');
 
-/** The ids the user switched off. A missing or damaged file reads as none. */
+/** The ids that are removed (not installed). A missing or damaged file reads as none. */
 export function readDisabled(home: string): Set<string> {
   try {
     const v: unknown = JSON.parse(fs.readFileSync(disabledFile(home), 'utf8'));
@@ -63,6 +63,11 @@ export function readDisabled(home: string): Set<string> {
   } catch {
     return new Set();
   }
+}
+
+/** Writes the off list whole. No turn and no reload: the caller is already inside `serial` and reloads once itself. */
+function writeOff(home: string, off: Set<string>) {
+  writeWhole(home, disabledFile(home), JSON.stringify([...off].sort(), null, 2) + '\n');
 }
 
 const trustFile = (home: string) => path.join(home, 'mod-trust.json');
@@ -202,8 +207,8 @@ const builtIns = (mods: Mods) => mods.mods.filter((m) => m.source === 'bundled' 
 const bundledKinds = (mods: Mods) => new Map(builtIns(mods).map((m): [string, string] => [m.id, m.kind]));
 const bundledViews = (mods: Mods) => new Map(builtIns(mods).map((m): [string, unknown] => [m.id, m.replaces ? m.builtinView : (m.manifest as { view?: unknown } | undefined)?.view]));
 /** What is wrong with a provider manifest that would be saved as `<mods>/<id>`, in plain words: the loader's checks plus the rules for data. */
-function problemsOf(env: ModEnv, raw: Record<string, unknown>, id: string): string[] {
-  const out = validateMod(raw, { folder: id, source: 'user' }, id, bundledKinds(env.mods), env.mods.registry, bundledViews(env.mods));
+function problemsOf(env: ModEnv, raw: Record<string, unknown>, id: string, registry: Registry = env.mods.registry): string[] {
+  const out = validateMod(raw, { folder: id, source: 'user' }, id, bundledKinds(env.mods), registry, bundledViews(env.mods));
   if (out.length) return out;
   if (raw.kind !== 'provider' || raw.main !== undefined) return [`${id$(id)}: only a provider with no code of its own can be added here.`];
   return addressProblems(raw, id);
@@ -246,6 +251,15 @@ async function reloaded(env: ModEnv, extra: Record<string, unknown> = {}): Promi
 }
 
 const exists = (env: ModEnv, id: string) => env.mods.mods.some((m) => m.id === id) || there(path.join(modsDir(env.home), id));
+/** The registry as Add would leave it: a shipped mod that was removed counts as there, since Add brings it back. Same kinds, no new branch. */
+const addable = (env: ModEnv): Registry => {
+  const gone = env.mods.mods.filter((m) => m.source === 'bundled' && !m.enabled);
+  const reg = env.mods.registry;
+  return Object.create(reg, { ids: { value: (kind: string) => [...new Set([...reg.ids(kind), ...gone.filter((m) => m.kind === kind).map((m) => m.id)])].sort() } }) as Registry;
+};
+/** The ids a mod needs to work, from its kind (`ModKind.requires`). */
+const requiresOf = (raw: unknown): string[] => (isObj(raw) && typeof raw.kind === 'string' ? kindOf(raw.kind)?.requires?.(raw) ?? [] : []);
+const labelOf = (m: LoadedMod) => cap(isObj(m.manifest) && typeof m.manifest.label === 'string' ? m.manifest.label : m.id, 60);
 /** The mod of this id that a change is meant for: the user's own copy when there is one (a built-in of the same id may be listed beside a copy that failed). */
 const entry = (env: ModEnv, id: string) => env.mods.mods.find((m) => m.id === id && m.source === 'user') ?? env.mods.mods.find((m) => m.id === id);
 
@@ -347,6 +361,13 @@ function clashes(env: ModEnv, raw: Record<string, unknown>, id: string): string[
     .map((n) => `the ${b.noun} \`${n}\` already exists in Reins, so the code of this mod would be refused.`));
 }
 
+/** The card fields every row and entry carries: the first line of the description (cut; none when it holds a hidden character), the icon, what it requires. */
+function cardOf(raw: unknown) {
+  const man = isObj(raw) ? raw : {};
+  const line = typeof man.description === 'string' ? man.description.split(/\r?\n/)[0]! : '';
+  return { description: hasHiddenChars(line) ? '' : cap(line, 300), ...(typeof man.icon === 'string' ? { icon: man.icon } : {}), requires: requiresOf(raw) };
+}
+
 function summary(env: ModEnv, m: LoadedMod) {
   const man = isObj(m.manifest) ? m.manifest : {};
   const trust = m.source === 'bundled' ? undefined : trustOf(env, m);
@@ -358,11 +379,12 @@ function summary(env: ModEnv, m: LoadedMod) {
     // The manifest holds env var NAMES, never a key value (keys live in secrets.json); the settings page reads protocol, auth, models and untested from it.
     ...(m.kind === 'provider' && m.manifest !== undefined ? { manifest: m.manifest } : {}),
     id: m.id, kind: m.kind, label: typeof man.label === 'string' ? man.label : m.id, version: typeof man.version === 'string' ? man.version : '',
-    enabled: m.enabled, bundled: m.source === 'bundled',
+    enabled: m.enabled, bundled: m.source === 'bundled', installed: m.enabled,
+    ...cardOf(m.manifest),
     // A user mod is "installed" when the catalog has that id (custom endpoints may not take a catalog id), else it is the user's own.
     source: m.source === 'bundled' ? 'bundled' : readCatalog(env, m.id) ? 'installed' : 'custom',
     ...(m.replaces ? { replaces: m.replaces } : {}),
-    // The default pack: its mods can be customized (copied to the user's folder), and a required one has no off switch.
+    // The default pack: its mods can be customized (copied to the user's folder), and a required one cannot be removed.
     ...(m.pack ? { pack: m.pack } : {}),
     ...(m.required ? { required: true } : {}),
     // A copy of a built-in says which version the built-in is, and when the built-in has gone ahead of it.
@@ -375,52 +397,27 @@ function summary(env: ModEnv, m: LoadedMod) {
   };
 }
 
-const PROBE_MS = 1000;
-/**
- * Whether a catalog entry is a program on this machine that is running: it needs no key, its address is localhost, 127.0.0.0/8 or ::1, and a
- * plain GET of its model list answers 2xx within a second. Any other address is never contacted. The request carries nothing but the default
- * headers (no key, no body, no cookies), a redirect is refused, and the answer's body is thrown away after the status. Any error is false.
- */
-async function runsHere(raw: Record<string, unknown>): Promise<boolean> {
-  if (!isObj(raw.auth) || raw.auth.style !== 'none') return false;
-  try {
-    const base = new URL(String(raw.baseUrl));
-    const list = new URL(typeof raw.modelsUrl === 'string' ? raw.modelsUrl : `${String(raw.baseUrl).replace(/\/+$/, '')}/models`);
-    for (const u of [base, list]) if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !isLocalHost(u.hostname) || u.username || u.password) return false;
-    const res = await fetch(list, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(PROBE_MS) });
-    void res.body?.cancel().catch(() => {});
-    return res.status >= 200 && res.status < 300;
-  } catch {
-    return false;
-  }
-}
-
-/** The catalog providers not installed yet. `local`: it runs on this machine now (see `runsHere`). */
-async function chooser(env: ModEnv, probe: boolean) {
-  const entries = catalogIds(env).flatMap((id) => {
+/** The catalog providers not installed yet, each with its card fields. Validated as Add would leave the registry (`addable`), so a removed protocol does not hide them. */
+function chooser(env: ModEnv) {
+  const reg = addable(env);
+  return catalogIds(env).flatMap((id) => {
     const raw = readCatalog(env, id);
-    if (!raw || exists(env, id) || problemsOf(env, raw, id).length) return [];
+    if (!raw || exists(env, id) || problemsOf(env, raw, id, reg).length) return [];
     const auth = isObj(raw.auth) && Array.isArray(raw.auth.keyEnv) ? raw.auth.keyEnv.filter((x): x is string => typeof x === 'string') : [];
     let host = '';
     try { host = new URL(String(raw.baseUrl)).host; } catch { /* validated above */ }
-    return [{ raw, entry: {
-      id, label: String(raw.label), description: typeof raw.description === 'string' ? raw.description : '',
-      protocol: String(raw.protocol), host, keyEnv: auth, untested: raw.untested === true,
-    } }];
+    return [{
+      id, label: String(raw.label), kind: String(raw.kind), version: String(raw.version), ...cardOf(raw), protocol: String(raw.protocol), host, keyEnv: auth,
+      untested: raw.untested === true, installed: false, source: 'catalog',
+    }];
   });
-  // Only the first-run screen pre-ticks, so only then is anything asked of a local address.
-  const up = probe ? await Promise.all(entries.map((e) => runsHere(e.raw))) : entries.map(() => false);
-  return entries.map((e, i) => ({ ...e.entry, local: up[i]! }));
 }
 
-export async function listMods(env: ModEnv): Promise<Reply> {
-  // First run: the marker was never written and no provider besides the built-in ones was installed.
-  const firstRun = !there(firstRunFile(env.home)) && !env.mods.mods.some((m) => m.kind === 'provider' && m.source === 'user');
-  // The pack line of the first-run screen: the mods of the default pack, and which of them cannot be switched off.
-  const pack = env.mods.mods.filter((m) => m.pack).map((m) => ({ id: m.id, label: typeof (m.manifest as { label?: unknown } | undefined)?.label === 'string' ? (m.manifest as { label: string }).label : m.id, enabled: m.enabled, required: m.required === true }));
-  return { status: 200, body: { mods: env.mods.mods.map((m) => summary(env, m)), firstRun, chooser: await chooser(env, firstRun), pack, problems: env.mods.problems, secretsPath: secretsFile(env.home), kinds: kindsInOrder().map((k) => ({ id: k.id, label: k.label })) } };
+export function listMods(env: ModEnv): Reply {
+  // The welcome shows on a first run: the marker was never written (`POST /api/mods/first-run/done` writes it). No provider test here.
+  const firstRun = !there(firstRunFile(env.home));
+  return { status: 200, body: { mods: env.mods.mods.map((m) => summary(env, m)), firstRun, chooser: chooser(env), problems: env.mods.problems, secretsPath: secretsFile(env.home), kinds: kindsInOrder().map((k) => ({ id: k.id, label: k.label })) } };
 }
-
 // ---- POST /api/mods/first-run/done
 
 /** Writes the first-run marker and makes the mods folder (empty) when it is not there. Safe to repeat. */
@@ -429,7 +426,7 @@ function markFirstRunDone(home: string) {
   writeWhole(home, firstRunFile(home), '');
 }
 
-/** "Skip" of the first-run screen: the chooser is not shown again, and nothing is installed. */
+/** "Not now" or Start of the welcome: the welcome is not shown as a first run again, and nothing is installed. */
 export function firstRunDone(env: ModEnv): Promise<Reply> {
   return serial(env.home, () => {
     try {
@@ -443,34 +440,71 @@ export function firstRunDone(env: ModEnv): Promise<Reply> {
 
 // ---- POST /api/mods/install
 
+/** Add. What a mod requires is added first (one reload if any was), then each id: a removed mod comes back, a catalog one is copied. At most two reloads. */
 export function installMods(env: ModEnv, ids: unknown): Promise<Reply> {
-  if (!Array.isArray(ids) || !ids.length || ids.length > 50 || !ids.every((i) => typeof i === 'string')) return Promise.resolve(fail(400, 'ids must be a list of provider ids.'));
-  if (!catalogIds(env).length) return Promise.resolve(fail(404, 'This copy of Reins has no catalog of providers to install from.'));
+  if (!Array.isArray(ids) || !ids.length || ids.length > 50 || !ids.every((i) => typeof i === 'string')) return Promise.resolve(fail(400, 'ids must be a list of mod ids.'));
   return serial(env.home, async () => {
     const results: Array<{ id: string; ok: boolean; error?: string }> = [];
-    for (const id of [...new Set(ids as string[])]) {
-      const no = (error: string) => results.push({ id: cap(id, 40), ok: false, error });
-      if (!isModId(id)) { no(`${show(id)} is not a valid provider id.`); continue; }
-      if (env.mods.mods.some((m) => m.id === id && m.source === 'bundled')) { no('is built in and always available.'); continue; }
-      if (exists(env, id)) { no('is already installed. Use Re-install to replace your copy.'); continue; }
+    const no = (id: string, error: string) => results.push({ id: cap(id, 40), ok: false, error });
+    const wanted = [...new Set(ids as string[])];
+    const refused = new Map<string, string>(); // an id that cannot go on, with why: said in its own place in the list
+    const back = new Set<string>(); // added back as a requirement, before its own turn
+    // 1. What each id requires and Reins has switched off or lost: taken off the list, one result line each.
+    const off = readDisabled(env.home);
+    for (const id of wanted) {
+      if (!isModId(id)) continue;
+      const mod = entry(env, id);
+      if (mod?.enabled) continue;
+      for (const need of requiresOf(mod ? mod.manifest : readCatalog(env, id))) {
+        const have = entry(env, need);
+        if (have?.enabled || back.has(need)) continue;
+        if (!have) { refused.set(id, `needs ${id$(need)}, which Reins does not have. Nothing was added.`); break; }
+        off.delete(need);
+        back.add(need);
+      }
+    }
+    if (back.size) {
+      try {
+        writeOff(env.home, off);
+      } catch {
+        return fail(409, 'The change could not be saved. Nothing was added.');
+      }
+      for (const need of back) if (!wanted.includes(need)) results.push({ id: need, ok: true });
+      try { await env.mods.reload?.(); } catch { /* the last reload says it */ }
+    }
+    // 2. Each id, checked against what is loaded now.
+    for (const id of wanted) {
+      if (!isModId(id)) { no(id, `${show(id)} is not a valid mod id.`); continue; }
+      if (refused.has(id)) { no(id, refused.get(id)!); continue; }
+      const mod = entry(env, id);
+      if (back.has(id)) { results.push({ id, ok: true }); continue; }
+      if (mod) {
+        if (mod.enabled) { no(id, 'is already installed.'); continue; }
+        try {
+          const now = readDisabled(env.home);
+          now.delete(id);
+          writeOff(env.home, now);
+          results.push({ id, ok: true });
+        } catch {
+          no(id, 'could not be added. Nothing was changed.');
+        }
+        continue;
+      }
+      if (there(path.join(modsDir(env.home), id))) { no(id, 'is already installed. Use Re-install to replace your copy.'); continue; }
       const raw = readCatalog(env, id);
-      if (!raw) { no('is not in the catalog.'); continue; }
+      if (!raw) { no(id, 'is not in the catalog.'); continue; }
       const problems = problemsOf(env, raw, id);
-      if (problems.length) { no(problems.join(' ')); continue; }
+      if (problems.length) { no(id, problems.join(' ')); continue; }
       try {
         putFolder(env.home, id, fs.readFileSync(path.join(env.catalogDir, id, 'mod.json'), 'utf8'));
         results.push({ id, ok: true });
       } catch {
-        no('could not be written. Nothing was added.');
+        no(id, 'could not be written. Nothing was added.');
       }
-    }
-    if (results.some((r) => r.ok)) {
-      try { markFirstRunDone(env.home); } catch { /* the installed provider already ends the first run */ }
     }
     return reloaded(env, { results });
   });
 }
-
 // ---- POST /api/mods/custom
 
 const CUSTOM = new Set(['id', 'label', 'description', 'baseUrl', 'modelsUrl', 'protocol', 'defaultModel', 'auth', 'models', 'price', 'efforts', 'defaultEffort', 'key']);
@@ -544,7 +578,7 @@ export function editMod(env: ModEnv, id: unknown, b: Record<string, unknown>): P
   return serial(env.home, async () => {
     const mod = entry(env, id);
     if (!mod) return fail(404, `No mod ${id$(id)} is installed.`);
-    if (mod.source === 'bundled') return fail(409, `${id$(id)} is built in and cannot be edited. Disable it, or add your own endpoint.`);
+    if (mod.source === 'bundled') return fail(409, `${id$(id)} is built in and cannot be edited. Remove it, or add your own endpoint.`);
     if (mod.kind !== 'provider') return fail(409, `${id$(id)} is not a provider, so it cannot be edited here.`);
     const dir = folderOf(env.home, id);
     let current: unknown;
@@ -569,34 +603,38 @@ export function editMod(env: ModEnv, id: unknown, b: Record<string, unknown>): P
   });
 }
 
-// ---- POST /api/mods/:id/enable|disable
-
-export function setEnabled(env: ModEnv, id: unknown, on: boolean): Promise<Reply> {
-  if (!isModId(id)) return Promise.resolve(fail(400, 'That is not a valid mod id.'));
-  return serial(env.home, async () => {
-    const mod = entry(env, id);
-    if (!mod) return fail(404, `No mod ${id$(id)} is installed.`);
-    if (!on && mod.required) return fail(409, `${id$(id)} is required: Reins cannot run without it, so it cannot be switched off. You can customize it instead.`);
-    const off = readDisabled(env.home);
-    if (on) off.delete(id);
-    else off.add(id);
-    try {
-      writeWhole(env.home, disabledFile(env.home), JSON.stringify([...off].sort(), null, 2) + '\n');
-    } catch {
-      return fail(409, 'The setting could not be saved.');
-    }
-    return reloaded(env, { id, enabled: on });
-  });
-}
-
 // ---- DELETE /api/mods/:id
 
+/** The labels of the installed mods that require `id` (a protocol a provider uses). */
+const neededBy = (env: ModEnv, id: string) => env.mods.mods.filter((m) => m.enabled && m.id !== id && requiresOf(m.manifest).includes(id)).map(labelOf);
+
+/**
+ * Remove. A copy of a built-in: the copy goes, the built-in is back. A required mod, or one an installed mod requires: refused. A shipped mod keeps its files
+ * in the app and goes on the off list (its key or login stays). A mod of the user's folder is deleted.
+ */
 export function removeMod(env: ModEnv, id: unknown): Promise<Reply> {
   if (!isModId(id)) return Promise.resolve(fail(400, 'That is not a valid mod id.'));
   return serial(env.home, async () => {
     const mod = entry(env, id);
     if (!mod) return fail(404, `No mod ${id$(id)} is installed.`);
-    if (mod.source === 'bundled') return fail(409, `${id$(id)} is built in and cannot be removed. You can disable it.`);
+    const shipped = mod.source === 'bundled';
+    if (shipped && !mod.enabled) return fail(404, `No mod ${id$(id)} is installed.`);
+    if (mod.replaces !== 'bundled') {
+      if (mod.required && shipped) return fail(409, `${id$(id)} is required: Reins cannot run without it, so it cannot be removed.`);
+      const users = neededBy(env, id);
+      if (users.length) return fail(409, `${id$(id)} is needed by ${users.join(', ')}. Remove that first.`);
+    }
+    const off = readDisabled(env.home);
+    if (shipped) {
+      off.add(id);
+      try {
+        writeOff(env.home, off);
+      } catch {
+        return fail(409, `${id$(id)} could not be removed.`);
+      }
+      env.consent.revoke(id);
+      return reloaded(env, { id });
+    }
     const dir = path.join(modsDir(env.home), id);
     try {
       // A link is unlinked, never followed: what it points at is not ours to delete.
@@ -605,15 +643,13 @@ export function removeMod(env: ModEnv, id: unknown): Promise<Reply> {
       return fail(409, `${id$(id)} could not be removed.`);
     }
     // The key (secrets file) stays: a later install of the same id finds it again. The yes answers go with the mod, so a later install asks again.
-    // The on/off mark goes with the mod.
+    // The off mark goes with the mod.
     env.consent.revoke(id);
     setTrust(env.home, id, undefined); // trust goes with the mod: the same files imported again ask again
-    const off = readDisabled(env.home);
-    if (off.delete(id)) writeWhole(env.home, disabledFile(env.home), JSON.stringify([...off].sort(), null, 2) + '\n');
+    if (off.delete(id)) writeOff(env.home, off);
     return reloaded(env, { id });
   });
 }
-
 // ---- POST /api/mods/:id/trust
 
 /**
@@ -1014,6 +1050,7 @@ function checkImport(env: ModEnv, input: unknown): Checked {
   if (holdsDeep(env, raw)) return { reply: fail(400, KEY_IN_MOD) };
   if (!isModId(raw.id)) return { reply: refusal(['The id must be lowercase letters, digits and dashes, start with a letter or digit, be at most 40 long, and not be a name Windows reserves.']) };
   const id = raw.id;
+  if (readDisabled(env.home).has(id)) return { reply: fail(409, `${id$(id)} is removed. Add it back first.`) };
   const problems = [
     ...validateMod(raw, { folder: id, source: 'user' }, id, bundledKinds(env.mods), env.mods.registry, bundledViews(env.mods)),
     ...addressProblems(raw, id),
@@ -1105,7 +1142,7 @@ function stagedMatches(stage: string, files: FileBytes[]): boolean {
   });
 }
 
-/** One mod placed in the home. `undo` takes all of it back (folder, old copy, trust line, on/off mark) and `commit` makes it final; both return lines for what could not be done. */
+/** One mod placed in the home. `undo` takes all of it back (folder, old copy, trust line) and `commit` makes it final; both return lines for what could not be done. */
 interface Placed {
   had: boolean;
   undo(): string[];
@@ -1132,11 +1169,9 @@ function placeMod(env: ModEnv, got: { id: string; files: FileBytes[]; summary: I
   const old = scratch(home, `old-${id}`); // the id is in the name so a start after a crash can put the old install back (sweepScratch)
   const before = readTrust(home).get(id);
   const trustFileWas = there(trustFile(home));
-  const marked = readDisabled(home);
   let moved = false;
   let placed = false;
   let trustSet = false;
-  let markCleared = false;
   let phase: 'build' | 'finish' = 'build';
   const undo = (): string[] => {
     const stuck: string[] = [];
@@ -1157,9 +1192,6 @@ function placeMod(env: ModEnv, got: { id: string; files: FileBytes[]; summary: I
         if (!trustFileWas && readTrust(home).size === 0) fs.rmSync(trustFile(home), { force: true }); // no trust file before, none now
       } catch { stuck.push('the trust line could not be put back'); }
     }
-    if (markCleared) {
-      try { writeWhole(home, disabledFile(home), JSON.stringify([...marked].sort(), null, 2) + '\n'); markCleared = false; } catch { stuck.push('the on/off mark could not be put back'); }
-    }
     return stuck;
   };
   // Order: build and check the new folder, move the old one aside, move the new one in, and only THEN the trust line and the other
@@ -1175,12 +1207,6 @@ function placeMod(env: ModEnv, got: { id: string; files: FileBytes[]; summary: I
     placed = true;
     phase = 'finish';
     if (summary.hasCode && trust) { setTrust(home, id, summary.hash); trustSet = true; }
-    if (!had && marked.has(id)) {
-      const off = new Set(marked);
-      off.delete(id);
-      writeWhole(home, disabledFile(home), JSON.stringify([...off].sort(), null, 2) + '\n');
-      markCleared = true;
-    }
     env.consent.revoke(id); // a new manifest asks again, as Re-install does
   } catch {
     const stuck = undo();

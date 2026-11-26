@@ -304,7 +304,7 @@ describe('code mods: trust by hash', () => {
     expect(fs.existsSync(path.join(w.dir, 'mod-cache', hash, 'index.js'))).toBe(true);
     // more reloads (another mod arrives) do not run it again
     await imp(w, provFile('acme'));
-    await w.call('POST', '/api/mods/acme/disable');
+    await w.call('DELETE', '/api/mods/acme');
     expect(ran(w)).toHaveLength(1);
     expect((await w.mod('wire'))).toMatchObject({ trust: 'trusted', problems: [] });
   });
@@ -371,8 +371,8 @@ describe('code mods: trust by hash', () => {
     expect(ran(w)).toHaveLength(1);
     // and a trust line written by hand for another id's hash does not help either
     fs.writeFileSync(path.join(w.dir, 'mod-trust.json'), JSON.stringify({ one: hashOf(one) }));
-    await w.call('POST', '/api/mods/two/disable');
-    await w.call('POST', '/api/mods/two/enable');
+    fs.writeFileSync(path.join(w.dir, 'disabled-mods.json'), '["two"]'); // removed (an old home's off list), then added back
+    await w.call('POST', '/api/mods/install', { body: { ids: ['two'] } });
     expect((await w.mod('two'))!.trust).toBe('needs-trust');
   });
 
@@ -769,27 +769,15 @@ describe('the work after the folder is in place is part of the import', () => {
     expect(scratchLeft(w)).toEqual([]);
   });
 
-  it('a failure saving the on/off state rolls a fresh install back and leaves the mark as it was', async () => {
+  it('an id on the off list (removed) is refused: Add it back first, and nothing is written', async () => {
     const w = await boot({ prep: (dir) => fs.writeFileSync(path.join(dir, 'disabled-mods.json'), '["acme"]') });
-    const spy = wrap('renameSync', (a) => { if (String(a[1]).endsWith('disabled-mods.json')) throw new Error('disk full'); return undefined; });
     const r = await imp(w, provFile('acme'));
-    spy.mockRestore();
-    expect([r.status, r.json.error]).toEqual([500, expect.stringContaining('Nothing was changed')]);
+    expect([r.status, r.json.error]).toEqual([409, '`acme` is removed. Add it back first.']);
+    expect((await preview(w, provFile('acme'))).status).toBe(409);
     expect(fs.existsSync(folder(w, 'acme'))).toBe(false);
     expect(JSON.parse(fs.readFileSync(path.join(w.dir, 'disabled-mods.json'), 'utf8'))).toEqual(['acme']);
     expect(scratchLeft(w)).toEqual([]);
   });
-
-  it('a failure after the mark was cleared puts the mark back too', async () => {
-    const w = await boot({ prep: (dir) => fs.writeFileSync(path.join(dir, 'disabled-mods.json'), '["acme"]') });
-    const spy = vi.spyOn(w.store, 'revokeConsent').mockImplementation(() => { throw new Error('db locked'); });
-    const r = await imp(w, provFile('acme'));
-    spy.mockRestore();
-    expect(r.status).toBe(500);
-    expect(fs.existsSync(folder(w, 'acme'))).toBe(false);
-    expect(JSON.parse(fs.readFileSync(path.join(w.dir, 'disabled-mods.json'), 'utf8'))).toEqual(['acme']);
-  });
-
   it('when the undo itself fails the answer says what is left, without the home path', async () => {
     const w = await boot();
     await imp(w, provFile('acme', { version: '1.0.0' }));

@@ -266,7 +266,7 @@ describe('a mid-run model block that names another loop provider moves the sessi
 describe('a provider that is not installed (spec 9.4)', () => {
   it('a reply is refused with 409 and the words; the log still reads', async () => {
     const r = await A().post('/api/sessions/gone1/message', { text: 'hello' });
-    expect([r.status, r.json.error]).toEqual([409, 'This session uses zz, which is not installed. Install it in Settings > Providers, or start a new session.']);
+    expect([r.status, r.json.error]).toEqual([409, 'This session uses zz, which is not installed. Add it in Settings > Mods, or start a new session.']);
     const log = await A().get('/api/sessions/gone1/log');
     expect(log.status).toBe(200);
     expect(JSON.stringify(log.json.rows)).toContain('an earlier question');
@@ -293,10 +293,10 @@ describe('a provider that is not installed (spec 9.4)', () => {
   it('a card, compress and resume are refused the same way, and the header does not switch it', async () => {
     for (const [route, body] of [['card', { kind: 'steer', text: 'x' }], ['compress', {}], ['resume', { runId: 'r' }]] as const) {
       const r = await A().post(`/api/sessions/gone1/${route}`, body);
-      expect([route, r.status, r.json.error]).toEqual([route, 409, 'This session uses zz, which is not installed. Install it in Settings > Providers, or start a new session.']);
+      expect([route, r.status, r.json.error]).toEqual([route, 409, 'This session uses zz, which is not installed. Add it in Settings > Mods, or start a new session.']);
     }
     const s = await settings('gone1', { model: 'p:m' });
-    expect([s.status, s.json.error]).toEqual([409, 'This session uses zz, which is not installed. Install it in Settings > Providers, or start a new session.']);
+    expect([s.status, s.json.error]).toEqual([409, 'This session uses zz, which is not installed. Add it in Settings > Mods, or start a new session.']);
     expect(row('gone1').engine).toBe('zz');
   });
 
@@ -305,7 +305,7 @@ describe('a provider that is not installed (spec 9.4)', () => {
     const s = await state();
     const of = (id: string) => s.sessions.find((x) => x.id === id)!;
     expect(of(ok).provider).toEqual({ status: 'ok' });
-    expect(of('gone1').provider).toEqual({ status: 'missing', words: 'This session uses zz, which is not installed. Install it in Settings > Providers, or start a new session.' });
+    expect(of('gone1').provider).toEqual({ status: 'missing', words: 'This session uses zz, which is not installed. Add it in Settings > Mods, or start a new session.' });
     expect(of('old1').provider).toEqual({ status: 'gone', words: 'This session uses claude, which no longer exists. Start a new session.' });
     expect(of(ok).composite).toBe('p:m');
     expect(of('gone1').composite).toBe('zz:zm');

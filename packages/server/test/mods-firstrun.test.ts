@@ -1,6 +1,6 @@
-// Milestone P, Task 24 (spec 7.3): the two server pieces of the first-run screen. `POST /api/mods/first-run/done` (Skip, and a first install)
-// and the `local` flag of a chooser entry (a local program that answers a plain GET of its model list within a second). A real server over HTTP on
-// a temp Reins folder, a temp catalog, the fake provider server. No network, no key.
+// Milestone P, Task 24 (spec 7.3): the first-run marker. `POST /api/mods/first-run/done` (Start or Not now of the welcome)
+// and the list that asks no local program (W22: the `local` probe is gone). A real server over HTTP on a temp Reins folder, a temp catalog,
+// the fake provider server. No network, no key.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -27,7 +27,7 @@ const keyless = (id: string, baseUrl: string, over: Record<string, unknown> = {}
 interface World {
   root: string; dir: string; mods: Mods; store: Store; srv: Server;
   call: (method: string, url: string, o?: { body?: unknown; auth?: boolean; headers?: Record<string, string> }) => Promise<{ status: number; json: any }>;
-  list: () => Promise<{ firstRun: boolean; chooser: Array<{ id: string; local: boolean }> }>;
+  list: () => Promise<{ firstRun: boolean; chooser: Array<{ id: string }> }>;
 }
 const worlds: World[] = [];
 const closers: Array<() => unknown> = [];
@@ -87,7 +87,6 @@ async function boot(catalog: Record<string, unknown>, o: { prep?: (dir: string) 
   return w;
 }
 
-const flagsOf = async (w: World) => Object.fromEntries((await w.list()).chooser.map((c) => [c.id, c.local]));
 /** A fetch that records the address of every call and then does the real thing. */
 function spyFetch(): string[] {
   const real = globalThis.fetch;
@@ -126,104 +125,41 @@ describe('POST /api/mods/first-run/done', () => {
     expect(fs.existsSync(path.join(w.dir, 'first-run-done'))).toBe(false);
   });
 
-  it('an install that put a provider in also writes the marker; one that put none in does not', async () => {
+  it('an install does not write the marker, whatever it put in', async () => {
     const w = await boot({ alpha: prov('alpha') });
     const no = await w.call('POST', '/api/mods/install', { body: { ids: ['nope'] } });
     expect(no.json.results).toEqual([{ id: 'nope', ok: false, error: 'is not in the catalog.' }]);
-    expect(fs.existsSync(path.join(w.dir, 'first-run-done'))).toBe(false);
     expect((await w.call('POST', '/api/mods/install', { body: { ids: ['alpha'] } })).json.results).toEqual([{ id: 'alpha', ok: true }]);
-    expect(fs.existsSync(path.join(w.dir, 'first-run-done'))).toBe(true);
+    expect(fs.existsSync(path.join(w.dir, 'first-run-done'))).toBe(false);
+    expect((await w.list()).firstRun).toBe(true);
+  });
+
+  it('firstRun is the marker alone: true on a fresh home that has a provider ready, false once the marker is written', async () => {
+    const fake = await startFakeProvider();
+    closers.push(() => fake.close());
+    const w = await boot({}, { prep: (dir) => {
+      fs.mkdirSync(path.join(dir, 'mods', 'up'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'mods', 'up', 'mod.json'), JSON.stringify(keyless('up', `${fake.url}/v1`)));
+    } });
+    const state = (await w.call('GET', '/api/state')).json as { providers: Array<{ id: string }> };
+    expect(state.providers.map((p) => p.id)).toContain('up');
+    expect((await w.list()).firstRun).toBe(true);
+    await w.call('POST', '/api/mods/first-run/done');
     expect((await w.list()).firstRun).toBe(false);
   });
 });
 
-describe('the local flag of a chooser entry', () => {
-  it('is true for a keyless entry on a local address that answers 2xx, false for a closed port, a key, a status or a redirect', async () => {
+describe('the list asks no local program', () => {
+  it('a keyless catalog entry on a local address is listed with no `local` flag, and the list sends it no request', async () => {
     const fake = await startFakeProvider();
     closers.push(() => fake.close());
-    const other = await startFakeProvider();
-    closers.push(() => other.close());
-    const closed = await startFakeProvider();
-    const closedUrl = closed.url;
-    await closed.close();
-    const w = await boot({
-      up: keyless('up', `${fake.url}/v1`),
-      down: keyless('down', `${closedUrl}/v1`),
-      keyed: prov('keyed', { baseUrl: `${fake.url}/v1` }),
-      own: keyless('own', `${fake.url}/v1`, { modelsUrl: `${fake.url}/v1/models` }),
-    });
-    expect(await flagsOf(w)).toEqual({ up: true, down: false, keyed: false, own: true });
-    // the probe is one plain GET: the default headers only, no key, no cookie, no body
-    const asked = fake.requests.filter((r) => r.path === '/v1/models');
-    expect(asked).toHaveLength(2);
-    for (const r of asked) {
-      expect(Object.keys(r.headers).filter((h) => /^(authorization|cookie|x-api-key|content-type|content-length)$/i.test(h))).toEqual([]);
-      expect(r.body).toBeUndefined();
-    }
-    // a failing status is false
-    fake.list.status = 503;
-    expect(await flagsOf(w)).toMatchObject({ up: false, own: false });
-    // a redirect is refused, not followed
-    fake.list.status = undefined;
-    fake.list.redirectTo = `${other.url}/v1/models`;
-    expect(await flagsOf(w)).toMatchObject({ up: false });
-    expect(other.requests).toEqual([]);
-  });
-
-  it('is only asked on the first run: once it is done the list makes no request to a local address', async () => {
-    const fake = await startFakeProvider();
-    closers.push(() => fake.close());
+    const seen = spyFetch();
     const w = await boot({ up: keyless('up', `${fake.url}/v1`) });
-    expect(await flagsOf(w)).toEqual({ up: true });
-    const before = fake.requests.length;
-    await w.call('POST', '/api/mods/first-run/done');
-    expect(await flagsOf(w)).toEqual({ up: false });
-    expect(fake.requests.length).toBe(before);
+    const l = await w.list();
+    expect(l.chooser.map((c) => c.id)).toEqual(['up']);
+    expect(l.chooser[0]).not.toHaveProperty('local');
+    expect((await w.call('GET', '/api/mods?local=1')).json.chooser[0]).not.toHaveProperty('local');
+    expect(seen.filter((u) => u.startsWith(fake.url))).toEqual([]);
+    expect(fake.requests).toEqual([]);
   });
-
-  it('never sends a request to an address that is not local', async () => {
-    const fake = await startFakeProvider();
-    closers.push(() => fake.close());
-    const seen = spyFetch();
-    const w = await boot({
-      far: keyless('far', 'http://models.far-away.test/v1'),
-      lan: keyless('lan', 'http://192.168.1.5:11434/v1'),
-      near: keyless('near', `${fake.url}/v1`),
-    });
-    expect(await flagsOf(w)).toEqual({ far: false, lan: false, near: true });
-    expect(seen.filter((u) => !u.startsWith(fake.url))).toEqual([]);
-    expect(seen.filter((u) => u.startsWith(fake.url))).toEqual([`${fake.url}/v1/models`]);
-    expect(fake.requests.map((r) => r.path)).toEqual(['/v1/models']);
-  });
-
-  it('asks every loopback spelling and nothing that only looks like one', async () => {
-    const seen = spyFetch();
-    const w = await boot({
-      v6: keyless('v6', 'http://[::1]:9/v1'),
-      v4: keyless('v4', 'http://127.0.0.2:9/v1'),
-      name: keyless('name', 'http://localhost:9/v1'),
-      lookalike: keyless('lookalike', 'http://127.0.0.1.example.test:9/v1'),
-      any: keyless('any', 'http://0.0.0.0:9/v1'),
-      userinfo: keyless('userinfo', 'http://user:pw@127.0.0.1:9/v1'),
-    });
-    const flags = await flagsOf(w);
-    expect(Object.values(flags).every((v) => v === false)).toBe(true);
-    expect(seen.filter((u) => u.includes(':9/')).sort()).toEqual(['http://127.0.0.2:9/v1/models', 'http://[::1]:9/v1/models', 'http://localhost:9/v1/models']);
-  });
-
-  it('waits at most a second for a slow program, all entries together, and after an install (the first run is over) nothing is asked', async () => {
-    const slow = await startFakeProvider();
-    closers.push(() => slow.close());
-    slow.list.hangMs = 4000;
-    const w = await boot({
-      s1: keyless('s1', `${slow.url}/v1`), s2: keyless('s2', `${slow.url}/v1`), s3: keyless('s3', `${slow.url}/v1`), s4: keyless('s4', `${slow.url}/v1`),
-    });
-    const t0 = Date.now();
-    expect(await flagsOf(w)).toEqual({ s1: false, s2: false, s3: false, s4: false });
-    expect(Date.now() - t0).toBeLessThan(2500);
-    await w.call('POST', '/api/mods/install', { body: { ids: ['s1'] } });
-    const before = slow.requests.length;
-    expect(Object.keys(await flagsOf(w))).toEqual(['s2', 's3', 's4']);
-    expect(slow.requests.length - before).toBe(0);
-  }, 30_000);
 });
