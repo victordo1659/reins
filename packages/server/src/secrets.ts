@@ -77,14 +77,22 @@ export function clearKey(home: string, providerId: string) {
   if (secrets.delete(providerId)) writeSecrets(home, secrets);
 }
 
-/** The folder a login file moves to: the value of its `dirEnv`, found the way the OS finds it; for a login made in Reins, its folder in `home`. */
-const loginDir = (l: LoginSpec, env: NodeJS.ProcessEnv, platform: string, home: string | undefined): string | undefined =>
-  isOwn(l) ? (home ? ownDir(home) : undefined) : (l.dirEnv ? envGet(env, l.dirEnv, platform)?.trim() : undefined) || undefined;
+/** The folder a login file moves to: the value of its `dirEnv`, found the way the OS finds it; for a login made in Reins, its folder in `home`.
+ * A `~` path is under the home of `env` (not the process's own): an env with no home (a test's `{}`) reads no file of the machine. Null: no such file. */
+const loginDir = (l: LoginSpec, env: NodeJS.ProcessEnv, platform: string, home: string | undefined): string | undefined | null => {
+  if (isOwn(l)) return home ? ownDir(home) : undefined;
+  const moved = l.dirEnv ? envGet(env, l.dirEnv, platform)?.trim() : undefined;
+  if (moved) return moved;
+  if (!l.path.startsWith('~')) return undefined;
+  const envHome = (envGet(env, platform === 'win32' ? 'USERPROFILE' : 'HOME', platform) ?? envGet(env, 'HOME', platform))?.trim();
+  return envHome ? path.join(envHome, path.dirname(l.path.slice(2))) : null;
+};
 
 interface Entry { l: LoginSpec; dir: string | undefined }
 /** The login files of a manifest with the folder each is read from; the ones made in Reins first. With no `home` those are left out: a relative path is never read from the cwd. */
 const entriesOf = (login: LoginSpec | LoginSpec[] | undefined, env: NodeJS.ProcessEnv, platform: string, home: string | undefined): Entry[] => {
-  const all = [login ?? []].flat().filter((l) => !isOwn(l) || home).map((l) => ({ l, dir: loginDir(l, env, platform, home) }));
+  const all = [login ?? []].flat().filter((l) => !isOwn(l) || home).map((l) => ({ l, dir: loginDir(l, env, platform, home) }))
+    .filter((e): e is Entry => e.dir !== null);
   return [...all.filter((e) => e.l.authorize), ...all.filter((e) => !e.l.authorize)];
 };
 

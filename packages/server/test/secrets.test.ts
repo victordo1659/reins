@@ -123,6 +123,20 @@ describe('1. the secrets file', () => {
 describe('2. keyFor and keyStatus', () => {
   const p = { id: 'deep', auth: { style: 'bearer', keyEnv: ['A_API_KEY', 'B_API_KEY'] } };
 
+  it('a ~ login file is read under the home of the env given, and an env with no home reads none of the machine', () => {
+    const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? process.cwd(), 'reins-envhome-'));
+    try {
+      fs.mkdirSync(path.join(home, '.tool'));
+      fs.writeFileSync(path.join(home, '.tool', 'auth.json'), JSON.stringify({ t: { accessToken: 'tilde-login-token-1', refreshToken: 'tilde-refresh-1', expiresAt: Date.now() + 3_600_000 } }));
+      const q = { id: 'tilde', auth: { style: 'bearer', keyEnv: [], login: { path: '~/.tool/auth.json', at: 't' } } };
+      const env = process.platform === 'win32' ? { USERPROFILE: home } : { HOME: home };
+      expect(keyFor(q, new Map(), env)).toEqual({ kind: 'key', key: 'tilde-login-token-1', source: expect.any(String) });
+      expect(keyFor(q, new Map(), {})).toEqual({ kind: 'missing' });
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('the secrets entry first, else the first set env var; an empty one is not set', () => {
     const secrets = new Map([['deep', 'from-file-key-1']]);
     expect(keyFor(p, secrets, { A_API_KEY: 'from-env-a-key', B_API_KEY: 'from-env-b-key' })).toEqual({ kind: 'key', key: 'from-file-key-1', source: 'Reins' });
