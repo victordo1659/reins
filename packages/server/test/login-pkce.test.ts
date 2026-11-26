@@ -233,7 +233,7 @@ describe('the login routes (loginStart, loginFinish)', () => {
 });
 
 describe('reins login', () => {
-  const run = (o: { tty: boolean; fetch?: typeof fetch }) => {
+  const run = (o: { tty: boolean; fetch?: typeof fetch; id?: string }) => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const stdin = new PassThrough();
@@ -241,7 +241,7 @@ describe('reins login', () => {
     let err = '';
     stdout.on('data', (d) => { out += d; });
     stderr.on('data', (d) => { err += d; });
-    const done = main(['login'], { stdout, stderr, stdin, env: { REINS_HOME: h.home, CLAUDE_CONFIG_DIR: path.join(h.home, 'nocc') }, tty: o.tty, ...(o.fetch ? { fetch: o.fetch } : {}) });
+    const done = main(['login', ...(o.id ? [o.id] : [])], { stdout, stderr, stdin, env: { REINS_HOME: h.home, CLAUDE_CONFIG_DIR: path.join(h.home, 'nocc'), CODEX_HOME: path.join(h.home, 'nocodex') }, tty: o.tty, ...(o.fetch ? { fetch: o.fetch } : {}) });
     return { done, stdin, out: () => out, err: () => err };
   };
 
@@ -253,7 +253,7 @@ describe('reins login', () => {
 
   it('prints the address, reads the pasted code, and saves the login in the Reins folder', async () => {
     const e = endpoint(GOOD);
-    const r = run({ tty: true, fetch: e.fetchFn });
+    const r = run({ tty: true, fetch: e.fetchFn, id: 'claude-sub' });
     let url = '';
     for (let i = 0; i < 200 && !url; i++) {
       url = /https:\/\/\S*authorize\S*/.exec(r.out())?.[0] ?? '';
@@ -267,7 +267,38 @@ describe('reins login', () => {
     expect(saved.claudeAiOauth).toMatchObject({ accessToken: 'new-acc-0002', refreshToken: 'new-ref-0002', scopes: ['a:b', 'c:d'] });
     expect(JSON.stringify(r.out() + r.err())).not.toContain('new-acc-0002');
   });
-});
+
+  it('with several providers that can log in and no id, it prints their ids and exits 1', async () => {
+    const r = run({ tty: true });
+    expect(await r.done).toBe(1);
+    expect(r.err() + r.out()).toMatch(/claude-sub[\s\S]*chatgpt-sub|chatgpt-sub[\s\S]*claude-sub/);
+    expect(r.out()).not.toContain('authorize');
+  });
+
+  it('an id that cannot log in exits 1 and names the ones that can', async () => {
+    const r = run({ tty: true, id: 'no-such' });
+    expect(await r.done).toBe(1);
+    expect(r.err()).toContain('chatgpt-sub');
+  });
+
+  it('reins login chatgpt-sub prints the ChatGPT address and takes the pasted address of the page that did not load', async () => {
+    const e = endpoint(GOOD);
+    const r = run({ tty: true, fetch: e.fetchFn, id: 'chatgpt-sub' });
+    let url = '';
+    for (let i = 0; i < 200 && !url; i++) {
+      url = /https:\/\/auth\.openai\.com\S*/.exec(r.out())?.[0] ?? '';
+      if (!url) await new Promise((x) => setTimeout(x, 25));
+    }
+    expect(url).toContain('/oauth/authorize');
+    expect(r.out()).toContain('Paste the code the page shows. If the page does not load, paste the address from the address bar.');
+    r.stdin.write(`http://localhost:1455/auth/callback?code=the-code&state=${new URL(url).searchParams.get('state')}\n`);
+    expect(await r.done).toBe(0);
+    expect(r.out()).toContain('Logged in to ChatGPT.');
+    expect(new URLSearchParams(String(e.calls[0]!.init.body)).get('code')).toBe('the-code');
+    const saved = JSON.parse(fs.readFileSync(path.join(h.home, '.reins', 'logins', 'chatgpt-sub.json'), 'utf8'));
+    expect(saved.tokens).toMatchObject({ access_token: 'new-acc-0002', refresh_token: 'new-ref-0002' });
+    expect(JSON.stringify(r.out() + r.err())).not.toContain('new-acc-0002');
+  });});
 
 describe('W21: a pasted address, the form exchange, another file shape', () => {
   const codex = (): LoginSpec => own({
