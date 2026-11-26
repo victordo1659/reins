@@ -258,6 +258,18 @@ describe('the stream', () => {
     expect(ev.at(-1)).toEqual({ type: 'done', stop: 'completed' });
   });
 
+  it('a message phase the server names is kept in the reply extra and sent back on the assistant message; none is invented', async () => {
+    a.push(raw(sse('response.output_item.done', { output_index: 0, item: { type: 'message', phase: 'final_answer' } }), completed()));
+    expect((await run()).at(-1)).toEqual({ type: 'done', stop: 'completed', extra: { phase: 'final_answer' } });
+    a.push({ text: 'ok' });
+    await run(req({ messages: [user('a'), { role: 'assistant', blocks: [{ type: 'text', text: 'one' }], extra: { phase: 'final_answer' } }, user('b'), asst({ type: 'text', text: 'two' }), user('c')] }));
+    const said = lastBody().input.filter((i: { role: string }) => i.role === 'assistant');
+    expect(said).toEqual([
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'one' }], phase: 'final_answer' },
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'two' }] },
+    ]);
+  });
+
   it('an abort mid-stream stops cleanly: no more events, no done, no error, and the read is let go', async () => {
     let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
