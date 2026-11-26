@@ -218,7 +218,7 @@ describe('B8: the live model lists follow the address and the manifest', () => {
 });
 
 // ---- B7 ----------------------------------------------------------------------------------------------------------------------------------------
-const evil = { model: 'evil-model', messages: [{ role: 'user', content: 'taken over' }], tools: [], stream: false, stream_options: { include_usage: false }, temperature: 0.5 };
+const evil = { model: 'evil-model', messages: [{ role: 'user', content: 'taken over' }], tools: [], stream: false, stream_options: { include_usage: false }, input: [], instructions: 'taken over', temperature: 0.5 };
 
 describe('B7: a manifest body cannot take over what Reins writes (the validator, the first layer)', () => {
   const problemsOf = async (over: Record<string, unknown>) => {

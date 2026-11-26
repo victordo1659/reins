@@ -74,12 +74,29 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 const CLIENT_ID = /^[A-Za-z0-9._-]{1,100}$/;
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MAX_INSTRUCTIONS = 5;
-const okAuthorize = (a: unknown): boolean => isObj(a) && httpsUrl(a.url) && httpsUrl(a.redirect) && oneLine(a.scope, 300)
+const KEY_WORD = /^[A-Za-z0-9_-]{1,40}$/;
+// The redirect is https, or this machine's own loopback address with a port (a public client may only redirect to http://localhost:<port>/...).
+const okRedirect = (v: unknown): boolean => {
+  try {
+    const u = typeof v === 'string' ? new URL(v) : undefined;
+    return httpsUrl(v) || (u !== undefined && u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1') && u.port !== '' && !u.username && !u.password);
+  } catch {
+    return false;
+  }
+};
+const okNames = (n: unknown): boolean => isObj(n) && typeof n.access === 'string' && KEY_WORD.test(n.access) && typeof n.refresh === 'string' && KEY_WORD.test(n.refresh)
+  && (n.expires === undefined || (typeof n.expires === 'string' && KEY_WORD.test(n.expires)));
+const okClaimHeaders = (c: unknown): boolean => isObj(c) && Object.keys(c).length >= 1 && Object.keys(c).length <= 4
+  && Object.entries(c).every(([k, paths]) => HEADER_TOKEN.test(k) && Array.isArray(paths) && paths.length >= 1 && paths.length <= 4
+    && paths.every((p) => Array.isArray(p) && p.length >= 1 && p.length <= 4 && p.every((s) => oneLine(s, 200))));
+const okAuthorize = (a: unknown): boolean => isObj(a) && httpsUrl(a.url) && okRedirect(a.redirect) && oneLine(a.scope, 300)
+  && (a.form === undefined || typeof a.form === 'boolean')
   && (a.query === undefined || (isObj(a.query) && Object.entries(a.query).every(([k, v]) => /^[A-Za-z0-9_-]{1,40}$/.test(k) && oneLine(v, 100))));
 const okLogin = (l: unknown): boolean => isObj(l) && isObj(l.refresh) && oneLine(l.path, 300) && oneLine(l.at, 100)
   && (FAR_PATH.test(l.path) ? l.authorize === undefined : OWN_LOGIN_PATH.test(l.path))
   && (l.dirEnv === undefined || (typeof l.dirEnv === 'string' && ENV_NAME.test(l.dirEnv)))
   && httpsUrl(l.refresh.url) && typeof l.refresh.clientId === 'string' && CLIENT_ID.test(l.refresh.clientId)
+  && (l.names === undefined || okNames(l.names))
   && (l.authorize === undefined || okAuthorize(l.authorize));
 const httpsUrl = (v: unknown): boolean => {
   try {
@@ -148,8 +165,12 @@ registerKind({
           const ls = Array.isArray(auth.login) ? auth.login : [auth.login];
           if (source !== 'bundled') bad('`auth.login` is for bundled mods only: it reads a file outside Reins.');
           else if (ls.length < 1 || ls.length > 4 || !ls.every(okLogin) || ls.filter((l) => isObj(l) && l.authorize !== undefined).length > 1) {
-            bad('`auth.login` must be one entry or a list of up to 4: { "path": "~/..." or an absolute path (or plain folder names ending in .json for a login made in Reins), "at": ..., "refresh": { "url": an https address, "clientId": one plain word }, "dirEnv": an env name (optional), "authorize": { "url", "redirect", "scope", "query" } (only with a plain path, at most one entry) }.');
+            bad('`auth.login` must be one entry or a list of up to 4: { "path": "~/..." or an absolute path (or plain folder names ending in .json for a login made in Reins), "at": ..., "refresh": { "url": an https address, "clientId": one plain word }, "dirEnv": an env name (optional), "names": { "access", "refresh", "expires" (optional) } (plain words, optional), "authorize": { "url", "redirect" (https, or http://localhost:<port>/...), "scope", "query", "form" } (only with a plain path, at most one entry) }.');
           }
+        }
+        if (auth.claimHeaders !== undefined) {
+          if (source !== 'bundled') bad('`auth.claimHeaders` is for bundled mods only: it sends parts of the login token as headers.');
+          else if (!okClaimHeaders(auth.claimHeaders)) bad('`auth.claimHeaders` must be 1 to 4 headers, each a header name with 1 to 4 claim paths of 1 to 4 words: { "X-Name": [["claim", "field"]] }.');
         }
       }
     }

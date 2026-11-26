@@ -17,7 +17,7 @@ export function LoginView({ url, code, msg, onStart, onCode, onFinish }: { url: 
       {url === undefined ? <button onClick={onStart}>Log in</button> : (
         <>
           <a href={url} target="_blank" rel="noreferrer">Open the login page</a>
-          <input aria-label="Login code" placeholder="paste the code here" value={code} onChange={(e) => onCode(e.target.value)} />
+          <input aria-label="Login code" placeholder="Paste the code the page shows. If the page does not load, paste the address from the address bar." value={code} onChange={(e) => onCode(e.target.value)} />
           <button disabled={!code.trim()} onClick={onFinish}>Finish login</button>
         </>
       )}

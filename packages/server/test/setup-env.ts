@@ -6,6 +6,7 @@ import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-no-login-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
+process.env.CODEX_HOME = dir; // the same for the ChatGPT provider's Codex login file
 delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
 process.on('exit', () => {
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* left for the OS temp cleaner */ }

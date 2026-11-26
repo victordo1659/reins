@@ -174,7 +174,9 @@ export interface LoginSpec {
   at: string;
   refresh: { url: string; clientId: string };
   /** A login made in Reins (the path is then relative, kept in the Reins folder): where the person is sent, where the page shows the code, what is asked for. */
-  authorize?: { url: string; redirect: string; scope: string; query?: Record<string, string> };
+  authorize?: { url: string; redirect: string; scope: string; query?: Record<string, string>; form?: boolean };
+  /** The names of the three fields in the file, when they are not `accessToken`, `refreshToken`, `expiresAt`. With no `expires`, the expiry is the access token's JWT `exp`. */
+  names?: { access: string; refresh: string; expires?: string };
 }
 export interface HostConfig {
   /** Tools the host answers itself through `onAgentTool` (an engine that has no MCP client). */
@@ -305,7 +307,7 @@ export interface ProviderManifest extends Manifest {
   default?: boolean;
   modelsUrl?: string;
   /** `style`: `bearer`, `header` (the header named in `header`) or `none`. */
-  auth?: { style: string; keyEnv: string[]; header?: string; login?: LoginSpec | LoginSpec[] };
+  auth?: { style: string; keyEnv: string[]; header?: string; login?: LoginSpec | LoginSpec[]; claimHeaders?: Record<string, string[][]> };
   headers?: Record<string, string>;
   /** Messages wire: sent as the first system block, before Reins' own system text. */
   systemFirst?: string;

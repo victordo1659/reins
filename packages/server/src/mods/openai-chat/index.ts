@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { parseSse } from '../../loop/sse.js';
-import type { Extra, Msg, ModelRequest, Usage, WireEvent } from '../../loop/types.js';
-import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, accumulate, count, failures, given, isObj, listModelIds, mergeBodies, setOwn, type Obj } from '../../loop/wire-util.js';
+import type { Extra, Msg, ModelRequest, WireEvent } from '../../loop/types.js';
+import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, accumulate, failures, given, isObj, listModelIds, mergeBodies, setOwn, usageOf, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
 
 const reasoningField = (p: ProviderManifest) => p.reasoning?.field ?? 'reasoning_content';
@@ -44,25 +44,6 @@ function requestBody(req: ModelRequest, p: ProviderManifest): Obj {
   if (req.tools?.length) base.tools = req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } }));
   if (p.usage?.streamOptions !== false) base.stream_options = { include_usage: true };
   return setOwn(mergeBodies(base, p, req.model, req.effort), 'stream', true);
-}
-
-/**
- * Spec 4.7: `input` is what the prompt count (`prompt_tokens`, or the `input_tokens` spelling) holds beyond the cache reads and writes.
- * `output` is `completion_tokens` or the `output_tokens` spelling. `reasoning` is informational and kept apart: billing uses `output`,
- * and not every provider's completion count is known to include it, so it is not clamped to `output`.
- */
-function usageOf(u: Obj | undefined): Usage {
-  const prompt = isObj(u?.prompt_tokens_details) ? u.prompt_tokens_details : {};
-  const completion = isObj(u?.completion_tokens_details) ? u.completion_tokens_details : {};
-  const cacheRead = count(prompt.cached_tokens) || count(u?.prompt_cache_hit_tokens) || count(u?.cache_read_input_tokens);
-  const cacheWrite = count(u?.cache_creation_input_tokens) || count(prompt.cache_write_tokens);
-  return {
-    input: Math.max(0, (count(u?.prompt_tokens) || count(u?.input_tokens)) - cacheRead - cacheWrite),
-    output: count(u?.completion_tokens) || count(u?.output_tokens),
-    cacheRead,
-    cacheWrite,
-    reasoning: count(completion.reasoning_tokens),
-  };
 }
 
 interface Call { id?: string; name: string; args: string; extra: Obj }

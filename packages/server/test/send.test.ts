@@ -867,3 +867,61 @@ describe('sendWithKey: freshen (login refresh)', () => {
     expect(a.requests).toEqual([]);
   });
 });
+
+describe('W21: headers from the key (claimHeaders)', () => {
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const jwt = (claims: Record<string, unknown>) => `${b64({ alg: 'none' })}.${b64(claims)}.sig`;
+  const AUTH = 'https://api.example.test/auth';
+  const claimHeaders = {
+    'ChatGPT-Account-ID': [[AUTH, 'account']],
+    'x-residency': [[AUTH, 'data'], [AUTH, 'compute']],
+  };
+  const withClaims = () => manifest({ auth: { style: 'bearer', keyEnv: ['P_API_KEY'], claimHeaders } });
+  const sent = async (key: string, m = withClaims(), url = chat()) => {
+    const { send } = sender({ secrets: new Map([['p', key]]) });
+    a.push({ text: '1' });
+    await send(m, url, post(url));
+    return a.requests[0]!.headers;
+  };
+
+  it('sends the account header, and the residency from the first claim that holds one', async () => {
+    const h = await sent(jwt({ [AUTH]: { account: 'acct-1', compute: 'eu' } }));
+    expect(h['chatgpt-account-id']).toBe('acct-1');
+    expect(h['x-residency']).toBe('eu');
+  });
+
+  it('the first path that holds a non-empty string wins', async () => {
+    const h = await sent(jwt({ [AUTH]: { account: 'acct-1', data: 'us', compute: 'eu' } }));
+    expect(h['x-residency']).toBe('us');
+    a.requests.length = 0;
+    const g = await sent(jwt({ [AUTH]: { account: 'acct-1', data: '', compute: 'eu' } }));
+    expect(g['x-residency']).toBe('eu');
+  });
+
+  it('no header for a missing claim, a claim that is not a string, or a key that is not a JWT', async () => {
+    const h = await sent(jwt({ [AUTH]: { account: 42 } }));
+    expect(h['chatgpt-account-id']).toBeUndefined();
+    expect(h['x-residency']).toBeUndefined();
+    a.requests.length = 0;
+    const g = await sent('sk-test-0123456789abcdef');
+    expect(g['chatgpt-account-id']).toBeUndefined();
+  });
+
+  it('no header for a value with a control character', async () => {
+    const h = await sent(jwt({ [AUTH]: { account: 'acct\nX-Evil: 1', data: 'us' } }));
+    expect(h['chatgpt-account-id']).toBeUndefined();
+    expect(h['x-evil']).toBeUndefined();
+    expect(h['x-residency']).toBe('us');
+  });
+
+  it('a manifest with no claimHeaders sends none', async () => {
+    const h = await sent(jwt({ [AUTH]: { account: 'acct-1' } }), manifest());
+    expect(h['chatgpt-account-id']).toBeUndefined();
+  });
+
+  it('nothing is sent to another origin, so the claims go nowhere else', async () => {
+    const { send } = sender({ secrets: new Map([['p', jwt({ [AUTH]: { account: 'acct-1' } })]]) });
+    await caught(send(withClaims(), `${b.url}/v1/chat/completions`, post(`${b.url}/v1/chat/completions`)));
+    expect(b.requests).toEqual([]);
+  });
+});

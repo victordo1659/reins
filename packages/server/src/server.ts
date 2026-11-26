@@ -1217,7 +1217,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (req.method === 'GET' && p === '/api/state') {
       void catalog?.refresh(); // never rejects; a no-op inside 4 hours
       // The live lists are asked for here (a keyed provider only with consent); the answer shows in the next state. Never rejects.
-      for (const pr of providers) if (deps.providers!.installed(pr.id)) void live.refresh(pr.id);
+      // A provider that works by a login (a file another app may also own) is asked only when it is the default or a session uses it: the list call sends, and may refresh, that token.
+      const used = new Set([defaultProvider()?.id, ...[...sessions.values()].map((s) => s.info().engine)]);
+      for (const pr of providers) if (deps.providers!.installed(pr.id) && (!deps.providers!.facts(pr.id)?.login || used.has(pr.id))) void live.refresh(pr.id);
       // Provider and model names come from manifests and the catalog: text a mod or a provider wrote.
       return ok(hide({ sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
     }

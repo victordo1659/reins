@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli.js';
 import { startMods } from '../src/engines.js';
 import { loginFinish, loginStart, type ModEnv } from '../src/mods/actions.js';
+import { loadMods } from '../src/mods/loader.js';
 import { beginLogin, endLogin, freshen, loginPath, readLogin } from '../src/login.js';
 import { Redactor, freshenFor, keyFor } from '../src/secrets.js';
 import { makeSend } from '../src/send.js';
@@ -232,7 +233,7 @@ describe('the login routes (loginStart, loginFinish)', () => {
 });
 
 describe('reins login', () => {
-  const run = (o: { tty: boolean; fetch?: typeof fetch }) => {
+  const run = (o: { tty: boolean; fetch?: typeof fetch; id?: string }) => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const stdin = new PassThrough();
@@ -240,7 +241,7 @@ describe('reins login', () => {
     let err = '';
     stdout.on('data', (d) => { out += d; });
     stderr.on('data', (d) => { err += d; });
-    const done = main(['login'], { stdout, stderr, stdin, env: { REINS_HOME: h.home, CLAUDE_CONFIG_DIR: path.join(h.home, 'nocc') }, tty: o.tty, ...(o.fetch ? { fetch: o.fetch } : {}) });
+    const done = main(['login', ...(o.id ? [o.id] : [])], { stdout, stderr, stdin, env: { REINS_HOME: h.home, CLAUDE_CONFIG_DIR: path.join(h.home, 'nocc'), CODEX_HOME: path.join(h.home, 'nocodex') }, tty: o.tty, ...(o.fetch ? { fetch: o.fetch } : {}) });
     return { done, stdin, out: () => out, err: () => err };
   };
 
@@ -252,7 +253,7 @@ describe('reins login', () => {
 
   it('prints the address, reads the pasted code, and saves the login in the Reins folder', async () => {
     const e = endpoint(GOOD);
-    const r = run({ tty: true, fetch: e.fetchFn });
+    const r = run({ tty: true, fetch: e.fetchFn, id: 'claude-sub' });
     let url = '';
     for (let i = 0; i < 200 && !url; i++) {
       url = /https:\/\/\S*authorize\S*/.exec(r.out())?.[0] ?? '';
@@ -265,5 +266,129 @@ describe('reins login', () => {
     const saved = JSON.parse(fs.readFileSync(path.join(h.home, '.reins', 'logins', 'claude-sub.json'), 'utf8'));
     expect(saved.claudeAiOauth).toMatchObject({ accessToken: 'new-acc-0002', refreshToken: 'new-ref-0002', scopes: ['a:b', 'c:d'] });
     expect(JSON.stringify(r.out() + r.err())).not.toContain('new-acc-0002');
+  });
+
+  it('with several providers that can log in and no id, it prints their ids and exits 1', async () => {
+    const r = run({ tty: true });
+    expect(await r.done).toBe(1);
+    expect(r.err() + r.out()).toMatch(/claude-sub[\s\S]*chatgpt-sub|chatgpt-sub[\s\S]*claude-sub/);
+    expect(r.out()).not.toContain('authorize');
+  });
+
+  it('an id that cannot log in exits 1 and names the ones that can', async () => {
+    const r = run({ tty: true, id: 'no-such' });
+    expect(await r.done).toBe(1);
+    expect(r.err()).toContain('chatgpt-sub');
+  });
+
+  it('reins login chatgpt-sub prints the ChatGPT address and takes the pasted address of the page that did not load', async () => {
+    const e = endpoint(GOOD);
+    const r = run({ tty: true, fetch: e.fetchFn, id: 'chatgpt-sub' });
+    let url = '';
+    for (let i = 0; i < 200 && !url; i++) {
+      url = /https:\/\/auth\.openai\.com\S*/.exec(r.out())?.[0] ?? '';
+      if (!url) await new Promise((x) => setTimeout(x, 25));
+    }
+    expect(url).toContain('/oauth/authorize');
+    expect(r.out()).toContain('Paste the code the page shows. If the page does not load, paste the address from the address bar.');
+    r.stdin.write(`http://localhost:1455/auth/callback?code=the-code&state=${new URL(url).searchParams.get('state')}\n`);
+    expect(await r.done).toBe(0);
+    expect(r.out()).toContain('Logged in to ChatGPT.');
+    expect(new URLSearchParams(String(e.calls[0]!.init.body)).get('code')).toBe('the-code');
+    const saved = JSON.parse(fs.readFileSync(path.join(h.home, '.reins', 'logins', 'chatgpt-sub.json'), 'utf8'));
+    expect(saved.tokens).toMatchObject({ access_token: 'new-acc-0002', refresh_token: 'new-ref-0002' });
+    expect(JSON.stringify(r.out() + r.err())).not.toContain('new-acc-0002');
+  });});
+
+describe('W21: a pasted address, the form exchange, another file shape', () => {
+  const codex = (): LoginSpec => own({
+    at: 'tokens', names: { access: 'access_token', refresh: 'refresh_token' },
+    authorize: { url: 'https://auth.example.test/authorize', redirect: 'http://localhost:1455/auth/callback', scope: 'a b', form: true },
+  });
+  const addr = (q: Record<string, string>) => `http://localhost:1455/auth/callback?${new URLSearchParams(q).toString()}`;
+
+  it('a pasted address gives the code and the state; the state is still checked', async () => {
+    const p = beginLogin(codex());
+    const e = endpoint(GOOD);
+    await endLogin(codex(), h.home, `  ${addr({ code: 'the-code', state: p.state })}\r\n`, p, { fetch: e.fetchFn, now: () => NOW });
+    expect(Object.fromEntries(new URLSearchParams(String(e.calls[0]!.init.body)))).toMatchObject({ code: 'the-code' });
+    const q = endpoint(GOOD);
+    await expect(endLogin(codex(), h.home, addr({ code: 'the-code', state: 'another-state' }), p, { fetch: q.fetchFn })).rejects.toThrow('That code is from another login. Press Log in again.');
+    expect(q.calls).toEqual([]);
+  });
+
+  it('an address with error= says the login was not allowed, and posts nothing', async () => {
+    const p = beginLogin(codex());
+    const e = endpoint(GOOD);
+    await expect(endLogin(codex(), h.home, addr({ error: 'access_denied', state: p.state }), p, { fetch: e.fetchFn }))
+      .rejects.toThrow('The login was not allowed (access_denied). Press Log in again.');
+    expect(e.calls).toEqual([]);
+    expect(fs.existsSync(ownFile())).toBe(false);
+  });
+
+  it('form: true posts a form (no JSON, no state field)', async () => {
+    const p = beginLogin(codex());
+    const e = endpoint(GOOD);
+    await endLogin(codex(), h.home, `c#${p.state}`, p, { fetch: e.fetchFn, now: () => NOW });
+    const { init } = e.calls[0]!;
+    expect(init.headers).toEqual({ 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'axios/1.7.9' });
+    expect(Object.fromEntries(new URLSearchParams(String(init.body)))).toEqual({
+      grant_type: 'authorization_code', code: 'c', redirect_uri: 'http://localhost:1455/auth/callback', client_id: 'client-1', code_verifier: p.verifier,
+    });
+  });
+
+  it('the own file is written under `at` with the names', async () => {
+    const p = beginLogin(codex());
+    await endLogin(codex(), h.home, `c#${p.state}`, p, { fetch: endpoint(GOOD).fetchFn, now: () => NOW });
+    expect(JSON.parse(fs.readFileSync(ownFile(), 'utf8'))).toEqual({ tokens: { access_token: 'new-acc-0002', refresh_token: 'new-ref-0002', scopes: ['a:b', 'c:d'] } });
+  });
+});
+
+describe('W21: the manifest validator accepts names, form, a loopback redirect and claimHeaders', () => {
+  const refresh = { url: 'https://auth.acme.test/token', clientId: 'cid-1' };
+  const authorize = { url: 'https://auth.acme.test/authorize', redirect: 'http://localhost:1455/auth/callback', scope: 'a b', form: true };
+  const names = { access: 'access_token', refresh: 'refresh_token' };
+  const entry = { path: 'logins/acme.json', at: 'tokens', names, refresh, authorize };
+  const claimHeaders = { 'X-Account': [['https://x.test/auth', 'account']] };
+  /** The problems the loader reports for a bundled provider (or a user one) with this `auth`. */
+  const problems = async (auth: object, source: 'bundled' | 'user' = 'bundled') => {
+    const root = path.join(h.home, 'v');
+    const put = (dir: string, id: string, m: object) => {
+      fs.mkdirSync(path.join(root, dir, id), { recursive: true });
+      fs.writeFileSync(path.join(root, dir, id, 'mod.json'), JSON.stringify({ reins: 1, id, version: '1.0.0', label: id, ...m }));
+    };
+    put('bundled', 'openai-chat', { kind: 'protocol' });
+    put(source === 'bundled' ? 'bundled' : 'user', 'acme', {
+      kind: 'provider', protocol: 'openai-chat', baseUrl: 'https://api.acme.test/v1', defaultModel: 'm1', models: [{ id: 'm1' }], auth: { style: 'bearer', keyEnv: [], ...auth },
+    });
+    const out = await loadMods({ bundledDir: path.join(root, 'bundled'), userDir: path.join(root, 'user'), home: h.home, disabled: new Set(), trusted: () => false, env: {} });
+    const found = out.mods.find((m) => m.id === 'acme')!.problems;
+    out.dispose();
+    return found;
+  };
+
+  it('a good entry loads', async () => {
+    expect(await problems({ login: entry, claimHeaders })).toEqual([]);
+    expect(await problems({ login: { ...entry, names: { ...names, expires: 'exp_at' } } })).toEqual([]);
+    expect(await problems({ login: { ...entry, authorize: { ...authorize, redirect: 'http://127.0.0.1:1455/cb' } } })).toEqual([]);
+  });
+
+  it('a redirect that is not https or a loopback address with a port is refused', async () => {
+    for (const redirect of ['http://auth.acme.test/cb', 'http://localhost/cb', 'http://localhost.evil.test:1455/cb', 'ftp://localhost:1455/cb', 'http://u:p@localhost:1455/cb']) {
+      expect(await problems({ login: { ...entry, authorize: { ...authorize, redirect } } }), redirect).toHaveLength(1);
+    }
+  });
+
+  it('bad names, a bad form and bad claimHeaders are refused', async () => {
+    for (const bad of [{ ...entry, names: { access: 'a b', refresh: 'r' } }, { ...entry, names: { access: 'a' } }, { ...entry, authorize: { ...authorize, form: 'yes' } }]) {
+      expect(await problems({ login: bad }), JSON.stringify(bad)).toHaveLength(1);
+    }
+    for (const c of [{}, { 'bad name': [['a']] }, { X: [] }, { X: [[]] }, { X: [['a', 'b', 'c', 'd', 'e']] }, { X: [[1]] }, { A: [['a']], B: [['a']], C: [['a']], D: [['a']], E: [['a']] }, 'X']) {
+      expect(await problems({ claimHeaders: c }), JSON.stringify(c)).toHaveLength(1);
+    }
+  });
+
+  it('claimHeaders are for bundled mods only', async () => {
+    expect(await problems({ claimHeaders }, 'user')).toEqual(['`acme`: `auth.claimHeaders` is for bundled mods only: it sends parts of the login token as headers.']);
   });
 });

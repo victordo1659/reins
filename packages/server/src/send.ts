@@ -1,5 +1,5 @@
 import { readBounded } from './loop/bounded.js';
-import { LOGIN_SOURCE } from './login.js';
+import { jwtClaims, LOGIN_SOURCE } from './login.js';
 import { keyFor, markDeadKey, redactCut, type Redactor, type Secrets } from './secrets.js';
 import type { ProviderManifest, SendWithKey } from './mods/types.js';
 
@@ -307,6 +307,14 @@ export function makeSend(o: {
           headers.set(name, style === 'bearer' ? `Bearer ${key.key}` : key.key); // last, so it replaces any same-named header, whatever its case
         } catch {
           return refuse(`The key for ${label} cannot be sent as a header (it holds a character a header cannot).`);
+        }
+        // Headers read from the key's own claims (a key that is not a JWT sends none): the first path that holds a plain non-empty string.
+        const claims = m.auth?.claimHeaders ? jwtClaims(key.key) : undefined;
+        for (const [hname, paths] of Object.entries(claims ? m.auth?.claimHeaders ?? {} : {})) {
+          const found = paths.map((p) => p.reduce<unknown>((v, k) => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>)[k] : undefined), claims))
+            .find((v) => typeof v === 'string' && v !== '');
+          if (typeof found !== 'string' || hasControl(found)) continue;
+          try { headers.set(hname, found); } catch { /* a value a header cannot hold: none is sent */ }
         }
       }
 

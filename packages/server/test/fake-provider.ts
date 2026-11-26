@@ -13,6 +13,10 @@ export type FakeReply = {
   on?: string;
   /** A pause before each SSE frame, so a client sees the text arrive. */
   delayMs?: number;
+  /** The Responses wire: the stream ends with `response.incomplete` and this reason instead of `response.completed`. */
+  incomplete?: string;
+  /** The Responses wire: the stream ends in an error event of this shape (`failed`: under `response.error`, `error`: at the top, `nested`: under `error`). */
+  streamError?: { shape: 'failed' | 'error' | 'nested'; code?: string; message: string };
 };
 
 export type FakeRequest = { path: string; headers: Record<string, string>; body: any };
@@ -60,6 +64,43 @@ function messagesBody(r: FakeReply): string {
   });
   out += sse({ type: 'message_delta', delta: { stop_reason: r.toolCalls?.length ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens } }, 'message_delta');
   return out + sse({ type: 'message_stop' }, 'message_stop');
+}
+
+/** The Responses wire: the shapes are copied from test/fixtures/responses-tool.sse. Reasoning, then text, then the calls, one `output_index` each. */
+function responsesBody(r: FakeReply): string {
+  const ev = (type: string, o: object) => sse({ type, ...o }, type);
+  const usage = r.usage ?? { input_tokens: 10, input_tokens_details: { cached_tokens: 0 }, output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 15 };
+  let out = ev('response.created', { response: { id: 'resp_fake', status: 'in_progress', output: [], usage: null } });
+  if (r.badLine) out += 'event: response.in_progress\ndata: this is not json\n\n';
+  let at = 0;
+  const reasoning = r.thinking?.text ?? r.reasoning;
+  if (reasoning !== undefined || r.thinking) {
+    out += ev('response.output_item.added', { output_index: at, item: { type: 'reasoning', id: 'rs_fake', summary: [] } });
+    if (reasoning) out += ev('response.reasoning_summary_text.delta', { output_index: at, summary_index: 0, delta: reasoning });
+    out += ev('response.output_item.done', { output_index: at, item: { type: 'reasoning', id: 'rs_fake', summary: [], ...(r.thinking ? { encrypted_content: r.thinking.signature } : {}) } });
+    at++;
+  }
+  if (r.text) {
+    out += ev('response.output_item.added', { output_index: at, item: { type: 'message', id: 'msg_fake', role: 'assistant', content: [] } });
+    for (const t of chunks(r.text, r.split ?? 1)) out += ev('response.output_text.delta', { output_index: at, delta: t });
+    out += ev('response.output_item.done', { output_index: at, item: { type: 'message', id: 'msg_fake', role: 'assistant', content: [{ type: 'output_text', text: r.text }] } });
+    at++;
+  }
+  (r.toolCalls ?? []).forEach((c, i) => {
+    const item = { type: 'function_call', id: `fc_${i}`, call_id: c.id ?? `call_${i}`, name: c.name };
+    out += ev('response.output_item.added', { output_index: at, item: { ...item, arguments: '' } });
+    for (const d of chunks(c.args, r.split ?? 1)) out += ev('response.function_call_arguments.delta', { output_index: at, delta: d });
+    out += ev('response.output_item.done', { output_index: at, item: { ...item, arguments: c.args, ...c.extra } });
+    at++;
+  });
+  const e = r.streamError;
+  if (e) {
+    const body = { ...(e.code ? { code: e.code } : {}), message: e.message };
+    if (e.shape === 'failed') return out + ev('response.failed', { response: { status: 'failed', error: body } });
+    return out + ev('error', e.shape === 'error' ? body : { error: body });
+  }
+  if (r.incomplete) return out + ev('response.incomplete', { response: { status: 'incomplete', incomplete_details: { reason: r.incomplete }, usage } });
+  return out + ev('response.completed', { response: { status: 'completed', usage } });
 }
 
 /** The unpaired id of a request history, as the error message a strict API would give; undefined when every call has a result. */
@@ -120,7 +161,7 @@ function unpaired(wire: 'chat' | 'messages', body: any): string | undefined {
 
 /** The text of the last user message that is not only tool results, on either wire. */
 function lastUserText(body: any): string {
-  const msgs: any[] = Array.isArray(body?.messages) ? body.messages : [];
+  const msgs: any[] = Array.isArray(body?.messages) ? body.messages : Array.isArray(body?.input) ? body.input : [];
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i];
     if (m.role !== 'user') continue;
@@ -131,7 +172,8 @@ function lastUserText(body: any): string {
 }
 
 /** Whether a request carries any tool call or tool result. */
-function hasToolBlocks(wire: 'chat' | 'messages', body: any): boolean {
+function hasToolBlocks(wire: 'chat' | 'messages' | 'responses', body: any): boolean {
+  if (wire === 'responses') return (Array.isArray(body?.input) ? body.input : []).some((m: any) => m.type === 'function_call' || m.type === 'function_call_output');
   return (Array.isArray(body?.messages) ? body.messages : []).some((m: any) =>
     wire === 'chat' ? m.role === 'tool' || (m.tool_calls ?? []).length > 0 : (Array.isArray(m.content) ? m.content : []).some((b: any) => b.type === 'tool_use' || b.type === 'tool_result'));
 }
@@ -166,7 +208,8 @@ export async function startFakeProvider(o: { strictPairs?: boolean; toolBlocksFa
   });
 
   function serve(method: string, path: string, body: any, res: http.ServerResponse, reqHeaders: Record<string, string>) {
-    if (method === 'GET' && path.endsWith('/v1/models')) {
+    const codexList = method === 'GET' && path.endsWith('/codex/models');
+    if (method === 'GET' && (path.endsWith('/v1/models') || codexList)) {
       // `list` is the test's to change: the entries (any JSON), a failing status, a delay.
       const send = () => {
         if (res.destroyed) return;
@@ -187,24 +230,24 @@ export async function startFakeProvider(o: { strictPairs?: boolean; toolBlocksFa
         }
         res.writeHead(list.status ?? 200, { 'content-type': 'application/json' });
         const echoed = JSON.stringify({ authorization: reqHeaders.authorization, 'x-api-key': reqHeaders['x-api-key'] });
-        res.end(list.status && list.status >= 400 ? (list.echoAuth ? echoed : list.errorBody ?? JSON.stringify({ error: { message: 'the list failed' } })) : JSON.stringify({ object: 'list', data: list.data }));
+        res.end(list.status && list.status >= 400 ? (list.echoAuth ? echoed : list.errorBody ?? JSON.stringify({ error: { message: 'the list failed' } })) : JSON.stringify(codexList ? { models: list.data.map((m: any) => ({ slug: m.id })) } : { object: 'list', data: list.data }));
       };
       if (list.hangMs) setTimeout(send, list.hangMs).unref();
       else send();
       return;
     }
-    const wire = method === 'POST' && path.endsWith('/v1/chat/completions') ? 'chat' : method === 'POST' && path.endsWith('/v1/messages') ? 'messages' : undefined;
+    const wire = method === 'POST' && path.endsWith('/v1/chat/completions') ? 'chat' : method === 'POST' && path.endsWith('/v1/messages') ? 'messages' : method === 'POST' && path.endsWith('/responses') ? 'responses' : undefined;
     if (!wire) {
       res.writeHead(404, { 'content-type': 'text/plain' });
       res.end(`fake provider: no route for ${method} ${path}`);
       return;
     }
-    const bad = o.strictPairs ? unpaired(wire, body) : o.toolBlocksFail && hasToolBlocks(wire, body)
-      ? (wire === 'chat' ? "An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'." : 'unexpected tool_use_id toolu_x found in tool_result blocks')
+    const bad = o.strictPairs && wire !== 'responses' ? unpaired(wire, body) : o.toolBlocksFail && hasToolBlocks(wire, body)
+      ? (wire === 'chat' ? "An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'." : wire === 'responses' ? 'No tool call found for function call output with call_id call_x.' : 'unexpected tool_use_id toolu_x found in tool_result blocks')
       : undefined;
     if (bad) {
       res.writeHead(400, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(wire === 'chat' ? { error: { message: bad } } : { type: 'error', error: { type: 'invalid_request_error', message: bad } }));
+      res.end(JSON.stringify(wire === 'messages' ? { type: 'error', error: { type: 'invalid_request_error', message: bad } } : { error: { message: bad } }));
       return;
     }
     const asked = lastUserText(body);
@@ -232,7 +275,7 @@ export async function startFakeProvider(o: { strictPairs?: boolean; toolBlocksFa
         res.writeHead(r.status ?? 200, r.headers ?? {});
         res.end(r.body ?? '');
       } else {
-        const text = wire === 'chat' ? chatBody(r, body?.stream_options?.include_usage === true) : messagesBody(r);
+        const text = wire === 'chat' ? chatBody(r, body?.stream_options?.include_usage === true) : wire === 'responses' ? responsesBody(r) : messagesBody(r);
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', ...r.headers });
         if (r.delayMs) {
           res.flushHeaders();
@@ -261,7 +304,7 @@ export async function startFakeProvider(o: { strictPairs?: boolean; toolBlocksFa
     /** The model list the fake answers with: `data` entries (any JSON), `status` (400 and up fails, with `errorBody` as its text), `hangMs` (a slow answer), `redirectTo` (a redirect instead, `redirectStatus` default 307). */
     list,
     /** The requests that asked for the model list. */
-    listRequests: () => requests.filter((r) => r.path.endsWith('/v1/models')),
+    listRequests: () => requests.filter((r) => r.path.endsWith('/v1/models') || r.path.endsWith('/codex/models')),
     aborted: () => aborted,
     close: () => new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections(); }),
   };

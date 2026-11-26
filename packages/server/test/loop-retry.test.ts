@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { classify, classifyStatus, retryAfterMs, retryDelay, sleep } from '../src/loop/retry.js';
+import { classify, classifyStatus, retryAfterMs, retryDelay, sleep, WORDS } from '../src/loop/retry.js';
 import type { Usage, WireEvent } from '../src/loop/types.js';
 import type { EngineHost, Wire } from '../src/mods/types.js';
 import { ConsentNeeded, ProviderError } from '../src/send.js';
@@ -30,6 +30,21 @@ describe('the table as data', () => {
     expect(classify(new ConsentNeeded('p', 'http://x'))).toBe('consent');
     expect(classify(new Error('The provider answered with a redirect, which Reins does not follow.'))).toBe('redirect');
     expect(classify(new TypeError('fetch failed'))).toBe('network');
+  });
+  it('a 429 whose body says the plan is used up is limit, not rate; any other 429 is still rate', () => {
+    for (const code of ['usage_limit_reached', 'usage_not_included', 'insufficient_quota']) {
+      expect(classify(new ProviderError(`Fake answered 429: {"error":{"type":"${code}","resets_in_seconds":60}}`, 429))).toBe('limit');
+    }
+    expect(classify(new ProviderError('Fake answered 429: slow down', 429))).toBe('rate');
+    expect(classify(new ProviderError('Fake answered 429: rate_limit_exceeded', 429))).toBe('rate');
+    expect(classify(new ProviderError('Fake answered 500: usage_limit_reached', 500))).toBe('server');
+    expect(WORDS.limit.retry).toBe(false);
+    expect(WORDS.limit.say('ChatGPT', 429, '{"resets_in_seconds":60}')).toBe("ChatGPT says your plan's usage limit is reached: {\"resets_in_seconds\":60}");
+  });
+  it('the two unpaired sentences of the Responses API class as unpaired', () => {
+    for (const body of ['No tool output found for function call call_1.', 'No tool call found for function call output with call_id call_1.']) {
+      expect(classify(new ProviderError(`Fake answered 400: ${body}`, 400))).toBe('unpaired');
+    }
   });
   it('Retry-After is seconds or a date, at most 60 s; else 1, 2, 4, 8 s plus jitter', () => {
     expect(retryAfterMs('1')).toBe(1000);
@@ -127,6 +142,14 @@ describe('no retry (4.9)', () => {
     expect(msg.length).toBeLessThanOrEqual('Fake refused the request (400): '.length + 500);
     expect(msg).not.toContain(KEY);
     expect(r.fake.requests).toHaveLength(1);
+  });
+
+  it('429 with a plan limit body: one request, the plan words with the body', async () => {
+    const r = await make('openai-chat');
+    r.push(fail(429, '{"error":{"type":"usage_limit_reached","resets_in_seconds":60}}'), { text: 'unused' });
+    await expect((await r.open()).turn('hi')).rejects.toThrow(/^Fake says your plan's usage limit is reached: .*resets_in_seconds/);
+    expect(r.fake.requests).toHaveLength(1);
+    expect(r.slept).toEqual([]);
   });
 
   it('a redirect: the words, one request', async () => {

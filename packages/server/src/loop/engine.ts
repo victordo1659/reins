@@ -259,7 +259,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     }
     else if (cls === 'notFound') what = model;
     else if (cls === 'context') return new Error(`${WORDS.context.say(p.label, status, model)} The provider said: ${red(bodyOf(err.message), 500)}`);
-    else if (cls === 'bad' || cls === 'unpaired') what = red(bodyOf(err.message), 500);
+    else if (cls === 'bad' || cls === 'unpaired' || cls === 'limit') what = red(bodyOf(err.message), 500);
     return new Error(WORDS[cls].say(p.label, status, what));
   };
 
