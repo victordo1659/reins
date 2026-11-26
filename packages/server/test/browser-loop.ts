@@ -29,6 +29,8 @@ export interface BrowserLoopOptions {
    * so it is ready; `'none'` leaves it with no key and no login (`CLAUDE_CONFIG_DIR` is an empty folder).
    */
   claudeSub?: 'key' | 'none';
+  /** The bundled provider `claudeSub` uses (default `claude-sub`); a provider with a model list gets that address on the fake too. */
+  sub?: string;
   /** Runs once the home exists, before the mods are read (a test writes a mod or a login file there); `fakeUrl` is the fake Messages server. */
   prep?: (home: string, fakeUrl: string) => void;
   /** The server's env (default: this process's, with no Claude login of the machine). */
@@ -57,11 +59,14 @@ export async function browserLoop(turns: LoopTurn[] = [], o: BrowserLoopOptions 
     store.putSetting('defaultProvider', FAKE_PROVIDER);
   }
   o.prep?.(dir, fake.url);
-  const env = o.env ?? { ...process.env, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_OAUTH_TOKEN: '' }; // never the real login file or token of the machine running the tests
+  const env = o.env ?? { ...process.env, CLAUDE_CONFIG_DIR: dir, CODEX_HOME: dir, CLAUDE_CODE_OAUTH_TOKEN: '' }; // never the real login file or token of the machine running the tests
   const mods = await startMods({ dir, env });
+  const sub = o.sub ?? CLAUDE_SUB;
   if (o.claudeSub) {
-    (mods.registry.get<LoadedMod>('provider', CLAUDE_SUB)!.manifest as ProviderManifest).baseUrl = fake.url; // the registry hands the same object to every reader
-    if (o.claudeSub === 'key') setKey(dir, CLAUDE_SUB, 'sk-test-0123456789abcdef');
+    const manifest = mods.registry.get<LoadedMod>('provider', sub)!.manifest as ProviderManifest; // the registry hands the same object to every reader
+    manifest.baseUrl = fake.url;
+    if (manifest.modelsUrl) manifest.modelsUrl = `${fake.url}/codex/models`; // `send` refuses a list on another origin than the wire's
+    if (o.claudeSub === 'key') setKey(dir, sub, 'sk-test-0123456789abcdef');
   }
   const host = { env, home: dir };
   const srv = await startServer({
@@ -72,7 +77,7 @@ export async function browserLoop(turns: LoopTurn[] = [], o: BrowserLoopOptions 
     ...o.server,
   });
   const close = async () => { await srv.close(); await mods.dispose(); await fake.close(); try { store.close(); } catch { /* closed by the test */ } };
-  return { srv, store, dir, cwd, fake, close, engine: o.claudeSub ? CLAUDE_SUB : FAKE_PROVIDER };
+  return { srv, store, dir, cwd, fake, close, engine: o.claudeSub ? sub : FAKE_PROVIDER };
 }
 
 export { cleanup };
