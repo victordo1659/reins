@@ -1564,7 +1564,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (!make) return 'Reins cannot suggest a playbook here.';
     const rows = store.readLog(id);
     if (rows.some((r) => r.type === 'draft')) return 'A playbook was already suggested in this chat.';
-    const made = await make(cwd, id, rows.at(-1)?.seq ?? 0, typeof a.name === 'string' ? a.name : undefined);
+    // fromChat keeps the messages before `upTo`: one past the last row, so a message that is the newest row is in.
+    const made = await make(cwd, id, (rows.at(-1)?.seq ?? 0) + 1, typeof a.name === 'string' ? a.name : undefined);
     if ('error' in made) return `Not suggested: ${made.error}`;
     log('draft', { id: made.id, what: 'workflow', title: made.title, by: 'agent' });
     return 'Suggested: the user sees a Save card for it. Do not ask again in words.';
