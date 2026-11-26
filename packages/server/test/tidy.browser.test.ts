@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import type { MemoryFactory } from '../src/mods/types.js';
@@ -58,6 +59,7 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page: Page = await context.newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

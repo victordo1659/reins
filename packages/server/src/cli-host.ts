@@ -11,7 +11,7 @@ export interface Host {
   own: boolean;
   url: string;
   /** Never throws on a 4xx or 5xx: the status and the json come back. */
-  call<T = any>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<{ status: number; json: T }>;
+  call<T = any>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<{ status: number; json: T }>;
   /** The live rows of these chats only (replay first, `after` = the last seq of each chat already seen). Returns stop. */
   rows(only: string[], onRow: (r: LogRow) => void, after?: Record<string, number>): () => void;
   /** An own host stays up while another job or the app uses it, then closes. A client: nothing to wait for. */

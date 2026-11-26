@@ -9,7 +9,7 @@ import type { Server } from '../src/server.js';
 import { browserLoop } from './browser-loop.js';
 import type { LoopTurn } from './helpers.js';
 import { tmpDir, cleanup } from './http-helpers.js';
-import { toBoard } from './browser-start.js';
+import { skipWelcome, toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -61,6 +61,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     folders.unshift(folderA);
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -583,6 +584,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     const id = (await (await fetch(new URL('/api/sessions', w.srv.url), { method: 'POST', headers: { Authorization: `Bearer ${w.srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: w.cwd }) })).json() as { id: string }).id;
     browser ??= await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

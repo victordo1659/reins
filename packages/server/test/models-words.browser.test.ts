@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import type { Server } from '../src/server.js';
 import type { Store } from '../src/store.js';
 import { browserLoop } from './browser-loop.js';
@@ -40,6 +41,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     const id = (await request(srv, 'POST', '/api/sessions', { body: { cwd: dir } })).json.id as string;
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     const bad: string[] = [];

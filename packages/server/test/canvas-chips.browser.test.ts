@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
@@ -102,6 +103,7 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
 
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -196,6 +198,7 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
     const c = await made.json() as { id: string };
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

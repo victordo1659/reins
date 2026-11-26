@@ -9,7 +9,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
-import { toBoard } from './browser-start.js';
+import { skipWelcome, toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -100,6 +100,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
 
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     // a Notification that records, and a way to say whether the window has the focus (headless always has it) and to make the stream reconnect
     await page.addInitScript(`

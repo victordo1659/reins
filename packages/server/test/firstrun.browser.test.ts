@@ -1,7 +1,7 @@
-// Milestone P, Task 24 (spec 7.3, 7.7): the first-run chooser, Skip, and the import dialog with its trust prompts, in headless Chromium against a
+// Milestone P, Task 24 (spec 7.3, 7.7) and W22 (spec 4.3): the import dialog with its trust prompts, the welcome and the Marketplace, in headless Chromium against a
 // real server, the real loader and a fake provider server. The catalog is the fixture folder (`fixtures/catalog`), copied with the fake's port.
 // No network, no real key.
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { openStore, type Store } from '../src/store.js';
 import type { Mods } from '../src/mods/types.js';
 import { startFakeProvider } from './fake-provider.js';
 import { PROBE } from './http-helpers.js';
-import { toBoard } from './browser-start.js';
+import { skipWelcome, toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('./fixtures/catalog/', import.meta.url));
@@ -25,7 +25,7 @@ const W = 15_000;
 // Spec 7.7, word for word.
 const CODE_PROMPT = 'This mod runs its own code inside Reins, with your rights: it can read your files and your keys, and use the network. Reins cannot limit what it does. Trust it only if you trust its author.';
 
-describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
+describe.skipIf(skip)('first run, the Marketplace and import (spec 7.3, 7.7, W22 4.3)', () => {
   const opened: Array<() => Promise<unknown> | unknown> = [];
   afterAll(async () => {
     for (const f of opened.splice(0).reverse()) { try { await f(); } catch { /* closing */ } }
@@ -43,7 +43,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
   };
 
   /** A server on a fresh home with the fixture catalog (plus a `claude-sub` entry that must never be offered). */
-  async function world(o: { done?: boolean } = {}) {
+  async function world(o: { done?: boolean; ready?: boolean; welcome?: boolean } = {}) {
     const { browser, fake } = await need();
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-firstrun-b-')));
     const dir = path.join(root, '.reins');
@@ -57,6 +57,11 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     }
     fs.mkdirSync(path.join(catalogDir, 'claude-sub'));
     fs.writeFileSync(path.join(catalogDir, 'claude-sub', 'mod.json'), fs.readFileSync(path.join(catalogDir, 'alpha', 'mod.json'), 'utf8').replace('"alpha"', '"claude-sub"'));
+    // a provider that is ready (no key needed), so the welcome's only reason to open is the missing first-run marker
+    if (o.ready) {
+      fs.mkdirSync(path.join(dir, 'mods', 'steady'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'mods', 'steady', 'mod.json'), fs.readFileSync(path.join(catalogDir, 'alpha', 'mod.json'), 'utf8').replace('"alpha"', '"steady"').replace('"Alpha"', '"Steady"'));
+    }
     const env = { CLAUDE_CONFIG_DIR: path.join(root, 'no-login'), CLAUDE_CODE_OAUTH_TOKEN: '' };   // never the real login file or token of the machine running the test
     const mods: Mods = await startMods({ dir, env });
     const redactor = new Redactor({ home: dir, env, keyEnvNames: () => keyEnvNames(mods) });
@@ -72,6 +77,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
       try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
     });
     const page: Page = await (await browser.newContext({ acceptDownloads: true })).newPage();
+    if (!o.welcome) await skipWelcome(page);   // a test about the welcome answers it itself
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -100,7 +106,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
-    // Import is in Add-ons; the imported providers are rows of Providers
+    // Import is in Mods; the imported providers are rows of Providers
     const go = (name: string) => page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name, exact: true }).click();
     const panel = page.getByRole('region', { name: 'Import a mod file' });
     const paste = async (text: string) => {
@@ -110,7 +116,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     const rowOf = (id: string) => main.locator(`li.prow[data-id="${id}"]`);
 
     // 1. a mod with code: the summary, then the second prompt (the server's words) and two choices; "without code" leaves it untrusted
-    await go('Add-ons');
+    await go('Mods');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
     await paste(codeFile);
     const lines = panel.getByRole('list', { name: 'What importing does' });
@@ -129,7 +135,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     expect(ran()).toEqual([]);
 
     // 2. the same file again: it says it replaces the user's copy; "Trust and import" runs the code, once
-    await go('Add-ons');
+    await go('Mods');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
     await paste(codeFile);
     await lines.getByText('replaces your codey', { exact: true }).waitFor();
@@ -145,7 +151,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     expect(Object.keys(exported.files).sort()).toEqual(['index.js', 'mod.json']);
 
     // 4. a built-in replacement asks first; "Keep" writes nothing, the confirm writes it
-    await go('Add-ons');
+    await go('Mods');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
     await paste(asFile({ 'mod.json': JSON.stringify(prov('claude-sub', { label: 'Mine' })) }));
     await lines.getByText('replaces the built-in claude-sub', { exact: true }).waitFor();
@@ -163,7 +169,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     expect(fs.existsSync(path.join(w.dir, 'mods', 'claude-sub', 'mod.json'))).toBe(true);
 
     // 5. a refusal shows in place and Import stays off
-    await go('Add-ons');
+    await go('Mods');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
     await paste(asFile({ 'mod.json': JSON.stringify(prov('evil')), '../x': 'nope' }));
     await panel.getByRole('alert').filter({ hasText: /a file name must not hold/ }).waitFor();
@@ -173,7 +179,7 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
 
     // 6. text with markup characters is shown as text, from a picked file
     const label = '<b>bold</b> & <i>x</i>';
-    await go('Add-ons');
+    await go('Mods');
     await main.getByRole('button', { name: 'Import', exact: true }).click();
     await panel.locator('input[type=file]').setInputFiles({ name: 'plainy.json', mimeType: 'application/json', buffer: Buffer.from(asFile({ 'mod.json': JSON.stringify(prov('plainy', { label })) })) });
     await lines.getByText(`Label: ${label}`, { exact: true }).waitFor();
@@ -184,5 +190,108 @@ describe.skipIf(skip)('first run and import (spec 7.3, 7.7)', () => {
     expect(await rowOf('plainy').locator('b b, b i').count()).toBe(0);
     // the one console line is the browser's note on the refused file of step 5
     expect(w.errors).toEqual(['Failed to load resource: the server responded with a status of 400 (Bad Request)']);
+  }, T);
+
+  it('welcome: opens on a first run even with a provider ready; search, Add, Remove; Next shows the installed providers; Start writes the marker and the page does not ask again', async () => {
+    const w = await world({ ready: true, welcome: true });
+    const { page, root } = w;
+    const marker = path.join(w.dir, 'first-run-done');
+    const welcome = page.getByRole('dialog', { name: 'Welcome to Reins' });
+    const row = (id: string) => welcome.locator(`li.prow:not(.card)[data-id="${id}"]`);
+    const card = (id: string) => welcome.locator(`li.prow.card[data-id="${id}"]`);
+
+    // 1. a fresh home: the welcome is open, with providers first; the shipped providers are installed rows, the catalog is available
+    await page.goto(w.srv.url);
+    await welcome.waitFor();
+    await welcome.getByRole('heading', { name: 'Welcome to Reins' }).waitFor();
+    await welcome.getByText('Pick the AI you want to use.', { exact: false }).waitFor();
+    expect((await (await fetch(new URL('/api/state', w.srv.url), { headers: { Authorization: `Bearer ${w.srv.token}` } })).json() as { providers: Array<{ id: string; ready: boolean }> }).providers.find((p) => p.ready)?.id).toBe('steady');
+    await row('chatgpt-sub').waitFor();
+    await card('alpha').waitFor();
+    expect(await welcome.locator('li.prow[data-id="claude-sub"]').count()).toBe(1);
+    expect(await welcome.getByLabel('Kind').inputValue()).toBe('provider');
+    expect(fs.existsSync(marker)).toBe(false);
+
+    // 2. search "alpha": one card; Add turns it into an installed row
+    await welcome.getByRole('searchbox', { name: 'Search mods' }).fill('alpha');
+    expect(await welcome.locator('li.prow').count()).toBe(1);
+    await card('alpha').getByRole('button', { name: 'Add', exact: true }).click();
+    await row('alpha').waitFor();
+    await welcome.getByRole('searchbox', { name: 'Search mods' }).fill('');
+
+    // 3. Remove chatgpt-sub: its card turns available and it leaves the providers
+    await row('chatgpt-sub').locator('summary').click();
+    await row('chatgpt-sub').getByRole('button', { name: 'Remove', exact: true }).click();
+    await row('chatgpt-sub').getByRole('button', { name: 'Remove chatgpt-sub' }).click();
+    await card('chatgpt-sub').waitFor();
+    expect(fs.existsSync(marker)).toBe(false);
+
+    // 4. Next: the installed providers' rows (Alpha, not the removed one); a keyless one is tested with no question
+    await welcome.getByRole('button', { name: 'Next', exact: true }).click();
+    await row('alpha').waitFor();
+    expect(await welcome.locator('li.prow[data-id="chatgpt-sub"]').count()).toBe(0);
+    await row('alpha').locator('summary').click();
+    await row('alpha').getByRole('button', { name: 'Test connection' }).click();
+    await row('alpha').getByText(/^Reached /).waitFor();
+
+    // 5. Start closes it and writes the marker
+    await welcome.getByRole('button', { name: 'Start', exact: true }).click();
+    await welcome.waitFor({ state: 'detached' });
+    await vi.waitFor(() => expect(fs.existsSync(marker)).toBe(true));
+    expect((await fetch(new URL('/api/providers/default', w.srv.url), { method: 'PUT', headers: { Authorization: `Bearer ${w.srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'alpha' }) })).ok).toBe(true);
+
+    // 6. reload: no welcome (the marker is there and a provider is ready); Mods still shows chatgpt-sub as available
+    await page.reload();
+    await page.getByRole('main', { name: 'Front door' }).waitFor();
+    expect(await welcome.count()).toBe(0);
+    // 7. open a folder and send a prompt: the removed provider is not used, Alpha answers
+    const work = path.join(root, 'work');
+    fs.mkdirSync(work);
+    const door = page.getByRole('main', { name: 'Front door' });
+    await door.getByRole('textbox', { name: 'Folder path' }).fill(work);
+    await door.getByRole('button', { name: 'Open', exact: true }).click();
+    const box = page.getByRole('textbox', { name: 'Message' });
+    await box.waitFor();
+    w.fake.push({ text: 'Alpha here.' });
+    await box.fill('hello');
+    await box.press('Enter');
+    await page.getByRole('button', { name: 'Trust', exact: true }).click();   // the consent question: send prompts to this address?
+    await page.locator('.msg.agent', { hasText: 'Alpha here.' }).waitFor();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const main = page.getByRole('main', { name: 'Settings' });
+    await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="alpha"]').waitFor();
+    expect(await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="chatgpt-sub"]').count()).toBe(0);
+    await main.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
+    await main.locator('li.prow.card[data-id="chatgpt-sub"]').getByRole('button', { name: 'Add', exact: true }).waitFor();
+    expect(w.errors).toEqual([]);
+  }, T);
+
+  it('the Marketplace button opens it; search, add and remove a mod; no welcome once the marker is there and a provider is ready', async () => {
+    const w = await world({ done: true, ready: true });
+    const { page } = w;
+    await page.goto(w.srv.url);
+    await page.getByRole('main', { name: 'Front door' }).waitFor();
+    expect(await page.getByRole('dialog', { name: 'Welcome to Reins' }).count()).toBe(0);
+
+    // the button is next to Settings in the activity bar
+    const views = page.getByRole('navigation', { name: 'Views' });
+    await views.getByRole('button', { name: 'Settings', exact: true }).waitFor();
+    await views.getByRole('button', { name: 'Marketplace', exact: true }).click();
+    const market = page.getByRole('dialog', { name: 'Marketplace' });
+    await market.waitFor();
+    await market.getByRole('searchbox', { name: 'Search mods' }).fill('beta');
+    expect(await market.locator('li.prow').count()).toBe(1);
+    await market.locator('li.prow.card[data-id="beta"]').getByRole('button', { name: 'Add', exact: true }).click();
+    const row = market.locator('li.prow:not(.card)[data-id="beta"]');
+    await row.waitFor();
+    expect(fs.existsSync(path.join(w.dir, 'mods', 'beta', 'mod.json'))).toBe(true);
+    await row.locator('summary').click();
+    await row.getByRole('button', { name: 'Remove', exact: true }).click();
+    await row.getByRole('button', { name: 'Remove beta' }).click();
+    await market.locator('li.prow.card[data-id="beta"]').waitFor();
+    expect(fs.existsSync(path.join(w.dir, 'mods', 'beta'))).toBe(false);
+    await market.getByRole('button', { name: 'Close', exact: true }).click();
+    await market.waitFor({ state: 'hidden' });
+    expect(w.errors).toEqual([]);
   }, T);
 });

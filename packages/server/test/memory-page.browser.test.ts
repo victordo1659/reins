@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import type { MemoryFactory } from '../src/mods/types.js';
@@ -76,6 +77,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page: Page = await context.newPage();
+    await skipWelcome(page);
     await page.clock.install();
     page.setDefaultTimeout(W);
     const errors: string[] = [];

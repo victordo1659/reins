@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { browserLoop } from './browser-loop.js';
 import { tmpDir, request, cleanup } from './http-helpers.js';
 import { fakeMemory } from './memory-fake.js';
@@ -33,6 +34,7 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
     const { srv, store, cwd, close } = await browserLoop([{ text: 'ONE' }], { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), ...(o.memory ? { memory: o.memory.factory } : {}) } });
     opened.push(close);
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     const bad: string[] = [];

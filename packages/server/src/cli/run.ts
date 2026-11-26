@@ -37,7 +37,7 @@ export const command: CliCommand = {
     }
     const chosen = named ?? defaultProviderOf(installed, readSetting(store, 'defaultProvider'))?.id;
     if (!chosen) {
-      err('No provider is installed.');
+      err('No provider is installed. Add one: reins mods add <id>.');
       store.close();
       return 1;
     }

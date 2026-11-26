@@ -15,8 +15,8 @@ const LABEL = { fontSize: 10, lineHeight: 1.1 } as const;
 const WIDE = { width: 'auto', height: 'auto', minWidth: 34, padding: '4px 2px', gap: 2 } as const;
 
 /** The activity bar: the views at the top, the theme and Settings at the bottom. `side` is undefined while Settings is showing. */
-export function Activity({ side, settings, theme, needs, onSide, onSettings, onTheme }: {
-  side: Side | undefined; settings: boolean; needs: boolean; theme: Theme; onSide: (s: Side) => void; onSettings: () => void; onTheme: () => void;
+export function Activity({ side, settings, theme, needs, onSide, onSettings, onMarketplace, onTheme }: {
+  side: Side | undefined; settings: boolean; needs: boolean; theme: Theme; onSide: (s: Side) => void; onSettings: () => void; onMarketplace: () => void; onTheme: () => void;
 }) {
   return (
     <nav className="activity" aria-label="Views">
@@ -27,6 +27,7 @@ export function Activity({ side, settings, theme, needs, onSide, onSettings, onT
       })}
       <div className="sp" />
       <button className="ibtn" aria-label={theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'} onClick={onTheme}><Icon name={theme === 'dark' ? 'moon' : 'sun'} /></button>
+      <button className="ibtn" style={WIDE} aria-label="Marketplace" title="Marketplace: add and remove mods" onClick={onMarketplace}><Icon name="plus" /><span className="ilabel" style={LABEL}>Market</span></button>
       <button className="ibtn" style={WIDE} aria-label="Settings" title="Settings" aria-pressed={settings} onClick={onSettings}><Icon name="gear" /><span className="ilabel" style={LABEL}>Settings</span></button>
     </nav>
   );
