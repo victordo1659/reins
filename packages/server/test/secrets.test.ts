@@ -128,7 +128,7 @@ describe('2. keyFor and keyStatus', () => {
     try {
       fs.mkdirSync(path.join(home, '.tool'));
       fs.writeFileSync(path.join(home, '.tool', 'auth.json'), JSON.stringify({ t: { accessToken: 'tilde-login-token-1', refreshToken: 'tilde-refresh-1', expiresAt: Date.now() + 3_600_000 } }));
-      const q = { id: 'tilde', auth: { style: 'bearer', keyEnv: [], login: { path: '~/.tool/auth.json', at: 't' } } };
+      const q = { id: 'tilde', auth: { style: 'bearer', keyEnv: [], login: { path: '~/.tool/auth.json', at: 't', refresh: { url: 'http://127.0.0.1:9/never', clientId: 'c' } } } };
       const env = process.platform === 'win32' ? { USERPROFILE: home } : { HOME: home };
       expect(keyFor(q, new Map(), env)).toEqual({ kind: 'key', key: 'tilde-login-token-1', source: expect.any(String) });
       expect(keyFor(q, new Map(), {})).toEqual({ kind: 'missing' });
