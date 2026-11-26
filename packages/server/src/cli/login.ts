@@ -25,7 +25,8 @@ export const command: CliCommand = {
     if (!found) {
       c.err(`${want ? `${want} cannot log in from Reins.` : 'Several providers can log in.'} Run reins login <provider>, one of: ${can.map((x) => x.id).join(', ')}`);
       return 1;
-    }    const pending = beginLogin(found.spec);
+    }
+    const pending = beginLogin(found.spec);
     c.out(`Open this address in your browser and log in:\n${pending.url}`);
     c.io.open?.(pending.url);
     const code = await askLine(c, 'Paste the code the page shows. If the page does not load, paste the address from the address bar.');
