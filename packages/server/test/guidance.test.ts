@@ -119,7 +119,7 @@ describe('the shipped work rules', () => {
     for (const proto of [PROTOCOL, 'openai-chat']) expect(guidanceOf(m, proto, 'work'), proto).toBeDefined();
     const text = guidanceOf(m, 'anthropic-messages', 'work') ?? '';
     for (const s of [
-      'Change files only with Edit and Write. Never change files with shell commands or scripts.',
+      'Change file contents only with Edit and Write, never with shell commands or scripts. To move, rename or delete a file, use the shell (an emptied file is not a deleted one).',
       'Read a file before you edit it. Prefer Edit to rewriting a whole file.',
       'Find code with Grep and Glob. Read only the parts you need.',
       'Put several independent tool calls in one reply.',
