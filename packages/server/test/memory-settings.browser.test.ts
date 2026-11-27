@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { choose, chosen, skipWelcome } from './browser-start.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { PROBE, tmpDir, cleanup, idleMachine } from './http-helpers.js';
@@ -85,7 +85,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     expect(await mem.getByRole('spinbutton', { name: 'Notes per reply' }).inputValue()).toBe('3');
     expect(await mem.getByRole('spinbutton', { name: 'Standing tokens' }).inputValue()).toBe('500');
     expect(await mem.getByRole('checkbox', { name: 'Write a note when a playbook finishes well' }).isChecked()).toBe(true);
-    expect(await mem.getByRole('combobox', { name: 'Mode' }).inputValue()).toBe('a');
+    expect(await chosen(mem.getByRole('combobox', { name: 'Mode' }))).toBe('a');
     expect(await mem.getByRole('checkbox', { name: 'Extra' }).isChecked()).toBe(false);
     await mem.getByText('Costs nothing.').waitFor();
     expect(await mem.getByRole('textbox', { name: 'Program' }).inputValue()).toBe('');
@@ -123,8 +123,35 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await vi.waitFor(async () => expect((await view()).core.turnTokens).toBe(900));
 
     // 4. a served choice saves
-    await mem.getByRole('combobox', { name: 'Mode' }).selectOption('b');
+    await choose(mem.getByRole('combobox', { name: 'Mode' }), 'b');
     await vi.waitFor(async () => expect((await view()).settings.find((s: any) => s.key === 'mode').value).toBe('b'));
+
+    // 4b. the shared dropdown by keyboard and mouse: Down opens, Up and Enter choose, Escape and a click elsewhere close without choosing, typing finds an entry
+    const mode = mem.getByRole('combobox', { name: 'Mode' });
+    const menu = page.locator('.dd-menu');
+    const modeNow = async () => (await view()).settings.find((s: any) => s.key === 'mode').value;
+    await mode.focus();
+    await mode.press('ArrowDown');
+    await menu.waitFor();
+    expect(await mode.getAttribute('aria-expanded')).toBe('true');
+    expect(await menu.getByRole('option', { name: 'B' }).getAttribute('aria-selected')).toBe('true');
+    await mode.press('ArrowUp');
+    await mode.press('Enter');
+    await menu.waitFor({ state: 'detached' });
+    await vi.waitFor(async () => expect(await modeNow()).toBe('a'));
+    await mode.press('Enter');
+    await menu.waitFor();
+    await mode.press('ArrowDown');
+    await mode.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    expect(await chosen(mode)).toBe('a');
+    await mode.click();
+    await menu.waitFor();
+    await mem.getByRole('heading').first().click();
+    await menu.waitFor({ state: 'detached' });
+    expect(await chosen(mode)).toBe('a');
+    await mode.press('b');   // typing a letter on the closed button picks the entry that starts with it
+    await vi.waitFor(async () => expect(await modeNow()).toBe('b'));
 
     // 5. Check: the words, and the lines in a box
     await mem.getByRole('button', { name: 'Check', exact: true }).click();

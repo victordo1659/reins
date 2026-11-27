@@ -17,6 +17,7 @@ import { startFakeProvider } from './fake-provider.js';
 import type { LoopTurn } from './helpers.js';
 import { PROBE, tmpDir, request, cleanup, idleMachine } from './http-helpers.js';
 import { fakeMemory } from './memory-fake.js';
+import { optionTexts } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('./fixtures/catalog/', import.meta.url));
@@ -82,12 +83,12 @@ describe.skipIf(skip)('W5 shots', () => {
   };
   const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, stdio: 'pipe' });
   const idle = (page: Page) => page.locator('.statusbar [data-status="idle"]').waitFor();
-  /** Show the options of a native select as a list for the picture (a closed select cannot be photographed open), then put it back. */
-  const listed = async (select: Locator, shoot: () => Promise<unknown>) => {
-    const el = (await select.elementHandle())!;   // with a size it is a listbox, so the role locator would not find it again
-    await el.evaluate((e) => { (e as unknown as { size: number }).size = (e as unknown as { options: { length: number } }).options.length; });
+  /** Open a dropdown for the picture (the popup is photographed open), then close it again. */
+  const listed = async (box: Locator, shoot: () => Promise<unknown>) => {
+    await box.click();
+    await box.page().getByRole('listbox').waitFor();
     await shoot();
-    await el.evaluate((e) => (e as unknown as { removeAttribute(n: string): void }).removeAttribute('size'));
+    await box.press('Escape');
   };
 
   it('front door on a fresh home, then with recent folders and no AI ready', async () => {
@@ -255,7 +256,7 @@ describe.skipIf(skip)('W5 shots', () => {
     await show.waitFor();
     await changes.getByRole('navigation', { name: 'Changed files' }).getByRole('button', { name: /cart\.js/ }).click();
     await changes.locator('.jobdiff').getByText('+export const total', { exact: false }).waitFor();
-    console.log(`Show picker options: ${JSON.stringify(await show.locator('option').allInnerTexts())}`);
+    console.log(`Show picker options: ${JSON.stringify(await optionTexts(show))}`);
     await listed(show, () => p.shoot('12-changes-job-picker'));
     await changes.getByRole('button', { name: 'Back' }).click();
     await cards.first().waitFor();

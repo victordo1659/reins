@@ -11,7 +11,7 @@
 .mset-bhead { font-weight: 600; color: var(--t1); }
 .mset-field { display: grid; gap: 4px; }
 .mset-field .ffield { max-width: 420px; }
-.mset-field .ffield :is(input, select) { width: 100%; }
+.mset-field .ffield input { width: 100%; }
 .mset-warn { margin: 0; font-size: 12.5px; color: var(--need); }
 .mset-box { background: var(--sunk); border: 1px solid var(--line); border-radius: 5px; padding: 6px 10px; }
 .mset-box p { margin: 0; }

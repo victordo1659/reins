@@ -1,4 +1,35 @@
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
+
+/**
+ * The app's one dropdown (a button with role combobox and a popup listbox) replaced every native select. Open `box`, click the entry whose value or whose words are `option`.
+ * The popup is a sibling of the button; there is only ever one open.
+ */
+export async function choose(box: Locator, option: string): Promise<void> {
+  await box.click();
+  const menu = box.page().locator('.dd-menu');
+  const byValue = menu.locator(`[role=option][data-value=${JSON.stringify(option)}]`);
+  await menu.waitFor();
+  await ((await byValue.count()) ? byValue : menu.getByRole('option', { name: option, exact: true })).click();
+  await menu.waitFor({ state: 'detached' });
+}
+
+/** `choose` on the combobox named `label` inside `scope` (the page or any part of it). */
+export const pick = (scope: Page | Locator, label: string | RegExp, option: string): Promise<void> =>
+  choose(scope.getByRole('combobox', { name: label, ...(typeof label === 'string' ? { exact: true } : {}) }), option);
+
+/** The value of a dropdown (what `inputValue()` said of a select). */
+export const chosen = async (box: Locator): Promise<string | null> => box.getAttribute('data-value');
+
+/** The words of every entry of a dropdown, in order (what `locator('option').allInnerTexts()` said of a select); the list is opened and closed again. */
+export async function optionTexts(box: Locator): Promise<string[]> {
+  await box.click();
+  const menu = box.page().locator('.dd-menu');
+  await menu.waitFor();
+  const texts = await menu.getByRole('option').allInnerTexts();
+  await box.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  return texts;
+}
 
 /**
  * The welcome opens on a first run (no first-run marker) and while no provider is ready, over everything, and a modal dialog blocks every key and click.

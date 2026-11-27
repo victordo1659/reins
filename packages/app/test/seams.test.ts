@@ -1,10 +1,16 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Chat } from '../src/Chat.js';
 import { ChangesView } from '../src/ChangesView.js';
 import { Composer, sendTarget } from '../src/Composer.js';
 import { JobChanges, jobsOf } from '../src/JobChanges.js';
+
+// The dropdown draws open here, so the markup holds its entries (a closed one has only its button).
+vi.mock('../src/Dropdown.js', async (orig) => {
+  const m = await orig<typeof import('../src/Dropdown.js')>();
+  return { ...m, Dropdown: (p: object) => createElement(m.Dropdown, { ...p, startOpen: true } as never) };
+});
 
 const composer = (extra: object = {}) => renderToStaticMarkup(createElement(Composer, { id: 's1', cwd: '/w', busy: false, catalogue: [], takeRefill: (i: string) => i, ...extra }));
 const files = [

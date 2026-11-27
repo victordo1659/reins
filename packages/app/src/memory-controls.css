@@ -1,3 +1,1 @@
-/* The memory page and Settings > Memory share one look for a select: the app's input (app.css, inspector.css) */
-:is(.memp, .mset) select { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: 5px; padding: 4px 8px; max-width: 100%; text-overflow: ellipsis; }
-:is(.memp, .mset) select:disabled, :is(.memp, .mset) input:disabled { opacity: .45; }
+:is(.memp, .mset) input:disabled { opacity: .45; }

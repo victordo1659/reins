@@ -45,7 +45,7 @@ describe('Settings > Memory > Memory files', () => {
     const none = group({ files: { user: { path: 'u', tokens: 1, budget: 500 }, hardCap: false }, folders: [], cwd: '' });
     expect(none).toContain('Open a chat to see the memory file of its folder.');
     expect(none).not.toContain('This project');
-    expect(group({ folders: ['/a', '/b'] })).toMatch(/Folder<select[^>]*><option value="\/a"/);
+    expect(group({ folders: ['/a', '/b'] })).toMatch(/Folder<span class="dd"><button[^>]*role="combobox"[^>]*aria-label="Folder"/);
     expect(group()).not.toContain('<select');
   });
   it('the old preferences group is gone', () => {

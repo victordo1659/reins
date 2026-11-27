@@ -3,6 +3,7 @@ import type { MemoryView } from '@reins/server/memory.js';
 import type { MemoryCost } from '@reins/server/growth-types.js';
 import { ApiError, get, post, put } from './api.js';
 import { usdText } from './BlockPanel.js';
+import { Dropdown } from './Dropdown.js';
 import { Section, useSaved } from './settings/Section.js';
 import './memory-controls.css';
 import './memory-settings.css';
@@ -76,7 +77,7 @@ export function MemoryFilesGroup({ files, folders, cwd, pick, core, save }: {
       {files && <FileLine title="About you (every project)" file={files.user} label="About you budget (tokens)" value={core.userTokens} save={(n) => save('memory.userTokens', n)} />}
       {folders.length > 1 && (
         <label className="ffield">Folder
-          <select value={cwd} onChange={(e) => pick(e.target.value)}>{folders.map((f) => <option key={f} value={f}>{f}</option>)}</select>
+          <Dropdown label="Folder" value={cwd} onChange={pick} options={folders.map((f) => ({ value: f, label: f }))} />
         </label>
       )}
       {cwd === '' ? <p className="hint">Open a chat to see the memory file of its folder.</p>
@@ -172,9 +173,8 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
                   {s.type === 'boolean' && <label><input type="checkbox" disabled={off} checked={s.value === true} onChange={(e) => void save(key, e.target.checked)} /> {s.label}</label>}
                   {s.type === 'choice' && (
                     <label className="ffield">{s.label}
-                      <select disabled={off} value={String(s.value)} onChange={(e) => void save(key, e.target.value)}>
-                        {(s.choices ?? []).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                      </select>
+                      <Dropdown label={s.label} disabled={off} value={String(s.value)} onChange={(v) => void save(key, v)}
+                        options={(s.choices ?? []).map((c) => ({ value: c.value, label: c.label }))} />
                     </label>
                   )}
                   {s.type === 'path' && (

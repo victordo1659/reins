@@ -9,7 +9,7 @@ import type { Server } from '../src/server.js';
 import { browserLoop } from './browser-loop.js';
 import type { LoopTurn } from './helpers.js';
 import { tmpDir, cleanup } from './http-helpers.js';
-import { skipWelcome, toBoard } from './browser-start.js';
+import { choose as chooseOption, chosen, optionTexts, skipWelcome, toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -379,9 +379,9 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await panel.locator('h3', { hasText: 'model-1' }).waitFor();
     const pick = panel.getByRole('combobox', { name: 'Model', exact: true });
     // the blank Pick a model shows only for an empty model; this step already names one, so the list starts with the session's catalog
-    expect(await pick.locator('option').first().textContent()).toBe('Opus 5.5 . $4.00 / M input');
-    await expect.poll(() => pick.inputValue(), { timeout: W }).toBe('claude-opus-5-5');
-    await pick.selectOption('claude-haiku-5-5');
+    expect((await optionTexts(pick))[0]).toBe('Opus 5.5 . $4.00 / M input');
+    await expect.poll(() => chosen(pick), { timeout: W }).toBe('claude-opus-5-5');
+    await chooseOption(pick, 'claude-haiku-5-5');
     await textTab.click();
     await expect.poll(() => editor.inputValue(), { timeout: W }).toContain('## model claude-haiku-5-5');
     await showBlocks();
@@ -423,7 +423,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await editor.fill((await editor.inputValue()).replace('## model claude-haiku-5-5', '## model claude-unlisted-9'));
     await showBlocks();
     await pickNode('model-1');
-    await expect.poll(() => pick.inputValue(), { timeout: W }).toBe('claude-unlisted-9');
+    await expect.poll(() => chosen(pick), { timeout: W }).toBe('claude-unlisted-9');
     await panel.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect.poll(() => row('model-1').count(), { timeout: W }).toBe(0);
     await textTab.click();
@@ -437,8 +437,8 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await pickNode('subagent-1');
     await panel.locator('h3', { hasText: 'subagent-1' }).waitFor();
     const subPick = panel.getByRole('combobox', { name: 'Model', exact: true });
-    expect(await subPick.locator('option').first().textContent()).toBe('Sonnet 5.5 (session)');
-    await subPick.selectOption('claude-haiku-5-5');
+    expect((await optionTexts(subPick))[0]).toBe('Sonnet 5.5 (session)');
+    await chooseOption(subPick, 'claude-haiku-5-5');
     const subTitle = panel.getByRole('textbox', { name: 'Title' });
     await subTitle.fill('research');
     await subTitle.blur();
@@ -451,8 +451,8 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await expect.poll(() => row('subagent-1').innerText(), { timeout: W }).toContain('research');
     // reasoning: the panel's Reasoning select starts on the session's level, and a level lands as a `reasoning:` line
     const levelPick = panel.getByRole('combobox', { name: 'Reasoning', exact: true });
-    expect(await levelPick.locator('option').first().textContent()).toBe('Medium (session)');
-    await levelPick.selectOption('high');
+    expect((await optionTexts(levelPick))[0]).toBe('Medium (session)');
+    await chooseOption(levelPick, 'high');
     await textTab.click();
     await expect.poll(() => editor.inputValue(), { timeout: W }).toContain('reasoning: high');
     await showBlocks();

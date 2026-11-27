@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { choose, chosen, optionTexts, skipWelcome } from './browser-start.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import type { MemoryFactory } from '../src/mods/types.js';
@@ -122,7 +122,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     expect(await page.getByRole('tab').count()).toBe(0);
     await page.locator('.memp-tidy').getByRole('button', { name: 'Tidy now', exact: true }).waitFor();
     const same =(a: string[], b: string[]) => expect(a.map((p) => path.resolve(p).toLowerCase()).sort()).toEqual(b.map((p) => path.resolve(p).toLowerCase()).sort());
-    same(await folder.locator('option').allTextContents(), [folderA, folderB]);
+    same(await optionTexts(folder), [folderA, folderB]);
     await option('Alpha note').waitFor();
     expect(await list.getByRole('option').count()).toBe(3);
     // the kind word is the memory program's own: the page only says what it is
@@ -214,18 +214,18 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     flip = true;
     f.health = { state: 'stopped', can: [], kinds: [], statuses: [] };
     const starts = called('start').length;
-    await folder.selectOption({ value: folderB });
+    await choose(folder, folderB);
     await page.locator('.memp-state').getByText('Starting memory...', { exact: true }).waitFor();
     await expect.poll(() => called('start').length).toBeGreaterThan(starts);
     await page.clock.runFor(1000);
     await option('Gamma note').waitFor();
     expect(await page.getByText('Memory is not available.').count()).toBe(0);
     flip = false;
-    await folder.selectOption({ value: folderA });
+    await choose(folder, folderA);
 
     // 5. the states: starting (polls once a second), unsupported (words, Restart, Settings), off
     f.health = { state: 'starting', can: [], kinds: [], statuses: [] };
-    await folder.selectOption({ value: folderB });
+    await choose(folder, folderB);
     await page.locator('.memp-state').getByText('Starting memory...', { exact: true }).waitFor();
     f.health = { state: 'unsupported', words: 'Memory needs a git folder.', can: [], kinds: [], statuses: [] };
     await page.clock.runFor(1000);
@@ -239,8 +239,8 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await press(memoryButton);
     await page.getByText('Memory needs a git folder.', { exact: true }).waitFor();
     await fetch(new URL('/api/memory/settings', srv.url), { method: 'PUT', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'memory.on', value: false }) });
-    const now = await folder.inputValue();   // the page was left and opened again: a change of folder reads the view anew
-    await folder.selectOption({ value: [folderA, folderB].find((p) => p !== now)! });
+    const now = await chosen(folder);   // the page was left and opened again: a change of folder reads the view anew
+    await choose(folder, [folderA, folderB].find((p) => p !== now)!);
     await page.getByText('Memory is off. Turn it on in Settings.', { exact: true }).waitFor();
     expect(await page.getByRole('tablist').count()).toBe(0);
     await fetch(new URL('/api/memory/settings', srv.url), { method: 'PUT', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'memory.on', value: true }) });
@@ -288,8 +288,8 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     // a note that names its session opens that session: the Chat, with the Sessions rail
     gone.clear();   // the note was hidden in step 3
     for (const i of f.items) delete i.hidden;   // the fake keeps the hidden flag itself since W6 A5: show it again here too
-    await folder.selectOption({ value: folderB });
-    await folder.selectOption({ value: folderA });
+    await choose(folder, folderB);
+    await choose(folder, folderA);
     await open('Alpha renamed');
     await press(page.getByRole('button', { name: 'Open session', exact: true }));
     await page.getByRole('textbox', { name: 'Message' }).waitFor();

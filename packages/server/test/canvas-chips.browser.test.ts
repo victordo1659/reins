@@ -207,7 +207,7 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${c.id}`)}`);
     await page.reload();
     await page.getByRole('navigation', { name: 'Chats' }).waitFor();
-    const model = (await page.getByRole('combobox', { name: 'Model', exact: true }).evaluate((el: any) => el.selectedOptions[0].textContent)) as string;
+    const model = (await page.getByRole('combobox', { name: 'Model', exact: true }).textContent()) as string;
     expect(model.length).toBeGreaterThan(0);
     for (const [name, nodes, wires] of EXAMPLES) {
       await page.getByRole('button', { name: 'Playbooks', exact: true }).click();

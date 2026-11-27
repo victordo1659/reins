@@ -9,7 +9,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
-import { skipWelcome, toBoard } from './browser-start.js';
+import { chosen, skipWelcome, toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -237,7 +237,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     // from the row: that chat's own Changes view (its jobs picker, the address holds c=), not the whole folder's; Escape closes it and leaves the chat
     await working.getByRole('button', { name: 'Changes of Refactor the rail' }).click();
     await changes.waitFor();
-    expect(await changes.getByRole('combobox', { name: 'Show' }).inputValue()).toBe('folder');
+    expect(await chosen(changes.getByRole('combobox', { name: 'Show' }))).toBe('folder');
     expect(page.url()).toMatch(/s=[0-9a-f]+/);
     expect(page.url()).toContain('c=folder');
     await changes.locator('h2', { hasText: 'Changes' }).waitFor();
