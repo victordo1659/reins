@@ -9,7 +9,7 @@ const hit = (m: Card, text: string) => [m.id, m.label, m.description ?? ''].some
 export const command: CliCommand = {
   name: 'mods',
   usage: [
-    '  reins mods [text]               (installed and available mods; text finds a word in id, label or description)',
+    '  reins mods [search] [text]      (installed and available mods; text finds a word in id, label or description)',
     '  reins mods add <id> [<id>...]   (add: installs what it needs first)',
     '  reins mods remove <id>',
   ],
@@ -35,7 +35,7 @@ export const command: CliCommand = {
       }
       const r = await host.call<{ mods: Card[]; chooser: Card[] }>('GET', '/api/mods');
       if (r.status !== 200) { c.err(`Reins answered ${r.status}.`); return 1; }
-      const text = c.pos.join(' ');
+      const text = (word === 'search' ? rest : c.pos).join(' '); // `reins mods search x` and `reins mods x` are the same
       for (const m of [...r.json.mods, ...r.json.chooser]) if (!text || hit(m, text)) c.out(lineOf(m));
       return 0;
     } finally {

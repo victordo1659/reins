@@ -50,6 +50,7 @@ describe('reins mods', () => {
       const found = await s.run('mods', 'OLLAMA');
       expect(found.out).toMatch(/^ollama\s/m);
       expect(found.out).not.toMatch(/^phase\s/m);
+      expect((await s.run('mods', 'search', 'OLLAMA')).out).toBe(found.out);
     } finally { await s.end(); }
   }, T);
 
