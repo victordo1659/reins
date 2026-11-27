@@ -64,7 +64,7 @@ function Available({ card, all, busy, add, reload }: { card: Card; all: Card[]; 
       {sure && (
         <div className="pconfirm" role="alert">
           Remove {card.label}? Its files are deleted. Export it first to keep a copy.
-          <button className="danger" onClick={() => void del(url(card.id)).then(reload, (x) => { setSure(false); setBad(sayErr(x)); })}>{`Remove ${card.id}`}</button>
+          <button className="danger" onClick={() => void del(url(card.id)).then(reload, (x) => { setSure(false); setBad(sayErr(x)); })}>{`Remove ${card.label}`}</button>
           <button onClick={() => setSure(false)}>Keep</button>
         </div>
       )}

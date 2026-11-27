@@ -217,7 +217,7 @@ export function Row({ row, used, reload, edit, customize, served, fold, next }: 
         {sure && (
           <div className="pconfirm" role="alert">
             {removeWords(row)}{next && ` New chats will use ${next}.`}{used.length > 0 && ` ${stopsLine(used)}`}
-            <button className="danger" onClick={() => void run(() => del(url(row.id)), () => setSure(false))}>{`Remove ${row.id}`}</button>
+            <button className="danger" onClick={() => void run(() => del(url(row.id)), () => setSure(false))}>{`Remove ${row.label}`}</button>
             <button onClick={() => setSure(false)}>Keep</button>
           </div>
         )}
@@ -253,8 +253,8 @@ export function Row({ row, used, reload, edit, customize, served, fold, next }: 
             <b>{row.label}</b>
             {row.bundled && <span className="hint">Built-in</span>}
             {info.status !== 'ready' && <span className="pstatus">{info.status}</span>}
+            {row.description && <p className="pdesc">{row.description}</p>}
           </summary>
-          {row.description && <p className="pdesc">{row.description}</p>}
           <code>{row.id}</code> <span className="hint">{sourceLine(row)}</span>
           {body}
         </details>

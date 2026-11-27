@@ -5,3 +5,4 @@
 .prow.card .phead { display: flex; align-items: center; }
 .marketplace { width: min(860px, 92vw); max-height: 88vh; padding: 16px; border: 1px solid var(--line2); border-radius: 8px; background: var(--pop); color: var(--t1); }
 .marketplace::backdrop { background: var(--bg); opacity: .6; }
+.prow .phead .pdesc { flex-basis: 100%; font-weight: normal; }
