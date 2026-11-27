@@ -592,7 +592,7 @@ describe('fix round', () => {
     it('an unknown kind is listed with its words', async () => {
       h.writeMod('acme', provider('acme', { kind: 'gadget' }));
       const { mods } = await load();
-      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, check, condition, guidance, memory, protocol, provider, runner, template.']);
+      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, check, command, condition, guidance, memory, protocol, provider, runner, skill-source, template.']);
     });
   });
 
@@ -1088,6 +1088,72 @@ describe('W22 card data: icon, requires, a shipped mod removed', () => {
       for (const id of ['phase', 'end']) expect(find(mods, id), id).toMatchObject({ enabled: true });
       for (const id of off) expect(find(mods, id), id).toMatchObject({ enabled: false });
       expect(registry.ids('provider')).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe('W23: command and skill-source kinds', () => {
+  const ok = { name: 'stop', line: 'Stop the agent now', category: 'Chat', call: { action: 'card', body: { kind: 'stop', text: '' } } };
+  const mod = (id: string, kind: string, extra: object) => ({ reins: 1, id, kind, version: '1.0.0', label: id, order: 10, ...extra });
+  const problemsOf = async (manifest: object) => {
+    fs.rmSync(path.join(h.modsDir, 'w'), { recursive: true, force: true });
+    h.writeMod('w', manifest);
+    return find((await load()).mods, 'w')!.problems;
+  };
+  const cmds = (...commands: object[]) => problemsOf(mod('w', 'command', { commands }));
+  const src = (extra: object) => problemsOf(mod('w', 'skill-source', { read: true, paths: [{ path: '.agents/skills' }], ...extra }));
+
+  it('a good command list is clean; {arg} in a body is allowed; an open command is allowed', async () => {
+    expect(await cmds(ok, { name: 'run', line: 'Run a playbook file', arg: 'path', argRequired: true, playbook: true, call: { action: 'run', body: { path: '{arg}' } } }, { name: 'mods', line: 'Open the Marketplace', open: 'marketplace' })).toEqual([]);
+  });
+
+  it('call and open together, or neither, is one problem', async () => {
+    expect(await cmds({ ...ok, open: 'help' })).toEqual(['`w`: command 1 (stop): give exactly one of `call` and `open`.']);
+    expect(await cmds({ name: 'x', line: 'Nothing' })).toEqual(['`w`: command 1 (x): give exactly one of `call` and `open`.']);
+  });
+
+  it('a body string with another {...} is one problem', async () => {
+    expect(await cmds({ ...ok, call: { action: 'card', body: { kind: '{kind}' } } })).toEqual(['`w`: command 1 (stop): `call.body` strings may hold {arg} only.']);
+    expect(await cmds({ ...ok, call: { action: 'card', body: { deep: ['a {b} c'] } } })).toHaveLength(1);
+  });
+
+  it('two playbook commands is one problem; a playbook command needs arg', async () => {
+    const pb = (name: string) => ({ name, line: 'A playbook run', arg: 'path', playbook: true, call: { action: 'run', body: { path: '{arg}' } } });
+    expect(await cmds(pb('a'), pb('b'))).toEqual(['`w`: only one command can carry the playbook flag.']);
+    expect(await cmds({ ...pb('a'), arg: undefined })).toEqual(['`w`: command 1 (a): a `playbook` command needs an `arg`.']);
+  });
+
+  it('a bad name, a bad line, a bad action: one problem each', async () => {
+    expect(await cmds({ ...ok, name: 'Bad Name' })).toEqual(['`w`: command 1 (Bad Name): `name` must be lowercase letters, digits and hyphens.']);
+    expect(await cmds({ ...ok, line: 'a\nb' })).toEqual(['`w`: command 1 (stop): `line` must be one line of 1 to 120 characters.']);
+    expect(await cmds({ ...ok, call: { action: '' } })).toEqual(['`w`: command 1 (stop): `call.action` must be an action name.']);
+  });
+
+  it('an empty or missing list, a code mod, and a missing order are problems', async () => {
+    expect(await problemsOf(mod('w', 'command', {}))).toEqual(['`w`: `commands` must be a list of 1 to 100 commands.']);
+    expect(await problemsOf(mod('w', 'command', { commands: [ok], main: 'x.js' }))).toEqual(['`w`: a command mod is data only; it cannot have code (`main`).']);
+  });
+
+  it('skill-source: good paths are clean; a bad one is one problem', async () => {
+    expect(await src({})).toEqual([]);
+    expect(await src({ read: false, paths: [{ path: '~/.claude/skills', dirEnv: 'CLAUDE_CONFIG_DIR' }] })).toEqual([]);
+    expect(await src({ read: 'yes' })).toEqual(['`w`: `read` must be true or false.']);
+    expect(await src({ paths: [] })).toEqual(['`w`: `paths` must be a list of 1 to 8 folders.']);
+    expect(await src({ paths: [{ path: '../up' }] })).toHaveLength(1);
+    expect(await src({ paths: [{ path: '/abs/skills' }] })).toHaveLength(1);
+    expect(await src({ paths: [{ path: '~/x/../y' }] })).toHaveLength(1);
+    expect(await src({ paths: [{ path: '~/x', dirEnv: 'bad name' }] })).toHaveLength(1);
+  });
+
+  it('commands-core and the four skill-source mods ship, load clean and are the right kind', async () => {
+    const real = fileURLToPath(new URL('../src/mods/', import.meta.url));
+    const { mods, dispose } = await loadMods({ bundledDir: real, userDir: h.modsDir, home: h.home, disabled: new Set(), trusted: () => false, env: {} });
+    try {
+      for (const [id, kind] of [['commands-core', 'command'], ['skills-project', 'skill-source'], ['skills-claude-code', 'skill-source'], ['skills-codex', 'skill-source'], ['skills-hermes', 'skill-source']] as const) {
+        expect(find(mods, id), id).toMatchObject({ kind, problems: [] });
+      }
     } finally {
       dispose();
     }

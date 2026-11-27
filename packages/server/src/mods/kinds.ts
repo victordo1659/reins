@@ -3,6 +3,7 @@ import { styleProblems } from '../agents.js';
 import { FAR_PATH } from '../login.js';
 import { RESERVED_BODY } from '../loop/wire-util.js';
 import { questionRefusal } from '../questions/index.js';
+import { SKILL_NAME } from '../skills.js';
 import { Registry } from './registry.js';
 import type { LoadedMod, ModHost, ModKind, Problem, Provides } from './types.js';
 
@@ -589,6 +590,74 @@ registerKind({
     // `protocol` names the protocol the words are for; none means every protocol. `part` names a separate set of words (the work rules).
     if (raw.protocol !== undefined && !oneLine(raw.protocol, 100)) out.push(`\`${id}\`: \`protocol\` must be one line of 1 to 100 characters.`);
     if (raw.part !== undefined && !oneLine(raw.part, 40)) out.push(`\`${id}\`: \`part\` must be one line of 1 to 40 characters.`);
+    return out;
+  },
+});
+
+// W23: the / commands of the chat box, and the folders skills are read from. Data only. A command names the session action it calls, or a view
+// to open; which actions and views exist is checked where the list is built (palette.ts), so this checks the shape only.
+const ACTION_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
+/** Every string below holds no `{...}` other than `{arg}`. */
+const argOnly = (v: unknown): boolean =>
+  typeof v === 'string' ? !/[{}]/.test(v.replaceAll('{arg}', '')) : Array.isArray(v) ? v.every(argOnly) : isObj(v) ? Object.values(v).every(argOnly) : true;
+const SKILL_HOME_PATH = /^~\/[^\\]+$/;
+
+registerKind({
+  id: 'command',
+  label: 'Chat commands', glyph: 'M5 7l5 5-5 5M12 17h7',
+  activate: record,
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a command');
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    const list = raw.commands;
+    if (!Array.isArray(list) || list.length < 1 || list.length > 100) return [...out, `\`${id}\`: \`commands\` must be a list of 1 to 100 commands.`];
+    let playbooks = 0;
+    list.forEach((c, i) => {
+      if (!isObj(c)) return bad(`command ${i + 1}: must be an object.`);
+      const at = `command ${i + 1} (${typeof c.name === 'string' ? plain(c.name) : show(c.name)}):`;
+      if (typeof c.name !== 'string' || !SKILL_NAME.test(c.name)) bad(`${at} \`name\` must be lowercase letters, digits and hyphens.`);
+      if (!oneLine(c.line, 120)) bad(`${at} \`line\` must be one line of 1 to 120 characters.`);
+      for (const k of ['category', 'arg'] as const) if (c[k] !== undefined && !oneLine(c[k], 40)) bad(`${at} \`${k}\` must be one line of 1 to 40 characters.`);
+      if (c.argRequired !== undefined && typeof c.argRequired !== 'boolean') bad(`${at} \`argRequired\` must be true or false.`);
+      if (c.playbook !== undefined && typeof c.playbook !== 'boolean') bad(`${at} the playbook flag must be true or false.`);
+      if ((c.call === undefined) === (c.open === undefined)) bad(`${at} give exactly one of \`call\` and \`open\`.`);
+      if (c.call !== undefined) {
+        const call = c.call;
+        if (!isObj(call) || typeof call.action !== 'string' || !ACTION_NAME.test(call.action)) bad(`${at} \`call.action\` must be an action name.`);
+        else if (call.body !== undefined && !isObj(call.body)) bad(`${at} \`call.body\` must be an object.`);
+        else if (!argOnly(call.body)) bad(`${at} \`call.body\` strings may hold {arg} only.`);
+      }
+      if (c.open !== undefined && !oneLine(c.open, 40)) bad(`${at} \`open\` must be the name of a view.`);
+      if (c.playbook === true) {
+        playbooks++;
+        if (c.arg === undefined) bad(`${at} a \`playbook\` command needs an \`arg\`.`);
+      }
+    });
+    if (playbooks > 1) bad('only one command can carry the playbook flag.');
+    return out;
+  },
+});
+
+// Where skills are read from: `read` true means the agent reads them, false means they are only offered on Browse. A relative path is in the
+// project; `~/...` is under the home folder, with `dirEnv` naming a variable that moves the folder (the login path form).
+registerKind({
+  id: 'skill-source',
+  label: 'Skill folders', glyph: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  activate: record,
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a skill-folder');
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    if (typeof raw.read !== 'boolean') bad('`read` must be true or false.');
+    const paths = raw.paths;
+    if (!Array.isArray(paths) || paths.length < 1 || paths.length > 8) return [...out, `\`${id}\`: \`paths\` must be a list of 1 to 8 folders.`];
+    paths.forEach((p, i) => {
+      const at = `path ${i + 1}:`;
+      if (!isObj(p)) return bad(`${at} must be an object.`);
+      const far = typeof p.path === 'string' && p.path.startsWith('~/');
+      const good = oneLine(p.path, 200) && (far ? SKILL_HOME_PATH.test(p.path) && !p.path.split('/').includes('..') : insidePath(p.path));
+      if (!good) bad(`${at} \`path\` must be a folder in the project (such as .agents/skills) or under the home folder (such as ~/.claude/skills), with no \`..\`.`);
+      if (p.dirEnv !== undefined && !(far && typeof p.dirEnv === 'string' && ENV_NAME.test(p.dirEnv))) bad(`${at} \`dirEnv\` must be an environment variable name, and goes with a ~/ path.`);
+    });
     return out;
   },
 });

@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "skills-codex",
+  "kind": "skill-source",
+  "version": "1.0.0",
+  "label": "Codex",
+  "description": "Skills from Codex's folder, offered on Browse; Add copies one into Reins",
+  "order": 30,
+  "read": false,
+  "paths": [{ "path": "~/.codex/skills", "dirEnv": "CODEX_HOME" }]
+}

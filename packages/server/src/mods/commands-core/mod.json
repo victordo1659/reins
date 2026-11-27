@@ -1,0 +1,21 @@
+{
+  "reins": 1,
+  "id": "commands-core",
+  "kind": "command",
+  "version": "1.0.0",
+  "label": "Chat commands",
+  "description": "The / commands of the chat box",
+  "order": 10,
+  "commands": [
+    { "name": "stop", "line": "Stop the agent now", "category": "Chat",
+      "call": { "action": "card", "body": { "kind": "stop", "text": "" } } },
+    { "name": "compress", "line": "Shorten this chat's history", "category": "Chat", "call": { "action": "compress" } },
+    { "name": "run", "line": "Run a playbook file", "category": "Chat", "arg": "path", "argRequired": true, "playbook": true,
+      "call": { "action": "run", "body": { "path": "{arg}" } } },
+    { "name": "model", "line": "Switch this chat's model", "category": "Chat", "arg": "model", "argRequired": true,
+      "call": { "action": "settings", "body": { "model": "{arg}" } } },
+    { "name": "new", "line": "Start a new chat in this folder", "category": "App", "open": "new-chat" },
+    { "name": "mods", "line": "Open the Marketplace", "category": "App", "open": "marketplace" },
+    { "name": "help", "line": "List every command, skill and playbook", "category": "App", "open": "help" }
+  ]
+}
