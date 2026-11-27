@@ -82,7 +82,7 @@ function Detail({ card, all, mods, kindLabel, busy, add, reload, customize }: {
         {needs && <><dt>Needs</dt><dd>{needs}</dd></>}
         {e && <><dt>Address</dt><dd>{e.host}</dd><dt>Key</dt><dd>{e.keyEnv.length ? e.keyEnv.join(' or ') : 'none needed'}</dd></>}
         {pill && <><dt>Status</dt><dd>{pill.text}</dd></>}
-        {models.length > 0 && <><dt>Model</dt><dd><OptionPicker label="Default model" options={models} value={chosen} disabled={row?.bundled} onChange={setModel} /></dd></>}
+        {models.length > 0 && <><dt>Model</dt><dd>{row?.bundled ? models.find((m) => m.id === chosen)?.label ?? chosen : <OptionPicker label="Default model" options={models} value={chosen} onChange={setModel} />}</dd></>}
         <dt>Id</dt><dd>{card.id}</dd>
       </dl>
       {row && row.problems.length > 0 && <ul className="mproblems" aria-label="Problems">{row.problems.map((p, i) => <li key={i} className="ferr">{p}</li>)}</ul>}
