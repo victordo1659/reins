@@ -139,7 +139,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
 
     // 5. #gate from the tag picker, then Approve; the receipt appears
     await box.fill('#ga');
-    await page.getByRole('listbox', { name: 'Tags' }).getByRole('button', { name: /#gate/ }).waitFor();
+    await page.getByRole('listbox', { name: 'Commands and skills' }).getByRole('option', { name: /#gate/ }).waitFor();
     await box.press('Enter');
     await page.locator('.chip.tag', { hasText: '#gate' }).waitFor();
     await sendText('ship it');

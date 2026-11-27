@@ -59,7 +59,7 @@ describe('auth, Host and Origin (3b.6 1514-1521, 1552)', () => {
     const w = await bootLoop();
     const q = (p: string) => request(w.srv, 'GET', `${p}?token=${w.srv.token}`, { auth: false });
     expect((await q('/api/state')).status).toBe(401);
-    expect((await q('/api/tags')).status).toBe(401);
+    expect((await q('/api/palette?cwd=%2F')).status).toBe(401);
     const s = openStream(w.srv);
     const res = await s.ready;
     expect(res.statusCode).toBe(200);
@@ -463,7 +463,7 @@ describe('the SSE stream (3b.6 1539, 1553)', () => {
 });
 
 describe('workflows, tags and the lock (3b.5 1485, 3b.6 1498, 3b.3 1554)', () => {
-  it('lists project and personal workflows with diagnostics, and serves the tag catalogue', async () => {
+  it('lists project and personal workflows with diagnostics, and serves the tags in the palette', async () => {
     const w = await bootLoop();
     const proj = path.join(w.cwd, '.reins', 'workflows');
     const mine = path.join(w.dir, 'workflows');
@@ -485,9 +485,11 @@ describe('workflows, tags and the lock (3b.5 1485, 3b.6 1498, 3b.3 1554)', () =>
     const none = await w.api('GET', `/api/workflows?cwd=${encodeURIComponent(path.join(w.cwd, 'empty'))}`);
     expect(none.json.workflows.map((x: { name: string }) => x.name)).toEqual(['mine']);
 
-    const t = await w.api('GET', '/api/tags');
-    expect(t.json).toEqual({ tags: JSON.parse(JSON.stringify(tagCatalogue())) });
-    expect(t.json.tags.map((x: { name: string }) => x.name)).toEqual(expect.arrayContaining(['gate', 'repeat', 'verify', 'guard', 'read-only']));
+    const t = await w.api('GET', `/api/palette?cwd=${encodeURIComponent(w.cwd)}`);
+    const tagItems = t.json.items.filter((x: { chip?: string }) => x.chip === 'tags');
+    expect(tagItems.map((x: { name: string }) => x.name)).toEqual(tagCatalogue().map((x) => x.name));
+    expect(tagItems.map((x: { name: string }) => x.name)).toEqual(expect.arrayContaining(['gate', 'repeat', 'verify', 'guard', 'read-only']));
+    expect((await w.api('GET', '/api/tags')).status).toBe(404);
   });
 
   it('start runs recover on the log it finds: the open question is closed and the session is idle again', async () => {

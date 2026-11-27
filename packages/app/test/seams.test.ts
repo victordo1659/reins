@@ -12,7 +12,7 @@ vi.mock('../src/Dropdown.js', async (orig) => {
   return { ...m, Dropdown: (p: object) => createElement(m.Dropdown, { ...p, startOpen: true } as never) };
 });
 
-const composer = (extra: object = {}) => renderToStaticMarkup(createElement(Composer, { id: 's1', cwd: '/w', busy: false, catalogue: [], takeRefill: (i: string) => i, ...extra }));
+const composer = (extra: object = {}) => renderToStaticMarkup(createElement(Composer, { id: 's1', cwd: '/w', busy: false, takeRefill: (i: string) => i, ...extra }));
 const files = [
   { path: 'a.js', add: 3, del: 1, was: 'changed' as const },
   { path: 'b.js', add: 5, del: 0, was: 'added' as const },
@@ -22,7 +22,7 @@ const sess = (rows: object[] = []) => ({
   id: 's1', cwd: 'D:\\p', autoApprove: false, status: 'idle', rows, lastSeq: 0, lastTs: 0, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [],
 }) as any;
 const chat = (s: any, extra: object = {}) => renderToStaticMarkup(createElement(Chat, {
-  sess: s, catalogue: [], providers: [], takeRefill: (i: string) => i, tab: 'chat', onTab: () => {}, onRename: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,
+  sess: s, providers: [], takeRefill: (i: string) => i, tab: 'chat', onTab: () => {}, onRename: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,
 }));
 const message = { sessionId: 's1', seq: 1, ts: 1, type: 'message', data: { text: 'hello' } };
 
@@ -36,7 +36,7 @@ describe('Composer', () => {
   });
   it('takes a placeholder', () => {
     expect(composer({ placeholder: 'Describe the job' })).toContain('placeholder="Describe the job"');
-    expect(composer()).toContain('placeholder="Message, #tag, or /run"');
+    expect(composer()).toContain('placeholder="Message, or / for commands and skills"');
   });
   it('says where a message goes while the AI is busy; not busy, no line', () => {
     expect(composer({ busy: true })).toContain('Goes to the AI at its next step');

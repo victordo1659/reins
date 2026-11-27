@@ -244,9 +244,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .rlbtn .ico { width: 13px; height: 13px; }
 .rlbtn.stop { color: var(--bad); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.picker, .runlist { position: absolute; bottom: 100%; left: 16px; background: var(--raised); border: 1px solid var(--line2); border-radius: 6px; padding: 4px; min-width: 240px; z-index: 5; }
-.picker button, .runlist button { width: 100%; text-align: left; background: none; border-color: transparent; }
-.picker button.on { background: var(--line2); }
+.composer .pal { position: absolute; bottom: 100%; left: 16px; right: 16px; z-index: 5; }   /* the / and # popup: the shared popover look, above the box */
 
 .texttab { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 .wflist { display: grid; gap: 8px; align-content: start; padding: 4px 0; }

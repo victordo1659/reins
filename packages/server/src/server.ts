@@ -1291,7 +1291,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok(hide({ sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
     }
     if (req.method === 'POST' && p === '/api/state/probe') { engines = await probeNow(); return ok({ engines }); }
-    if (req.method === 'GET' && p === '/api/tags') return ok({ tags: tagCatalogue() });
     if (req.method === 'GET' && p === '/api/kinds') return ok(hide(servedKinds(mods))); // the faces of the blocks: core's and the mods' manifests, never code
     if (req.method === 'GET' && p === '/api/workflows') return workflows(url.searchParams.get('cwd'));
     if (req.method === 'GET' && p === '/api/palette') {

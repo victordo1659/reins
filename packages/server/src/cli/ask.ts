@@ -1,6 +1,7 @@
 import type { CliCommand, CliCtx } from '../cli-command.js';
 import { connect } from '../cli-host.js';
 import { watch } from '../cli-terminal.js';
+import { resolveSlash, type Palette } from '../palette.js';
 import { followRun } from './parallel.js';
 
 const YES_WORDS = '--yes: Reins says yes to reading and editing files in this folder and to a short list of check commands (npx vitest run, node --test, npx eslint, npm run lint, npm run typecheck, git status, diff and log). Anything else is refused and the AI carries on without it.';
@@ -60,6 +61,17 @@ export const command: CliCommand = {
     let off = interrupts(c)(onKey);
     const ended = new AbortController();
     try {
+      // `/help` is read from the palette and printed here: no chat is made for it.
+      if (prompt.startsWith('/')) {
+        const pal = await host.call<Palette>('GET', `/api/palette?cwd=${encodeURIComponent(c.cwd)}`);
+        const slash = pal.status === 200 ? resolveSlash(prompt, pal.json.items) : undefined;
+        if (slash && 'item' in slash && slash.item.open === 'help') {
+          for (const i of pal.json.items) c.out(`${i.chip === 'tags' ? '#' : '/'}${i.name}  ${i.line}  [${i.category}]`);
+          for (const s of pal.json.shadowed) c.out(`${s.name}  [${s.category}]  hidden by the ${s.by} of the same name`);
+          for (const q of pal.json.problems) c.out(`${q.mod ? `${q.mod}: ` : ''}${q.name}  ${q.problem}`);
+          return 0;
+        }
+      }
       const made = await host.call<{ id: string; error?: string }>('POST', '/api/sessions', { cwd: c.cwd, sameAsLast: true, title: prompt.slice(0, 60) });
       if (made.status !== 200) {
         c.err(made.json?.error ?? 'Reins could not start a chat here.');

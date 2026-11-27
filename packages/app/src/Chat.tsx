@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { TagEntry } from '@reins/server/tags.js';
 import { checkNow as runCheckNow, choosePoint, post, saveChatDraft } from './api.js';
 import { RestorePreview } from './RestorePreview.js';
 import { ChangesView } from './ChangesView.js';
@@ -31,8 +30,8 @@ export function pickedWords(m: Provider['models'][number] | undefined, e: Provid
   return all.length ? all.join(' . ') : undefined;
 }
 
-export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges }: {
-  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
+export function Chat({ sess, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges }: {
+  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
   onOpenDraft?: (id: string) => void; onOpenPlaybook?: (file: string) => void;
@@ -204,7 +203,7 @@ export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRen
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
           {restoring && <div className="rp-dock"><RestorePreview key={`${restoring.point}:${restoring.to}`} sessionId={sess.id} point={restoring.point} to={restoring.to} onClose={() => setRestoring(undefined)} /></div>}
           {noMessage && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
-          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} catalogue={catalogue} takeRefill={takeRefill} runLine={run.live || run.open.length > 0}
+          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0}
             {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
             {...(reviseOn ? { placeholder: 'What should change?' } : noMessage && !busy && !(run.live || run.open.length > 0) ? { placeholder: 'Describe the job, for example: the discount in cart.js is wrong, fix it so the tests pass.' } : {})}
             bar={<>

@@ -22,7 +22,7 @@ const sess = (more: object = {}) => ({
   engine: 'alpha', model: 'a1', effort: 'low', installed: ['alpha', 'beta'], ...more,
 }) as any;
 const render = (s: any, extra: object = {}) => renderToStaticMarkup(createElement(Chat, {
-  sess: s, catalogue: [], providers, takeRefill: (i: string) => i, tab: 'chat', onTab: () => {}, onRename: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,
+  sess: s, providers, takeRefill: (i: string) => i, tab: 'chat', onTab: () => {}, onRename: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,
 }));
 
 beforeEach(() => { post.mockClear(); for (const k of Object.keys(seen)) delete seen[k]; });

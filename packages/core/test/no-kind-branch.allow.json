@@ -303,10 +303,11 @@
         "const piece: Run = { type: 'run', runId: row.runId!, workflow: '', newest: false, state: 'live', items: [], end: [] };",
         "Object.assign(k, { state, end: ts }, why !== undefined ? { why } : {});"
       ],
-      "packages/app/src/tags.ts": [
-        "export interface Picker { start: number; end: number; matches: TagEntry[] }",
+      "packages/app/src/palette.ts": [
+        "export interface Picker { start: number; end: number; matches: Item[] }",
         "return matches.length ? { start: caret - m[1]!.length - 1, end: caret, matches } : null;",
-        "export function takeTag(text: string, at: { start: number; end: number }): { text: string; caret: number } {"
+        "export function takeTag(text: string, at: { start: number; end: number }): { text: string; caret: number } {",
+        "export function pickText(text: string, at: { start: number; end: number }, item: Item): { text: string; caret: number; chip: boolean } {"
       ],
       "packages/app/src/TextTab.tsx": [
         "el.setRangeText('  ', el.selectionStart, el.selectionEnd, 'end');"
@@ -961,7 +962,6 @@
         "export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
       ],
       "packages/app/src/Composer.tsx": [
-        "else if (body === '/stop') await sendCard(id, 'stop');",
         "const card = (kind: 'now' | 'stop') => {",
         "const body = kind === 'stop' ? '' : text.trim();",
         "{busy && !runLine && <button className=\"cchip stop\" disabled={sending} onClick={() => void card('stop')}><Icon name=\"stop\" />Stop</button>}"

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { StepKind } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
-import type { TagEntry } from '@reins/server/tags.js';
 import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
 import { branchJobs, inPool } from './changes.js';
 import { busyPhase, groupedIds, type ParallelView } from './parallel.js';
@@ -28,6 +27,7 @@ import { Activity, type Side } from './Activity.js';
 import { StatusBar } from './StatusBar.js';
 import { CommandBox } from './CommandBox.js';
 import { MarketplaceDialog, openMarketplace } from './ModStore.js';
+import { NEW_CHAT } from './palette.js';
 import { Welcome } from './Welcome.js';
 import { stepHook, type Cmd } from './commandBar.js';
 import { KINDS } from './canvasKinds.js';
@@ -51,7 +51,6 @@ export function App() {
   // Which provider new chats use, as the server says (/api/state); the app never works it out.
   const [defaultProvider, setDefaultProvider] = useState('');
   const [providers, setProviders] = useState<Provider[]>([]);
-  const [catalogue, setCatalogue] = useState<TagEntry[]>([]);
   const [ready, setReady] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [selected, setSelected] = useState<string | null>(fromHash);
@@ -164,7 +163,6 @@ export function App() {
       };
     }
     void connect();
-    get<{ tags: TagEntry[] }>('/api/tags').then((r) => setCatalogue(r.tags)).catch(() => {});
     return () => { stopped = true; es?.close(); clearTimeout(timer); };
   }, [token]);
 
@@ -402,8 +400,10 @@ export function App() {
         barRef.current();
       }
     };
+    const fresh = () => void newRef.current();
     window.addEventListener('keydown', on);
-    return () => window.removeEventListener('keydown', on);
+    window.addEventListener(NEW_CHAT, fresh);
+    return () => { window.removeEventListener('keydown', on); window.removeEventListener(NEW_CHAT, fresh); };
   }, []);
 
   // A chat row's button opens one draft in the editor on the Playbooks side; `n` makes the same draft open again.
@@ -482,7 +482,7 @@ export function App() {
         <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? (
         <Chat
-          key={sess.id} sess={sess} catalogue={catalogue} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
+          key={sess.id} sess={sess} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
           onTab={toTab} slot={slot} problems={probSlot} changes={changed} onChanges={setChanged}
           start={(o) => <StartPanel cwd={sess.cwd} sessionId={sess.id} pick={o.pick} />}
           restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
