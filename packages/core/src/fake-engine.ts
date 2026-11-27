@@ -66,6 +66,8 @@ export interface OpenOptions {
   agentTools?: AgentToolSpec[];
   /** The work rules for an engine that brings none of its own. */
   workRules?: string;
+  /** The skills line, placed after the project files and before the memory; taken once at open. */
+  skills?: string;
   /** The memory block, placed after the guidance; taken once at open. */
   memory?: string;
 }

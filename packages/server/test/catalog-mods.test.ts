@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
 import { isModId, validateMod } from '../src/mods/loader.js';
 import type { Mods } from '../src/mods/types.js';
@@ -42,6 +42,7 @@ const entries: Array<{ folder: string; raw: Record<string, unknown> & Entry }> =
 const rm = (d: string) => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ } };
 const worlds: Array<{ root: string; srv: Server; store: Store; mods: Mods }> = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const w of worlds.splice(0)) {
     await w.srv.close();
     w.store.close();
@@ -52,6 +53,9 @@ afterEach(async () => {
 
 async function boot() {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-catalog-')));
+  // `~` is the temp folder, so the Browse list holds no skill of this machine's other apps.
+  vi.stubEnv('USERPROFILE', root);
+  vi.stubEnv('HOME', root);
   const dir = path.join(root, '.reins');
   fs.mkdirSync(dir, { recursive: true });
   const mods = await startMods({ dir, env: {} });

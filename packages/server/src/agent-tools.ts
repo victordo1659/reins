@@ -4,6 +4,7 @@ import type { AgentToolSpec } from '@reins/core';
 import { filesOverlap, globWords } from './job-files.js';
 import { loadWorkflowText } from './run-cli.js';
 import { KEY_IN_WORKFLOW } from './secrets.js';
+import type { Skill } from './skills.js';
 
 export const TEMPLATE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -89,6 +90,12 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
     words: 'Suggest saving this job as a playbook.',
     description: 'Offer the user a Save card for this chat\'s job as a playbook. Call it once, as your last step, when the job was large, with several distinct steps that fit the blocks in your instructions, and the user said or showed that this kind of job comes back. Never for a question, a small fix, a small edit or a one-off job. The user decides on the card: do not ask again in words.',
     schema: closed({ name: { type: 'string', description: 'A short name in lower case with dashes, like add-resource.' }, why: { type: 'string', description: 'One line: why this job is worth a playbook.' } }, ['name', 'why']),
+  },
+  {
+    name: 'reins_skill',
+    words: 'Load the skill {name}.',
+    description: 'Load a skill from the skills line: its instructions and the list of its files. Load one when the task fits its description, before you start. file: one file of the skill, by the path the list shows. No name: every skill with its description.',
+    schema: closed({ name: { type: 'string', description: 'The skill name.' }, file: { type: 'string', description: 'One file of the skill, by the path the list shows.' } }, []),
   },
 ];
 
@@ -215,6 +222,41 @@ export function playbooksLine(templates: Playbook[], workflows: Playbook[], chat
   }
   const more = ok.length - named;
   return !line ? '' : more > 0 ? `${head}${line} (and ${more} more: reins_find_playbook finds them by words).` : `${head}${line}.`;
+}
+
+/** The skills the agent can load: read by the agent, with no problem, not hidden by a same-named one. */
+export const usableSkills = (all: Skill[]): Skill[] => all.filter((s) => s.read && !s.problem && !s.shadowedBy);
+export const unknownSkillWords = (name: string) => `There is no skill "${name}". The skills line names them.`;
+/** The answer of reins_skill with no name: one line per skill the agent may use (not a user-only one): name, description, where it is from. */
+export const skillListWords = (all: Skill[]): string =>
+  usableSkills(all).filter((s) => !s.userOnly).map((s) => `${s.name}: ${s.description} (${s.source})`).join('\n') || 'There are no skills.';
+
+const SKILLS_HEAD = 'Skills (load one with reins_skill before you start, when the task fits it):';
+const SKILLS_MAX = 8000;   // keeps one prompt line sane; it is not a limit on how many skills the user has
+const SKILLS_HINT_ROOM = 70;   // for `(and N more: reins_skill with no name lists them all).`
+
+/**
+ * The skills line of the system prompt: the rule, then one `- name: description` row per skill (user-only ones left out). Past 8,000
+ * characters the later rows are names only; if names alone pass it, the line ends with how many more there are. Empty when no skill.
+ */
+export function skillsLine(all: Skill[]): string {
+  const list = usableSkills(all).filter((s) => !s.userOnly);
+  if (!list.length) return '';
+  const rows = list.map((s) => `- ${s.name}`);
+  let len = SKILLS_HEAD.length + rows.reduce((n, r) => n + 1 + r.length, 0);
+  if (len > SKILLS_MAX) {
+    let keep = rows.length;
+    while (keep > 0 && len + SKILLS_HINT_ROOM > SKILLS_MAX) len -= 1 + rows[--keep]!.length;
+    const more = rows.length - keep;
+    return [SKILLS_HEAD, ...rows.slice(0, keep), `(and ${more} more: reins_skill with no name lists them all).`].join('\n');
+  }
+  for (let i = 0; i < list.length; i++) {
+    const full = `- ${list[i]!.name}: ${list[i]!.description}`;
+    if (len + full.length - rows[i]!.length > SKILLS_MAX) break;
+    len += full.length - rows[i]!.length;
+    rows[i] = full;
+  }
+  return [SKILLS_HEAD, ...rows].join('\n');
 }
 
 /** `Blocks a playbook can use here: phase (A titled turn), fork (...).` for the guidance: each enabled block's kind and its description cut to one line of 60 characters; cut to 1 KB with a count; empty when none. A custom block mod shows up with no code change. */

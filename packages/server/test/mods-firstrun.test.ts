@@ -33,6 +33,7 @@ const worlds: World[] = [];
 const closers: Array<() => unknown> = [];
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const f of closers.splice(0).reverse()) await f();
   for (const w of worlds.splice(0)) {
     await w.srv.close();
@@ -44,6 +45,9 @@ afterEach(async () => {
 
 async function boot(catalog: Record<string, unknown>, o: { prep?: (dir: string) => void } = {}): Promise<World> {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-firstrun-')));
+  // `~` is the temp folder, so the Browse list holds no skill of this machine's other apps.
+  vi.stubEnv('USERPROFILE', root);
+  vi.stubEnv('HOME', root);
   const dir = path.join(root, '.reins');
   const catalogDir = path.join(root, 'catalog');
   fs.mkdirSync(dir, { recursive: true });

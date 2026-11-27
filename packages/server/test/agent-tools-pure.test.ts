@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  TEMPLATE_NAME, blocksLine, checkTasks, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, playbookFile, playbookFor, saveCheck, stepsIn,
+  TEMPLATE_NAME, blocksLine, checkTasks, skillsLine, usableSkills, contextOf, costLine, findPlaybooks, playbookLookup, playbooksLine, playbookFile, playbookFor, saveCheck, stepsIn,
   NAME_TAKEN_WORDS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
   type Playbook,
 } from '../src/agent-tools.js';
@@ -10,6 +10,7 @@ import { startMods } from '../src/engines.js';
 import type { Mods } from '../src/mods/types.js';
 import { tempHome } from './mods-harness.js';
 import { fillWords } from '../src/tool-words.js';
+import type { Skill } from '../src/skills.js';
 import { KEY_IN_WORKFLOW } from '../src/secrets.js';
 
 const REPO = process.platform === 'win32' ? 'E:\\proj' : '/proj';
@@ -308,5 +309,33 @@ describe('blocksLine', () => {
   });
   it('is empty with no blocks', () => {
     expect(blocksLine([])).toBe('');
+  });
+});
+describe('skillsLine', () => {
+  const sk = (name: string, description: string, o: Partial<Skill> = {}): Skill => ({ name, description, dir: `/s/${name}`, source: 'home', read: true, ...o });
+  const HEAD = 'Skills (load one with reins_skill before you start, when the task fits it):';
+  it('is the rule line, then one row per skill with its description', () => {
+    expect(skillsLine([sk('release-notes', 'Write release notes from the git log'), sk('b', 'Do b')])).toBe(`${HEAD}\n- release-notes: Write release notes from the git log\n- b: Do b`);
+  });
+  it('leaves out a userOnly skill, a Browse one, a shadowed one and one with a problem; empty gives an empty string', () => {
+    const all = [sk('a', 'A'), sk('u', 'U', { userOnly: true }), sk('br', 'B', { read: false }), sk('sh', 'S', { shadowedBy: 'home' }), sk('bad', '', { problem: 'x' })];
+    expect(skillsLine(all)).toBe(`${HEAD}\n- a: A`);
+    expect(usableSkills(all).map((s) => s.name)).toEqual(['a', 'u']);
+    expect(skillsLine([])).toBe('');
+    expect(skillsLine([sk('u', 'U', { userOnly: true })])).toBe('');
+  });
+  it('past 8,000 characters the rest are named without a description', () => {
+    const many = Array.from({ length: 60 }, (_, i) => sk(`skill-${i}`, 'd'.repeat(200)));
+    const line = skillsLine(many);
+    expect(line.length).toBeLessThanOrEqual(8000);
+    expect(line).toMatch(/- skill-59$/);
+    expect(line).not.toContain('(and ');
+    expect(line).toMatch(/- skill-0: d{200}\n/);
+  });
+  it('past that again the line ends with the count and the hint', () => {
+    const many = Array.from({ length: 2000 }, (_, i) => sk(`skill-number-${i}`, 'desc'));
+    const line = skillsLine(many);
+    expect(line.length).toBeLessThanOrEqual(8000);
+    expect(line).toMatch(/\(and \d+ more: reins_skill with no name lists them all\)\.$/);
   });
 });

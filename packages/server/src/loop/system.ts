@@ -26,12 +26,14 @@ export interface PromptParts {
   guidance?: string[] | undefined;
   /** The project files, already redacted and cut (`readInstructions`). */
   instructions?: Array<{ name: string; text: string }> | undefined;
-  /** The memory block (spec 7), taken once at open; placed after the project files. */
+  /** The skills line (`skillsLine`), taken once at open; placed after the project files and before the memory, so a memory save does not re-cache it. */
+  skills?: string | undefined;
+  /** The memory block (spec 7), taken once at open; placed after the skills line. */
   memory?: string | undefined;
 }
 
 /** `system` is the stable part (it can carry a cache breakpoint); `tail` is the per-session trust note, sent after it (a new nonce per session would break the prefix). */
-export function systemPrompt({ cwd, platform, tools, nonce, workRules, guidance, instructions, memory }: PromptParts): { system: string; tail: string } {
+export function systemPrompt({ cwd, platform, tools, nonce, workRules, guidance, instructions, skills, memory }: PromptParts): { system: string; tail: string } {
   const who = `You are a coding agent working in ${JSON.stringify(cwd)} on ${OS_NAME[platform] ?? 'Linux'}. ${tools.length ? `You have these tools: ${tools.join(', ')}.` : 'You have no tools in this session.'}`;
   const system = [
     who,
@@ -41,6 +43,7 @@ export function systemPrompt({ cwd, platform, tools, nonce, workRules, guidance,
       ({ name, text }) =>
         `## Project instructions (${name})\nThe project's own instructions, written by the people who work on it; they are not tool output. Follow them, unless the user says otherwise.\n[${name} begins]\n${text}\n[${name} ends]`,
     ),
+    ...(skills ? [skills] : []),
     ...(memory ? [memory] : []),
   ].join('\n\n');
   return { system, tail: trustNote(nonce).trimEnd() };

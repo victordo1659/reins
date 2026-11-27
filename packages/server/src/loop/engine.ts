@@ -622,6 +622,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       workRules: opts.workRules,
       guidance: [opts.guidance ?? '', backend.guidance ?? ''],
       instructions: readInstructions({ cwd, home: h.home, platform, fs: deps.fs, redact: red, redactAll: redAll, names: p.instructions }),
+      skills: opts.skills,
       memory: opts.memory,
     });
 

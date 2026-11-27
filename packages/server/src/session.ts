@@ -25,8 +25,9 @@ import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, costLine, findPlaybooks, notSavedWords, playbookFile, playbookFor, playbookLookup, playbooksLine, saveCheck, type Playbook,
+  capWords as moneyWords, checkTasks, contextOf, costLine, findPlaybooks, notSavedWords, playbookFile, playbookFor, playbookLookup, playbooksLine, saveCheck, skillListWords, skillsLine, unknownSkillWords, usableSkills, type Playbook,
 } from './agent-tools.js';
+import { readSkill, type Skill } from './skills.js';
 import { specFromTasks } from './parallel-plain.js';
 import type { HostConfig } from './mods/types.js';
 import type { AutoLane } from './growth-types.js';
@@ -122,6 +123,8 @@ export interface SessionDeps {
     writeWorkflow(cwd: string, file: string, text: string): { status: number; body: unknown };
     /** W20: a draft of this chat's job as a playbook (the user's own Save path), for reins_suggest_playbook. None: the tool says it cannot. */
     suggest?(cwd: string, sessionId: string, upTo: number, name?: string): Promise<{ id: string; title: string } | { error: string }>;
+    /** W23: every skill found for this folder (`findSkills`), read on each call. None: the chat has no skills, no skills line and no reins_skill. */
+    skills?: AgentSkills;
   };
   /** W17: the data-driven work rules for `provider`'s engine, or none. Passed to every open (chat, parallel task, subagent). */
   workRules?: (provider: string) => string | undefined;
@@ -132,6 +135,8 @@ export interface SessionDeps {
     apply(cwd: string, ops: unknown): Promise<{ answer: string; changes: Change[] } | { refused: string }>;
   };
 }
+/** `deps.agentTools.skills`: the skills of a folder, with the Browse ones and the shadowed ones; the session picks the usable. */
+export type AgentSkills = (cwd: string) => Skill[];
 /** The words of a job that is already running in a repo (a start, a merge or a clean holds it). */
 export const BUSY_WORDS = 'A job is already running in this repo.';
 const ENDED_PHASES = new Set(['done', 'failed', 'interrupted']);
@@ -653,7 +658,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const fenced = !!deps.parallel?.fenced(id);
     const moved = files && !fenced ? await files.move(cwd).catch(() => undefined) : undefined;
     const block = files?.block(cwd);
-    const agentSpecs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : t.name === 'reins_suggest_playbook' ? !!tools?.suggest : !!tools));
+    // The skills (W23): the line is taken once here, like the guidance; a user-only skill alone gives no line but still the tool (it loads by name).
+    const skills = tools?.skills ? usableSkills(tools.skills(cwd)) : [];
+    const skillLine = skillsLine(skills);
+    const agentSpecs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : t.name === 'reins_suggest_playbook' ? !!tools?.suggest : t.name === 'reins_skill' ? skills.length > 0 : !!tools));
     // The work rules go to every open (a task needs them even without the agent tools); an engine with its own prompt ignores them.
     const workRules = deps.workRules?.(store.getSession(id)!.engine);
     if (moved) log('note', { text: moved });
@@ -662,6 +670,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       cwd, ...(sid ? { sessionId: sid } : {}),
       ...(guidance ? { guidance } : {}),
       ...(workRules ? { workRules } : {}),
+      ...(skillLine ? { skills: skillLine } : {}),
       ...(block?.text ? { memory: block.text } : {}),
       // A chat's own tools: reins_memory only with the memory files, the other four only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
       ...(tools || (!fenced && (files || deps.memory)) ? { onAgentTool: agentCall } : {}),
@@ -874,6 +883,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   const compactCall = (s: EngineSession) => s.compact!();
   const givenPlaybooks = new Set<string>();
+  /** The skills the user attached to the message that starts the next plain turn; taken by that turn (`turnWithAutoCompress`). */
+  let attach: Skill[] = [];
 
   /** Compresses first when the known context is at or over autoCompressAt of the window; the reply's cost then includes the compaction's. */
   // ponytail: the window is the stream's (the usage row's); a model whose window is only in the catalog never auto-compresses; the compaction's cost is added to the reply it preceded.
@@ -928,6 +939,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       givenPlaybooks.add(fit.id);
       sent = `${fit.note}\n\n---\n\n${sent}`;
       log('note', { text: `Saved playbook ${fit.id} fits this message: its steps were sent with it.` }, runId);
+    }
+    // The skills the user attached come with the message, at the same spot: each one's text, its folder and its file list.
+    if (!run && attach.length) {
+      const picked = attach;
+      attach = [];
+      const texts = await Promise.all(picked.map((k) => skillText(k)));
+      sent = `${texts.map((t, i) => (t.error ? `The user attached the skill ${picked[i]!.name}, but it could not be read.` : `The user attached the skill ${picked[i]!.name}. Follow it for this message.\n\n${t.text}`)).join('\n\n---\n\n')}\n\n---\n\n${sent}`;
+      for (const k of picked) log('note', { text: `Skill ${k.name} is attached to this message.` }, runId);
     }
     // The reply is judged with the room that is really left: the compaction's cost is a debit until the Run has it.
     debit = pre?.cost ?? 0;
@@ -1398,10 +1417,27 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** by marks a message Reins wrote itself (a fix request, a planner brief): it is not the user's own words. */
-  function message(text: string, tags: Tag[] = [], by?: 'reins'): Ack {
+  function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = []): Ack {
     return withTurn(() => {
+      const picked: Skill[] = [];
+      if (skills.length) {
+        if (tags.length) return bad('Skills and tags cannot go in one message.');
+        const found = usableSkills(deps.agentTools?.skills?.(cwd) ?? []);
+        for (const n of skills) {
+          const s = found.find((x) => x.name === n);
+          if (!s) return bad(`There is no skill "${n}".`);
+          picked.push(s);
+        }
+      }
       if (tags.length) return tagged(text, tags, by);
-      if (busy) { route(text, 'steer'); return OK; }
+      const notes = () => { for (const s of picked) log('note', { text: `Skill ${s.name} is attached to this message.` }, runId); };
+      if (busy) {
+        // A steer is plain text for the agent: one line per skill tells it to load the skill itself (the body never goes into the card row).
+        route(`${picked.map((s) => `Load the skill ${s.name} with reins_skill now and follow it.\n\n`).join('')}${text}`, 'steer');
+        notes();
+        return OK;
+      }
+      attach = picked;
       return startPlain(text, false, by);
     });
   }
@@ -1506,7 +1542,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const agent = r.agent!;
     if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_AGENT.slice(2) };
     // A memory save never asks: it changes only the two memory files, the guards run in code, and the row it logs shows what it did. A playbook lookup only reads, so it never asks either.
-    if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && agent !== 'reins_suggest_playbook' && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
+    if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && agent !== 'reins_suggest_playbook' && agent !== 'reins_skill' && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
       const cost = costWords(agent, r.input);
       const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
       const d = await askTool({ ...io, words }, r);
@@ -1525,6 +1561,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const q = (args as { query?: unknown } | null)?.query;
       return findPlaybooks(typeof q === 'string' ? q : '', { ...playbooks(), chatLeft: chatLeft(), hasCheck: !!deps.safety?.check(cwd) });
     }
+    if (name === 'reins_skill') return callSkill(args);   // before the busy check too: it only reads
     if (run) return BUSY_CHAT_WORDS;
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     try {
@@ -1556,6 +1593,19 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (calls < BIG_CALLS || files < BIG_FILES) return [];
     bigNotedAt = rows[start]!.seq;
     return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files so far. If the user does this kind of job again and its steps fit the blocks in your instructions, call reins_suggest_playbook as your last step. If not, carry on and ignore this note.`];
+  }
+
+  /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */
+  const skillText = (skill: Skill, file?: string) =>
+    readSkill(skill, file, { redact: (t, max) => { const r = redactText(t); return max === undefined ? r : r.slice(0, max); } });
+
+  /** reins_skill: no name lists the skills, a name loads one (and `file` one file of it). It only reads. */
+  async function callSkill(args: unknown): Promise<string> {
+    const a = (args && typeof args === 'object' ? args : {}) as { name?: unknown; file?: unknown };
+    const all = deps.agentTools?.skills?.(cwd) ?? [];
+    if (typeof a.name !== 'string' || a.name === '') return skillListWords(all);
+    const skill = usableSkills(all).find((s) => s.name === a.name);
+    return skill ? (await skillText(skill, typeof a.file === 'string' ? a.file : undefined)).text : unknownSkillWords(a.name);
   }
 
   /** reins_suggest_playbook: once per chat, a draft of this chat's job through the user's own Save path; its row is the Accept / No card. */
