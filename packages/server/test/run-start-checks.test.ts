@@ -315,7 +315,7 @@ describe('a subagent opens on the provider its step names (spec 10.3)', () => {
     const x = setup();
     x.gone.add('p');
     expect(x.s.runFile(put(FRONT() + '## phase go\n> Go.\n'))).toEqual({
-      ok: false, code: 400, error: 'This session uses p, which is not installed. Install it in Settings > Providers, or start a new session.',
+      ok: false, code: 400, error: 'This session uses p, which is not installed. Add it in Settings > Mods, or start a new session.',
     });
     x.done();
   });
@@ -513,7 +513,7 @@ describe('reins run --provider / --model / --resume', () => {
       seed('removed-one');
       const r = await viaCli(['run', '--resume', 'rr1']);
       expect(r.code).toBe(1);
-      expect(r.err).toBe('This session uses removed-one, which is not installed. Install it in Settings > Providers, or start a new session.\n');
+      expect(r.err).toBe('This session uses removed-one, which is not installed. Add it in Settings > Mods, or start a new session.\n');
       expect(r.out).toBe('');
       expect(r.err).not.toMatch(/\bat\b.*\.(ts|js)/);   // no stack trace
     });

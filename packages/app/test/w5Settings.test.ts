@@ -1,35 +1,91 @@
-// W5 D4: the chooser in Settings, restore settings, the chat draft header, the tidy words, the memory folder question, the New playbook templates.
-import { createElement, isValidElement, type ReactNode } from 'react';
+// W5 D4 (W22: the Marketplace list instead of the chooser): restore settings, the chat draft header, the tidy words, the memory folder question, the New playbook templates.
+import { createElement, isValidElement, type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { TemplateInfo } from '@reins/server/safety-types.js';
 import type { WorkflowDraft } from '@reins/server/growth-types.js';
-import type { ChooserEntry } from '../src/firstRunCards.js';
-import { ProviderChooser } from '../src/ProviderChooser.js';
+import { Marketplace, ModStore } from '../src/ModStore.js';
+import type { KindRow } from '../src/Providers.js';
+import type { ModsData } from '../src/settings/index.js';
+import type { ChooserEntry } from '../src/store.js';
 import { RestoreSettingsView, msFromSeconds, restorePlace, skipFrom } from '../src/RestoreSettings.js';
 import { chatHeading } from '../src/DraftPlaybook.js';
 import { FolderQuestion, MemoryPage, PAGE_LINE, tidyLine } from '../src/MemoryPage.js';
 import { templateChoices, templateUrl } from '../src/TextTab.js';
 
 const html = (n: ReactNode) => renderToStaticMarkup(n as never);
-const card = (id: string, local = false): ChooserEntry => ({ id, label: id.toUpperCase(), description: `About ${id}`, protocol: 'p', host: 'h.test', keyEnv: [], untested: false, local });
+const card = (id: string): ChooserEntry => ({ id, label: id.toUpperCase(), description: `About ${id}`, protocol: 'p', host: 'h.test', keyEnv: [], untested: false, kind: 'provider', version: '1.0.0', requires: [], installed: false, source: 'catalog' });
 
-describe('ProviderChooser', () => {
-  it('with nothing ticked: heading, Install disabled, and the line under it', () => {
-    const out = html(createElement(ProviderChooser, { cards: [card('a'), card('b')], onInstalled: () => undefined }));
-    expect(out).toContain('Add a provider');
-    expect(out).toMatch(/<button[^>]*disabled=""[^>]*>Install<\/button>/);
-    expect(out).toContain('Tick a provider to install it.');
-    expect(out).not.toContain('Skip');
+describe('ModStore (the Marketplace list)', () => {
+  const rows: KindRow[] = [
+    { id: 'one', kind: 'provider', label: 'One', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'The first.', requires: [], icon: 'logo.svg' },
+    { id: 'gone', kind: 'provider', label: 'Gone', enabled: false, bundled: true, source: 'bundled', problems: [], description: 'Taken out.', requires: [] },
+    { id: 'beep', kind: 'block', label: 'Beep', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'A block.', requires: [], icon: '\u{1F514}' },
+    { id: 'plain', kind: 'check', label: 'Plain', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'A check.', requires: [] },
+  ];
+  const kinds = [{ id: 'provider', label: 'Providers', glyph: 'M1 1h2' }, { id: 'block', label: 'Blocks', glyph: 'M2 2h3' }, { id: 'check' as string, label: 'Checks' }];
+  const mods = (over: Partial<ModsData> = {}): ModsData => ({ rows, kinds, secretsPath: '', chooser: [card('a')], served: {}, defaultProvider: 'one', loaded: true, reload: async () => undefined, ...over });
+  const store = (m: ModsData, p: Partial<ComponentProps<typeof ModStore>> = {}) => html(createElement(ModStore, { mods: m, ...p }));
+
+  it('opens on Installed and the providers: compact rows with a name and a description, no button on a row, a search box, counts on the tabs', () => {
+    const out = store(mods());
+    expect(out).toContain('aria-label="Search mods"');
+    expect(out).toMatch(/aria-selected="true"[^>]*>Installed<span class="n">3<\/span>/);
+    expect(out).toMatch(/>Browse<span class="n">2<\/span>/);
+    expect(out).toContain('data-id="one"');
+    expect(out).toContain('The first.');
+    for (const gone of ['data-id="gone"', 'data-id="a"', 'data-id="beep"', 'data-id="plain"']) expect(out).not.toContain(gone);
+    expect(out).not.toContain('>Add<');
+    expect(out).not.toContain('>Remove<');
+    expect(out).toContain('<nav aria-label="Kinds">');
   });
-  it('with one ticked: Install is enabled and the line is gone (pair)', () => {
-    const out = html(createElement(ProviderChooser, { cards: [card('a', true), card('b')], onInstalled: () => undefined }));
-    expect(out).not.toMatch(/<button[^>]*disabled=""[^>]*>Install<\/button>/);
-    expect(out).toMatch(/>Install<\/button>/);
-    expect(out).not.toContain('Tick a provider to install it.');
+  it('the detail of an installed mod: the big tile, what it is, and one Remove', () => {
+    const out = store(mods(), { open: 'one' });
+    const pane = out.slice(out.indexOf('<aside'));
+    expect(pane).toContain('<h3>One</h3>');
+    expect(pane).toContain('Providers · Ships with Reins');
+    expect(pane).toContain('class="tile big logo"');
+    expect(pane.match(/>Remove</g)).toHaveLength(1);
+    expect(pane).not.toContain('>Add<');
+  });
+  it('the detail of a removed mod or a catalog mod has Add and no Remove; a catalog mod shows its address and key', () => {
+    const gone = store(mods(), { open: 'gone' });
+    const goneBox = gone.slice(gone.indexOf('<aside'));
+    expect(goneBox).toContain('>Add<');
+    expect(goneBox).not.toContain('>Remove<');
+    const cat = store(mods(), { open: 'a' });
+    const box = cat.slice(cat.indexOf('<aside'));
+    expect(box).toContain('>Add<');
+    expect(box).toContain('h.test');
+    expect(box).toContain('none needed');
+  });
+  it('the welcome: no tabs and no kind list, providers only, the installed first and marked Added, the others with Add', () => {
+    const out = store(mods({ rows: rows.map((r) => (r.id === 'gone' ? { ...r, enabled: true } : r)) }), { welcome: true });
+    expect(out).not.toContain('role="tablist"');
+    expect(out).not.toContain('<nav');
+    expect(out).not.toContain('data-id="beep"');
+    expect(out.indexOf('data-id="one"')).toBeLessThan(out.indexOf('data-id="a"'));
+    expect(out).toContain('>Added<');
+    expect(out.slice(out.indexOf('data-id="a"')).match(/>Add</g)).toHaveLength(1);
+  });
+  it('a tile is a logo plate for a logo file, the code point of the mod, the line icon of its kind, or the first letter', () => {
+    const all = (r: KindRow[]) => store(mods({ rows: r, chooser: [] }), { welcome: true });
+    expect(all([rows[0]!])).toMatch(/class="tile logo"/);
+    expect(all([{ ...rows[0]!, icon: '\u{1F680}' }])).toMatch(/class="tile code"[^>]*><span>\u{1F680}<\/span>/u);
+    expect(all([{ ...rows[0]!, icon: undefined }])).toMatch(/class="tile g"[^>]*><svg[^>]*><path d="M1 1h2"><\/path>/);
+    expect(store(mods({ rows: [{ ...rows[3]!, kind: 'provider', icon: undefined }], chooser: [], kinds: [] }), { welcome: true })).toMatch(/class="tile"[^>]*><b>P<\/b>/);
+  });
+  it('inline (no close button) it carries the inline class; in a dialog it does not', () => {
+    expect(store(mods())).toContain('class="mstore inline"');
+    expect(store(mods(), { onClose: () => undefined })).not.toContain('inline');
+  });
+  it('the Marketplace dialog carries its title and words', () => {
+    const out = html(createElement(Marketplace, { open: true, onClose: () => undefined }));
+    expect(out).toMatch(/<dialog[^>]*aria-label="Marketplace"/);
+    expect(html(createElement(Marketplace, { open: true, title: 'Welcome to Reins', onClose: () => undefined }))).toMatch(/aria-label="Welcome to Reins"/);
+    expect(html(createElement(Marketplace, { open: false, onClose: () => undefined }))).not.toContain('<section');
   });
 });
-
 describe('RestoreSettings', () => {
   const values = { 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/', 'dist/'], 'check.afterJob': true, 'check.timeoutMs': 600000 };
   const out = html(createElement(RestoreSettingsView, { values, home: 'C:\\Users\\me\\.reins', save: () => undefined }));

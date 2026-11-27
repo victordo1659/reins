@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { chosen, skipWelcome } from './browser-start.js';
 import type { Server } from '../src/server.js';
 import type { Store } from '../src/store.js';
 import { browserLoop } from './browser-loop.js';
@@ -49,6 +50,7 @@ describe.skipIf(skip)('job card and restore (W5 5.5, 5.6)', () => {
     const id = made.json.id as string;
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     const bad: string[] = [];
@@ -91,7 +93,7 @@ describe.skipIf(skip)('job card and restore (W5 5.5, 5.6)', () => {
     await changes.waitFor();
     expect(page.url()).toContain(`c=${pid}`);
     await changes.getByRole('combobox', { name: 'Show' }).waitFor();
-    expect(await changes.getByRole('combobox', { name: 'Show' }).inputValue()).toBe(pid);
+    expect(await chosen(changes.getByRole('combobox', { name: 'Show' }))).toBe(pid);
     const files = changes.getByRole('navigation', { name: 'Changed files' });
     await files.getByRole('button', { name: /cart\.js/ }).waitFor();
     await files.getByRole('button', { name: /cart\.js/ }).click();

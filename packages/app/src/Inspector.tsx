@@ -9,6 +9,7 @@ import { applyParam, COND_VIEWS, freshCond, type CondParam } from './condKinds.j
 import { gateOnlyIn, notYetOf, setNotYet, type NotYet } from './checkKind.js';
 import { familyOf, members, menuEntries } from './families.js';
 import { BudgetFields, PanelField, useDraft, useLine, type SessionModel } from './BlockPanel.js';
+import { Dropdown } from './Dropdown.js';
 import { NodeWindow } from './NodeWindow.js';
 import { Pill } from './Pill.js';
 import type { Sess } from './state.js';
@@ -68,10 +69,11 @@ function CondEdit({ id, c, path, rev, onEdit, loops }: { id: string; c: Cond | u
   const kids = c ? (['a', 'b'] as const).filter((k) => k in c) : [];
   return (
     <>
-      <select aria-label={`Condition of ${id}${at}`} value={c?.t ?? ''} onChange={(e) => condEdit(onEdit, id, path, e.target.value)}>
-        {c && !COND_VIEWS[c.t] && <option value={c.t}>{c.t}</option>}
-        {Object.entries(COND_VIEWS).filter(([t, k]) => !(loops && k.gateOnly && t !== c?.t)).map(([t, k]) => <option key={t} value={t}>{k.label}</option>)}
-      </select>
+      <Dropdown label={`Condition of ${id}${at}`} value={c?.t ?? ''} onChange={(v) => condEdit(onEdit, id, path, v)}
+        options={[
+          ...(c && !COND_VIEWS[c.t] ? [{ value: c.t, label: c.t }] : []),
+          ...Object.entries(COND_VIEWS).filter(([t, k]) => !(loops && k.gateOnly && t !== c?.t)).map(([t, k]) => ({ value: t, label: k.label })),
+        ]} />
       {c && param && (
         <Pill label={`Value of ${id} condition${at}`} value={val === undefined ? '' : String(val)} look={LOOK[param.look]} rev={rev}
           valid={(v) => applyParam(c, v) !== undefined}
@@ -160,9 +162,8 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
 
       {who.length > 1 && who.some((c) => c.kind === step.kind) && (
         <label className="bfield">Who does it
-          <select aria-label="Who does it" value={step.kind} onChange={(e) => onEdit((m) => withKind(m, id, e.target.value), { structural: true })}>
-            {who.map((c) => <option key={c.kind} value={c.kind}>{c.label}</option>)}
-          </select>
+          <Dropdown label="Who does it" value={step.kind} onChange={(v) => onEdit((m) => withKind(m, id, v), { structural: true })}
+            options={who.map((c) => ({ value: c.kind, label: c.label }))} />
         </label>
       )}
 
@@ -183,9 +184,8 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
         const cur = notYetOf(w, id);
         return cur && (
           <label className="bfield">Not yet:
-            <select aria-label="Not yet" value={cur} onChange={(e) => notYetEdit(onEdit, onNote, id, e.target.value as NotYet)}>
-              {notYetChoices(step).map((c) => <option key={c.to} value={c.to}>{c.label}</option>)}
-            </select>
+            <Dropdown label="Not yet" value={cur} onChange={(v) => notYetEdit(onEdit, onNote, id, v as NotYet)}
+              options={notYetChoices(step).map((c) => ({ value: c.to, label: c.label }))} />
           </label>
         );
       })()}

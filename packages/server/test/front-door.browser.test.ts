@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { browserLoop } from './browser-loop.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -46,6 +47,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
       try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
     });
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     const bad: string[] = [];
@@ -98,16 +100,15 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await item.getByText(work, { exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-03-recent.png') });
 
-    // 5. Settings > Providers has Add a provider, closed, and opening it lists the catalog
+    // 5. Settings > Providers points to the Marketplace (no chooser of its own); Settings > Mods lists the catalog, alpha available
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
-    const add = main.locator('details', { has: page.locator('summary', { hasText: 'Add a provider' }) });
-    await add.waitFor();
-    expect(await add.getAttribute('open')).toBeNull();
-    await add.locator('summary').click();
-    await add.getByRole('region', { name: 'Add a provider' }).waitFor();
-    await add.getByText('alpha', { exact: false }).first().waitFor();
+    await main.getByText('More providers: Settings > Mods.', { exact: false }).waitFor();
+    expect(await main.getByText('Add a provider', { exact: false }).count()).toBe(0);
+    await main.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
+    await main.getByRole('tab', { name: /^Browse/ }).click();
+    await main.locator('li.mrow[data-id="alpha"]').getByRole('button', { name: 'Add', exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-04-add-provider.png') });
 
     // 6. pair: with a chat in the list the Agents view has its sidebar again
@@ -142,6 +143,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
       try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
     });
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -158,14 +160,14 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await door.getByRole('button', { name: 'Log in', exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-05-no-ai-api-key.png') });
 
-    // 2. Settings: the same words for the same provider, and Providers comes first, then Safety, Memory and Add-ons
+    // 2. Settings: the same words for the same provider, and Providers comes first, then Safety, Memory and Mods
     await door.getByRole('button', { name: 'Open Settings' }).click();
     const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
     await main.locator('li.prow[data-id="claude-sub"]').getByText(MISSING, { exact: false }).waitFor();
     await main.locator('li.prow[data-id="shown"] .pstatus', { hasText: 'ready' }).waitFor();
     const list = main.getByRole('navigation', { name: 'Settings sections' });
-    expect(await list.getByRole('button').allInnerTexts()).toEqual(['Providers', 'Safety', 'Memory', 'Add-ons']);
+    expect(await list.getByRole('button').allInnerTexts()).toEqual(['Providers', 'Safety', 'Memory', 'Mods']);
     await list.getByRole('button', { name: 'Memory', exact: true }).click();
     await main.getByRole('region', { name: 'Memory' }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-06-settings-order.png'), fullPage: true });
@@ -192,6 +194,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
       try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
     });
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

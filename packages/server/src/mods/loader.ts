@@ -13,6 +13,8 @@ import type { Carried, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, M
 for (const [k, w] of Object.entries(retiredKinds)) RETIRED_KINDS.set(k, w);
 
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** A logo is a bare file name inside the mod folder, never a path: letters, digits, `-` and `_`, then `.svg`. */
+export const ICON_FILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}\.svg$/;
 const RESERVED = /^(nul|con|prn|aux|com[1-9]|lpt[1-9])$/i;
 const MAX_MANIFEST = 256 * 1024;
 const MAX_DEPTH = 32;
@@ -297,6 +299,8 @@ function commonProblems(raw: Record<string, unknown>, f: Pick<Found, 'folder' | 
     if (typeof raw[key] !== 'string' || raw[key] === '') out.push(...bad(`\`${key}\` is missing.`));
   }
   if (raw.main !== undefined && canonMain(raw.main) === undefined) out.push(...bad('`main` must be a file inside the mod folder.'));
+  // A logo file in the mod folder (a bare .svg name, never a path), or one code point (no U+FE0F, which `hasHiddenChars` refuses).
+  if (raw.icon !== undefined && (typeof raw.icon !== 'string' || !(ICON_FILE.test(raw.icon) || /^\p{Extended_Pictographic}$/u.test(raw.icon)))) out.push(...bad('`icon` must be one emoji or symbol, or the name of an .svg file in the mod folder.'));
   return out;
 }
 
@@ -765,7 +769,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
   for (const m of mods) {
     if (m.kind !== 'block' || (m.enabled && !m.problems.length) || !isModId(m.id)) continue;
     const p = (m.manifest as { provides?: { kinds?: unknown } } | undefined)?.provides;
-    const why = !m.enabled ? 'switched off in Settings' : waiting.has(m) ? 'waiting for your trust in Settings' : 'not loaded (Settings says why)';
+    const why = !m.enabled ? 'removed (add it back in Settings > Mods)' : waiting.has(m) ? 'waiting for your trust in Settings' : 'not loaded (Settings says why)';
     for (const k of Array.isArray(p?.kinds) ? p.kinds : []) {
       if (typeof k === 'string' && KIND_NAME.test(k) && !NODES.has(k) && !absent.has(k)) absent.set(k, `it comes with the mod ${m.id}, which is ${why}`);
     }

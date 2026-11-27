@@ -5,6 +5,7 @@
   "version": "1.0.0",
   "label": "DeepSeek",
   "description": "DeepSeek's own API.",
+  "icon": "logo.svg",
   "homepage": "https://platform.deepseek.com/",
   "protocol": "openai-chat",
   "baseUrl": "https://api.deepseek.com/v1",

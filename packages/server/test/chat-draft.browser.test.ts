@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { parseWorkflow } from '@reins/core';
 import { browserLoop } from './browser-loop.js';
 import { tmpDir, request, cleanup } from './http-helpers.js';
@@ -40,6 +41,7 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     const id = (await request(srv, 'POST', '/api/sessions', { body: { cwd: dir } })).json.id as string;
     expect((await request(srv, 'PUT', '/api/check', { body: { cwd: dir, command: 'npm test' } })).status).toBe(200);
     const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     const bad: string[] = [];

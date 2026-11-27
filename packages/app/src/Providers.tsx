@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
-import { ApiError, del, get, post, put } from './api.js';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { ApiError, del, get, getBlob, post, put } from './api.js';
 import { cx } from './generic.js';
 import { editBody, emptyModel, errorsByField, formToManifest, type AuthStyle, type ProviderForm } from './providerForm.js';
 import { LogIn } from './LogIn.js';
-import { needsYou, otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
+import { otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
+import { isLogo } from './store.js';
 
 const url = (id: string, tail = '') => `/api/mods/${encodeURIComponent(id)}${tail}`;
 const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
@@ -139,9 +140,53 @@ export function KindDetails({ row }: { row: KindRow }) {
   );
 }
 
-/** One row of either list: a provider, or a protocol and other mods. `used` = labels of the providers that use this mod. */
-export function Row({ row, used, reload, edit, customize, served, fold }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit: (r: ModRow) => void; customize?: (file: string) => void; served?: Served; fold?: boolean }) {
-  const info = rowInfo(row, served);
+/** The line icon of each kind (kind id to the `d` of one path), from the server's list of kinds. The Marketplace provides it; no mod kind is named here. */
+export const GlyphContext = createContext<Record<string, string>>({});
+
+const logos = new Map<string, Promise<string>>();
+/** An object URL for the mod's logo, read once with the token (an <img> cannot send it). A failed read is forgotten so the next look asks again. */
+const logoOf = (id: string): Promise<string> => {
+  let p = logos.get(id);
+  if (!p) {
+    p = getBlob(url(id, '/icon')).then((b) => URL.createObjectURL(b));
+    logos.set(id, p);
+    p.catch(() => logos.delete(id));
+  }
+  return p;
+};
+
+function Logo({ id, fallback }: { id: string; fallback: ReactNode }) {
+  const [src, setSrc] = useState<string | undefined>();
+  const [bad, setBad] = useState(false);
+  useEffect(() => {
+    let on = true;
+    logoOf(id).then((u) => on && setSrc(u), () => on && setBad(true));
+    return () => { on = false; };
+  }, [id]);
+  return bad ? <>{fallback}</> : src ? <img src={src} alt="" /> : null;
+}
+
+/** The tile of a mod: its logo file, else the code point it names, else the line icon of its kind, else the first letter of its label. The logo is an <img>, never markup. */
+export function ModIcon({ id, icon, label, kind, big }: { id: string; icon?: string; label: string; kind: string; big?: boolean }) {
+  const glyph = useContext(GlyphContext)[kind];
+  const mark = glyph ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d={glyph} /></svg> : <b>{label.slice(0, 1).toUpperCase()}</b>;
+  const logo = isLogo(icon);
+  return (
+    <span className={cx('tile', big && 'big', logo ? 'logo' : icon ? 'code' : glyph && 'g')} aria-hidden="true">
+      {logo ? <Logo id={id} fallback={mark} /> : icon ? <span>{icon}</span> : mark}
+    </span>
+  );
+}
+
+/** The Remove confirm: what goes and what stays (a built-in or catalog mod keeps its key or login; the user's own is deleted; a copy gives the built-in back). */
+const removeWords = (row: KindRow) => `Remove ${row.label}? ${!row.bundled && row.source === 'custom' && row.replaces !== 'bundled' ? 'Its files are deleted. Export it first to keep a copy.' : row.replaces === 'bundled' ? 'Your copy is deleted and the built-in comes back.' : 'Add it back any time from Mods. Your key or login stays. Clear key first to forget it.'}`;
+
+/**
+ * One row of either list: a provider, or a protocol and other mods. `used` = labels of the installed providers that need this mod; `next` = the provider new chats will use if this one is removed. Edit shows only when `edit` is given.
+ * `pane`: only the actions and their answers, with no row around them (the Marketplace's detail pane draws the rest).
+ */
+export function Row({ row, used, reload, edit, customize, served, pane, next }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit?: (r: ModRow) => void; customize?: (file: string) => void; served?: Served; pane?: boolean; next?: string }) {
+  const info = rowInfo(row, served, used);
   const provider = row.kind === 'provider';
   const [msg, setMsg] = useState('');
   const [bad, setBad] = useState(false);
@@ -149,11 +194,8 @@ export function Row({ row, used, reload, edit, customize, served, fold }: { row:
   const [ask, setAsk] = useState<{ host: string; origin: string } | undefined>();
   const [draft, setDraft] = useState('');
   const [keying, setKeying] = useState(false);
-  const [sure, setSure] = useState<'remove' | 'disable' | undefined>();
+  const [sure, setSure] = useState(false);
   const [trusting, setTrusting] = useState(false);
-  // A folded card opens when it needs you and stays open after that, so a click on Trust does not shut it.
-  const opened = useRef(false);
-  opened.current ||= needsYou(row);
   const run = async (what: () => Promise<unknown>, after?: () => void) => {
     setBad(false);
     try {
@@ -189,28 +231,29 @@ export function Row({ row, used, reload, edit, customize, served, fold }: { row:
   const copyIt = () => run(async () => customize?.(JSON.stringify((await get<{ file: unknown }>(url(row.id, '/customize'))).file)));
   const body = (
     <>
-        <div className="pmeta">
+        {!pane && <div className="pmeta">
           {provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}
-        </div>
+        </div>}
         <KindDetails row={row} />
         <div className="pactions">
           {info.canTest && <button onClick={() => void test()}>Test connection</button>}
           {info.canLogIn && <LogIn id={row.id} onDone={() => void reload()} />}
           {info.canSetKey && <button onClick={() => setKeying(!keying)}>Set key</button>}
           {info.canClearKey && <button onClick={() => void run(() => del(url(row.id, '/key')))}>Clear key</button>}
-          {info.canEdit && <button onClick={() => edit(row)}>Edit</button>}
+          {info.canEdit && edit && <button onClick={() => edit(row)}>Edit</button>}
           {info.canTrust && <button onClick={() => setTrusting(true)}>Trust</button>}
-          {info.canDisable && <button onClick={() => (row.enabled && used.length ? setSure('disable') : void run(() => post(url(row.id, row.enabled ? '/disable' : '/enable'))))}>{row.enabled ? 'Disable' : 'Enable'}</button>}
           {info.canCustomize && customize && <button onClick={() => void copyIt()}>Customize</button>}
           {!row.bundled && <button onClick={() => void exportIt()}>Export</button>}
           {info.canReinstall && <button onClick={() => void run(() => post(url(row.id, '/reinstall')))}>Re-install</button>}
-          {info.canRemove && !sure && <button className="danger" onClick={() => setSure('remove')}>Remove</button>}
+          {info.canRemove && !sure && <button className="danger" onClick={() => setSure(true)}>{row.replaces === 'bundled' ? 'Remove my copy' : 'Remove'}</button>}
+          {info.partOf && <span className="hint">Part of Reins</span>}
+          {row.enabled && !info.canRemove && !info.partOf && used.length > 0 && <span className="hint">needed by {used.join(', ')}</span>}
         </div>
         {sure && (
           <div className="pconfirm" role="alert">
-            {sure === 'remove' ? `Remove ${row.label}?${provider ? ' Its saved key stays.' : ''}` : `Disable ${row.label}?`}{used.length > 0 && ` ${stopsLine(used)}`}
-            <button className="danger" onClick={() => void run(() => (sure === 'remove' ? del(url(row.id)) : post(url(row.id, '/disable'))), () => setSure(undefined))}>{sure === 'remove' ? `Remove ${row.id}` : `Disable ${row.id}`}</button>
-            <button onClick={() => setSure(undefined)}>Keep</button>
+            {removeWords(row)}{next && ` New chats will use ${next}.`}{used.length > 0 && ` ${stopsLine(used)}`}
+            <button className="danger" onClick={() => void run(() => del(url(row.id)), () => setSure(false))}>{`Remove ${row.label}`}</button>
+            <button onClick={() => setSure(false)}>Keep</button>
           </div>
         )}
         {trusting && (
@@ -236,21 +279,7 @@ export function Row({ row, used, reload, edit, customize, served, fold }: { row:
         {msg && <p className={cx('pmsg', bad && 'bad')} role="status">{msg}</p>}
     </>
   );
-  if (fold) {
-    return (
-      <li className={cx('prow', !row.enabled && 'dim')} data-id={row.id}>
-        <details open={opened.current}>
-          <summary className="phead">
-            <b>{row.label}</b>
-            {row.bundled && <span className="hint">Built-in</span>}
-            {info.status !== 'ready' && <span className="pstatus">{info.status}</span>}
-          </summary>
-          <code>{row.id}</code>
-          {body}
-        </details>
-      </li>
-    );
-  }
+  if (pane) return <div className="rpane" data-id={row.id}>{body}</div>;
   return (
     <li className={cx('prow', !row.enabled && 'dim')} data-id={row.id}>
       <div className="phead">

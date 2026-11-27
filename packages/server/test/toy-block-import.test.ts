@@ -24,6 +24,12 @@ const marker = path.join(fs.realpathSync.native(os.tmpdir()), `reins-toy-beep-im
 const marked = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').split('\n').filter(Boolean) : []);
 
 interface Res { status: number; json: any; text: string }
+/** An old home's off list (a removed mod), read at the next reload: every change route reloads, so an install that finds nothing does. */
+const markOff = async (w: World, ...ids: string[]) => {
+  fs.writeFileSync(path.join(w.dir, 'disabled-mods.json'), JSON.stringify(ids));
+  await w.call('POST', '/api/mods/install', { ids: ['none-here'] });
+};
+
 interface World {
   root: string; dir: string; mods: Mods; store: Store; srv: Server;
   call: (method: string, url: string, body?: unknown) => Promise<Res>;
@@ -197,9 +203,9 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     expect(row).toMatchObject({ kind: 'block', id: 'toy-beep', label: 'Toy beep', trust: 'needs-trust', enabled: true, hash, codePrompt: CODE_PROMPT, adds: ADDS });
     expect(row!.problems.join(' ')).toContain('needs trust');
     expect(row!.notices).toBeUndefined();
-    // another reload (disable, enable) does not run it either
-    expect((await a.call('POST', '/api/mods/toy-beep/disable')).status).toBe(200);
-    expect((await a.call('POST', '/api/mods/toy-beep/enable')).status).toBe(200);
+    // another reload (removed, added back) does not run it either
+    await markOff(a, 'toy-beep');
+    expect((await a.call('POST', '/api/mods/install', { ids: ['toy-beep'] })).status).toBe(200);
     expect(coreNow()).toBe(before);
     expect(marked()).toEqual([]);
   });
@@ -286,17 +292,17 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     expect(coreNow()).toBe(before);
   });
 
-  it('disable and enable of a carried mod keep it registered and say it applies after a restart; nothing in core changes', async () => {
+  it('a removed (off list) and added back carried mod keeps it registered and says it applies after a restart; nothing in core changes', async () => {
     const node = NODES.get('beep');
     const before = coreNow();
-    expect((await a.call('POST', '/api/mods/toy-beep/disable')).status).toBe(200);
+    await markOff(a, 'toy-beep');
     const off = await modOf(a, 'toy-beep');
     expect(off).toMatchObject({ enabled: false, kind: 'block' });
     expect(off!.notices).toEqual([NOTICE]);
     expect(off!.problems).toEqual([]);
     expect(NODES.get('beep')).toBe(node);
     expect(coreNow()).toBe(before);
-    expect((await a.call('POST', '/api/mods/toy-beep/enable')).status).toBe(200);
+    expect((await a.call('POST', '/api/mods/install', { ids: ['toy-beep'] })).status).toBe(200);
     expect(await modOf(a, 'toy-beep')).toMatchObject({ enabled: true, trust: 'trusted', problems: [] });
     expect((await modOf(a, 'toy-beep'))!.notices).toBeUndefined();
     expect(NODES.get('beep')).toBe(node);

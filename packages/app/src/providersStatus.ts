@@ -1,6 +1,8 @@
-// What a row of Settings > Providers says (spec 7.4), from one entry of `GET /api/mods`. Pure: no network, no React.
+// What a row of Settings > Providers and of the Marketplace says (spec 7.4), from one entry of `GET /api/mods`. Pure: no network, no React.
 export interface ModRow {
   id: string; kind: string; label: string; enabled: boolean; bundled: boolean;
+  /** The card: a line about the mod, one pictographic code point, the version, and the mods it needs (from the server, never typed here). enabled is also installed. */
+  description?: string; icon?: string; version?: string; requires?: string[];
   /** `bundled`, `installed` (copied from the catalog) or `custom`. */
   source: string;
   replaces?: 'bundled';
@@ -34,7 +36,6 @@ export interface Served { ready: boolean; words: string }
 
 /** The status words of spec 7.4. The first that applies wins; a provider that is on and well is as the server served it (its key, its program), so nothing here decides it. */
 export function statusOf(r: ModRow, served?: Served): string {
-  if (!r.enabled) return 'disabled';
   if (r.trust === 'restart') return 'restart to run the new code';
   if (r.trust === 'needs-trust') return 'needs trust';
   const proto = r.problems.some((p) => /`protocol` is `[^`]*`, which is not installed/.test(p)) ? r.manifest?.protocol : undefined;
@@ -47,7 +48,8 @@ export function statusOf(r: ModRow, served?: Served): string {
 /** A copy of a built-in that has fallen behind it (the server compares the versions). */
 const newerLine = (r: ModRow) => (r.newer ? `the built-in is newer${r.builtinVersion ? ` (${r.builtinVersion})` : ''}` : undefined);
 
-export function rowInfo(r: ModRow, served?: Served) {
+/** used = labels of the installed providers that need this mod (they stop it being removed). */
+export function rowInfo(r: ModRow, served?: Served, used: string[] = []) {
   const m = r.manifest ?? {};
   let host = r.host;
   if (!host) try { host = new URL(String(m.baseUrl)).host; } catch { /* a bundled row with no address */ }
@@ -69,9 +71,10 @@ export function rowInfo(r: ModRow, served?: Served) {
     // Only a provider Reins sends to has a host from the server, and only a working one can be asked.
     canTest: r.host !== undefined && r.enabled && r.problems.length === 0,
     canEdit: !r.bundled && r.kind === 'provider',
-    canRemove: !r.bundled,
-    /** A required mod has no off switch. */
-    canDisable: r.required !== true,
+    // An installed copy of a built-in can always go (the built-in comes back); anything else unless it is required or still needed.
+    canRemove: r.enabled && (r.replaces === 'bundled' || (r.required !== true && used.length === 0)),
+    /** A required mod says so instead of offering Remove. */
+    partOf: r.enabled && r.required === true && r.replaces !== 'bundled',
     /** A built-in mod of the default pack can be copied to the user's folder. */
     canCustomize: r.bundled && r.pack === 'default',
     canReinstall: r.source === 'installed',
@@ -83,20 +86,12 @@ export function rowInfo(r: ModRow, served?: Served) {
 /** A row the user has to look at: code waiting for a yes or a restart, a problem, or a notice. A disabled row does not. */
 export const needsYou = (r: ModRow & { notices?: string[] }) => r.enabled && (r.trust === 'needs-trust' || r.trust === 'restart' || r.problems.length > 0 || (r.notices?.length ?? 0) > 0);
 
-/** The Add-ons groups: one per served kind that has rows (not providers), by label, then "Other" for rows of a kind the server did not list. User and installed mods before built-ins. */
-export function addonGroups<T extends ModRow & { notices?: string[] }>(rows: T[], kinds: Array<{ id: string; label: string }>): Array<{ label: string; rows: T[]; needs: number }> {
-  const made = (label: string, list: T[]) => ({ label, rows: [...list].sort((a, b) => Number(a.bundled) - Number(b.bundled)), needs: list.filter(needsYou).length });
-  const served = new Set(kinds.map((k) => k.id));
-  const groups = kinds
-    .filter((k) => k.id !== 'provider')
-    .map((k) => made(k.label, rows.filter((r) => r.kind === k.id)))
-    .filter((g) => g.rows.length > 0)
-    .sort((a, b) => a.label.localeCompare(b.label));
-  const other = rows.filter((r) => r.kind !== 'provider' && !served.has(r.kind));
-  return other.length ? [...groups, made('Other', other)] : groups;
-}
-/** The labels of the providers that use the protocol `id` (from their manifests). */
-export const usedBy = (rows: ModRow[], id: string): string[] => rows.filter((r) => r.kind === 'provider' && r.manifest?.protocol === id).map((r) => r.label);
+/** The labels of the installed providers that use the protocol `id` (from their manifests). A removed provider does not count. */
+export const usedBy = (rows: ModRow[], id: string): string[] => rows.filter((r) => r.enabled && r.kind === 'provider' && r.manifest?.protocol === id).map((r) => r.label);
+
+/** The provider new chats use once `id` is removed, when `id` is the one they use now: the manifest's default, else the first installed one. The words of the Remove confirm. */
+export const nextDefault = (rows: ModRow[], id: string, current: string): string | undefined =>
+  id !== current ? undefined : (rows.find((r) => r.id !== id && r.enabled && r.kind === 'provider' && r.manifest?.default) ?? rows.find((r) => r.id !== id && r.enabled && r.kind === 'provider'))?.label;
 
 /** The confirm line for switching off or removing something providers use (spec: disabled protocols are not silent). */
 export const stopsLine = (labels: string[]) => `Providers that use it will stop working: ${labels.join(', ')}`;
@@ -109,6 +104,6 @@ export const otherMeta = (r: ModRow, users: string[]) => [
 
 /** The providers a custom endpoint can use: protocols that are on and well, except those a built-in provider uses (they run a program, not an API). */
 export function apiProtocols(rows: ModRow[]): Array<{ id: string; label: string }> {
-  const cli = new Set(rows.flatMap((r) => (r.kind === 'provider' && r.bundled && typeof r.manifest?.protocol === 'string' ? [r.manifest.protocol] : [])));
+  const cli = new Set(rows.flatMap((r) => (r.enabled && r.kind === 'provider' && r.bundled && typeof r.manifest?.protocol === 'string' ? [r.manifest.protocol] : [])));
   return rows.filter((r) => r.kind === 'protocol' && r.enabled && !r.problems.length && !cli.has(r.id)).map((r) => ({ id: r.id, label: r.label }));
 }

@@ -1,0 +1,101 @@
+import { describe, it, expect } from 'vitest';
+import { byKind, cardsOf, grouped, inTab, isLogo, kindNav, matches, needsLine, pillOf, requiresLine, resultLine, sourceLine, type ChooserEntry } from '../src/store.js';
+import type { ModRow } from '../src/providersStatus.js';
+
+const entry = (id: string, over: Partial<ChooserEntry> = {}): ChooserEntry => ({
+  id, label: id.toUpperCase(), description: `The ${id} provider`, protocol: 'openai-chat', host: `api.${id}.test`, keyEnv: [`${id.toUpperCase()}_KEY`], untested: true,
+  kind: 'provider', version: '1.0.0', requires: ['openai-chat'], installed: false, source: 'catalog', ...over,
+});
+const row = (id: string, over: Partial<ModRow> = {}): ModRow => ({ id, kind: 'provider', label: id.toUpperCase(), enabled: true, bundled: true, source: 'bundled', problems: [], description: `Row ${id}`, version: '2.0.0', requires: [], ...over });
+const kinds = [{ id: 'protocol', label: 'Protocols' }, { id: 'provider', label: 'Providers' }, { id: 'block', label: 'Blocks' }];
+
+describe('the store list', () => {
+  it('cardsOf merges the rows and the catalog entries into one list, a row installed when it is enabled', () => {
+    const cards = cardsOf([row('one'), row('two', { enabled: false })], [entry('alpha')]);
+    expect(cards.map((c) => [c.id, c.installed, c.source])).toEqual([['one', true, 'bundled'], ['two', false, 'bundled'], ['alpha', false, 'catalog']]);
+    expect(cards[0]).toMatchObject({ label: 'ONE', description: 'Row one', kind: 'provider', version: '2.0.0' });
+    expect(cards[2]).toMatchObject({ label: 'ALPHA', description: 'The alpha provider', requires: ['openai-chat'] });
+  });
+
+  it('matches reads label, id and description, any case, and an empty text matches all', () => {
+    const [c] = cardsOf([row('deep-one', { label: 'Deep One', description: 'Fast thinking' })], []);
+    for (const t of ['deep', 'DEEP ONE', 'thinking', 'fast', '  one ', '']) expect(matches(c!, t), t).toBe(true);
+    expect(matches(c!, 'slow')).toBe(false);
+  });
+
+  it('byKind puts the providers first, then the server order, an unknown kind last, and keeps the order inside a kind', () => {
+    const cards = cardsOf([row('b1', { kind: 'block' }), row('x1', { kind: 'zzz' }), row('pr1', { kind: 'protocol' }), row('p1'), row('p2')], [entry('alpha')]);
+    expect(byKind(cards, kinds).map((c) => c.id)).toEqual(['p1', 'p2', 'alpha', 'pr1', 'b1', 'x1']);
+  });
+
+  it('sourceLine says the four sources', () => {
+    const [a, b, c, d, e] = cardsOf([row('a'), row('b', { bundled: false, source: 'installed' }), row('c', { bundled: false, source: 'custom' }), row('d', { bundled: false, source: 'custom', replaces: 'bundled' })], [entry('e')]);
+    expect([a, b, c, d, e].map((x) => sourceLine(x!))).toEqual(['Ships with Reins', 'From the catalog', 'Yours', 'Your copy of a built-in', 'From the catalog']);
+  });
+
+  it('requiresLine names what a card needs by the label of the mod, or the id when the list has none', () => {
+    const cards = cardsOf([row('openai-chat', { kind: 'protocol', label: 'OpenAI Chat' })], [entry('alpha'), entry('beta', { requires: ['nowhere'] }), entry('gamma', { requires: [] })]);
+    expect([cards[1], cards[2], cards[3]].map((c) => requiresLine(c!, cards))).toEqual(['needs OpenAI Chat', 'needs nowhere', '']);
+  });
+
+  it('names the key variables a card needs, or says it needs none', () => {
+    expect(needsLine(entry('beta'))).toBe('needs BETA_KEY');
+    expect(needsLine(entry('beta', { keyEnv: ['ONE_KEY', 'TWO_KEY'] }))).toBe('needs ONE_KEY or TWO_KEY');
+    expect(needsLine(entry('alpha', { keyEnv: [] }))).toBe('needs no key');
+  });
+
+  it('words one install result per id: installed, or the server words', () => {
+    expect(resultLine({ id: 'alpha', ok: true })).toBe('alpha: installed.');
+    expect(resultLine({ id: 'beta', ok: false, error: 'is already installed.' })).toBe('beta: is already installed.');
+  });
+});
+
+describe('the Marketplace tabs, kind list and status pill (D1)', () => {
+  const keyed = { manifest: { auth: { style: 'bearer' } } };
+  const cards = cardsOf(
+    [row('one'), row('gone', { enabled: false }), row('b1', { kind: 'block' }), row('pr1', { kind: 'protocol' }), row('keyed', { ...keyed, key: { state: 'set' } })],
+    [entry('alpha'), entry('beta', { untested: false })],
+  );
+
+  it('isLogo is true for a bare .svg file name and false for a code point, a path, or nothing', () => {
+    expect(isLogo('logo.svg')).toBe(true);
+    expect(isLogo('my-logo_2.svg')).toBe(true);
+    for (const x of ['\u{1F680}', '../logo.svg', 'a/b.svg', 'logo.png', '', undefined]) expect(isLogo(x), String(x)).toBe(false);
+  });
+
+  it('inTab splits the list into Installed and Browse', () => {
+    expect(cards.filter((c) => inTab(c, 'installed')).map((c) => c.id)).toEqual(['one', 'b1', 'pr1', 'keyed']);
+    expect(cards.filter((c) => inTab(c, 'browse')).map((c) => c.id)).toEqual(['gone', 'alpha', 'beta']);
+  });
+
+  it('kindNav lists only the kinds the cards hold, providers first, then the server order, with counts and the server labels', () => {
+    expect(kindNav(cards, kinds)).toEqual([
+      { id: 'provider', label: 'Providers', count: 5 }, { id: 'protocol', label: 'Protocols', count: 1 }, { id: 'block', label: 'Blocks', count: 1 },
+    ]);
+    expect(kindNav(cards.filter((c) => c.kind === 'block'), kinds)).toEqual([{ id: 'block', label: 'Blocks', count: 1 }]);
+    expect(kindNav(cardsOf([row('x', { kind: 'zzz' })], []), kinds)).toEqual([{ id: 'zzz', label: 'zzz', count: 1 }]);
+  });
+
+  it('grouped makes one section per kind in that order and keeps the cards of a kind in order', () => {
+    expect(grouped(cards, kinds).map((g) => [g.label, g.cards.map((c) => c.id)])).toEqual([
+      ['Providers', ['one', 'gone', 'keyed', 'alpha', 'beta']], ['Protocols', ['pr1']], ['Blocks', ['b1']],
+    ]);
+  });
+
+  it('pillOf: Logged in, Key set, Needs key, Needs trust, Not tested, or nothing', () => {
+    const one = (r: ModRow, served?: { ready: boolean; words: string }) => pillOf(cardsOf([r], [])[0]!, served);
+    const login = { manifest: { auth: { style: 'bearer', login: { authorize: 'https://x.test' } } } };
+    expect(one(row('a', { ...login, key: { state: 'set' } }))).toEqual({ text: 'Logged in', tone: 'ok' });
+    expect(one(row('a', { ...login, key: { state: 'missing' } }))).toEqual({ text: 'Needs log in', tone: 'warn' });
+    expect(one(row('a', { ...keyed, key: { state: 'set' } }))).toEqual({ text: 'Key set', tone: 'ok' });
+    expect(one(row('a', { ...keyed, key: { state: 'missing' } }))).toEqual({ text: 'Needs key', tone: 'warn' });
+    expect(one(row('a', { trust: 'needs-trust' }))).toEqual({ text: 'Needs trust', tone: 'warn' });
+    expect(one(row('a', { problems: ['bad'] }))).toEqual({ text: 'Has a problem', tone: 'warn' });
+    expect(one(row('a', { manifest: { auth: { style: 'none' } } }), { ready: false, words: 'no program' })).toEqual({ text: 'Not ready', tone: 'warn' });
+    expect(one(row('a', { manifest: { auth: { style: 'none' } } }), { ready: true, words: 'ready' })).toBeUndefined();
+    expect(one(row('a', { kind: 'block' }))).toBeUndefined();
+    expect(pillOf(cards.find((c) => c.id === 'alpha')!)).toEqual({ text: 'Not tested', tone: 'warn' });
+    expect(pillOf(cards.find((c) => c.id === 'beta')!)).toBeUndefined();
+    expect(pillOf(cards.find((c) => c.id === 'gone')!)).toBeUndefined();
+  });
+});

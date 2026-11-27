@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { browserLoop } from './browser-loop.js';
 import { until } from './helpers.js';
 import { tmpDir, cleanup } from './http-helpers.js';
@@ -33,6 +34,7 @@ describe.skipIf(skip)('chatgpt-sub in the browser', () => {
     const id = ((await made.json()) as { id: string }).id;
     browser ??= await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

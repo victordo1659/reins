@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Locator, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { startMods } from '../src/engines.js';
 import { startServer } from '../src/server.js';
 import { openStore } from '../src/store.js';
@@ -54,6 +55,7 @@ describe.skipIf(skip)('the per-chat limit in the app (W12)', () => {
     expect(made.ok).toBe(true);
     const id = (await made.json() as { id: string }).id;
     const page: Page = await (await browser.newContext({ viewport: { width: 900, height: 700 } })).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

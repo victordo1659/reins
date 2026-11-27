@@ -15,15 +15,15 @@ Reins core registers no block, no condition and no card. Everything you see in t
 They live in `packages/server/src/mods/<id>/` and ship in the `reins-ai` package as `mods/<id>/`. They are ordinary mods: a `mod.json`, and an `index.js` that calls `activate(api)`. The only difference is two words that a built-in `mod.json` may say and yours may not (Reins refuses a user mod that says either):
 
 - `"pack": "default"` says the mod is part of the pack. Only a pack mod can be customized (below).
-- `"required": true` says the mod cannot be switched off. Two mods have it: `phase` and `end`.
+- `"required": true` says the mod cannot be removed. Two mods have it: `phase` and `end`.
 
-### Switch off, remove
+### Remove, add back
 
-- A built-in cannot be removed ("is built in and cannot be removed. You can disable it.").
-- **Disable** it on its row in Settings > Add-ons. The switch is written to `<home>/disabled-mods.json`. A playbook that uses a block, condition or card that is switched off fails its check. Like every change to a kind that is already in use, it applies after a restart; Settings says so.
-- A required mod has no off switch: Reins answers "is required: Reins cannot run without it, so it cannot be switched off. You can customize it instead." If `disabled-mods.json` names a required id by hand, Reins ignores the line and says so on the row. `phase` is the step every playbook is built from, and `end` is how a playbook stops; core has no other copy of either.
-- To take a block away from the palette, switch off the mod. To change how a block works, Customize it.
-
+- **Remove** a built-in on its card in Settings > Mods. Its files stay inside Reins; its id goes on the off list, `<home>/disabled-mods.json`. It is not loaded, not in any picker, and its code does not run again. The Mods list shows it as available, and **Add** takes it off the list. A key or login you set stays.
+- A playbook that uses a block that is removed fails its check ("removed (add it back in Settings > Mods)"). A block, condition or card that already ran stays in Reins until a restart; Settings says so.
+- A mod another installed mod needs cannot be removed: Reins answers "`openai-responses` is needed by ChatGPT. Remove that first." Add brings back what a mod needs, before the mod.
+- A required mod cannot be removed: Reins answers "is required: Reins cannot run without it, so it cannot be removed." If `disabled-mods.json` names a required id by hand, Reins ignores the line and says so on the row. `phase` is the step every playbook is built from, and `end` is how a playbook stops; core has no other copy of either.
+- To take a block away from the palette, remove the mod. To change how a block works, Customize it.
 ### Customize
 
 **Customize** is a button on the row of a pack mod. It opens the import dialog on a copy of the built-in, with the same preview, the same trust question for code and the same "this replaces a built-in" confirm as any import. What it does:
@@ -32,7 +32,7 @@ They live in `packages/server/src/mods/<id>/` and ship in the `reins-ai` package
 - It refuses when you already have a folder `<home>/mods/<id>/` ("You already have your own copy of ..."). Your copy is never replaced. Edit it, or remove it first.
 - It takes the built-in's place after a restart. The built-in stays installed underneath: a copy may cover only the names the built-in's own `provides` lists, so a copy of `say` can replace `say` and nothing else.
 - Remove the copy (Settings, Remove) and the built-in is back after a restart.
-- A copy of `phase` or `end` is required too. Required follows the id, so the copy has no off switch either.
+- A copy of `phase` or `end` is required too, but it can be removed: **Remove my copy** deletes the copy and the built-in is back. The built-in itself still cannot be removed.
 - A copy runs the way the built-in runs. A user mod that has the id and the kind of a built-in is a copy (the import dialog asks "this replaces a built-in" first), and Reins treats a copy of a pack block as that block: its code is not fenced the way the code of a mod of your own is. So a copy of `gate` pauses with the gate's condition, title and track, a copy of `subagent` closes a track as the built-in does, and the run waits for a command of the copy to finish, as it waits for the built-in's.
 - The one difference is Stop. The built-in's own commands are cut after 10 minutes, so Stop never waits long for them. A copy has no such limit, so if its code never ends, Stop and closing the run give up on it after 11 minutes and leave it behind, and closing the session or shutting down stops waiting for it after 12 minutes.
 - A copy may say only what the built-in says in its `view` about two things that only the pack may say (below).

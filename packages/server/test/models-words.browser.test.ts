@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { choose, chosen, optionTexts, skipWelcome } from './browser-start.js';
 import type { Server } from '../src/server.js';
 import type { Store } from '../src/store.js';
 import { browserLoop } from './browser-loop.js';
@@ -40,6 +41,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     const id = (await request(srv, 'POST', '/api/sessions', { body: { cwd: dir } })).json.id as string;
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     const bad: string[] = [];
@@ -58,18 +60,18 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
 
     // 1. price words on every option, rank words on the cheapest and the dearest; the line under the pickers says the chosen model's price and the effort's hint
     await model.waitFor();
-    expect(await model.inputValue()).toBe('claude-sub:claude-sonnet-5-5');
-    expect(await model.locator('option').allInnerTexts()).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'fake-model-1', 'fake-model-2', 'Other model...']); // the fake server's live list follows the catalog
+    expect(await chosen(model)).toBe('claude-sub:claude-sonnet-5-5');
+    expect(await optionTexts(model)).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'fake-model-1', 'fake-model-2', 'Other model...']); // the fake server's live list follows the catalog
     expect(await picked.innerText()).toBe('Reasoning: The usual balance');   // the price is on the model button only
     await shot('01-options');
 
     // 2. choose Haiku and Low (each answered by the server), the line follows
     const settled = (what: string) => page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/settings') && (r.request().postData() ?? '').includes(what));
     let done = settled('claude-haiku-5-5');
-    await model.selectOption(HAIKU);
+    await choose(model, HAIKU);
     expect((await done).status()).toBe(200);
     done = settled('low');
-    await effort.selectOption('low');
+    await choose(effort, 'low');
     expect((await done).status()).toBe(200);
     await expect.poll(() => picked.innerText()).toBe('Reasoning: Thinks less: faster and cheaper');
     expect(store.getSession(id)).toMatchObject({ model: 'claude-haiku-5-5', effort: 'low' });
@@ -92,8 +94,8 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     await page.getByRole('button', { name: `New chat in ${path.basename(dir)}`, exact: true }).click();
     await expect.poll(() => store!.listSessions().length).toBe(before + 1);
     await model.waitFor();
-    await expect.poll(() => model.inputValue()).toBe(HAIKU);
-    expect(await effort.inputValue()).toBe('low');
+    await expect.poll(() => chosen(model)).toBe(HAIKU);
+    expect(await chosen(effort)).toBe('low');
     const fresh = store.listSessions().find((s) => s.id !== id)!;
     expect(fresh).toMatchObject({ model: 'claude-haiku-5-5', effort: 'low', cwd: dir });
     await expect.poll(() => picked.innerText()).toBe('Reasoning: Thinks less: faster and cheaper');

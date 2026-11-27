@@ -5,6 +5,7 @@
   "version": "1.0.0",
   "label": "ChatGPT",
   "description": "GPT models through Reins' own loop and your ChatGPT subscription login",
+  "icon": "logo.svg",
   "protocol": "openai-responses",
   "baseUrl": "https://chatgpt.com/backend-api/codex",
   "modelsUrl": "https://chatgpt.com/backend-api/codex/models?client_version=0.200.0",

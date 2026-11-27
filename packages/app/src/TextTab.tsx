@@ -16,6 +16,7 @@ import { emptyHistory, push, redo, undo } from './history.js';
 import type { Sess } from './state.js';
 import { firstRowOf, PHASE, sameSteps, type RunView } from './runState.js';
 import type { Actions } from './rows.js';
+import { Dropdown } from './Dropdown.js';
 import { Inspector } from './Inspector.js';
 import { blocked, newErrors, newWarnings } from './safety.js';
 import { flatSteps } from './canvas.js';
@@ -408,11 +409,10 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
           {naming ? (
             <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
               <input aria-label="Playbook name" placeholder="name" autoFocus value={name} onChange={(e) => setName(e.target.value)}
-                onBlur={(e) => { if (!name && !(e.relatedTarget instanceof HTMLSelectElement)) setNaming(false); }} onKeyDown={(e) => { if (e.key === 'Escape') { setName(''); setNaming(false); } }} />
+                onBlur={(e) => { if (!name && !(e.relatedTarget instanceof HTMLButtonElement)) setNaming(false); }} onKeyDown={(e) => { if (e.key === 'Escape') { setName(''); setNaming(false); } }} />
               {templates.length > 1 && (
-                <select aria-label="Template" value={tpl} onChange={(e) => setTpl(e.target.value)}>
-                  {templateChoices(templates).map((c) => <option key={c.id} value={c.id} disabled={c.disabled} title={c.title}>{c.label}</option>)}
-                </select>
+                <Dropdown label="Template" value={tpl} onChange={setTpl}
+                  options={templateChoices(templates).map((c) => ({ value: c.id, label: c.label, disabled: c.disabled }))} />
               )}
             </form>
           ) : <button className="item" onClick={() => setNaming(true)}><Icon name="plus" />New playbook</button>}

@@ -7,7 +7,7 @@ describe('the Settings sections', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
   it('are in the order a person needs them', () => {
-    expect(SECTIONS.map((s) => s.id)).toEqual(['providers', 'safety', 'memory', 'addons']);
-    expect(SECTIONS.map((s) => s.label)).toEqual(['Providers', 'Safety', 'Memory', 'Add-ons']);
+    expect(SECTIONS.map((s) => s.id)).toEqual(['providers', 'safety', 'memory', 'mods']);
+    expect(SECTIONS.map((s) => s.label)).toEqual(['Providers', 'Safety', 'Memory', 'Mods']);
   });
 });

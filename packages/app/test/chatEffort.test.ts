@@ -68,7 +68,7 @@ describe('the Model picker', () => {
 });
 
 describe('a session whose provider is gone', () => {
-  const words = 'This session uses zeta, which is not installed. Install it in Settings > Providers, or start a new session.';
+  const words = 'This session uses zeta, which is not installed. Add it in Settings > Mods, or start a new session.';
   it('shows the server words, locks the Composer and the pickers', () => {
     const html = render(sess({ engine: 'zeta', model: 'z1', missing: words, installed: ['alpha'] }));
     expect(html).toContain(words.replace('>', '&gt;'));

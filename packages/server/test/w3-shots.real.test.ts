@@ -10,6 +10,7 @@ import { openStore, type Store } from '../src/store.js';
 import type { MemoryFactory, MemoryHealth } from '../src/mods/types.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
 import { fakeMemory } from './memory-fake.js';
+import { choose } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -132,7 +133,7 @@ describe.skipIf(skip)('W3 shots', () => {
     // 01 to 03: the page
     await gotoSession(chat);
     await openPage();
-    await folder.selectOption({ value: folderA });
+    await choose(folder, folderA);
     await list.getByRole('option').first().waitFor();
     await expect.poll(() => list.getByRole('option').count()).toBe(8);
     await shoot('01-page-list');

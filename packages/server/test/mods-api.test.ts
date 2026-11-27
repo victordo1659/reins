@@ -36,7 +36,7 @@ interface World {
   root: string; dir: string; catalogDir: string; mods: Mods; store: Store; srv: Server; proj: string;
   call: (method: string, url: string, o?: { body?: unknown; raw?: string; auth?: boolean; headers?: Record<string, string> }) => Promise<{ status: number; json: any; text: string }>;
   state: () => Promise<{ providers: Array<{ id: string; label: string; defaultModel: string }>; sessions: Array<{ id: string; provider: { status: string }; engine: string }>; engines: Array<{ id: string }> }>;
-  list: () => Promise<{ mods: Array<{ id: string; kind: string; label: string; version: string; enabled: boolean; bundled: boolean; source: string; problems: string[] }>; firstRun: boolean; chooser: Array<{ id: string }>; problems: string[]; kinds: Array<{ id: string; label: string }> }>;
+  list: () => Promise<{ mods: Array<{ id: string; kind: string; label: string; version: string; enabled: boolean; installed: boolean; bundled: boolean; source: string; problems: string[] }>; firstRun: boolean; chooser: Array<{ id: string; requires: string[]; installed: boolean }>; problems: string[]; kinds: Array<{ id: string; label: string }> }>;
   modFile: (id: string) => string;
 }
 const worlds: World[] = [];
@@ -52,7 +52,7 @@ afterEach(async () => {
   }
 });
 
-async function boot(o: { catalog?: boolean; prep?: (dir: string) => void } = {}): Promise<World> {
+async function boot(o: { catalog?: boolean; prep?: (dir: string) => void; bundledDir?: string } = {}): Promise<World> {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-modsapi-')));
   const dir = path.join(root, '.reins');
   const catalogDir = path.join(root, 'catalog');
@@ -67,7 +67,7 @@ async function boot(o: { catalog?: boolean; prep?: (dir: string) => void } = {})
     fs.mkdirSync(path.join(catalogDir, 'Not A Mod'));
   }
   o.prep?.(dir);
-  const mods = await startMods({ dir, env: {} });
+  const mods = await startMods({ dir, env: {}, ...(o.bundledDir ? { bundledDir: o.bundledDir } : {}) });
   const redactor = new Redactor({ home: dir, env: {}, keyEnvNames: () => keyEnvNames(mods) });
   const send = makeSend({ secrets: () => readSecrets(dir), env: {}, redactor, consent: () => true });
   const store = openStore(':memory:');
@@ -119,13 +119,15 @@ describe('GET /api/mods', () => {
     const r = await w.call('GET', '/api/mods');
     expect(r.status).toBe(200);
     const cc = r.json.mods.find((m: { id: string }) => m.id === 'claude-sub');
-    expect(cc).toMatchObject({ id: 'claude-sub', kind: 'provider', label: 'Claude', enabled: true, bundled: true, source: 'bundled', problems: [], manifest: expect.objectContaining({ id: 'claude-sub' }) });
+    expect(cc).toMatchObject({ id: 'claude-sub', kind: 'provider', label: 'Claude', enabled: true, installed: true, bundled: true, source: 'bundled', problems: [], requires: ['anthropic-messages'], description: expect.stringMatching(/\S/), icon: expect.any(String), manifest: expect.objectContaining({ id: 'claude-sub' }) });
+    expect(r.json.mods.find((m: { id: string }) => m.id === 'openai-chat')).toMatchObject({ installed: true, requires: [] });
     expect(ids(r.json)).toEqual(expect.arrayContaining(['claude-sub', 'openai-chat', 'anthropic-messages']));
     expect(r.json.firstRun).toBe(true);
     expect(r.json.problems).toEqual([]);
     // the chooser: installable providers that are not installed; never the built-in one, an invalid entry, or a folder that is not an id
     expect(r.json.chooser.map((c: { id: string }) => c.id)).toEqual(['alpha', 'beta']);
-    expect(r.json.chooser[0]).toEqual({ id: 'alpha', label: 'ALPHA', description: 'The alpha test provider', protocol: 'openai-chat', host: 'api.alpha.test', keyEnv: ['ALPHA_API_KEY'], untested: true, local: false });
+    expect(r.json.chooser[0]).toEqual({ id: 'alpha', label: 'ALPHA', kind: 'provider', version: '1.0.0', description: 'The alpha test provider', requires: ['openai-chat'], protocol: 'openai-chat', host: 'api.alpha.test', keyEnv: ['ALPHA_API_KEY'], untested: true, installed: false, source: 'catalog' });
+    expect(r.json).not.toHaveProperty('pack');
   });
 
   it('kinds lists every registered kind with a plain label', async () => {
@@ -153,15 +155,17 @@ describe('GET /api/mods', () => {
     expect(r.text).not.toContain(KEY);
   });
 
-  it('the first-run flag: true on a fresh home, false with the marker or with an installed provider', async () => {
+  it('the first-run flag is the marker: true on a fresh home, false after first-run/done; installing a provider does not write it', async () => {
     const a = await boot();
     expect((await a.list()).firstRun).toBe(true);
     fs.writeFileSync(path.join(a.dir, 'first-run-done'), '');
     expect((await a.list()).firstRun).toBe(false);
     const b = await boot();
     await b.call('POST', '/api/mods/install', { body: { ids: ['beta'] } });
+    expect((await b.list()).firstRun).toBe(true);
+    expect((await b.call('POST', '/api/mods/first-run/done')).status).toBe(200);
     expect((await b.list()).firstRun).toBe(false);
-    // a home that was only ever given a folder or the bundled mods is still first run
+    // a home that was only ever given a folder is still first run
     const c = await boot({ prep: (dir) => fs.mkdirSync(path.join(dir, 'mods')) });
     expect((await c.list()).firstRun).toBe(true);
   });
@@ -181,7 +185,7 @@ describe('GET /api/mods', () => {
   it('answers 404 for a path it does not have, and needs the token, the Host and the Origin like every /api route', async () => {
     const w = await boot();
     expect((await w.call('GET', '/api/mods/alpha')).status).toBe(404);
-    for (const [method, url] of [['GET', '/api/mods'], ['POST', '/api/mods/install'], ['POST', '/api/mods/custom'], ['PUT', '/api/mods/alpha'], ['DELETE', '/api/mods/alpha'], ['POST', '/api/mods/alpha/enable'], ['POST', '/api/mods/alpha/disable'], ['POST', '/api/mods/alpha/reinstall']]) {
+    for (const [method, url] of [['GET', '/api/mods'], ['POST', '/api/mods/install'], ['POST', '/api/mods/custom'], ['PUT', '/api/mods/alpha'], ['DELETE', '/api/mods/alpha'], ['POST', '/api/mods/alpha/reinstall']]) {
       const r = await w.call(method!, url!, { auth: false, body: {} });
       expect([method, url, r.status]).toEqual([method, url, 401]);
     }
@@ -209,11 +213,11 @@ describe('POST /api/mods/install', () => {
     const r = await w.call('POST', '/api/mods/install', { body: { ids: ['alpha', 'nope', 'badcat', '../x', 'claude-sub', 'beta'] } });
     expect(r.status).toBe(200);
     expect(r.json.results).toEqual([
-      { id: 'alpha', ok: false, error: 'is already installed. Use Re-install to replace your copy.' },
+      { id: 'alpha', ok: false, error: 'is already installed.' },
       { id: 'nope', ok: false, error: 'is not in the catalog.' },
       { id: 'badcat', ok: false, error: '`badcat`: `protocol` is missing.' },
-      { id: '../x', ok: false, error: '"../x" is not a valid provider id.' },
-      { id: 'claude-sub', ok: false, error: 'is built in and always available.' },
+      { id: '../x', ok: false, error: '"../x" is not a valid mod id.' },
+      { id: 'claude-sub', ok: false, error: 'is already installed.' },
       { id: 'beta', ok: true },
     ]);
     // all or nothing per id: the failed ones left no folder and no temp name behind
@@ -222,15 +226,15 @@ describe('POST /api/mods/install', () => {
     expect(fs.existsSync(path.join(w.root, 'x'))).toBe(false);
   });
 
-  it('refuses a bad body with words, and answers 404 when there is no catalog', async () => {
+  it('refuses a bad body with words, and a catalog-less copy still adds a removed mod', async () => {
     const w = await boot();
     for (const body of [{}, { ids: 'alpha' }, { ids: [] }, { ids: [1] }]) {
       const r = await w.call('POST', '/api/mods/install', { body });
-      expect([r.status, r.json.error]).toEqual([400, 'ids must be a list of provider ids.']);
+      expect([r.status, r.json.error]).toEqual([400, 'ids must be a list of mod ids.']);
     }
     const none = await boot({ catalog: false });
     const r = await none.call('POST', '/api/mods/install', { body: { ids: ['alpha'] } });
-    expect([r.status, r.json.error]).toEqual([404, 'This copy of Reins has no catalog of providers to install from.']);
+    expect([r.status, r.json.results]).toEqual([200, [{ id: 'alpha', ok: false, error: 'is not in the catalog.' }]]);
     expect((await none.call('GET', '/api/mods')).status).toBe(200);
     expect((await none.list()).chooser).toEqual([]);
   });
@@ -378,8 +382,8 @@ describe('PUT /api/mods/:id', () => {
     expect(await put('alpha', { protocol: 'anthropic-messages' })).toEqual([400, '`protocol` cannot be changed here. Remove the provider and add it again.']);
     expect(await put('alpha', { main: 'x.js' })).toEqual([400, '`main` cannot be changed here. Remove the provider and add it again.']);
     expect(await put('alpha', { apiKey: KEY })).toEqual([400, '`apiKey` is not a field Reins lets you edit.']);
-    expect(await put('claude-sub', { label: 'Mine' })).toEqual([409, '`claude-sub` is built in and cannot be edited. Disable it, or add your own endpoint.']);
-    expect(await put('openai-chat', { label: 'Mine' })).toEqual([409, '`openai-chat` is built in and cannot be edited. Disable it, or add your own endpoint.']);
+    expect(await put('claude-sub', { label: 'Mine' })).toEqual([409, '`claude-sub` is built in and cannot be edited. Remove it, or add your own endpoint.']);
+    expect(await put('openai-chat', { label: 'Mine' })).toEqual([409, '`openai-chat` is built in and cannot be edited. Remove it, or add your own endpoint.']);
     expect(await put('nothere', { label: 'x' })).toEqual([404, 'No mod `nothere` is installed.']);
     expect(await put('Bad..Id', { label: 'x' })).toEqual([400, BAD_ID_WORDS]);
     expect(read(w.modFile('alpha'))).toEqual(before);
@@ -401,38 +405,131 @@ describe('PUT /api/mods/:id', () => {
   });
 });
 
-describe('POST /api/mods/:id/enable and disable', () => {
-  it('a disabled provider leaves the state and cannot start a session; enabling brings it back; the choice survives a restart', async () => {
-    const w = await boot();
-    await w.call('POST', '/api/mods/install', { body: { ids: ['alpha'] } });
-    const off = await w.call('POST', '/api/mods/alpha/disable');
-    expect([off.status, off.json]).toEqual([200, { ok: true, id: 'alpha', enabled: false, reloaded: true }]);
-    expect((await w.list()).mods.find((m) => m.id === 'alpha')).toMatchObject({ enabled: false, problems: [] });
+describe('Remove and Add of an installed or shipped mod', () => {
+  it('a removed provider leaves the state and cannot start a session; Add brings it back; the choice survives a restart', async () => {
+    const w = await boot({ prep: (dir) => { // an old home: a user mod on the off list
+      fs.mkdirSync(path.join(dir, 'mods', 'alpha'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'mods', 'alpha', 'mod.json'), JSON.stringify(CATALOG.alpha));
+      fs.writeFileSync(path.join(dir, 'disabled-mods.json'), '["alpha"]');
+    } });
+    expect((await w.list()).mods.find((m) => m.id === 'alpha')).toMatchObject({ enabled: false, installed: false, problems: [] });
     expect(await providerIds(w)).toEqual(['chatgpt-sub', 'claude-sub']);
     const s = await w.call('POST', '/api/sessions', { body: { cwd: w.proj, engine: 'alpha' } });
     expect([s.status, s.json.error]).toEqual([400, 'No provider `alpha` is installed.']);
-    expect(read(path.join(w.dir, 'disabled-mods.json')).toString()).toContain('"alpha"');
     // a second process reading the same home sees the same choice
     const again = await startMods({ dir: w.dir, env: {} });
     expect(again.mods.find((m) => m.id === 'alpha')!.enabled).toBe(false);
     again.dispose();
-    const on = await w.call('POST', '/api/mods/alpha/enable');
-    expect([on.status, on.json.enabled]).toEqual([200, true]);
+    const on = await w.call('POST', '/api/mods/install', { body: { ids: ['alpha'] } });
+    expect([on.status, on.json.results]).toEqual([200, [{ id: 'alpha', ok: true }]]);
     expect(await providerIds(w)).toEqual(['alpha', 'chatgpt-sub', 'claude-sub']);
     expect((await w.call('POST', '/api/sessions', { body: { cwd: w.proj, engine: 'alpha' } })).status).toBe(200);
   });
 
-  it('claude-sub can be disabled and enabled; an unknown or invalid id gets words', async () => {
+  it('claude-sub can be removed and added back; its login file is untouched; a required, a needed and an unknown id get words', async () => {
     const w = await boot();
-    expect((await w.call('POST', '/api/mods/claude-sub/disable')).status).toBe(200);
-    expect((await w.list()).mods.find((m) => m.id === 'claude-sub')).toMatchObject({ enabled: false });
+    const login = path.join(w.dir, 'claude-login.json');
+    fs.writeFileSync(login, 'login bytes');
+    const rm1 = await w.call('DELETE', '/api/mods/claude-sub');
+    expect([rm1.status, rm1.json]).toEqual([200, { ok: true, id: 'claude-sub', reloaded: true }]);
+    const row = (await w.list()).mods.find((m) => m.id === 'claude-sub');
+    expect(row).toMatchObject({ enabled: false, installed: false, bundled: true });
     expect(await providerIds(w)).toEqual(['chatgpt-sub']);
-    expect((await w.call('POST', '/api/mods/claude-sub/enable')).status).toBe(200);
+    expect(JSON.parse(read(path.join(w.dir, 'disabled-mods.json')).toString())).toEqual(['claude-sub']);
+    const add = await w.call('POST', '/api/mods/install', { body: { ids: ['claude-sub'] } });
+    expect([add.status, add.json.results]).toEqual([200, [{ id: 'claude-sub', ok: true }]]);
     expect(await providerIds(w)).toEqual(['chatgpt-sub', 'claude-sub']);
-    const no = await w.call('POST', '/api/mods/nothere/disable');
+    expect(read(login).toString()).toBe('login bytes');
+    // removing it twice: the second is a plain "not installed"
+    await w.call('DELETE', '/api/mods/claude-sub');
+    const twice = await w.call('DELETE', '/api/mods/claude-sub');
+    expect([twice.status, twice.json.error]).toEqual([404, 'No mod `claude-sub` is installed.']);
+    // core: phase cannot be removed
+    const core = await w.call('DELETE', '/api/mods/phase');
+    expect([core.status, core.json.error]).toEqual([409, '`phase` is required: Reins cannot run without it, so it cannot be removed.']);
+    // a protocol an installed provider uses
+    const need = await w.call('DELETE', '/api/mods/openai-responses');
+    expect([need.status, need.json.error]).toEqual([409, '`openai-responses` is needed by ChatGPT. Remove that first.']);
+    const no = await w.call('DELETE', '/api/mods/nothere');
     expect([no.status, no.json.error]).toEqual([404, 'No mod `nothere` is installed.']);
-    const bad = await w.call('POST', '/api/mods/A%2FB/disable');
-    expect([bad.status, bad.json.error]).toEqual([400, BAD_ID_WORDS]);
+  });
+
+  it('remove chatgpt-sub, then its protocol; Add chatgpt-sub gives the protocol back first (two result lines)', async () => {
+    const w = await boot();
+    expect((await w.call('DELETE', '/api/mods/chatgpt-sub')).status).toBe(200);
+    expect((await w.call('DELETE', '/api/mods/openai-responses')).status).toBe(200);
+    expect(ids(w.mods)).toContain('openai-responses'); // still listed, as available
+    expect(w.mods.registry.ids('protocol')).not.toContain('openai-responses');
+    const add = await w.call('POST', '/api/mods/install', { body: { ids: ['chatgpt-sub'] } });
+    expect([add.status, add.json.results, add.json.reloaded]).toEqual([200, [{ id: 'openai-responses', ok: true }, { id: 'chatgpt-sub', ok: true }], true]);
+    expect(w.mods.registry.ids('protocol')).toContain('openai-responses');
+    expect(await providerIds(w)).toEqual(['chatgpt-sub', 'claude-sub']);
+  });
+
+  it('remove openai-chat on a fresh home: the catalog providers on it stay in the list, requiring it; Add one adds both', async () => {
+    const w = await boot();
+    const rm1 = await w.call('DELETE', '/api/mods/openai-chat');
+    expect([rm1.status, rm1.json.error]).toEqual([200, undefined]);
+    const l = await w.list();
+    expect(l.mods.find((m) => m.id === 'openai-chat')).toMatchObject({ installed: false });
+    const cat = l.chooser.find((c) => c.id === 'alpha');
+    expect(cat).toMatchObject({ requires: ['openai-chat'], installed: false });
+    const add = await w.call('POST', '/api/mods/install', { body: { ids: ['alpha'] } });
+    expect([add.status, add.json.results]).toEqual([200, [{ id: 'openai-chat', ok: true }, { id: 'alpha', ok: true }]]);
+    expect(await providerIds(w)).toContain('alpha');
+    expect((await w.list()).mods.find((m) => m.id === 'alpha')).toMatchObject({ installed: true, problems: [] });
+  });
+
+  it('Add refuses a mod that needs something Reins does not have, with words, and adds nothing', async () => {
+    const w = await boot({ prep: (dir) => {
+      fs.mkdirSync(path.join(dir, 'mods', 'odd'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'mods', 'odd', 'mod.json'), JSON.stringify(prov('odd', { protocol: 'nowhere' })));
+      fs.writeFileSync(path.join(dir, 'disabled-mods.json'), '["odd"]');
+    } });
+    const add = await w.call('POST', '/api/mods/install', { body: { ids: ['odd'] } });
+    expect([add.status, add.json.results]).toEqual([200, [{ id: 'odd', ok: false, error: 'needs `nowhere`, which Reins does not have. Nothing was added.' }]]);
+    expect(JSON.parse(read(path.join(w.dir, 'disabled-mods.json')).toString())).toEqual(['odd']);
+  });
+
+  it('a home whose off list names a shipped provider and a user endpoint: both read as not installed, and Add turns both on', async () => {
+    const w = await boot({ prep: (dir) => {
+      fs.mkdirSync(path.join(dir, 'mods', 'my-endpoint'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'mods', 'my-endpoint', 'mod.json'), JSON.stringify(prov('my-endpoint', { baseUrl: 'http://localhost:9/v1', auth: { style: 'none', keyEnv: [] }, price: { input: 0, output: 0 } })));
+      fs.writeFileSync(path.join(dir, 'disabled-mods.json'), '["claude-sub", "my-endpoint"]');
+    } });
+    const l = await w.list();
+    expect(l.mods.filter((m) => ['claude-sub', 'my-endpoint'].includes(m.id)).map((m) => [m.id, m.installed])).toEqual([['claude-sub', false], ['my-endpoint', false]]);
+    expect(await providerIds(w)).toEqual(['chatgpt-sub']);
+    const add = await w.call('POST', '/api/mods/install', { body: { ids: ['claude-sub', 'my-endpoint'] } });
+    expect(add.json.results).toEqual([{ id: 'claude-sub', ok: true }, { id: 'my-endpoint', ok: true }]);
+    expect(await providerIds(w)).toEqual(['chatgpt-sub', 'claude-sub', 'my-endpoint']);
+    expect(JSON.parse(read(path.join(w.dir, 'disabled-mods.json')).toString())).toEqual([]);
+  });
+
+  it('the enable and disable routes are gone; the first-run route still answers', async () => {
+    const w = await boot();
+    for (const a of ['enable', 'disable']) expect((await w.call('POST', `/api/mods/claude-sub/${a}`)).status).toBe(404);
+    expect((await w.call('POST', '/api/mods/first-run/done')).status).toBe(200);
+    expect(fs.existsSync(path.join(w.dir, 'first-run-done'))).toBe(true);
+  });
+});
+
+describe('Remove and Customize of a built-in, through the routes', () => {
+  // Customize copies the built files (the source folder holds index.ts), so this starts from the built folder and is skipped when there is none.
+  const built = fileURLToPath(new URL('../dist/mods/', import.meta.url));
+  it.skipIf(!fs.existsSync(path.join(built, 'say', 'index.js')))('a customized phase: DELETE removes the copy and the built-in is back; DELETE phase is then 409; a removed say cannot be customized', async () => {
+    const w = await boot({ bundledDir: built });
+    const c = await w.call('POST', '/api/mods/phase/customize', { body: { trust: true } });
+    expect(c.status, c.text).toBe(200);
+    expect((await w.list()).mods.filter((m) => m.id === 'phase').map((m) => m.bundled)).toContain(false);
+    const rm1 = await w.call('DELETE', '/api/mods/phase');
+    expect([rm1.status, rm1.json.error]).toEqual([200, undefined]);
+    expect(fs.existsSync(path.join(w.dir, 'mods', 'phase'))).toBe(false);
+    expect((await w.list()).mods.filter((m) => m.id === 'phase').map((m) => m.bundled)).toEqual([true]);
+    expect((await w.call('DELETE', '/api/mods/phase')).status).toBe(409);
+    expect((await w.call('DELETE', '/api/mods/say')).status).toBe(200);
+    const no = await w.call('POST', '/api/mods/say/customize', { body: {} });
+    expect([no.status, no.json.error]).toEqual([409, expect.stringContaining('Add it back first.')]);
   });
 });
 
@@ -441,7 +538,8 @@ describe('DELETE /api/mods/:id', () => {
     const w = await boot();
     await w.call('POST', '/api/mods/install', { body: { ids: ['alpha', 'beta'] } });
     setKey(w.dir, 'alpha', KEY);
-    await w.call('POST', '/api/mods/beta/disable');
+    fs.writeFileSync(path.join(w.dir, 'disabled-mods.json'), '["beta"]'); // an old home: a user mod on the off list
+    await w.mods.reload!();
     const r = await w.call('DELETE', '/api/mods/alpha');
     expect([r.status, r.json]).toEqual([200, { ok: true, id: 'alpha', reloaded: true }]);
     expect(fs.existsSync(path.join(w.dir, 'mods', 'alpha'))).toBe(false);
@@ -456,18 +554,16 @@ describe('DELETE /api/mods/:id', () => {
     expect([miss.status, miss.json.error]).toEqual([404, 'No mod `alpha` is installed.']);
   });
 
-  it('claude-sub and the other built-in mods cannot be removed, only disabled', async () => {
+  it('a built-in mod is removed through the off list: its files stay in the app, and a mod an installed provider needs is refused', async () => {
     const w = await boot();
-    for (const id of ['claude-sub', 'openai-chat']) {
-      const r = await w.call('DELETE', `/api/mods/${id}`);
-      expect([id, r.status, r.json.error]).toEqual([id, 409, `\`${id}\` is built in and cannot be removed. You can disable it.`]);
-    }
-    expect(ids(await w.list())).toContain('claude-sub');
-    expect(await providerIds(w)).toEqual(['chatgpt-sub', 'claude-sub']);
-    // a disabled built-in mod is still there and still cannot be removed
-    await w.call('POST', '/api/mods/claude-sub/disable');
-    expect((await w.call('DELETE', '/api/mods/claude-sub')).status).toBe(409);
-    expect(ids(await w.list())).toContain('claude-sub');
+    const r = await w.call('DELETE', '/api/mods/openai-chat');
+    expect([r.status, r.json]).toEqual([200, { ok: true, id: 'openai-chat', reloaded: true }]);
+    expect(ids(await w.list())).toContain('openai-chat'); // still listed, as available
+    expect(w.mods.mods.find((m) => m.id === 'openai-chat')).toMatchObject({ enabled: false, source: 'bundled' });
+    // claude-sub needs anthropic-messages: refused while claude-sub is installed
+    const need = await w.call('DELETE', '/api/mods/anthropic-messages');
+    expect([need.status, need.json.error]).toEqual([409, '`anthropic-messages` is needed by Claude. Remove that first.']);
+    expect(w.mods.registry.ids('protocol')).toContain('anthropic-messages');
   });
 
   it('an id with path characters is refused before any file is touched, on every route that takes an id', async () => {
@@ -482,7 +578,7 @@ describe('DELETE /api/mods/:id', () => {
       vi.spyOn(fs as any, name).mockImplementation((...a: unknown[]) => { touched.push(`${name}(${String(a[0])})`); return real(...a); });
     }
     const bad = ['..%2Fvictim.txt', '..%5Cvictim.txt', '..%2F..%2Foutside.txt', 'a%2Fb', 'a%5Cb', 'a%3Ab', 'ALPHA', 'nul', '%00', 'x'.repeat(41), '.%2E', '%E0%A4%A'];
-    const routes: Array<[string, (id: string) => string]> = [['DELETE', (id) => `/api/mods/${id}`], ['PUT', (id) => `/api/mods/${id}`], ['POST', (id) => `/api/mods/${id}/enable`], ['POST', (id) => `/api/mods/${id}/disable`], ['POST', (id) => `/api/mods/${id}/reinstall`]];
+    const routes: Array<[string, (id: string) => string]> = [['DELETE', (id) => `/api/mods/${id}`], ['PUT', (id) => `/api/mods/${id}`], ['POST', (id) => `/api/mods/${id}/reinstall`]];
     const out: unknown[] = [];
     for (const id of bad) {
       for (const [method, url] of routes) {
@@ -525,7 +621,7 @@ describe('DELETE /api/mods/:id', () => {
     await until(() => { const last = w.store.readLog(id).at(-1); return last?.type === 'status' && (last.data as { status?: string }).status === 'idle'; }, 10_000);
     expect(JSON.stringify(w.store.readLog(id))).toContain('the whole answer');
     const next = await w.call('POST', `/api/sessions/${id}/message`, { body: { text: 'again' } });
-    expect([next.status, next.json.error]).toEqual([409, 'This session uses live, which is not installed. Install it in Settings > Providers, or start a new session.']);
+    expect([next.status, next.json.error]).toEqual([409, 'This session uses live, which is not installed. Add it in Settings > Mods, or start a new session.']);
     expect(f.requests.filter((r) => r.path.endsWith('/chat/completions'))).toHaveLength(1);
   });
 });
@@ -575,17 +671,21 @@ describe('reload', () => {
     // the mods folder becomes a file: it cannot be read
     fs.rmSync(path.join(w.dir, 'mods'), { recursive: true });
     fs.writeFileSync(path.join(w.dir, 'mods'), 'not a folder');
-    const r = await w.call('POST', '/api/mods/alpha/disable');
+    const r = await w.call('DELETE', '/api/mods/claude-sub');
     expect(r.status).toBe(200);
     expect(r.json.reloaded).toBe(false);
     expect(r.json.problems.join(' ')).toMatch(/mods folder could not be read/);
     // the old state still answers
-    expect((await w.list()).mods.find((m) => m.id === 'alpha')).toMatchObject({ enabled: true });
+    expect((await w.list()).mods.find((m) => m.id === 'claude-sub')).toMatchObject({ enabled: true });
     expect(await providerIds(w)).toEqual(['alpha', 'chatgpt-sub', 'claude-sub']);
     expect(ids(w.mods)).toContain('alpha');
     fs.rmSync(path.join(w.dir, 'mods'));
-    expect((await w.call('POST', '/api/mods/claude-sub/enable')).json.reloaded).toBe(true);
-    expect(await providerIds(w)).toEqual(['chatgpt-sub', 'claude-sub']); // alpha was off and its folder is gone
+    // the folder is readable again: any change reads it, and the removal made before shows (the old state said claude-sub was still installed)
+    const stale = await w.call('POST', '/api/mods/install', { body: { ids: ['claude-sub'] } });
+    expect([stale.json.reloaded, stale.json.results]).toEqual([true, [{ id: 'claude-sub', ok: false, error: 'is already installed.' }]]);
+    expect(await providerIds(w)).toEqual(['chatgpt-sub']);
+    expect((await w.call('POST', '/api/mods/install', { body: { ids: ['claude-sub'] } })).json.reloaded).toBe(true);
+    expect(await providerIds(w)).toEqual(['chatgpt-sub', 'claude-sub']); // the folder of alpha is gone; claude-sub was removed and added back
   });
 
   it('swaps the registry inside the same Mods object, so an engine factory built earlier sees it', async () => {
@@ -625,7 +725,99 @@ describe('size caps', () => {
   it('an install list longer than 50 ids is refused as a whole', async () => {
     const w = await boot();
     const r = await w.call('POST', '/api/mods/install', { body: { ids: Array.from({ length: 51 }, (_, i) => `p${i}`) } });
-    expect([r.status, r.json.error]).toEqual([400, 'ids must be a list of provider ids.']);
+    expect([r.status, r.json.error]).toEqual([400, 'ids must be a list of mod ids.']);
+  });
+});
+
+describe('GET /api/mods/:id/icon and the kind glyphs (D1)', () => {
+  const SVG = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M1 1h22v22H1z"/></svg>';
+  const SECRET = 'not-a-logo-secret';
+  const withLogo = async () => {
+    const w = await boot();
+    fs.writeFileSync(path.join(w.catalogDir, 'alpha', 'logo.svg'), SVG);
+    fs.writeFileSync(path.join(w.catalogDir, 'alpha', 'mod.json'), JSON.stringify(prov('alpha', { icon: 'logo.svg' })));
+    return w;
+  };
+
+  it('serves the logo of a shipped mod as an svg, with its own security header', async () => {
+    const w = await boot();
+    const r = await new Promise<{ status: number; type: string; csp: string; text: string }>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: w.srv.port, path: '/api/mods/claude-sub/icon', headers: { authorization: `Bearer ${w.srv.token}` }, agent: false }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (d: string) => (text += d));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type']), csp: String(res.headers['content-security-policy']), text }));
+      }).on('error', reject);
+    });
+    expect(r.status).toBe(200);
+    expect(r.type).toBe('image/svg+xml');
+    expect(r.csp).toContain("default-src 'none'");
+    expect(r.text.startsWith('<svg')).toBe(true);
+  });
+
+  it('serves the logo of a catalog mod that is not installed, and an install brings the file along', async () => {
+    const w = await withLogo();
+    expect((await w.call('GET', '/api/mods/alpha/icon')).text).toBe(SVG);
+    expect((await w.call('POST', '/api/mods/install', { body: { ids: ['alpha'] } })).status).toBe(200);
+    expect(fs.readFileSync(path.join(w.dir, 'mods', 'alpha', 'logo.svg'), 'utf8')).toBe(SVG);
+    expect((await w.call('GET', '/api/mods/alpha/icon')).text).toBe(SVG);
+  });
+
+  it('still serves the logo of a shipped mod that was removed', async () => {
+    const w = await boot();
+    expect((await w.call('DELETE', '/api/mods/claude-sub')).status).toBe(200);
+    expect((await w.call('GET', '/api/mods/claude-sub/icon')).status).toBe(200);
+  });
+
+  it('refuses an id that is a path, a mod with no logo, an unknown id and a call with no token', async () => {
+    const w = await boot();
+    expect((await w.call('GET', '/api/mods/..%2F..%2Fsecret/icon')).status).toBe(400);
+    expect((await w.call('GET', '/api/mods/say/icon')).status).toBe(404);
+    expect((await w.call('GET', '/api/mods/nothing-here/icon')).status).toBe(404);
+    expect((await w.call('GET', '/api/mods/claude-sub/icon', { auth: false })).status).toBe(401);
+  });
+
+  it('never reads a file outside the mod folder or one that is not svg: such a mod does not load, and has no logo', async () => {
+    const w = await boot({
+      prep: (dir) => {
+        fs.writeFileSync(path.join(dir, 'secret.svg'), SECRET);
+        for (const [id, icon] of [['escape', '../../secret.svg'], ['notsvg', 'logo.png'], ['deep', 'sub/logo.svg']] as const) {
+          fs.mkdirSync(path.join(dir, 'mods', id), { recursive: true });
+          fs.writeFileSync(path.join(dir, 'mods', id, 'mod.json'), JSON.stringify(prov(id, { icon })));
+          fs.writeFileSync(path.join(dir, 'mods', id, 'logo.png'), SECRET);
+        }
+      },
+    });
+    for (const id of ['escape', 'notsvg', 'deep']) {
+      const r = await w.call('GET', `/api/mods/${id}/icon`);
+      expect(r.status, id).toBe(404);
+      expect(r.text, id).not.toContain(SECRET);
+    }
+  });
+
+  it('never follows a link: a logo.svg that is a link to a file elsewhere is not served (skipped where links cannot be made)', async (ctx) => {
+    let linked = false;
+    const w = await boot({
+      prep: (dir) => {
+        const outside = path.join(dir, 'outside.svg');
+        fs.writeFileSync(outside, SECRET);
+        fs.mkdirSync(path.join(dir, 'mods', 'linked'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'mods', 'linked', 'mod.json'), JSON.stringify(prov('linked', { icon: 'logo.svg' })));
+        try { fs.symlinkSync(outside, path.join(dir, 'mods', 'linked', 'logo.svg')); linked = true; } catch { /* no link rights here */ }
+      },
+    });
+    if (!linked) return ctx.skip();
+    const r = await w.call('GET', '/api/mods/linked/icon');
+    expect(r.status).toBe(404);
+    expect(r.text).not.toContain(SECRET);
+  });
+
+  it('the list of kinds carries one glyph per kind: a path of drawing commands only, different for every kind', async () => {
+    const w = await boot();
+    const { kinds } = await w.list() as unknown as { kinds: Array<{ id: string; glyph?: string }> };
+    expect(kinds.length).toBeGreaterThanOrEqual(11);
+    for (const k of kinds) expect(k.glyph, k.id).toMatch(/^[MmLlHhVvCcSsAaZz0-9 .,-]+$/);
+    expect(new Set(kinds.map((k) => k.glyph)).size).toBe(kinds.length);
   });
 });
 

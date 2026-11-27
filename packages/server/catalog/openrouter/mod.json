@@ -5,6 +5,7 @@
   "version": "1.0.0",
   "label": "OpenRouter",
   "description": "One key for models from many makers, routed and billed by OpenRouter.",
+  "icon": "logo.svg",
   "homepage": "https://openrouter.ai/",
   "protocol": "openai-chat",
   "baseUrl": "https://openrouter.ai/api/v1",

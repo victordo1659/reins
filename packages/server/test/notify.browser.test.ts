@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import type { Server } from '../src/server.js';
 import type { Store } from '../src/store.js';
 import { browserLoop } from './browser-loop.js';
@@ -61,6 +62,7 @@ describe.skipIf(skip)('notifications (W11 item 1)', () => {
     const errors: string[] = [];
     const open = async (script: string, ua?: string, hash = '') => {
       const page: Page = await (await browser!.newContext(ua ? { userAgent: ua } : {})).newPage();
+      await skipWelcome(page);
       page.setDefaultTimeout(W);
       page.on('pageerror', (e) => errors.push(e.message));
       page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });

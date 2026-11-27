@@ -5,6 +5,7 @@
   "version": "1.0.0",
   "label": "Ollama Cloud",
   "description": "Open models run by Ollama in the cloud.",
+  "icon": "logo.svg",
   "homepage": "https://ollama.com/",
   "protocol": "openai-chat",
   "baseUrl": "https://ollama.com/v1",

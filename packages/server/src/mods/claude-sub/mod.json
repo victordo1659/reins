@@ -6,6 +6,7 @@
   "label": "Claude",
   "default": true,
   "description": "Claude through Reins' own loop and your Claude subscription login",
+  "icon": "logo.svg",
   "protocol": "anthropic-messages",
   "baseUrl": "https://api.anthropic.com",
   "catalog": "anthropic",

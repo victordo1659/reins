@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
 import { Redactor } from '../src/secrets.js';
 import { startServer, type Server } from '../src/server.js';
@@ -64,6 +65,7 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
 
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -157,10 +159,8 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
     expect(fake.listRequests().length).toBeGreaterThan(0);
     expect(fake.listRequests().every((r) => r.headers.authorization === `Bearer ${KEY}`)).toBe(true);
 
-    // 7. Disable greys the row; Remove (after a confirm) removes it
-    await fm.getByRole('button', { name: 'Disable' }).click();
-    await page.locator('li.prow.dim[data-id="formed"]').waitFor();
-    await fm.getByText('disabled', { exact: true }).waitFor();
+    // 7. there is no Disable; Remove (after a confirm) removes it
+    expect(await fm.getByRole('button', { name: /^(Disable|Enable)$/ }).count()).toBe(0);
     await fm.getByRole('button', { name: 'Remove', exact: true }).click();
     await fm.getByRole('button', { name: 'Remove formed' }).click();
     await fm.waitFor({ state: 'detached' });

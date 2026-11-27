@@ -28,10 +28,10 @@ describe('N6a: the words survive a reload', () => {
   it('two loads of one home, the first disposed: the words stay; the last disposed: they go', async () => {
     h.writeMod('deploy2', manifest('deploy2', 'deploy2'), { 'index.js': code });
     const first = await load({ disabled: ['deploy2'] });
-    expect(ABSENT_KINDS.get('deploy2')).toMatch(/switched off in Settings/);
+    expect(ABSENT_KINDS.get('deploy2')).toMatch(/removed \(add it back in Settings > Mods\)/);
     const second = await load({ disabled: ['deploy2'] });
     dispose(first);
-    expect(ABSENT_KINDS.get('deploy2')).toMatch(/switched off in Settings/);
+    expect(ABSENT_KINDS.get('deploy2')).toMatch(/removed \(add it back in Settings > Mods\)/);
     dispose(second);
     expect(ABSENT_KINDS.has('deploy2')).toBe(false);
   });
@@ -41,7 +41,7 @@ describe('N6a: the words survive a reload', () => {
     const second = await load({ disabled: ['deploy2'] });
     dispose(first);
     first.dispose();
-    expect(ABSENT_KINDS.get('deploy2')).toMatch(/switched off in Settings/);
+    expect(ABSENT_KINDS.get('deploy2')).toMatch(/removed \(add it back in Settings > Mods\)/);
     dispose(second);
   });
   it('the words of a newer load are not the old one\'s: a reload that turns the mod on drops them', async () => {
@@ -58,7 +58,7 @@ describe('N6a: the words survive a reload', () => {
     const thrown = await load({ trusted: true });
     expect(ABSENT_KINDS.has('deploy2')).toBe(false);
     dispose(thrown);
-    expect(ABSENT_KINDS.get('deploy2')).toMatch(/switched off in Settings/);
+    expect(ABSENT_KINDS.get('deploy2')).toMatch(/removed \(add it back in Settings > Mods\)/);
     dispose(kept);
   });
 });

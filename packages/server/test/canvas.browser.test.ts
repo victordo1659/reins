@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { choose, chosen, optionTexts, skipWelcome } from './browser-start.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { sessionTimings } from '../src/timings.js';
@@ -97,6 +98,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     const c = await made.json() as { id: string };
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -180,7 +182,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     // Start's panel: the session's model is its first row, and the button to the file says Code like the tab
     await page.locator('.cv-start').click();
     await inspector.waitFor();
-    expect(await inspector.locator('select, input, textarea').first().getAttribute('aria-label')).toBe('Model');
+    expect(await inspector.locator('[role=combobox], input, textarea').first().getAttribute('aria-label')).toBe('Model');
     await page.keyboard.press('Escape');
 
     // 2. 8d.1: Alt+Up and Alt+Down move the focused node in its list, the focus follows, and the text comes back byte for byte
@@ -229,13 +231,13 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     expect(await row(checkId).getAttribute('aria-label')).toMatch(/^Check/);
     const cond = inspector.getByRole('combobox', { name: new RegExp(`^Condition of ${checkId}`) });
     const notYet = inspector.getByRole('combobox', { name: 'Not yet' });
-    expect(await notYet.locator('option').allInnerTexts()).toEqual(['Pause for me']);   // "You approve" can only pause
-    await cond.selectOption('tests');
-    await expect.poll(() => notYet.locator('option').allInnerTexts(), { timeout: W }).toEqual(['Try again', 'Take another path', 'Pause for me']);
-    await notYet.selectOption('path');
+    expect(await optionTexts(notYet)).toEqual(['Pause for me']);   // "You approve" can only pause
+    await choose(cond, 'tests');
+    await expect.poll(() => optionTexts(notYet), { timeout: W }).toEqual(['Try again', 'Take another path', 'Pause for me']);
+    await choose(notYet, 'path');
     await expect.poll(() => note.innerText(), { timeout: W }).toContain('else');
-    await notYet.selectOption('pause');
-    await expect.poll(() => inspector.getByRole('combobox', { name: 'Not yet' }).inputValue(), { timeout: W }).toBe('pause');
+    await choose(notYet, 'pause');
+    await expect.poll(() => chosen(inspector.getByRole('combobox', { name: 'Not yet' })), { timeout: W }).toBe('pause');
     // Ctrl+S from the canvas saves the buffer; the file on disk differs from the example by exactly these lines
     await row(checkId).focus();
     await page.keyboard.press('ControlOrMeta+S');
@@ -449,6 +451,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
 
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

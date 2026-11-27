@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { keyEnvNames, startMods } from '../src/engines.js';
 import { Redactor } from '../src/secrets.js';
 import { startServer, type Server } from '../src/server.js';
@@ -22,8 +23,8 @@ const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const T = 240_000;
 const W = 15_000;
-const SECTION_LABELS = ['Providers', 'Safety', 'Memory', 'Add-ons'];
-const SECTION_IDS = ['providers', 'safety', 'memory', 'addons'];
+const SECTION_LABELS = ['Providers', 'Safety', 'Memory', 'Mods'];
+const SECTION_IDS = ['providers', 'safety', 'memory', 'mods'];
 
 describe.skipIf(skip)('Settings page (W9)', () => {
   const opened: Array<() => Promise<unknown> | unknown> = [];
@@ -59,6 +60,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
     });
     const page: Page = await (await browser.newContext({ viewport: { width: 900, height: 700 } })).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -96,7 +98,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
   };
   const size = (page: Page) => page.evaluate(`(() => { const m = document.querySelector('main.providers'); return { h: m.scrollHeight, ch: m.clientHeight, w: m.scrollWidth, cw: m.clientWidth }; })()`) as Promise<{ h: number; ch: number; w: number; cw: number }>;
 
-  it('frame, history, Providers, Safety, Memory and Add-ons', async () => {
+  it('frame, history, Providers, Safety, Memory and Mods', async () => {
     const w = await boot();
     const { page } = w;
     const main = settingsMain(page);
@@ -119,10 +121,10 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       }
       if (label === 'Safety') await sec.getByRole('checkbox', { name: 'Take a restore point before each job' }).waitFor();
       if (label === 'Providers') await sec.getByRole('list', { name: 'Providers' }).waitFor();
-      if (label === 'Add-ons') await sec.locator('details.sgroup').first().waitFor();
+      if (label === 'Mods') await sec.locator('.mlist li.mrow').first().waitFor();
       const s = await size(page);
       expect(s.w, `${label}: sideways scroll`).toBeLessThanOrEqual(s.cw);
-      expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual(label === 'Memory' || label === 'Add-ons' ? 2 * s.ch : s.ch);   // both grow: Add-ons with every bundled kind, Memory with the memory files group
+      expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual(label === 'Mods' ? Infinity : label === 'Memory' ? 2 * s.ch : s.ch);   // Mods is a list of every mod of every kind and scrolls (sideways never); Memory grows with the memory files group
     }
     await openSection(page, 'Memory');
     await page.reload();
@@ -167,10 +169,10 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     expect(await hash(page)).toContain('v=sessions');
     expect(await hash(page)).not.toContain('set=');
 
-    // 3. Providers: the short line shows; the long lines wait in Details; add, chooser, list; install the fake provider
+    // 3. Providers: the short line shows; the long lines wait in Details; no chooser here: the Marketplace has the catalog, and Add puts the fake provider in the list
     await openSettings(page);
     const prov = await openSection(page, 'Providers');
-    await prov.getByText('Keys you type are saved on this computer, not encrypted.', { exact: true }).waitFor();
+    await prov.getByText('Keys you type are saved on this computer, not encrypted. More providers: Settings > Mods.', { exact: true }).waitFor();
     const secrets = (await w.api('/api/mods')).secretsPath as string;
     expect(secrets).not.toBe('');
     const keysP = prov.locator('details.sdetails p.hint');
@@ -181,14 +183,15 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     expect(await keysP.first().innerText()).toContain(secrets);
     expect(await keysP.nth(1).isVisible()).toBe(true);
     await prov.getByRole('button', { name: 'Add custom endpoint' }).waitFor();
-    const add = prov.locator('details', { has: page.locator('summary', { hasText: 'Add a provider' }) });
-    expect(await add.getAttribute('open')).toBeNull();
-    await add.locator('summary').click();
-    const card = add.locator('li[data-id="alpha"]');
-    await card.getByRole('checkbox').setChecked(true);
-    await add.getByRole('button', { name: 'Install', exact: true }).click();
-    await prov.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="alpha"]').waitFor();
-
+    expect(await prov.getByText('Add a provider', { exact: false }).count()).toBe(0);
+    expect(await prov.locator('li.prow[data-id="alpha"]').count()).toBe(0);
+    const market = await openSection(page, 'Mods');
+    await market.getByRole('tab', { name: /^Browse/ }).click();
+    await market.locator('li.mrow[data-id="alpha"]').getByRole('button', { name: 'Add', exact: true }).click();
+    await market.getByRole('tab', { name: /^Installed/ }).click();
+    await market.locator('li.mrow[data-id="alpha"]').waitFor();
+    const prov2 = await openSection(page, 'Providers');
+    await prov2.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="alpha"]').waitFor();
     // 4. Safety: the two switches, then the numbers under More
     const safety = await openSection(page, 'Safety');
     const restore = async () => (await w.api('/api/restore/settings')) as Record<string, unknown>;
@@ -250,35 +253,36 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       await vi.waitFor(async () => expect(read(await memory())).toBe(was));
     }
 
-    // 6. Add-ons: the group summaries are what /api/mods predicts; all closed; a card opens on a click; an untrusted code mod opens itself
-    const addons = await openSection(page, 'Add-ons');
+    // 6. Mods: one row per mod, installed (tab one) or available (tab two); the kind list "All" shows every kind; search narrows the list; a row opens its detail; an untrusted code mod says so
+    const addons = await openSection(page, 'Mods');
     const reply = await w.api('/api/mods');
-    const kinds = reply.kinds as Array<{ id: string; label: string }>;
-    const rows = reply.mods as Array<{ kind: string; bundled: boolean; enabled: boolean; trust?: string; problems: string[]; notices?: string[]; adds?: string[]; id: string }>;
-    const needs = (r: (typeof rows)[number]) => r.enabled && (r.trust === 'needs-trust' || r.trust === 'restart' || r.problems.length > 0 || (r.notices?.length ?? 0) > 0);
-    const want = kinds.filter((k) => k.id !== 'provider')
-      .map((k) => ({ label: k.label, rows: rows.filter((r) => r.kind === k.id) }))
-      .filter((g) => g.rows.length > 0)
-      .sort((a, b) => a.label.localeCompare(b.label))
-      .map((g) => { const n = g.rows.filter(needs).length; return `${g.label} (${g.rows.length})${n ? `, ${n} ${n === 1 ? 'needs' : 'need'} you` : ''}`; });
-    expect(want.length).toBeGreaterThan(1);
-    const groups = addons.locator('details.sgroup');
-    await groups.first().waitFor();
-    expect(await groups.locator('> summary').allInnerTexts()).toEqual(want);
-    expect(await addons.locator('details.sgroup[open]').count()).toBe(0);
-    expect(await addons.getByText(/operations|events/).filter({ visible: true }).count()).toBe(0);
-    const aboutOps = rows.find((r) => (r.adds ?? []).some((l) => /operations|events/.test(l)));
+    const rows = reply.mods as Array<{ id: string; adds?: string[]; enabled: boolean }>;
+    const cards = addons.locator('.mlist');
+    const detail = addons.locator('aside.mdetail');
+    await cards.locator('li.mrow').first().waitFor();
+    await addons.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^All/ }).click();
+    expect(await cards.locator('li.mrow').count()).toBe(rows.filter((r) => r.enabled).length);
+    await addons.getByRole('tab', { name: /^Browse/ }).click();
+    await addons.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^All/ }).click();
+    expect(await cards.locator('li.mrow').count()).toBe(rows.filter((r) => !r.enabled).length + (reply.chooser as unknown[]).length);
+    const search = addons.getByRole('searchbox', { name: 'Search mods' });
+    await addons.getByText('Everything is installed.').waitFor();   // nothing left to add in this world
+    await search.fill('no-such-mod');
+    await addons.getByText('Everything is installed.').waitFor();
+    await search.fill('');
+    await addons.getByRole('tab', { name: /^Installed/ }).click();
+    await search.fill('alpha');
+    await cards.locator('li.mrow[data-id="alpha"]').waitFor();
+    expect(await cards.locator('li.mrow').count()).toBe(1);
+    await search.fill('');
+    await addons.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^All/ }).click();
+    expect(await detail.count()).toBe(0);
+    const aboutOps = rows.find((r) => r.enabled && (r.adds ?? []).some((l) => /operations|events/.test(l)));
     expect(aboutOps, 'a built-in row that says what it adds').toBeDefined();
-    const g0 = groups.first();
-    await g0.locator('> summary').click();
-    expect(await g0.getByText('Built-in', { exact: true }).first().isVisible()).toBe(true);
-    const target = addons.locator(`li.prow[data-id="${aboutOps!.id}"]`).first();
-    const group = addons.locator('details.sgroup', { has: page.locator(`li.prow[data-id="${aboutOps!.id}"]`) });
-    if ((await group.getAttribute('open')) === null) await group.locator('> summary').click();
-    expect(await target.getByText(/operations|events/).first().isVisible()).toBe(false);
-    await target.locator('summary').first().click();
-    expect(await target.getByText(/operations|events/).first().isVisible()).toBe(true);
-    // an untrusted code mod, imported without trust: its group and card are open, with Trust
+    const target = cards.locator(`li.mrow[data-id="${aboutOps!.id}"]`).first();
+    await target.locator('.mpick').click();
+    await detail.getByText(/operations|events/).first().waitFor();
+    // an untrusted code mod, imported without trust: its row says Needs trust, and its detail has Trust
     const files = {
       'mod.json': JSON.stringify({ reins: 1, id: 'wirey', kind: 'protocol', version: '1.0.0', label: 'Wirey', main: 'index.js' }),
       'index.js': 'export default function activate() {}\n',
@@ -288,17 +292,15 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await panel.getByLabel('Mod file text').fill(JSON.stringify({ reinsMod: 1, files }));
     await panel.getByRole('button', { name: 'Preview' }).click();
     await panel.getByRole('button', { name: 'Import without running its code' }).click();
-    const wirey = addons.locator('li.prow[data-id="wirey"]');
-    await wirey.waitFor();
-    expect(await wirey.locator('details').first().getAttribute('open')).not.toBeNull();
-    expect(await addons.locator('details.sgroup', { has: page.locator('li.prow[data-id="wirey"]') }).getAttribute('open')).not.toBeNull();
-    expect(await wirey.getByRole('button', { name: 'Trust', exact: true }).isVisible()).toBe(true);
-    expect(await addons.locator('details.sgroup', { has: page.locator('li.prow[data-id="wirey"]') }).locator('> summary').innerText()).toMatch(/^Protocols \(\d+\), 1 needs you$/);
-
+    await addons.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^All/ }).click();
+    const wirey = cards.locator('li.mrow[data-id="wirey"]');
+    await wirey.getByText('Needs trust', { exact: true }).waitFor();
+    await wirey.locator('.mpick').click();
+    await detail.getByRole('button', { name: 'Trust', exact: true }).waitFor();
     expect(w.errors.filter((e) => !/status of 400/.test(e))).toEqual([]);
   }, T);
 
-  it('rows of an unknown kind or an unreadable file sit in an open "Other" group, with their problems and Remove', async () => {
+  it('rows of an unknown kind or an unreadable file sit last in the Mods list, with their problems and Remove in the detail', async () => {
     const w = await boot((dir) => {
       fs.mkdirSync(path.join(dir, 'mods', 'broken'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'mods', 'broken', 'mod.json'), '{ this is not json');
@@ -307,26 +309,29 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     });
     const { page } = w;
     await openSettings(page);
-    const addons = await openSection(page, 'Add-ons');
+    const addons = await openSection(page, 'Mods');
     const reply = await w.api('/api/mods');
     const byId = (id: string) => (reply.mods as Array<{ id: string; problems: string[] }>).find((r) => r.id === id);
-    const other = addons.locator('details.sgroup', { has: page.locator('summary', { hasText: /^Other/ }) });
-    await other.waitFor();
-    expect(await other.locator('> summary').innerText()).toBe('Other (2), 2 need you');
-    expect(await other.getAttribute('open')).not.toBeNull();
-    expect(await addons.locator('details.sgroup').last().locator('> summary').innerText()).toBe('Other (2), 2 need you');
+    const other = addons.locator('.mlist');
+    const detail = addons.locator('aside.mdetail');
+    await addons.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^All/ }).click();
+    await other.locator('li.mrow[data-id="broken"]').waitFor();
+    const items = other.locator('li.mrow');
+    const n = await items.count();
+    expect([await items.nth(n - 1).getAttribute('data-id'), await items.nth(n - 2).getAttribute('data-id')].sort()).toEqual(['broken', 'oddkind']);   // a kind the list does not know goes last
     for (const id of ['broken', 'oddkind']) {
-      const li = other.locator(`li.prow[data-id="${id}"]`);
-      await li.waitFor();
-      expect(await li.locator('details').first().getAttribute('open')).not.toBeNull();
+      const li = other.locator(`li.mrow[data-id="${id}"]`);
+      await li.getByText('Has a problem', { exact: true }).waitFor();
+      await li.locator('.mpick').click();
       const why = byId(id)?.problems[0];
       expect(why, `${id} has a problem in /api/mods`).toBeTruthy();
-      await li.getByText(why!, { exact: false }).first().waitFor();
-      await li.getByRole('button', { name: 'Remove', exact: true }).waitFor();
+      await detail.getByText(why!, { exact: false }).first().waitFor();
+      await detail.getByRole('button', { name: 'Remove', exact: true }).waitFor();
     }
-    const broken = other.locator('li.prow[data-id="broken"]');
-    await broken.getByRole('button', { name: 'Remove', exact: true }).click();
-    await broken.getByRole('button', { name: 'Remove broken' }).click();
+    const broken = other.locator('li.mrow[data-id="broken"]');
+    await broken.locator('.mpick').click();
+    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
+    await detail.getByRole('button', { name: 'Remove broken' }).click();
     await broken.waitFor({ state: 'detached' });
     expect(fs.existsSync(path.join(w.dir, 'mods', 'broken'))).toBe(false);
   }, T);

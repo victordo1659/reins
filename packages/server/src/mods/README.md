@@ -139,7 +139,7 @@ await fake.close();
 
 - One `push` is one model reply. A reply can hold `text`, `reasoning`, `toolCalls`, `usage`, a `status` with a `body` for an error, or `hangMs` to be slow.
 - The requests show the `authorization` header, so a test can check that the key arrived and nowhere else.
-- `test/toy-provider.test.ts` is a complete example: it installs the toy wire and the toy provider, runs a playbook with an approval, checks the cost, exports to a second home, disables, enables and removes.
+- `test/toy-provider.test.ts` is a complete example: it installs the toy wire and the toy provider, runs a playbook with an approval, checks the cost, exports to a second home, removes it, adds it back and removes it again.
 
 ## Export, import and the trust prompt
 
@@ -149,7 +149,7 @@ await fake.close();
 - Trust is by hash of every file. If one byte of one file changes, Reins asks again, and the new code does not run until you do. Removing a mod removes its trust, so the same files imported again ask again.
 - A data mod has no prompt, because it runs nothing. It still never carries a key: export it, send it, import it, and the new home has to set its own key and give its own consent.
 
-- Switching off or removing a protocol that providers use asks first and names those providers: "Providers that use it will stop working: ...". The server itself does not refuse it.
+- Removing a protocol that an installed provider uses asks first and names those providers: "Providers that use it will stop working: ...". The server refuses it too (409, "is needed by ..."): remove the provider first.
 - Before you import a provider, the preview says where it sends your prompts and files ("sends your prompts and files to <host>", with "over plain http" when it applies), whether Reins already holds a key saved for that id ("uses the key saved for <id>"), and which key variables are set now ("reads <NAME>"). A mod file cannot make itself the default provider; choose that in Settings.
 
 ## Money limits you should know

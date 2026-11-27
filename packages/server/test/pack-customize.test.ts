@@ -1,4 +1,4 @@
-// M3 Task 1 (the Settings half): the default pack in `GET /api/mods`, the first-run pack line, required mods with no off switch, and Customize (a user copy of a
+// M3 Task 1 (the Settings half): the default pack in `GET /api/mods`, the pack rows, required mods that cannot be removed, and Customize (a user copy of a
 // bundled pack mod, made through the import path). The pack here is made at run time in a temp folder and handed to `startMods` as its bundled folder (the real
 // pack is empty until M3 Tasks 3 to 8); every home is a temp home. The real `BUNDLED_MODS` is started once at the end.
 import fs from 'node:fs';
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NODES, compileProgram, parseWorkflow } from '@reins/core';
 import { BUNDLED_MODS, keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
-import { customizeFile, customizeMod, importApply, isNewer, listMods, removeMod, setEnabled, trustMod, type ModEnv } from '../src/mods/actions.js';
+import { customizeFile, customizeMod, importApply, isNewer, installMods, listMods, removeMod, trustMod, type ModEnv } from '../src/mods/actions.js';
 import { Redactor, readSecrets } from '../src/secrets.js';
 import { makeSend } from '../src/send.js';
 import { startServer, type Server } from '../src/server.js';
@@ -108,13 +108,14 @@ function tree(dir: string): string[] {
 
 describe('the default pack in the list', () => {
   usePack();
-  it('lists the pack mods with their flags, and the pack line for the first-run screen', async () => {
+  it('lists the pack mods with their flags; the reply has no separate pack line', async () => {
     const w = await boot();
     const r = body(await listMods(w.env()));
     expect(r.firstRun).toBe(true);
-    expect(r.pack).toEqual([
-      { id: 'pbeep', label: 'Pack pbeep', enabled: true, required: false },
-      { id: 'pend', label: 'Pack pend', enabled: true, required: true },
+    expect(r).not.toHaveProperty('pack');
+    expect(r.mods.filter((m: any) => m.pack).map((m: any) => ({ id: m.id, label: m.label, installed: m.installed, required: m.required === true }))).toEqual([
+      { id: 'pbeep', label: 'Pack pbeep', installed: true, required: false },
+      { id: 'pend', label: 'Pack pend', installed: true, required: true },
     ]);
     const pend = r.mods.find((m: any) => m.id === 'pend');
     expect(pend).toMatchObject({ bundled: true, pack: 'default', required: true, enabled: true, problems: [] });
@@ -123,33 +124,34 @@ describe('the default pack in the list', () => {
     expect(NODES.has('pbeep') && NODES.has('pend')).toBe(true);
   });
 
-  it('a pack mod switched off shows as off in the pack line, and its kind goes after a restart', async () => {
+  it('a removed pack mod shows as not installed, and its kind goes after a restart; Add brings it back', async () => {
     const w = await boot();
-    const r = await setEnabled(w.env(), 'pbeep', false);
+    const r = await removeMod(w.env(), 'pbeep');
     expect(r.status).toBe(200);
     expect(readDisabled(w)).toEqual(['pbeep']);
-    expect(body(await listMods(w.env())).pack[0]).toMatchObject({ id: 'pbeep', enabled: false });
+    expect(await w.row('pbeep')).toMatchObject({ enabled: false, installed: false });
     expect(NODES.has('pbeep')).toBe(true); // the carry rule: it leaves core at the restart
     expect(await w.row('pbeep')).toMatchObject({ enabled: false, notices: ['`pbeep`: applies after a restart.'], problems: [] });
     await w.restart();
     expect(NODES.has('pbeep')).toBe(false);
     expect(NODES.has('pend')).toBe(true);
-    expect((await setEnabled(w.env(), 'pbeep', true)).status).toBe(200);
+    const back = await installMods(w.env(), ['pbeep']);
+    expect([back.status, body(back).results]).toEqual([200, [{ id: 'pbeep', ok: true }]]);
+    expect(readDisabled(w)).toEqual([]);
     await w.restart();
     expect(NODES.has('pbeep')).toBe(true);
   });
 });
 
-describe('a required mod has no off switch', () => {
+describe('a required mod cannot be removed', () => {
   usePack();
   it('the Settings action refuses with words and writes nothing', async () => {
     const w = await boot();
-    const r = await setEnabled(w.env(), 'pend', false);
+    const r = await removeMod(w.env(), 'pend');
     expect(r.status).toBe(409);
-    expect(body(r).error).toBe('`pend` is required: Reins cannot run without it, so it cannot be switched off. You can customize it instead.');
+    expect(body(r).error).toBe('`pend` is required: Reins cannot run without it, so it cannot be removed.');
     expect(fs.existsSync(path.join(w.dir, 'disabled-mods.json'))).toBe(false);
     expect(NODES.has('pend')).toBe(true);
-    expect((await setEnabled(w.env(), 'pend', true)).status).toBe(200); // switching on is always fine
   });
 
   it('a hand-edited off list that names it is ignored: it runs, and the list says so as news, not as a fault', async () => {
@@ -159,10 +161,7 @@ describe('a required mod has no off switch', () => {
     const pend = (await w.row('pend'))!;
     expect(pend).toMatchObject({ enabled: true, required: true, problems: [] });
     expect(pend.notices).toEqual(['`pend`: is required, so it stays on. Reins ignored the switch-off in disabled-mods.json.']);
-    expect(body(await listMods(w.env())).pack).toEqual([
-      { id: 'pbeep', label: 'Pack pbeep', enabled: false, required: false },
-      { id: 'pend', label: 'Pack pend', enabled: true, required: true },
-    ]);
+    expect(body(await listMods(w.env())).mods.filter((m: any) => m.pack).map((m: any) => [m.id, m.installed])).toEqual([['pbeep', false], ['pend', true]]);
   });
 
   it('the user copy of a required id is still required', async () => {
@@ -170,11 +169,14 @@ describe('a required mod has no off switch', () => {
     expect((await customizeMod(w.env(), 'pend', { trust: true })).status).toBe(200);
     await w.restart();
     expect(await w.row('pend')).toMatchObject({ bundled: false, replaces: 'bundled', required: true, pack: 'default' });
-    expect((await setEnabled(w.env(), 'pend', false)).status).toBe(409);
     fs.writeFileSync(path.join(w.dir, 'disabled-mods.json'), JSON.stringify(['pend']));
     await w.restart();
     expect(await w.row('pend')).toMatchObject({ enabled: true, required: true });
     expect(compiledBy('pend')).toBe('bundled');
+    // Remove on the copy deletes the copy (the built-in is back); Remove on the built-in is then refused
+    expect((await removeMod(w.env(), 'pend')).status).toBe(200);
+    expect(fs.existsSync(userDir(w, 'pend'))).toBe(false);
+    expect((await removeMod(w.env(), 'pend')).status).toBe(409);
   });
 });
 
@@ -419,7 +421,7 @@ describe('the real bundled folder', () => {
         expect(mods.mods.filter((m) => m.pack).map((m) => m.id).sort()).toEqual(pack.map((p) => p.id).sort());
         for (const m of mods.mods) expect(m.problems).toEqual([]);
         const body2 = body(await listMods({ home: path.join(root, '.reins'), catalogDir: path.join(root, 'none'), mods, consent: { has: () => false, grant: () => {}, revoke: () => {} }, send: async () => new Response(''), env: {}, redact: (t) => t, holdsSecret: () => false }));
-        expect(body2.pack.map((p: any) => p.id).sort()).toEqual(pack.map((p) => p.id).sort());
+        expect(body2.mods.filter((m: any) => m.pack).map((m: any) => m.id).sort()).toEqual(pack.map((p) => p.id).sort());
       } finally {
         mods.dispose();
       }
@@ -432,7 +434,7 @@ describe('the real bundled folder', () => {
 
 describe('over HTTP', () => {
   usePack();
-  it('GET and POST /api/mods/:id/customize, the disable refusal of a required mod, and the pack line in the list', async () => {
+  it('GET and POST /api/mods/:id/customize, the remove refusal of a required mod, and the pack rows in the list', async () => {
     const w = await boot();
     const redactor = new Redactor({ home: w.dir, env: {}, keyEnvNames: () => keyEnvNames(w.mods) });
     const send = makeSend({ secrets: () => readSecrets(w.dir), env: {}, redactor, consent: () => true });
@@ -457,10 +459,10 @@ describe('over HTTP', () => {
       req.end(payload);
     });
     const list = await call('GET', '/api/mods');
-    expect(list.json.pack.map((p: any) => [p.id, p.required])).toEqual([['pbeep', false], ['pend', true]]);
-    expect((await call('POST', '/api/mods/pend/disable')).status).toBe(409);
-    expect((await call('POST', '/api/mods/pbeep/disable')).status).toBe(200);
-    expect((await call('POST', '/api/mods/pbeep/enable')).status).toBe(200);
+    expect(list.json.mods.filter((m: any) => m.pack).map((m: any) => [m.id, m.required === true])).toEqual([['pbeep', false], ['pend', true]]);
+    expect((await call('DELETE', '/api/mods/pend')).status).toBe(409);
+    expect((await call('DELETE', '/api/mods/pbeep')).status).toBe(200);
+    expect((await call('POST', '/api/mods/install', { ids: ['pbeep'] })).status).toBe(200);
     const file = await call('GET', '/api/mods/pbeep/customize');
     expect(file.status).toBe(200);
     expect(Object.keys(file.json.file.files).sort()).toEqual(['index.js', 'mod.json']);

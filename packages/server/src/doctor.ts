@@ -57,7 +57,7 @@ export function doctorMods(say: (s: string) => void, loaded: Mods): boolean {
   let ok = loaded.mods.some((m) => m.source === 'bundled');
   if (!ok) say('mods       ✗ no bundled mods were found');
   for (const m of loaded.mods) {
-    say(`mod        ${m.id}  ${m.kind || '?'}  ${m.source}${m.enabled ? '' : '  (off)'}${m.problems.length ? '' : '  ok'}`);
+    say(`mod        ${m.id}  ${m.kind || '?'}  ${m.source}${m.enabled ? '' : '  (removed)'}${m.problems.length ? '' : '  ok'}`);
     for (const p of m.problems) say(`  ✗ ${p}`);
     if (m.source === 'bundled' && m.problems.length) ok = false;
   }

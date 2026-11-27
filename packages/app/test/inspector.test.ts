@@ -1,6 +1,6 @@
 // W2 B4: the Inspector. Start (task, model, budget, rules; More: test, drift, Whenever), a Check's condition, "Who does it" of an Ask, the fields of any view.
 import fs from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseWorkflow, type Step, type Workflow } from '@reins/core';
@@ -13,6 +13,12 @@ import { CODE_TAB } from '../src/editorState.js';
 import { OptionPicker } from '../src/OptionPicker.js';
 import { Inspector, condEdit, notYetEdit, removeLinkEdit, whoChoices, withCond, withKind } from '../src/Inspector.js';
 import { served } from './app-pack.js';
+
+// The dropdown draws open here, so the markup holds its entries (a closed one has only its button).
+vi.mock('../src/Dropdown.js', async (orig) => {
+  const m = await orig<typeof import('../src/Dropdown.js')>();
+  return { ...m, Dropdown: (p: object) => createElement(m.Dropdown, { ...p, startOpen: true } as never) };
+});
 
 const read = (name: string): Workflow => {
   const p = parseWorkflow(fs.readFileSync(new URL(`../../../examples/${name}.reins.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
@@ -45,7 +51,7 @@ describe('Start', () => {
     const h = start({ ...upload, task: 'Do it' }, { modelPicker });
     expect(h.indexOf('aria-label="Model"')).toBeGreaterThan(0);
     expect(h.indexOf('aria-label="Model"')).toBeLessThan(h.indexOf('Do it'));
-    expect(html).toMatch(/<option value="p:m2" selected="">Model Two<\/option>/);
+    expect(html).toMatch(/aria-selected="true"[^>]*data-value="p:m2"/);
   });
   it('has no model switch without a pick for it', () => {
     expect(start(upload)).not.toContain('aria-label="Model"');
@@ -71,7 +77,7 @@ describe('a Check', () => {
   it('offers the served conditions in served order, with the current one chosen', () => {
     const html = of(check, { cond: 'x' });
     const ts = Object.keys(COND_VIEWS).filter((t) => !COND_VIEWS[t]!.gateOnly);   // a loop does not offer the one that only pauses
-    const options = [...html.matchAll(/<option value="([\w-]+)"[^>]*>/g)].map((m) => m[1]!);
+    const options = [...html.matchAll(/role="option"[^>]*data-value="([\w-]+)"/g)].map((m) => m[1]!);
     expect(options.filter((v) => ts.includes(v))).toEqual(ts);
     expect(html).toContain(`aria-label="Condition of ${check.id}"`);
   });
@@ -89,7 +95,7 @@ describe('a Check', () => {
 
 describe('the safety rule in the Inspector', () => {
   const gateT = Object.keys(COND_VIEWS).find((t) => COND_VIEWS[t]!.gateOnly)!;
-  const selectOf = (html: string, label: string) => html.split(`aria-label="${label}"`)[1]!.split('</select>')[0]!;
+  const selectOf = (html: string, label: string) => html.split(`role="listbox" aria-label="${label}"`)[1]!.split('role="listbox"')[0]!;
   it('removing a link is a structural edit', () => {
     const seen: unknown[] = [];
     const from = steps.find((s) => s.links.length > 0)!;
@@ -104,7 +110,7 @@ describe('the safety rule in the Inspector', () => {
   it('a loop that already holds one keeps it in the list, so the select shows what the file says', () => {
     const w = withCond(upload, check.id, [], gateT);
     const step = flatSteps(w.steps).find((s) => s.id === check.id)!;
-    expect(selectOf(renderToStaticMarkup(createElement(Inspector, { ...base, w, step, all: flatSteps(w.steps) })), `Condition of ${check.id}`)).toMatch(new RegExp(`value="${gateT}"[^>]*selected|selected[^>]*value="${gateT}"`));
+    expect(selectOf(renderToStaticMarkup(createElement(Inspector, { ...base, w, step, all: flatSteps(w.steps) })), `Condition of ${check.id}`)).toMatch(new RegExp(`aria-selected="true"[^>]*data-value="${gateT}"`));
   });
   it('picking a condition is a structural edit', () => {
     const seen: unknown[] = [];
@@ -140,12 +146,12 @@ describe('an Ask', () => {
 
 describe('Not yet', () => {
   const gateT = Object.keys(COND_VIEWS).find((t) => COND_VIEWS[t]!.gateOnly)!;
-  const options = (html: string) => [...html.split('aria-label="Not yet"')[1]!.split('</select>')[0]!.matchAll(/<option value="(\w+)"/g)].map((m) => m[1]);
+  const options = (html: string) => [...html.split('role="listbox" aria-label="Not yet"')[1]!.split('role="listbox"')[0]!.matchAll(/role="option"[^>]*data-value="(\w+)"/g)].map((m) => m[1]);
   it('shows three options on a Check', () => {
     const html = of(check);
     expect(html).toContain('Not yet:');
     expect(options(html)).toEqual(['again', 'path', 'pause']);
-    expect(html).toMatch(/<option value="again" selected/);
+    expect(html).toMatch(/aria-selected="true"[^>]*data-value="again"/);
   });
   it('shows only "Pause for me" on a gateOnly condition', () => {
     const w = withCond((setNotYet(upload, check.id, 'pause') as { w: Workflow }).w, check.id, [], gateT);

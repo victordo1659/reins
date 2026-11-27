@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import type { Server } from '../src/server.js';
 import { browserLoop } from './browser-loop.js';
 import type { LoopTurn } from './helpers.js';
@@ -62,6 +63,7 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
     const idB = (await request(srv, 'POST', '/api/sessions', { body: { cwd: projects[2] } })).json.id as string;
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
+    await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     const bad: string[] = [];

@@ -1,0 +1,67 @@
+/* The Marketplace and the welcome (W22 design round). The look is docs/plan/w22-marketplace-mockup.html: tabs and search on top, kinds on the left, one compact row per mod, the detail on the right. */
+.marketplace { width: min(960px, 94vw); height: min(640px, 88vh); max-height: none; padding: 0; border: 0; border-radius: var(--r3); background: var(--main); color: var(--t1); box-shadow: var(--pop-shadow); overflow: hidden; }
+.marketplace[open] { display: flex; flex-direction: column; }
+.marketplace::backdrop { background: var(--scrim); }
+.mstore { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.mstore.inline { height: min(640px, 70vh); flex: none; border: .5px solid var(--line2); border-radius: var(--r3); background: var(--main); overflow: hidden; }
+
+.mhead { display: flex; align-items: center; gap: 14px; padding: 14px 16px 12px; border-bottom: .5px solid var(--line); }
+.mhead h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.mtabs { display: flex; gap: 2px; background: var(--sunk); padding: 2px; border-radius: var(--r2); border: .5px solid var(--line); }
+.mtabs button { border: 0; background: none; padding: 5px 12px; border-radius: 7px; color: var(--t2); font-weight: 500; }
+.mtabs button[aria-selected='true'] { background: var(--raised); color: var(--t1); box-shadow: 0 0 0 .5px var(--line2); }
+.mtabs .n { color: var(--t3); margin-left: 6px; font-variant-numeric: tabular-nums; }
+.msearch { margin-left: auto; width: 260px; height: 32px; padding: 0 10px; border: .5px solid var(--line2); border-radius: var(--r2); background: var(--sunk); color: var(--t1); }
+.mx { border: 0; background: none; color: var(--t3); font-size: 18px; line-height: 1; padding: 0 4px; }
+.mwelcome { padding: 16px 16px 0; }
+.mwelcome h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.mhelp { margin: 4px 0 0; padding: 0 16px 10px; color: var(--t2); border-bottom: .5px solid var(--line); }
+.mresults { list-style: none; margin: 0; padding: 6px 16px 0; }
+
+.mbody { flex: 1; min-height: 0; display: grid; grid-template-columns: 180px 1fr; }
+.mbody.open { grid-template-columns: 180px 1fr 300px; }
+.mbody.solo { grid-template-columns: 1fr; }
+.mbody.solo.open { grid-template-columns: 1fr 300px; }
+.mbody nav { border-right: .5px solid var(--line); padding: 10px 8px; overflow: auto; background: var(--side); }
+.mbody nav button { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--r1); background: none; color: var(--t2); text-align: left; }
+.mbody nav button > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mbody nav button:hover { background: var(--hover); }
+.mbody nav button[aria-current='true'] { background: var(--sel); color: var(--t1); }
+.mbody nav .c { color: var(--t3); font-variant-numeric: tabular-nums; }
+
+.mlist { overflow: auto; padding: 6px 8px; min-width: 0; }
+.mlist ul { list-style: none; margin: 0; padding: 0; }
+.mlist .sec { margin: 0; padding: 12px 10px 6px; font-size: 11px; font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .06em; }
+.mrow { display: flex; align-items: center; gap: 8px; padding-right: 10px; border-radius: var(--r2); }
+.mrow:hover { background: var(--hover); }
+.mrow.sel { background: var(--sel); }
+.mpick { flex: 1; min-width: 0; display: grid; grid-template-columns: 36px 1fr auto; gap: 12px; align-items: center; padding: 8px 10px; border: 0; background: none; text-align: left; border-radius: var(--r2); }
+.mtext { min-width: 0; display: flex; flex-direction: column; }
+.mname { font-weight: 600; }
+.mdesc { color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mpill { white-space: nowrap; font-size: 11px; padding: 1px 7px; border-radius: 99px; border: .5px solid var(--line2); color: var(--t3); font-weight: 500; }
+.mpill.ok { color: var(--run); border-color: color-mix(in srgb, var(--run) 40%, transparent); }
+.mpill.warn { color: var(--need); border-color: color-mix(in srgb, var(--need) 40%, transparent); }
+
+/* The tile: a logo on a light plate (a logo file is one colour or its own colours, drawn in an <img>, so it cannot follow the theme), or a line icon of the kind. */
+.tile { width: 36px; height: 36px; border-radius: 9px; background: var(--sunk); border: .5px solid var(--line); display: grid; place-items: center; color: var(--t1); flex: none; overflow: hidden; }
+.tile img { width: 20px; height: 20px; display: block; }
+.tile svg { width: 20px; height: 20px; }
+.tile.logo { background: var(--plate); border-color: transparent; }
+.tile.g svg { fill: none; stroke: var(--t2); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.tile b { font-size: 15px; color: var(--t2); }
+.tile.big { width: 56px; height: 56px; border-radius: 14px; }
+.tile.big img, .tile.big svg { width: 32px; height: 32px; }
+
+.mdetail { border-left: .5px solid var(--line); overflow: auto; padding: 18px; background: var(--side); min-width: 0; }
+.mdetail h3 { margin: 12px 0 2px; font-size: 16px; }
+.mdetail .meta { color: var(--t3); font-size: 12px; }
+.mdetail p { color: var(--t2); }
+.mdetail dl { display: grid; align-items: center; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 14px 0; font-size: 12px; }
+.mdetail dt { color: var(--t3); }
+.mdetail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.mdetail .mproblems { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.mdetail .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.mdetail .rpane { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+
+.mfoot { display: flex; gap: 8px; margin: 0; padding: 10px 16px; border-top: .5px solid var(--line); }

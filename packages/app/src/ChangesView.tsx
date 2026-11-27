@@ -4,6 +4,7 @@ import { readChanges, readDiff } from './api.js';
 import { diffLines, type Changes, type FileChange } from './changes.js';
 import type { AgentRow } from './agents.js';
 import type { Sess } from './state.js';
+import { Dropdown } from './Dropdown.js';
 import { FileViewer } from './FileViewer.js';
 import { JobChanges } from './JobChanges.js';
 import type { PointFile } from '@reins/server/safety-types.js';
@@ -70,10 +71,8 @@ export function ChangesView({ row, sess, file, onBack, jobs, pick: job, onPick }
       </header>
       {jobs && (
         <label className="lab">Show{' '}
-          <select aria-label="Show" value={job ?? 'folder'} onChange={(e) => onPick?.(e.target.value)}>
-            {jobs.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}
-            <option value="folder">Whole folder since the last commit</option>
-          </select>
+          <Dropdown label="Show" value={job ?? 'folder'} onChange={(v) => onPick?.(v)}
+            options={[...jobs.map((j) => ({ value: j.id, label: j.label })), { value: 'folder', label: 'Whole folder since the last commit' }]} />
         </label>
       )}
       {picked && <JobChanges key={picked.id} sessionId={sess.id} point={picked.id} files={picked.files} />}

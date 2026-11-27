@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
+import { skipWelcome } from './browser-start.js';
 import { parseWorkflow, type RunSnapshot } from '@reins/core';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
@@ -70,6 +71,7 @@ describe.skipIf(skip)('W4 D2 the suggested playbooks by keyboard', () => {
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page: Page = await context.newPage();
+    await skipWelcome(page);
     await page.clock.install();
     page.setDefaultTimeout(W);
     const errors: string[] = [];
@@ -221,6 +223,7 @@ describe.skipIf(skip)('W4 D2 the suggested playbooks by keyboard', () => {
 
     // 7. a fresh page on the same chat: the rail lists the waiting draft and not the saved one; the saved file is in the playbook list
     const fresh = await context.newPage();
+    await skipWelcome(fresh);
     fresh.setDefaultTimeout(W);
     fresh.on('pageerror', (e) => errors.push(e.message));
     fresh.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });

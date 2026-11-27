@@ -27,6 +27,8 @@ import { agentRows, stateOf, summary, type AgentFilter } from './agents.js';
 import { Activity, type Side } from './Activity.js';
 import { StatusBar } from './StatusBar.js';
 import { CommandBox } from './CommandBox.js';
+import { MarketplaceDialog, openMarketplace } from './ModStore.js';
+import { Welcome } from './Welcome.js';
 import { stepHook, type Cmd } from './commandBar.js';
 import { KINDS } from './canvasKinds.js';
 import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
@@ -326,14 +328,33 @@ export function App() {
     if (editorRef.current[owner.cwd]) { onState(owner.cwd, { workflow: file, tab: 'text' }); setTab('text'); } else pendingOpen.current = { cwd: owner.cwd, path: file };
   };
 
-  // The first Open writes the first-run marker, once per page. `inline`: the caller shows the server's words itself (the front door's box), so no toast.
-  const marked = useRef(false);
+  // The welcome (spec 4.3): once per page load, when the state and the list have loaded, if the first-run marker is missing or no provider is ready.
+  // Start and Not now write the marker (first run only); it stays up until one of them, even when a provider turns ready meanwhile.
+  const [firstRun, setFirstRun] = useState<boolean | null>(null);
+  const [welcome, setWelcome] = useState(false);
+  const judged = useRef(false);
+  useEffect(() => {
+    if (!token) return;
+    get<{ firstRun?: boolean }>('/api/mods').then((r) => setFirstRun(!!r.firstRun)).catch(() => {});
+  }, [token]);
+  useEffect(() => {
+    if (!ready || firstRun === null || judged.current) return;
+    judged.current = true;
+    if (firstRun || !providers.some((p) => p.ready)) setWelcome(true);
+  }, [ready, firstRun, providers]);
+  const welcomed = () => {
+    setWelcome(false);
+    if (firstRun) { setFirstRun(false); post('/api/mods/first-run/done').catch(() => {}); }
+  };
+  // A mod was added or removed in the Marketplace: the pickers, each chat's provider status and the block faces are read again.
+  const marketChanged = () => { window.dispatchEvent(new Event(LOGIN_EVENT)); void readKinds(); };
+
+  // `inline`: the caller shows the server's words itself (the front door's box), so no toast.
   const start = async (cwd: string, inline = false): Promise<string | undefined> => {
     try {
       const v = await post<SessionView>('/api/sessions', { cwd, sameAsLast: true });
       commit(loadSessions(stRef.current, [v]));
       select(v.id);
-      if (!marked.current) { marked.current = true; post('/api/mods/first-run/done').catch(() => {}); }
       return undefined;
     } catch (e) {
       if (!inline) flash((e as Error).message);
@@ -428,6 +449,7 @@ export function App() {
         needs={Object.values(st.sessions).some((s) => stateOf(s) === 'need')}
         onSide={goSide}
         onSettings={() => openSettings()}
+        onMarketplace={openMarketplace}
         onTheme={flip} />
       {lone ? null : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
@@ -479,6 +501,8 @@ export function App() {
       {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
       {notice && <div className="toast" role="alert">{notice}</div>}
+      <MarketplaceDialog onChanged={marketChanged} />
+      {welcome && <Welcome onDone={welcomed} onChanged={marketChanged} />}
       <JobPrompt />
     </div>
   );

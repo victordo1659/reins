@@ -4,6 +4,7 @@ import type { MemoryView } from '@reins/server/memory.js';
 import type { LedgerRow, TidyReport, UsageRow } from '@reins/server/growth-types.js';
 import type { FolderAnswer, MemoryFolder } from '@reins/server/safety-types.js';
 import { get, post, put } from './api.js';
+import { Dropdown } from './Dropdown.js';
 import './memory-controls.css';
 import './memory-page.css';
 
@@ -208,7 +209,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
     <div className="memp-head">
       <h2>What Reins remembers</h2>
       <label className="memp-inline">Folder
-        <select value={cwd} onChange={(e) => setPicked(e.target.value)}>{folders.map((f) => <option key={f} value={f}>{f}</option>)}</select>
+        <Dropdown label="Folder" value={cwd} onChange={setPicked} options={folders.map((f) => ({ value: f, label: f }))} />
       </label>
     </div>
   );
@@ -248,10 +249,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
         <div className="memp-filters">
           <input type="search" className="memp-search" aria-label="Search notes" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search notes..." />
           <label className="memp-inline">Kind
-            <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option value="">any</option>
-              {kinds.map((k) => <option key={k} value={k}>{k}</option>)}
-            </select>
+            <Dropdown label="Kind" value={kind} onChange={setKind} options={[{ value: '', label: 'any' }, ...kinds.map((k) => ({ value: k, label: k }))]} />
           </label>
           <span className="memp-inline" title="Show every note, or only the notes Reins wrote itself">Written by
             <span className="seg" role="group" aria-label="Written by">
@@ -311,9 +309,8 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
                 <label className="memp-field">Title<input autoFocus value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></label>
                 <label className="memp-field">Text<textarea rows={8} value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} /></label>
                 <label className="memp-field">Kind
-                  <select value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })}>
-                    {(kinds.includes(edit.kind) ? kinds : [edit.kind, ...kinds]).map((k) => <option key={k} value={k}>{k}</option>)}
-                  </select>
+                  <Dropdown label="Kind" value={edit.kind} onChange={(v) => setEdit({ ...edit, kind: v })}
+                    options={(kinds.includes(edit.kind) ? kinds : [edit.kind, ...kinds]).map((k) => ({ value: k, label: k }))} />
                 </label>
                 <div className="memp-row">
                   <button type="submit">Save</button>

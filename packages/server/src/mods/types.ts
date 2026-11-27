@@ -362,6 +362,8 @@ export interface ModKind {
   id: string;
   /** The plain name of the kind, shown as a group in Settings > Add-ons. */
   label: string;
+  /** The kind's line icon for a mod with no logo: the `d` of one SVG path on a 24 by 24 grid, drawn as a 1.6 stroke. Sent in the list of kinds. */
+  glyph?: string;
   validate(raw: Record<string, unknown>, ctx: { id: string; registry: Registry; source?: ModSource; /** The manifest is a bundled mod's, or a user mod that has the id (and kind) of one: a copy of a built-in. */ builtin?: boolean }): Problem[];
   /** Records the mod; returns what undoes it. */
   activate(mod: LoadedMod, host: ModHost): (() => void) | undefined;
@@ -374,6 +376,8 @@ export interface ModKind {
   data?(raw: Record<string, unknown>): ((api: ModApi) => void) | undefined;
   /** Kinds whose mods load before this kind's (a provider after protocol). */
   after?: string[];
+  /** The ids of other mods this manifest cannot work without (a provider: its protocol), read from data the manifest already holds. */
+  requires?(raw: Record<string, unknown>): string[];
   /** The mod's registrations in core take effect when the server starts, not live (block, condition, card). */
   startOnly?: true;
 }

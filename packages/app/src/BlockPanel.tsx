@@ -4,6 +4,7 @@ import { CARD_KINDS, CARD_LABEL, viewOf, type Field } from './canvasKinds.js';
 import { commitBudget, setAlways } from './blocks.js';
 import { editStep, removeLinks } from './canvas.js';
 import { applyField, applyLinkMax, budgetCount, BUDGET_HINT, fieldValue, MODES, type BudgetKey } from './panelEdit.js';
+import { Dropdown, type DropOption } from './Dropdown.js';
 import { OptionPicker } from './OptionPicker.js';
 import type { PickOption } from './usage.js';
 
@@ -32,8 +33,8 @@ export function useLine(value: string, rev: unknown, commit: (v: string) => void
   return { v, setV, done, onKeyDown };
 }
 
-export function StepOptions({ value, ids }: { value: string; ids: string[] }) {
-  return <>{[...new Set(['', value, ...ids])].map((id) => <option key={id} value={id}>{id || '(none)'}</option>)}</>;
+export function stepOptions(value: string, ids: string[]): DropOption[] {
+  return [...new Set(['', value, ...ids])].map((id) => ({ value: id, label: id || '(none)' }));
 }
 
 const line = (type: 'text' | 'number', mono?: boolean) => function LineInput({ label, value, rev, commit, alert }: InputProps) {
@@ -74,9 +75,7 @@ const INPUTS: Record<Field['input'], (p: InputProps) => JSX.Element> = {
   ),
   step: ({ label, value, ids, commit }) => (
     <label className="bfield">{label}
-      <select value={value} onChange={(e) => commit(e.target.value)}>
-        <StepOptions value={value} ids={ids} />
-      </select>
+      <Dropdown label={label} value={value} onChange={commit} options={stepOptions(value, ids)} />
     </label>
   ),
   // the session's own catalog; a model the catalog does not list (typed in Text) stays selectable. A reasoning field is the same picker fed the levels.

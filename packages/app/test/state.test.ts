@@ -62,7 +62,7 @@ describe('model and engine', () => {
     expect('effort' in st.sessions[S]!).toBe(false);
   });
   it('the provider words and the usable providers come from /api/state, are replaced each time, and clear when the provider is back', () => {
-    const words = 'This session uses zeta, which is not installed. Install it in Settings > Providers, or start a new session.';
+    const words = 'This session uses zeta, which is not installed. Add it in Settings > Mods, or start a new session.';
     const view = { id: 's9', cwd: 'c', autoApprove: false, status: 'idle' as const, engine: 'zeta' };
     let st = loadSessions(initial(), [{ ...view, provider: { status: 'missing', words }, switchTo: [{ provider: 'alpha' }] }]);
     expect(st.sessions.s9).toMatchObject({ missing: words, installed: ['alpha'] });

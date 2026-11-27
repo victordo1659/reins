@@ -5,6 +5,7 @@
   "version": "1.0.0",
   "label": "Z.AI",
   "description": "Zhipu's GLM models through the Z.AI API.",
+  "icon": "logo.svg",
   "homepage": "https://z.ai/",
   "protocol": "openai-chat",
   "baseUrl": "https://api.z.ai/api/paas/v4",

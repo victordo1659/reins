@@ -153,6 +153,45 @@ describe('the catalog folder', () => {
   });
 });
 
+describe('card data of every shipped and catalog manifest', () => {
+  const SHIPPED = fileURLToPath(new URL('../src/mods/', import.meta.url));
+  const shipped = fs.readdirSync(SHIPPED, { withFileTypes: true })
+    .filter((d) => fs.existsSync(path.join(SHIPPED, d.name, 'mod.json')))
+    .map((d) => ({ folder: d.name, raw: JSON.parse(fs.readFileSync(path.join(SHIPPED, d.name, 'mod.json'), 'utf8')) as Record<string, unknown> }));
+  const all = [...shipped, ...entries.map((e) => ({ folder: e.folder, raw: e.raw as Record<string, unknown> }))];
+
+  it('has one line of description, 1 to 300, no hidden character', () => {
+    expect(all.length).toBeGreaterThanOrEqual(55);
+    for (const { folder, raw } of all) {
+      const d = raw.description;
+      expect(typeof d, folder).toBe('string');
+      expect((d as string).length, folder).toBeGreaterThanOrEqual(1);
+      expect((d as string).length, folder).toBeLessThanOrEqual(300);
+      expect(d, folder).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}︀-️]/u);
+    }
+  });
+
+  it('gives claude-sub, chatgpt-sub and the 11 catalog providers a logo.svg of their own: a small, plain svg with no script', () => {
+    const wanted = [...entries.map((e) => e.folder), 'claude-sub', 'chatgpt-sub'];
+    expect(wanted).toHaveLength(13);
+    for (const id of wanted) {
+      const x = all.find((f) => f.folder === id)!;
+      expect(x.raw.icon, id).toBe('logo.svg');
+      const dir = shipped.includes(x) ? path.join(SHIPPED, id) : path.join(CATALOG, id);
+      const svg = fs.readFileSync(path.join(dir, 'logo.svg'), 'utf8');
+      expect(svg.startsWith('<svg'), id).toBe(true);
+      expect(svg.length, id).toBeLessThan(8 * 1024);
+      expect(svg, id).not.toMatch(/<script|<foreignObject|\bon\w+\s*=|href\s*=/i);
+    }
+  });
+
+  it('ships the license of the logos', () => {
+    const text = fs.readFileSync(fileURLToPath(new URL('../../../LICENSES/lobehub-icons.txt', import.meta.url)), 'utf8');
+    expect(text).toContain('MIT License');
+    expect(text).toContain('@lobehub/icons-static-svg');
+  });
+});
+
 describe('the catalog through the install route', () => {
   it('offers all 11 untested, installs them, and the list shows them without problems', async () => {
     const w = await boot();

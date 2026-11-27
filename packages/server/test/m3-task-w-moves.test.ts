@@ -10,7 +10,7 @@ import ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CARDS, CONDS, parseCond, parseWorkflow, printCond, registerCondition, type CondType } from '@reins/core';
 import { BUNDLED_MODS, startMods } from '../src/engines.js';
-import { customizeMod, setEnabled, trustMod, type ModEnv } from '../src/mods/actions.js';
+import { customizeMod, removeMod, trustMod, type ModEnv } from '../src/mods/actions.js';
 import { HOLDERS } from '../src/mods/kinds.js';
 import { servedKinds } from '../src/mods/kinds-view.js';
 import { hashFiles, loadMods, readFolder } from '../src/mods/loader.js';
@@ -102,7 +102,7 @@ describe('switched off, each is gone after a restart', () => {
       const name = p.manifest.kind === 'condition' ? p.manifest.provides.conditions[0] : p.manifest.provides.cards[0];
       const core = p.manifest.kind === 'condition' ? CONDS : CARDS;
       expect(core.has(name)).toBe(true);
-      const r = await setEnabled(envOf(h.home, () => mods), p.id, false);
+      const r = await removeMod(envOf(h.home, () => mods), p.id);
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       mods.dispose();
       mods = await start(h.home);

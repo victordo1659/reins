@@ -9,7 +9,7 @@ import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
-import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, setEnabled, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
+import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import type { Redactor } from './secrets.js';
 import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
@@ -222,7 +222,7 @@ const TYPES: Record<string, string> = {
 };
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
-  'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   'Referrer-Policy': 'no-referrer',
 };
 
@@ -549,7 +549,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (b.engine !== undefined && !str(b.engine)) return fail(400, 'engine must be a string.');
     const provider = b.engine === undefined ? defaultProvider() : providers.find((p) => p.id === b.engine);
     // What the caller typed is quoted only when it has the shape of an id; any other text is never repeated.
-    if (!provider) return fail(400, b.engine === undefined ? 'No provider is installed.' : ID_SHAPE.test(b.engine as string) ? `No provider \`${b.engine}\` is installed.` : 'That provider is not installed.');
+    if (!provider) return fail(400, b.engine === undefined ? 'No provider is installed. Add one in Settings > Mods.' : ID_SHAPE.test(b.engine as string) ? `No provider \`${b.engine}\` is installed.` : 'That provider is not installed.');
     const tooWide = projectFolderWords(b.cwd, o.dir, o.userHome);
     if (tooWide) return fail(400, tooWide);
     for (const k of ['model', 'effort', 'title'] as const) if (b[k] !== undefined && !str(b[k])) return fail(400, `${k} must be a string.`);
@@ -774,7 +774,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const checked = checkSpec(b.spec);
     if ('error' in checked) return fail(400, checked.error);
     const spec = checked.value;
-    if (!defaultProvider()) return fail(400, 'No provider is installed.');
+    if (!defaultProvider()) return fail(400, 'No provider is installed. Add one in Settings > Mods.');
     if (spec.runner && !mods.registry.get('runner-impl', spec.runner)) return fail(400, `No runner "${spec.runner}" is installed.`);
     const refused = refuseModels([...spec.tasks, ...(spec.plannerModel || spec.plannerEffort ? [{ name: 'planner', model: spec.plannerModel, effort: spec.plannerEffort }] : [])]);
     if ('reply' in refused) return refused.reply;
@@ -951,6 +951,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // A key in the address would sit in logs and history; the route refuses before it reads the body, and never repeats the address.
     if (action === 'key' && (req.url ?? '').includes('?')) return fail(400, 'A key goes in the request body, never in the address.');
     if (req.method === 'GET' && id === undefined) return listMods(env);
+    if (req.method === 'GET' && id !== undefined && action === 'icon') return modIcon(env, id); // reads a file, changes nothing
+
     let reply: Reply | undefined;
     if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);
     else
@@ -964,7 +966,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     else if (req.method === 'POST' && id !== undefined && action === 'customize') reply = (await given((b) => customizeMod(env, id, b))) as Reply;
     else if (req.method === 'PUT' && id !== undefined && !action) reply = (await given((b) => editMod(env, id, b))) as Reply;
     else if (req.method === 'DELETE' && id !== undefined && !action) reply = await removeMod(env, id);
-    else if (req.method === 'POST' && id !== undefined && (action === 'enable' || action === 'disable')) reply = await setEnabled(env, id, action === 'enable');
     else if (req.method === 'POST' && id !== undefined && action === 'trust') reply = (await given((b) => trustMod(env, id, b))) as Reply;
     else if (req.method === 'POST' && id !== undefined && action === 'reinstall') reply = await reinstallMod(env, id);
     else if (req.method === 'PUT' && id !== undefined && action === 'key') reply = (await given((b) => putKey(env, id, b))) as Reply;
