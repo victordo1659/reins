@@ -1036,7 +1036,7 @@ describe('the trust hash', () => {
 });
 
 describe('W22 card data: icon, requires, a shipped mod removed', () => {
-  const ICON = '`acme`: `icon` must be one emoji or symbol (one character).';
+  const ICON = '`acme`: `icon` must be one emoji or symbol, or the name of an .svg file in the mod folder.';
   const problemsOf = async (extra: object) => {
     baseProtocols();
     h.writeMod('acme', provider('acme', extra));
@@ -1053,8 +1053,18 @@ describe('W22 card data: icon, requires, a shipped mod removed', () => {
     ['a letter', 'A'],
     ['empty', ''],
     ['not text', 5],
+    ['a path out of the folder', '../logo.svg'],
+    ['a file in a sub folder', 'img/logo.svg'],
+    ['a file that is not svg', 'logo.png'],
+    ['a name with a second extension', 'logo.svg.exe'],
+    ['a hidden file name', '.svg'],
   ])('an icon that is %s gives one problem line', async (_n, icon) => {
     expect(await problemsOf({ icon })).toEqual([ICON]);
+  });
+
+  it('an icon that names an .svg file in the mod folder loads', async () => {
+    expect(await problemsOf({ icon: 'logo.svg' })).toEqual([]);
+    expect(await problemsOf({ icon: 'my-logo_2.svg' })).toEqual([]);
   });
 
   it('a long or two-line provider description loads', async () => {

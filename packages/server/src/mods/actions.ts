@@ -13,7 +13,7 @@ import { classify, WORDS } from '../loop/retry.js';
 import { modelIdsFrom } from '../loop/wire-util.js';
 import { cleanIds } from '../live-models.js';
 import { cap, kindOf, kindsInOrder, show } from './kinds.js';
-import { canonMain, caseAlias, hashFiles, isModId, parseManifest, readFolder, REQUIRED_TAIL, validateMod } from './loader.js';
+import { canonMain, caseAlias, hashFiles, ICON_FILE, isModId, parseManifest, readFolder, REQUIRED_TAIL, validateMod } from './loader.js';
 import type { LoadedMod, Mods, Protocol, ProviderManifest, SendWithKey } from './types.js';
 
 export type Reply = { status: number; body: unknown; headers?: Record<string, string> };
@@ -161,12 +161,13 @@ function writeWhole(home: string, file: string, text: string) {
   }
 }
 
-/** A new mod folder, built whole in the home and renamed into place: the mods folder never holds a half-made mod. */
-function putFolder(home: string, id: string, manifestText: string) {
+/** A new mod folder, built whole in the home and renamed into place: the mods folder never holds a half-made mod. `logo`: the text of the logo file the manifest names. */
+function putFolder(home: string, id: string, manifestText: string, logo?: { name: string; text: string }) {
   const stage = scratch(home, 'new');
   try {
     fs.mkdirSync(stage);
     fs.writeFileSync(path.join(stage, 'mod.json'), manifestText);
+    if (logo) fs.writeFileSync(path.join(stage, logo.name), logo.text);
     fs.mkdirSync(modsDir(home), { recursive: true });
     fs.renameSync(stage, path.join(modsDir(home), id));
   } catch (e) {
@@ -416,7 +417,33 @@ function chooser(env: ModEnv) {
 export function listMods(env: ModEnv): Reply {
   // The welcome shows on a first run: the marker was never written (`POST /api/mods/first-run/done` writes it). No provider test here.
   const firstRun = !there(firstRunFile(env.home));
-  return { status: 200, body: { mods: env.mods.mods.map((m) => summary(env, m)), firstRun, chooser: chooser(env), problems: env.mods.problems, secretsPath: secretsFile(env.home), kinds: kindsInOrder().map((k) => ({ id: k.id, label: k.label })) } };
+  return { status: 200, body: { mods: env.mods.mods.map((m) => summary(env, m)), firstRun, chooser: chooser(env), problems: env.mods.problems, secretsPath: secretsFile(env.home), kinds: kindsInOrder().map((k) => ({ id: k.id, label: k.label, ...(k.glyph ? { glyph: k.glyph } : {}) })) } };
+}
+
+// ---- GET /api/mods/:id/icon
+
+const MAX_LOGO = 64 * 1024;
+/** The text of the logo file `name` (a bare .svg name, checked by the caller) in `dir`, when it is a plain file of a fair size. Never follows a link. */
+function readLogo(dir: string, name: string): string | undefined {
+  try {
+    const file = path.join(dir, name);
+    const st = fs.lstatSync(file);
+    return st.isFile() && st.size <= MAX_LOGO ? fs.readFileSync(file, 'utf8') : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The mod's logo, as the card shows it. Only a `.svg` file named by the mod's own manifest, inside the mod's own folder (an installed or removed mod's, else the catalog's). */
+export function modIcon(env: ModEnv, id: unknown): Reply {
+  if (!isModId(id)) return fail(400, BAD_ID);
+  const mod = entry(env, id);
+  const raw = mod ? mod.manifest : readCatalog(env, id);
+  const name = isObj(raw) && typeof raw.icon === 'string' && ICON_FILE.test(raw.icon) ? raw.icon : undefined;
+  const text = name ? readLogo(mod ? mod.dir : path.join(env.catalogDir, id), name) : undefined;
+  if (text === undefined) return fail(404, `${id$(id)} has no logo.`);
+  // Shown in an <img>, where no script runs; the header says so again for a file opened on its own.
+  return { status: 200, body: text, headers: { 'content-type': 'image/svg+xml', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'cache-control': 'no-cache' } };
 }
 // ---- POST /api/mods/first-run/done
 
@@ -496,7 +523,9 @@ export function installMods(env: ModEnv, ids: unknown): Promise<Reply> {
       const problems = problemsOf(env, raw, id);
       if (problems.length) { no(id, problems.join(' ')); continue; }
       try {
-        putFolder(env.home, id, fs.readFileSync(path.join(env.catalogDir, id, 'mod.json'), 'utf8'));
+        const name = typeof raw.icon === 'string' && ICON_FILE.test(raw.icon) ? raw.icon : undefined;
+        const text = name ? readLogo(path.join(env.catalogDir, id), name) : undefined;
+        putFolder(env.home, id, fs.readFileSync(path.join(env.catalogDir, id, 'mod.json'), 'utf8'), name && text !== undefined ? { name, text } : undefined);
         results.push({ id, ok: true });
       } catch {
         no(id, 'could not be written. Nothing was added.');

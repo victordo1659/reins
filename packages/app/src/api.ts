@@ -42,6 +42,12 @@ export const get = <T>(path: string) => call<T>('GET', path);
 export const post = <T = unknown>(path: string, body: unknown = {}) => call<T>('POST', path, body);
 export const put = <T = unknown>(path: string, body: unknown, init?: RequestInit) => call<T>('PUT', path, body, init);
 export const del = <T = unknown>(path: string) => call<T>('DELETE', path);
+/** A file the server sends as itself (a mod's logo), read with the token: an <img> cannot send one. */
+export async function getBlob(path: string): Promise<Blob> {
+  const res = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new ApiError(res.status, res.statusText, {});
+  return res.blob();
+}
 export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });
 export const answerQuestion = (id: string, questionId: string, answer: string) => post(`/api/sessions/${id}/answer`, { questionId, answer });
 export const readBranch = (id: string) => get<{ branch?: string }>(`/api/sessions/${id}/branch`).then((r) => r.branch);

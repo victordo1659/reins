@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
-import { ApiError, del, get, post, put } from './api.js';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { ApiError, del, get, getBlob, post, put } from './api.js';
 import { cx } from './generic.js';
 import { editBody, emptyModel, errorsByField, formToManifest, type AuthStyle, type ProviderForm } from './providerForm.js';
 import { LogIn } from './LogIn.js';
-import { needsYou, otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
-import { sourceLine } from './store.js';
+import { otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
+import { isLogo } from './store.js';
 
 const url = (id: string, tail = '') => `/api/mods/${encodeURIComponent(id)}${tail}`;
 const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
@@ -140,14 +140,52 @@ export function KindDetails({ row }: { row: KindRow }) {
   );
 }
 
-/** The card's icon: the mod's own code point, else the first letter of its label (CSS makes the letter a badge). */
-export const ModIcon = ({ icon, label }: { icon?: string; label: string }) => <span className="micon" aria-hidden="true">{icon || label.slice(0, 1).toUpperCase()}</span>;
+/** The line icon of each kind (kind id to the `d` of one path), from the server's list of kinds. The Marketplace provides it; no mod kind is named here. */
+export const GlyphContext = createContext<Record<string, string>>({});
+
+const logos = new Map<string, Promise<string>>();
+/** An object URL for the mod's logo, read once with the token (an <img> cannot send it). A failed read is forgotten so the next look asks again. */
+const logoOf = (id: string): Promise<string> => {
+  let p = logos.get(id);
+  if (!p) {
+    p = getBlob(url(id, '/icon')).then((b) => URL.createObjectURL(b));
+    logos.set(id, p);
+    p.catch(() => logos.delete(id));
+  }
+  return p;
+};
+
+function Logo({ id, fallback }: { id: string; fallback: ReactNode }) {
+  const [src, setSrc] = useState<string | undefined>();
+  const [bad, setBad] = useState(false);
+  useEffect(() => {
+    let on = true;
+    logoOf(id).then((u) => on && setSrc(u), () => on && setBad(true));
+    return () => { on = false; };
+  }, [id]);
+  return bad ? <>{fallback}</> : src ? <img src={src} alt="" /> : null;
+}
+
+/** The tile of a mod: its logo file, else the code point it names, else the line icon of its kind, else the first letter of its label. The logo is an <img>, never markup. */
+export function ModIcon({ id, icon, label, kind, big }: { id: string; icon?: string; label: string; kind: string; big?: boolean }) {
+  const glyph = useContext(GlyphContext)[kind];
+  const mark = glyph ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d={glyph} /></svg> : <b>{label.slice(0, 1).toUpperCase()}</b>;
+  const logo = isLogo(icon);
+  return (
+    <span className={cx('tile', big && 'big', logo ? 'logo' : icon ? 'code' : glyph && 'g')} aria-hidden="true">
+      {logo ? <Logo id={id} fallback={mark} /> : icon ? <span>{icon}</span> : mark}
+    </span>
+  );
+}
 
 /** The Remove confirm: what goes and what stays (a built-in or catalog mod keeps its key or login; the user's own is deleted; a copy gives the built-in back). */
 const removeWords = (row: KindRow) => `Remove ${row.label}? ${!row.bundled && row.source === 'custom' && row.replaces !== 'bundled' ? 'Its files are deleted. Export it first to keep a copy.' : row.replaces === 'bundled' ? 'Your copy is deleted and the built-in comes back.' : 'Add it back any time from Mods. Your key or login stays. Clear key first to forget it.'}`;
 
-/** One row of either list: a provider, or a protocol and other mods. `used` = labels of the installed providers that need this mod; `next` = the provider new chats will use if this one is removed. Edit shows only when `edit` is given. */
-export function Row({ row, used, reload, edit, customize, served, fold, next }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit?: (r: ModRow) => void; customize?: (file: string) => void; served?: Served; fold?: boolean; next?: string }) {
+/**
+ * One row of either list: a provider, or a protocol and other mods. `used` = labels of the installed providers that need this mod; `next` = the provider new chats will use if this one is removed. Edit shows only when `edit` is given.
+ * `pane`: only the actions and their answers, with no row around them (the Marketplace's detail pane draws the rest).
+ */
+export function Row({ row, used, reload, edit, customize, served, pane, next }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit?: (r: ModRow) => void; customize?: (file: string) => void; served?: Served; pane?: boolean; next?: string }) {
   const info = rowInfo(row, served, used);
   const provider = row.kind === 'provider';
   const [msg, setMsg] = useState('');
@@ -158,9 +196,6 @@ export function Row({ row, used, reload, edit, customize, served, fold, next }: 
   const [keying, setKeying] = useState(false);
   const [sure, setSure] = useState(false);
   const [trusting, setTrusting] = useState(false);
-  // A folded card opens when it needs you and stays open after that, so a click on Trust does not shut it.
-  const opened = useRef(false);
-  opened.current ||= needsYou(row);
   const run = async (what: () => Promise<unknown>, after?: () => void) => {
     setBad(false);
     try {
@@ -196,9 +231,9 @@ export function Row({ row, used, reload, edit, customize, served, fold, next }: 
   const copyIt = () => run(async () => customize?.(JSON.stringify((await get<{ file: unknown }>(url(row.id, '/customize'))).file)));
   const body = (
     <>
-        <div className="pmeta">
+        {!pane && <div className="pmeta">
           {provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}
-        </div>
+        </div>}
         <KindDetails row={row} />
         <div className="pactions">
           {info.canTest && <button onClick={() => void test()}>Test connection</button>}
@@ -244,23 +279,7 @@ export function Row({ row, used, reload, edit, customize, served, fold, next }: 
         {msg && <p className={cx('pmsg', bad && 'bad')} role="status">{msg}</p>}
     </>
   );
-  if (fold) {
-    return (
-      <li className={cx('prow', !row.enabled && 'dim')} data-id={row.id}>
-        <details open={opened.current}>
-          <summary className="phead">
-            <ModIcon icon={row.icon} label={row.label} />
-            <b>{row.label}</b>
-            {row.bundled && <span className="hint">Built-in</span>}
-            {info.status !== 'ready' && <span className="pstatus">{info.status}</span>}
-            {row.description && <p className="pdesc">{row.description}</p>}
-          </summary>
-          <code>{row.id}</code> <span className="hint">{sourceLine(row)}</span>
-          {body}
-        </details>
-      </li>
-    );
-  }
+  if (pane) return <div className="rpane" data-id={row.id}>{body}</div>;
   return (
     <li className={cx('prow', !row.enabled && 'dim')} data-id={row.id}>
       <div className="phead">

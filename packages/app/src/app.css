@@ -20,7 +20,7 @@
   --run: #62c38f; --need: #e6a94e; --bad: #ee6d64; --brand: #d39a5a;
   --pop-shadow: 0 0 0 .5px rgba(255, 255, 255, .12), 0 10px 30px -6px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .35);
   --lift: 0 8px 24px -14px rgba(0, 0, 0, .6);
-  --on-c: #121214;
+  --on-c: #121214; --plate: #f4f4f6;
   --scrim: rgba(0, 0, 0, .35); --deep: 0 28px 80px -12px rgba(0, 0, 0, .5);
   --logbg: color-mix(in srgb, var(--sunk) 70%, black 30%);
   --soft: #8c9cf0; --hard: #5fbf9b; --gate: #e3ad55; --loop: #e48b5b; --verify: #d47aa6; --mem: #5aaed6; --hand: #8b8b94; --mine: #b08ee6;
@@ -36,7 +36,7 @@
   --run: #177a48; --need: #8f5d06; --bad: #c23a31; --brand: #b87a35;
   --pop-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 10px 30px -6px rgba(20, 20, 30, .18), 0 2px 6px rgba(20, 20, 30, .06);
   --lift: 0 8px 24px -14px rgba(20, 20, 30, .16);
-  --on-c: #ffffff;
+  --on-c: #ffffff; --plate: #f4f4f6;
   --scrim: rgba(20, 20, 30, .28); --deep: 0 28px 80px -12px rgba(20, 20, 30, .3);
   --logbg: #f3f6f4;
   --soft: #4f60d0; --hard: #1f8f6c; --gate: #b07a12; --loop: #c4602a; --verify: #b04c7f; --mem: #227fae; --hand: #6d6d76; --mine: #7a55c7;

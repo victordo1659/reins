@@ -729,6 +729,98 @@ describe('size caps', () => {
   });
 });
 
+describe('GET /api/mods/:id/icon and the kind glyphs (D1)', () => {
+  const SVG = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M1 1h22v22H1z"/></svg>';
+  const SECRET = 'not-a-logo-secret';
+  const withLogo = async () => {
+    const w = await boot();
+    fs.writeFileSync(path.join(w.catalogDir, 'alpha', 'logo.svg'), SVG);
+    fs.writeFileSync(path.join(w.catalogDir, 'alpha', 'mod.json'), JSON.stringify(prov('alpha', { icon: 'logo.svg' })));
+    return w;
+  };
+
+  it('serves the logo of a shipped mod as an svg, with its own security header', async () => {
+    const w = await boot();
+    const r = await new Promise<{ status: number; type: string; csp: string; text: string }>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: w.srv.port, path: '/api/mods/claude-sub/icon', headers: { authorization: `Bearer ${w.srv.token}` }, agent: false }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (d: string) => (text += d));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type']), csp: String(res.headers['content-security-policy']), text }));
+      }).on('error', reject);
+    });
+    expect(r.status).toBe(200);
+    expect(r.type).toBe('image/svg+xml');
+    expect(r.csp).toContain("default-src 'none'");
+    expect(r.text.startsWith('<svg')).toBe(true);
+  });
+
+  it('serves the logo of a catalog mod that is not installed, and an install brings the file along', async () => {
+    const w = await withLogo();
+    expect((await w.call('GET', '/api/mods/alpha/icon')).text).toBe(SVG);
+    expect((await w.call('POST', '/api/mods/install', { body: { ids: ['alpha'] } })).status).toBe(200);
+    expect(fs.readFileSync(path.join(w.dir, 'mods', 'alpha', 'logo.svg'), 'utf8')).toBe(SVG);
+    expect((await w.call('GET', '/api/mods/alpha/icon')).text).toBe(SVG);
+  });
+
+  it('still serves the logo of a shipped mod that was removed', async () => {
+    const w = await boot();
+    expect((await w.call('DELETE', '/api/mods/claude-sub')).status).toBe(200);
+    expect((await w.call('GET', '/api/mods/claude-sub/icon')).status).toBe(200);
+  });
+
+  it('refuses an id that is a path, a mod with no logo, an unknown id and a call with no token', async () => {
+    const w = await boot();
+    expect((await w.call('GET', '/api/mods/..%2F..%2Fsecret/icon')).status).toBe(400);
+    expect((await w.call('GET', '/api/mods/say/icon')).status).toBe(404);
+    expect((await w.call('GET', '/api/mods/nothing-here/icon')).status).toBe(404);
+    expect((await w.call('GET', '/api/mods/claude-sub/icon', { auth: false })).status).toBe(401);
+  });
+
+  it('never reads a file outside the mod folder or one that is not svg: such a mod does not load, and has no logo', async () => {
+    const w = await boot({
+      prep: (dir) => {
+        fs.writeFileSync(path.join(dir, 'secret.svg'), SECRET);
+        for (const [id, icon] of [['escape', '../../secret.svg'], ['notsvg', 'logo.png'], ['deep', 'sub/logo.svg']] as const) {
+          fs.mkdirSync(path.join(dir, 'mods', id), { recursive: true });
+          fs.writeFileSync(path.join(dir, 'mods', id, 'mod.json'), JSON.stringify(prov(id, { icon })));
+          fs.writeFileSync(path.join(dir, 'mods', id, 'logo.png'), SECRET);
+        }
+      },
+    });
+    for (const id of ['escape', 'notsvg', 'deep']) {
+      const r = await w.call('GET', `/api/mods/${id}/icon`);
+      expect(r.status, id).toBe(404);
+      expect(r.text, id).not.toContain(SECRET);
+    }
+  });
+
+  it('never follows a link: a logo.svg that is a link to a file elsewhere is not served (skipped where links cannot be made)', async (ctx) => {
+    let linked = false;
+    const w = await boot({
+      prep: (dir) => {
+        const outside = path.join(dir, 'outside.svg');
+        fs.writeFileSync(outside, SECRET);
+        fs.mkdirSync(path.join(dir, 'mods', 'linked'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'mods', 'linked', 'mod.json'), JSON.stringify(prov('linked', { icon: 'logo.svg' })));
+        try { fs.symlinkSync(outside, path.join(dir, 'mods', 'linked', 'logo.svg')); linked = true; } catch { /* no link rights here */ }
+      },
+    });
+    if (!linked) return ctx.skip();
+    const r = await w.call('GET', '/api/mods/linked/icon');
+    expect(r.status).toBe(404);
+    expect(r.text).not.toContain(SECRET);
+  });
+
+  it('the list of kinds carries one glyph per kind: a path of drawing commands only, different for every kind', async () => {
+    const w = await boot();
+    const { kinds } = await w.list() as unknown as { kinds: Array<{ id: string; glyph?: string }> };
+    expect(kinds.length).toBeGreaterThanOrEqual(11);
+    for (const k of kinds) expect(k.glyph, k.id).toMatch(/^[MmLlHhVvCcSsAaZz0-9 .,-]+$/);
+    expect(new Set(kinds.map((k) => k.glyph)).size).toBe(kinds.length);
+  });
+});
+
 describe('no kind label map in the app', () => {
   // The labels come from the server (`kinds`); the app must not keep its own copy. Comments are cut as no-kind-branch.test.ts does.
   const code = (text: string) => text.split(/\r?\n/).map((line) => {

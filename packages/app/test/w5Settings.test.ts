@@ -18,43 +18,72 @@ const card = (id: string): ChooserEntry => ({ id, label: id.toUpperCase(), descr
 
 describe('ModStore (the Marketplace list)', () => {
   const rows: KindRow[] = [
-    { id: 'one', kind: 'provider', label: 'One', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'The first.', requires: [] },
+    { id: 'one', kind: 'provider', label: 'One', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'The first.', requires: [], icon: 'logo.svg' },
     { id: 'gone', kind: 'provider', label: 'Gone', enabled: false, bundled: true, source: 'bundled', problems: [], description: 'Taken out.', requires: [] },
-    { id: 'beep', kind: 'block', label: 'Beep', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'A block.', requires: [] },
+    { id: 'beep', kind: 'block', label: 'Beep', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'A block.', requires: [], icon: '\u{1F514}' },
+    { id: 'plain', kind: 'check', label: 'Plain', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'A check.', requires: [] },
   ];
-  const mods = (over: Partial<ModsData> = {}): ModsData => ({ rows, kinds: [{ id: 'provider', label: 'Providers' }, { id: 'block', label: 'Blocks' }], secretsPath: '', chooser: [card('a')], served: {}, defaultProvider: 'one', loaded: true, reload: async () => undefined, ...over });
+  const kinds = [{ id: 'provider', label: 'Providers', glyph: 'M1 1h2' }, { id: 'block', label: 'Blocks', glyph: 'M2 2h3' }, { id: 'check' as string, label: 'Checks' }];
+  const mods = (over: Partial<ModsData> = {}): ModsData => ({ rows, kinds, secretsPath: '', chooser: [card('a')], served: {}, defaultProvider: 'one', loaded: true, reload: async () => undefined, ...over });
   const store = (m: ModsData, p: Partial<ComponentProps<typeof ModStore>> = {}) => html(createElement(ModStore, { mods: m, ...p }));
 
-  it('an installed card is a Row with one Remove button; a removed or catalog card has Add and no Remove', () => {
-    const out = store(mods(), { kind: '', status: 'installed' });
-    expect(out).toContain('data-id="one"');
-    expect(out.match(/>Remove</g)).toHaveLength(2);   // One and Beep, one each
-    const one = out.slice(out.indexOf('data-id="one"'), out.indexOf('data-id="beep"'));
-    expect(one.match(/>Remove</g)).toHaveLength(1);
-    expect(one).not.toContain('>Add<');
-    const rest = store(mods(), { kind: '', status: 'available' });
-    expect(rest).toContain('data-id="gone"');
-    expect(rest).toContain('data-id="a"');
-    expect(rest.match(/>Add</g)).toHaveLength(2);
-    expect(rest).not.toContain('>Remove<');
-  });
-  it('opens on the kind it is given, with a search box, and Next-step mode lists installed providers only', () => {
-    const out = store(mods(), { kind: 'provider' });
+  it('opens on Installed and the providers: compact rows with a name and a description, no button on a row, a search box, counts on the tabs', () => {
+    const out = store(mods());
     expect(out).toContain('aria-label="Search mods"');
+    expect(out).toMatch(/aria-selected="true"[^>]*>Installed<span class="n">3<\/span>/);
+    expect(out).toMatch(/>Browse<span class="n">2<\/span>/);
     expect(out).toContain('data-id="one"');
+    expect(out).toContain('The first.');
+    for (const gone of ['data-id="gone"', 'data-id="a"', 'data-id="beep"', 'data-id="plain"']) expect(out).not.toContain(gone);
+    expect(out).not.toContain('>Add<');
+    expect(out).not.toContain('>Remove<');
+    expect(out).toContain('<nav aria-label="Kinds">');
+  });
+  it('the detail of an installed mod: the big tile, what it is, and one Remove', () => {
+    const out = store(mods(), { open: 'one' });
+    const pane = out.slice(out.indexOf('<aside'));
+    expect(pane).toContain('<h3>One</h3>');
+    expect(pane).toContain('Providers · Ships with Reins');
+    expect(pane).toContain('class="tile big logo"');
+    expect(pane.match(/>Remove</g)).toHaveLength(1);
+    expect(pane).not.toContain('>Add<');
+  });
+  it('the detail of a removed mod or a catalog mod has Add and no Remove; a catalog mod shows its address and key', () => {
+    const gone = store(mods(), { open: 'gone' });
+    const goneBox = gone.slice(gone.indexOf('<aside'));
+    expect(goneBox).toContain('>Add<');
+    expect(goneBox).not.toContain('>Remove<');
+    const cat = store(mods(), { open: 'a' });
+    const box = cat.slice(cat.indexOf('<aside'));
+    expect(box).toContain('>Add<');
+    expect(box).toContain('h.test');
+    expect(box).toContain('none needed');
+  });
+  it('the welcome: no tabs and no kind list, providers only, the installed first and marked Added, the others with Add', () => {
+    const out = store(mods({ rows: rows.map((r) => (r.id === 'gone' ? { ...r, enabled: true } : r)) }), { welcome: true });
+    expect(out).not.toContain('role="tablist"');
+    expect(out).not.toContain('<nav');
     expect(out).not.toContain('data-id="beep"');
-    const next = store(mods(), { installedProviders: true });
-    expect(next).toContain('data-id="one"');
-    expect(next).not.toContain('data-id="gone"');
-    expect(next).not.toContain('data-id="a"');
-    expect(next).not.toContain('Search mods');
+    expect(out.indexOf('data-id="one"')).toBeLessThan(out.indexOf('data-id="a"'));
+    expect(out).toContain('>Added<');
+    expect(out.slice(out.indexOf('data-id="a"')).match(/>Add</g)).toHaveLength(1);
+  });
+  it('a tile is a logo plate for a logo file, the code point of the mod, the line icon of its kind, or the first letter', () => {
+    const all = (r: KindRow[]) => store(mods({ rows: r, chooser: [] }), { welcome: true });
+    expect(all([rows[0]!])).toMatch(/class="tile logo"/);
+    expect(all([{ ...rows[0]!, icon: '\u{1F680}' }])).toMatch(/class="tile code"[^>]*><span>\u{1F680}<\/span>/u);
+    expect(all([{ ...rows[0]!, icon: undefined }])).toMatch(/class="tile g"[^>]*><svg[^>]*><path d="M1 1h2"><\/path>/);
+    expect(store(mods({ rows: [{ ...rows[3]!, kind: 'provider', icon: undefined }], chooser: [], kinds: [] }), { welcome: true })).toMatch(/class="tile"[^>]*><b>P<\/b>/);
+  });
+  it('inline (no close button) it carries the inline class; in a dialog it does not', () => {
+    expect(store(mods())).toContain('class="mstore inline"');
+    expect(store(mods(), { onClose: () => undefined })).not.toContain('inline');
   });
   it('the Marketplace dialog carries its title and words', () => {
     const out = html(createElement(Marketplace, { open: true, onClose: () => undefined }));
     expect(out).toMatch(/<dialog[^>]*aria-label="Marketplace"/);
-    expect(out).toContain('<h2>Marketplace</h2>');
-    expect(html(createElement(Marketplace, { open: true, title: 'Welcome to Reins', onClose: () => undefined }))).toContain('<h2>Welcome to Reins</h2>');
-    expect(html(createElement(Marketplace, { open: false, onClose: () => undefined }))).not.toContain('<h2>');
+    expect(html(createElement(Marketplace, { open: true, title: 'Welcome to Reins', onClose: () => undefined }))).toMatch(/aria-label="Welcome to Reins"/);
+    expect(html(createElement(Marketplace, { open: false, onClose: () => undefined }))).not.toContain('<section');
   });
 });
 describe('RestoreSettings', () => {

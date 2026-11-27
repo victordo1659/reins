@@ -171,12 +171,24 @@ describe('card data of every shipped and catalog manifest', () => {
     }
   });
 
-  it('gives claude-sub, chatgpt-sub and the 11 catalog providers an icon of one pictographic code point', () => {
+  it('gives claude-sub, chatgpt-sub and the 11 catalog providers a logo.svg of their own: a small, plain svg with no script', () => {
     const wanted = [...entries.map((e) => e.folder), 'claude-sub', 'chatgpt-sub'];
+    expect(wanted).toHaveLength(13);
     for (const id of wanted) {
-      const raw = all.find((x) => x.folder === id)!.raw;
-      expect(raw.icon, id).toMatch(/^\p{Extended_Pictographic}$/u);
+      const x = all.find((f) => f.folder === id)!;
+      expect(x.raw.icon, id).toBe('logo.svg');
+      const dir = shipped.includes(x) ? path.join(SHIPPED, id) : path.join(CATALOG, id);
+      const svg = fs.readFileSync(path.join(dir, 'logo.svg'), 'utf8');
+      expect(svg.startsWith('<svg'), id).toBe(true);
+      expect(svg.length, id).toBeLessThan(8 * 1024);
+      expect(svg, id).not.toMatch(/<script|<foreignObject|\bon\w+\s*=|href\s*=/i);
     }
+  });
+
+  it('ships the license of the logos', () => {
+    const text = fs.readFileSync(fileURLToPath(new URL('../../../LICENSES/lobehub-icons.txt', import.meta.url)), 'utf8');
+    expect(text).toContain('MIT License');
+    expect(text).toContain('@lobehub/icons-static-svg');
   });
 });
 

@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "label": "Gemini",
   "description": "Google's Gemini models through the Gemini API.",
-  "icon": "✨",
+  "icon": "logo.svg",
   "homepage": "https://aistudio.google.com/",
   "protocol": "openai-chat",
   "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",

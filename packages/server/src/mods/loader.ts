@@ -13,6 +13,8 @@ import type { Carried, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, M
 for (const [k, w] of Object.entries(retiredKinds)) RETIRED_KINDS.set(k, w);
 
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** A logo is a bare file name inside the mod folder, never a path: letters, digits, `-` and `_`, then `.svg`. */
+export const ICON_FILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}\.svg$/;
 const RESERVED = /^(nul|con|prn|aux|com[1-9]|lpt[1-9])$/i;
 const MAX_MANIFEST = 256 * 1024;
 const MAX_DEPTH = 32;
@@ -297,8 +299,8 @@ function commonProblems(raw: Record<string, unknown>, f: Pick<Found, 'folder' | 
     if (typeof raw[key] !== 'string' || raw[key] === '') out.push(...bad(`\`${key}\` is missing.`));
   }
   if (raw.main !== undefined && canonMain(raw.main) === undefined) out.push(...bad('`main` must be a file inside the mod folder.'));
-  // One code point (no U+FE0F, which `hasHiddenChars` refuses): the card shows it as is.
-  if (raw.icon !== undefined && (typeof raw.icon !== 'string' || !/^\p{Extended_Pictographic}$/u.test(raw.icon))) out.push(...bad('`icon` must be one emoji or symbol (one character).'));
+  // A logo file in the mod folder (a bare .svg name, never a path), or one code point (no U+FE0F, which `hasHiddenChars` refuses).
+  if (raw.icon !== undefined && (typeof raw.icon !== 'string' || !(ICON_FILE.test(raw.icon) || /^\p{Extended_Pictographic}$/u.test(raw.icon)))) out.push(...bad('`icon` must be one emoji or symbol, or the name of an .svg file in the mod folder.'));
   return out;
 }
 

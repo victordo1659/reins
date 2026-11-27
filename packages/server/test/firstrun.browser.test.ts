@@ -192,47 +192,46 @@ describe.skipIf(skip)('first run, the Marketplace and import (spec 7.3, 7.7, W22
     expect(w.errors).toEqual(['Failed to load resource: the server responded with a status of 400 (Bad Request)']);
   }, T);
 
-  it('welcome: opens on a first run even with a provider ready; search, Add, Remove; Next shows the installed providers; Start writes the marker and the page does not ask again', async () => {
+  it('welcome: opens on a first run even with a provider ready; search, Add, Remove; a row opens its detail; Start writes the marker and the page does not ask again', async () => {
     const w = await world({ ready: true, welcome: true });
     const { page, root } = w;
     const marker = path.join(w.dir, 'first-run-done');
     const welcome = page.getByRole('dialog', { name: 'Welcome to Reins' });
-    const row = (id: string) => welcome.locator(`li.prow:not(.card)[data-id="${id}"]`);
-    const card = (id: string) => welcome.locator(`li.prow.card[data-id="${id}"]`);
+    const row = (id: string) => welcome.locator(`li.mrow[data-id="${id}"]`);
+    const detail = welcome.locator('aside.mdetail');
 
-    // 1. a fresh home: the welcome is open, with providers first; the shipped providers are installed rows, the catalog is available
+    // 1. a fresh home: the welcome is open, providers only; the shipped providers are marked Added, the catalog ones have Add; no tabs and no kind list
     await page.goto(w.srv.url);
     await welcome.waitFor();
     await welcome.getByRole('heading', { name: 'Welcome to Reins' }).waitFor();
     await welcome.getByText('Pick the AI you want to use.', { exact: false }).waitFor();
     expect((await (await fetch(new URL('/api/state', w.srv.url), { headers: { Authorization: `Bearer ${w.srv.token}` } })).json() as { providers: Array<{ id: string; ready: boolean }> }).providers.find((p) => p.ready)?.id).toBe('steady');
-    await row('chatgpt-sub').waitFor();
-    await card('alpha').waitFor();
-    expect(await welcome.locator('li.prow[data-id="claude-sub"]').count()).toBe(1);
-    expect(await welcome.getByLabel('Kind').inputValue()).toBe('provider');
+    await row('chatgpt-sub').getByText('Added', { exact: true }).waitFor();
+    await row('alpha').getByRole('button', { name: 'Add', exact: true }).waitFor();
+    expect(await row('claude-sub').count()).toBe(1);
+    expect(await welcome.getByRole('tablist').count()).toBe(0);
+    expect(await welcome.getByRole('navigation', { name: 'Kinds' }).count()).toBe(0);
+    expect(await welcome.locator('select').count()).toBe(0);
     expect(fs.existsSync(marker)).toBe(false);
 
-    // 2. search "alpha": one card; Add turns it into an installed row
+    // 2. search "alpha": one row; Add marks it Added
     await welcome.getByRole('searchbox', { name: 'Search mods' }).fill('alpha');
-    expect(await welcome.locator('li.prow').count()).toBe(1);
-    await card('alpha').getByRole('button', { name: 'Add', exact: true }).click();
-    await row('alpha').waitFor();
+    expect(await welcome.locator('li.mrow').count()).toBe(1);
+    await row('alpha').getByRole('button', { name: 'Add', exact: true }).click();
+    await row('alpha').getByText('Added', { exact: true }).waitFor();
     await welcome.getByRole('searchbox', { name: 'Search mods' }).fill('');
 
-    // 3. Remove chatgpt-sub: its card turns available and it leaves the providers
-    await row('chatgpt-sub').locator('summary').click();
-    await row('chatgpt-sub').getByRole('button', { name: 'Remove', exact: true }).click();
-    await row('chatgpt-sub').getByRole('button', { name: 'Remove chatgpt-sub' }).click();
-    await card('chatgpt-sub').waitFor();
+    // 3. Remove chatgpt-sub from its detail: its row turns into an Add row and it leaves the providers
+    await row('chatgpt-sub').locator('.mpick').click();
+    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
+    await detail.getByRole('button', { name: 'Remove ChatGPT' }).click();
+    await row('chatgpt-sub').getByRole('button', { name: 'Add', exact: true }).waitFor();
     expect(fs.existsSync(marker)).toBe(false);
 
-    // 4. Next: the installed providers' rows (Alpha, not the removed one); a keyless one is tested with no question
-    await welcome.getByRole('button', { name: 'Next', exact: true }).click();
-    await row('alpha').waitFor();
-    expect(await welcome.locator('li.prow[data-id="chatgpt-sub"]').count()).toBe(0);
-    await row('alpha').locator('summary').click();
-    await row('alpha').getByRole('button', { name: 'Test connection' }).click();
-    await row('alpha').getByText(/^Reached /).waitFor();
+    // 4. a row opens its detail: Alpha's (keyless) is tested with no question
+    await row('alpha').locator('.mpick').click();
+    await detail.getByRole('button', { name: 'Test connection' }).click();
+    await detail.getByText(/^Reached /).waitFor();
 
     // 5. Start closes it and writes the marker
     await welcome.getByRole('button', { name: 'Start', exact: true }).click();
@@ -262,11 +261,12 @@ describe.skipIf(skip)('first run, the Marketplace and import (spec 7.3, 7.7, W22
     await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="alpha"]').waitFor();
     expect(await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="chatgpt-sub"]').count()).toBe(0);
     await main.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
-    await main.locator('li.prow.card[data-id="chatgpt-sub"]').getByRole('button', { name: 'Add', exact: true }).waitFor();
+    await main.getByRole('tab', { name: /^Browse/ }).click();
+    await main.locator('li.mrow[data-id="chatgpt-sub"]').getByRole('button', { name: 'Add', exact: true }).waitFor();
     expect(w.errors).toEqual([]);
   }, T);
 
-  it('the Marketplace button opens it; search, add and remove a mod; no welcome once the marker is there and a provider is ready', async () => {
+  it('the Marketplace button opens it; Installed and Browse; search, add and remove a mod; no welcome once the marker is there and a provider is ready', async () => {
     const w = await world({ done: true, ready: true });
     const { page } = w;
     await page.goto(w.srv.url);
@@ -279,16 +279,23 @@ describe.skipIf(skip)('first run, the Marketplace and import (spec 7.3, 7.7, W22
     await views.getByRole('button', { name: 'Marketplace', exact: true }).click();
     const market = page.getByRole('dialog', { name: 'Marketplace' });
     await market.waitFor();
+    const row = (id: string) => market.locator(`li.mrow[data-id="${id}"]`);
+    const detail = market.locator('aside.mdetail');
+    // it opens on Installed, on the providers: the shipped ones are there, the catalog is not
+    await row('claude-sub').waitFor();
+    expect(await row('beta').count()).toBe(0);
+    await market.getByRole('tab', { name: /^Browse/ }).click();
     await market.getByRole('searchbox', { name: 'Search mods' }).fill('beta');
-    expect(await market.locator('li.prow').count()).toBe(1);
-    await market.locator('li.prow.card[data-id="beta"]').getByRole('button', { name: 'Add', exact: true }).click();
-    const row = market.locator('li.prow:not(.card)[data-id="beta"]');
-    await row.waitFor();
+    expect(await market.locator('li.mrow').count()).toBe(1);
+    await row('beta').getByRole('button', { name: 'Add', exact: true }).click();
+    await market.getByRole('tab', { name: /^Installed/ }).click();
+    await market.getByRole('searchbox', { name: 'Search mods' }).fill('beta');
+    await row('beta').waitFor();
     expect(fs.existsSync(path.join(w.dir, 'mods', 'beta', 'mod.json'))).toBe(true);
-    await row.locator('summary').click();
-    await row.getByRole('button', { name: 'Remove', exact: true }).click();
-    await row.getByRole('button', { name: 'Remove beta' }).click();
-    await market.locator('li.prow.card[data-id="beta"]').waitFor();
+    await row('beta').locator('.mpick').click();
+    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
+    await detail.getByRole('button', { name: 'Remove Beta' }).click();
+    await row('beta').waitFor({ state: 'detached' });
     expect(fs.existsSync(path.join(w.dir, 'mods', 'beta'))).toBe(false);
     await market.getByRole('button', { name: 'Close', exact: true }).click();
     await market.waitFor({ state: 'hidden' });

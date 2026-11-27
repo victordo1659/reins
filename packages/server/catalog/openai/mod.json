@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "label": "OpenAI",
   "description": "GPT models through OpenAI's own API.",
-  "icon": "⚡",
+  "icon": "logo.svg",
   "homepage": "https://platform.openai.com/",
   "protocol": "openai-chat",
   "baseUrl": "https://api.openai.com/v1",

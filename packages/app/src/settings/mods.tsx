@@ -21,7 +21,7 @@ export function ModsBody({ mods }: SectionProps) {
       {said && <p className="pmsg" role="status">{said}</p>}
       {importing && <ImportPanel onCancel={() => setImporting(false)} onDone={(m) => { setImporting(false); done(m); }} />}
       {customizing !== undefined && <ImportPanel initial={customizing} onCancel={() => setCustomizing(undefined)} onDone={(m) => { setCustomizing(undefined); done(m); }} />}
-      <ModStore mods={mods} kind="" customize={setCustomizing} />
+      <ModStore mods={mods} customize={setCustomizing} />
     </Section>
   );
 }

@@ -9,7 +9,7 @@ import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
-import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
+import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import type { Redactor } from './secrets.js';
 import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
@@ -222,7 +222,7 @@ const TYPES: Record<string, string> = {
 };
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
-  'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   'Referrer-Policy': 'no-referrer',
 };
 
@@ -951,6 +951,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // A key in the address would sit in logs and history; the route refuses before it reads the body, and never repeats the address.
     if (action === 'key' && (req.url ?? '').includes('?')) return fail(400, 'A key goes in the request body, never in the address.');
     if (req.method === 'GET' && id === undefined) return listMods(env);
+    if (req.method === 'GET' && id !== undefined && action === 'icon') return modIcon(env, id); // reads a file, changes nothing
+
     let reply: Reply | undefined;
     if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);
     else

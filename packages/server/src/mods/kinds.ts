@@ -117,14 +117,14 @@ function origin(v: string): string | undefined {
 
 registerKind({
   id: 'protocol',
-  label: 'Protocols',
+  label: 'Protocols', glyph: 'M4 8h12l-3-3M20 16H8l3 3',
   validate: () => [],
   activate: record,
 });
 
 registerKind({
   id: 'provider',
-  label: 'Providers',
+  label: 'Providers', glyph: 'M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5',
   after: ['protocol'],
   requires: (raw) => (isStr(raw.protocol) ? [raw.protocol] : []),
   activate: record,
@@ -405,7 +405,7 @@ const recordWith = (what: 'cond-view' | 'card-view') => (mod: LoadedMod, host: M
 
 registerKind({
   id: 'condition',
-  label: 'Conditions',
+  label: 'Conditions', glyph: 'M12 3l8 9-8 9-8-9z',
   startOnly: true,
   validate: (raw, { id, registry }) => {
     // A mod whose id is already recorded replaces that mod (a Customize copy): the loader lets it cover only the names the original provides.
@@ -417,7 +417,7 @@ registerKind({
 
 registerKind({
   id: 'card',
-  label: 'Cards',
+  label: 'Cards', glyph: 'M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM3 10h18',
   startOnly: true,
   validate: (raw, { id, registry }) => {
     const out = [...codeProblems(raw, id), ...providesProblems(raw, id, ['cards'], 'cards', false, registry.get('card', id) !== undefined)];
@@ -428,12 +428,12 @@ registerKind({
 
 registerKind({
   id: 'runner',
-  label: 'Test runners',
+  label: 'Test runners', glyph: 'M7 5v14l11-7z',
   validate: (raw, { id }) => codeProblems(raw, id),
   activate: record,
 });
 
-registerKind({ id: 'memory', label: 'Memory programs', validate: (raw, { id }) => codeProblems(raw, id), activate: record });
+registerKind({ id: 'memory', label: 'Memory programs', glyph: 'M12 4a5 5 0 0 0-5 5c0 2 1 3 1 5h8c0-2 1-3 1-5a5 5 0 0 0-5-5zM9 18h6M10 21h4', validate: (raw, { id }) => codeProblems(raw, id), activate: record });
 
 const BLOCK_KEYS = ['kinds', 'ops', 'attrs', 'events'];
 const MAX_TURN = 4 * 1024; // bytes
@@ -492,7 +492,7 @@ function shareProblems(raw: Record<string, unknown>, id: string): Problem[] {
 
 registerKind({
   id: 'block',
-  label: 'Blocks',
+  label: 'Blocks', glyph: 'M5.5 4h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 4 9.5v-4A1.5 1.5 0 0 1 5.5 4zM14.5 13h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5zM11 7.5h3.5a2 2 0 0 1 2 2V13',
   after: ['condition', 'card'],
   startOnly: true,
   validate(raw, { id, builtin }) {
@@ -525,7 +525,7 @@ registerKind({
 // How agents are named and drawn. Data only (no code): the style sits in the manifest; the registry holds the mod, activeStyle picks one.
 registerKind({
   id: 'agent-style',
-  label: 'Agent looks',
+  label: 'Agent looks', glyph: 'M16 9a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4.5 20a7.5 7.5 0 0 1 15 0',
   validate: (raw, { id }) => (raw.main !== undefined ? [`\`${id}\`: an agent-style mod is data only; it cannot have code (\`main\`).`] : styleProblems(raw.style).map((p) => `\`${id}\`: ${p}`)),
   activate: record,
 });
@@ -545,7 +545,7 @@ function dataOnly(raw: Record<string, unknown>, id: string, what: string): Probl
 
 registerKind({
   id: 'check',
-  label: 'Checks',
+  label: 'Checks', glyph: 'M5 12.5l4.5 4.5L19 7.5',
   activate: record,
   validate(raw, { id }) {
     const out = dataOnly(raw, id, 'a check');
@@ -566,7 +566,7 @@ registerKind({
 
 registerKind({
   id: 'template',
-  label: 'Playbook templates',
+  label: 'Playbook templates', glyph: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 8h8M8 12h8M8 16h5',
   activate: record,
   validate(raw, { id }) {
     const out = dataOnly(raw, id, 'a template');
@@ -582,7 +582,7 @@ registerKind({
 // W13: the words that tell an agent how to pick the work. Data only: the rules are the .md files of the mod folder (read, and cut to 8 KB, by `guidanceOf`).
 registerKind({
   id: 'guidance',
-  label: 'How the agent picks the work',
+  label: 'How the agent picks the work', glyph: 'M5 4h11l3 3v13H5zM9 10h6M9 14h6',
   activate: record,
   validate(raw, { id }) {
     const out = dataOnly(raw, id, 'a guidance');

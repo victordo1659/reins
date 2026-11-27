@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type Locator, type Page } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import { skipWelcome } from './browser-start.js';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
 import { Redactor } from '../src/secrets.js';
@@ -68,47 +68,47 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
-    // the Marketplace list filtered to protocols; a card, folded, opens with a click on its summary
-    await main.getByLabel('Kind').selectOption('protocol');
-    const others = main.getByRole('list', { name: 'Mods list' });
-    const other = (id: string) => others.locator(`li.prow[data-id="${id}"]`);
-    const openCard = async (li: Locator) => { if ((await li.locator('> details').getAttribute('open')) === null) await li.locator('> details > summary').click(); };
-    const quiet = (li: Locator) => expect.poll(() => li.locator('.pstatus').count()).toBe(0);
+    // the Marketplace list on the Protocols kind; a row opens its detail with a click
+    await main.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^Protocols/ }).click();
+    const list = main.locator('.mlist');
+    const other = (id: string) => list.locator(`li.mrow[data-id="${id}"]`);
+    const detail = main.locator('aside.mdetail');
+    const kind = (name: RegExp) => main.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name }).click();
+    const pick = async (id: string) => { if (!/\bsel\b/.test((await other(id).getAttribute('class')) ?? '')) await other(id).locator('.mpick').click(); await detail.getByRole('heading', { level: 3 }).waitFor(); };
+    const quiet = (id: string) => expect.poll(() => other(id).locator('.mpill').count()).toBe(0);
 
-    // 1. the bundled protocol is in the list with its kind, source, status and the provider that uses it; no Remove (a provider needs it), no Edit, no Trust
+    // 1. the bundled protocol is in the list with its kind and source and the provider that uses it; no Remove (a provider needs it), no Edit, no Trust
     const chat = other('openai-chat');
     await chat.waitFor();
-    await chat.locator('summary').getByText('Built-in', { exact: true }).waitFor();
-    await quiet(chat);
-    await openCard(chat);
-    await chat.getByText('protocol · bundled · used by Shown', { exact: true }).waitFor();
-    await chat.getByText('needed by Shown', { exact: true }).waitFor();
-    expect(await chat.getByRole('button', { name: /^(Remove|Edit|Trust|Test connection)/ }).count()).toBe(0);
+    await quiet('openai-chat');
+    await pick('openai-chat');
+    await detail.getByText(/^Protocols · .*Ships with Reins$/).waitFor();
+    await detail.getByText('needed by Shown', { exact: true }).waitFor();
+    expect(await detail.getByRole('button', { name: /^(Remove|Edit|Trust|Test connection)/ }).count()).toBe(0);
 
     // 2. remove the provider that needs it (a mod of the user's own: its files go); now the protocol can go: it asks first, Keep changes nothing,
-    // the confirm removes it and its card turns into an Add card, which brings it back
-    await main.getByLabel('Kind').selectOption('provider');
-    const shown = other('shown');
-    await openCard(shown);
-    await shown.getByRole('button', { name: 'Remove', exact: true }).click();
-    await shown.getByRole('button', { name: 'Remove shown' }).click();
-    await shown.waitFor({ state: 'detached' });
+    // the confirm removes it and its detail turns into an Add, which brings it back
+    await kind(/^Providers/);
+    await pick('shown');
+    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
+    await detail.getByRole('button', { name: 'Remove shown' }).click();
+    await other('shown').waitFor({ state: 'detached' });
     expect(fs.existsSync(path.join(dir, 'mods', 'shown'))).toBe(false);
-    await main.getByLabel('Kind').selectOption('protocol');
-    await openCard(chat);
-    await chat.getByRole('button', { name: 'Remove', exact: true }).click();
-    const sure = chat.getByRole('alert');
+    await kind(/^Protocols/);
+    await pick('openai-chat');
+    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
+    const sure = detail.getByRole('alert');
     await sure.getByText('Add it back any time from Mods.', { exact: false }).waitFor();
     await sure.getByRole('button', { name: 'Keep' }).click();
     await sure.waitFor({ state: 'detached' });
-    await quiet(chat);
-    await chat.getByRole('button', { name: 'Remove', exact: true }).click();
-    await sure.getByRole('button', { name: 'Remove openai-chat' }).click();
-    const gone = others.locator('li.prow.card[data-id="openai-chat"]');
-    await gone.getByRole('button', { name: 'Add', exact: true }).click();
-    await others.locator('li.prow:not(.card)[data-id="openai-chat"]').waitFor();
-    await quiet(chat);
-    // 3. import a code protocol without trust: it shows in the second list as needs trust, and has not run
+    await quiet('openai-chat');
+    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
+    await sure.getByRole('button', { name: 'Remove Chat completions' }).click();
+    await chat.waitFor({ state: 'detached' });
+    await detail.getByRole('button', { name: 'Add', exact: true }).click();
+    await chat.waitFor();
+    await quiet('openai-chat');
+    // 3. import a code protocol without trust: it shows in the list as needs trust, and has not run
     const files = {
       'mod.json': JSON.stringify({ reins: 1, id: 'wirey', kind: 'protocol', version: '1.0.0', label: 'Wirey', main: 'index.js' }),
       'index.js': `import fs from 'node:fs';\nfs.appendFileSync(${JSON.stringify(marker)}, 'ran\\n');\nexport default function activate() {}\n`,
@@ -119,33 +119,32 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     await panel.getByRole('button', { name: 'Preview' }).click();
     await panel.getByRole('button', { name: 'Import without running its code' }).click();
     const wirey = other('wirey');
-    // it needs you, so its card is open and its group stays open
-    await wirey.getByText('needs trust', { exact: true }).waitFor();
-    await wirey.getByText('protocol · user', { exact: true }).waitFor();
+    await wirey.getByText('Needs trust', { exact: true }).waitFor();
+    await pick('wirey');
+    await detail.getByText(/^Protocols · .*Yours$/).waitFor();
     expect(ran()).toEqual([]);
 
     // 4. Trust shows the code prompt first; Cancel runs nothing; the confirm trusts exactly these bytes and runs the code once
-    await wirey.getByRole('button', { name: 'Trust', exact: true }).click();
-    const dlg = wirey.getByRole('dialog', { name: 'Trust this code' });
+    await detail.getByRole('button', { name: 'Trust', exact: true }).click();
+    const dlg = detail.getByRole('dialog', { name: 'Trust this code' });
     await dlg.getByText(CODE_PROMPT, { exact: true }).waitFor();
     await dlg.getByRole('button', { name: 'Cancel' }).click();
     await dlg.waitFor({ state: 'detached' });
     expect(ran()).toEqual([]);
-    await wirey.getByRole('button', { name: 'Trust', exact: true }).click();
+    await detail.getByRole('button', { name: 'Trust', exact: true }).click();
     await dlg.getByRole('button', { name: 'Trust and run wirey' }).click();
-    await quiet(wirey);
-    expect(await wirey.getByRole('button', { name: 'Trust', exact: true }).count()).toBe(0);
+    await quiet('wirey');
+    expect(await detail.getByRole('button', { name: 'Trust', exact: true }).count()).toBe(0);
     expect(ran()).toEqual(['ran']);
 
     // 5. a user protocol can be exported and removed (with a confirm); the list forgets it
-    await wirey.getByRole('button', { name: 'Export' }).waitFor();
-    await wirey.getByRole('button', { name: 'Remove', exact: true }).click();
-    await wirey.getByRole('alert').getByText('Remove Wirey?', { exact: false }).waitFor();
-    await wirey.getByRole('button', { name: 'Remove wirey' }).click();
+    await detail.getByRole('button', { name: 'Export' }).waitFor();
+    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
+    await detail.getByRole('alert').getByText('Remove Wirey?', { exact: false }).waitFor();
+    await detail.getByRole('button', { name: 'Remove wirey' }).click();
     await wirey.waitFor({ state: 'detached' });
     expect(fs.existsSync(path.join(dir, 'mods', 'wirey'))).toBe(false);
     expect(ran()).toEqual(['ran']);
-
     // 6. the provider list is in the Providers section and does not hold the protocol
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Providers' }).click();
     await main.getByRole('list', { name: 'Providers' }).waitFor();

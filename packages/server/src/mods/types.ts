@@ -362,6 +362,8 @@ export interface ModKind {
   id: string;
   /** The plain name of the kind, shown as a group in Settings > Add-ons. */
   label: string;
+  /** The kind's line icon for a mod with no logo: the `d` of one SVG path on a 24 by 24 grid, drawn as a 1.6 stroke. Sent in the list of kinds. */
+  glyph?: string;
   validate(raw: Record<string, unknown>, ctx: { id: string; registry: Registry; source?: ModSource; /** The manifest is a bundled mod's, or a user mod that has the id (and kind) of one: a copy of a built-in. */ builtin?: boolean }): Problem[];
   /** Records the mod; returns what undoes it. */
   activate(mod: LoadedMod, host: ModHost): (() => void) | undefined;

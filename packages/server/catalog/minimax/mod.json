@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "label": "MiniMax",
   "description": "MiniMax models through MiniMax's Messages-style API.",
-  "icon": "🎯",
+  "icon": "logo.svg",
   "homepage": "https://www.minimax.io/",
   "protocol": "anthropic-messages",
   "baseUrl": "https://api.minimax.io/anthropic",

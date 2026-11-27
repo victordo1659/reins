@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "label": "LM Studio",
   "description": "Models run by LM Studio's local server on this computer; no key and no cost.",
-  "icon": "🧪",
+  "icon": "logo.svg",
   "homepage": "https://lmstudio.ai/",
   "protocol": "openai-chat",
   "baseUrl": "http://localhost:1234/v1",

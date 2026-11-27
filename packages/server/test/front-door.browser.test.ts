@@ -107,7 +107,8 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await main.getByText('More providers: Settings > Mods.', { exact: false }).waitFor();
     expect(await main.getByText('Add a provider', { exact: false }).count()).toBe(0);
     await main.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
-    await main.locator('li.prow.card[data-id="alpha"]').getByRole('button', { name: 'Add', exact: true }).waitFor();
+    await main.getByRole('tab', { name: /^Browse/ }).click();
+    await main.locator('li.mrow[data-id="alpha"]').getByRole('button', { name: 'Add', exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-04-add-provider.png') });
 
     // 6. pair: with a chat in the list the Agents view has its sidebar again

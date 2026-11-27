@@ -1,5 +1,5 @@
 // What the Marketplace shows (spec 4.1), from `GET /api/mods`. Pure: no network, no React.
-import type { ModRow } from './providersStatus.js';
+import { rowInfo, type ModRow, type Served } from './providersStatus.js';
 
 /** A catalog provider that is not installed yet, as the server sends it in `chooser`. */
 export interface ChooserEntry {
@@ -52,3 +52,40 @@ export const requiresLine = (c: Card, all: Card[]): string =>
 export const needsLine = (c: Pick<ChooserEntry, 'keyEnv'>): string => (c.keyEnv.length ? `needs ${c.keyEnv.join(' or ')}` : 'needs no key');
 
 export const resultLine = (r: InstallResult): string => (r.ok ? `${r.id}: installed.` : `${r.id}: ${r.error ?? 'could not be installed.'}`);
+
+/** A kind as the server lists it: its label, and the line icon (`glyph`, the `d` of one path) a mod of that kind with no logo wears. */
+export interface ServedKind { id: string; label: string; glyph?: string }
+export type Tab = 'installed' | 'browse';
+
+/** A mod's `icon` that names a logo file in its folder (the server serves it at `/api/mods/<id>/icon`); anything else is a code point. */
+export const isLogo = (icon: string | undefined): icon is string => icon !== undefined && /^[A-Za-z0-9][A-Za-z0-9_-]*\.svg$/.test(icon);
+
+/** Installed is the first tab, Browse the second. */
+export const inTab = (c: Pick<Card, 'installed'>, tab: Tab): boolean => c.installed === (tab === 'installed');
+
+/** The kinds the cards hold, providers first then the server's order, each with its label and how many cards it has. */
+export function kindNav(pool: Card[], kinds: ServedKind[]): Array<{ id: string; label: string; count: number }> {
+  const ids = [...new Set(byKind(pool, kinds).map((c) => c.kind))];
+  return ids.map((id) => ({ id, label: kinds.find((k) => k.id === id)?.label ?? id, count: pool.filter((c) => c.kind === id).length }));
+}
+
+/** The cards in sections by kind, in the order of `kindNav`. */
+export const grouped = <C extends Card>(cards: C[], kinds: ServedKind[]): Array<{ id: string; label: string; cards: C[] }> =>
+  kindNav(cards, kinds).map((k) => ({ id: k.id, label: k.label, cards: cards.filter((c) => c.kind === k.id) }));
+
+export interface Pill { text: string; tone: 'ok' | 'warn' }
+/** The one status word of a row, or none when there is nothing to say: Logged in, Key set, Needs key, Needs trust, Not tested. */
+export function pillOf(c: Card, served?: Served): Pill | undefined {
+  if (!c.installed || !c.row) return c.entry?.untested ? { text: 'Not tested', tone: 'warn' } : undefined;
+  const r = c.row;
+  if (r.trust === 'needs-trust') return { text: 'Needs trust', tone: 'warn' };
+  if (r.trust === 'restart') return { text: 'Restart to apply', tone: 'warn' };
+  if (r.problems.length) return { text: 'Has a problem', tone: 'warn' };
+  if (r.kind !== 'provider') return undefined;
+  const shown = rowInfo(r, served).keyShown;
+  if (shown === 'logged in') return { text: 'Logged in', tone: 'ok' };
+  if (shown === 'not logged in') return { text: 'Needs log in', tone: 'warn' };
+  if (shown === 'no key') return { text: 'Needs key', tone: 'warn' };
+  if (shown !== undefined) return { text: 'Key set', tone: 'ok' };
+  return served && !served.ready ? { text: 'Not ready', tone: 'warn' } : undefined;
+}

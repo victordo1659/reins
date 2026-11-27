@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "label": "Fireworks",
   "description": "Open models hosted by Fireworks AI.",
-  "icon": "🎆",
+  "icon": "logo.svg",
   "homepage": "https://fireworks.ai/",
   "protocol": "openai-chat",
   "baseUrl": "https://api.fireworks.ai/inference/v1",
