@@ -28,7 +28,6 @@ function Rows({ items, cur, pick, busy }: { items: Item[]; cur?: number; pick?: 
           <div role="option" ref={n === cur ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} aria-selected={n === cur} aria-disabled={off || undefined} className={`dd-opt${n === cur ? ' cur' : ''}${off ? ' off' : ''}`}
             onMouseDown={(e) => { e.preventDefault(); if (!off) pick?.(i); }}>
             <span>{sigil(i)}{i.name} <span className="faint">{i.line}</span></span>
-            <span className="faint">{i.category}</span>
           </div>
         </div>
       );

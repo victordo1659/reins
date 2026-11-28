@@ -55,6 +55,9 @@ describe('tool words in the feed', () => {
     const rows = [tool("Search this project's memory: x", 'q'), tool('Run a command: npm test')];
     expect(toolGroupWords(rows)).toBe("Ran 2 tools: Search this project's memory, Run a command");
   });
+  it('a line that ends in a period loses it inside the list (no ".," between names)', () => {
+    expect(toolGroupWords([tool('Load the skill release-notes.'), tool('Run a command: git log')])).toBe('Ran 2 tools: Load the skill release-notes, Run a command');
+  });
   it('a Windows path in a line is not cut at its drive colon (pair: the words colon still cuts)', () => {
     const rows = [tool('Change the file C:\\Users\\a\\b.js'), tool('Run a command: npm test')];
     expect(toolGroupWords(rows)).toBe('Ran 2 tools: Change the file C:\\Users\\a\\b.js, Run a command');

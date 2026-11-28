@@ -86,7 +86,7 @@ describe.skipIf(skip)('the / and # popup (W23 4)', () => {
     // a plain ask that fits: the fake model loads the skill, and the row says so
     await box.fill('write release notes again');
     await box.press('Enter');
-    await page.locator('details.tool summary', { hasText: 'Load the skill release-notes.' }).waitFor();
+    await page.locator('details.tool summary', { hasText: 'Load the skill release-notes' }).waitFor();
     await idle();
 
     // /mods opens the Marketplace and posts nothing
