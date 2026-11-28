@@ -592,7 +592,7 @@ describe('fix round', () => {
     it('an unknown kind is listed with its words', async () => {
       h.writeMod('acme', provider('acme', { kind: 'gadget' }));
       const { mods } = await load();
-      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, check, command, condition, guidance, memory, protocol, provider, runner, skill-source, template.']);
+      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, check, command, condition, guidance, hook, mcp-server, mcp-source, memory, protocol, provider, runner, skill-source, template.']);
     });
   });
 
@@ -1088,6 +1088,131 @@ describe('W22 card data: icon, requires, a shipped mod removed', () => {
       for (const id of ['phase', 'end']) expect(find(mods, id), id).toMatchObject({ enabled: true });
       for (const id of off) expect(find(mods, id), id).toMatchObject({ enabled: false });
       expect(registry.ids('provider')).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe('W24: mcp-server, hook and mcp-source kinds', () => {
+  const mod = (id: string, kind: string, extra: object) => ({ reins: 1, id, kind, version: '1.0.0', label: id, order: 10, ...extra });
+  const server = (extra: object = {}) => mod('w', 'mcp-server', { command: 'node server.mjs', ...extra });
+  const hook = (...hooks: object[]) => mod('w', 'hook', { hooks });
+  const good = { event: 'PreToolUse', matcher: 'Bash|PowerShell', command: 'node {dir}/check.js', timeout: 10 };
+  const trustAll = { trusted: () => true };
+  const problemsOf = async (manifest: object) => {
+    fs.rmSync(path.join(h.modsDir, 'w'), { recursive: true, force: true });
+    h.writeMod('w', manifest);
+    return find((await load(trustAll)).mods, 'w')!.problems;
+  };
+
+  it('a good mcp-server is clean, with every field', async () => {
+    expect(await problemsOf(server())).toEqual([]);
+    expect(await problemsOf(server({ env: { GITHUB_HOST: 'github.com' }, keys: [{ env: 'GITHUB_PERSONAL_ACCESS_TOKEN' }, { env: 'OTHER' }], timeout: 120, tools: ['create_issue'] }))).toEqual([]);
+  });
+
+  it('mcp-server: no command, a url, code, a key-looking env value, a bad key variable are refused', async () => {
+    expect(await problemsOf(server({ command: undefined }))).toEqual(['`w`: `command` must be one line of 1 to 2000 characters.']);
+    expect(await problemsOf(server({ command: 'a\nb' }))).toHaveLength(1);
+    expect(await problemsOf(server({ url: 'https://x.test/mcp' }))).toEqual(['`w`: HTTP servers come in a later wave; W24 runs a server by its command.']);
+    expect(await problemsOf(server({ main: 'x.js' }))).toEqual(['`w`: an MCP server mod is data only; it cannot have code (`main`).']);
+    expect(await problemsOf(server({ env: { TOKEN_X: 'sk-abcdefghijklmnop' } }))).toEqual(['`w`: `env` value of TOKEN_X looks like a key. Put it in `keys`, so it is kept in the key store.']);
+    expect(await problemsOf(server({ env: { 'bad name': 'x' } }))).toHaveLength(1);
+    expect(await problemsOf(server({ keys: [{ env: 'bad name' }] }))).toEqual(['`w`: key 1: `env` must be a variable name.']);
+    expect(await problemsOf(server({ keys: [{ env: 'A' }, { env: 'A' }] }))).toEqual(['`w`: key 2: `env` A is listed twice.']);
+    expect(await problemsOf(server({ keys: 'A' }))).toEqual(['`w`: `keys` must be a list.']);
+  });
+
+  it('mcp-server: timeout is a positive number, tools a list of names', async () => {
+    expect(await problemsOf(server({ timeout: 0 }))).toEqual(['`w`: `timeout` must be a number of seconds above 0.']);
+    expect(await problemsOf(server({ timeout: '5' }))).toHaveLength(1);
+    expect(await problemsOf(server({ tools: 'echo' }))).toEqual(['`w`: `tools` must be a list of tool names.']);
+    expect(await problemsOf(server({ tools: [''] }))).toHaveLength(1);
+  });
+
+  it('hook: a good one is clean; * and an empty matcher load; none loads', async () => {
+    expect(await problemsOf(hook(good))).toEqual([]);
+    expect(await problemsOf(hook({ ...good, matcher: '*' }, { ...good, matcher: '' }, { event: 'Stop', command: 'echo done' }))).toEqual([]);
+  });
+
+  it('hook: bad event, bad regex, empty command, no list', async () => {
+    expect(await problemsOf(hook({ ...good, event: 'Before' }))).toEqual(['`w`: hook 1: `event` must be one of PreToolUse, PostToolUse, UserPromptSubmit, Stop, SessionStart.']);
+    expect(await problemsOf(hook({ ...good, matcher: '(' }))).toEqual(['`w`: hook 1: `matcher` is not a valid regular expression.']);
+    expect(await problemsOf(hook({ ...good, command: '' }))).toEqual(['`w`: hook 1: `command` must be one line of 1 to 2000 characters.']);
+    expect(await problemsOf(hook({ ...good, timeout: -1 }))).toEqual(['`w`: hook 1: `timeout` must be a number of seconds above 0.']);
+    expect(await problemsOf(mod('w', 'hook', {}))).toEqual(['`w`: `hooks` must be a list of 1 to 20 hooks.']);
+    expect(await problemsOf(mod('w', 'hook', { hooks: [good], main: 'x.js' }))).toEqual(['`w`: a hook mod is data only; it cannot have code (`main`).']);
+  });
+
+  it('a runs mod with no main is hashed, activated through its kind, and never imported', async () => {
+    h.writeMod('w', hook(good), { 'check.js': 'throw new Error("must never be imported");' });
+    const first = find((await load()).mods, 'w')!;
+    expect(first).toMatchObject({ hasCode: true, trusted: false });
+    expect(first.hash).toMatch(/^[0-9a-f]{64}$/);
+    const { mods, registry } = await load({ trusted: (id, got) => id === 'w' && got === first.hash });
+    expect(find(mods, 'w')).toMatchObject({ trusted: true, problems: [] });
+    expect(registry.has('hook', 'w')).toBe(true);
+  });
+
+  it('a runs mod is never recorded as code that ran (Node keeps only imports), so a new trusted hash needs no restart', async () => {
+    h.writeMod('w', hook(good), { 'check.js': 'v1' });
+    const seen: string[] = [];
+    await load({ trusted: () => true, beforeActivate: (m) => { seen.push(m.id); } });
+    expect(seen).toEqual([]);
+  });
+
+  it('{dir} is the published copy: the files of the mod are in mod-cache under the hash', async () => {
+    h.writeMod('w', server(), { 'server.mjs': 'x' });
+    const hash = find((await load()).mods, 'w')!.hash!;
+    await load({ trusted: () => true });
+    expect(fs.readFileSync(path.join(h.home, 'mod-cache', hash, 'server.mjs'), 'utf8')).toBe('x');
+  });
+
+  it('an untrusted user mod of either kind needs trust and does not run; a changed file needs trust again', async () => {
+    for (const [id, m] of [['s1', mod('s1', 'mcp-server', { command: 'node a.js' })], ['h1', mod('h1', 'hook', { hooks: [good] })]] as const) {
+      h.writeMod(id, m, { 'a.js': 'v1' });
+      const { mods, registry } = await load();
+      expect(find(mods, id)?.problems[0]).toMatch(/needs trust/);
+      expect(registry.has(m.kind, id)).toBe(false);
+      const hash = find(mods, id)!.hash!;
+      const ok = await load({ trusted: (i, got) => i === id && got === hash });
+      expect(ok.registry.has(m.kind, id)).toBe(true);
+      fs.writeFileSync(path.join(h.modsDir, id, 'a.js'), 'v2');
+      const changed = await load({ trusted: (i, got) => i === id && got === hash });
+      expect(find(changed.mods, id)?.problems[0]).toMatch(/needs trust/);
+      expect(changed.registry.has(m.kind, id)).toBe(false);
+    }
+  });
+
+  it('a changed mod.json needs trust again', async () => {
+    h.writeMod('w', server());
+    const hash = find((await load()).mods, 'w')!.hash!;
+    h.writeMod('w', server({ command: 'node other.mjs' }));
+    expect(find((await load({ trusted: (_i, got) => got === hash })).mods, 'w')?.problems[0]).toMatch(/needs trust/);
+  });
+
+  it('trustLines lists the command lines and the variable names, never the values', () => {
+    const lines = kindOf('mcp-server')!.trustLines!({ command: 'node s.mjs', env: { A_HOST: 'secret-looking-value' }, keys: [{ env: 'A_TOKEN' }] });
+    expect(lines.join('\n')).toContain('node s.mjs');
+    expect(lines.join('\n')).toContain('A_HOST');
+    expect(lines.join('\n')).toContain('A_TOKEN');
+    expect(lines.join('\n')).not.toContain('secret-looking-value');
+    expect(kindOf('hook')!.trustLines!({ hooks: [good, { event: 'Stop', command: 'echo done' }] })).toEqual([
+      'PreToolUse (Bash|PowerShell): node {dir}/check.js',
+      'Stop: echo done',
+    ]);
+  });
+
+  it('mcp-source: the same path rules as skill-source; the shipped mcp-claude-code loads', async () => {
+    const src = (extra: object) => problemsOf(mod('w', 'mcp-source', { paths: [{ path: '~/.claude.json', dirEnv: 'CLAUDE_CONFIG_DIR' }], ...extra }));
+    expect(await src({})).toEqual([]);
+    expect(await src({ paths: [] })).toEqual(['`w`: `paths` must be a list of 1 to 8 files.']);
+    expect(await src({ paths: [{ path: '../x.json' }] })).toHaveLength(1);
+    expect(await src({ main: 'x.js' })).toHaveLength(1);
+    const real = fileURLToPath(new URL('../src/mods/', import.meta.url));
+    const { mods, dispose } = await loadMods({ bundledDir: real, userDir: h.modsDir, home: h.home, disabled: new Set(), trusted: () => false, env: {} });
+    try {
+      expect(find(mods, 'mcp-claude-code')).toMatchObject({ kind: 'mcp-source', trusted: true, problems: [] });
     } finally {
       dispose();
     }

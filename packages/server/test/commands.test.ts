@@ -1,5 +1,5 @@
 // The command runner for `run` steps and `cmd` passes atoms (plan 15b 2.4).
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,4 +53,37 @@ describe('runCommand', () => {
     expect(r.exitCode).not.toBe(0);
     expect(r.stdout).toContain('timed out');
   });
+  it('input reaches the command stdin', async () => {
+    fs.writeFileSync(path.join(dir, 'stdin.mjs'), 'let s = ""; process.stdin.on("data", (d) => (s += d)); process.stdin.on("end", () => console.log("in:" + s));');
+    const r = await runCommand(`${node} stdin.mjs`, { cwd: dir, input: '{"a":1}' });
+    expect(r.stdout.trim()).toBe('in:{"a":1}');
+  });
+
+  it('without input the command sees stdin end at once', async () => {
+    const r = await runCommand(`${node} stdin.mjs`, { cwd: dir, timeoutMs: 20_000 });
+    expect(r.stdout.trim()).toBe('in:');
+  });
+
+  it('apart keeps stdout and stderr apart', async () => {
+    const r = await runCommand(`${node} err.mjs`, { cwd: dir, apart: true });
+    expect(r.exitCode).toBe(3);
+    expect(r.stdout.trim()).toBe('out');
+    expect(r.stderr.trim()).toBe('boom');
+  });
+
+  it('Infinity sets no timer', async () => {
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const r = await runCommand(`${node} cwd.mjs`, { cwd: dir, timeoutMs: Infinity });
+      expect(r.exitCode).toBe(0);
+      expect(spy.mock.calls.some((c) => c[1] === Infinity)).toBe(false);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('Infinity is not a 10 minute default: a stop still ends a hanging command', async () => {
+    const ac = new AbortController();
+    const p = runCommand(`${node} hang.mjs`, { cwd: dir, timeoutMs: Infinity, signal: ac.signal });
+    setTimeout(() => ac.abort(), 1500);
+    expect((await p).exitCode).not.toBe(0);
+  }, 20_000);
 });

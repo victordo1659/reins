@@ -28,8 +28,10 @@ import {
   capWords as moneyWords, checkTasks, contextOf, costLine, findPlaybooks, notSavedWords, playbookFile, playbookFor, playbookLookup, playbooksLine, saveCheck, skillListWords, skillsLine, unknownSkillWords, usableSkills, type Playbook,
 } from './agent-tools.js';
 import { readSkill, type Skill } from './skills.js';
+import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
+import type { createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
-import type { HostConfig } from './mods/types.js';
+import type { EngineHost, HostConfig } from './mods/types.js';
 import type { AutoLane } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
@@ -58,6 +60,9 @@ export type MakeEngine = (o: {
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
+  /** W24 hooks (the engine's `EngineHost.preTool` and `postTool`). None: no hook mod is installed. */
+  preTool?: NonNullable<EngineHost['preTool']>;
+  postTool?: NonNullable<EngineHost['postTool']>;
 }) => Engine;
 /** The provider's view of a model, for a switch: whether its list has it, its label, and the cost estimate of switching to it at `used` tokens. */
 export type DescribeModel = (engine: string, model: string, used: number | undefined) =>
@@ -88,6 +93,10 @@ export interface SessionDeps {
   agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
   /** Memory (W3). None: no memory. */
   memory?: SessionMemory;
+  /** W24 MCP servers: the pool's members a chat uses (the server starts the pool, keys it and syncs it with the mods). `release(cwd)` is told when a chat closes (the server stops the folder's servers only when no chat is left in it). None: no MCP tools. */
+  mcp?: Pick<ReturnType<typeof createMcpPool>, 'open' | 'ready' | 'starting' | 'call' | 'release'>;
+  /** W24 hooks: the enabled, trusted hooks in order (mod `order`, then list order), read at each use so a reload counts. None: no hooks. */
+  hooks?: () => Hook[];
   /** W6 automatic memory: told when a job ends; nothing awaits it. None: no automatic memory. */
   auto?: Pick<AutoLane, 'idle'>;
   /** W5 restore points and the check after a job. None: no point, no check, no card. */
@@ -265,6 +274,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // Counts the engines opened: a reply after a compaction on a NEW engine already holds the compaction's cost (its base is the old stored total).
   let opened = 0;
   let memFresh = true;
+  // The first engine open of this chat said `startup` to the SessionStart hooks; every later one says `resume`.
+  let engineStarted = false;
   const memTurns = new Set<AbortController>();
   // A model switch no reply has proved yet: where to go back to (model, provider, reasoning) if the first reply fails.
   let pendingSwitch: { from: string | undefined; to: string; fromEngine: string; fromEffort: string | undefined } | undefined;
@@ -307,6 +318,37 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
   };
   const memAbort = () => { for (const c of memTurns) c.abort(); };
+  /** A wait that ends on every stop path, like a memory wait: its own signal, kept in `memTurns` while it runs. */
+  const stoppable = async <T>(f: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const ac = new AbortController();
+    memTurns.add(ac);
+    try { return await f(ac.signal); } finally { memTurns.delete(ac); }
+  };
+  // W24 hooks. The Stop hook is nobody's wait: it runs on a signal that close and shutdown abort.
+  const bgHooks = new AbortController();
+  /**
+   * Runs the hooks of one event, or returns undefined at once when none match (a chat with no hook awaits nothing). `signal`: the engine's, for the tool
+   * events; none: a wait of its own that every stop path aborts. A failure that does not block is a note row; `stopped` tells a Stop ended the wait.
+   */
+  const hookRun = (event: HookCall['event'], o: Pick<HookCall, 'tool' | 'input' | 'output' | 'prompt' | 'source'> = {}, signal?: AbortSignal): Promise<HookAnswer & { stopped: boolean }> | undefined => {
+    const list = deps.hooks?.().filter((h) => matches(h, event, o.tool));
+    if (!list?.length) return undefined;
+    const ac = signal ? undefined : new AbortController();
+    if (ac) memTurns.add(ac);
+    const used = signal ?? ac!.signal;
+    return runHooks(list, { event, sessionId: id, cwd, env: deps.env ?? (() => process.env), redactAll: (t) => (deps.redactor ? deps.redactor.redact(t) : t), signal: used, ...o })
+      .then((a) => { for (const text of a.notes) log('note', { text }, runId); return { ...a, stopped: used.aborted }; })
+      .finally(() => { if (ac) memTurns.delete(ac); });
+  };
+  /** What the engine calls at its tool checkpoints: a reason blocks the call (before) or is added to the result (after). */
+  const hookMembers = (): Pick<Parameters<MakeEngine>[0], 'preTool' | 'postTool'> => (deps.hooks ? {
+    preTool: async (tool, input, _id, signal) => (await hookRun('PreToolUse', { tool, input }, signal))?.block,
+    postTool: async (tool, input, output, signal) => {
+      const a = await hookRun('PostToolUse', { tool, input, output }, signal);
+      const words = a?.block ?? a?.context;
+      return words ? tag(a!.by ?? '', words) : undefined;
+    },
+  } : {});
   /** The plain line of a tool call, for its row: { plain }, or nothing when there are no words. */
   const plainOf = (provider: string, e: EngineEvent): { plain?: string } => (e.type === 'tool_call' && deps.toolWords ? { plain: deps.toolWords(provider, e.tool, e.input).text } : {});
   if (fresh) log('session_created', row);
@@ -407,15 +449,36 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
-      ...(deps.memory ? { hostConfig: async (host: string) => {
-        const c = await deps.memory!.hostConfig(host, cwd);
-        hosted = new Set((c?.tools ?? []).map((t) => t.name));
-        return c;
-      } } : {}),
+      ...(deps.memory || deps.mcp ? { hostConfig: hostTools } : {}),
+      ...hookMembers(),
     }));
   };
   // The backend tools the loop gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
   let hosted = new Set<string>();
+  // The MCP servers' tools of the same config: asked like any tool that acts (`agentApprove`), called through the pool (`callMcp`). Never filled from a name prefix.
+  let mcpTools = new Set<string>();
+  /** The tools the loop gets from the host at each turn: the memory backend's, then the MCP servers'. Each side has its own catch, so one that fails never drops the other. */
+  async function hostTools(host: string): Promise<HostConfig | undefined> {
+    let cfg: HostConfig | undefined;
+    if (deps.memory) {
+      try { cfg = await deps.memory.hostConfig(host, cwd); } catch { /* the memory side is down: the MCP tools still go */ }
+      hosted = new Set((cfg?.tools ?? []).map((t) => t.name));
+    }
+    let mcp: Awaited<ReturnType<NonNullable<SessionDeps['mcp']>['ready']>>['tools'] = [];
+    if (deps.mcp) {
+      try {
+        // A Stop ends this wait with the servers that are ready; the notes (a missing key, a failed start) go in the chat at each turn.
+        const found = await stoppable((signal) => {
+          for (const label of deps.mcp!.starting(cwd)) log('note', { text: `Waiting for MCP server ${label} to start.` }, runId);
+          return deps.mcp!.ready(cwd, signal);
+        });
+        for (const text of found.notes) log('note', { text }, runId);
+        mcp = found.tools;
+      } catch { /* the MCP side is down: the memory tools still go */ }
+      mcpTools = new Set(mcp.map((t) => t.name));
+    }
+    return mcp.length ? { ...cfg, tools: [...(cfg?.tools ?? []), ...mcp.map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema }))] } : cfg;
+  }
 
   function retire(s: EngineSession) {
     const closing = s.close().catch(() => {});
@@ -652,7 +715,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     baseUnknown = base === undefined;
     // A chat's own engine gets the guidance and the tools; a parallel task's never does (a task does not fan out again).
     const tools = deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
-    const guidance = tools ? [tools.guidance(store.getSession(id)!.engine), playbooksLine(tools.templates(), tools.workflows(cwd), chatLeft(), !!deps.safety?.check(cwd))].filter(Boolean).join('\n\n') : '';
+    // SessionStart hooks (W24): once per engine open, `startup` the first time and `resume` after (a model switch, a dropped engine); their text joins the guidance.
+    const startAnswer = hookRun('SessionStart', { source: engineStarted ? 'resume' : 'startup' });
+    engineStarted = true;
+    const startText = startAnswer ? (await startAnswer).context : undefined;
+    const guidance = [tools ? [tools.guidance(store.getSession(id)!.engine), playbooksLine(tools.templates(), tools.workflows(cwd), chatLeft(), !!deps.safety?.check(cwd))].filter(Boolean).join('\n\n') : '', startText].filter(Boolean).join('\n\n');
     // The memory files (W14): a chat and a task read them once, here; a task never moves old preferences and has no tool.
     const files = deps.memoryFiles;
     const fenced = !!deps.parallel?.fenced(id);
@@ -673,7 +740,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(skillLine ? { skills: skillLine } : {}),
       ...(block?.text ? { memory: block.text } : {}),
       // A chat's own tools: reins_memory only with the memory files, the other four only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
-      ...(tools || (!fenced && (files || deps.memory)) ? { onAgentTool: agentCall } : {}),
+      ...(tools || (!fenced && (files || deps.memory || deps.mcp)) ? { onAgentTool: agentCall } : {}),
       ...(agentSpecs.length ? { agentTools: agentSpecs } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
@@ -762,6 +829,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** Spec 5: starts the engine before the first message, with no turn and no question; a skip is no error, and a failed open is left for the message to show. */
   function warm(): Ack {
+    if (!closed && !closingP && !deps.parallel?.fenced(id)) deps.mcp?.open(cwd);   // the servers start as the chat opens, so the start overlaps the typing
     if (busy || closed || closingP || live || opening || deps.parallel?.fenced(id)) return OK;
     const provider = store.getSession(id)!.engine;
     if (deps.consent?.(provider)) return OK;
@@ -810,6 +878,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (ev.type === 'tool_call') deps.memory?.noteTool({ tool: ev.tool, ...(started !== undefined ? { agent: started } : {}), step: o.step, log: memLog });
       },
       beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
+      ...hookMembers(),
       // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them.
       ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
     });
@@ -921,6 +990,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       }
     }
     let sent = text;
+    // UserPromptSubmit hooks (W24), a plain turn only (a run's step has its own prompt): a block or a Stop sends nothing; their text goes before the message, below.
+    let hookText: string | undefined;
+    const submitted = run ? undefined : hookRun('UserPromptSubmit', { prompt: text });
+    if (submitted) {
+      const h = await submitted;
+      if (h.block !== undefined) log('note', { text: `The hook ${h.by} blocked this message: ${h.block}` }, runId);
+      if (h.stopped || stopping || run?.stopHeld || h.block !== undefined) {
+        notSent = true;
+        return pre ? handOver(s, pre, { text: '', events: [] }) : { text: '', events: [] };
+      }
+      hookText = h.context;
+    }
     if (deps.memory) {
       if (pre) memFresh = true;
       const fresh = memFresh;
@@ -948,6 +1029,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       sent = `${texts.map((t, i) => (t.error ? `The user attached the skill ${picked[i]!.name}, but it could not be read.` : `The user attached the skill ${picked[i]!.name}. Follow it for this message.\n\n${t.text}`)).join('\n\n---\n\n')}\n\n---\n\n${sent}`;
       for (const k of picked) log('note', { text: `Skill ${k.name} is attached to this message.` }, runId);
     }
+    if (hookText) sent = `${hookText}\n\n---\n\n${sent}`;
     // The reply is judged with the room that is really left: the compaction's cost is a debit until the Run has it.
     debit = pre?.cost ?? 0;
     let res: TurnResult;
@@ -1085,7 +1167,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // No cost on the row already says "not known"; the flag is for a cost that leaves some of the spend out (a priced compaction, an unknown reply).
     // A compression's text is the loop's own words ("Nothing to compress yet..."): the feed draws notes, not a turn's text.
     if (compact && res.text) log('note', { text: res.text });
-    if (!notSent) log('turn_ended', { text: res.text, cost: res.cost, ...(res.unknownCost && res.cost !== undefined ? { unknown: true } : {}) });
+    if (!notSent) {
+      log('turn_ended', { text: res.text, cost: res.cost, ...(res.unknownCost && res.cost !== undefined ? { unknown: true } : {}) });
+      void hookRun('Stop', {}, bgHooks.signal)?.catch(() => {});   // not awaited, and it cannot block (the owner's O1); a failure is a note row
+    }
     turnOk = true;
     return true;
   }
@@ -1541,6 +1626,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function agentApprove(r: ToolRequest): Promise<Decision> {
     const agent = r.agent!;
     if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_AGENT.slice(2) };
+    // An MCP tool can do what a shell can, and `--yes` allows only a short list: it is refused there. Otherwise it asks like any tool that acts (the code below).
+    if (ownFence && mcpTools.has(agent)) return { behavior: 'deny', message: DENY_CHAT.slice(2) };
     // A memory save never asks: it changes only the two memory files, the guards run in code, and the row it logs shows what it did. A playbook lookup only reads, so it never asks either.
     if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && agent !== 'reins_suggest_playbook' && agent !== 'reins_skill' && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
       const cost = costWords(agent, r.input);
@@ -1557,6 +1644,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (!approved.delete(name)) return NOT_APPROVED_WORDS;
     if (name === 'reins_memory') return callMemory(args);   // before the busy check: a playbook run holding the chat does not refuse it
     if (hosted.has(name)) return callBackend(name, args);   // the memory backend's tool: same, it never touches the chat
+    if (mcpTools.has(name)) return callMcp(name, args);   // an MCP server's tool: same, before the busy check
     if (name === 'reins_find_playbook') {   // before the busy check too: it only reads
       const q = (args as { query?: unknown } | null)?.query;
       return findPlaybooks(typeof q === 'string' ? q : '', { ...playbooks(), chatLeft: chatLeft(), hasCheck: !!deps.safety?.check(cwd) });
@@ -1627,6 +1715,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     memTurns.add(ac);
     try { return await deps.memory!.callTool(cwd, name, args, ac.signal); } finally { memTurns.delete(ac); }
   }
+
+  /** An MCP tool of `hostConfig`: through the pool's client. A Stop aborts the wait and the client tells the server to cancel; the process stays up for the other chats. A failure throws, and the engine reports it as the result. */
+  const callMcp = (name: string, args: unknown): Promise<string> =>
+    stoppable((signal) => deps.mcp!.call(cwd, name, args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, signal));
 
   /** The memory tool: the whole input is checked in code (a field next to `ops` is a refusal too), then one batch, then one memory row of what changed. */
   async function callMemory(args: unknown): Promise<string> {
@@ -1812,6 +1904,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   // While it runs, message, card, /run and /resume are 409, so no turn can start between the stop and the engine closing.
   async function endSession() {
+    bgHooks.abort();
     closeQuestions('the session was closed', 'switch');
     if (!busy) closeQuestions('the session was closed'); // an idle session's open gate must not outlive Clean
     if (busy) {
@@ -1832,6 +1925,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     log('closed', {});
     refresh();
     deps.memory?.release();
+    void deps.mcp?.release(cwd);
   }
   const close = () => (closingP ??= endSession().finally(() => { closingP = undefined; }));
 
@@ -1840,6 +1934,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // flight, is stopped first, or the run would go on with the next step.
   // ponytail: a RUN command in flight is waited for, as in /close; there is no cancel.
   async function shutdown() {
+    bgHooks.abort();
     if (busy) {
       stopping = true;
       memAbort();

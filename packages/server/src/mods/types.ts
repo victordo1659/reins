@@ -58,6 +58,13 @@ export interface EngineHost {
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   /** What the memory backend adds for this session (the tools the loop offers, 7.2). None: nothing. */
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
+  /**
+   * W24 hooks. Asked for each call that passed `prepare`, before the card; a reason blocks the call (the agent reads it as the result).
+   * None: no hook, no cost. Never throws into the engine; `signal` ends the wait on Stop.
+   */
+  preTool?: (tool: string, input: unknown, id: string | undefined, signal: AbortSignal) => Promise<string | undefined>;
+  /** W24 hooks. Asked after a call's result, before it is settled; a reason is added to the result. */
+  postTool?: (tool: string, input: unknown, output: string, signal: AbortSignal) => Promise<string | undefined>;
   /** Says one thing to the user in the chat (a login refreshed but not saved). None: nothing is said. */
   note?: (text: string) => void;
 }
@@ -380,6 +387,10 @@ export interface ModKind {
   requires?(raw: Record<string, unknown>): string[];
   /** The mod's registrations in core take effect when the server starts, not live (block, condition, card). */
   startOnly?: true;
+  /** The mod runs a command though its manifest has no `main`: its folder is hashed and needs trust like a code mod, and it is never imported. */
+  runs?: true;
+  /** The command lines and env names (never values) a `runs` mod would run, one line each, for the trust prompt and the Browse detail. */
+  trustLines?(manifest: Record<string, unknown>): string[];
 }
 
 export interface LoadOptions {

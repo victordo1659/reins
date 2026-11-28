@@ -425,3 +425,24 @@ Both kinds are data only (no `main`).
 A `command` mod lists the `/` commands of the chat box. Each is one of two things: a `call`, the session action it runs with a body (`{ "action": "compress" }`, or `{ "action": "settings", "body": { "model": "{arg}" } }`), or an `open`, the name of a view the app opens. Give `arg` (and `argRequired`) when the command takes text; `{arg}` in a body string is filled with it, and no other `{...}` is allowed. At most one command per mod may be marked `"playbook": true`: the saved playbooks copy its call. `commands-core` is the shipped list; add another mod to add commands. Which actions and views exist is checked when the list is built, so a command that names a missing one is left out and shown as a problem by `/help`.
 
 A `skill-source` mod says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). No other forms. Remove a source mod to stop looking there.
+
+## MCP servers and hooks (mcp-server, hook and mcp-source mods)
+
+These kinds are data (no `main`), but they run a command, so they need trust like a code mod. Reins hashes the whole mod folder, shows the command lines and variable names (never values), and runs nothing until you trust that hash. A changed file asks again. The folder is copied to `<home>/mod-cache/<hash>`; `{dir}` in a hook command is that copy. Reins ships none of them.
+
+An `mcp-server` mod names one `command`, run in the project folder with the user's environment (no keys) plus `env` (plain values only; one that looks like a key is refused). `keys` is a list of `{ "env": "NAME" }`: each value is kept in the key store as `<id>:<NAME>` and put in that variable for the server. `timeout` (seconds) and `tools` (the only tools to offer) are optional; with none, there is no timer and every tool is offered. `url` is refused: HTTP servers come in a later wave.
+
+```json
+{ "reins": 1, "id": "github", "kind": "mcp-server", "version": "1.0.0", "label": "GitHub", "order": 10,
+  "command": "npx -y @modelcontextprotocol/server-github",
+  "env": { "GITHUB_HOST": "github.com" }, "keys": [{ "env": "GITHUB_PERSONAL_ACCESS_TOKEN" }] }
+```
+
+A `hook` mod lists `hooks`, each with an `event` (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionStart`: Claude Code's names), an optional `matcher` (a regular expression on the whole tool name; `*`, empty or none means every tool), a `command`, and an optional `timeout` in seconds.
+
+```json
+{ "reins": 1, "id": "no-rm", "kind": "hook", "version": "1.0.0", "label": "No rm -rf", "order": 10,
+  "hooks": [{ "event": "PreToolUse", "matcher": "Bash|PowerShell", "command": "node {dir}/check.js" }] }
+```
+
+An `mcp-source` mod says which files of other tools list MCP servers (`mcp-claude-code`: `~/.claude.json`). They are offered on Browse and Add copies one into `<home>/mods`. The path rules are those of `skill-source`.

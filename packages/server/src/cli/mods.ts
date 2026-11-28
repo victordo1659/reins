@@ -1,9 +1,21 @@
 import type { CliCommand } from '../cli-command.js';
 import { connect } from '../cli-host.js';
 
-interface Card { id: string; kind: string; label: string; description?: string; installed: boolean; requires?: string[] }
+interface Card { id: string; kind: string; label: string; description?: string; installed: boolean; requires?: string[]; status?: { text: string } }
 
-const lineOf = (m: Card) => [m.id, m.kind, m.label, m.installed ? 'installed' : 'available', m.requires?.length ? `needs ${m.requires.join(',')}` : '', m.description ?? ''].filter(Boolean).join('  ');
+const lineOf = (m: Card) => [m.id, m.kind, m.label, m.installed ? 'installed' : 'available', m.status?.text ?? '', m.requires?.length ? `needs ${m.requires.join(',')}` : '', m.description ?? ''].filter(Boolean).join('  ');
+
+/** The words after `<id>` (and the event) with each `--name value` in `named` taken out: a command's own `--x` words stay in the command line. */
+function split(words: string[], named: string[]) {
+  const rest: string[] = [];
+  const got: Record<string, string[]> = {};
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (named.includes(w)) (got[w] ??= []).push(words[++i] ?? '');
+    else rest.push(w);
+  }
+  return { rest, got };
+}
 const hit = (m: Card, text: string) => [m.id, m.label, m.description ?? ''].some((s) => s.toLowerCase().includes(text.toLowerCase()));
 
 export const command: CliCommand = {
@@ -12,10 +24,37 @@ export const command: CliCommand = {
     '  reins mods [search] [text]      (installed and available mods; text finds a word in id, label or description)',
     '  reins mods add <id> [<id>...]   (add: installs what it needs first)',
     '  reins mods remove <id>',
+    '  reins mods add-mcp <id> [--key-from <VAR>]... <command line>   (an MCP server; each --key-from copies that variable into the key store)',
+    '  reins mods add-hook <id> <event> [--match <regex>] <command line>   (a hook; events: PreToolUse, PostToolUse, UserPromptSubmit, Stop, SessionStart)',
   ],
   order: 60,
   async run(c) {
     const [word, ...rest] = c.pos;
+    if (word === 'add-mcp' || word === 'add-hook') {
+      // c.pos and c.flags would eat a `--x` that belongs to the command line, so read the words from argv
+      const mcp = word === 'add-mcp';
+      const { rest: w, got } = split(c.argv.slice(c.argv.indexOf(word) + 1), mcp ? ['--key-from'] : ['--match']);
+      const [id, event] = mcp ? [w[0], undefined] : [w[0], w[1]];
+      const command = w.slice(mcp ? 1 : 2).join(' ');
+      if (!id || !command || (!mcp && !event)) return c.usage();
+      const keys: Array<{ env: string; value: string }> = [];
+      for (const v of got['--key-from'] ?? []) {
+        const value = c.io.env[v];
+        if (!value) { c.err(`${v} is not set in this shell, so there is no key to copy.`); return 1; }
+        keys.push({ env: v, value });
+      }
+      const host = await connect(c, { start: true });
+      if (host === 'dead' || host === 'none') return 1;
+      try {
+        const body = mcp ? { id, command, ...(keys.length ? { keys } : {}) } : { id, event, command, ...(got['--match'] ? { matcher: got['--match'][0] } : {}) };
+        const r = await host.call<{ error?: string }>('POST', mcp ? '/api/mods/mcp' : '/api/mods/hook', body);
+        if (r.status !== 200) { c.err(r.json?.error ?? `Reins answered ${r.status}.`); return 1; }
+        c.out(`${id}  added`);
+        return 0;
+      } finally {
+        await host.release();
+      }
+    }
     const add = word === 'add';
     if ((add || word === 'remove') && (rest.length === 0 || (!add && rest.length > 1))) return c.usage();
     const host = await connect(c, { start: true });

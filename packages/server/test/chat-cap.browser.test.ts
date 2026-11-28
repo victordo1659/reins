@@ -66,9 +66,9 @@ describe.skipIf(skip)('the per-chat limit in the app (W12)', () => {
 
     // turn 1 spends $0.40 of the $0.30 limit; message 2 is held and the card asks
     expect((await post(`/api/sessions/${id}/message`, { text: 'one' })).status).toBe(200);
-    await vi.waitFor(() => expect(store.readLog(id).filter((r) => r.type === 'turn_ended')).toHaveLength(1));
+    await vi.waitFor(() => expect(store.readLog(id).filter((r) => r.type === 'turn_ended')).toHaveLength(1), { timeout: W });
     // a message sent before the chat is idle again becomes a queued steer, not a new reply
-    await vi.waitFor(() => expect(store.readLog(id).filter((r) => r.type === 'status').at(-1)?.data).toMatchObject({ status: 'idle' }));
+    await vi.waitFor(() => expect(store.readLog(id).filter((r) => r.type === 'status').at(-1)?.data).toMatchObject({ status: 'idle' }), { timeout: W });
     expect((await post(`/api/sessions/${id}/message`, { text: 'two' })).status).toBe(200);
     const card = page.locator('section.qcard.usd');
     await card.waitFor();
@@ -78,7 +78,7 @@ describe.skipIf(skip)('the per-chat limit in the app (W12)', () => {
     // Allow $1 more: the turn goes on
     await card.getByRole('textbox', { name: 'Allow: more USD' }).fill('1');
     await card.getByRole('button', { name: 'Allow', exact: true }).click();
-    await vi.waitFor(() => expect(store.readLog(id).filter((r) => r.type === 'turn_ended')).toHaveLength(2));
+    await vi.waitFor(() => expect(store.readLog(id).filter((r) => r.type === 'turn_ended')).toHaveLength(2), { timeout: W });
     expect(engine.turns).toHaveLength(2);
     await page.getByText('answered: allow $1').waitFor();
 

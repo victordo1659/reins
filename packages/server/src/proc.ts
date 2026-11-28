@@ -4,11 +4,13 @@ import path from 'node:path';
 
 // On Windows a hard kill of the server ends its direct children and leaves their children (measured, M9 spec 3). So the shell is not a direct child: a detached
 // holder starts it and sits on a pipe from the server. The pipe closing means the server is gone, however it died; the holder ends the tree it still owns.
+// The pipe is fd 3, so the command keeps the holder's stdin, stdout and stderr: the server's own pipes to the command (an MCP server speaks over them).
 // argv: the command. No pid is stored, so none can be reused.
 export const HOLDER = `
 const { spawn, spawnSync } = require('child_process');
+const net = require('net');
 const path = require('path');
-const c = spawn(process.argv[1], { shell: true, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'] });
+const c = spawn(process.argv[1], { shell: true, windowsHide: true, stdio: 'inherit' });
 const end = () => {
   const sys = path.win32.join(process.env.SystemRoot ?? 'C:\\\\Windows', 'System32');
   if (process.platform === 'win32') spawnSync(path.win32.join(sys, 'taskkill.exe'), ['/pid', String(c.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, cwd: sys });
@@ -16,9 +18,19 @@ const end = () => {
   process.exit(1);
 };
 c.on('exit', (code) => process.exit(code ?? 1));
-process.stdin.on('end', end).on('error', end).resume();
+new net.Socket({ fd: 3, readable: true }).on('end', end).on('close', end).on('error', end).resume();
 `;
 
+/**
+ * Runs a command line under the holder, in the folder. The child's stdin, stdout and stderr are the command's own; `link` is the life link:
+ * ending or destroying it makes the holder end the command's tree (the server dying does the same). Spawn errors arrive on `child`.
+ */
+export function spawnHeld(cmd: string, o: { cwd: string; env?: NodeJS.ProcessEnv }) {
+  const child = spawn(process.execPath, ['-e', HOLDER, '--', cmd], { cwd: o.cwd, ...(o.env ? { env: o.env } : {}), windowsHide: true, detached: true, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+  const link = child.stdio[3] as import('node:stream').Duplex;
+  link.on('error', () => {});
+  return { child: child as ChildProcessWithoutNullStreams, link };
+}
 /**
  * Kill a process and everything it started. On Windows a plain kill leaves the children
  * running (Phase 0 P0.5b), so use taskkill /T. Elsewhere the child was spawned detached,

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { until } from './helpers.js';
+import { alive as aliveHelper, until } from './helpers.js';
 import { loopTmp } from './loop-harness.js';
 
 const spawned = vi.hoisted(() => [] as Array<{ command: string; args: string[]; opts: { detached?: boolean; stdio?: unknown[] } }>);
@@ -21,7 +21,7 @@ vi.mock('node:child_process', async (orig) => {
 });
 
 const { runCommand } = await import('../src/commands.js');
-const { HOLDER } = await import('../src/proc.js');
+const { HOLDER, spawnHeld } = await import('../src/proc.js');
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -42,11 +42,11 @@ function fixture() {
   const waitPid = async () => { await until(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').length > 0, 20_000); return pid(); };
   return { dir, cmd, waitPid };
 }
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const alive = aliveHelper;
 
 /** A server stand-in: it starts the holder exactly as runCommand does, then is killed hard. */
 async function hardKill(cmd: string, waitPid: () => Promise<number>) {
-  const script = `const { spawn } = require('child_process'); const c = spawn(process.execPath, ['-e', ${JSON.stringify(HOLDER)}, '--', ${JSON.stringify(cmd)}], { detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); c.stdin.on('error', () => {}); setInterval(() => {}, 1000);`;
+  const script = `const { spawn } = require('child_process'); const c = spawn(process.execPath, ['-e', ${JSON.stringify(HOLDER)}, '--', ${JSON.stringify(cmd)}], { detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }); c.stdin.on('error', () => {}); setInterval(() => {}, 1000);`;
   const fake = spawn(process.execPath, ['-e', script], { stdio: 'ignore', windowsHide: true });
   const pid = await waitPid();
   expect(alive(pid)).toBe(true);
@@ -109,5 +109,43 @@ describe('the holder', () => {
     const r = await runCommand('--version', { cwd: process.cwd() });
     expect(r.exitCode).not.toBe(0);
     expect(r.stdout).not.toContain(process.version);
+  });
+  it('spawnHeld: the command reads stdin and writes stdout through the holder', async () => {
+    const dir = loopTmp('held-io-');
+    dirs.push(dir);
+    const echo = path.join(dir, 'echo.mjs');
+    fs.writeFileSync(echo, 'process.stdin.setEncoding("utf8"); let s = ""; process.stdin.on("data", (d) => (s += d)); process.stdin.on("end", () => console.log("got:" + s));');
+    const h = spawnHeld(`"${process.execPath}" "${echo}"`, { cwd: dir, env: process.env });
+    let out = '';
+    h.child.stdout.on('data', (d) => (out += d));
+    h.child.stdin.end('hello');
+    await new Promise((r) => h.child.on('close', r));
+    expect(out.trim()).toBe('got:hello');
+  }, 30_000);
+
+  // The life link is fd 3, not stdin: stdin belongs to the command (the MCP pipes). Closing the link ends the tree, grandchild too.
+  it('spawnHeld: the life link closed ends the command and its grandchild', async () => {
+    const dir = loopTmp('held-link-');
+    dirs.push(dir);
+    const pidFile = path.join(dir, 'pid.txt');
+    const grand = path.join(dir, 'grand.mjs');
+    fs.writeFileSync(grand, 'import fs from "node:fs"; fs.writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);');
+    const mid = path.join(dir, 'mid.mjs');
+    fs.writeFileSync(mid, 'import { spawn } from "node:child_process"; spawn(process.execPath, [process.argv[2], process.argv[3]], { stdio: "ignore" }); setInterval(() => {}, 1000);');
+    const h = spawnHeld(`"${process.execPath}" "${mid}" "${grand}" "${pidFile}"`, { cwd: dir, env: process.env });
+    await until(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').length > 0, 20_000);
+    const gpid = Number(fs.readFileSync(pidFile, 'utf8'));
+    expect(alive(gpid)).toBe(true);
+    expect(alive(h.child.pid!)).toBe(true);
+    h.link.destroy();
+    await until(() => !alive(gpid) && !alive(h.child.pid!), 10_000);
+  }, 40_000);
+
+  it('a command path holding a space runs', async () => {
+    const dir = loopTmp('held space ');
+    dirs.push(dir);
+    fs.writeFileSync(path.join(dir, 'a b.mjs'), 'console.log("spaced");');
+    const r = await runCommand(`"${process.execPath}" "${path.join(dir, 'a b.mjs')}"`, { cwd: dir });
+    expect(r.stdout.trim()).toBe('spaced');
   });
 });
