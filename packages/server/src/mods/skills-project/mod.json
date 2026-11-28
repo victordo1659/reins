@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "skills-project",
+  "kind": "skill-source",
+  "version": "1.0.0",
+  "label": "This project",
+  "description": "Skills the project keeps in .agents/skills and .claude/skills; the agent reads them like AGENTS.md",
+  "order": 10,
+  "read": true,
+  "paths": [{ "path": ".agents/skills" }, { "path": ".claude/skills" }]
+}

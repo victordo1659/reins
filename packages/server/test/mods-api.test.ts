@@ -43,6 +43,7 @@ const worlds: World[] = [];
 const closers: Array<() => unknown> = [];
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const f of closers.splice(0).reverse()) await f();
   for (const w of worlds.splice(0)) {
     await w.srv.close();
@@ -54,6 +55,9 @@ afterEach(async () => {
 
 async function boot(o: { catalog?: boolean; prep?: (dir: string) => void; bundledDir?: string } = {}): Promise<World> {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-modsapi-')));
+  // `~` is the temp folder, so the skill folders of other apps (Browse) are the test's own, never this machine's.
+  vi.stubEnv('USERPROFILE', root);
+  vi.stubEnv('HOME', root);
   const dir = path.join(root, '.reins');
   const catalogDir = path.join(root, 'catalog');
   const proj = path.join(root, 'proj');
@@ -133,7 +137,7 @@ describe('GET /api/mods', () => {
   it('kinds lists every registered kind with a plain label', async () => {
     const w = await boot();
     const { kinds } = await w.list();
-    expect(kinds.map((k) => k.id)).toEqual(kindsInOrder().map((k) => k.id));
+    expect(kinds.map((k) => k.id)).toEqual([...kindsInOrder().map((k) => k.id), 'skill']);
     for (const k of kinds) {
       expect(typeof k.label).toBe('string');
       expect(k.label).not.toBe('');
@@ -843,5 +847,78 @@ describe('no kind label map in the app', () => {
     expect(files.length).toBeGreaterThan(10);
     const hits = files.flatMap((f) => quoted(labels, fs.readFileSync(f, 'utf8')).map((l) => `${path.basename(f)}: ${l}`));
     expect(hits).toEqual([]);
+  });
+});
+
+describe('skills in the store list', () => {
+  const skillDir = (base: string, name: string, desc = 'Write release notes') => {
+    const d = path.join(base, name);
+    fs.mkdirSync(path.join(d, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'SKILL.md'), `---\nname: ${name}\ndescription: ${desc}\n---\nBody.\n`);
+    fs.writeFileSync(path.join(d, 'scripts', 'run.sh'), 'echo hi\n');
+    return d;
+  };
+  const rows = (j: any) => (j.mods as Array<Record<string, any>>).filter((m) => m.kind === 'skill');
+  const claude = (w: World) => path.join(w.root, '.claude', 'skills');
+
+  it('the list has the skill rows of the home and the kind; ?cwd= adds the project ones', async () => {
+    const w = await boot();
+    skillDir(path.join(w.dir, 'skills'), 'mine');
+    skillDir(path.join(w.proj, '.agents', 'skills'), 'theirs');
+    const plain = (await w.call('GET', '/api/mods')).json;
+    expect(rows(plain).map((m) => m.id)).toEqual(['skill:mine']);
+    expect(rows(plain)[0]).toMatchObject({ kind: 'skill', label: 'mine', description: 'Write release notes', installed: true, from: 'Yours' });
+    expect(plain.kinds.find((k: { id: string }) => k.id === 'skill')).toMatchObject({ label: 'Skills' });
+    const scoped = (await w.call('GET', `/api/mods?cwd=${encodeURIComponent(w.proj)}`)).json;
+    expect(rows(scoped).map((m) => m.id).sort()).toEqual(['skill:mine', 'skill:theirs']);
+    expect(rows(scoped).find((m) => m.id === 'skill:theirs')).toMatchObject({ from: 'From this project', note: 'Part of this project. Delete its folder in the project to remove it.' });
+  });
+
+  it('a project skill hidden by a home one says so', async () => {
+    const w = await boot();
+    skillDir(path.join(w.dir, 'skills'), 'same');
+    skillDir(path.join(w.proj, '.agents', 'skills'), 'same');
+    const list = rows((await w.call('GET', `/api/mods?cwd=${encodeURIComponent(w.proj)}`)).json);
+    expect(list.filter((m) => m.note === 'Hidden by your skill of the same name.')).toHaveLength(1);
+  });
+
+  it('Browse lists the skills of other apps, not installed', async () => {
+    const w = await boot();
+    skillDir(claude(w), 'from-claude');
+    const j = (await w.call('GET', '/api/mods')).json;
+    expect(rows(j)).toEqual([]);
+    expect(j.chooser.find((c: { id: string }) => c.id === 'skill:from-claude')).toMatchObject({ kind: 'skill', installed: false, from: 'From Claude Code' });
+  });
+
+  it('install copies a Browse skill into the home; a linked one copies its target; a taken name is refused', async () => {
+    const w = await boot();
+    skillDir(claude(w), 'plain-one');
+    const target = skillDir(path.join(w.root, 'elsewhere'), 'linked-one');
+    fs.symlinkSync(target, path.join(claude(w), 'linked-one'), 'junction');
+    const r = await w.call('POST', '/api/mods/install', { body: { ids: ['skill:plain-one', 'skill:linked-one'] } });
+    expect(r.status).toBe(200);
+    expect(r.json.results).toEqual([{ id: 'skill:plain-one', ok: true }, { id: 'skill:linked-one', ok: true }]);
+    const mine = path.join(w.dir, 'skills', 'linked-one');
+    expect(fs.lstatSync(mine).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(path.join(mine, 'scripts', 'run.sh'), 'utf8')).toBe('echo hi\n');
+    expect(rows((await w.call('GET', '/api/mods')).json).map((m) => m.id).sort()).toEqual(['skill:linked-one', 'skill:plain-one']);
+    const again = await w.call('POST', '/api/mods/install', { body: { ids: ['skill:plain-one', 'skill:nope'] } });
+    expect(again.json.results[0]).toMatchObject({ ok: false, error: 'You already have a skill named plain-one.' });
+    expect(again.json.results[1]).toMatchObject({ ok: false });
+    expect(fs.existsSync(target)).toBe(true);
+  });
+
+  it('DELETE removes Reins\' copy only; a project skill cannot be removed; an unknown one is 404', async () => {
+    const w = await boot();
+    const copy = skillDir(path.join(w.dir, 'skills'), 'mine');
+    skillDir(path.join(w.proj, '.agents', 'skills'), 'theirs');
+    const mine = await w.call('DELETE', '/api/mods/skill:mine');
+    expect(mine.status).toBe(200);
+    expect(fs.existsSync(copy)).toBe(false);
+    const theirs = await w.call('DELETE', `/api/mods/skill:theirs?cwd=${encodeURIComponent(w.proj)}`);
+    expect(theirs.status).toBe(409);
+    expect(theirs.json.error).toBe('Part of this project. Delete its folder in the project to remove it.');
+    expect(fs.existsSync(path.join(w.proj, '.agents', 'skills', 'theirs'))).toBe(true);
+    expect((await w.call('DELETE', '/api/mods/skill:nope')).status).toBe(404);
   });
 });

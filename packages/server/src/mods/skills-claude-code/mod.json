@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "skills-claude-code",
+  "kind": "skill-source",
+  "version": "1.0.0",
+  "label": "Claude Code",
+  "description": "Skills from Claude Code's folder, offered on Browse; Add copies one into Reins",
+  "order": 20,
+  "read": false,
+  "paths": [{ "path": "~/.claude/skills", "dirEnv": "CLAUDE_CONFIG_DIR" }]
+}

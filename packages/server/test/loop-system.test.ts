@@ -229,3 +229,37 @@ describe('backend tools from hostConfig', () => {
     }
   });
 });
+
+describe('systemPrompt: the skills line', () => {
+  const base = { workRules: 'R', guidance: ['G'], instructions: [{ name: 'AGENTS.md', text: 'Use tabs.' }] };
+  it('comes after the project files and before the memory', () => {
+    const { system } = systemPrompt(parts({ ...base, skills: 'SKILLS-LINE', memory: 'M-TEXT' }));
+    const at = ['[AGENTS.md ends]', 'SKILLS-LINE', 'M-TEXT'].map((s) => system.indexOf(s));
+    expect(at.every((n) => n >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+  it('a memory change leaves the prompt up to the skills line as it was', () => {
+    const a = systemPrompt(parts({ ...base, skills: 'SKILLS-LINE', memory: 'M-ONE' })).system;
+    const b = systemPrompt(parts({ ...base, skills: 'SKILLS-LINE', memory: 'M-TWO, longer' })).system;
+    const upTo = (s: string) => s.slice(0, s.indexOf('SKILLS-LINE') + 'SKILLS-LINE'.length);
+    expect(upTo(a)).toBe(upTo(b));
+    expect(a).not.toBe(b);
+  });
+  it('none: no line', () => {
+    expect(systemPrompt(parts({ ...base })).system).toBe(systemPrompt(parts({ ...base, skills: '' })).system);
+  });
+});
+
+describe('the skills line reaches the prompt through open', () => {
+  it('open({ skills }) puts the line in the system prompt, before the memory', async () => {
+    const r = await rig('anthropic-messages', {});
+    try {
+      r.push({ text: 'hi' });
+      const s = await r.open({ cwd: loopTmp('reins-sk-'), policy: () => ({ mode: 'write', guards: [], allowShell: true }), skills: 'SKILLS-LINE', memory: 'M-TEXT' });
+      await s.turn('go');
+      const sys = JSON.stringify(r.fake.requests[0]!.body.system);
+      expect(sys).toContain('SKILLS-LINE');
+      expect(sys.indexOf('SKILLS-LINE')).toBeLessThan(sys.indexOf('M-TEXT'));
+    } finally { await r.cleanup(); }
+  });
+});

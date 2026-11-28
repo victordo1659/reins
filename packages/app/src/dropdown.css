@@ -23,3 +23,5 @@
 .dd.sx-pill .dd-btn { min-height: 0; padding: 0 6px; border-radius: 4px; font-size: 12px; line-height: 1.5; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line2); border: 0; }
 .dd.sx-pill { max-width: min(100%, 32ch); }
 .sx-loose .dd { pointer-events: none; }
+.dd-group { white-space: nowrap; }
+.chat-picked { white-space: nowrap; }

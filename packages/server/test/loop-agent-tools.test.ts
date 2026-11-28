@@ -164,3 +164,17 @@ describe('the done check: a wire that may call only the tools it was offered', (
     expect(results).toEqual(['HOST ANSWER']);
   });
 });
+
+describe('reins_skill in the loop', () => {
+  const SKILL = AGENT_TOOL_SPECS.find((t) => t.name === 'reins_skill')!;
+  it('the request lists it with an optional name and file, and a call reaches onAgentTool with them', async () => {
+    const ran: unknown[] = [];
+    const { r, answer } = await run('reins_skill', { name: 'release-notes', file: 'extra.md' }, {
+      agentTools: [SKILL], onApprove: ALLOW, onAgentTool: async (n, a) => { ran.push([n, a]); return 'SKILL TEXT'; },
+    });
+    expect(listed(r.fake.requests[0]!.body)).toContainEqual({ name: 'reins_skill', schema: SKILL.schema });
+    expect(ran).toEqual([['reins_skill', { name: 'release-notes', file: 'extra.md' }]]);
+    expect(answer).toBe('SKILL TEXT');
+    expect((SKILL.schema as { required: string[] }).required).toEqual([]);
+  });
+});

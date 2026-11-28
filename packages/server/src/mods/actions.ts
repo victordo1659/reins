@@ -10,6 +10,7 @@ import { MIN_SECRET, clearKey, envGet, keyStatus, readSecrets, secretsFile, setK
 import { ConsentNeeded, ProviderChanged, ProviderError } from '../send.js';
 import { readBounded } from '../loop/bounded.js';
 import { classify, WORDS } from '../loop/retry.js';
+import { findSkills, SKILL_NAME, type Skill, type SkillSource } from '../skills.js';
 import { modelIdsFrom } from '../loop/wire-util.js';
 import { cleanIds } from '../live-models.js';
 import { cap, kindOf, kindsInOrder, show } from './kinds.js';
@@ -414,10 +415,86 @@ function chooser(env: ModEnv) {
   });
 }
 
-export function listMods(env: ModEnv): Reply {
+// ---- skills (W23 2.7): `skill:<name>` ids in the same list, Add and Remove
+
+const SKILL_GLYPH = 'M4 5a2 2 0 0 1 2-2h12v15H6a2 2 0 0 0-2 2zM4 20a2 2 0 0 0 2 2h12';
+const PROJECT_WORDS = 'Part of this project. Delete its folder in the project to remove it.';
+
+/** The `skill-source` mods that are on, as `findSkills` reads them. */
+export function skillSourcesOf(mods: Mods): SkillSource[] {
+  return mods.mods.filter((m) => m.kind === 'skill-source' && m.enabled && isObj(m.manifest)).map((m) => {
+    const man = m.manifest as { label?: unknown; read?: unknown; paths?: unknown };
+    const paths = (Array.isArray(man.paths) ? man.paths : []).filter(isObj).map((p) => ({ path: String(p.path), ...(typeof p.dirEnv === 'string' ? { dirEnv: p.dirEnv } : {}) }));
+    return { id: m.id, ...(typeof man.label === 'string' ? { label: man.label } : {}), read: man.read === true, paths };
+  });
+}
+
+/** Every skill the store can show. With no `cwd` the project folders are left out (a relative path needs a project). */
+function skillsOf(env: ModEnv, cwd?: string | null): Skill[] {
+  const project = cwd !== undefined && cwd !== null && path.isAbsolute(cwd);
+  const sources = skillSourcesOf(env.mods).map((s) => (project ? s : { ...s, paths: s.paths.filter((p) => p.path.startsWith('~/')) }));
+  return findSkills({ home: env.home, cwd: project ? cwd : env.home, sources, env: env.env, browse: true });
+}
+
+function skillRows(env: ModEnv, cwd?: string | null) {
+  const labels = new Map(skillSourcesOf(env.mods).map((s) => [s.id, s.label ?? s.id]));
+  const row = (s: Skill, id: string) => ({
+    id, kind: 'skill', label: s.name, version: '', description: s.description, enabled: true, bundled: false, installed: s.read, source: s.read ? 'custom' : 'catalog',
+    from: s.source === 'home' ? 'Yours' : s.read ? 'From this project' : `From ${labels.get(s.source) ?? s.source}`,
+    problems: s.problem ? [s.problem] : [], requires: [] as string[],
+    ...(s.userOnly ? { userOnly: true } : {}),
+    ...(s.shadowedBy ? { note: 'Hidden by your skill of the same name.' } : s.source !== 'home' && s.read ? { note: PROJECT_WORDS } : {}),
+  });
+  const all = skillsOf(env, cwd);
+  return {
+    // A shadowed skill is listed, under an id of its own so the list keys stay unique; it has no Add or Remove.
+    mods: all.filter((s) => s.read).map((s) => row(s, s.shadowedBy ? `skill:${s.name}~${s.source}` : `skill:${s.name}`)),
+    chooser: all.filter((s) => !s.read && !s.shadowedBy && !s.problem).map((s) => row(s, `skill:${s.name}`)),
+  };
+}
+
+/** Add: copies the Browse skill (a link copies its target) into `<home>/skills/<name>`. Undefined when it went, else the words. */
+function installSkill(env: ModEnv, name: string): string | undefined {
+  if (!SKILL_NAME.test(name)) return 'is not a valid skill name.';
+  const all = skillsOf(env);
+  const target = path.join(env.home, 'skills', name);
+  if (all.some((s) => s.source === 'home' && s.name === name) || there(target)) return `You already have a skill named ${name}.`;
+  const from = all.find((s) => s.name === name && !s.read && !s.shadowedBy && !s.problem);
+  if (!from) return `There is no skill "${name}" to add.`;
+  const tmp = scratch(env.home, 'skill');
+  try {
+    fs.cpSync(from.dir, tmp, { recursive: true, dereference: true });
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.renameSync(tmp, target);
+  } catch {
+    quietRm(tmp);
+    return 'could not be copied. Nothing was changed.';
+  }
+  return undefined;
+}
+
+/** Remove: deletes Reins' own copy only. A project skill is the project's. */
+function removeSkill(env: ModEnv, name: string, cwd?: string | null): Promise<Reply> {
+  return serial(env.home, () => {
+    const all = skillsOf(env, cwd);
+    const mine = all.find((s) => s.source === 'home' && s.name === name);
+    if (mine) return removeReport(mine.dir) ? fail(409, `The skill ${name} could not be removed.`) : { status: 200, body: { ok: true, id: `skill:${name}` } };
+    if (all.some((s) => s.read && s.name === name)) return fail(409, PROJECT_WORDS);
+    return fail(404, `There is no skill "${cap(name, 40)}" of yours.`);
+  });
+}
+
+export function listMods(env: ModEnv, cwd?: string | null): Reply {
   // The welcome shows on a first run: the marker was never written (`POST /api/mods/first-run/done` writes it). No provider test here.
   const firstRun = !there(firstRunFile(env.home));
-  return { status: 200, body: { mods: env.mods.mods.map((m) => summary(env, m)), firstRun, chooser: chooser(env), problems: env.mods.problems, secretsPath: secretsFile(env.home), kinds: kindsInOrder().map((k) => ({ id: k.id, label: k.label, ...(k.glyph ? { glyph: k.glyph } : {}) })) } };
+  const skills = skillRows(env, cwd);
+  return {
+    status: 200,
+    body: {
+      mods: [...env.mods.mods.map((m) => summary(env, m)), ...skills.mods], firstRun, chooser: [...chooser(env), ...skills.chooser], problems: env.mods.problems, secretsPath: secretsFile(env.home),
+      kinds: [...kindsInOrder().map((k) => ({ id: k.id, label: k.label, ...(k.glyph ? { glyph: k.glyph } : {}) })), { id: 'skill', label: 'Skills', glyph: SKILL_GLYPH }],
+    },
+  };
 }
 
 // ---- GET /api/mods/:id/icon
@@ -501,6 +578,12 @@ export function installMods(env: ModEnv, ids: unknown): Promise<Reply> {
     }
     // 2. Each id, checked against what is loaded now.
     for (const id of wanted) {
+      if (id.startsWith('skill:')) {
+        const bad = installSkill(env, id.slice('skill:'.length));
+        if (bad) no(id, bad);
+        else results.push({ id, ok: true });
+        continue;
+      }
       if (!isModId(id)) { no(id, `${show(id)} is not a valid mod id.`); continue; }
       if (refused.has(id)) { no(id, refused.get(id)!); continue; }
       const mod = entry(env, id);
@@ -641,7 +724,8 @@ const neededBy = (env: ModEnv, id: string) => env.mods.mods.filter((m) => m.enab
  * Remove. A copy of a built-in: the copy goes, the built-in is back. A required mod, or one an installed mod requires: refused. A shipped mod keeps its files
  * in the app and goes on the off list (its key or login stays). A mod of the user's folder is deleted.
  */
-export function removeMod(env: ModEnv, id: unknown): Promise<Reply> {
+export function removeMod(env: ModEnv, id: unknown, cwd?: string | null): Promise<Reply> {
+  if (typeof id === 'string' && id.startsWith('skill:')) return removeSkill(env, id.slice('skill:'.length), cwd);
   if (!isModId(id)) return Promise.resolve(fail(400, 'That is not a valid mod id.'));
   return serial(env.home, async () => {
     const mod = entry(env, id);

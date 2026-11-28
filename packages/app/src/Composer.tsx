@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Diagnostic } from '@reins/core';
-import type { TagEntry } from '@reins/server/tags.js';
+import type { Item, Palette } from '@reins/server/palette.js';
 import { ApiError, get, post, sendCard } from './api.js';
 import { Icon } from './icons.js';
-import { chipsToTags, missingArg, pickerFor, takeTag, type Chip } from './tags.js';
-
-interface Listed { path: string; name: string; scope: string }
+import { openMarketplace } from './ModStore.js';
+import { NEW_CHAT, chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, type Chip } from './palette.js';
 
 /** Where Send goes: the template route while a template chip is set, else the message route. */
 export const sendTarget = (template?: { id: string }): 'template' | 'message' => (template ? 'template' : 'message');
@@ -13,8 +12,31 @@ export const sendTarget = (template?: { id: string }): 'template' | 'message' =>
 /** Start the chat's engine early; no tokens. A failed post is not shown: the first message opens it again. */
 export const warmChat = (id: string): Promise<unknown> => post(`/api/sessions/${id}/warm`).catch(() => undefined);
 
+const sigil = (i: Item) => (i.chip === 'tags' ? '#' : '/');
+
+/** The rows of the popup, grouped under their category. `cur` is the highlighted one; `pick` is left out for the read-only /help list. */
+function Rows({ items, cur, pick, busy }: { items: Item[]; cur?: number; pick?: (i: Item) => void; busy?: boolean }) {
+  let last = '';
+  return <>
+    {items.map((i, n) => {
+      const head = i.category !== last;
+      last = i.category;
+      const off = busy && i.chip === 'tags';
+      return (
+        <div key={`${i.category}:${i.name}`} role="presentation">
+          {head && <div className="dd-group" role="presentation">{i.category}</div>}
+          <div role="option" ref={n === cur ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} aria-selected={n === cur} aria-disabled={off || undefined} className={`dd-opt${n === cur ? ' cur' : ''}${off ? ' off' : ''}`}
+            onMouseDown={(e) => { e.preventDefault(); if (!off) pick?.(i); }}>
+            <span>{sigil(i)}{i.name} <span className="faint">{i.line}</span></span>
+          </div>
+        </div>
+      );
+    })}
+  </>;
+}
+
 /** Chips (model, reasoning, auto-approve) come in as `bar`. `runLine`: the run line shows, so it has the Stop and the words say the run. */
-export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk }: { id: string; cwd: string; busy: boolean; locked?: boolean; catalogue: TagEntry[]; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
+export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk }: { id: string; cwd: string; busy: boolean; locked?: boolean; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
   /** A chip "Template: <label> [x]"; Send posts /template instead of /message. `focusAsk`: a new value focuses the box. */
   template?: { id: string; label: string }; onTemplate?: (t: undefined) => void; placeholder?: string; focusAsk?: number }) {
   const [text, setText] = useState('');
@@ -23,10 +45,17 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
   const [idx, setIdx] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const [notice, setNotice] = useState<{ error: string; diagnostics?: Diagnostic[] } | null>(null);
-  const [runList, setRunList] = useState<Listed[] | null>(null);
+  const [pal, setPal] = useState<Palette | null>(null);   // this folder's / and # items, read when the popup first opens and when the box gets focus
+  const [help, setHelp] = useState(false);
   const [sending, setSending] = useState(false); // one request at a time: Enter twice is one card
   const box = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const reading = useRef<Promise<Palette | null> | null>(null);
+
+  const load = (): Promise<Palette | null> => {
+    reading.current ??= get<Palette>(`/api/palette?cwd=${encodeURIComponent(cwd)}`).then((p) => { setPal(p); return p; }, () => null).finally(() => { reading.current = null; });
+    return reading.current;
+  };
 
   useEffect(() => { box.current?.focus(); }, [id]);
   useEffect(() => { if (focusAsk) box.current?.focus(); }, [focusAsk]);
@@ -42,44 +71,45 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
   };
   const fail = (e: unknown) => (e instanceof ApiError ? flash(e.message, e.body?.diagnostics) : flash(String(e)));
 
-  const picker = dismissed ? null : pickerFor(text, caret, catalogue);
-  const pick = (t: TagEntry) => {
-    const r = takeTag(text, picker!);
-    setChips([...chips, { tag: t.name, ...(t.arg ? { arg: '' } : {}) }]);
+  const items = pal?.items ?? [];
+  const picker = dismissed || help ? null : paletteFor(text, caret, items);
+  const wanted = !pal && !dismissed && /(?:^|\s)[/#][a-z0-9-]*$/i.test(text.slice(0, caret));
+  useEffect(() => { if (wanted) void load(); }, [wanted]);
+
+  const pick = (i: Item) => {
+    const r = pickText(text, picker!, i);
+    if (r.chip) setChips([...chips, { name: i.name, kind: i.chip!, ...(i.arg ? { arg: '' } : {}) }]);
     setText(r.text);
     setCaret(r.caret);
+    setIdx(0);
     requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(r.caret, r.caret); });
   };
 
   // text typed since the send stays
   const sent = (body: string) => { setText((t) => (t.trim() === body ? '' : t)); };
+  /** The views a `/name` item with `open` shows; the rest of the app listens for the event. */
+  const views: Record<string, () => void> = { 'new-chat': () => { window.dispatchEvent(new Event(NEW_CHAT)); }, marketplace: openMarketplace, help: () => { setHelp(true); void load(); } };
   async function send() {
     const body = text.trim();
     if (!body || sending) return;
     setNotice(null);
     setSending(true);
     try {
-      if (body === '/run') {
-        const r = await get<{ workflows: Listed[] }>(`/api/workflows?cwd=${encodeURIComponent(cwd)}`);
-        setRunList(r.workflows);
+      const opens = body.startsWith('/') ? openOf(body, (pal ?? await load())?.items ?? []) : undefined;
+      if (opens !== undefined && views[opens]) {
+        views[opens]!();
+        setText('');
         return;
       }
-      const runPath = /^\/run\s+(.+)$/.exec(body)?.[1];
-      if (runPath) await post(`/api/sessions/${id}/run`, { path: runPath.trim() });
-      else if (body === '/stop') await sendCard(id, 'stop');
-      else if (body === '/compress') await post(`/api/sessions/${id}/compress`);
-      else {
-        if (chips.length && busy) return flash('Tags start a new run; wait until the session is idle.');
-        const missing = missingArg(chips, catalogue);
-        if (missing) return flash(`#${missing} needs an argument`);
-        if (sendTarget(template) === 'template') {
-          await post(`/api/sessions/${id}/template`, { template: template!.id, task: body });
-          onTemplate?.(undefined);
-        } else await post(`/api/sessions/${id}/message`, { text: body, ...(chips.length ? { tags: chipsToTags(chips) } : {}) });
-      }
+      if (chips.some((c) => c.kind === 'tags') && busy) return flash('Tags start a new run; wait until the session is idle.');
+      const missing = missingArg(chips, items);
+      if (missing) return flash(`#${missing} needs an argument`);
+      if (sendTarget(template) === 'template') {
+        await post(`/api/sessions/${id}/template`, { template: template!.id, task: body });
+        onTemplate?.(undefined);
+      } else await post(`/api/sessions/${id}/message`, { text: body, ...chipsToSend(chips) });
       sent(body);
       setChips([]);
-      setRunList(null);
     } catch (e) {
       fail(e);
     } finally {
@@ -99,36 +129,34 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setIdx((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + picker.matches.length) % picker.matches.length); return; }
       if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
         e.preventDefault();
-        if (busy) { void send(); return; }
-        pick(picker.matches[idx % picker.matches.length]!);
+        const cur = picker.matches[idx % picker.matches.length]!;
+        if (busy && cur.chip === 'tags') { void send(); return; }
+        pick(cur);
         return;
       }
       if (e.key === 'Escape') { e.preventDefault(); setDismissed(true); return; }
     }
+    if (help && e.key === 'Escape') { e.preventDefault(); setHelp(false); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
   };
 
+  const typed = /^\/([^\s/]+)\s*$/.exec(text)?.[1];
+  const hint = typed ? items.find((i) => i.name === typed && !i.chip)?.arg : undefined;
+
   return (
     <div className="composer">
-      {runList && (
-        <ul className="runlist" aria-label="Playbooks">
-          {runList.length === 0 && <li className="hint">No playbooks in this folder.</li>}
-          {runList.map((w) => (
-            <li key={w.path}><button onClick={() => { post(`/api/sessions/${id}/run`, { path: w.path }).then(() => { setRunList(null); setText(''); }).catch(fail); }}>{w.name} <span className="faint">({w.scope})</span></button></li>
-          ))}
-        </ul>
+      {help && (
+        <div className="dd-menu pal" role="region" aria-label="Commands, skills and playbooks">
+          <Rows items={grouped(items)} />
+          {pal?.shadowed.map((s) => <div key={`${s.category}:${s.name}`} className="dd-opt off"><span>/{s.name} is hidden by the {s.by} of the same name</span></div>)}
+          {pal?.problems.map((p, n) => <div key={n} className="dd-opt off"><span>{p.mod ? `${p.mod}: ` : ''}/{p.name}: {p.problem}</span></div>)}
+        </div>
       )}
       {picker && (
-        <ul className="picker" role="listbox" aria-label="Tags">
-          {busy && <li className="hint">Tags start a new run; wait until the session is idle.</li>}
-          {picker.matches.map((t, i) => (
-            <li key={t.name} role="option" aria-selected={i === idx % picker.matches.length}>
-              <button tabIndex={-1} disabled={busy} className={i === idx % picker.matches.length ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); pick(t); }}>
-                #{t.name} <span className="faint">{t.enforced ? 'enforced' : 'advised'}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="dd-menu pal" role="listbox" aria-label="Commands and skills">
+          {busy && picker.matches.some((i) => i.chip === 'tags') && <div className="dd-opt off hint" role="presentation">Tags start a new run; wait until the session is idle.</div>}
+          <Rows items={picker.matches} cur={idx % picker.matches.length} pick={pick} busy={busy} />
+        </div>
       )}
       {template && (
         <div className="chips">
@@ -138,15 +166,16 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
       {chips.length > 0 && (
         <div className="chips">
           {chips.map((c, i) => {
-            const t = catalogue.find((x) => x.name === c.tag);
+            const t = items.find((x) => x.name === c.name && x.chip === c.kind);
+            const mark = c.kind === 'tags' ? '#' : '/';
             return (
               <span className="chip tag" key={i}>
-                #{c.tag} <span className="faint">{t?.enforced ? 'enforced' : 'advised'}</span>
-                {t?.arg && (
-                  <input aria-label={`Argument of #${c.tag}`} placeholder={t.arg === 'until' ? 'condition, e.g. tests pass' : t.arg} value={c.arg ?? ''}
+                {mark}{c.name} <span className="faint">{c.kind === 'skills' ? 'skill' : t?.tag?.enforced ? 'enforced' : 'advised'}</span>
+                {c.kind === 'tags' && t?.arg && (
+                  <input aria-label={`Argument of #${c.name}`} placeholder={t.arg === 'until' ? 'condition, e.g. tests pass' : t.arg} value={c.arg ?? ''}
                     onChange={(e) => setChips(chips.map((x, j) => (j === i ? { ...x, arg: e.target.value } : x)))} />
                 )}
-                <button aria-label={`Remove #${c.tag}`} onClick={() => setChips(chips.filter((_, j) => j !== i))}>×</button>
+                <button aria-label={`Remove ${mark}${c.name}`} onClick={() => setChips(chips.filter((_, j) => j !== i))}>×</button>
               </span>
             );
           })}
@@ -154,12 +183,12 @@ export function Composer({ id, cwd, busy, locked, catalogue, takeRefill, bar, ru
       )}
       <textarea
         ref={box} id="chat-input" aria-label="Message" rows={2} value={text} disabled={locked}
-        placeholder={runLine ? 'Steer the run…' : busy ? 'Steer the agent…' : 'Message, #tag, or /run'}
+        placeholder={hint ?? (runLine ? 'Steer the run…' : busy ? 'Steer the agent…' : 'Message, or / for commands and skills')}
         {...(placeholder === undefined ? {} : { placeholder })}
-        onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(false); }}
+        onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(false); setHelp(false); }}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onKeyDown={onKey}
-        onFocus={() => warmChat(id)}
+        onFocus={() => { warmChat(id); if (pal) void load(); }}
       />
       <div className="cfoot">
         {bar}

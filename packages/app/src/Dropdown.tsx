@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import './dropdown.css';
 
-export type DropOption = { value: string; label: string; group?: string; disabled?: boolean };
+/** `short`: the button's words when the list's are longer (a model's price shows only in the list). */
+export type DropOption = { value: string; label: string; short?: string; group?: string; disabled?: boolean };
 
 type Props = {
   options: DropOption[]; value: string; onChange: (v: string) => void; label: string;
@@ -86,7 +87,7 @@ export function Dropdown({ options, value, onChange, label, placeholder, classNa
     }
   };
 
-  const shown = chosen >= 0 ? options[chosen]!.label : placeholder ?? '';
+  const shown = chosen >= 0 ? options[chosen]!.short ?? options[chosen]!.label : placeholder ?? '';
   // an option's click is cancelled (preventDefault): inside a <label>, the browser would otherwise click the button again and reopen the list
   const row = (o: DropOption, i: number) => (
     <div key={o.value} id={`${id}-${i}`} role="option" aria-selected={i === chosen} aria-disabled={o.disabled || undefined} data-value={o.value} data-cur={i === cur}

@@ -9,7 +9,9 @@ import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
-import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
+import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
+import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
+import { findSkills } from './skills.js';
 import type { Redactor } from './secrets.js';
 import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
@@ -115,7 +117,7 @@ const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'res
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
-  text?: unknown; tags?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown;
+  text?: unknown; tags?: unknown; skills?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
   state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown;
 }
@@ -135,13 +137,54 @@ const str = (v: unknown): v is string => typeof v === 'string';
 const isTags = (v: unknown): v is Tag[] =>
   Array.isArray(v) && v.every((t) => typeof t === 'object' && t !== null && str(t.tag) && (t.arg === undefined || str(t.arg)));
 
-interface Ctx { store: Store; describe: DescribeModel; describeEffort: DescribeEffort; installed: (provider: string) => boolean; warm: (s: Session) => Ack }
+interface Ctx {
+  store: Store; describe: DescribeModel; describeEffort: DescribeEffort; installed: (provider: string) => boolean; warm: (s: Session) => Ack;
+  /** The / and # items of a folder, and the skill names a message may attach there. */
+  palette: (cwd: string) => Palette;
+  skillNames: (cwd: string) => Set<string>;
+  templateText: (id: string) => ReturnType<typeof templateText>;
+}
 const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise<Reply>> = {
-  message: (s, b) => {
+  // A `/` message is read here, once (W23 3.2): the app and the CLI post the text as typed.
+  message: (s, b, ctx) => {
     const tags = b.tags ?? [];
     if (!str(b.text) || !b.text.trim()) return fail(400, 'text must be a non-empty string.');
     if (!isTags(tags)) return fail(400, 'tags must be a list of { tag, arg? } with string values.');
-    return fromAck(s.message(b.text, tags));
+    const asked = b.skills ?? [];
+    if (!Array.isArray(asked) || !asked.every(str)) return fail(400, 'skills must be a list of skill names.');
+    const cwd = s.info().cwd;
+    let text = b.text;
+    let skills: string[] = asked;
+    const hit = text.startsWith('/') ? resolveSlash(text, ctx.palette(cwd).items) : undefined;
+    if (hit && 'error' in hit) return fail(400, hit.error);
+    if (hit) {
+      const { item, rest } = hit;
+      if (item.call) {
+        if (!item.arg && rest) return fail(400, `/${item.name} takes no text.`);
+        if (item.argRequired && !rest) return fail(400, `/${item.name} needs a ${item.arg}.`);
+        const call = fillArg(item.call, rest);
+        return actions[call.action]!(s, (call.body ?? {}) as Body, ctx);
+      }
+      if (item.chip !== 'skills') return fail(400, `/${item.name} opens a view in the app.`);
+      if (!rest) return fail(400, `Say the task after /${item.name}.`);
+      text = rest;
+      skills = [item.name, ...asked.filter((n) => n !== item.name)];
+    }
+    if (skills.length) {
+      if (tags.length) return fail(400, 'Skills and tags cannot go in one message.');
+      const known = ctx.skillNames(cwd);
+      const unknown = skills.find((n) => !known.has(n));
+      if (unknown !== undefined) return fail(400, `There is no skill "${unknown.slice(0, 64)}".`);
+    }
+    return fromAck(s.message(text, tags, undefined, skills));
+  },
+  template: (s, b, { templateText: textOf }) => {
+    const { template, task } = b;
+    if (!str(template)) return fail(400, 'template must be a template id.');
+    if (!str(task) || !task.trim() || task.length > 4000) return fail(400, 'task must be 1 to 4,000 characters.');
+    const t = textOf(template);
+    if ('error' in t) return fail(/^There is no/.test(t.error) ? 404 : 400, t.error);
+    return fromAck(s.template({ id: template, ...t }, task));
   },
   card: (s, b) => {
     if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, "kind must be 'steer', 'now' or 'stop'.");
@@ -467,6 +510,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}) };
     }),
     templateText: (tid) => templateText(mods, tid),
+    skills: (cwd) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }),
     workflows: (cwd) => {
       const list = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string; diagnostics: Array<{ severity: string; message: string }> }> }).workflows ?? [];
       return list.map((w) => {
@@ -918,6 +962,27 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return ok({ workflows: [...list(path.join(cwd, '.reins', 'workflows'), 'project'), ...list(path.join(o.dir, 'workflows'), 'user')] });
   }
 
+  /** The skills the agent reads in this folder, as the chat's skills line and `reins_skill` see them (a Browse one and a shadowed one are not). */
+  const skillsFor = (cwd: string) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }).filter((s) => s.read && !s.shadowedBy && !s.problem);
+  const skillNames = (cwd: string) => new Set(skillsFor(cwd).map((s) => s.name));
+  /** The / and # items of a folder (W23 3.2): command mods, its saved playbooks, the templates, its skills, the tags. */
+  function palette(cwd: string): Palette {
+    const wf = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string }> }).workflows ?? [];
+    const order = (m: LoadedMod) => { const n = (m.manifest as { order?: unknown }).order; return typeof n === 'number' ? n : 100; };
+    const commands = mods.mods.filter((m) => m.kind === 'command' && m.enabled).sort((a, b) => order(a) - order(b)).flatMap((m) => {
+      const list = (m.manifest as { commands?: unknown }).commands;
+      return Array.isArray(list) ? list.filter(isObject).map((c) => ({ ...c, mod: m.id }) as unknown as Command & { mod: string }) : [];
+    });
+    return buildPalette({
+      commands,
+      playbooks: wf.map((w) => ({ name: w.name, path: w.path })),
+      templates: listTemplates(mods).filter((t) => !t.broken).map((t) => { const line = t.description.replace(/\s+/g, ' ').trim().slice(0, 120); return { id: t.id, ...(line ? { line } : {}) }; }),
+      skills: skillsFor(cwd).map((s) => ({ name: s.name, description: s.description })),
+      tags: tagCatalogue(),
+      actions: Object.keys(actions),
+    });
+  }
+
   let picking: AbortController | undefined;
   async function pick(res: http.ServerResponse): Promise<Reply> {
     if (!o.pickFolder) return fail(501, 'This machine has no folder picker.');
@@ -950,7 +1015,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     try { id = sub === undefined ? undefined : decodeURIComponent(sub); } catch { return fail(400, 'That is not a valid mod id.'); }
     // A key in the address would sit in logs and history; the route refuses before it reads the body, and never repeats the address.
     if (action === 'key' && (req.url ?? '').includes('?')) return fail(400, 'A key goes in the request body, never in the address.');
-    if (req.method === 'GET' && id === undefined) return listMods(env);
+    const cwd = new URL(req.url ?? '/', 'http://x').searchParams.get('cwd'); // the project of the skill rows (W23 2.7)
+    if (req.method === 'GET' && id === undefined) return listMods(env, cwd);
     if (req.method === 'GET' && id !== undefined && action === 'icon') return modIcon(env, id); // reads a file, changes nothing
 
     let reply: Reply | undefined;
@@ -965,7 +1031,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     else if (req.method === 'GET' && id !== undefined && action === 'customize') reply = customizeFile(env, id);
     else if (req.method === 'POST' && id !== undefined && action === 'customize') reply = (await given((b) => customizeMod(env, id, b))) as Reply;
     else if (req.method === 'PUT' && id !== undefined && !action) reply = (await given((b) => editMod(env, id, b))) as Reply;
-    else if (req.method === 'DELETE' && id !== undefined && !action) reply = await removeMod(env, id);
+    else if (req.method === 'DELETE' && id !== undefined && !action) reply = await removeMod(env, id, cwd);
     else if (req.method === 'POST' && id !== undefined && action === 'trust') reply = (await given((b) => trustMod(env, id, b))) as Reply;
     else if (req.method === 'POST' && id !== undefined && action === 'reinstall') reply = await reinstallMod(env, id);
     else if (req.method === 'PUT' && id !== undefined && action === 'key') reply = (await given((b) => putKey(env, id, b))) as Reply;
@@ -1225,9 +1291,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok(hide({ sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
     }
     if (req.method === 'POST' && p === '/api/state/probe') { engines = await probeNow(); return ok({ engines }); }
-    if (req.method === 'GET' && p === '/api/tags') return ok({ tags: tagCatalogue() });
     if (req.method === 'GET' && p === '/api/kinds') return ok(hide(servedKinds(mods))); // the faces of the blocks: core's and the mods' manifests, never code
     if (req.method === 'GET' && p === '/api/workflows') return workflows(url.searchParams.get('cwd'));
+    if (req.method === 'GET' && p === '/api/palette') {
+      const cwd = url.searchParams.get('cwd');
+      return cwd && path.isAbsolute(cwd) ? ok(hide(palette(cwd))) : fail(400, 'cwd must be an absolute path.');
+    }
     if (req.method === 'GET' && p === '/api/editor-state') {
       const key = editorKey(url.searchParams.get('cwd'));
       if (!key) return fail(400, 'cwd must be an absolute path.');
@@ -1471,20 +1540,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const { point } = r.b as { point?: unknown };
         return str(point) && POINT_ID.test(point) ? fromAck(s.checkNow(point)) : fail(400, 'point must be a restore point id.');
       }
-      if (req.method === 'POST' && m[2] === 'template') {
-        const r = await parse(req);
-        if ('fail' in r) return r.fail;
-        const { template, task } = r.b as { template?: unknown; task?: unknown };
-        if (!str(template)) return fail(400, 'template must be a template id.');
-        if (!str(task) || !task.trim() || task.length > 4000) return fail(400, 'task must be 1 to 4,000 characters.');
-        const t = templateText(mods, template);
-        if ('error' in t) return fail(/^There is no/.test(t.error) ? 404 : 400, t.error);
-        return fromAck(s.template({ id: template, ...t }, task));
-      }
       if (req.method === 'POST' && m[2] === 'message') { memory?.warm(cwd); void drafts.tidy(cwd, { auto: true }).catch(() => undefined); }
       if (req.method === 'POST' && Object.hasOwn(actions, m[2]!)) {
         const r = await parse(req);
-        return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne });
+        return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id) });
       }
     }
     return fail(404, 'Not found.');

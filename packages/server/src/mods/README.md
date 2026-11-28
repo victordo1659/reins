@@ -417,3 +417,11 @@ An `agent-style` mod is data only (no `main`; a manifest with code is refused). 
 - `palette` is 1 to 32 colours written `#rrggbb`. Agents take them in start order and wrap around.
 - `cursor.shape` is SVG path data in a 24 by 24 box; `cursor.label` may use `{name}`.
 - One style is in force. A mod you installed beats a bundled one; with two of the same source the lowest id wins. A mod with the id `agent-style-default` replaces the bundled look.
+
+## Chat commands and skill folders (command and skill-source mods)
+
+Both kinds are data only (no `main`).
+
+A `command` mod lists the `/` commands of the chat box. Each is one of two things: a `call`, the session action it runs with a body (`{ "action": "compress" }`, or `{ "action": "settings", "body": { "model": "{arg}" } }`), or an `open`, the name of a view the app opens. Give `arg` (and `argRequired`) when the command takes text; `{arg}` in a body string is filled with it, and no other `{...}` is allowed. At most one command per mod may be marked `"playbook": true`: the saved playbooks copy its call. `commands-core` is the shipped list; add another mod to add commands. Which actions and views exist is checked when the list is built, so a command that names a missing one is left out and shown as a problem by `/help`.
+
+A `skill-source` mod says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). No other forms. Remove a source mod to stop looking there.

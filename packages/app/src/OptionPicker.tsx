@@ -18,7 +18,7 @@ export function OptionPicker(p: Props) {
 /** The entries the dropdown lists, in order: the blank (or the "Pick a model" that cannot be chosen), the models by group, "Other model...". */
 export function pickerList({ options, value, blank, other }: Pick<Props, 'options' | 'value' | 'blank' | 'other'>): DropOption[] {
   const head: DropOption[] = blank !== undefined ? [{ value: '', label: blank }] : value === '' ? [{ value: '', label: 'Pick a model', disabled: true }] : [];
-  const models = groupOptions(modelOptions(options, value)).flatMap((g) => g.options.map((m) => ({ value: m.id, label: m.label, ...(g.label !== undefined ? { group: g.label } : {}) })));
+  const models = groupOptions(modelOptions(options, value)).flatMap((g) => g.options.map((m) => ({ value: m.id, label: m.label, ...(m.short !== undefined ? { short: m.short } : {}), ...(g.label !== undefined ? { group: g.label } : {}) })));
   return [...head, ...models, ...(other ? [{ value: OTHER.id, label: OTHER.label }] : [])];
 }
 

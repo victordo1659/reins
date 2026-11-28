@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { TagEntry } from '@reins/server/tags.js';
 import { checkNow as runCheckNow, choosePoint, post, saveChatDraft } from './api.js';
 import { RestorePreview } from './RestorePreview.js';
 import { ChangesView } from './ChangesView.js';
@@ -21,18 +20,14 @@ import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pick
 
 export type Provider = { id: string; label: string; ready?: boolean; words?: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string; hint?: string }>; models: Array<{ id: string; label: string; window?: number; price?: { input: number }; released?: string; hint?: string }> };
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** One line under the pickers: the chosen model's hint, window and release month, then the chosen effort's hint. The price is on the model button. */
-export function pickedWords(m: Provider['models'][number] | undefined, e: Provider['efforts'][number] | undefined): string | undefined {
-  const month = m?.released?.match(/^(\d{4})-(\d{2})/);
-  const own = [m?.hint, m?.window ? `reads up to ${tokens(m.window)} tokens` : undefined, month ? `released ${MONTHS[Number(month[2]) - 1]} ${month[1]}` : undefined].filter((x): x is string => !!x);
-  const effort = e?.hint ? [`Reasoning: ${e.hint}`] : [];
-  const all = [...own, ...effort];
-  return all.length ? all.join(' . ') : undefined;
+/** The words right of the pickers: how full the chat is against the model's window, "12k / 1M context"; before the first reply only the window. */
+export function pickedWords(m: Provider['models'][number] | undefined, used?: number): string | undefined {
+  if (!m?.window) return undefined;
+  return used === undefined ? `${tokens(m.window)} context` : `${tokens(used)} / ${tokens(m.window)} context`;
 }
 
-export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges }: {
-  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; catalogue: TagEntry[]; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
+export function Chat({ sess, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges }: {
+  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
   onOpenDraft?: (id: string) => void; onOpenPlaybook?: (file: string) => void;
@@ -73,7 +68,7 @@ export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRen
   const sessionModel = { id: shown, label: `${models.find((m) => m.id === shown)?.label ?? shown} (session)` };
   const efforts = providers.find((p) => p.id === sess.engine)?.efforts ?? [];
   const level = shownEffort(sess, providers) ?? '';
-  const picked = pickedWords(models.find((m) => m.id === shown), efforts.find((e) => e.id === level));
+  const picked = pickedWords(models.find((m) => m.id === shown), usage && !usage.unknown ? usage.used : undefined);
   const reviseOn = revise !== undefined && !sess.rows.some((r) => r.type === 'message' && r.seq > revise.after);
   const sessionEffort = { id: level, label: `${efforts.find((e) => e.id === level)?.label ?? level} (session)` };
   const asking = openQuestions(sess).some((r) => (r.data as { kind?: string }).kind === 'switch');
@@ -204,7 +199,7 @@ export function Chat({ sess, catalogue, providers, takeRefill, tab, onTab, onRen
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
           {restoring && <div className="rp-dock"><RestorePreview key={`${restoring.point}:${restoring.to}`} sessionId={sess.id} point={restoring.point} to={restoring.to} onClose={() => setRestoring(undefined)} /></div>}
           {noMessage && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
-          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} catalogue={catalogue} takeRefill={takeRefill} runLine={run.live || run.open.length > 0}
+          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0}
             {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
             {...(reviseOn ? { placeholder: 'What should change?' } : noMessage && !busy && !(run.live || run.open.length > 0) ? { placeholder: 'Describe the job, for example: the discount in cart.js is wrong, fix it so the tests pass.' } : {})}
             bar={<>
