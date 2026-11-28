@@ -78,7 +78,7 @@ export function testEngine(script: TestTurn[] = []) {
             if (tool.preTool) beforeTool?.(tool.tool, input, tool.id);
             emit({ type: 'tool_call', tool: tool.tool, input, ...(tool.id !== undefined ? { id: tool.id } : {}) });
             if ('result' in tool) emit({ type: 'tool_result', tool: tool.tool, output: tool.result, ...(tool.id !== undefined ? { id: tool.id } : {}) });
-            for (const card of opts.pendingCards?.() ?? []) emit({ type: 'card_delivered', card, channel: 'mid-turn' });
+            for (const card of opts.pendingCards?.() ?? []) emit({ type: 'card_delivered', card: typeof card === 'string' ? card : card.text, channel: 'mid-turn' });
             if (tool.approve) {
               const d = await onApprove({ tool: tool.tool, input });
               state.decisions.push(d);

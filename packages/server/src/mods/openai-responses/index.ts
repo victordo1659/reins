@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { parseSse } from '../../loop/sse.js';
-import type { Msg, ModelRequest, WireEvent } from '../../loop/types.js';
+import type { Msg, ModelRequest, WireEvent, WireMedia } from '../../loop/types.js';
 import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, failures, given, isObj, listModelIds, mergeBodies, setOwn, usageOf, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
 
@@ -27,11 +27,27 @@ function toInput(req: ModelRequest): Obj[] {
   return out;
 }
 
+/** A media with its bytes (data, set at send time) as an input image or file; a media the wire has no shape for gives nothing (core made a note of it). */
+function mediaPart(m: WireMedia): Obj | undefined {
+  if (m.data === undefined) return undefined;
+  const url = `data:${m.mime};base64,${m.data}`;
+  if (m.mime.startsWith('image/')) return { type: 'input_image', image_url: url };
+  if (m.mime === 'application/pdf') return { type: 'input_file', filename: m.name, file_data: url };
+  return undefined;
+}
+
+/** Text alone stays a string; with media it is a list, and the text goes in only when it is not empty. */
+function withMedia(text: string, media: WireMedia[] | undefined): string | Obj[] {
+  const parts = (media ?? []).flatMap<Obj>((x) => mediaPart(x) ?? []);
+  return parts.length ? [...(text !== '' ? [{ type: 'input_text', text }] : []), ...parts] : text;
+}
+
 function user(m: Msg): Obj[] {
   const out: Obj[] = [];
-  for (const b of m.blocks) if (b.type === 'tool_result') out.push({ type: 'function_call_output', call_id: b.id, output: b.content });
+  for (const b of m.blocks) if (b.type === 'tool_result') out.push({ type: 'function_call_output', call_id: b.id, output: withMedia(b.content, b.media) });
   const text = m.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n\n');
-  if (text !== '' || !out.length) out.push({ type: 'message', role: 'user', content: text });
+  const content = withMedia(text, m.blocks.flatMap((b) => (b.type === 'media' ? [b.media] : [])));
+  if (content.length || !out.length) out.push({ type: 'message', role: 'user', content });
   return out;
 }
 

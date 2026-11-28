@@ -48,6 +48,10 @@ A protocol mod is a folder with a `mod.json` and one file of code:
 
 The wire has one required method. `call(req, provider, host, signal)` is an async generator of events: `text`, `thinking`, `tool_call` (once, complete, with `args` as JSON text), `usage`, and a last `done`. `host.send` is the only way to reach the network: it adds the key, asks for consent and hides the key in errors. `host.redact` cleans any text you put in an error. A stream that ends before it is complete must throw (it is tried again, and nothing of it is kept). A reply that carried no usage at all yields `{ type: 'usage', usage, unknown: true }`: its cost is then unknown, never 0, and a USD budget stops honestly. The loop cuts a reply over 4 MiB or a call over 30 minutes. A provider's `body` (and a model's, and a reasoning level's) is merged into every request, but it cannot name `model`, `messages`, `tools`, `stream` or `stream_options`: Reins writes those.
 
+### Images and files (`accepts`)
+
+A protocol, a provider or one of its models may say which files it takes: `"accepts": { "user": [...], "result": [...] }`. `user` is what a user message may carry, `result` what a tool result may carry. Each is a list of mimes: `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `application/pdf`, and the sound types Reins knows (a sound is never sent today). The model's list wins over the provider's, and the provider's over the protocol's. With none, the model takes text only: Reins sends a text file as its text (cleaned of keys) and any other file as a short note, so nothing is dropped without a word. The shapes on the wire are your protocol's code; `accepts` only says what it can carry. Binary files (images, PDFs) are not scanned for keys. A bad `accepts` is a problem line on the mod, never a crash.
+
 The whole toy wire from `test/fixtures/mods/toy-echo/index.js` is the minimal complete example. Round one answers with a shell call. Round two, after the result, answers with text and a usage count, so a cost is worked out.
 
 ```js

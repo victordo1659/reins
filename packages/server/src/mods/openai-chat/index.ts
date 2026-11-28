@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parseSse } from '../../loop/sse.js';
-import type { Extra, Msg, ModelRequest, WireEvent } from '../../loop/types.js';
+import type { Extra, Msg, ModelRequest, WireEvent, WireMedia } from '../../loop/types.js';
 import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, accumulate, failures, given, isObj, listModelIds, mergeBodies, setOwn, usageOf, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
 
@@ -15,11 +15,17 @@ function toMessages(req: ModelRequest, p: ProviderManifest): Obj[] {
   return out;
 }
 
+/** Only an image with its bytes (data, set at send time) has a shape here; a tool message stays text, and anything else was made a note by core. */
+const imagePart = (m: WireMedia): Obj[] =>
+  m.data !== undefined && m.mime.startsWith('image/') ? [{ type: 'image_url', image_url: { url: `data:${m.mime};base64,${m.data}` } }] : [];
+
 function user(m: Msg): Obj[] {
   const out: Obj[] = [];
   for (const b of m.blocks) if (b.type === 'tool_result') out.push({ role: 'tool', tool_call_id: b.id, content: b.content });
   const text = m.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n\n');
-  if (text !== '' || !out.length) out.push({ ...m.extra, role: 'user', content: text });
+  const images = m.blocks.flatMap((b) => (b.type === 'media' ? imagePart(b.media) : []));
+  if (images.length) out.push({ ...m.extra, role: 'user', content: [...(text !== '' ? [{ type: 'text', text }] : []), ...images] });
+  else if (text !== '' || !out.length) out.push({ ...m.extra, role: 'user', content: text });
   return out;
 }
 

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parseSse } from '../../loop/sse.js';
-import type { Msg, ModelRequest, WireEvent } from '../../loop/types.js';
+import type { Msg, ModelRequest, WireEvent, WireMedia } from '../../loop/types.js';
 import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, accumulate, count, failures, given, isObj, listModelIds, merge, mergeBodies, setOwn, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
 
@@ -47,11 +47,26 @@ interface Part { role: 'user' | 'assistant'; content: Obj[]; extra: Obj }
 /** Blocks the stream had no name for, kept in the message's `extra` under this key and sent back first in the content. */
 const UNKNOWN = 'unknownBlocks';
 
+/** A media with its bytes (data, set at send time) as an image or a PDF document; a media the wire has no shape for gives nothing (core made a note of it). */
+function mediaPart(m: WireMedia): Obj | undefined {
+  if (m.data === undefined) return undefined;
+  if (m.mime.startsWith('image/')) return { type: 'image', source: { type: 'base64', media_type: m.mime, data: m.data } };
+  if (m.mime === 'application/pdf') return { type: 'document', source: { type: 'base64', media_type: m.mime, data: m.data }, title: m.name };
+  return undefined;
+}
+
+/** A tool result is its text; with media it is a list, and the text goes in only when it is not empty (the API refuses an empty text block). */
+function resultContent(text: string, media: WireMedia[] | undefined): string | Obj[] {
+  const parts = (media ?? []).flatMap<Obj>((x) => mediaPart(x) ?? []);
+  return parts.length ? [...(text !== '' ? [{ type: 'text', text }] : []), ...parts] : text;
+}
+
 function userPart(m: Msg): Part {
   const content: Obj[] = [];
   for (const b of m.blocks) {
-    if (b.type === 'tool_result') content.push({ type: 'tool_result', tool_use_id: b.id, content: b.content, is_error: b.isError === true });
+    if (b.type === 'tool_result') content.push({ type: 'tool_result', tool_use_id: b.id, content: resultContent(b.content, b.media), is_error: b.isError === true });
     else if (b.type === 'text' && b.text !== '') content.push({ type: 'text', text: b.text });
+    else if (b.type === 'media') content.push(...[mediaPart(b.media)].flatMap<Obj>((x) => x ?? []));
   }
   return { role: 'user', content, extra: { ...m.extra } };
 }

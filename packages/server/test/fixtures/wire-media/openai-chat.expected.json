@@ -1,0 +1,29 @@
+{
+  "userImage": [
+    { "role": "user", "content": [{ "type": "text", "text": "look" }, { "type": "image_url", "image_url": { "url": "data:image/png;base64,QUJD" } }] }
+  ],
+  "userPdf": [
+    { "role": "user", "content": "read" }
+  ],
+  "resultImage": [
+    { "role": "user", "content": "go" },
+    { "role": "assistant", "content": null, "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "read_file", "arguments": "{\"path\":\"a\"}" } }] },
+    { "role": "tool", "tool_call_id": "c1", "content": "shot taken" }
+  ],
+  "resultImageEmptyText": [
+    { "role": "user", "content": "go" },
+    { "role": "assistant", "content": null, "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "read_file", "arguments": "{\"path\":\"a\"}" } }] },
+    { "role": "tool", "tool_call_id": "c1", "content": "" }
+  ],
+  "imageAfterResults": [
+    { "role": "user", "content": "go" },
+    { "role": "assistant", "content": null, "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "read_file", "arguments": "{\"path\":\"a\"}" } }] },
+    { "role": "tool", "tool_call_id": "c1", "content": "ok" },
+    { "role": "user", "content": [{ "type": "text", "text": "[image from the tool call c1]" }, { "type": "image_url", "image_url": { "url": "data:image/png;base64,QUJD" } }] }
+  ],
+  "noMedia": [
+    { "role": "user", "content": "go" },
+    { "role": "assistant", "content": null, "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "read_file", "arguments": "{\"path\":\"a\"}" } }] },
+    { "role": "tool", "tool_call_id": "c1", "content": "ok" }
+  ]
+}

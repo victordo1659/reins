@@ -99,6 +99,8 @@ async function setup(o: Opts = {}) {
   return { s, store, made: seen.made, opens: seen.opens, sent, rows, notes, questions, cwd, home };
 }
 type World = Awaited<ReturnType<typeof setup>>;
+/** An agent tool's answer is its text, or its text and media. */
+const textOf = (a: string | { text: string }) => (typeof a === 'string' ? a : a.text);
 
 const first = async (w: World, text = 'go') => { expect(w.s.message(text)).toEqual({ ok: true }); await w.s.idle(); };
 /** The engine's side of a turn: the host tools it is offered. */
@@ -106,7 +108,7 @@ const offered = async (w: World) => (await w.made[0]!.hostConfig!('reins'))?.too
 /** The engine's side of one host tool call: the approval, then the call. */
 const call = async (w: World, name: string, input: unknown = { text: 'hi' }): Promise<{ d: Decision; text?: string }> => {
   const d = await w.made[0]!.onApprove({ tool: name, input, agent: name });
-  return d.behavior === 'allow' ? { d, text: await w.opens[0]!.onAgentTool!(name, input) } : { d };
+  return d.behavior === 'allow' ? { d, text: textOf(await w.opens[0]!.onAgentTool!(name, input)) } : { d };
 };
 /** A hook that runs a script (a file, so no shell quoting gets in the way). */
 const hook = (event: Hook['event'], script: string, over: Partial<Hook> = {}): Hook => {
@@ -133,7 +135,7 @@ describe('MCP tools reach the agent through the approvals', () => {
     await seen.made[0]!.hostConfig!('reins');
     for (const name of names) {
       const d = await seen.made[0]!.onApprove({ tool: name, input: { text: 'hi' }, agent: name });
-      out.push(d.behavior === 'allow' ? { d, text: await seen.opens[0]!.onAgentTool!(name, { text: 'hi' }) } : { d });
+      out.push(d.behavior === 'allow' ? { d, text: textOf(await seen.opens[0]!.onAgentTool!(name, { text: 'hi' })) } : { d });
     }
   };
 

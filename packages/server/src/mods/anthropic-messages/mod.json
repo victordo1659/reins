@@ -5,5 +5,9 @@
   "version": "1.0.0",
   "label": "Messages",
   "description": "The Messages wire: Reins keeps the conversation and streams each reply",
+  "accepts": {
+    "user": ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"],
+    "result": ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"]
+  },
   "main": "index.js"
 }

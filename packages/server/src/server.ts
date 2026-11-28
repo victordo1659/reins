@@ -58,6 +58,7 @@ import { checkModsOf, fillTemplate, guidanceOf, listTemplates, templateText } fr
 import { createAutoJobs } from './auto-jobs.js';
 import { toolWords, type WordSources } from './tool-words.js';
 import { TOOLS } from './loop/tools.js';
+import { INLINE, put as putMedia, read as readMedia, refOf as mediaRef } from './media.js';
 import { folderKey, type AutoLane, type LedgerBy } from './growth-types.js';
 
 export interface ServerOptions {
@@ -267,7 +268,7 @@ const TYPES: Record<string, string> = {
 };
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   'Referrer-Policy': 'no-referrer',
 };
 
@@ -1636,6 +1637,21 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // redactor here, once. Header values (a download's name) keep the check of their own route.
   const send = (res: http.ServerResponse, r: Reply) => sendJson(res, { ...r, body: hide(r.body) });
 
+  // The bytes of a sha with the SNIFFED type (never one a client named), as the mod icon route serves a file: sandboxed, nosniff. The bytes of a sha
+  // never change, so the cache is for good. Only images and sounds show in place; the rest is a download with no file name (a sha has no one name).
+  async function serveMedia(res: http.ServerResponse, sha: string) {
+    const ref = await mediaRef(o.dir, sha, '', redact);
+    if (!ref) return send(res, fail(404, 'Not found.'));
+    const ctl = new AbortController();
+    res.on('close', () => ctl.abort());
+    const body = await readMedia(o.dir, sha, ctl.signal);
+    res.writeHead(200, {
+      'content-type': ref.mime, 'content-length': body.length, 'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=31536000, immutable',
+      ...(INLINE.test(ref.mime) ? {} : { 'content-disposition': 'attachment' }),
+    });
+    res.end(body);
+  }
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
     try {
@@ -1654,6 +1670,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const given = bearer ?? (url.pathname === '/api/stream' ? url.searchParams.get('token') : null);
       if (given === null || given === undefined || !sameToken(given, token)) return send(res, fail(401, 'A valid token is required.'));
       if (req.method === 'GET' && url.pathname === '/api/stream') return stream(req, res, url);
+      // Media: raw bytes in and out, so neither goes through dispatch (a 1 MB JSON parse) or send (hide() would change the bytes).
+      if (req.method === 'POST' && url.pathname === '/api/media') return send(res, ok(await putMedia(o.dir, req, decodeURIComponent(String(req.headers['x-name'] ?? 'file')), redact)));
+      const mm = req.method === 'GET' ? /^\/api\/media\/([^/]+)$/.exec(url.pathname) : null;
+      if (mm) return serveMedia(res, mm[1]!);
       send(res, await dispatch(req, res, url));
     } catch (e) {
       // A fixed message: the text of an error can carry paths. ponytail: nothing is logged; add a logger when there is one.

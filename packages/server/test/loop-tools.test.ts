@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { receipt, type EngineEvent, type Policy, type RunEventRecord } from '@reins/core';
+import { receipt, type EngineEvent, type Media, type Policy, type RunEventRecord } from '@reins/core';
 import { HOME_WORDS, confine, type FsLike } from '../src/loop/paths.js';
 import {
-  CUT_NOTE, READ_NOTE, RESULT_CAP, TOOLS, cutText, findTool, shellToolName, toolSpecs, type ToolCtx, type ToolOut,
+  CUT_NOTE, MAX_FILE, READ_NOTE, RESULT_CAP, TOOLS, cutText, findTool, shellToolName, toolSpecs, type ToolCtx, type ToolOut,
 } from '../src/loop/tools.js';
 import { KEY, WIRES, rig, toolResults, types, type Rig, type WireId } from './loop-harness.js';
 
@@ -130,6 +130,65 @@ describe('Read', () => {
     expect(await run('Read', { file_path: 'nope/missing.txt' })).toEqual({ text: 'File not found: nope/missing.txt', isError: true });
     put('empty.txt', '');
     expect((await run('Read', { file_path: 'empty.txt' })).text).toBe('empty.txt is empty.');
+  });
+
+  describe('media', () => {
+    const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.alloc(2036, 1)]);
+    const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n\0\0');
+    const ref = (name: string, mime: string, size: number): Media => ({ kind: mime.startsWith('image') ? 'image' : 'file', mime, name, size, sha: 'a'.repeat(64), tokens: 1 });
+    const stored: Array<{ buf: Buffer; name: string }> = [];
+    const putMedia: ToolCtx['putMedia'] = async (buf, name) => {
+      stored.push({ buf, name });
+      return ref(name, buf[0] === 0x89 ? 'image/png' : 'application/pdf', buf.length);
+    };
+    beforeEach(() => { stored.length = 0; });
+
+    it('a PNG and a PDF come back as media, with the file name stored and a line saying keys were not scanned', async () => {
+      put('sub/shot.png', PNG);
+      put('doc.pdf', PDF);
+      const png = await run('Read', { file_path: 'sub/shot.png' }, ctxOf({ putMedia }));
+      expect(png).toEqual({ text: 'Read sub/shot.png: image/png, 2 KB, not scanned for keys.', media: [ref('shot.png', 'image/png', PNG.length)] });
+      const pdf = await run('Read', { file_path: 'doc.pdf' }, ctxOf({ putMedia }));
+      expect(pdf.media).toHaveLength(1);
+      expect(pdf.text).toBe('Read doc.pdf: application/pdf, 1 KB, not scanned for keys.');
+      expect(pdf.isError).toBeUndefined();
+      expect(stored.map((s) => [s.name, s.buf.equals(PNG) || s.buf.equals(PDF)])).toEqual([['shot.png', true], ['doc.pdf', true]]);
+    });
+
+    it('a .ts file is text as before, even with a store; other binary is refused as before', async () => {
+      put('a.ts', 'const a = 1;\n');
+      put('bin.dat', Buffer.from([1, 2, 0, 3]));
+      expect(await run('Read', { file_path: 'a.ts' }, ctxOf({ putMedia }))).toEqual({ text: '     1\tconst a = 1;' });
+      expect(await run('Read', { file_path: 'bin.dat' }, ctxOf({ putMedia }))).toEqual({ text: 'bin.dat looks like a binary file, so Read does not open it.', isError: true });
+      expect(stored).toHaveLength(0);
+    });
+
+    it('a host with no store keeps the refusal of a PNG', async () => {
+      put('shot.png', PNG);
+      expect(await run('Read', { file_path: 'shot.png' })).toEqual({ text: 'shot.png looks like a binary file, so Read does not open it.', isError: true });
+    });
+
+    it('a PNG over 20 MB says it is too big to send; a big binary that is no image keeps the Grep advice', async () => {
+      put('big.png', Buffer.concat([PNG, Buffer.alloc(MAX_FILE, 1)]));
+      put('big.bin', Buffer.alloc(MAX_FILE + 1, 'a'));
+      expect(await run('Read', { file_path: 'big.png' }, ctxOf({ putMedia }))).toEqual({ text: 'big.png is over 20 MB, too big for Read to send.', isError: true });
+      expect((await run('Read', { file_path: 'big.bin' }, ctxOf({ putMedia }))).text).toBe('big.bin is over 20 MB. Use Grep to find what you need in it.');
+      expect(stored).toHaveLength(0);
+    });
+
+    it('a second name of a file of Reins is still refused for a PNG', async () => {
+      const home = path.join(tmp, 'home');
+      fs.mkdirSync(home);
+      fs.writeFileSync(path.join(home, 'x.png'), PNG);
+      fs.linkSync(path.join(home, 'x.png'), path.join(cwd, 'x.png'));
+      const out = await run('Read', { file_path: 'x.png' }, ctxOf({ putMedia }));
+      expect(out).toEqual({ text: HOME_WORDS, isError: true });
+      expect(stored).toHaveLength(0);
+    });
+
+    it('the description says images and PDFs come back as the file itself', () => {
+      expect(findTool('Read')!.description).toContain('Images and PDFs come back as the file itself.');
+    });
   });
 });
 
