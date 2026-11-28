@@ -1154,6 +1154,13 @@ describe('W24: mcp-server, hook and mcp-source kinds', () => {
     expect(registry.has('hook', 'w')).toBe(true);
   });
 
+  it('a runs mod is never recorded as code that ran (Node keeps only imports), so a new trusted hash needs no restart', async () => {
+    h.writeMod('w', hook(good), { 'check.js': 'v1' });
+    const seen: string[] = [];
+    await load({ trusted: () => true, beforeActivate: (m) => { seen.push(m.id); } });
+    expect(seen).toEqual([]);
+  });
+
   it('{dir} is the published copy: the files of the mod are in mod-cache under the hash', async () => {
     h.writeMod('w', server(), { 'server.mjs': 'x' });
     const hash = find((await load()).mods, 'w')!.hash!;

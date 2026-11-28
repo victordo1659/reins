@@ -662,7 +662,8 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
           return;
         }
         if (!carried && !pending) {
-          o.beforeActivate?.(mod);
+          // Only imported code stays in the process (Node cannot unload it); a `runs` mod is a command started anew each time.
+          if (imports) o.beforeActivate?.(mod);
           codeDir = publish(o.home, mod.hash, files, id);
         }
       }
