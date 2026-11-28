@@ -434,7 +434,7 @@ registerKind({
   activate: record,
 });
 
-registerKind({ id: 'memory', label: 'Memory programs', glyph: 'M12 4a5 5 0 0 0-5 5c0 2 1 3 1 5h8c0-2 1-3 1-5a5 5 0 0 0-5-5zM9 18h6M10 21h4', validate: (raw, { id }) => codeProblems(raw, id), activate: record });
+registerKind({ id: 'memory', label: 'Memory programs', glyph: 'M12 4a5 5 0 0 0-5 5c0 2 1 3 1 5h8c0-2 1-3 1-5a5 5 0 0 0-5-5zM9 18h6M10 21h4', validate: (raw, { id }) => codeProblems(raw, id), activate: record, trustLines: () => ['It will see the text of every reply Reins sends.'] });
 
 const BLOCK_KEYS = ['kinds', 'ops', 'attrs', 'events'];
 const MAX_TURN = 4 * 1024; // bytes
@@ -602,6 +602,22 @@ const argOnly = (v: unknown): boolean =>
   typeof v === 'string' ? !/[{}]/.test(v.replaceAll('{arg}', '')) : Array.isArray(v) ? v.every(argOnly) : isObj(v) ? Object.values(v).every(argOnly) : true;
 const SKILL_HOME_PATH = /^~\/[^\\]+$/;
 
+/** The `paths` list of a source kind: each one is in the project or under the home folder, with `dirEnv` for the latter. Adds to `out`. */
+function sourcePaths(raw: Record<string, unknown>, id: string, out: Problem[], noun: string, inProject: string, underHome: string): Problem[] {
+  const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+  const paths = raw.paths;
+  if (!Array.isArray(paths) || paths.length < 1 || paths.length > 8) return [...out, `\`${id}\`: \`paths\` must be a list of 1 to 8 ${noun}s.`];
+  paths.forEach((p, i) => {
+    const at = `path ${i + 1}:`;
+    if (!isObj(p)) return bad(`${at} must be an object.`);
+    const far = typeof p.path === 'string' && p.path.startsWith('~/');
+    const good = oneLine(p.path, 200) && (far ? SKILL_HOME_PATH.test(p.path) && !p.path.split('/').includes('..') : insidePath(p.path));
+    if (!good) bad(`${at} \`path\` must be a ${noun} in the project (such as ${inProject}) or under the home folder (such as ${underHome}), with no \`..\`.`);
+    if (p.dirEnv !== undefined && !(far && typeof p.dirEnv === 'string' && ENV_NAME.test(p.dirEnv))) bad(`${at} \`dirEnv\` must be an environment variable name, and goes with a ~/ path.`);
+  });
+  return out;
+}
+
 registerKind({
   id: 'command',
   label: 'Chat commands', glyph: 'M5 7l5 5-5 5M12 17h7',
@@ -646,17 +662,97 @@ registerKind({
   activate: record,
   validate(raw, { id }) {
     const out = dataOnly(raw, id, 'a skill-folder');
+    if (typeof raw.read !== 'boolean') out.push(`\`${id}\`: \`read\` must be true or false.`);
+    return sourcePaths(raw, id, out, 'folder', '.agents/skills', '~/.claude/skills');
+  },
+});
+
+// Where MCP servers are found: the files of other tools that list them, offered on Browse. Same path rules as skill folders.
+registerKind({
+  id: 'mcp-source',
+  label: 'MCP server files', glyph: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6',
+  activate: record,
+  validate: (raw, { id }) => sourcePaths(raw, id, dataOnly(raw, id, 'an MCP source'), 'file', '.mcp.json', '~/.claude.json'),
+});
+
+// W24: a mod that runs a command. It has no `main`; `runs` puts its folder on the code trust path (hashed, trusted, published), and it is never imported.
+const MAX_COMMAND = 2000;
+const MAX_LISTED = 20;
+const secondsProblem = (v: unknown) => v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && v > 0);
+
+/** The events a hook can name: Claude Code's, so its hook scripts read the same payload. */
+export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop', 'SessionStart'] as const;
+
+registerKind({
+  id: 'mcp-server',
+  label: 'MCP servers', glyph: 'M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01',
+  runs: true,
+  activate: record,
+  trustLines(m) {
+    const names = (v: unknown) => (isObj(v) ? Object.keys(v) : []);
+    const keys = Array.isArray(m.keys) ? m.keys.flatMap((k) => (isObj(k) && typeof k.env === 'string' ? [k.env] : [])) : [];
+    return [
+      `Runs: ${String(m.command)}`,
+      ...(names(m.env).length ? [`Sets: ${names(m.env).join(', ')}`] : []),
+      ...(keys.length ? [`Keys sent to it: ${keys.join(', ')}`] : []),
+    ];
+  },
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'an MCP server');
     const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
-    if (typeof raw.read !== 'boolean') bad('`read` must be true or false.');
-    const paths = raw.paths;
-    if (!Array.isArray(paths) || paths.length < 1 || paths.length > 8) return [...out, `\`${id}\`: \`paths\` must be a list of 1 to 8 folders.`];
-    paths.forEach((p, i) => {
-      const at = `path ${i + 1}:`;
-      if (!isObj(p)) return bad(`${at} must be an object.`);
-      const far = typeof p.path === 'string' && p.path.startsWith('~/');
-      const good = oneLine(p.path, 200) && (far ? SKILL_HOME_PATH.test(p.path) && !p.path.split('/').includes('..') : insidePath(p.path));
-      if (!good) bad(`${at} \`path\` must be a folder in the project (such as .agents/skills) or under the home folder (such as ~/.claude/skills), with no \`..\`.`);
-      if (p.dirEnv !== undefined && !(far && typeof p.dirEnv === 'string' && ENV_NAME.test(p.dirEnv))) bad(`${at} \`dirEnv\` must be an environment variable name, and goes with a ~/ path.`);
+    if (raw.url !== undefined) return [...out, `\`${id}\`: HTTP servers come in a later wave; W24 runs a server by its command.`];
+    if (!oneLine(raw.command, MAX_COMMAND)) bad(`\`command\` must be one line of 1 to ${MAX_COMMAND} characters.`);
+    if (raw.env !== undefined) {
+      if (!isObj(raw.env)) bad('`env` must be an object of plain values.');
+      else for (const [k, v] of Object.entries(raw.env)) {
+        if (!ENV_NAME.test(k)) bad(`\`env\` name ${plain(k)} must be a variable name.`);
+        else if (typeof v !== 'string' || hasHiddenChars(v)) bad(`\`env\` value of ${k} must be plain text.`);
+        else if (LOOKS_LIKE_KEY.test(v)) bad(`\`env\` value of ${k} looks like a key. Put it in \`keys\`, so it is kept in the key store.`);
+      }
+    }
+    if (raw.keys !== undefined) {
+      if (!Array.isArray(raw.keys)) bad('`keys` must be a list.');
+      else {
+        const seen = new Set<string>();
+        raw.keys.forEach((k, i) => {
+          const at = `key ${i + 1}:`;
+          if (!isObj(k) || typeof k.env !== 'string' || !ENV_NAME.test(k.env)) bad(`${at} \`env\` must be a variable name.`);
+          else if (seen.has(k.env)) bad(`${at} \`env\` ${k.env} is listed twice.`);
+          else seen.add(k.env);
+        });
+      }
+    }
+    if (secondsProblem(raw.timeout)) bad('`timeout` must be a number of seconds above 0.');
+    if (raw.tools !== undefined && !(Array.isArray(raw.tools) && raw.tools.every((t) => oneLine(t, 200)))) bad('`tools` must be a list of tool names.');
+    return out;
+  },
+});
+
+registerKind({
+  id: 'hook',
+  label: 'Hooks', glyph: 'M7 4v6a5 5 0 0 0 10 0V4M7 4H5M17 4h2M12 15v5',
+  runs: true,
+  activate: record,
+  trustLines: (m) => (Array.isArray(m.hooks) ? m.hooks.flatMap((h) => (isObj(h) ? [`${String(h.event)}${typeof h.matcher === 'string' && h.matcher !== '' && h.matcher !== '*' ? ` (${h.matcher})` : ''}: ${String(h.command)}`] : [])) : []),
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a hook');
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    const list = raw.hooks;
+    if (!Array.isArray(list) || list.length < 1 || list.length > MAX_LISTED) return [...out, `\`${id}\`: \`hooks\` must be a list of 1 to ${MAX_LISTED} hooks.`];
+    list.forEach((h, i) => {
+      const at = `hook ${i + 1}:`;
+      if (!isObj(h)) return bad(`${at} must be an object.`);
+      if (!(HOOK_EVENTS as readonly unknown[]).includes(h.event)) bad(`${at} \`event\` must be one of ${HOOK_EVENTS.join(', ')}.`);
+      if (h.matcher !== undefined) {
+        try {
+          if (typeof h.matcher !== 'string' || h.matcher.length > 200) throw new Error('not text');
+          if (h.matcher !== '*') new RegExp(h.matcher); // `*` alone means every tool, as in Claude Code
+        } catch {
+          bad(`${at} \`matcher\` is not a valid regular expression.`);
+        }
+      }
+      if (!oneLine(h.command, MAX_COMMAND)) bad(`${at} \`command\` must be one line of 1 to ${MAX_COMMAND} characters.`);
+      if (secondsProblem(h.timeout)) bad(`${at} \`timeout\` must be a number of seconds above 0.`);
     });
     return out;
   },

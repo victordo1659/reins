@@ -1,0 +1,259 @@
+import { killTree, spawnHeld } from '../proc.js';
+import { openClient, type Answer, type Client, type Tool } from './client.js';
+
+// One process per MCP server per open folder (W24 2.3). The pool takes the enabled, trusted servers as input (`sync`) and reads no registry:
+// the caller turns mod manifests into `McpServer` and keys into `deps.key`. Chats in one folder share a process.
+export interface McpServer {
+  id: string;
+  label: string;
+  /** One line, run by the shell in the folder, under the holder. */
+  command: string;
+  /** Plain values; the key variables come from `deps.key`. */
+  env?: Record<string, string>;
+  /** Names of the variables the stored keys go in. */
+  keys?: string[];
+  /** Seconds, for the start and for each call. None: no timer. */
+  timeout?: number;
+  /** Only these tools are offered (the user's own cap). */
+  tools?: string[];
+}
+export interface PoolDeps {
+  /** The children's base env (`shellEnvFrom(...)`): no key, no REINS_* var. Asked at each start. */
+  env: () => NodeJS.ProcessEnv;
+  /** The stored key of `<id>:<VAR>`; none or empty means missing. */
+  key: (id: string, name: string) => string | undefined;
+  /** Hides known keys in words and answers that go to the model or a row. */
+  redact?: (s: string) => string;
+  /** Tests only: how a command is started. */
+  spawn?: typeof spawnHeld;
+}
+/** A tool as the agent sees it. */
+export interface Offered { name: string; server: string; tool: string; description: string; inputSchema: Record<string, unknown> }
+export interface NotOffered { tool: string; why: string }
+export interface McpStatus {
+  /** `waiting`: nothing started yet (it starts with a chat). */
+  state: 'running' | 'failed' | 'needs-key' | 'waiting';
+  words?: string;
+  tools: number;
+  offered: number;
+  /** About how many tokens the offered tools add to every request. */
+  tokens: number;
+  notOffered: NotOffered[];
+}
+
+type State = 'starting' | 'ready' | 'failed' | 'needs-key';
+interface Slot {
+  server: McpServer;
+  cwd: string;
+  /** What the process was started from: a changed one is stopped on `sync`. */
+  fp: string;
+  state: State;
+  words?: string;
+  ac: AbortController;
+  child?: ReturnType<typeof spawnHeld>['child'];
+  link?: ReturnType<typeof spawnHeld>['link'];
+  client?: Client;
+  exited?: Promise<void>;
+  starting?: Promise<void>;
+  stopping: boolean;
+  offered: Offered[];
+  notOffered: NotOffered[];
+  tokens: number;
+}
+
+const STOP_WAIT_MS = 3000;
+const NAME_OK = /^[A-Za-z0-9_-]{1,64}$/;
+
+export const toolName = (server: string, tool: string) => `mcp__${server}__${tool}`;
+
+/** The text of an answer: the text blocks joined; else `structuredContent`; another block is one line. */
+export function answerText(a: Answer): string {
+  const blocks = (a.content ?? []) as Array<{ type: string; text?: string; mimeType?: string; data?: string }>;
+  const texts = blocks.filter((b) => b.type === 'text' && typeof b.text === 'string').map((b) => b.text!);
+  let out = texts.join('\n');
+  if (!texts.length) {
+    const other = blocks.map((b) => `[${b.mimeType ?? b.type}${typeof b.data === 'string' ? `, ${Math.max(1, Math.round((b.data.length * 3) / 4 / 1024))} KB` : ''}, not shown]`);
+    out = a.structuredContent !== undefined ? JSON.stringify(a.structuredContent) : other.join('\n');
+  }
+  return a.isError ? `The tool reported an error: ${out}` : out;
+}
+
+export function createMcpPool(deps: PoolDeps) {
+  const redact = deps.redact ?? ((s: string) => s);
+  const launch = deps.spawn ?? spawnHeld;
+  let servers: McpServer[] = [];
+  const slots = new Map<string, Slot>();
+  const keyOf = (cwd: string, id: string) => `${id}\0${cwd}`;
+  const keysOf = (s: McpServer) => (s.keys ?? []).map((v) => ({ v, value: deps.key(s.id, v) }));
+  const fingerprint = (s: McpServer) => JSON.stringify([s, keysOf(s).map((k) => k.value ?? '')]);
+  const said = (e: unknown) => {
+    const tail = (e as { stderrTail?: string }).stderrTail;
+    const line = tail?.split('\n').map((l) => l.trim()).find(Boolean);
+    return redact((line ?? ((e as { message?: string }).message ?? String(e))).split('\n')[0]!.slice(0, 300).replace(/\.$/, ''));
+  };
+
+  /** Ends stdin, waits, kills the holder's tree after 3 s. Resolves once the process has closed. */
+  async function kill(s: Slot): Promise<void> {
+    s.stopping = true;
+    s.ac.abort(new Error('The server was stopped.'));
+    const { child, exited } = s;
+    if (!child || !exited) return;
+    try { if (s.client) s.client.close(); else child.stdin.end(); } catch { /* already closed */ }
+    const t = setTimeout(() => killTree(child.pid, deps.env()), STOP_WAIT_MS);
+    try { await exited; } finally { clearTimeout(t); s.link?.destroy(); }
+  }
+  function fail(s: Slot, words: string): void {
+    if (s.stopping) return;
+    s.state = 'failed';
+    s.words = words;
+    s.client = undefined;
+    s.offered = [];
+    s.notOffered = [];
+    void kill(s);
+  }
+  async function halt(s: Slot): Promise<void> {
+    if (slots.get(keyOf(s.cwd, s.server.id)) === s) slots.delete(keyOf(s.cwd, s.server.id));
+    await kill(s);
+  }
+
+  function offer(s: Slot, tools: Tool[]): void {
+    const only = s.server.tools;
+    const offered: Offered[] = [];
+    const notOffered: NotOffered[] = [];
+    for (const t of tools) {
+      const name = toolName(s.server.id, t.name);
+      if (only && !only.includes(t.name)) notOffered.push({ tool: t.name, why: 'not in your list' });
+      else if (name.length > 64) notOffered.push({ tool: t.name, why: 'name too long' });
+      else if (!NAME_OK.test(name)) notOffered.push({ tool: t.name, why: 'name has characters a model cannot take' });
+      else if (t.inputSchema?.type !== 'object') notOffered.push({ tool: t.name, why: 'input is not an object' });
+      else offered.push({ name, server: s.server.id, tool: t.name, description: typeof t.description === 'string' ? t.description : '', inputSchema: t.inputSchema });
+    }
+    s.offered = offered;
+    s.notOffered = notOffered;
+    s.tokens = Math.ceil(JSON.stringify(offered.map((o) => ({ name: o.name, description: o.description, input_schema: o.inputSchema }))).length / 4);
+  }
+
+  async function handshake(s: Slot): Promise<void> {
+    const { label, timeout } = s.server;
+    const timer = timeout ? setTimeout(() => s.ac.abort(new Error(`no answer within ${timeout} s`)), timeout * 1000) : undefined;
+    try {
+      const client = await openClient(s.child!, s.ac.signal, { stopped: `MCP server ${label} stopped while answering.`, refused: `MCP server ${label} refused the request.` });
+      if (s.stopping) return;
+      s.client = client;
+      offer(s, client.tools);
+      s.state = 'ready';
+      void client.exited.then(() => { if (s.state === 'ready' && !s.stopping) fail(s, said({ message: 'The server stopped.', stderrTail: client.stderrTail })); });
+    } catch (e) {
+      fail(s, said(e));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function begin(cwd: string, server: McpServer): Slot {
+    const missing = keysOf(server).filter((k) => !k.value).map((k) => k.v);
+    const s: Slot = { server, cwd, fp: fingerprint(server), state: 'starting', ac: new AbortController(), stopping: false, offered: [], notOffered: [], tokens: 0 };
+    slots.set(keyOf(cwd, server.id), s);
+    if (missing.length) {
+      s.state = 'needs-key';
+      s.words = `MCP server ${server.label} needs its key ${missing.join(', ')}, so its tools are not in this chat. Add it in the Marketplace.`;
+      return s;
+    }
+    try {
+      const env = { ...deps.env(), ...server.env, ...Object.fromEntries(keysOf(server).map((k) => [k.v, k.value!])) };
+      const { child, link } = launch(server.command, { cwd, env });
+      s.child = child;
+      s.link = link;
+      s.exited = new Promise<void>((ok) => { child.once('close', ok); child.once('error', (e) => { fail(s, said(e)); ok(); }); });
+      s.starting = handshake(s);
+    } catch (e) {
+      fail(s, said(e));
+    }
+    return s;
+  }
+
+  /** Starts what is missing in the folder; a failed start is tried again only with `retry` (a chat opening, not every turn). */
+  function ensure(cwd: string, retry: boolean): void {
+    for (const server of servers) {
+      const old = slots.get(keyOf(cwd, server.id));
+      if (old && !(retry && old.state === 'failed') && !(old.state === 'needs-key' && keysOf(server).every((k) => k.value))) continue;
+      if (old) void halt(old);
+      begin(cwd, server);
+    }
+  }
+  const inFolder = (cwd: string) => servers.flatMap((sv) => slots.get(keyOf(cwd, sv.id)) ?? []);
+
+  return {
+    /** The servers that are on and trusted now. A removed, switched off or changed one (key included) is stopped; the rest are left. */
+    async sync(next: McpServer[]): Promise<void> {
+      servers = next;
+      const stops: Promise<void>[] = [];
+      for (const s of [...slots.values()]) {
+        const now = next.find((x) => x.id === s.server.id);
+        if (!now || fingerprint(now) !== s.fp) stops.push(halt(s));
+      }
+      await Promise.all(stops);
+    },
+    /** A chat opened in the folder: start every server, so the start overlaps the typing. */
+    open: (cwd: string): void => ensure(cwd, true),
+    /** The labels of the servers in the folder that are still starting. */
+    starting: (cwd: string): string[] => inFolder(cwd).filter((s) => s.state === 'starting').map((s) => s.server.label),
+    /** Waits for the folder's starts; Stop (the signal) ends the wait with what is ready. Never throws. */
+    async ready(cwd: string, signal: AbortSignal): Promise<{ tools: Offered[]; notes: string[] }> {
+      ensure(cwd, false);
+      const wait = inFolder(cwd).filter((s) => s.state === 'starting').map((s) => s.starting!);
+      if (wait.length) {
+        await new Promise<void>((ok) => {
+          if (signal.aborted) return ok();
+          signal.addEventListener('abort', () => ok(), { once: true });
+          void Promise.all(wait).then(() => ok());
+        });
+      }
+      const mine = inFolder(cwd);
+      return {
+        tools: mine.filter((s) => s.state === 'ready').flatMap((s) => s.offered),
+        notes: mine.flatMap((s) => (s.state === 'needs-key' ? [s.words!] : s.state === 'failed' ? [`MCP server ${s.server.label} did not start: ${s.words}. Its tools are not in this chat.`] : [])),
+      };
+    },
+    /** One tool call, as the model named it. Returns the text; an error throws. */
+    async call(cwd: string, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<string> {
+      const s = inFolder(cwd).find((x) => x.state === 'ready' && x.offered.some((o) => o.name === name));
+      const tool = s?.offered.find((o) => o.name === name);
+      if (!s || !tool) throw new Error(`The MCP tool ${name} is not available.`);
+      const { label, timeout } = s.server;
+      const ac = new AbortController();
+      const stop = () => ac.abort(signal.reason);
+      if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
+      const timer = timeout ? setTimeout(() => ac.abort(new Error(`MCP server ${label} did not answer within ${timeout} s.`)), timeout * 1000) : undefined;
+      try {
+        return redact(answerText(await s.client!.call(tool.tool, input, ac.signal)));
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', stop);
+      }
+    },
+    /** What a tool does, for its row and card. */
+    describe: (name: string): string | undefined => [...slots.values()].flatMap((s) => s.offered).find((o) => o.name === name)?.description || undefined,
+    /** The state of one server over every folder. */
+    status(id: string): McpStatus {
+      const server = servers.find((x) => x.id === id);
+      const mine = [...slots.values()].filter((s) => s.server.id === id);
+      const ready = mine.find((s) => s.state === 'ready');
+      const base = { tools: 0, offered: 0, tokens: 0, notOffered: [] as NotOffered[] };
+      if (server && keysOf(server).some((k) => !k.value)) return { ...base, state: 'needs-key' };
+      if (ready) return { state: 'running', tools: ready.offered.length + ready.notOffered.length, offered: ready.offered.length, tokens: ready.tokens, notOffered: ready.notOffered };
+      const failed = mine.find((s) => s.state === 'failed');
+      if (failed) return { ...base, state: 'failed', words: failed.words };
+      return { ...base, state: 'waiting' };
+    },
+    /** No open chat is in the folder: stop its servers. */
+    async release(cwd: string): Promise<void> {
+      await Promise.all([...slots.values()].filter((s) => s.cwd === cwd).map(halt));
+    },
+    /** The server's close: resolves only after every process has exited. */
+    async stopAll(): Promise<void> {
+      servers = [];
+      await Promise.all([...slots.values()].map(halt));
+    },
+  };
+}

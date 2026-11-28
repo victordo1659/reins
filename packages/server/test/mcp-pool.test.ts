@@ -1,0 +1,246 @@
+// The MCP pool against the fake stdio server (fixtures/mcp-fake.mjs), started under the real holder.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { answerText, createMcpPool, type McpServer } from '../src/mcp/pool.js';
+import { spawnHeld } from '../src/proc.js';
+import { alive, until } from './helpers.js';
+
+const FAKE = path.join(import.meta.dirname, 'fixtures', 'mcp-fake.mjs');
+let dir: string;
+let folder: string;
+let held: Array<ReturnType<typeof spawnHeld>> = [];
+let keys: Record<string, string> = {};
+const pools: Array<ReturnType<typeof createMcpPool>> = [];
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-pool-'));
+  folder = path.join(dir, 'proj');
+  fs.mkdirSync(folder);
+  held = [];
+  keys = {};
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(pools.splice(0).map((p) => p.stopAll()));
+  for (const h of held) h.link.destroy();
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+const pool = () => {
+  const p = createMcpPool({
+    env: () => ({ ...process.env, MCP_FAKE_FILE: path.join(dir, 'cancelled.txt') }),
+    key: (id, name) => keys[`${id}:${name}`],
+    redact: (s) => s.replaceAll('sk-fake-123', '[hidden]'),
+    spawn: (cmd, o) => { const h = spawnHeld(cmd, o); held.push(h); return h; },
+  });
+  pools.push(p);
+  return p;
+};
+const node = (...args: string[]) => `"${process.execPath}" ${args.map((a) => `"${a}"`).join(' ')}`;
+const fake = (flags: string[] = [], over: Partial<McpServer> = {}): McpServer => ({ id: 'fake', label: 'Fake', command: node(FAKE, ...flags), ...over });
+const live = () => new AbortController().signal;
+const names = (r: { tools: Array<{ name: string }> }) => r.tools.map((t) => t.name);
+
+describe('the MCP pool', () => {
+  it('1 a chat opening starts the server; two chats share one process; the names are mcp__id__tool', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    p.open(folder);
+    p.open(folder);
+    const r = await p.ready(folder, live());
+    expect(held).toHaveLength(1);
+    expect(names(r)).toEqual(['mcp__fake__echo', 'mcp__fake__slow', 'mcp__fake__spawn', 'mcp__fake__fail', 'mcp__fake__big', 'mcp__fake__data']);
+    expect(r.notes).toEqual([]);
+    expect(p.describe('mcp__fake__echo')).toBe('The echo tool.');
+    expect(await p.call(folder, 'mcp__fake__echo', { text: 'hi' }, live())).toBe('echo {"text":"hi"} key=');
+    expect(p.status('fake')).toMatchObject({ state: 'running', tools: 6, offered: 6 });
+    // A second folder is its own process.
+    const other = path.join(dir, 'other');
+    fs.mkdirSync(other);
+    await p.ready(other, live());
+    expect(held).toHaveLength(2);
+  });
+
+  it('2 a bad name, the user list and --odd give "not offered" lines; nothing is cut silently', async () => {
+    const p = pool();
+    await p.sync([fake(['--odd'], { tools: ['echo', 'odd', 'data'] })]);
+    const r = await p.ready(folder, live());
+    expect(names(r)).toEqual(['mcp__fake__echo', 'mcp__fake__data']);
+    const s = p.status('fake');
+    expect(s.tools).toBe(7);
+    expect(s.notOffered).toEqual(expect.arrayContaining([
+      { tool: 'odd', why: 'input is not an object' }, { tool: 'slow', why: 'not in your list' }]));
+    expect(s.tokens).toBeGreaterThan(0);
+    // A name over 64 characters, and one a model API refuses.
+    const long = pool();
+    await long.sync([fake([], { id: 'a'.repeat(60) })]);
+    await long.ready(folder, live());
+    expect(long.status('a'.repeat(60)).notOffered).toContainEqual({ tool: 'echo', why: 'name too long' });
+    const odd = pool();
+    await odd.sync([fake([], { id: 'bad.id' })]);
+    await odd.ready(folder, live());
+    expect(odd.status('bad.id').notOffered).toContainEqual({ tool: 'echo', why: 'name has characters a model cannot take' });
+  });
+
+  it('3 a clean stop: the server exits within 3 s of stdin end; stopAll resolves only after the exit', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    await p.ready(folder, live());
+    const t = Date.now();
+    await p.stopAll();
+    expect(Date.now() - t).toBeLessThan(3000);
+    expect(held[0]!.child.exitCode).not.toBeNull();
+  });
+
+  it('4a no orphan: the life link closed ends the server and its grandchild', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    await p.ready(folder, live());
+    const grand = Number(await p.call(folder, 'mcp__fake__spawn', {}, live()));
+    expect(alive(grand)).toBe(true);
+    held[0]!.link.destroy();
+    await until(() => !alive(grand), 15_000);
+    await until(() => held[0]!.child.exitCode !== null, 15_000);
+  });
+
+  it('4b no orphan: a server that ignores stdin end is killed after 3 s, its grandchild too', async () => {
+    const p = pool();
+    await p.sync([fake(['--ignore-stdin'])]);
+    await p.ready(folder, live());
+    const grand = Number(await p.call(folder, 'mcp__fake__spawn', {}, live()));
+    expect(alive(grand)).toBe(true);
+    const t = Date.now();
+    await p.stopAll();
+    expect(Date.now() - t).toBeGreaterThanOrEqual(2900);
+    await until(() => !alive(grand), 15_000);
+    expect(held[0]!.child.exitCode !== null || held[0]!.child.signalCode !== null).toBe(true);
+  });
+
+  it('5 --crash is failed with its stderr line, a note in the chat, and a chat opening tries again', async () => {
+    const p = pool();
+    await p.sync([fake(['--crash'])]);
+    const r = await p.ready(folder, live());
+    expect(r.tools).toEqual([]);
+    expect(r.notes).toEqual(['MCP server Fake did not start: fake server crashed on purpose. Its tools are not in this chat.']);
+    expect(p.status('fake')).toMatchObject({ state: 'failed', words: 'fake server crashed on purpose' });
+    // Not a loop: a turn does not start it again, a chat opening does.
+    await p.ready(folder, live());
+    expect(held).toHaveLength(1);
+    p.open(folder);
+    await p.ready(folder, live());
+    expect(held).toHaveLength(2);
+  });
+
+  it('6 a missing key: "Needs a key", not started; adding it starts the server with the key in its env', async () => {
+    const p = pool();
+    const server = fake([], { keys: ['MCP_FAKE_KEY'] });
+    await p.sync([server]);
+    const r = await p.ready(folder, live());
+    expect(held).toHaveLength(0);
+    expect(r.tools).toEqual([]);
+    expect(r.notes).toEqual(['MCP server Fake needs its key MCP_FAKE_KEY, so its tools are not in this chat. Add it in the Marketplace.']);
+    expect(p.status('fake').state).toBe('needs-key');
+    keys['fake:MCP_FAKE_KEY'] = 'sk-fake-123';
+    await p.sync([server]);
+    expect(p.status('fake').state).toBe('waiting');
+    const again = await p.ready(folder, live());
+    expect(held).toHaveLength(1);
+    expect(again.notes).toEqual([]);
+    // The server says its real key back; the pool hides it.
+    expect(await p.call(folder, 'mcp__fake__echo', {}, live())).toBe('echo {} key=[hidden]');
+  });
+
+  it('7 one chat\'s abort during the start ends its wait only; the start goes on for the other', async () => {
+    const delay = path.join(dir, 'delay.mjs');
+    fs.writeFileSync(delay, `import { spawn } from 'node:child_process';\nsetTimeout(() => spawn(process.execPath, [${JSON.stringify(FAKE)}], { stdio: 'inherit' }).on('exit', (c) => process.exit(c ?? 1)), 1500);\n`);
+    const p = pool();
+    await p.sync([{ id: 'fake', label: 'Fake', command: node(delay) }]);
+    p.open(folder);
+    expect(p.starting(folder)).toEqual(['Fake']);
+    const ac = new AbortController();
+    const first = p.ready(folder, ac.signal);
+    const second = p.ready(folder, live());
+    setTimeout(() => ac.abort(), 100);
+    const t = Date.now();
+    expect((await first).tools).toEqual([]);
+    expect(Date.now() - t).toBeLessThan(1000);
+    expect(names(await second)).toContain('mcp__fake__echo');
+    expect(held).toHaveLength(1);
+    // A signal that is already aborted never waits and never throws.
+    const quick = pool();
+    await quick.sync([{ id: 'fake', label: 'Fake', command: node(delay) }]);
+    const stopped = new AbortController();
+    stopped.abort();
+    expect((await quick.ready(folder, stopped.signal)).tools).toEqual([]);
+  });
+
+  it('8a timeout set: the start and a call end with words', async () => {
+    const p = pool();
+    await p.sync([fake(['--hang-init'], { timeout: 1 })]);
+    const r = await p.ready(folder, live());
+    expect(r.notes).toEqual(['MCP server Fake did not start: no answer within 1 s. Its tools are not in this chat.']);
+    const q = pool();
+    await q.sync([fake([], { timeout: 1 })]);
+    await q.ready(folder, live());
+    await expect(q.call(folder, 'mcp__fake__slow', {}, live())).rejects.toThrow('MCP server Fake did not answer within 1 s.');
+    expect(fs.readFileSync(path.join(dir, 'cancelled.txt'), 'utf8')).toBe('cancelled');
+  });
+
+  it('8b none set: no timer at all; Stop ends a call at once', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    await p.ready(folder, live());
+    const ac = new AbortController();
+    const call = p.call(folder, 'mcp__fake__slow', {}, ac.signal);
+    setTimeout(() => ac.abort(new Error('Stopped.')), 50);
+    await expect(call).rejects.toThrow('Stopped.');
+    // Only the test's own 50 ms timer ran.
+    expect(timers.mock.calls.filter((c) => c[1] !== 50)).toEqual([]);
+    await until(() => fs.existsSync(path.join(dir, 'cancelled.txt')));
+    // The process stays for the other chats.
+    expect(await p.call(folder, 'mcp__fake__echo', {}, live())).toContain('echo');
+  });
+
+  it('9 sync stops a removed or changed server; release stops a folder; a server added later is started by the next turn', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    await p.ready(folder, live());
+    await p.sync([fake([], { tools: ['echo'] })]);
+    expect(held[0]!.child.exitCode).not.toBeNull();
+    expect(names(await p.ready(folder, live()))).toEqual(['mcp__fake__echo']);
+    await p.sync([]);
+    expect(names(await p.ready(folder, live()))).toEqual([]);
+    expect(held[1]!.child.exitCode).not.toBeNull();
+    await p.sync([fake()]);
+    await p.ready(folder, live());
+    expect(held).toHaveLength(3);
+    await p.release(folder);
+    expect(held[2]!.child.exitCode).not.toBeNull();
+    expect(p.status('fake').state).toBe('waiting');
+  });
+
+  it('10 a server that dies by itself is failed with its stderr line; a call to a tool not offered throws', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    await p.ready(folder, live());
+    await expect(p.call(folder, 'mcp__fake__nope', {}, live())).rejects.toThrow('not available');
+    held[0]!.link.destroy();
+    await until(() => p.status('fake').state === 'failed', 15_000);
+    expect(p.status('fake').words).toContain('stopped');
+  });
+
+  it('11 the answer as text: blocks joined, structuredContent, other blocks, isError', async () => {
+    expect(answerText({ content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] })).toBe('a\nb');
+    expect(answerText({ content: [], structuredContent: { n: 7 } })).toBe('{"n":7}');
+    expect(answerText({ content: [{ type: 'image', mimeType: 'image/png', data: 'A'.repeat(27_308) } as never] })).toBe('[image/png, 20 KB, not shown]');
+    expect(answerText({ content: [{ type: 'text', text: 'it failed' }], isError: true })).toBe('The tool reported an error: it failed');
+    const p = pool();
+    await p.sync([fake()]);
+    await p.ready(folder, live());
+    expect(await p.call(folder, 'mcp__fake__data', {}, live())).toBe('{"n":7}');
+    expect(await p.call(folder, 'mcp__fake__fail', {}, live())).toBe('The tool reported an error: it failed');
+  });
+});

@@ -549,7 +549,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
   const list = (f: Found, id: string, kind: string, problems: Problem[]): LoadedMod => {
     listed.add(f);
     const mod: LoadedMod = {
-      id, kind, source: f.source, dir: f.dir, enabled: true, hasCode: f.raw?.main !== undefined,
+      id, kind, source: f.source, dir: f.dir, enabled: true, hasCode: f.raw?.main !== undefined || kindOf(kind)?.runs === true,
       trusted: f.source === 'bundled', problems, manifest: f.raw,
       ...(required.has(id) ? { required: true as const } : {}),
       ...(f.source === 'bundled' && f.raw?.pack === 'default' ? { pack: 'default' as const } : {}),
@@ -612,7 +612,9 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
       }
       let raw = f.raw!;
       let files: Bytes[] | undefined;
-      if (f.source === 'user' && raw.main !== undefined) {
+      const runs = kind.runs === true; // a command, not an import: hashed and trusted like code, published, never imported
+      const imports = raw.main !== undefined;
+      if (f.source === 'user' && (imports || runs)) {
         // One snapshot: the manifest, the hash, `main` and the cache copy all come from these buffers.
         files = readFolder(f.dir, id);
         const alias = caseAlias(files.map((x) => x.rel));
@@ -623,7 +625,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
         raw = p.raw;
         if (raw.id !== f.raw!.id || raw.kind !== f.raw!.kind) throw new ModError(`\`${id}\`: mod.json changed while Reins was reading it.`);
         mod.manifest = raw;
-        mod.hasCode = raw.main !== undefined;
+        mod.hasCode = imports || runs;
       }
       mod.problems.push(...validateMod(raw, f, id, bundledKinds, registry, bundledViews));
       if (mod.problems.length) return;
@@ -638,7 +640,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
       const main = canonMain(raw.main);
       let codeDir = f.dir;
       if (mod.hasCode && files) {
-        if (!files.some((x) => x.rel === main)) {
+        if (imports && !files.some((x) => x.rel === main)) {
           mod.problems.push(`\`${id}\`: \`main\` is \`${cap(String(main), 80)}\`, which is not in the mod folder.`);
           return;
         }
@@ -673,7 +675,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
       if (carried) return keep(sigOf(mod, raw) !== carried.sig || !mod.trusted);
 
       let activate: ((api: ModApi) => unknown) | undefined;
-      if (mod.hasCode) {
+      if (imports) {
         let m: { default?: unknown };
         try {
           // The cache is as trusted as the home folder: a process that can write there can already do anything the mod's code could (spec 5.6).

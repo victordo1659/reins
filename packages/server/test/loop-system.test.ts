@@ -200,14 +200,14 @@ describe('backend tools from hostConfig', () => {
     expect(asked).toHaveBeenCalledWith('reins');
   });
 
-  it('hostConfig is asked once per session, not per turn or per call', async () => {
+  it('hostConfig is asked once per turn, not per call (an MCP server added mid-chat shows up at the next turn)', async () => {
     const asked = vi.fn(async (_h: string) => CFG);
     const r = await make(asked);
     r.push({ toolCalls: [{ id: 'a', name: 'mem_query', args: '{}' }] }, { text: 'one' }, { text: 'two' });
     const s = await r.open({ cwd: loopTmp('reins-bt-'), policy, onApprove: ALLOW, onAgentTool: async () => 'x' });
     await s.turn('a');
     await s.turn('b');
-    expect(asked).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveBeenCalledTimes(2);
   });
 
   it('with no onAgentTool the backend is not asked and no tool is listed', async () => {

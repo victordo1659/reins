@@ -1,0 +1,10 @@
+{
+  "reins": 1,
+  "id": "mcp-claude-code",
+  "kind": "mcp-source",
+  "version": "1.0.0",
+  "label": "Claude Code",
+  "description": "MCP servers from Claude Code's file, offered on Browse; Add copies one into Reins",
+  "order": 20,
+  "paths": [{ "path": "~/.claude.json", "dirEnv": "CLAUDE_CONFIG_DIR" }]
+}

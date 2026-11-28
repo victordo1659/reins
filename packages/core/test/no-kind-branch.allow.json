@@ -102,6 +102,9 @@
         "const gate = (n: string, cmd: string, onOutput?: (s: string) => void) => d.job({ name: n, weight: job.gateWeight, ...extra, work: () => runCommand(cmd, { cwd, env: d.env, timeoutMs: d.timeoutMs ?? JOB_MS, signal: d.signal, onOutput }) });",
         "let plan: Array<{ file: string; weight?: number; group?: string; cmd: string }> | undefined;",
         "plan = rest.map((file) => { const p = planned.find((x) => x.file === file); return { file, weight: p?.weight, group: p?.group, cmd: r.one(file) }; });"
+      ],
+      "packages/server/src/proc.ts": [
+        "export function spawnHeld(cmd: string, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
       ]
     }
   },
@@ -315,14 +318,14 @@
       "packages/core/src/viewShape.ts": [
         "if (v.stops !== undefined && (v.stops !== true || !packed)) return '`view.stops` is only for a block of the default pack (its `end`); no other block can end the playbook.';"
       ],
-      "packages/server/src/proc.ts": [
-        "process.stdin.on('end', end).on('error', end).resume();"
-      ],
       "packages/server/src/server.ts": [
         "req.on('end', () => resolve(size > MAX_BODY ? { tooBig: true } : { text: Buffer.concat(chunks).toString('utf8') }));"
       ],
       "packages/server/src/parallel-run.ts": [
         "export async function landTask(job: ParallelJob, t: ParallelJobTask, end: string | undefined, d: RunDeps): Promise<'kept out' | 'merged' | 'stopped'> {"
+      ],
+      "packages/server/src/proc.ts": [
+        "new net.Socket({ fd: 3, readable: true }).on('end', end).on('close', end).on('error', end).resume();"
       ]
     }
   },
@@ -850,9 +853,9 @@
         "run: async () => {",
         "const runIt = async (r: { run: () => Promise<ToolOut> }): Promise<ToolOut | undefined> => {",
         "if (ready.every((r) => 'run' in r && r.parallel)) {",
-        "const outs = await Promise.all(ready.map((r) => runIt(r as { run: () => Promise<ToolOut> })));",
         "if ('run' in r) {",
-        "if (!('run' in fresh)) {"
+        "if (!('run' in fresh)) {",
+        "const outs = await Promise.all(ready.map((r, i) => (why[i] === undefined ? runIt(r as { run: () => Promise<ToolOut> }) : undefined)));"
       ],
       "packages/server/src/loop/tools.ts": [
         "run: (input, ctx) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number }, ctx) : fail(noTool(name, ctx.platform, true))),"
@@ -890,6 +893,9 @@
         "log('note', { text: `Started ${tasks.length} tasks in parallel: ${redactText(tasks.map((x) => x.name).join(', '))}.`, run: sb.id });",
         "const note = t ? [...store.readLog(id)].reverse().find((r) => r.type === 'note' && typeof (r.data as { run?: unknown } | null)?.run === 'string') : undefined;",
         "const rid = (note?.data as { run?: string } | undefined)?.run;"
+      ],
+      "packages/server/src/hooks.ts": [
+        "export async function runHooks(hooks: Hook[], o: HookCall, run: typeof runCommand = runCommand): Promise<HookAnswer> {"
       ]
     }
   },

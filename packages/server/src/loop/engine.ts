@@ -130,7 +130,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const toolsOn = info?.tools !== false;
   // The Reins agent tools the host answers (onAgentTool); a loop tool of the same name wins. None when tools are off or the host cannot answer.
   const hostTools = toolsOn && opts.onAgentTool ? (opts.agentTools ?? []).filter((a) => !offered(platform).some((t) => t.name === a.name)) : [];
-  // The memory backend's tools and guidance (`hostConfig('reins')`), asked once at the first turn. Same rule: a loop name wins, then a Reins agent tool.
+  // The memory backend's tools and guidance (`hostConfig('reins')`), asked at each turn. Same rule: a loop name wins, then a Reins agent tool.
   let backend: { tools: ToolSpec[]; guidance?: string } | undefined;
   const listed = () => [...hostTools, ...(backend?.tools ?? [])];
   const login = canLogIn(p);
@@ -601,16 +601,15 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     let lastUsage: Usage | undefined;
     let lastUnknown = false;
     const unknownAtStart = unknownCalls;
-    if (!backend) {
-      backend = { tools: [] };
-      if (toolsOn && opts.onAgentTool && h.hostConfig) {
-        try {
-          const taken = new Set([...offered(platform).map((t) => t.name), ...hostTools.map((t) => t.name)]);
-          const cfg = await h.hostConfig('reins');
-          backend = { tools: (cfg?.tools ?? []).filter((t) => !taken.has(t.name)), ...(cfg?.guidance ? { guidance: cfg.guidance } : {}) };
-        } catch {
-          // The backend is down: the turn goes on without its tools.
-        }
+    // Each turn, not once: a tool added while the chat is open is offered at the next turn (the host answers from its cache when warm).
+    backend = { tools: [] };
+    if (toolsOn && opts.onAgentTool && h.hostConfig) {
+      try {
+        const taken = new Set([...offered(platform).map((t) => t.name), ...hostTools.map((t) => t.name)]);
+        const cfg = await h.hostConfig('reins');
+        backend = { tools: (cfg?.tools ?? []).filter((t) => !taken.has(t.name)), ...(cfg?.guidance ? { guidance: cfg.guidance } : {}) };
+      } catch {
+        // The backend is down: the turn goes on without its tools.
       }
     }
     // Once per turn, not per model call: the project's files as the file tools would read them.
@@ -791,17 +790,66 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           // The event itself may have interrupted the turn (a host listening for it): then the answer does not count.
           return signal.aborted ? undefined : d;
         };
+        /**
+         * W24 hooks, raced with the abort like a tool wait (Stop does not wait for the hook's command). A hook that throws blocks (fail closed).
+         * Only called when the host has the member, so with no hook this path is as it was. `undefined` = pass; `stopped` = the turn was stopped.
+         */
+        const stopped = Symbol('stopped');
+        const hookWait = async (ask: () => Promise<string | undefined>): Promise<string | undefined | typeof stopped> => {
+          try {
+            const answer = Promise.resolve().then(ask);
+            answer.catch(() => {});
+            const got = await Promise.race([answer, aborted]);
+            return got === 'aborted' || signal.aborted ? stopped : got;
+          } catch (e) {
+            return `Blocked by Reins: internal error (${red(e instanceof Error ? e.message : String(e), 200)}).`;
+          }
+        };
+        const preHook = (c: Call) => hookWait(() => h.preTool!(c.name, parsed.get(c)!.input, c.id, signal));
+        /** The result with a hook's words added, or as it was; undefined when stopped. */
+        const postHook = async (c: Call, out: ToolOut): Promise<string | undefined> => {
+          const more = await hookWait(() => h.postTool!(c.name, parsed.get(c)!.input, out.text, signal));
+          if (more === stopped) return undefined;
+          if (more === undefined) return out.text;
+          emit({ type: 'hook', event: 'post-tool', tool: c.name, decision: 'block', reason: cutText(red, redAll, more) });
+          return `${out.text}\n\n${more}`;
+        };
         const ready = asked.map((c) => prepare(c, parsed.get(c)!, ctx));
         if (ready.every((r) => 'run' in r && r.parallel)) {
           // Only reads inside the folder: all at once, the results in the model's order. A call that was cut short by an interrupt does not count.
-          const outs = await Promise.all(ready.map((r) => runIt(r as { run: () => Promise<ToolOut> })));
-          asked.forEach((c, i) => { const out = outs[i]; if (out) settle(c, out.text, out.isError === true); });
+          // A PreToolUse hook is asked first, one call at a time in the model's order; a blocked call is not run.
+          const why: Array<string | undefined> = [];
+          if (h.preTool) for (const c of asked) {
+            const w = await preHook(c);
+            if (w === stopped) break;
+            why.push(w);
+          }
+          if (!h.preTool || why.length === asked.length) {
+            const outs = await Promise.all(ready.map((r, i) => (why[i] === undefined ? runIt(r as { run: () => Promise<ToolOut> }) : undefined)));
+            for (let i = 0; i < asked.length; i++) {
+              const c = asked[i]!;
+              if (why[i] !== undefined) { settle(c, why[i]!, true, true); continue; }
+              const out = outs[i];
+              if (!out) continue;
+              const text = h.postTool ? await postHook(c, out) : out.text;
+              if (text === undefined) break;
+              settle(c, text, out.isError === true);
+            }
+          }
         } else {
           // Anything else, one by one in the model's order; each call is judged just before it runs, not at the start of the batch.
           for (let i = 0; i < asked.length; i++) {
             if (signal.aborted) break;
             let r = i === 0 ? ready[0]! : prepare(asked[i]!, parsed.get(asked[i]!)!, ctx);
             if ('run' in r) {
+              if (h.preTool) {
+                const why = await preHook(asked[i]!);
+                if (why === stopped) break;
+                if (why !== undefined) {
+                  settle(asked[i]!, why, true, true);
+                  continue;
+                }
+              }
               if (r.ask) {
                 const d = await askUser(asked[i]!, r.ask);
                 if (!d) break;
@@ -826,7 +874,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
               try { h.beforeTool?.(asked[i]!.name, parsed.get(asked[i]!)!.input, asked[i]!.id); } catch { /* the host's own problem */ }
               const out = await runIt(r);
               if (!out) break;
-              settle(asked[i]!, out.text, out.isError === true);
+              const text = h.postTool ? await postHook(asked[i]!, out) : out.text;
+              if (text === undefined) break;
+              settle(asked[i]!, text, out.isError === true);
             } else settle(asked[i]!, r.text, true, r.denied);
           }
         }
