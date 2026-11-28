@@ -4,6 +4,7 @@
 // (and the line is checked once more), a file read back is checked line by line, never trusted, and one session at a time owns it (a lock file).
 import nodeFs from 'node:fs';
 import path from 'node:path';
+import { kindOf, SHA_RULE, type Media, type MediaKind } from '@reins/core';
 import { pairUp } from './pairs.js';
 import type { Block, Extra, Msg } from './types.js';
 
@@ -144,11 +145,22 @@ const hide = (v: unknown, f: (t: string) => string): unknown =>
       : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [f(k), hide(x, f)]))
         : v;
 
+/** A ref as the file keeps it: the six fields and nothing else, so a `data` on the wire copy is never written. */
+const mediaOut = (m: Media): Media => ({ kind: m.kind, mime: m.mime, name: m.name, size: m.size, sha: m.sha, tokens: m.tokens });
+
+/** A ref of a file, or undefined: a sha that breaks the rule, a mime Reins never makes, or a kind that disagrees with its mime is damage. */
+function mediaFrom(v: unknown): Media | undefined {
+  if (!isObj(v) || !isStr(v.sha) || !SHA_RULE.test(v.sha) || !isStr(v.mime) || !isStr(v.name)) return undefined;
+  if (v.kind !== kindOf(v.mime) || !isCounter(v.size) || !isCounter(v.tokens)) return undefined;
+  return { kind: v.kind as MediaKind, mime: v.mime, name: v.name, size: v.size as number, sha: v.sha, tokens: v.tokens as number };
+}
+
 const toFile = (b: Block): Obj => {
   switch (b.type) {
+    case 'media': return { type: 'media', media: mediaOut(b.media) };
     case 'thinking': return { type: 'reasoning', text: b.text, ...(b.signature !== undefined ? { signature: b.signature } : {}), ...(b.extra ? { extra: b.extra } : {}) };
     case 'tool_call': return { type: 'tool_call', id: b.id, name: b.name, args: b.args, ...(b.extra ? { extra: b.extra } : {}) };
-    case 'tool_result': return { type: 'tool_result', id: b.id, content: b.content, ...(b.isError ? { isError: true } : {}) };
+    case 'tool_result': return { type: 'tool_result', id: b.id, content: b.content, ...(b.isError ? { isError: true } : {}), ...(b.media?.length ? { media: b.media.map(mediaOut) } : {}) };
     default: return { type: 'text', text: b.text };
   }
 };
@@ -162,7 +174,13 @@ function fromFile(b: unknown): Block | { type: 'summary'; text: string } | undef
     case 'summary': return isStr(b.text) ? { type: 'summary', text: b.text } : undefined;
     case 'reasoning': return isStr(b.text) ? { type: 'thinking', text: b.text, ...(isStr(b.signature) ? { signature: b.signature } : {}), ...extra } : undefined;
     case 'tool_call': return isStr(b.id) && isStr(b.name) ? { type: 'tool_call', id: b.id, name: b.name, args: 'args' in b ? b.args : {}, ...extra } : undefined;
-    case 'tool_result': return isStr(b.id) && isStr(b.content) ? { type: 'tool_result', id: b.id, content: b.content, ...(b.isError === true ? { isError: true } : {}) } : undefined;
+    case 'media': { const media = mediaFrom(b.media); return media ? { type: 'media', media } : undefined; }
+    case 'tool_result': {
+      if (!isStr(b.id) || !isStr(b.content)) return undefined;
+      const media = b.media === undefined ? [] : Array.isArray(b.media) ? b.media.map(mediaFrom) : undefined;
+      if (!media || media.some((m) => m === undefined)) return undefined;
+      return { type: 'tool_result', id: b.id, content: b.content, ...(b.isError === true ? { isError: true } : {}), ...(media.length ? { media: media as Media[] } : {}) };
+    }
     default: return undefined;
   }
 }

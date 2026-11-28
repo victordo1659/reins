@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import picomatch from 'picomatch';
-import type { Policy } from '@reins/core';
+import type { Media, Policy } from '@reins/core';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBounded, readBoundedSync, replaceFile, type Bounded } from './fileio.js';
 import { confine, HOME_WORDS, isUnder, toRel, walkFiles, type FsLike } from './paths.js';
 import { HOME_NAMED_WORDS, namesHome, runShell } from './shell.js';
@@ -21,6 +21,8 @@ export interface ToolCtx {
   redact: (text: string, max?: number) => string;
   /** Redacts a whole text: no trim of an ending that could be the start of a key. */
   redactAll: (text: string) => string;
+  /** Stores bytes in the media store and answers their ref (the engine's host). Undefined: the host has no store, so a tool answers text only. */
+  putMedia?: ((buf: Buffer, name: string) => Promise<Media>) | undefined;
   platform: NodeJS.Platform;
   /** The host's `holdsSecret`: Write and Edit refuse a file that would hold a known key. Undefined: nothing is checked (a host with no redactor). */
   holdsSecret?: ((text: string) => boolean) | undefined;
@@ -50,6 +52,8 @@ export interface Target {
 export interface ToolOut {
   text: string;
   isError?: boolean;
+  /** Files the tool returns (an image, a PDF): refs of stored bytes; the text stays in `text`. */
+  media?: Media[];
 }
 
 export interface Tool {

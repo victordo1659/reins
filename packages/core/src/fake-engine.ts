@@ -1,4 +1,5 @@
 import type { Policy } from './compile.js';
+import type { Media } from './media.js';
 import { checkTool } from './policy.js';
 
 export interface EngineProbe {
@@ -51,7 +52,8 @@ export interface OpenOptions {
   readOnly?: boolean;
   policy: () => Policy;
   onApprove?: (req: ToolRequest) => Promise<Decision>;
-  pendingCards?: () => string[];
+  /** A card is its text, or its text and the media that ride with it (a steer with attachments). */
+  pendingCards?: () => Array<string | { text: string; media: Media[] }>;
   /** W20: Reins' own notes for the agent after a tool round (plain text, not a user card); none: no notes. */
   hostNotes?: () => string[];
   /** The provider's own cap on this process's spend (a subagent's room); undefined = none. */
@@ -61,7 +63,7 @@ export interface OpenOptions {
   /** Rules for the agent, appended to the notes the protocol hands it. */
   guidance?: string;
   /** Runs a Reins agent tool by its bare name and answers in words. Absent: the agent gets no such tools. */
-  onAgentTool?: (name: string, args: unknown) => Promise<string>;
+  onAgentTool?: (name: string, args: unknown) => Promise<string | { text: string; media?: Media[] }>;
   /** The Reins agent tools the host answers through `onAgentTool`, with their input schemas. */
   agentTools?: AgentToolSpec[];
   /** The work rules for an engine that brings none of its own. */
@@ -75,7 +77,7 @@ export interface OpenOptions {
 export type EngineEvent =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; tool: string; input: any; id?: string }
-  | { type: 'tool_result'; tool: string; output: any; id?: string; error?: true }
+  | { type: 'tool_result'; tool: string; output: any; id?: string; error?: true; media?: Media[] }
   | { type: 'refusal'; reason: string }
   | { type: 'card_delivered'; card: string; channel: 'mid-turn' | 'next-turn' }
   | { type: 'cost'; usd: number }
@@ -115,7 +117,7 @@ export interface EngineSession {
   /** True once this session has written an account of its spend that a reopen of `sessionId` reads (even if every call so far failed): the host then keeps the id. */
   holdsSpend?(): boolean;
   /** A rejection may carry `paid` (`cost`, `total`, `totals`, `models`: what was spent before it failed, e.g. a paid compaction); the Run counts it. */
-  turn(text: string): Promise<TurnResult>;
+  turn(text: string, media?: Media[]): Promise<TurnResult>;
   /** Compress the conversation in place, as one turn; a provider without one cannot compress. */
   compact?(): Promise<TurnResult>;
   interrupt(): Promise<void>;
@@ -168,6 +170,8 @@ let sessions = 0;
 export class FakeEngine implements Engine {
   readonly id = 'fake';
   receivedTexts: string[] = [];
+  /** Test seam: the media each turn came with (undefined for a turn with none), beside `receivedTexts`. */
+  receivedMedia: Array<Media[] | undefined> = [];
   recordedPolicyChecks: Array<{ tool: string; input: any; policy: Policy }> = [];
   interrupted = false;
   interrupts = 0;
@@ -203,8 +207,9 @@ export class FakeEngine implements Engine {
     return {
       sessionId,
       memory: opts.memory,
-      turn: async (text: string): Promise<TurnResult> => {
+      turn: async (text: string, media?: Media[]): Promise<TurnResult> => {
         this.receivedTexts.push(text);
+        this.receivedMedia.push(media);
         const scripted = this.script[this.currentTurnIndex++] || {
           text: 'REINS: done',
         };
@@ -226,7 +231,9 @@ export class FakeEngine implements Engine {
                 turnEvents.push({ type: 'tool_result', tool: ev.tool!, output: 'no such tool', error: true });
               } else {
                 turnEvents.push({ type: 'tool_call', tool: ev.tool!, input: ev.input });
-                turnEvents.push({ type: 'tool_result', tool: ev.tool!, output: await opts.onAgentTool(ev.agent!, ev.input) });
+                const got = await opts.onAgentTool(ev.agent!, ev.input);
+                const answer = typeof got === 'string' ? { text: got } : got;
+                turnEvents.push({ type: 'tool_result', tool: ev.tool!, output: answer.text, ...(answer.media ? { media: answer.media } : {}) });
               }
             } else if (ev.type === 'tool_call') {
               this.onToolCall?.(ev.tool!);
@@ -251,7 +258,7 @@ export class FakeEngine implements Engine {
                 for (const c of pending) {
                   turnEvents.push({
                     type: 'card_delivered',
-                    card: c,
+                    card: typeof c === 'string' ? c : c.text,
                     channel: 'mid-turn',
                   });
                 }
