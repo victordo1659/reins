@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
 import { kindsInOrder } from '../src/mods/kinds.js';
+import { CODE_PROMPT, addHook, addMcp, importPreview, installMods, listMods, removeMod, type ModEnv } from '../src/mods/actions.js';
 import { Redactor, readSecrets, setKey } from '../src/secrets.js';
 import { makeSend } from '../src/send.js';
 import { startServer, type Server } from '../src/server.js';
@@ -920,5 +921,182 @@ describe('skills in the store list', () => {
     expect(theirs.json.error).toBe('Part of this project. Delete its folder in the project to remove it.');
     expect(fs.existsSync(path.join(w.proj, '.agents', 'skills', 'theirs'))).toBe(true);
     expect((await w.call('DELETE', '/api/mods/skill:nope')).status).toBe(404);
+  });
+});
+
+// W24 T7: the store side of MCP servers and hooks, called as functions over a real home and a stub env (no route).
+describe('MCP servers and hooks in the store', () => {
+  type Row = Record<string, any>;
+  interface Room { root: string; dir: string; mods: Mods; env: ModEnv }
+  const rooms: Room[] = [];
+  afterEach(() => { for (const r of rooms.splice(0)) { r.mods.dispose(); rm(r.root); } });
+
+  async function room(status?: ModEnv['status']): Promise<Room> {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-mcpstore-')));
+    vi.stubEnv('USERPROFILE', root);
+    vi.stubEnv('HOME', root);
+    const dir = path.join(root, '.reins');
+    fs.mkdirSync(dir, { recursive: true });
+    const mods = await startMods({ dir, env: {} });
+    const env = {
+      home: dir, catalogDir: path.join(root, 'catalog'), mods, consent: { has: () => false, grant() {}, revoke() {} }, send: (async () => { throw new Error('no send'); }) as never,
+      env: {}, redact: (t: string) => t, holdsSecret: (t: string) => t.includes(KEY), ...(status ? { status } : {}),
+    } as ModEnv;
+    const r = { root, dir, mods, env };
+    rooms.push(r);
+    return r;
+  }
+  const list = (r: Room) => listMods(r.env).body as { mods: Row[]; chooser: Row[] };
+  const found = (r: Room) => list(r).chooser.filter((c) => c.kind === 'mcp-server');
+  const manifest = (r: Room, id: string) => JSON.parse(fs.readFileSync(path.join(r.dir, 'mods', id, 'mod.json'), 'utf8')) as Row;
+  const claudeFile = (r: Room, servers: Record<string, unknown>) => fs.writeFileSync(path.join(r.root, '.claude.json'), JSON.stringify({ mcpServers: servers }));
+  const UNITY = 'C:\\Program Files\\Unity MCP\\server.exe';
+  const PAT = `ghp_${'a'.repeat(36)}`;
+  const SERVERS = {
+    'unity-mcp': { command: UNITY, args: ['--port', '8080'] },
+    Blender_X: { type: 'stdio', command: 'uvx', args: ['blender-mcp'], env: { BLENDER_HOST: 'localhost', BLENDER_API_TOKEN: 'abcdef-token-value', GH_PAT: PAT, FROM_ENV: '${HOME}/x' } },
+    remote: { type: 'http', url: 'https://x.test/mcp' },
+    old: { type: 'sse', url: 'https://x.test/sse' },
+    'bad name!': { command: 'x' },
+    tpl: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/s.js'] },
+  };
+  const q = (s: string) => (process.platform === 'win32' ? `"${s}"` : `'${s}'`);
+
+  it('Browse lists the servers of Claude Code\'s file: the id rule, the full command line, env names and never a value, http and sse with words and no Add', async () => {
+    const r = await room();
+    claudeFile(r, SERVERS);
+    const rows = found(r);
+    expect(rows.map((c) => c.id)).toEqual(['mcp:unity-mcp', 'mcp:blender-x', 'mcp:remote', 'mcp:old', 'mcp:bad name!', 'mcp:tpl']);
+    expect(rows[0]).toMatchObject({ label: 'unity-mcp', installed: false, from: 'From Claude Code', trustLines: [`Runs: ${q(UNITY)} --port 8080`] });
+    expect(rows[1]!.trustLines).toEqual(['Runs: uvx blender-mcp', 'Sets: BLENDER_HOST', 'Keys sent to it: BLENDER_API_TOKEN, GH_PAT']);
+    expect(rows[2]).toMatchObject({ noAdd: true, note: 'Uses HTTP, which comes in a later wave.' });
+    expect(rows[3]).toMatchObject({ noAdd: true, note: 'Uses the old SSE transport, which is not supported.' });
+    expect(rows[4]).toMatchObject({ noAdd: true });
+    expect(rows[0]!.noAdd).toBeUndefined();
+    expect(JSON.stringify(list(r))).not.toContain('abcdef-token-value');
+    expect(JSON.stringify(list(r))).not.toContain(PAT);
+  });
+
+  it('Add writes the manifest, moves each key (by look or by name) to the key store as <id>:<VAR>, records trust, and the row is then Installed and hidden from Browse', async () => {
+    const r = await room();
+    claudeFile(r, SERVERS);
+    const got = await installMods(r.env, ['mcp:blender-x']);
+    expect((got.body as Row).results).toEqual([{ id: 'mcp:blender-x', ok: true }]);
+    const m = manifest(r, 'blender-x');
+    expect(m).toMatchObject({ kind: 'mcp-server', id: 'blender-x', label: 'Blender_X', command: 'uvx blender-mcp', env: { BLENDER_HOST: 'localhost' }, keys: [{ env: 'BLENDER_API_TOKEN' }, { env: 'GH_PAT' }] });
+    expect(Object.keys(m.env)).toEqual(['BLENDER_HOST']);
+    const text = fs.readFileSync(path.join(r.dir, 'mods', 'blender-x', 'mod.json'), 'utf8');
+    expect(text).not.toContain('abcdef-token-value');
+    expect(text).not.toContain(PAT);
+    const secrets = readSecrets(r.dir);
+    expect(secrets.get('blender-x:BLENDER_API_TOKEN')).toBe('abcdef-token-value');
+    expect(secrets.get('blender-x:GH_PAT')).toBe(PAT);
+    const row = list(r).mods.find((x) => x.id === 'blender-x')!;
+    expect(row).toMatchObject({ kind: 'mcp-server', trust: 'trusted', installed: true });
+    expect(found(r).map((c) => c.id)).not.toContain('mcp:blender-x');
+  });
+
+  it('Add refuses an http or sse server and a ${X} in the command, with words, and writes nothing', async () => {
+    const r = await room();
+    claudeFile(r, SERVERS);
+    const got = ((await installMods(r.env, ['mcp:remote', 'mcp:old', 'mcp:tpl', 'mcp:bad name!'])).body as Row).results as Row[];
+    expect(got.map((x) => x.ok)).toEqual([false, false, false, false]);
+    expect(got[0]!.error).toContain('later wave');
+    expect(got[1]!.error).toContain('SSE');
+    expect(got[2]!.error).toBe("This server's command uses ${X}; add it with the form.");
+    expect(fs.existsSync(path.join(r.dir, 'mods'))).toBe(false);
+    expect(readSecrets(r.dir).size).toBe(0);
+  });
+
+  it('a found server whose id is already installed is hidden', async () => {
+    const r = await room();
+    claudeFile(r, SERVERS);
+    expect((await addMcp(r.env, { id: 'unity-mcp', label: 'Mine', command: 'node s.js' })).status).toBe(200);
+    expect(found(r).map((c) => c.id)).not.toContain('mcp:unity-mcp');
+    expect(found(r).map((c) => c.id)).toContain('mcp:remote');
+  });
+
+  it('addMcp checks, writes the manifest, keeps each key in the key store and records trust; an empty key line stores nothing', async () => {
+    const r = await room();
+    const ok = await addMcp(r.env, {
+      id: 'gh', label: 'GitHub', command: 'node server.js', env: { GITHUB_HOST: 'github.com' }, timeout: 30, tools: ['create_issue'],
+      keys: [{ env: 'GITHUB_PERSONAL_ACCESS_TOKEN', value: 'ghp-secret-value-1' }, { env: 'OTHER_KEY' }],
+    });
+    expect(ok.status).toBe(200);
+    expect(JSON.stringify(ok.body)).not.toContain('ghp-secret-value-1');
+    expect(manifest(r, 'gh')).toMatchObject({ kind: 'mcp-server', command: 'node server.js', env: { GITHUB_HOST: 'github.com' }, timeout: 30, tools: ['create_issue'], keys: [{ env: 'GITHUB_PERSONAL_ACCESS_TOKEN' }, { env: 'OTHER_KEY' }] });
+    expect(fs.readFileSync(path.join(r.dir, 'mods', 'gh', 'mod.json'), 'utf8')).not.toContain('ghp-secret-value-1');
+    const secrets = readSecrets(r.dir);
+    expect(secrets.get('gh:GITHUB_PERSONAL_ACCESS_TOKEN')).toBe('ghp-secret-value-1');
+    expect(secrets.has('gh:OTHER_KEY')).toBe(false);
+    expect(list(r).mods.find((x) => x.id === 'gh')).toMatchObject({ trust: 'trusted', trustLines: ['Runs: node server.js', 'Sets: GITHUB_HOST', 'Keys sent to it: GITHUB_PERSONAL_ACCESS_TOKEN, OTHER_KEY'] });
+  });
+
+  it('addMcp refuses a bad id, an unknown field, no command, a key-looking env value, a short key, a key in a field and a taken id; nothing is written', async () => {
+    const r = await room();
+    const base = { id: 'x1', label: 'X', command: 'node s.js' };
+    const bad = async (b: Record<string, unknown>, status: number, words?: string) => {
+      const got = await addMcp(r.env, b);
+      expect(got.status, JSON.stringify(b)).toBe(status);
+      if (words) expect(JSON.stringify(got.body)).toContain(words);
+    };
+    await bad({ ...base, id: 'Bad Id' }, 400, 'The id must be');
+    await bad({ ...base, color: 'red' }, 400, 'is not a field');
+    await bad({ id: 'x1', label: 'X' }, 400, 'command');
+    await bad({ ...base, env: { SECRET_THING: PAT } }, 400, 'looks like a key');
+    await bad({ ...base, keys: [{ env: 'A_KEY', value: 'short' }] }, 400, 'at least');
+    await bad({ ...base, command: `node ${KEY}` }, 400, 'holds a key');
+    await bad({ ...base, keys: [{ env: 'bad name' }] }, 400, 'variable name');
+    expect(fs.existsSync(path.join(r.dir, 'mods', 'x1'))).toBe(false);
+    expect(readSecrets(r.dir).size).toBe(0);
+    expect((await addMcp(r.env, base)).status).toBe(200);
+    await bad(base, 409, 'already exists');
+  });
+
+  it('addHook writes the manifest, records trust and lists its command line; a bad event, regex or empty command is refused', async () => {
+    const r = await room();
+    const ok = await addHook(r.env, { id: 'no-rm', label: 'No rm', event: 'PreToolUse', matcher: 'Bash|PowerShell', command: 'node check.js', timeout: 10 });
+    expect(ok.status).toBe(200);
+    expect(manifest(r, 'no-rm')).toMatchObject({ kind: 'hook', hooks: [{ event: 'PreToolUse', matcher: 'Bash|PowerShell', command: 'node check.js', timeout: 10 }] });
+    expect(list(r).mods.find((x) => x.id === 'no-rm')).toMatchObject({ trust: 'trusted', trustLines: ['PreToolUse (Bash|PowerShell): node check.js'] });
+    for (const b of [{ event: 'Nope', command: 'x' }, { event: 'Stop', command: 'x', matcher: '(' }, { event: 'Stop', command: '' }, { event: 'Stop', command: 'x', color: 1 }]) {
+      expect((await addHook(r.env, { id: 'h2', label: 'H', ...b })).status, JSON.stringify(b)).toBe(400);
+    }
+    expect(fs.existsSync(path.join(r.dir, 'mods', 'h2'))).toBe(false);
+    expect((await addHook(r.env, { id: 'no-rm', label: 'No rm', event: 'Stop', command: 'x' })).status).toBe(409);
+  });
+
+  it('the trust prompt of a mod that runs a command lists its command lines; a folder put in by hand needs trust; the import preview says the same', async () => {
+    const r = await room();
+    const raw = { reins: 1, id: 'hand', kind: 'mcp-server', version: '1.0.0', label: 'Hand', order: 10, command: 'node s.js', env: { A_B: 'x' } };
+    fs.mkdirSync(path.join(r.dir, 'mods', 'hand'), { recursive: true });
+    fs.writeFileSync(path.join(r.dir, 'mods', 'hand', 'mod.json'), JSON.stringify(raw));
+    await r.mods.reload?.();
+    const row = list(r).mods.find((x) => x.id === 'hand')!;
+    expect(row).toMatchObject({ trust: 'needs-trust', trustLines: ['Runs: node s.js', 'Sets: A_B'] });
+    expect(typeof row.hash).toBe('string');
+    expect(row.codePrompt).toBe(`${CODE_PROMPT} Runs: node s.js Sets: A_B`);
+    const sum = (importPreview(r.env, { reinsMod: 1, files: { 'mod.json': JSON.stringify({ ...raw, id: 'hand2' }) } }).body as Row).summary as Row;
+    expect(sum).toMatchObject({ hasCode: true, trusted: false, trustLines: ['Runs: node s.js', 'Sets: A_B'], codePrompt: `${CODE_PROMPT} Runs: node s.js Sets: A_B` });
+    expect(typeof sum.hash).toBe('string');
+  });
+
+  it('rows carry the status a stub ModEnv.status gives, and none otherwise', async () => {
+    const r = await room((m) => (m.id === 'gh' ? { text: 'Running · 6 tools', tone: 'ok' } : undefined));
+    await addMcp(r.env, { id: 'gh', label: 'GitHub', command: 'node s.js' });
+    const rows = list(r).mods;
+    expect(rows.find((x) => x.id === 'gh')!.status).toEqual({ text: 'Running · 6 tools', tone: 'ok' });
+    expect(rows.filter((x) => x.id !== 'gh').every((x) => x.status === undefined)).toBe(true);
+  });
+
+  it('Remove deletes the folder and the trust; the key stays', async () => {
+    const r = await room();
+    await addMcp(r.env, { id: 'gh', label: 'GitHub', command: 'node s.js', keys: [{ env: 'GH_TOKEN', value: 'ghp-secret-value-1' }] });
+    expect(JSON.parse(fs.readFileSync(path.join(r.dir, 'mod-trust.json'), 'utf8'))).toHaveProperty('gh');
+    expect((await removeMod(r.env, 'gh')).status).toBe(200);
+    expect(fs.existsSync(path.join(r.dir, 'mods', 'gh'))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(r.dir, 'mod-trust.json'), 'utf8'))).not.toHaveProperty('gh');
+    expect(readSecrets(r.dir).get('gh:GH_TOKEN')).toBe('ghp-secret-value-1');
+    expect(list(r).mods.some((x) => x.id === 'gh')).toBe(false);
   });
 });

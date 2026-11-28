@@ -5,7 +5,8 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CARDS, CONDS, NODES, condAtoms, hasHiddenChars, parseWorkflow, type Registry, type Step } from '@reins/core';
-import { beginLogin, endLogin, type PendingLogin } from '../login.js';
+import { beginLogin, endLogin, loginPath, type PendingLogin } from '../login.js';
+import { addError, manifestOf, readFound, type Found } from '../mcp/found.js';
 import { MIN_SECRET, clearKey, envGet, keyStatus, readSecrets, secretsFile, setKey, type KeyStatus } from '../secrets.js';
 import { ConsentNeeded, ProviderChanged, ProviderError } from '../send.js';
 import { readBounded } from '../loop/bounded.js';
@@ -15,7 +16,7 @@ import { modelIdsFrom } from '../loop/wire-util.js';
 import { cleanIds } from '../live-models.js';
 import { cap, kindOf, kindsInOrder, show } from './kinds.js';
 import { canonMain, caseAlias, hashFiles, ICON_FILE, isModId, parseManifest, readFolder, REQUIRED_TAIL, validateMod } from './loader.js';
-import type { LoadedMod, Mods, Protocol, ProviderManifest, SendWithKey } from './types.js';
+import type { LoadedMod, LoginSpec, Mods, Protocol, ProviderManifest, SendWithKey } from './types.js';
 
 export type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 /** The yes answers of spec 7.8, kept per (provider id, origin) in the Reins store. */
@@ -44,12 +45,15 @@ export interface ModEnv {
   testTimeoutMs?: number;
   /** The fetch the login code is traded with (tests). None: the global one. */
   loginFetch?: typeof fetch;
+  /** The state words of a mod that runs (an MCP server: Running, Failed to start, Needs a key), from what the server started. None: the row has no status. */
+  status?: (mod: LoadedMod) => { text: string; tone: string } | undefined;
 }
 
 const MAX_MANIFEST = 256 * 1024;
 const fail = (status: number, error: string): Reply => ({ status, body: { error } });
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const id$ = (id: string) => `\`${cap(id, 40)}\``;
+const ID_WORDS = 'The id must be lowercase letters, digits and dashes, start with a letter or digit, be at most 40 long, and not be a name Windows reserves.';
 
 const modsDir = (home: string) => path.join(home, 'mods');
 const disabledFile = (home: string) => path.join(home, 'disabled-mods.json');
@@ -209,8 +213,10 @@ const builtIns = (mods: Mods) => mods.mods.filter((m) => m.source === 'bundled' 
 const bundledKinds = (mods: Mods) => new Map(builtIns(mods).map((m): [string, string] => [m.id, m.kind]));
 const bundledViews = (mods: Mods) => new Map(builtIns(mods).map((m): [string, unknown] => [m.id, m.replaces ? m.builtinView : (m.manifest as { view?: unknown } | undefined)?.view]));
 /** What is wrong with a provider manifest that would be saved as `<mods>/<id>`, in plain words: the loader's checks plus the rules for data. */
+const checked = (env: ModEnv, raw: Record<string, unknown>, id: string, registry: Registry = env.mods.registry) =>
+  validateMod(raw, { folder: id, source: 'user' }, id, bundledKinds(env.mods), registry, bundledViews(env.mods));
 function problemsOf(env: ModEnv, raw: Record<string, unknown>, id: string, registry: Registry = env.mods.registry): string[] {
-  const out = validateMod(raw, { folder: id, source: 'user' }, id, bundledKinds(env.mods), registry, bundledViews(env.mods));
+  const out = checked(env, raw, id, registry);
   if (out.length) return out;
   if (raw.kind !== 'provider' || raw.main !== undefined) return [`${id$(id)}: only a provider with no code of its own can be added here.`];
   return addressProblems(raw, id);
@@ -370,13 +376,28 @@ function cardOf(raw: unknown) {
   return { description: hasHiddenChars(line) ? '' : cap(line, 300), ...(typeof man.icon === 'string' ? { icon: man.icon } : {}), requires: requiresOf(raw) };
 }
 
+/** What a mod's kind says it will do (`ModKind.trustLines`): the command lines and env names of a mod that runs, one line each. Never throws on a manifest not checked yet. */
+function linesOf(raw: unknown): string[] {
+  try {
+    return isObj(raw) && typeof raw.kind === 'string' ? kindOf(raw.kind)?.trustLines?.(raw) ?? [] : [];
+  } catch {
+    return [];
+  }
+}
+/** The second prompt of a mod with code: the shared words, then what its kind adds. */
+const promptOf = (lines: string[]) => [CODE_PROMPT, ...lines].join(' ');
+
 function summary(env: ModEnv, m: LoadedMod) {
   const man = isObj(m.manifest) ? m.manifest : {};
   const trust = m.source === 'bundled' ? undefined : trustOf(env, m);
+  const lines = trust && trust !== 'none' ? linesOf(m.manifest) : [];
+  const status = env.status?.(m);
   return {
     ...(trust ? { trust } : {}),
     // A user mod with code: the hash the Trust button must name and the prompt that is shown first (see `trustMod`).
-    ...(trust && trust !== 'none' && m.hash !== undefined ? { hash: m.hash, codePrompt: m.kind === 'memory' ? `${CODE_PROMPT} ${MEMORY_LINE}` : CODE_PROMPT } : {}),
+    ...(trust && trust !== 'none' && m.hash !== undefined ? { hash: m.hash, codePrompt: promptOf(lines) } : {}),
+    ...(lines.length ? { trustLines: lines } : {}),
+    ...(status ? { status } : {}),
     ...(m.kind === 'provider' ? providerStatus(env, m.id) : {}),
     // The manifest holds env var NAMES, never a key value (keys live in secrets.json); the settings page reads protocol, auth, models and untested from it.
     ...(m.kind === 'provider' && m.manifest !== undefined ? { manifest: m.manifest } : {}),
@@ -484,6 +505,75 @@ function removeSkill(env: ModEnv, name: string, cwd?: string | null): Promise<Re
   });
 }
 
+// ---- MCP servers found on this machine (W24 2.6): `mcp:<id>` ids on Browse, copied into `<home>/mods/<id>` on Add
+
+/** What the `mcp-source` mods that are on list, with the words of where each came from. Only files under the home folder: a project's own file is a clone's to carry, so it is not read. */
+function foundServers(env: ModEnv): Array<Found & { from: string }> {
+  const seen = new Set<string>();
+  return env.mods.mods.filter((m) => m.kind === 'mcp-source' && m.enabled && isObj(m.manifest)).flatMap((m) => {
+    const man = m.manifest as { label?: unknown; paths?: unknown };
+    const from = `From ${typeof man.label === 'string' ? man.label : m.id}`;
+    return (Array.isArray(man.paths) ? man.paths : []).filter(isObj).filter((p) => String(p.path).startsWith('~/')).flatMap((p) => {
+      const dirEnv = typeof p.dirEnv === 'string' ? p.dirEnv : undefined;
+      const file = loginPath({ path: String(p.path), ...(dirEnv ? { dirEnv } : {}) } as LoginSpec, dirEnv ? env.env[dirEnv] : undefined);
+      return readFound(file).map((f) => ({ ...f, from }));
+    });
+  }).filter((f) => !seen.has(f.id) && !!seen.add(f.id));
+}
+
+/** The Browse rows of the found servers that are not installed. One with words in `refused` has no Add (`noAdd`). */
+function mcpRows(env: ModEnv) {
+  return foundServers(env).filter((f) => !(isModId(f.id) && exists(env, f.id))).map((f) => ({
+    id: `mcp:${f.id}`, kind: 'mcp-server', label: cap(f.name, 60), version: '', description: cap(f.line, 300), enabled: true, bundled: false, installed: false, source: 'catalog',
+    from: f.from, problems: [] as string[], requires: [] as string[],
+    ...(f.line ? { trustLines: linesOf(manifestOf(f, f.from).raw) } : {}),
+    ...(f.refused ? { noAdd: true, note: f.refused } : {}),
+  }));
+}
+
+/**
+ * Writes a mod that runs a command (an MCP server, a hook): the manifest checked as the loader checks it, each key value into the key store as
+ * `<id>:<VAR>`, then trust for the exact files written, since the user just chose them and saw the command. Undefined when it went, else the reply
+ * that says why. The caller holds `serial` and reloads.
+ */
+function writeRunning(env: ModEnv, raw: Record<string, unknown>, secrets: Array<[string, string]>): Reply | undefined {
+  const id = raw.id as string;
+  // Before any check that could repeat a value, and before anything is written.
+  if (holdsDeep(env, raw)) return fail(400, KEY_IN_MOD);
+  if (exists(env, id) || catalogIds(env).includes(id)) return fail(409, `${id$(id)} already exists. Pick another id.`);
+  const problems = checked(env, raw, id);
+  if (problems.length) return refusal(problems);
+  const text = JSON.stringify(raw, null, 2) + '\n';
+  if (Buffer.byteLength(text) > MAX_MANIFEST) return fail(400, 'The manifest is larger than 256 KB.');
+  const stored: string[] = [];
+  try {
+    putFolder(env.home, id, text);
+    for (const [name, value] of secrets) {
+      if (!value.trim()) continue; // an empty key line: the server says "Needs a key" until one is added
+      setKey(env.home, `${id}:${name}`, value);
+      stored.push(`${id}:${name}`);
+    }
+    setTrust(env.home, id, hashFiles(readFolder(path.join(modsDir(env.home), id), id)));
+  } catch {
+    quietRm(path.join(modsDir(env.home), id));
+    for (const k of stored) clearKey(env.home, k);
+    return fail(500, `${id$(id)} could not be added. Nothing was written.`);
+  }
+  return undefined;
+}
+
+/** Add of a found server. Undefined when it went, else the words. */
+function installFound(env: ModEnv, id: string): string | undefined {
+  const f = foundServers(env).find((x) => x.id === id);
+  if (!f) return `There is no server "${cap(id, 40)}" to add.`;
+  if (isModId(id) && exists(env, id)) return 'is already installed.';
+  const bad = addError(f);
+  if (bad) return bad;
+  const { raw, secrets } = manifestOf(f, f.from);
+  const done = writeRunning(env, raw, secrets);
+  return done ? String((done.body as { error?: unknown }).error) : undefined;
+}
+
 export function listMods(env: ModEnv, cwd?: string | null): Reply {
   // The welcome shows on a first run: the marker was never written (`POST /api/mods/first-run/done` writes it). No provider test here.
   const firstRun = !there(firstRunFile(env.home));
@@ -491,7 +581,7 @@ export function listMods(env: ModEnv, cwd?: string | null): Reply {
   return {
     status: 200,
     body: {
-      mods: [...env.mods.mods.map((m) => summary(env, m)), ...skills.mods], firstRun, chooser: [...chooser(env), ...skills.chooser], problems: env.mods.problems, secretsPath: secretsFile(env.home),
+      mods: [...env.mods.mods.map((m) => summary(env, m)), ...skills.mods], firstRun, chooser: [...chooser(env), ...skills.chooser, ...mcpRows(env)], problems: env.mods.problems, secretsPath: secretsFile(env.home),
       kinds: [...kindsInOrder().map((k) => ({ id: k.id, label: k.label, ...(k.glyph ? { glyph: k.glyph } : {}) })), { id: 'skill', label: 'Skills', glyph: SKILL_GLYPH }],
     },
   };
@@ -584,6 +674,12 @@ export function installMods(env: ModEnv, ids: unknown): Promise<Reply> {
         else results.push({ id, ok: true });
         continue;
       }
+      if (id.startsWith('mcp:')) {
+        const bad = installFound(env, id.slice('mcp:'.length));
+        if (bad) no(id, bad);
+        else results.push({ id, ok: true });
+        continue;
+      }
       if (!isModId(id)) { no(id, `${show(id)} is not a valid mod id.`); continue; }
       if (refused.has(id)) { no(id, refused.get(id)!); continue; }
       const mod = entry(env, id);
@@ -634,7 +730,7 @@ function authOf(v: unknown): { auth: Record<string, unknown> } | { error: string
 export function addCustom(env: ModEnv, b: Record<string, unknown>): Promise<Reply> {
   for (const k of Object.keys(b)) if (!CUSTOM.has(k)) return Promise.resolve(fail(400, `\`${cap(k, 40)}\` is not a field of a custom endpoint.`));
   const { id, key } = b;
-  if (!isModId(id)) return Promise.resolve(fail(400, 'The id must be lowercase letters, digits and dashes, start with a letter or digit, be at most 40 long, and not be a name Windows reserves.'));
+  if (!isModId(id)) return Promise.resolve(fail(400, ID_WORDS));
   if (key !== undefined && (typeof key !== 'string' || hasControl(key))) return Promise.resolve(fail(400, 'The key must be text with no line breaks or control characters.'));
   if (typeof b.label !== 'string' || !b.label.trim()) return Promise.resolve(fail(400, '`label` is missing.'));
   const auth = authOf(b.auth ?? { style: 'none' });
@@ -672,6 +768,58 @@ export function addCustom(env: ModEnv, b: Record<string, unknown>): Promise<Repl
     }
     return reloaded(env, { id });
   });
+}
+
+// ---- POST /api/mods/mcp and the hook add: a mod that runs a command, from a form or the CLI
+
+const MCP_FIELDS = new Set(['id', 'label', 'description', 'command', 'env', 'keys', 'timeout', 'tools']);
+const HOOK_FIELDS = new Set(['id', 'label', 'description', 'event', 'matcher', 'command', 'timeout']);
+/** The fields of `b` in `names` that are set, as they are: the kind's own check words what is wrong with a value. */
+const picked = (b: Record<string, unknown>, names: string[]) => Object.fromEntries(names.filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
+
+/** The common start of both adds: only known fields, a valid id, a text label (the id when none). A reply when it cannot go on. */
+function runningHead(b: Record<string, unknown>, fields: Set<string>, what: string): Reply | { id: string; label: string } {
+  for (const k of Object.keys(b)) if (!fields.has(k)) return fail(400, `\`${cap(k, 40)}\` is not a field of ${what}.`);
+  const { id } = b;
+  if (!isModId(id)) return fail(400, ID_WORDS);
+  const label = b.label ?? id;
+  if (typeof label !== 'string' || !label.trim()) return fail(400, '`label` must be text.');
+  return { id, label };
+}
+
+/**
+ * Adds an MCP server from the form or the CLI. `keys` is a list of `{ env, value? }`: the value goes to the key store as `<id>:<env>` and never into the
+ * file; a line with no value stores nothing, and the server says "Needs a key" until one is added. Trust is recorded for the file written.
+ */
+export function addMcp(env: ModEnv, b: Record<string, unknown>): Promise<Reply> {
+  const head = runningHead(b, MCP_FIELDS, 'an MCP server');
+  if ('status' in head) return Promise.resolve(head);
+  if (b.keys !== undefined && !(Array.isArray(b.keys) && b.keys.every(isObj))) return Promise.resolve(fail(400, '`keys` must be a list of variable names and keys.'));
+  const secrets: Array<[string, string]> = [];
+  for (const k of (b.keys ?? []) as Array<Record<string, unknown>>) {
+    const v = k.value;
+    if (v === undefined) continue;
+    if (typeof v !== 'string' || hasControl(v)) return Promise.resolve(fail(400, 'The key must be text with no line breaks or control characters.'));
+    if (v.trim() && v.trim().length < MIN_SECRET) return Promise.resolve(fail(400, SHORT_KEY));
+    if (v.length > MAX_KEY) return Promise.resolve(fail(400, `The key is longer than ${MAX_KEY} characters.`));
+    secrets.push([String(k.env), v]);
+  }
+  const raw: Record<string, unknown> = {
+    reins: 1, id: head.id, kind: 'mcp-server', version: '1.0.0', label: head.label, order: 10, ...picked(b, ['description', 'command', 'env']),
+    ...(b.keys !== undefined ? { keys: (b.keys as Array<Record<string, unknown>>).map((k) => ({ env: k.env })) } : {}), ...picked(b, ['timeout', 'tools']),
+  };
+  return serial(env.home, async () => writeRunning(env, raw, secrets) ?? reloaded(env, { id: head.id }));
+}
+
+/** Adds a hook (one event, one command, an optional tool matcher and timeout) from the CLI or a script. Trust is recorded for the file written. */
+export function addHook(env: ModEnv, b: Record<string, unknown>): Promise<Reply> {
+  const head = runningHead(b, HOOK_FIELDS, 'a hook');
+  if ('status' in head) return Promise.resolve(head);
+  const raw: Record<string, unknown> = {
+    reins: 1, id: head.id, kind: 'hook', version: '1.0.0', label: head.label, order: 10, ...picked(b, ['description']),
+    hooks: [picked(b, ['event', 'matcher', 'command', 'timeout'])],
+  };
+  return serial(env.home, async () => writeRunning(env, raw, []) ?? reloaded(env, { id: head.id }));
 }
 
 // ---- PUT /api/mods/:id
@@ -1129,6 +1277,8 @@ export interface ImportSummary {
   hasCode: boolean;
   /** The second prompt, word for word (spec 7.7). Only for a mod with code. */
   codePrompt?: string;
+  /** A mod that runs a command: its command lines and env names (never values), the lines the prompt ends with. */
+  trustLines?: string[];
   /** A block whose ops may start tracks: one more line for the code prompt (`TRACKS_LINE`). */
   tracksLine?: string;
   /** Code mods: the hash the trust is kept under, and whether it is already trusted. */
@@ -1161,7 +1311,7 @@ function checkImport(env: ModEnv, input: unknown): Checked {
   const raw = p.raw;
   // The parsed manifest too (its decoded values and property names), before validation words anything about it.
   if (holdsDeep(env, raw)) return { reply: fail(400, KEY_IN_MOD) };
-  if (!isModId(raw.id)) return { reply: refusal(['The id must be lowercase letters, digits and dashes, start with a letter or digit, be at most 40 long, and not be a name Windows reserves.']) };
+  if (!isModId(raw.id)) return { reply: refusal([ID_WORDS]) };
   const id = raw.id;
   if (readDisabled(env.home).has(id)) return { reply: fail(409, `${id$(id)} is removed. Add it back first.`) };
   const problems = [
@@ -1192,7 +1342,8 @@ function checkImport(env: ModEnv, input: unknown): Checked {
     plain = u.protocol === 'http:' && !isLocalHost(u.hostname);
   } catch { /* a mod with no address sends nothing */ }
   const names = auth && auth.style !== 'none' && Array.isArray(auth.keyEnv) ? auth.keyEnv.filter((n): n is string => typeof n === 'string') : [];
-  const hasCode = raw.main !== undefined;
+  const hasCode = raw.main !== undefined || kindOf(String(raw.kind))?.runs === true;
+  const lines = hasCode ? linesOf(raw) : [];
   const sendsKey = !!auth && auth.style !== 'none';
   // Where it goes and with what: the host (also for a keyless provider: prompts and files go there), a key Reins already holds for this id
   // (the value is never read into the answer, only whether one exists), and each key variable that is set right now.
@@ -1212,7 +1363,8 @@ function checkImport(env: ModEnv, input: unknown): Checked {
     headers: isObj(raw.headers) ? Object.keys(raw.headers) : [],
     adds: addsOf(raw),
     hasCode,
-    ...(hasCode ? { codePrompt: raw.kind === 'memory' ? `${CODE_PROMPT} ${MEMORY_LINE}` : CODE_PROMPT, hash: hash!, trusted: modTrusted(env.home, id, hash!) } : {}),
+    ...(hasCode ? { codePrompt: promptOf(lines), hash: hash!, trusted: modTrusted(env.home, id, hash!) } : {}),
+    ...(lines.length ? { trustLines: lines } : {}),
     ...(startsTracks(raw, files) ? { tracksLine: TRACKS_LINE } : {}),
     files: [...files].sort((a, b) => (a.rel < b.rel ? -1 : 1)).map((f) => ({ name: f.rel, bytes: f.bytes.length })),
     warnings: [

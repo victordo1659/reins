@@ -12,7 +12,9 @@ import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, li
 import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills } from './skills.js';
-import type { Redactor } from './secrets.js';
+import { readSecrets, type Redactor } from './secrets.js';
+import type { Hook } from './hooks.js';
+import { createMcpPool, type McpServer } from './mcp/pool.js';
 import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
 import { servedKinds } from './mods/kinds-view.js';
@@ -348,6 +350,49 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds });
   drafts.boot();
   const redact = (s: string) => (o.redactor ? o.redactor.redact(s) : s);
+  // W24 MCP servers: one pool for the process, kept in step with the mods that are on and trusted (the registry holds only those) at every reload. Its keys are
+  // the saved ones, `<mod id>:<VARIABLE>`; its children get `children` (no key, no REINS_* var) plus what the mod names.
+  const mcpPool = createMcpPool({ env: children, key: (id, name) => readSecrets(o.dir).get(`${id}:${name}`), redact });
+  const labelOf = (m: LoadedMod, raw: Record<string, unknown>) => (typeof raw.label === 'string' ? raw.label : m.id);
+  const mcpServers = (): McpServer[] => mods.registry.ids('mcp-server').flatMap((id) => {
+    const m = mods.registry.get<LoadedMod>('mcp-server', id);
+    const raw = isObject(m?.manifest) ? m.manifest : undefined;
+    if (!m || !raw || typeof raw.command !== 'string') return [];
+    return [{
+      id, label: labelOf(m, raw), command: raw.command,
+      ...(isObject(raw.env) ? { env: raw.env as Record<string, string> } : {}),
+      ...(Array.isArray(raw.keys) ? { keys: raw.keys.flatMap((k) => (isObject(k) && typeof k.env === 'string' ? [k.env] : [])) } : {}),
+      ...(typeof raw.timeout === 'number' ? { timeout: raw.timeout } : {}),
+      ...(Array.isArray(raw.tools) ? { tools: raw.tools.filter((t): t is string => typeof t === 'string') } : {}),
+    }];
+  });
+  const syncMcp = () => mcpPool.sync(mcpServers());
+  void syncMcp();
+  // A reload (an Add, a Remove, a switch, a trust) can change the set: stop what is gone or changed. The old method comes back at close.
+  const reloadMods = mods.reload;
+  if (reloadMods) mods.reload = async () => { const problems = await reloadMods.call(mods); await syncMcp(); return problems; };
+  // The folders a chat opened a server in: released when no open chat is left in one (as memory stops what no open chat uses).
+  const mcpFolders = new Set<string>();
+  const mcp: NonNullable<SessionDeps['mcp']> = {
+    open: (cwd) => { mcpFolders.add(cwd); mcpPool.open(cwd); },
+    ready: (cwd, signal) => { mcpFolders.add(cwd); return mcpPool.ready(cwd, signal); },
+    starting: (cwd) => mcpPool.starting(cwd),
+    call: (cwd, name, input, signal) => mcpPool.call(cwd, name, input, signal),
+    release: async () => {
+      const open = new Set(openCwds().map(norm));
+      await Promise.all([...mcpFolders].filter((f) => !open.has(norm(f))).map((f) => { mcpFolders.delete(f); return mcpPool.release(f); }));
+    },
+  };
+  // W24 hooks: every hook of the mods that are on and trusted, in mod `order` then list order, read at each use so a reload counts. `{dir}` is the published copy.
+  const hookOrder = (m: LoadedMod) => { const n = (m.manifest as { order?: unknown }).order; return typeof n === 'number' ? n : 100; };
+  const hookList = (): Hook[] => mods.registry.ids('hook').map((id) => mods.registry.get<LoadedMod>('hook', id)!).filter((m) => isObject(m.manifest) && Array.isArray(m.manifest.hooks))
+    .sort((a, b) => hookOrder(a) - hookOrder(b))
+    .flatMap((m) => (m.manifest as { hooks: Array<Record<string, unknown>> }).hooks.filter(isObject).map((h) => ({
+      event: h.event, label: labelOf(m, m.manifest as Record<string, unknown>), command: h.command,
+      ...(typeof h.matcher === 'string' ? { matcher: h.matcher } : {}),
+      ...(typeof h.timeout === 'number' ? { timeout: h.timeout } : {}),
+      ...(m.hash ? { dir: path.join(o.dir, 'mod-cache', m.hash) } : {}),
+    }) as unknown as Hook));
   const restore = createRestore({ home: o.dir, env: children, settings: () => readRestore(o.store) });
   // The project's confirmed check lives in a setting keyed by the folder (a hash, as the memory folder answer is).
   const checkKey = (cwd: string) => `check.${createHash('sha256').update(folderKey(cwd)).digest('hex').slice(0, 12)}`;
@@ -371,7 +416,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const m = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
       return (m && mods.registry.get<Protocol>('protocol-impl', m.protocol))?.toolWords;
     },
-    loopText: (tool) => loopTools.find((x) => x.name === tool)?.description,
+    loopText: (tool) => loopTools.find((x) => x.name === tool)?.description ?? mcpPool.describe(tool),
     loopWords: (tool) => loopTools.find((x) => x.name === tool)?.words,
   };
   const flowDeps = { restore, store: o.store, keepDays: () => readRestore(o.store).keepDays };
@@ -437,6 +482,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
   const deps: SessionDeps = { kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
+  deps.mcp = mcp;
+  deps.hooks = hookList;
   // The memory files (W14): the block read at an engine open, the tool's batch, and the one-time move of old preferences into the project file.
   const fileBudgets = () => { const c = readMemory(o.store); return { user: c.userTokens, project: c.projectTokens }; };
   const fileGit = (cwd: string, args: string[]) => git(cwd, args, noSave);
@@ -611,6 +658,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const s = openSession(deps, row, true);
     sessions.set(row.id, s);
     memory?.warm(row.cwd);
+    mcp.open(row.cwd);
     void drafts.tidy(row.cwd, { auto: true }).catch(() => undefined);
     return ok(view(s));
   }
@@ -1632,6 +1680,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     await Promise.all([...sessions.values()].map((s) => s.shutdown()));
     await Promise.allSettled(lanes.map((l) => l.settle()));
     await memory?.stopAll();
+    if (reloadMods) mods.reload = reloadMods;
+    await mcpPool.stopAll();
     ownMods?.dispose();
     if (locked && o.lockFile) releaseLock(o.lockFile, process.pid);
   })());

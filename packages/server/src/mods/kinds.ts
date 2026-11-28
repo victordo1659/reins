@@ -69,7 +69,7 @@ const KEY_ENV = /^(?!.*(SECRET|ACCESS|PASSWORD))[A-Z][A-Z0-9_]*_(API_KEY|KEY|TOK
 const HEADER_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 /** Text with everything outside printable ASCII written as \uXXXX, so a problem line shows what a name really holds. */
 const plain = (s: string) => cap(s, 40).replace(/[^ -~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-const LOOKS_LIKE_KEY = /(^|\s)(sk-[\w-]{8,}|[A-Za-z0-9_-]{32,})$/;
+export const LOOKS_LIKE_KEY = /(^|\s)(sk-[\w-]{8,}|[A-Za-z0-9_-]{32,})$/;
 const OWN_LOGIN_PATH = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\.json$/; // plain segments, no ..: a login made in Reins, kept in its folder
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 const CLIENT_ID = /^[A-Za-z0-9._-]{1,100}$/;
