@@ -21,6 +21,9 @@ export interface ModRow {
   /** A user mod with code: the hash the Trust button names, and the prompt shown before it. */
   hash?: string;
   codePrompt?: string;
+  /** A mod that runs a command: its command lines, and its state words (an MCP server's with its offered tool names). */
+  trustLines?: string[];
+  status?: { text: string; tone: string; tools?: string[] };
 }
 
 /** `secretsPath` is the real file, from the list reply. */

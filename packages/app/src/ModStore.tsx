@@ -75,6 +75,7 @@ function Detail({ card, all, mods, kindLabel, busy, add, reload, customize }: {
   // A built-in's model is chosen in the chat; the manifest of one the user owns (or took from the catalog) can name another default.
   const setModel = (v: string) => void put(url(card.id), { defaultModel: v }).then(reload, (x) => setBad(sayErr(x)));
   const deletable = !card.installed && row !== undefined && !row.bundled;
+  const toolNames = row?.status?.tools ?? [];
   return (
     <aside className="mdetail" aria-label={`${card.label} details`}>
       <ModIcon id={card.id} icon={card.icon} label={card.label} kind={card.kind} big />
@@ -85,6 +86,8 @@ function Detail({ card, all, mods, kindLabel, busy, add, reload, customize }: {
         {needs && <><dt>Needs</dt><dd>{needs}</dd></>}
         {e && <><dt>Address</dt><dd>{e.host}</dd><dt>Key</dt><dd>{e.keyEnv.length ? e.keyEnv.join(' or ') : 'none needed'}</dd></>}
         {pill && <><dt>Status</dt><dd>{pill.text}</dd></>}
+        {row?.trustLines && row.trustLines.length > 0 && <dd className="mlines">{row.trustLines.map((l, i) => <code key={i} className="mline">{l}</code>)}</dd>}
+        {toolNames.length > 0 && <><dt>Tools</dt><dd>{toolNames.join(', ')}</dd></>}
         {models.length > 0 && <><dt>Model</dt><dd>{row?.bundled ? models.find((m) => m.id === chosen)?.label ?? chosen : <OptionPicker label="Default model" options={models} value={chosen} onChange={setModel} />}</dd></>}
         <dt>Id</dt><dd>{card.id}</dd>
       </dl>

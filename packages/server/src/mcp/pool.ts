@@ -35,6 +35,8 @@ export interface McpStatus {
   state: 'running' | 'failed' | 'needs-key' | 'waiting';
   words?: string;
   tools: number;
+  /** The names of the offered tools, as the server lists them. */
+  names: string[];
   offered: number;
   /** About how many tokens the offered tools add to every request. */
   tokens: number;
@@ -239,9 +241,9 @@ export function createMcpPool(deps: PoolDeps) {
       const server = servers.find((x) => x.id === id);
       const mine = [...slots.values()].filter((s) => s.server.id === id);
       const ready = mine.find((s) => s.state === 'ready');
-      const base = { tools: 0, offered: 0, tokens: 0, notOffered: [] as NotOffered[] };
+      const base = { tools: 0, names: [] as string[], offered: 0, tokens: 0, notOffered: [] as NotOffered[] };
       if (server && keysOf(server).some((k) => !k.value)) return { ...base, state: 'needs-key' };
-      if (ready) return { state: 'running', tools: ready.offered.length + ready.notOffered.length, offered: ready.offered.length, tokens: ready.tokens, notOffered: ready.notOffered };
+      if (ready) return { state: 'running', tools: ready.offered.length + ready.notOffered.length, names: ready.offered.map((o) => o.tool), offered: ready.offered.length, tokens: ready.tokens, notOffered: ready.notOffered };
       const failed = mine.find((s) => s.state === 'failed');
       if (failed) return { ...base, state: 'failed', words: failed.words };
       return { ...base, state: 'waiting' };

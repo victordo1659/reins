@@ -46,7 +46,7 @@ export interface ModEnv {
   /** The fetch the login code is traded with (tests). None: the global one. */
   loginFetch?: typeof fetch;
   /** The state words of a mod that runs (an MCP server: Running, Failed to start, Needs a key), from what the server started. None: the row has no status. */
-  status?: (mod: LoadedMod) => { text: string; tone: string } | undefined;
+  status?: (mod: LoadedMod) => { text: string; tone: string; /** An MCP server's offered tool names. */ tools?: string[] } | undefined;
 }
 
 const MAX_MANIFEST = 256 * 1024;

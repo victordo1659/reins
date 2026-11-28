@@ -100,6 +100,9 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     expect(await rowOf().locator('.mpill').innerText()).toMatch(/Running · 6 tools/);
     await rowOf().locator('button.mpick').click();
     await dialog.getByRole('complementary', { name: 'Fake details' }).waitFor();
+    const detail = await dialog.getByRole('complementary', { name: 'Fake details' }).innerText();
+    expect(detail).toMatch(/Tools\s+echo, /); // the detail names the offered tools
+    expect(detail).toContain('mcp-fake.mjs'); // and the command it runs
 
     // 4. Remove: the confirm, then the row is gone
     await dialog.getByRole('complementary', { name: 'Fake details' }).getByRole('button', { name: 'Remove', exact: true }).click();

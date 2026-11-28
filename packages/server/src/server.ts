@@ -368,11 +368,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   });
   // The state words of a row (`ModEnv.status`): a server from the pool, a hook by its count. Any other mod has none.
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  function modStatus(m: LoadedMod): { text: string; tone: string } | undefined {
+  function modStatus(m: LoadedMod): { text: string; tone: string; tools?: string[] } | undefined {
     if (m.kind === 'hook') { const h = isObject(m.manifest) ? m.manifest.hooks : undefined; return Array.isArray(h) ? { text: plural(h.length, 'hook'), tone: 'ok' } : undefined; }
     if (m.kind !== 'mcp-server') return undefined;
     const s = mcpPool.status(m.id);
-    if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok' };
+    if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
     if (s.state === 'failed') return { text: 'Failed to start', tone: 'warn' };
     if (s.state === 'needs-key') return { text: 'Needs a key', tone: 'warn' };
     return { text: 'Starts with a chat', tone: 'ok' };
