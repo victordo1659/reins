@@ -20,14 +20,10 @@ import { compressBlock, compressBusy, effortBlock, hasReplied, modelGroups, pick
 
 export type Provider = { id: string; label: string; ready?: boolean; words?: string; defaultModel: string; defaultEffort: string; efforts: Array<{ id: string; label: string; hint?: string }>; models: Array<{ id: string; label: string; window?: number; price?: { input: number }; released?: string; hint?: string }> };
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** One line under the pickers: the chosen model's hint, window and release month, then the chosen effort's hint. The price is on the model button. */
-export function pickedWords(m: Provider['models'][number] | undefined, e: Provider['efforts'][number] | undefined): string | undefined {
-  const month = m?.released?.match(/^(\d{4})-(\d{2})/);
-  const own = [m?.hint, m?.window ? `reads up to ${tokens(m.window)} tokens` : undefined, month ? `released ${MONTHS[Number(month[2]) - 1]} ${month[1]}` : undefined].filter((x): x is string => !!x);
-  const effort = e?.hint ? [`Reasoning: ${e.hint}`] : [];
-  const all = [...own, ...effort];
-  return all.length ? all.join(' . ') : undefined;
+/** The words right of the pickers: how full the chat is against the model's window, "12k / 1M context"; before the first reply only the window. */
+export function pickedWords(m: Provider['models'][number] | undefined, used?: number): string | undefined {
+  if (!m?.window) return undefined;
+  return used === undefined ? `${tokens(m.window)} context` : `${tokens(used)} / ${tokens(m.window)} context`;
 }
 
 export function Chat({ sess, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges }: {
@@ -72,7 +68,7 @@ export function Chat({ sess, providers, takeRefill, tab, onTab, onRename, restor
   const sessionModel = { id: shown, label: `${models.find((m) => m.id === shown)?.label ?? shown} (session)` };
   const efforts = providers.find((p) => p.id === sess.engine)?.efforts ?? [];
   const level = shownEffort(sess, providers) ?? '';
-  const picked = pickedWords(models.find((m) => m.id === shown), efforts.find((e) => e.id === level));
+  const picked = pickedWords(models.find((m) => m.id === shown), usage && !usage.unknown ? usage.used : undefined);
   const reviseOn = revise !== undefined && !sess.rows.some((r) => r.type === 'message' && r.seq > revise.after);
   const sessionEffort = { id: level, label: `${efforts.find((e) => e.id === level)?.label ?? level} (session)` };
   const asking = openQuestions(sess).some((r) => (r.data as { kind?: string }).kind === 'switch');

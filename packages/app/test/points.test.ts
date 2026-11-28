@@ -203,17 +203,14 @@ describe('hidden rows', () => {
 });
 
 describe('pickedWords', () => {
-  it('the hint, the window and the release month of the model', () => {
-    expect(pickedWords({ id: 'm', label: 'M', hint: 'Fast and cheap', window: 1000000, released: '2025-11-24', price: { input: 1 } }, undefined)).toBe('Fast and cheap . reads up to 1M tokens . released Nov 2025');
+  it('the chat size against the model window, short', () => {
+    expect(pickedWords({ id: 'm', label: 'M', window: 1000000 }, 512000)).toBe('512k / 1M context');
+    expect(pickedWords({ id: 'm', label: 'M', window: 200000 }, 900)).toBe('900 / 200k context');
   });
-  it('never the price (the model button already says it); nothing when the model has nothing else', () => {
-    expect(pickedWords({ id: 'm', label: 'M', price: { input: 0.1 } }, undefined)).toBeUndefined();
-    expect(pickedWords({ id: 'm', label: 'M' }, undefined)).toBeUndefined();
-  });
-  it('the hint of the chosen effort follows', () => {
-    expect(pickedWords({ id: 'm', label: 'M', hint: 'Fast' }, { id: 'e', label: 'E', hint: 'The usual balance' })).toBe('Fast . Reasoning: The usual balance');
-    expect(pickedWords(undefined, { id: 'e', label: 'E', hint: 'The usual balance' })).toBe('Reasoning: The usual balance');
-    expect(pickedWords(undefined, { id: 'e', label: 'E' })).toBeUndefined();
+  it('before the first reply only the window; nothing with no window; never the price, hint or effort', () => {
+    expect(pickedWords({ id: 'm', label: 'M', hint: 'Fast', window: 1000000, price: { input: 1 } }, undefined)).toBe('1M context');
+    expect(pickedWords({ id: 'm', label: 'M', price: { input: 0.1 } }, 10)).toBeUndefined();
+    expect(pickedWords(undefined, 10)).toBeUndefined();
   });
 });
 

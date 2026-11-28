@@ -28,6 +28,13 @@ describe('OptionPicker', () => {
     expect(list({ value: 'typed' })).toContainEqual({ value: 'typed', label: 'typed' });
     expect(html({ value: 'typed' })).toContain('>typed<');
   });
+  it('the button says the short words (the model), the list the long ones (with the price)', () => {
+    const priced = [{ id: 'm1', label: 'Sonnet 5.5 . $2.00 / M input', short: 'Sonnet 5.5' }];
+    const out = html({ options: priced, value: 'm1' });
+    expect(out).toMatch(/class="dd-text">Sonnet 5.5</);
+    expect(out).not.toContain('$2.00');
+    expect(list({ options: priced, value: 'm1' })).toEqual([{ value: 'm1', label: 'Sonnet 5.5 . $2.00 / M input', short: 'Sonnet 5.5' }]);
+  });
   it('passes its class, title and disabled to the dropdown, and the label as the combobox name', () => {
     const out = html({ value: 'm1', className: 'sx-pill', title: 'why', disabled: true });
     expect(out).toContain('sx-pill');

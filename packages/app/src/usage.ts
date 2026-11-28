@@ -53,7 +53,7 @@ export function contextWords(u?: Usage, fallback?: number): { text: string; titl
 export const PRICE_HINT = 'Prices are dollars per million tokens the AI reads (M input). A token is about 4 characters of text.';
 
 /** One picker entry; `group` is the provider's label (set when the list spans providers). */
-export interface PickOption { id: string; label: string; group?: string }
+export interface PickOption { id: string; label: string; short?: string; group?: string }
 
 /** The list, then the current model when the list does not have it (in the first entry's group). */
 export function modelOptions(models: PickOption[], current?: string): PickOption[] {
@@ -99,7 +99,7 @@ export function modelGroups(
 ): PickOption[] {
   const list = providers.filter((p) => p.id === own || usable(p.id));
   return [...list.filter((p) => p.id === own), ...list.filter((p) => p.id !== own)].flatMap((p) =>
-    p.models.map((m) => ({ id: plainOwn && p.id === own ? m.id : `${p.id}:${m.id}`, label: modelWords(m, p.models), group: p.label })));
+    p.models.map((m) => ({ id: plainOwn && p.id === own ? m.id : `${p.id}:${m.id}`, label: modelWords(m, p.models), short: m.label, group: p.label })));
 }
 
 /** Whether a provider may be offered in a picker: the server lists it as installed and enabled for the session, and the server did not serve it as not ready. */
