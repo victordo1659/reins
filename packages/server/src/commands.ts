@@ -1,10 +1,14 @@
-import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { HOLDER, killTree } from './proc.js';
+import { killTree, spawnHeld } from './proc.js';
 
 export interface CommandOptions {
   cwd: string;
+  /** Default 10 minutes; Infinity sets no timer (only Stop or the end of the command finishes it). */
   timeoutMs?: number;
+  /** Written to the command's stdin, which is then closed. None: stdin is closed at once. */
+  input?: string;
+  /** Keep stdout and stderr apart (returned as stdout and stderr) instead of interleaved. */
+  apart?: boolean;
   onOutput?: (chunk: string) => void;
   /** The child's environment, worked out when it starts (callers pass `shellEnvFrom(...)`); none = this process's. */
   env?: () => NodeJS.ProcessEnv;
@@ -29,17 +33,18 @@ export function runCommand(cmd: string, o: CommandOptions): Promise<{ exitCode: 
     if (o.signal?.aborted) return resolve({ exitCode: 1, stdout: '', stderr: '' });
     // Asked here, at the start of THIS command: a provider installed or switched off since the workflow began is seen.
     const env = o.env?.();
-    const child = spawn(process.execPath, ['-e', HOLDER, '--', cmd], {
-      cwd: o.cwd,
-      ...(env ? { env } : {}),
-      windowsHide: true,
-      detached: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    child.stdin.on('error', () => {}); // never written to: it stays open while the server lives, and closing it tells the holder to stop
+    const { child, link } = spawnHeld(cmd, { cwd: o.cwd, ...(env ? { env } : {}) });
+    child.stdin.on('error', () => {}); // the command may exit without reading it
+    child.stdin.end(o.input);
     let out = '';
-    const take = (s: string) => {
+    let err = '';
+    const take = (s: string, apart = false) => {
       if (!s) return;
+      if (apart) {
+        err += s;
+        if (err.length > 2 * KEEP_CHARS) err = err.slice(-KEEP_CHARS);
+        return;
+      }
       o.onOutput?.(s);
       out += s;
       if (out.length > 2 * KEEP_CHARS) out = out.slice(-KEEP_CHARS);
@@ -47,7 +52,7 @@ export function runCommand(cmd: string, o: CommandOptions): Promise<{ exitCode: 
     // One decoder per stream: a character cut between two chunks is decoded whole, so nothing downstream sees a broken one.
     const decoders = [new StringDecoder('utf8'), new StringDecoder('utf8')];
     child.stdout.on('data', (d: Buffer) => take(decoders[0]!.write(d)));
-    child.stderr.on('data', (d: Buffer) => take(decoders[1]!.write(d)));
+    child.stderr.on('data', (d: Buffer) => take(decoders[1]!.write(d), o.apart));
 
     // Stopping goes through the holder, the same way as when the server dies: it knows its shell, so no tree snapshot can miss a
     // process the holder is still starting (killing the holder's tree from here could orphan a shell started a moment later, M9).
@@ -57,11 +62,11 @@ export function runCommand(cmd: string, o: CommandOptions): Promise<{ exitCode: 
     const stop = () => {
       if (stopping) return;
       stopping = true;
-      child.stdin.end();
+      link.destroy();
       grace = setTimeout(() => killTree(child.pid, o.env?.() ?? env), STOP_GRACE_MS); // the kill helper's env is worked out now
     };
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+    const timer = Number.isFinite(timeoutMs) ? setTimeout(() => { timedOut = true; stop(); }, timeoutMs) : undefined;
     o.signal?.addEventListener('abort', stop, { once: true });
 
     let done = false;
@@ -71,11 +76,12 @@ export function runCommand(cmd: string, o: CommandOptions): Promise<{ exitCode: 
       clearTimeout(timer);
       clearTimeout(grace);
       o.signal?.removeEventListener('abort', stop);
-      for (const d of decoders) take(d.end());
+      take(decoders[0]!.end());
+      take(decoders[1]!.end(), o.apart);
       if (timedOut) out += `\n[Reins: timed out after ${Math.round(timeoutMs / 1000)} s and was killed]\n`;
       const lines = out.split(/\r?\n/);
       if (lines[lines.length - 1] === '') lines.pop();
-      resolve({ exitCode: timedOut && code === 0 ? 1 : code, stdout: lines.slice(-KEEP_LINES).join('\n') + '\n', stderr: '' });
+      resolve({ exitCode: timedOut && code === 0 ? 1 : code, stdout: lines.slice(-KEEP_LINES).join('\n') + '\n', stderr: err });
     };
     child.on('error', (e) => {
       out += `\n[Reins: could not start the command: ${e.message}]\n`;

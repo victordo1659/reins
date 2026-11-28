@@ -1,70 +1,15 @@
-// The typed client of the Knowl MCP server. Newline-delimited JSON-RPC over the child's pipes; imports nothing outside `node:` modules.
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+// The typed calls of the Knowl MCP server, on the generic MCP client.
+import { openClient as openMcp, ToolError, type Answer, type Client, type Tool } from '../../mcp/client.js';
 
-export class ToolError extends Error {}
-export interface Tool { name: string; description?: string; inputSchema: Record<string, unknown> }
-export type Answer = { content: Array<{ type: string; text?: string }>; isError?: boolean };
-export interface Client { tools: Tool[]; serverVersion: string; call(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<Answer>; close(): void; exited: Promise<void> }
+export { ToolError, type Answer, type Client, type Tool };
 export interface QueryRow { id: string; category: string; title: string; content: string; truncated?: boolean; tags?: string[]; affectedPaths?: string[]; namespace?: string; score?: number | string }
 export interface FullRow { id: string; category: string; title: string; content: string; status: string; provenance?: string; tags?: string[]; source?: string; affectedPaths?: string[]; conflictKey?: string; createdAt?: string; updatedAt?: string }
 export interface StoreInput { category: string; title: string; content: string; tags: string[]; source: string; affectedPaths?: string[]; provenance: string; conflictKey?: string; conflictExclusive?: boolean; supersedes?: string; local?: boolean }
 
-const MAX_LINE = 4 * 1024 * 1024;
-const STOPPED = 'Memory stopped while answering.';
-
-export function openClient(child: ChildProcessWithoutNullStreams, signal: AbortSignal): Promise<Client> {
-  let next = 0;
-  let over = false;
-  const pending = new Map<number, { ok: (v: any) => void; no: (e: Error) => void }>();
-  const exited = new Promise<void>((resolve) => child.on('close', () => { over = true; for (const p of pending.values()) p.no(new Error(STOPPED)); pending.clear(); resolve(); }));
-  child.on('error', () => { /* the close event settles every call */ });
-  child.stderr.resume();
-  child.stdin.on('error', () => { /* a dead child is reported by close */ });
-  let buf = '';
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (d: string) => {
-    buf += d;
-    let i: number;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i);
-      buf = buf.slice(i + 1);
-      let m: any;
-      try { m = JSON.parse(line); } catch { continue; }
-      const p = typeof m?.id === 'number' ? pending.get(m.id) : undefined;
-      if (!p) continue;
-      pending.delete(m.id);
-      if (m.error) p.no(new ToolError(String(m.error.message ?? 'Memory refused the request.').split('\n')[0].slice(0, 200)));
-      else p.ok(m.result);
-    }
-    if (buf.length > MAX_LINE) { buf = ''; child.kill(); }
-  });
-  const write = (m: unknown) => { if (!over) child.stdin.write(JSON.stringify(m) + '\n'); };
-  const rpc = (method: string, params: unknown, sig: AbortSignal): Promise<any> => new Promise((ok, no) => {
-    if (over) return no(new Error(STOPPED));
-    if (sig.aborted) return no(sig.reason instanceof Error ? sig.reason : new Error('Cancelled.'));
-    const id = ++next;
-    const onAbort = () => {
-      if (!pending.delete(id)) return;
-      write({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'cancelled' } });
-      no(sig.reason instanceof Error ? sig.reason : new Error('Cancelled.'));
-    };
-    pending.set(id, { ok: (v) => { sig.removeEventListener('abort', onAbort); ok(v); }, no: (e) => { sig.removeEventListener('abort', onAbort); no(e); } });
-    sig.addEventListener('abort', onAbort, { once: true });
-    write({ jsonrpc: '2.0', id, method, params });
-  });
-  return (async () => {
-    const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'reins', version: '0.1.0' } }, signal);
-    write({ jsonrpc: '2.0', method: 'notifications/initialized' });
-    const list = await rpc('tools/list', {}, signal);
-    return {
-      tools: (list?.tools ?? []) as Tool[],
-      serverVersion: String(init?.serverInfo?.version ?? ''),
-      call: (name, input, sig) => rpc('tools/call', { name, arguments: input }, sig ?? signal) as Promise<Answer>,
-      close: () => { try { child.stdin.end(); } catch { /* already closed */ } },
-      exited,
-    };
-  })();
-}
+/** The words of this backend for the two failures of the client. */
+export const WORDS = { stopped: 'Memory stopped while answering.', refused: 'Memory refused the request.' };
+/** The generic client with this backend's words, for a caller that holds no host (the tests). The backend itself gets it from its host. */
+export const openClient = (child: Parameters<typeof openMcp>[0], signal: AbortSignal): Promise<Client> => openMcp(child, signal, WORDS);
 
 // A JSON Schema subset: type, required, enum, minimum, maximum, minLength, maxLength, maxItems. A field the schema does not list is refused too, so a renamed field fails loudly.
 interface Rule { type?: string; enum?: unknown[]; minimum?: number; maximum?: number; minLength?: number; maxLength?: number; maxItems?: number; items?: Rule }
