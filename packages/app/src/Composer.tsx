@@ -52,6 +52,8 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   const [sending, setSending] = useState(false); // one request at a time: Enter twice is one card
   const [media, setMedia] = useState<Media[]>([]);   // stored at once when picked; Send names them by sha
   const [uploading, setUploading] = useState(0);
+  // Send pressed while a file still uploads: it goes when the last upload ends, not never.
+  const [sendAfter, setSendAfter] = useState(false);
   const pickFile = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -71,6 +73,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); };
   }, []);
   useEffect(() => { if (focusAsk) box.current?.focus(); }, [focusAsk]);
+  useEffect(() => { if (sendAfter && !uploading) { setSendAfter(false); void send(); } }, [sendAfter, uploading]);
   useEffect(() => {
     const t = takeRefill(text);
     if (t !== text) setText(t);
@@ -112,7 +115,8 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   const views: Record<string, () => void> = { 'new-chat': () => { window.dispatchEvent(new Event(NEW_CHAT)); }, marketplace: openMarketplace, help: () => { setHelp(true); void load(); } };
   async function send() {
     const body = text.trim();
-    if ((!body && !media.length) || sending || uploading) return;
+    if (uploading) { setSendAfter(true); return; }
+    if ((!body && !media.length) || sending) return;
     setNotice(null);
     setSending(true);
     try {
@@ -232,7 +236,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         {busy && <span className="t3 cnote">Goes to the AI at its next step</span>}
         {busy && text.trim() && <button className="cchip" disabled={sending} onClick={() => void card('now')}>Now</button>}
         {busy && !runLine && <button className="cchip stop" disabled={sending} onClick={() => void card('stop')}><Icon name="stop" />Stop</button>}
-        <button className="send" aria-label="Send" title="Send" disabled={locked || sending || !!uploading || (!text.trim() && !media.length)} onClick={() => void send()}><Icon name="up" /></button>
+        <button className="send" aria-label="Send" title="Send" disabled={locked || sending || (!uploading && !text.trim() && !media.length)} onClick={() => void send()}><Icon name="up" /></button>
       </div>
       {notice && (
         <div className="bad" role="alert">

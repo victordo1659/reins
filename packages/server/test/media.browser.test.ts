@@ -99,13 +99,10 @@ describe.skipIf(skip)('W25 media in the chat', () => {
     })()`);
     const isBlob = async (img: Locator) => expect(await img.getAttribute('src')).toMatch(/^blob:/);
 
-    // 1. paste, thumbnail, send, the row, and the provider's request
+    // 1. paste, send at once (the upload still runs: the send waits for it), the row, and the provider's request
     fake.push({ text: 'It is red.' });
-    await paste(RED_PNG(), 'red.png');
-    const thumb = page.locator('.mchip img.mthumb');
-    await thumb.waitFor();
-    await isBlob(thumb);
     await box.fill('what colour is this?');
+    await paste(RED_PNG(), 'red.png');
     await box.press('Enter');
     const row = page.locator('.msg.user', { hasText: 'what colour is this?' });
     await row.locator('img.mimg').waitFor();
