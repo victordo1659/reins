@@ -42,6 +42,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     fs.mkdirSync(path.join(catalogDir, 'alpha'), { recursive: true });
     fs.writeFileSync(path.join(catalogDir, 'alpha', 'mod.json'), fs.readFileSync(path.join(FIXTURES, 'alpha', 'mod.json'), 'utf8').replaceAll('__PORT__', new URL(fake.url).port));
     prep?.(dir);
+    vi.stubEnv('USERPROFILE', root); vi.stubEnv('HOME', root);   // the other apps' skill folders are looked for under the home: an empty one, never this machine's
     const mods: Mods = await startMods({ dir, env: {} });
     const redactor = new Redactor({ home: dir, env: {}, keyEnvNames: () => keyEnvNames(mods) });
     const store: Store = openStore(':memory:');
