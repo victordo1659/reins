@@ -114,7 +114,9 @@ function scan(root: string, links: boolean): string[] {
  * Every skill: `<home>/skills` first, then the sources the agent reads (project folders), then the Browse sources, each in order.
  * A name already taken makes the later one `shadowedBy` the first; it stays in the list. Read on each call; never throws.
  */
-export function findSkills(o: { home: string; cwd: string; sources: SkillSource[]; env?: NodeJS.ProcessEnv }): Skill[] {
+/** `browse`: also scan the sources the agent does not read (other apps' folders, shown on Browse). They can hold hundreds of skills
+ * (3.4 s a call on a machine with Hermes' set), so only the Marketplace list asks for them; the agent, the palette and a message never do. */
+export function findSkills(o: { home: string; cwd: string; sources: SkillSource[]; env?: NodeJS.ProcessEnv; browse?: boolean }): Skill[] {
   const env = o.env ?? process.env;
   const out: Skill[] = [];
   const taken = new Map<string, string>();
@@ -126,7 +128,7 @@ export function findSkills(o: { home: string; cwd: string; sources: SkillSource[
     out.push(s);
   };
   for (const dir of scan(path.join(o.home, 'skills'), true)) add(dir, 'home', true);
-  for (const src of [...o.sources.filter((s) => s.read), ...o.sources.filter((s) => !s.read)]) {
+  for (const src of [...o.sources.filter((s) => s.read), ...(o.browse ? o.sources.filter((s) => !s.read) : [])]) {
     for (const p of src.paths) {
       const far = p.path.startsWith('~/');
       let root: string;

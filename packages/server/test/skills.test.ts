@@ -116,8 +116,16 @@ describe('findSkills', () => {
     const cfg = path.join(tmp, 'cfg');
     put(path.join(cfg, 'skills', 'from-env'), fm('from-env', 'Env.'));
     const src = { id: 'skills-x', label: 'X', read: false, paths: [{ path: '~/.x/skills', dirEnv: 'X_DIR' }] };
-    const list = find([src], { X_DIR: cfg });
+    const list = findSkills({ home, cwd, sources: [src], env: { X_DIR: cfg }, browse: true });
     expect(byName(list, 'from-env')).toMatchObject({ source: 'skills-x', read: false });
+  });
+
+  it('a Browse source is scanned only when asked (the agent and the palette never pay for it)', () => {
+    const cfg = path.join(tmp, 'cfg2');
+    put(path.join(cfg, 'skills', 'far-one'), fm('far-one', 'Far.'));
+    const src = { id: 'skills-y', label: 'Y', read: false, paths: [{ path: '~/.y/skills', dirEnv: 'Y_DIR' }] };
+    expect(find([src], { Y_DIR: cfg }).some((s) => s.name === 'far-one')).toBe(false);
+    expect(findSkills({ home, cwd, sources: [src], env: { Y_DIR: cfg }, browse: true }).some((s) => s.name === 'far-one')).toBe(true);
   });
 
   it('a project folder that is a link out of the project is not read', () => {

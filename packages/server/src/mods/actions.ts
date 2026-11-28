@@ -433,7 +433,7 @@ export function skillSourcesOf(mods: Mods): SkillSource[] {
 function skillsOf(env: ModEnv, cwd?: string | null): Skill[] {
   const project = cwd !== undefined && cwd !== null && path.isAbsolute(cwd);
   const sources = skillSourcesOf(env.mods).map((s) => (project ? s : { ...s, paths: s.paths.filter((p) => p.path.startsWith('~/')) }));
-  return findSkills({ home: env.home, cwd: project ? cwd : env.home, sources, env: env.env });
+  return findSkills({ home: env.home, cwd: project ? cwd : env.home, sources, env: env.env, browse: true });
 }
 
 function skillRows(env: ModEnv, cwd?: string | null) {
