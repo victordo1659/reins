@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, del, get, post, put } from './api.js';
 import { cx } from './generic.js';
 import { OptionPicker } from './OptionPicker.js';
+import { McpForm } from './McpFormView.js';
 import { GlyphContext, ModIcon, Row, type KindRow } from './Providers.js';
 import { nextDefault, usedBy, type Served } from './providersStatus.js';
 import type { ModsData } from './settings/index.js';
@@ -10,6 +11,8 @@ import './modstore.css';
 
 const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
 const url = (id: string) => `/api/mods/${encodeURIComponent(id)}`;
+/** The kind the Add MCP server form makes; the button shows when the server lists it. */
+const MCP_KIND = 'mcp-server';
 
 /** What `GET /api/mods` and `/api/state` say, read again after every change. `problem` is the words when a read failed. */
 export function useModsData(): ModsData & { problem: string } {
@@ -119,6 +122,7 @@ export function ModStore({ mods, welcome = false, title, onClose, customize, onC
   const [text, setText] = useState('');
   const [sel, setSel] = useState<string | null>(open ?? null);
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState('');
   const [results, setResults] = useState<InstallResult[]>([]);
   const reload = async () => { await mods.reload(); onChanged?.(); };
@@ -163,6 +167,7 @@ export function ModStore({ mods, welcome = false, title, onClose, customize, onC
             </div>
           )}
           <input className="msearch" type="search" aria-label="Search mods" placeholder="Search mods" value={text} onChange={(e) => setText(e.target.value)} />
+          {!welcome && mods.kinds.some((k) => k.id === MCP_KIND) && <button type="button" onClick={() => setAdding(true)}>Add MCP server</button>}
           {onClose && <button type="button" className="mx" aria-label="Close" onClick={onClose}>×</button>}
         </header>
         {problem && <p className="ferr" role="alert">{problem}</p>}
@@ -178,7 +183,7 @@ export function ModStore({ mods, welcome = false, title, onClose, customize, onC
               {nav.map((k) => <button key={k.id} type="button" aria-current={now === k.id} onClick={() => setKind(k.id)}><span>{k.label}</span><span className="c">{k.count}</span></button>)}
             </nav>
           )}
-          <div className="mlist">
+          {adding ? <div className="mlist"><McpForm onDone={() => { setAdding(false); setTab('installed'); setKind(MCP_KIND); void reload(); }} onCancel={() => setAdding(false)} /></div> : <div className="mlist">
             {!mods.loaded ? <p className="hint">Loading...</p> : sections.length === 0 ? <p className="hint">{pool.length === 0 && !welcome ? (tab === 'installed' ? 'Nothing is installed.' : 'Everything is installed.') : 'No mod matches.'}</p> : sections.map((g) => (
               <section key={g.id} aria-label={g.label}>
                 <h4 className="sec">{g.label}</h4>
@@ -187,7 +192,7 @@ export function ModStore({ mods, welcome = false, title, onClose, customize, onC
                 </ul>
               </section>
             ))}
-          </div>
+          </div>}
           {picked && <Detail key={picked.id} card={picked} all={all} mods={mods} kindLabel={mods.kinds.find((k) => k.id === picked.kind)?.label ?? picked.kind} busy={busy} add={(id) => void add(id)} reload={reload} customize={customize} />}
         </div>
       </section>

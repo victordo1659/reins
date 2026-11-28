@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { main } from '../src/cli.js';
+import { readSecrets } from '../src/secrets.js';
 import { until } from './helpers.js';
 import { cleanupAll } from './cli-fake.js';
 import { tmpDir } from './http-helpers.js';
@@ -12,13 +13,13 @@ afterEach(cleanupAll);
 
 const T = 60_000;
 
-function reins(argv: string[], o: { home: string; cwd: string; stop?: Promise<void> }) {
+function reins(argv: string[], o: { home: string; cwd: string; stop?: Promise<void>; env?: NodeJS.ProcessEnv }) {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const said = { out: '', err: '' };
   stdout.on('data', (d) => (said.out += d));
   stderr.on('data', (d) => (said.err += d));
-  const done = main(argv, { stdout, stderr, stdin: new PassThrough(), cwd: o.cwd, ...(o.stop ? { stop: o.stop } : {}), env: { ...process.env, REINS_HOME: o.home, CLAUDE_CONFIG_DIR: path.join(o.home, 'no-claude'), CLAUDE_CODE_OAUTH_TOKEN: '' } });
+  const done = main(argv, { stdout, stderr, stdin: new PassThrough(), cwd: o.cwd, ...(o.stop ? { stop: o.stop } : {}), env: { ...process.env, ...o.env, REINS_HOME: o.home, CLAUDE_CONFIG_DIR: path.join(o.home, 'no-claude'), CLAUDE_CODE_OAUTH_TOKEN: '' } });
   return { done, said };
 }
 
@@ -30,8 +31,11 @@ async function served() {
   await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')), 40_000);
   return {
     home,
-    async run(...argv: string[]) {
-      const r = reins(argv, { home, cwd: tmpDir() });
+    /** `run('mods')`, or `run({ VAR: 'x' }, 'mods', ...)` with those variables in the command's env. */
+    async run(...args: [NodeJS.ProcessEnv | string, ...string[]]) {
+      const env = typeof args[0] === 'string' ? undefined : args[0];
+      const argv = (env ? args.slice(1) : args) as string[];
+      const r = reins(argv, { home, cwd: tmpDir(), ...(env ? { env } : {}) });
       const code = await r.done;
       return { code, out: r.said.out, err: r.said.err };
     },
@@ -80,6 +84,48 @@ describe('reins mods', () => {
       expect((await s.run('mods', 'remove', 'say')).code).toBe(0);
       expect((await s.run('mods', 'say')).out).toMatch(/^say\s.*available/m);
       expect((await s.run('doctor', '--no-probe')).out).toMatch(/^mod\s+say\s.*\(removed\)/m);
+    } finally { await s.end(); }
+  }, T);
+
+  it('add-mcp writes the server with its command and moves two --key-from values to the key store; the list shows its status', async () => {
+    const s = await served();
+    try {
+      const r = await s.run({ KEY_ONE: 'sk-one-aaaaaaaaaaaa', KEY_TWO: 'sk-two-bbbbbbbbbbbb' }, 'mods', 'add-mcp', 'fake', 'node', 'my server.mjs', '--flag', '--key-from', 'KEY_ONE', '--key-from', 'KEY_TWO');
+      expect(r).toMatchObject({ code: 0 });
+      expect(r.out).toContain('fake  added');
+      const file = fs.readFileSync(path.join(s.home, '.reins', 'mods', 'fake', 'mod.json'), 'utf8');
+      const m = JSON.parse(file);
+      expect(m).toMatchObject({ kind: 'mcp-server', command: 'node my server.mjs --flag', keys: [{ env: 'KEY_ONE' }, { env: 'KEY_TWO' }] });
+      expect(file).not.toContain('sk-one');
+      const keys = readSecrets(path.join(s.home, '.reins'));
+      expect(keys.get('fake:KEY_ONE')).toBe('sk-one-aaaaaaaaaaaa');
+      expect(keys.get('fake:KEY_TWO')).toBe('sk-two-bbbbbbbbbbbb');
+      expect((await s.run('mods', 'fake')).out).toMatch(/^fake\s+mcp-server\s.*installed.*Starts with a chat/m);
+      const gone = await s.run({}, 'mods', 'add-mcp', 'other', 'node', 'x.mjs', '--key-from', 'NOT_SET_ANYWHERE');
+      expect(gone.code).toBe(1);
+      expect(gone.err).toContain('NOT_SET_ANYWHERE');
+      expect(fs.existsSync(path.join(s.home, '.reins', 'mods', 'other'))).toBe(false);
+    } finally { await s.end(); }
+  }, T);
+
+  it('add-hook writes one hook with its event, matcher and command', async () => {
+    const s = await served();
+    try {
+      const r = await s.run('mods', 'add-hook', 'no-shell', 'PreToolUse', '--match', 'Bash|PowerShell', 'node', 'check.js');
+      expect(r).toMatchObject({ code: 0 });
+      const m = JSON.parse(fs.readFileSync(path.join(s.home, '.reins', 'mods', 'no-shell', 'mod.json'), 'utf8'));
+      expect(m).toMatchObject({ kind: 'hook', hooks: [{ event: 'PreToolUse', matcher: 'Bash|PowerShell', command: 'node check.js' }] });
+      const bad = await s.run('mods', 'add-hook', 'bad', 'NotAnEvent', 'node', 'x.js');
+      expect(bad.code).toBe(1);
+      expect(bad.err).not.toBe('');
+    } finally { await s.end(); }
+  }, T);
+
+  it('add-mcp and add-hook with too few words print the usage', async () => {
+    const s = await served();
+    try {
+      expect((await s.run('mods', 'add-mcp', 'fake')).code).toBe(1);
+      expect((await s.run('mods', 'add-hook', 'x', 'PreToolUse')).code).toBe(1);
     } finally { await s.end(); }
   }, T);
 

@@ -9,7 +9,7 @@ import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
-import { addCustom, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
+import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills } from './skills.js';
 import { readSecrets, type Redactor } from './secrets.js';
@@ -337,7 +337,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // What Settings > Providers acts on. `send` is the one function that attaches a key; Test connection uses nothing else.
   const modEnv = () => ({
     home: o.dir, catalogDir: o.catalogDir ?? CATALOG_DIR, mods, consent: consentStore, send: o.send ?? sender.send!, env: o.env ?? process.env, redact: sender.redact!,
-    holdsSecret: (t: string) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t),
+    holdsSecret: (t: string) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t), status: modStatus,
     ...(o.testTimeoutMs !== undefined ? { testTimeoutMs: o.testTimeoutMs } : {}),
   });
   // The one env of workflow commands and helpers, worked out at each start: it reads the providers and keys as they are THEN.
@@ -366,6 +366,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       ...(Array.isArray(raw.tools) ? { tools: raw.tools.filter((t): t is string => typeof t === 'string') } : {}),
     }];
   });
+  // The state words of a row (`ModEnv.status`): a server from the pool, a hook by its count. Any other mod has none.
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  function modStatus(m: LoadedMod): { text: string; tone: string } | undefined {
+    if (m.kind === 'hook') { const h = isObject(m.manifest) ? m.manifest.hooks : undefined; return Array.isArray(h) ? { text: plural(h.length, 'hook'), tone: 'ok' } : undefined; }
+    if (m.kind !== 'mcp-server') return undefined;
+    const s = mcpPool.status(m.id);
+    if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok' };
+    if (s.state === 'failed') return { text: 'Failed to start', tone: 'warn' };
+    if (s.state === 'needs-key') return { text: 'Needs a key', tone: 'warn' };
+    return { text: 'Starts with a chat', tone: 'ok' };
+  }
   const syncMcp = () => mcpPool.sync(mcpServers());
   void syncMcp();
   // A reload (an Add, a Remove, a switch, a trust) can change the set: stop what is gone or changed. The old method comes back at close.
@@ -1072,6 +1083,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     else
     if (req.method === 'POST' && id === 'install' && !action) reply = (await given((b) => installMods(env, b.ids))) as Reply;
     else if (req.method === 'POST' && id === 'custom' && !action) reply = (await given((b) => addCustom(env, b))) as Reply;
+    else if (req.method === 'POST' && id === 'mcp' && !action) reply = (await given((b) => addMcp(env, b))) as Reply;
+    else if (req.method === 'POST' && id === 'hook' && !action) reply = (await given((b) => addHook(env, b))) as Reply;
     else if (req.method === 'POST' && id === 'import' && action === 'preview') reply = (await given((b) => importPreview(env, b.file))) as Reply;
     else if (req.method === 'POST' && id === 'import' && !action) reply = (await given((b) => importApply(env, b))) as Reply;
     else if (req.method === 'POST' && id === 'bundle' && !action) reply = (await given((b) => exportBundle(env, b))) as Reply;

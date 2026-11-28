@@ -123,14 +123,16 @@ const FIELD_OF: Record<string, string> = {
 };
 const BY_SENTENCE: Array<[RegExp, string]> = [[/^The id must/, 'id'], [/^(The key |A key was given)/, 'key']];
 
-export function errorsByField(problems: string[]): { byField: Record<string, string[]>; general: string[] } {
+export function errorsByField(problems: string[], map: Record<string, string> = FIELD_OF): { byField: Record<string, string[]>; general: string[] } {
   const byField: Record<string, string[]> = {};
   const general: string[] = [];
   for (const p of problems) {
     const text = p.replace(/^`[^`]*`: /, '');
     const token = /`([A-Za-z][\w.[\]-]*)`/.exec(text)?.[1];
-    const head = token && (FIELD_OF[token] ?? FIELD_OF[token.split('.').slice(0, 2).join('.')] ?? FIELD_OF[token.split('.')[0]!]);
-    const field = BY_SENTENCE.find(([re]) => re.test(text))?.[1] ?? head;
+    const base = token?.split(/[.[]/)[0];
+    const head = token && (map[token] ?? map[token.split('.').slice(0, 2).join('.')] ?? (base ? map[base] : undefined));
+    const sentence = BY_SENTENCE.find(([re]) => re.test(text))?.[1];
+    const field = sentence && Object.values(map).includes(sentence) ? sentence : head;
     if (field) (byField[field] ??= []).push(text);
     else general.push(text);
   }
