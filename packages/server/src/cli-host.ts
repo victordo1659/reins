@@ -11,7 +11,7 @@ export interface Host {
   own: boolean;
   url: string;
   /** Never throws on a 4xx or 5xx: the status and the json come back. */
-  call<T = any>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<{ status: number; json: T }>;
+  call<T = any>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, headers?: Record<string, string>): Promise<{ status: number; json: T }>;
   /** The live rows of these chats only (replay first, `after` = the last seq of each chat already seen). Returns stop. */
   rows(only: string[], onRow: (r: LogRow) => void, after?: Record<string, number>): () => void;
   /** An own host stays up while another job or the app uses it, then closes. A client: nothing to wait for. */
@@ -34,11 +34,13 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const base = (port: number) => `http://127.0.0.1:${port}`;
 
 /** One request of the CLI. The token goes in the header only, never in a URL. */
-async function send(lock: Pick<LockInfo, 'port' | 'token'>, method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+async function send(lock: Pick<LockInfo, 'port' | 'token'>, method: string, route: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<Response> {
+  // A Buffer is raw bytes (a media upload); anything else is json.
+  const raw = Buffer.isBuffer(body);
   return globalThis.fetch(base(lock.port) + route, {
     method, ...(signal ? { signal } : {}),
-    headers: { authorization: `Bearer ${lock.token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    headers: { authorization: `Bearer ${lock.token}`, ...(body !== undefined ? { 'content-type': raw ? 'application/octet-stream' : 'application/json' } : {}), ...headers },
+    ...(body !== undefined ? { body: raw ? new Uint8Array(body) : JSON.stringify(body) } : {}),
   });
 }
 
@@ -74,8 +76,8 @@ function clientOf(lock: Pick<LockInfo, 'port' | 'token'>, mine: Hosted | undefin
   const host: Host = {
     own: mine !== undefined,
     url: base(lock.port),
-    async call(method, route, body) {
-      const res = await send(lock, method, route, body);
+    async call(method, route, body, headers) {
+      const res = await send(lock, method, route, body, undefined, headers);
       return { status: res.status, json: (await res.json().catch(() => undefined)) as never };
     },
     rows(only, onRow, after) {

@@ -1,3 +1,4 @@
+import type { Media } from '@reins/core';
 import type { JobState } from '@reins/server/job-queue.js';
 import type { PointChoice, RestorePreview } from '@reins/server/safety-types.js';
 import type { Changes } from './changes.js';
@@ -47,6 +48,26 @@ export async function getBlob(path: string): Promise<Blob> {
   const res = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
   if (!res.ok) throw new ApiError(res.status, res.statusText, {});
   return res.blob();
+}
+const urls = new Map<string, Promise<string>>();
+/** An object URL for a file the server sends as itself (a mod's logo, a chat's media), read once per path with the token: an <img> or <audio> cannot send one. A failed read is forgotten so the next look asks again. */
+export function blobUrl(path: string): Promise<string> {
+  let p = urls.get(path);
+  if (!p) {
+    p = getBlob(path).then((b) => URL.createObjectURL(b));
+    urls.set(path, p);
+    p.catch(() => urls.delete(path));
+  }
+  return p;
+}
+/** Where a stored attachment is read. */
+export const mediaPath = (sha: string) => `/api/media/${sha}`;
+/** Store a file the user picked: its bytes as the body, its name in a header. The server answers the ref. */
+export async function uploadMedia(file: File): Promise<Media> {
+  const res = await fetch('/api/media', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-name': encodeURIComponent(file.name) }, body: file });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, json?.error ?? res.statusText, json);
+  return json as Media;
 }
 export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });
 export const answerQuestion = (id: string, questionId: string, answer: string) => post(`/api/sessions/${id}/answer`, { questionId, answer });

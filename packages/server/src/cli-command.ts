@@ -25,6 +25,8 @@ export interface Io {
 export interface CliCtx {
   pos: string[];
   flags: Record<string, string | true>;
+  /** The values of each flag the command lists in `lists`, in the order given. */
+  lists?: Record<string, string[]>;
   argv: string[];
   io: Io;
   home: string;
@@ -49,6 +51,8 @@ export interface CliCommand {
   order: number;
   /** Flags that take no value. */
   booleans?: string[];
+  /** Flags that may repeat: each one's values are all kept (`ctx.lists`), not only the last. */
+  lists?: string[];
   run(c: CliCtx): Promise<number>;
 }
 

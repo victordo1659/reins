@@ -6,7 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Decision, EngineSession, OpenOptions } from '@reins/core';
 import type { Hook } from '../src/hooks.js';
+import { Readable } from 'node:stream';
 import { createMcpPool, type McpServer } from '../src/mcp/pool.js';
+import { put as putMedia } from '../src/media.js';
 import { Redactor } from '../src/secrets.js';
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
 import { openStore } from '../src/store.js';
@@ -61,6 +63,7 @@ async function setup(o: Opts = {}) {
     env: () => ({ ...process.env, MCP_FAKE_FILE: path.join(home, 'cancelled.txt') }),
     key: (id, name) => keys[`${id}:${name}`],
     redact: (s) => redactor.redact(s),
+    putMedia: (buf, name) => putMedia(home, Readable.from([buf]), name, (s) => redactor.redact(s)),
   });
   pools.push(pool);
   const server: McpServer = { id: 'fake', label: 'Fake', command: node(FAKE, ...(o.flags ?? [])), keys: ['MCP_FAKE_KEY'] };
@@ -128,6 +131,21 @@ describe('MCP tools reach the agent through the approvals', () => {
     expect(r.text).toContain('echo {"text":"hi"}');
     expect(r.text).not.toContain(KEY);
     expect(w.questions()).toEqual([]);
+  });
+
+  it('an image in the answer reaches the engine as media in the store, beside its text', async () => {
+    const w = await setup({ auto: true, flags: ['--shot'] });
+    await first(w);
+    const SHOT = 'mcp__fake__shot';
+    expect(await offered(w)).toContain(SHOT);
+    expect((await w.made[0]!.onApprove({ tool: SHOT, input: {}, agent: SHOT })).behavior).toBe('allow');
+    const a = await w.opens[0]!.onAgentTool!(SHOT, {});
+    expect(typeof a).toBe('object');
+    const { text, media } = a as { text: string; media: Array<{ mime: string; kind: string; sha: string }> };
+    expect(text).toContain('a blue square');
+    expect(media).toHaveLength(1);
+    expect(media[0]).toMatchObject({ mime: 'image/png', kind: 'image' });
+    expect(fs.existsSync(path.join(w.home, 'media', media[0]!.sha))).toBe(true);
   });
 
   /** The calls a turn makes, in order: the engine asks while its turn is open, as the session requires. */

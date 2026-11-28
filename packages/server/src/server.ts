@@ -4,7 +4,8 @@ import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { parseWorkflow, printWorkflow, type EngineProbe, type Workflow } from '@reins/core';
+import { Readable } from 'node:stream';
+import { parseWorkflow, printWorkflow, type EngineProbe, type Media, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
@@ -120,7 +121,7 @@ const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'res
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
-  text?: unknown; tags?: unknown; skills?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown;
+  text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
   state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown;
 }
@@ -146,20 +147,35 @@ interface Ctx {
   palette: (cwd: string) => Palette;
   skillNames: (cwd: string) => Set<string>;
   templateText: (id: string) => ReturnType<typeof templateText>;
+  /** The ref of a stored file a client named; undefined when there is no such file. */
+  mediaRef: (sha: string, name: string) => Promise<Media | undefined>;
 }
 const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise<Reply>> = {
   // A `/` message is read here, once (W23 3.2): the app and the CLI post the text as typed.
-  message: (s, b, ctx) => {
+  message: async (s, b, ctx) => {
     const tags = b.tags ?? [];
-    if (!str(b.text) || !b.text.trim()) return fail(400, 'text must be a non-empty string.');
+    const named = b.media ?? [];
+    if (!Array.isArray(named) || !named.every((m) => isObject(m) && str(m.sha) && (m.name === undefined || str(m.name)))) return fail(400, 'media must be a list of { sha, name } with string values.');
+    if (b.text !== undefined && !str(b.text)) return fail(400, 'text must be a string.');
+    const text0 = b.text ?? '';
+    if (!text0.trim() && !named.length) return fail(400, 'text must be a non-empty string.');
     if (!isTags(tags)) return fail(400, 'tags must be a list of { tag, arg? } with string values.');
+    if (named.length && tags.length) return fail(400, 'Attachments cannot go with tags. Send them in a message of their own.');
+    // The client names a sha and a name; the server rebuilds the rest from the stored file (a forged type or size is never read).
+    const media: Media[] = [];
+    for (const m of named) {
+      const ref = await ctx.mediaRef(m.sha, m.name ?? 'file');
+      if (!ref) return fail(400, 'An attachment is not a stored file. Attach it again.');
+      media.push(ref);
+    }
     const asked = b.skills ?? [];
     if (!Array.isArray(asked) || !asked.every(str)) return fail(400, 'skills must be a list of skill names.');
     const cwd = s.info().cwd;
-    let text = b.text;
+    let text = text0;
     let skills: string[] = asked;
     const hit = text.startsWith('/') ? resolveSlash(text, ctx.palette(cwd).items) : undefined;
     if (hit && 'error' in hit) return fail(400, hit.error);
+    if (hit && 'item' in hit && hit.item.call && media.length) return fail(400, `/${hit.item.name} takes no attachments.`);
     if (hit) {
       const { item, rest } = hit;
       if (item.call) {
@@ -179,7 +195,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
       const unknown = skills.find((n) => !known.has(n));
       if (unknown !== undefined) return fail(400, `There is no skill "${unknown.slice(0, 64)}".`);
     }
-    return fromAck(s.message(text, tags, undefined, skills));
+    return fromAck(s.message(text, tags, undefined, skills, media));
   },
   template: (s, b, { templateText: textOf }) => {
     const { template, task } = b;
@@ -353,7 +369,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const redact = (s: string) => (o.redactor ? o.redactor.redact(s) : s);
   // W24 MCP servers: one pool for the process, kept in step with the mods that are on and trusted (the registry holds only those) at every reload. Its keys are
   // the saved ones, `<mod id>:<VARIABLE>`; its children get `children` (no key, no REINS_* var) plus what the mod names.
-  const mcpPool = createMcpPool({ env: children, key: (id, name) => readSecrets(o.dir).get(`${id}:${name}`), redact });
+  const mcpPool = createMcpPool({ env: children, key: (id, name) => readSecrets(o.dir).get(`${id}:${name}`), redact, putMedia: (buf, name) => putMedia(o.dir, Readable.from([buf]), name, redact) });
   const labelOf = (m: LoadedMod, raw: Record<string, unknown>) => (typeof raw.label === 'string' ? raw.label : m.id);
   const mcpServers = (): McpServer[] => mods.registry.ids('mcp-server').flatMap((id) => {
     const m = mods.registry.get<LoadedMod>('mcp-server', id);
@@ -1605,7 +1621,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (req.method === 'POST' && m[2] === 'message') { memory?.warm(cwd); void drafts.tidy(cwd, { auto: true }).catch(() => undefined); }
       if (req.method === 'POST' && Object.hasOwn(actions, m[2]!)) {
         const r = await parse(req);
-        return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id) });
+        return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact) });
       }
     }
     return fail(404, 'Not found.');

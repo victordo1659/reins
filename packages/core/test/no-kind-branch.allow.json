@@ -326,6 +326,9 @@
       ],
       "packages/server/src/proc.ts": [
         "new net.Socket({ fd: 3, readable: true }).on('end', end).on('close', end).on('error', end).resume();"
+      ],
+      "packages/server/src/media.ts": [
+        "stream.on('end', () => { ended = true; });"
       ]
     }
   },
@@ -701,7 +704,7 @@
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",
-        "function route(text: string, kind: 'steer' | 'now' | 'stop') {",
+        "function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = []) {",
         "intent = { kind: 'now', text };",
         "if (it?.kind === 'now') queue.unshift(it.text);",
         "function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {"
@@ -1074,9 +1077,9 @@
         "if (stopping || intent?.kind === 'stop' || run?.stopHeld) {",
         "if (intent?.kind === 'stop') return undefined;",
         "intent = { kind: 'stop' };",
-        "function route(text: string, kind: 'steer' | 'now' | 'stop') {",
+        "function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = []) {",
         "if (kind === 'stop') stopOpening();",
-        "if (!plainActive) { if (kind !== 'stop') queue.push(text); }",
+        "if (!plainActive) { if (kind !== 'stop') hold(); }",
         "else if (kind === 'stop') void applyStop();",
         "if (!ok || stopping || it?.kind === 'stop') {",
         "function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {",
