@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { skipWelcome } from './browser-start.js';
 import { keyEnvNames, startMods } from '../src/engines.js';
-import { Redactor } from '../src/secrets.js';
+import { Redactor, setKey } from '../src/secrets.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import type { Mods } from '../src/mods/types.js';
@@ -38,6 +38,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-mcp-b-')));
     const dir = path.join(root, '.reins');
     mods = await startMods({ dir, env: {} });
+    setKey(dir, 'claude-sub', 'sk-test-0123456789abcdef'); // a provider is ready, so no welcome comes up over the chat
     const redactor = new Redactor({ home: dir, env: {}, keyEnvNames: () => keyEnvNames(mods!) });
     store = openStore(':memory:');
     const s = store;
@@ -57,8 +58,11 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     const dialog = page.getByRole('dialog', { name: 'Marketplace' });
     const open = async () => {
-      await page.evaluate(() => { (globalThis as unknown as { dispatchEvent: (e: Event) => void }).dispatchEvent(new Event('reins:marketplace')); });
-      await dialog.waitFor();
+      // The welcome (no provider is ready here) can come up and be dismissed at the same moment: ask again until the Marketplace shows.
+      for (let i = 0; ; i++) {
+        await page.evaluate(() => { (globalThis as unknown as { dispatchEvent: (e: Event) => void }).dispatchEvent(new Event('reins:marketplace')); });
+        try { await dialog.waitFor({ timeout: 2000 }); return; } catch (e) { if (i >= 9) throw e; }
+      }
     };
     const close = async () => { await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' }); };
     const rowOf = () => dialog.locator('li.mrow[data-id="fake"]');
@@ -91,6 +95,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
 
     // 3. the row now says it runs, and the detail lists the server
     await open();
+    await dialog.getByRole('button', { name: /^MCP servers/ }).click(); // the Marketplace opens on its first kind
     await rowOf().locator('.mpill', { hasText: /^Running/ }).waitFor();
     expect(await rowOf().locator('.mpill').innerText()).toMatch(/Running · 6 tools/);
     await rowOf().locator('button.mpick').click();

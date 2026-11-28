@@ -1008,6 +1008,13 @@ describe('MCP servers and hooks in the store', () => {
     expect(readSecrets(r.dir).size).toBe(0);
   });
 
+  it('the first mod added to a fresh home (no Reins folder yet) is written', async () => {
+    const r = await room();
+    fs.rmSync(r.dir, { recursive: true, force: true });
+    expect((await addMcp(r.env, { id: 'first', label: 'First', command: 'node s.js' })).status).toBe(200);
+    expect(manifest(r, 'first')).toMatchObject({ kind: 'mcp-server', command: 'node s.js' });
+  });
+
   it('a found server whose id is already installed is hidden', async () => {
     const r = await room();
     claudeFile(r, SERVERS);

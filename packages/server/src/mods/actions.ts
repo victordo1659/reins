@@ -170,6 +170,7 @@ function writeWhole(home: string, file: string, text: string) {
 function putFolder(home: string, id: string, manifestText: string, logo?: { name: string; text: string }) {
   const stage = scratch(home, 'new');
   try {
+    fs.mkdirSync(home, { recursive: true }); // a fresh home has no folder yet: the first mod added makes it
     fs.mkdirSync(stage);
     fs.writeFileSync(path.join(stage, 'mod.json'), manifestText);
     if (logo) fs.writeFileSync(path.join(stage, logo.name), logo.text);
