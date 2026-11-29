@@ -633,6 +633,7 @@ function sourcePaths(raw: Record<string, unknown>, id: string, out: Problem[], n
     const good = oneLine(p.path, 200) && (far ? SKILL_HOME_PATH.test(p.path) && !p.path.split('/').includes('..') : insidePath(p.path));
     if (!good) bad(`${at} \`path\` must be a ${noun} in the project (such as ${inProject}) or under the home folder (such as ${underHome}), with no \`..\`.`);
     if (p.dirEnv !== undefined && !(far && typeof p.dirEnv === 'string' && ENV_NAME.test(p.dirEnv))) bad(`${at} \`dirEnv\` must be an environment variable name, and goes with a ~/ path.`);
+    if (p.key !== undefined && !(typeof p.key === 'string' && /^[A-Za-z_][\w-]{0,63}$/.test(p.key))) bad(`${at} \`key\` must be a name such as mcpServers.`);
   });
   return out;
 }

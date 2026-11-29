@@ -517,7 +517,7 @@ function foundServers(env: ModEnv): Array<Found & { from: string }> {
     return (Array.isArray(man.paths) ? man.paths : []).filter(isObj).filter((p) => String(p.path).startsWith('~/')).flatMap((p) => {
       const dirEnv = typeof p.dirEnv === 'string' ? p.dirEnv : undefined;
       const file = loginPath({ path: String(p.path), ...(dirEnv ? { dirEnv } : {}) } as LoginSpec, dirEnv ? env.env[dirEnv] : undefined);
-      return readFound(file).map((f) => ({ ...f, from }));
+      return readFound(file, typeof p.key === 'string' ? p.key : undefined).map((f) => ({ ...f, from }));
     });
   }).filter((f) => !seen.has(f.id) && !!seen.add(f.id));
 }
