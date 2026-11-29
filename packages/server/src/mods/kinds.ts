@@ -1,4 +1,4 @@
-import { CARDS, COND_PARAM_KEYS, COND_PARAM_LOOKS, CONDS, dataBlock, hasHiddenChars, menuProblem, ROW_CLASSES, turnNames, viewShapeProblem } from '@reins/core';
+import { CARDS, COND_PARAM_KEYS, COND_PARAM_LOOKS, CONDS, dataBlock, hasHiddenChars, menuProblem, ROW_CLASSES, SNIFF, turnNames, viewShapeProblem } from '@reins/core';
 import { styleProblems } from '../agents.js';
 import { FAR_PATH } from '../login.js';
 import { RESERVED_BODY } from '../loop/wire-util.js';
@@ -116,10 +116,25 @@ function origin(v: string): string | undefined {
   }
 }
 
+/** `accepts` is an object of at most `user` and `result`, each a list of mimes from core's SNIFF table. Returns the problem, or undefined. */
+function checkAccepts(where: string, v: unknown): string | undefined {
+  if (v === undefined) return undefined;
+  const mimes = new Set(SNIFF.map((r) => r.mime));
+  if (!isObj(v)) return `\`${where}\` must be { "user": [...], "result": [...] }, lists of mimes.`;
+  for (const [k, list] of Object.entries(v)) {
+    if (k !== 'user' && k !== 'result') return `\`${where}\` has the key \`${cap(k)}\`; only \`user\` and \`result\` are read.`;
+    if (!Array.isArray(list) || !list.every((m) => typeof m === 'string' && mimes.has(m))) return `\`${where}.${k}\` must be a list of mimes Reins knows: ${[...mimes].join(', ')}.`;
+  }
+  return undefined;
+}
+
 registerKind({
   id: 'protocol',
   label: 'Protocols', glyph: 'M4 8h12l-3-3M20 16H8l3 3',
-  validate: () => [],
+  validate: (raw, { id }) => {
+    const p = checkAccepts('accepts', raw.accepts);
+    return p ? [`\`${id}\`: ${p}`] : [];
+  },
   activate: record,
 });
 
@@ -220,6 +235,8 @@ registerKind({
     };
     if (raw.price !== undefined) checkPrice('price', raw.price, true);
     if (raw.cacheWritePerInput !== undefined && !money(raw.cacheWritePerInput)) bad(`\`cacheWritePerInput\` must be a number of 0 or more (got ${show(raw.cacheWritePerInput)}).`);
+    const acc = checkAccepts('accepts', raw.accepts);
+    if (acc) bad(acc);
 
     // Names the picker and the cards show must read as they are: no control, line-break, direction or zero-width character (the same check
     // every shown text gets: `hasHiddenChars`). The value is written in \u form so the line says what it really holds.
@@ -254,6 +271,8 @@ registerKind({
           shown('models.hint', m.hint);
           checkBody(`models.${cap(m.id)}.body`, m.body);
           if (m.price !== undefined) checkPrice(`models.${cap(m.id)}.price`, m.price, false);
+          const a = checkAccepts(`models.${cap(m.id)}.accepts`, m.accepts);
+          if (a) bad(a);
         }
       }
       if (isStr(raw.defaultModel) && !ids.has(raw.defaultModel)) bad(`\`defaultModel\` \`${cap(raw.defaultModel)}\` is not in \`models\`.`);

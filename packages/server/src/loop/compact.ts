@@ -18,7 +18,12 @@ const argsChars = (a: unknown): number => {
     return 0;
   }
 };
-const blockChars = (b: Block): number => (b.type === 'tool_call' ? b.name.length + argsChars(b.args) : b.type === 'tool_result' ? b.content.length : b.text.length);
+const mediaChars = (m: { tokens: number }): number => m.tokens * CHARS_PER_TOKEN;
+const blockChars = (b: Block): number =>
+  b.type === 'tool_call' ? b.name.length + argsChars(b.args)
+    : b.type === 'tool_result' ? b.content.length + (b.media ?? []).reduce((n, m) => n + mediaChars(m), 0)
+      : b.type === 'media' ? mediaChars(b.media)
+        : b.text.length;
 const msgChars = (m: Msg): number => m.blocks.reduce((n, b) => n + blockChars(b), 0);
 
 /** Estimated tokens of a list of messages (history only: the system prompt and tool list are not counted). */

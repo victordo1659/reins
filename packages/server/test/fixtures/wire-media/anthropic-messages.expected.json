@@ -1,0 +1,28 @@
+{
+  "userImage": [
+    { "role": "user", "content": [{ "type": "text", "text": "look" }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "QUJD" } }] }
+  ],
+  "userPdf": [
+    { "role": "user", "content": [{ "type": "text", "text": "read" }, { "type": "document", "source": { "type": "base64", "media_type": "application/pdf", "data": "QUJD" }, "title": "doc.pdf" }] }
+  ],
+  "resultImage": [
+    { "role": "user", "content": [{ "type": "text", "text": "go" }] },
+    { "role": "assistant", "content": [{ "type": "tool_use", "id": "c1", "name": "read_file", "input": { "path": "a" } }] },
+    { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "c1", "content": [{ "type": "text", "text": "shot taken" }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "QUJD" } }], "is_error": false }] }
+  ],
+  "resultImageEmptyText": [
+    { "role": "user", "content": [{ "type": "text", "text": "go" }] },
+    { "role": "assistant", "content": [{ "type": "tool_use", "id": "c1", "name": "read_file", "input": { "path": "a" } }] },
+    { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "c1", "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "QUJD" } }], "is_error": false }] }
+  ],
+  "imageAfterResults": [
+    { "role": "user", "content": [{ "type": "text", "text": "go" }] },
+    { "role": "assistant", "content": [{ "type": "tool_use", "id": "c1", "name": "read_file", "input": { "path": "a" } }] },
+    { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "c1", "content": "ok", "is_error": false }, { "type": "text", "text": "[image from the tool call c1]" }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "QUJD" } }] }
+  ],
+  "noMedia": [
+    { "role": "user", "content": [{ "type": "text", "text": "go" }] },
+    { "role": "assistant", "content": [{ "type": "tool_use", "id": "c1", "name": "read_file", "input": { "path": "a" } }] },
+    { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "c1", "content": "ok", "is_error": false }] }
+  ]
+}

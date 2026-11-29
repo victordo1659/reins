@@ -36,10 +36,11 @@ export function recover(store: Store): void {
       add('turn_failed', { error: 'server restarted' });
     }
 
-    const cards = rows.slice(lastIndex(emptiesQueue) + 1)
+    const queued = rows.slice(lastIndex(emptiesQueue) + 1)
       .filter((r) => r.type === 'card_queued' && r.runId === undefined && (data(r).kind === 'steer' || data(r).kind === 'now'))
-      .map((r) => data(r).card as string);
-    if (cards.length) add('cards_unsent', { cards });
+      .map((r) => data(r));
+    const media = queued.flatMap((d) => (Array.isArray(d.media) ? d.media : []));   // a recovered steer keeps its attachments in the row
+    if (queued.length) add('cards_unsent', { cards: queued.map((d) => d.card as string), ...(media.length ? { media } : {}) });
 
     const st = lastIndex((r) => r.type === 'status');
     const status = st >= 0 ? data(rows[st]!).status : 'idle';

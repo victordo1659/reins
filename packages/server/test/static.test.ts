@@ -106,7 +106,7 @@ describe('static serving', () => {
     for (const url of ['/', '/nope', '/api/state']) {
       const h = (await w.get(url)).headers;
       expect(h['x-content-type-options']).toBe('nosniff');
-      expect(h['content-security-policy']).toBe("default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+      expect(h['content-security-policy']).toBe("default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
       expect(h['referrer-policy']).toBe('no-referrer');
     }
     await closeAfter(w.srv);

@@ -57,7 +57,7 @@ describe('the generic MCP client', () => {
 
   it('5 a line over the limit fails only its call; the next call works and the child lives', async () => {
     const child = server();
-    const c = await openClient(child, AbortSignal.timeout(20_000));
+    const c = await openClient(child, AbortSignal.timeout(20_000), {}, 4 * 1024 * 1024); // `big` is 5 MB: over this limit, far under the real one
     await expect(c.call('big', {})).rejects.toThrow('too long');
     const a = await c.call('echo', { text: 'after' });
     expect(a.content[0]!.text).toContain('"text":"after"');

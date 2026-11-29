@@ -7,7 +7,7 @@ import { dropCarried, loadMods } from './mods/loader.js';
 import { loopEngine } from './loop/engine.js';
 import { childEnv, envGet, freshenFor, keyStatus, readSecrets, Redactor, redactCut, StreamRedactor } from './secrets.js';
 import { makeSend } from './send.js';
-import type { Carried, EngineHost, LoadedMod, LoginSpec, Mods, Protocol, ProviderManifest, SendWithKey } from './mods/types.js';
+import type { Carried, EngineHost, LoadedMod, LoginSpec, Mods, Protocol, ProtocolManifest, ProviderManifest, SendWithKey } from './mods/types.js';
 import { canLogIn, noKeyWords, type CheckEnv, type ProviderFacts } from './run-checks.js';
 import type { MakeEngine, SessionDeps } from './session.js';
 import type { Store } from './store.js';
@@ -212,7 +212,9 @@ export function makeEngineFrom(mods: Mods, base: Pick<EngineHost, 'env' | 'home'
     const children = shellEnvFrom(mods, base.env, sent.holdsSecret!);
     const host = { ...sent, ...base, shellEnv: children, ...rest };
     // A protocol is a wire: Reins owns the conversation and runs it in the API agent loop.
-    return loopEngine(found.manifest, found.protocol.wire, host);
+    // What the wire can carry is data in the protocol's manifest (`accepts`); the engine reads it last, after the model's and the provider's.
+    const protocolAccepts = (mods.registry.get<LoadedMod>('protocol', found.manifest.protocol)?.manifest as ProtocolManifest | undefined)?.accepts;
+    return loopEngine(found.manifest, found.protocol.wire, host, { protocolAccepts });
   };
 }
 

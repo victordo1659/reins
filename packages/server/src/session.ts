@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   Run, parseWorkflow, receipt, showText, validate,
-  type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Policy,
+  type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type Policy,
   type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
@@ -295,6 +295,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const withChose = (snap: RunSnapshot): RunSnapshot => (chose ? { ...snap, hostChose: chose } as RunSnapshot : snap);
   let worker: Promise<void> = Promise.resolve();
   const queue: string[] = [];
+  /** The media of the queued steers: they ride on the next delivery with the queue's text, whichever card carried them. */
+  const queueMedia: Media[] = [];
+  /** The queue as the engine takes it mid-turn: the media go on the first card (a steer of media alone has an empty text). */
+  const takeQueue = (): Array<string | { text: string; media: Media[] }> => {
+    const cards = queue.splice(0);
+    const media = queueMedia.splice(0);
+    return media.length ? [{ text: cards[0] ?? '', media }, ...cards.slice(1)] : cards;
+  };
   let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;
   const pending = new Map<string, { q: Question; rid?: string; resolve: (a: string | null) => void }>();
   let status: SessionStatus = (store.readLog(id).reverse().find((r) => r.type === 'status')?.data as { status: SessionStatus } | undefined)?.status ?? 'idle';
@@ -745,7 +753,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
       policy: () => fence(run?.policy() ?? PLAIN),
-      pendingCards: () => (run ? run.takeCards() : queue.splice(0)),
+      pendingCards: () => (run ? run.takeCards() : takeQueue()),
       ...(tools?.suggest ? { hostNotes: bigJobNote } : {}),
       // The run borrows this session, so its USD room is read here live; the chat limit's room joins it (the less of the two) while the chat holds the job.
       usdRoom: () => {
@@ -957,7 +965,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** Compresses first when the known context is at or over autoCompressAt of the window; the reply's cost then includes the compaction's. */
   // ponytail: the window is the stream's (the usage row's); a model whose window is only in the catalog never auto-compresses; the compaction's cost is added to the reply it preceded.
-  async function turnWithAutoCompress(text: string): Promise<TurnResult> {
+  async function turnWithAutoCompress(text: string, media?: Media[]): Promise<TurnResult> {
     const held = capCheck();
     if (held) await held;   // awaited only when it asked: `await undefined` would give a Stop a turn to land before the engine's opening is marked
     const s = await ensureEngine(); // the check needs s.compact
@@ -1034,7 +1042,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     debit = pre?.cost ?? 0;
     let res: TurnResult;
     try {
-      res = await call((x) => x.turn(sent));
+      res = await call((x) => (media?.length ? x.turn(sent, media) : x.turn(sent)));
     } catch (e) {
       debit = 0;
       // What was spent before the reply failed: the compaction before it (when there was one) and what the engine's own error carries (a paid
@@ -1107,7 +1115,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   const unsent = () => {
     const cards = queue.splice(0);
-    if (cards.length) log('cards_unsent', { cards });
+    const media = queueMedia.splice(0);
+    if (cards.length || media.length) log('cards_unsent', { cards, ...(media.length ? { media } : {}) });
   };
 
   // A stop replaces a pending now, and that now goes to the queue (plan 15d 1293-1297). Returns the interrupt in flight, if this call sent it.
@@ -1123,18 +1132,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return had ? undefined : lent.interrupt().catch(() => {});
   }
 
-  function route(text: string, kind: 'steer' | 'now' | 'stop') {
+  /** `media` rides on a steer only (`message` is the one caller that passes it). */
+  function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = []) {
     if (kind === 'stop') stopOpening();
     if (run) {
-      run.queueCard(text, kind);
+      run.queueCard(text, kind, 'live', media);
       // The run logs card_queued before it stores the card, so its own snapshot save misses it (spec 1322).
       store.saveSnapshot(runId!, withChose(run.snapshot()));
       return;
     }
-    log('card_queued', { card: text, kind });
+    log('card_queued', { card: text, kind, ...(media.length ? { media } : {}) });
     // No plain turn is open (a file-trust question, say): nothing to interrupt, so a now card waits like a steer card and moves into the run.
-    if (!plainActive) { if (kind !== 'stop') queue.push(text); }
-    else if (kind === 'steer') queue.push(text);
+    const hold = () => { if (text || !media.length) queue.push(text); queueMedia.push(...media); };   // a steer of media alone has no text card
+    if (!plainActive) { if (kind !== 'stop') hold(); }
+    else if (kind === 'steer') hold();
     else if (kind === 'stop') void applyStop();
     else if (intent) queue.push(text);
     else {
@@ -1150,11 +1161,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return f?.login && (f.key === 'missing' || (e as { cls?: string } | null)?.cls === 'auth') ? { login: engine } : {};
   }
 
-  async function plainTurn(text: string, compact = false): Promise<boolean> {
+  async function plainTurn(text: string, compact = false, media?: Media[]): Promise<boolean> {
     let res: TurnResult;
     turnOk = false;
     try {
-      res = await (compact ? lent.compact!() : lent.turn(text));
+      res = await (compact ? lent.compact!() : media?.length ? lent.turn(text, media) : lent.turn(text));
     } catch (e) {
       log('turn_failed', { error: msg(e), ...loginOf(e) });
       // A compression that was paid and failed (an empty summary): its spend is in the chat's figures. (A reply's is logged where it failed.)
@@ -1176,14 +1187,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** `compress`: the first turn is a compaction instead of a reply to `first`; cards queued meanwhile follow as usual. */
-  async function plainLoop(first: string, carried = false, compress = false) {
+  async function plainLoop(first: string, carried = false, compress = false, firstMedia: Media[] = []) {
     plainActive = true;
     try {
       let text = first;
       let compact = compress;
-      if (carried) log('message', { role: 'user', text, fromCards: true });
+      let media = carried ? queueMedia.splice(0) : firstMedia;   // the leftover steers of a run that ended carry theirs here
+      if (carried) log('message', { role: 'user', text, fromCards: true, ...(media.length ? { media } : {}) });
       for (;;) {
-        const ok = await plainTurn(text, compact);
+        const ok = await plainTurn(text, compact, media);
         compact = false;
         const it = intent;
         intent = undefined;
@@ -1195,11 +1207,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (it) {
           log('card_delivered', { card: it.text, channel: 'interrupt' });
           next = [it.text, ...queue.splice(0)].join('\n\n');
-        } else if (queue.length) {
+        } else if (queue.length || queueMedia.length) {
           next = queue.splice(0).join('\n\n');
         }
         if (next === undefined) return;
-        log('message', { role: 'user', text: next, fromCards: true });
+        media = queueMedia.splice(0);
+        log('message', { role: 'user', text: next, fromCards: true, ...(media.length ? { media } : {}) });
         text = next;
       }
     } finally {
@@ -1234,7 +1247,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     let agent: string | undefined;
     try { const main = mainLine(); agent = announce('', main.provider, main.modelId); } catch { /* a record; it never blocks the run */ }
     run = r;
-    for (const c of queue.splice(0)) r.queueCard(c, 'steer');
+    const held = queue.splice(0);
+    if (queueMedia.length && !held.length) held.push('');
+    held.forEach((c, i) => r.queueCard(c, 'steer', 'live', i === 0 ? queueMedia.splice(0) : undefined));
     const save = () => store.saveSnapshot(rid, withChose(r.snapshot()));
     save();
     let out: Awaited<ReturnType<typeof driveRun>>;
@@ -1257,9 +1272,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const rec = labelled(receipt(r.getEvents()), rid);
     log('receipt', rec, rid);
     if (deps.memory && !stopping && r.getEvents().some((e) => e.type === 'run_finished')) deps.memory.storeRun({ sessionId: id, cwd, runId: rid, workflow: { name: wf.name, ...(wf.task ? { task: wf.task } : {}) }, receipt: rec, rows: store.readLog(id).filter((x) => x.runId === rid), ...agentOf(agent), log: (type, data) => log(type, data, rid) });
-    const all = [...cards, ...queue.splice(0)];
+    const all = [...cards.map((c) => (typeof c === 'string' ? c : c.text)), ...queue.splice(0)];
+    queueMedia.push(...cards.flatMap((c) => (typeof c === 'string' ? [] : c.media)));   // they ride on the carried turn (`plainLoop`)
+    if (!all.length && queueMedia.length) all.push('The user sent these attachments with no text.');   // a steer of media alone still starts the carried turn
     if (r.status === 'done' && !stopping && all.length) return all.join('\n\n');
-    if (all.length) log('cards_unsent', { cards: all });
+    if (all.length) log('cards_unsent', { cards: all, ...(queueMedia.length ? { media: queueMedia.splice(0) } : {}) });
     return undefined;
   }
 
@@ -1474,11 +1491,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
 
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
-  function startPlain(text: string, fromCards: boolean, by?: 'reins'): Ack {
+  function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = []): Ack {
     begin();
-    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}) });
+    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}) });
     start(async () => {
-      await plainLoop(text);
+      await plainLoop(text, false, false, media);
       // The playbook the agent asked for runs here, in the same worker, so no idle row comes between. Only when the turn ended well and nothing asked to stop.
       const go = after;
       after = undefined;
@@ -1502,8 +1519,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** by marks a message Reins wrote itself (a fix request, a planner brief): it is not the user's own words. */
-  function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = []): Ack {
+  function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = [], media: Media[] = []): Ack {
     return withTurn(() => {
+      if (tags.length && media.length) return bad('Attachments cannot go with tags. Send them in a message of their own.');
       const picked: Skill[] = [];
       if (skills.length) {
         if (tags.length) return bad('Skills and tags cannot go in one message.');
@@ -1518,12 +1536,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const notes = () => { for (const s of picked) log('note', { text: `Skill ${s.name} is attached to this message.` }, runId); };
       if (busy) {
         // A steer is plain text for the agent: one line per skill tells it to load the skill itself (the body never goes into the card row).
-        route(`${picked.map((s) => `Load the skill ${s.name} with reins_skill now and follow it.\n\n`).join('')}${text}`, 'steer');
+        route(`${picked.map((s) => `Load the skill ${s.name} with reins_skill now and follow it.\n\n`).join('')}${text}`, 'steer', media);
         notes();
         return OK;
       }
       attach = picked;
-      return startPlain(text, false, by);
+      return startPlain(text, false, by, media);
     });
   }
 
@@ -1640,7 +1658,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** The agent's tool call. It runs only after a yes for that tool, and uses the yes up. Every refusal is plain words the agent reads and falls back on. */
-  async function agentCall(name: string, args: unknown): Promise<string> {
+  async function agentCall(name: string, args: unknown): Promise<string | { text: string; media: Media[] }> {
     if (!approved.delete(name)) return NOT_APPROVED_WORDS;
     if (name === 'reins_memory') return callMemory(args);   // before the busy check: a playbook run holding the chat does not refuse it
     if (hosted.has(name)) return callBackend(name, args);   // the memory backend's tool: same, it never touches the chat
@@ -1717,7 +1735,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** An MCP tool of `hostConfig`: through the pool's client. A Stop aborts the wait and the client tells the server to cancel; the process stays up for the other chats. A failure throws, and the engine reports it as the result. */
-  const callMcp = (name: string, args: unknown): Promise<string> =>
+  const callMcp = (name: string, args: unknown): Promise<{ text: string; media: Media[] }> =>
     stoppable((signal) => deps.mcp!.call(cwd, name, args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, signal));
 
   /** The memory tool: the whole input is checked in code (a field next to `ops` is a refusal too), then one batch, then one memory row of what changed. */

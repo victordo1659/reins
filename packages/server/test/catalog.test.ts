@@ -55,6 +55,21 @@ describe('createCatalog', () => {
     expect(createCatalog({ file }).models('acme')).toEqual([{ id: 'x', label: 'x', output: 10, price: { input: 1, output: 2 } }]);
   });
 
+  it('modalities.input becomes accepts: image gives the image mimes, pdf the PDF mime, text only gives none', () => {
+    const { file } = setup({ acme: { models: {
+      v: { modalities: { input: ['text', 'image'] } },
+      p: { modalities: { input: ['text', 'image', 'pdf', 'audio'] } },
+      t: { modalities: { input: ['text'] } },
+      n: {},
+    } } });
+    const by = Object.fromEntries(createCatalog({ file }).models('acme').map((m) => [m.id, m.accepts]));
+    const img = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+    expect(by.v).toEqual({ user: img, result: img });
+    expect(by.p).toEqual({ user: [...img, 'application/pdf'], result: [...img, 'application/pdf'] });
+    expect(by.t).toBeUndefined();
+    expect(by.n).toBeUndefined();
+  });
+
   it('models() does no I/O after its first call, and never fetches', () => {
     const { file } = setup(DATA, 10 * HOUR);
     const fetch = vi.fn(reply(OTHER));

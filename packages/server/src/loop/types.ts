@@ -1,5 +1,10 @@
 // The neutral shapes the API agent loop and both wires share. Plain JSON: a conversation file stores them as they are.
 
+import type { Media } from '@reins/core';
+
+/** A media ref; `data` (base64) is set only on the copy a request is built from, never stored. */
+export type WireMedia = Media & { data?: string };
+
 /** Unknown fields a provider sent that come back unchanged on the next request (spec S20). */
 export type Extra = Record<string, unknown>;
 
@@ -7,7 +12,8 @@ export type Block =
   | { type: 'text'; text: string }
   | { type: 'thinking'; text: string; signature?: string; extra?: Extra }
   | { type: 'tool_call'; id: string; name: string; args: unknown; extra?: Extra }
-  | { type: 'tool_result'; id: string; content: string; isError?: boolean };
+  | { type: 'media'; media: WireMedia }
+  | { type: 'tool_result'; id: string; content: string; isError?: boolean; media?: WireMedia[] };
 
 export interface Msg {
   role: 'user' | 'assistant';

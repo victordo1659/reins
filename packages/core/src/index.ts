@@ -16,6 +16,7 @@ export * from './conds/index.js';
 export * from './display.js';
 export * from './nodes/index.js';
 export * from './data-block.js';
+export * from './media.js';
 export * from './views.js';
 export * from './viewShape.js';
 export type { Field, KindView, Token } from './nodes/fields.js';

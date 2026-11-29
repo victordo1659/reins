@@ -3,15 +3,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { answerText, createMcpPool, type McpServer } from '../src/mcp/pool.js';
+import { answerParts, createMcpPool, type McpServer } from '../src/mcp/pool.js';
 import { spawnHeld } from '../src/proc.js';
 import { alive, until } from './helpers.js';
+import type { Media } from '@reins/core';
 
 const FAKE = path.join(import.meta.dirname, 'fixtures', 'mcp-fake.mjs');
 let dir: string;
 let folder: string;
 let held: Array<ReturnType<typeof spawnHeld>> = [];
 let keys: Record<string, string> = {};
+let stored: Array<{ buf: Buffer; name: string }> = [];
 const pools: Array<ReturnType<typeof createMcpPool>> = [];
 
 beforeEach(() => {
@@ -20,6 +22,7 @@ beforeEach(() => {
   fs.mkdirSync(folder);
   held = [];
   keys = {};
+  stored = [];
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -33,6 +36,7 @@ const pool = () => {
     env: () => ({ ...process.env, MCP_FAKE_FILE: path.join(dir, 'cancelled.txt') }),
     key: (id, name) => keys[`${id}:${name}`],
     redact: (s) => s.replaceAll('sk-fake-123', '[hidden]'),
+    putMedia: async (buf, name) => { stored.push({ buf, name }); return { kind: 'image', mime: 'image/png', name, size: buf.length, sha: 'a'.repeat(64), tokens: 1600 }; },
     spawn: (cmd, o) => { const h = spawnHeld(cmd, o); held.push(h); return h; },
   });
   pools.push(p);
@@ -54,7 +58,7 @@ describe('the MCP pool', () => {
     expect(names(r)).toEqual(['mcp__fake__echo', 'mcp__fake__slow', 'mcp__fake__spawn', 'mcp__fake__fail', 'mcp__fake__big', 'mcp__fake__data']);
     expect(r.notes).toEqual([]);
     expect(p.describe('mcp__fake__echo')).toBe('The echo tool.');
-    expect(await p.call(folder, 'mcp__fake__echo', { text: 'hi' }, live())).toBe('echo {"text":"hi"} key=');
+    expect(await p.call(folder, 'mcp__fake__echo', { text: 'hi' }, live())).toEqual({ text: 'echo {"text":"hi"} key=', media: [] });
     expect(p.status('fake')).toMatchObject({ state: 'running', tools: 6, offered: 6 });
     // A second folder is its own process.
     const other = path.join(dir, 'other');
@@ -98,7 +102,7 @@ describe('the MCP pool', () => {
     const p = pool();
     await p.sync([fake()]);
     await p.ready(folder, live());
-    const grand = Number(await p.call(folder, 'mcp__fake__spawn', {}, live()));
+    const grand = Number((await p.call(folder, 'mcp__fake__spawn', {}, live())).text);
     expect(alive(grand)).toBe(true);
     held[0]!.link.destroy();
     await until(() => !alive(grand), 15_000);
@@ -109,7 +113,7 @@ describe('the MCP pool', () => {
     const p = pool();
     await p.sync([fake(['--ignore-stdin'])]);
     await p.ready(folder, live());
-    const grand = Number(await p.call(folder, 'mcp__fake__spawn', {}, live()));
+    const grand = Number((await p.call(folder, 'mcp__fake__spawn', {}, live())).text);
     expect(alive(grand)).toBe(true);
     const t = Date.now();
     await p.stopAll();
@@ -149,7 +153,7 @@ describe('the MCP pool', () => {
     expect(held).toHaveLength(1);
     expect(again.notes).toEqual([]);
     // The server says its real key back; the pool hides it.
-    expect(await p.call(folder, 'mcp__fake__echo', {}, live())).toBe('echo {} key=[hidden]');
+    expect(await p.call(folder, 'mcp__fake__echo', {}, live())).toEqual({ text: 'echo {} key=[hidden]', media: [] });
   });
 
   it('7 one chat\'s abort during the start ends its wait only; the start goes on for the other', async () => {
@@ -201,7 +205,7 @@ describe('the MCP pool', () => {
     expect(timers.mock.calls.filter((c) => c[1] !== 50)).toEqual([]);
     await until(() => fs.existsSync(path.join(dir, 'cancelled.txt')));
     // The process stays for the other chats.
-    expect(await p.call(folder, 'mcp__fake__echo', {}, live())).toContain('echo');
+    expect((await p.call(folder, 'mcp__fake__echo', {}, live())).text).toContain('echo');
   });
 
   it('9 sync stops a removed or changed server; release stops a folder; a server added later is started by the next turn', async () => {
@@ -232,15 +236,52 @@ describe('the MCP pool', () => {
     expect(p.status('fake').words).toContain('stopped');
   });
 
-  it('11 the answer as text: blocks joined, structuredContent, other blocks, isError', async () => {
-    expect(answerText({ content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] })).toBe('a\nb');
-    expect(answerText({ content: [], structuredContent: { n: 7 } })).toBe('{"n":7}');
-    expect(answerText({ content: [{ type: 'image', mimeType: 'image/png', data: 'A'.repeat(27_308) } as never] })).toBe('[image/png, 20 KB, not shown]');
-    expect(answerText({ content: [{ type: 'text', text: 'it failed' }], isError: true })).toBe('The tool reported an error: it failed');
+  it('11 the answer in parts: text joined, structuredContent, isError, a tool answer with no text', async () => {
+    const put = async (buf: Buffer, name: string) => ({ kind: 'image', mime: 'image/png', name, size: buf.length, sha: 'b'.repeat(64), tokens: 1600 }) as Media;
+    expect(await answerParts({ content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }, put)).toEqual({ text: 'a\nb', media: [] });
+    expect(await answerParts({ content: [], structuredContent: { n: 7 } }, put)).toEqual({ text: '{"n":7}', media: [] });
+    expect((await answerParts({ content: [{ type: 'text', text: 'it failed' }], isError: true }, put)).text).toBe('The tool reported an error: it failed');
     const p = pool();
     await p.sync([fake()]);
     await p.ready(folder, live());
-    expect(await p.call(folder, 'mcp__fake__data', {}, live())).toBe('{"n":7}');
-    expect(await p.call(folder, 'mcp__fake__fail', {}, live())).toBe('The tool reported an error: it failed');
+    expect(await p.call(folder, 'mcp__fake__data', {}, live())).toEqual({ text: '{"n":7}', media: [] });
+    expect((await p.call(folder, 'mcp__fake__fail', {}, live())).text).toBe('The tool reported an error: it failed');
+  });
+
+  it('12 image, audio and resource blob blocks become media through put; resource text and a link join the text', async () => {
+    const png = Buffer.from('iVBORw0KGgo=', 'base64');
+    const made: Array<{ n: number; name: string }> = [];
+    const put = async (buf: Buffer, name: string) => { made.push({ n: buf.length, name }); return { kind: 'image', mime: 'image/png', name, size: buf.length, sha: 'c'.repeat(64), tokens: 1600 } as Media; };
+    const r = await answerParts({ content: [
+      { type: 'text', text: 'hello' },
+      { type: 'image', mimeType: 'image/png', data: png.toString('base64') },
+      { type: 'audio', mimeType: 'audio/wav', data: png.toString('base64') },
+      { type: 'resource', resource: { uri: 'file:///a/doc.pdf', mimeType: 'application/pdf', blob: png.toString('base64') } },
+      { type: 'resource', resource: { uri: 'file:///a/n.txt', text: 'from a resource' } },
+      { type: 'resource_link', uri: 'https://x.test/y' },
+    ] }, put);
+    expect(r.text).toBe('hello\nfrom a resource\nhttps://x.test/y');
+    expect(r.media).toHaveLength(3);
+    expect(made).toEqual([{ n: 8, name: 'image.png' }, { n: 8, name: 'audio.wav' }, { n: 8, name: 'doc.pdf' }]);
+    // An image alone: no text at all, so no empty text part is invented here.
+    expect((await answerParts({ content: [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }] }, put)).text).toBe('');
+  });
+
+  it('13 the shot tool (--shot): the pool stores the image and hands back its ref', async () => {
+    const p = pool();
+    await p.sync([fake(['--shot'])]);
+    await p.ready(folder, live());
+    const r = await p.call(folder, 'mcp__fake__shot', {}, live());
+    expect(r.text).toBe('a blue square');
+    expect(r.media).toHaveLength(1);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.buf.subarray(0, 4).toString('hex')).toBe('89504e47');
+  });
+
+  it('14 an answer over 4 MB now passes', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    await p.ready(folder, live());
+    expect((await p.call(folder, 'mcp__fake__big', {}, live())).text).toHaveLength(5 * 1024 * 1024);
   });
 });

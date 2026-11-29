@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import picomatch from 'picomatch';
-import type { Policy } from '@reins/core';
+import { sniff, type Media, type Policy } from '@reins/core';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBounded, readBoundedSync, replaceFile, type Bounded } from './fileio.js';
 import { confine, HOME_WORDS, isUnder, toRel, walkFiles, type FsLike } from './paths.js';
 import { HOME_NAMED_WORDS, namesHome, runShell } from './shell.js';
@@ -21,6 +21,8 @@ export interface ToolCtx {
   redact: (text: string, max?: number) => string;
   /** Redacts a whole text: no trim of an ending that could be the start of a key. */
   redactAll: (text: string) => string;
+  /** Stores bytes in the media store and answers their ref (the engine's host). Undefined: the host has no store, so a tool answers text only. */
+  putMedia?: ((buf: Buffer, name: string) => Promise<Media>) | undefined;
   platform: NodeJS.Platform;
   /** The host's `holdsSecret`: Write and Edit refuse a file that would hold a known key. Undefined: nothing is checked (a host with no redactor). */
   holdsSecret?: ((text: string) => boolean) | undefined;
@@ -50,6 +52,8 @@ export interface Target {
 export interface ToolOut {
   text: string;
   isError?: boolean;
+  /** Files the tool returns (an image, a PDF): refs of stored bytes; the text stays in `text`. */
+  media?: Media[];
 }
 
 export interface Tool {
@@ -121,11 +125,12 @@ export function cutText(redact: ToolCtx['redact'], redactAll: ToolCtx['redactAll
 const rel = (t: Target, ctx: ToolCtx, abs = t.abs) => toRel(abs, t.root, ctx.platform);
 const notFound = (e: unknown, shown: string) => (code(e) === 'ENOENT' || code(e) === 'ENOTDIR' ? fail(`File not found: ${shown}`) : fail(`Cannot read ${shown}: ${errText(e)}`));
 const overWords = (shown: string, what: string) => `${shown} is over ${MAX_FILE / 1024 / 1024} MB${what}`;
+const sizeWords = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 const read: Tool = {
   name: 'Read',
   class: 'read',
-  description: 'Reads a text file and returns its lines numbered from 1. At most 2000 lines and 100000 characters per call; use offset and limit to read more.',
+  description: 'Reads a text file and returns its lines numbered from 1. At most 2000 lines and 100000 characters per call; use offset and limit to read more. Images and PDFs come back as the file itself.',
   words: 'Read the file {file_path}',
   schema: {
     type: 'object',
@@ -157,10 +162,16 @@ const read: Tool = {
     }
     if (got === 'aborted') return fail('Interrupted.');
     if (got === 'notfile') return fail(`${shown} is not a regular file, so Reins does not open it.`);
-    if (got.over) return fail(overWords(shown, '. Use Grep to find what you need in it.'));
+    const buf = got.buf;
+    const type = sniff(buf.subarray(0, BINARY_PEEK));
+    const sendable = type.kind === 'image' || type.mime === 'application/pdf';
+    if (got.over) return fail(overWords(shown, sendable ? ', too big for Read to send.' : '. Use Grep to find what you need in it.'));
     const homed = homeGuard(ctx.home)(got.st);
     if (homed !== 'ok') return fail(homed === 'home' ? HOME_WORDS : HOME_UNKNOWN_WORDS);
-    const buf = got.buf;
+    if (sendable && ctx.putMedia) {
+      const m = await ctx.putMedia(buf, path.basename(t.abs));
+      return { text: `Read ${shown}: ${m.mime}, ${sizeWords(m.size)}, not scanned for keys.`, media: [m] };
+    }
     if (isBinary(buf)) return fail(`${shown} looks like a binary file, so Read does not open it.`);
     const lines = buf.toString('utf8').split('\n');
     if (lines.at(-1) === '') lines.pop();

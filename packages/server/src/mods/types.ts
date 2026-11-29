@@ -1,4 +1,4 @@
-import type { CardType, CondType, Decision, EngineEvent, NodeType, ToolRequest, checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
+import type { Accepts, CardType, CondType, Decision, EngineEvent, NodeType, ToolRequest, checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
 import type { ModelRequest, WireEvent } from '../loop/types.js';
 import type { KeyStatus } from '../secrets.js';
 import type { Registry } from './registry.js';
@@ -299,6 +299,8 @@ export interface ProviderModel {
   context?: number;
   maxOutput?: number;
   tools?: boolean;
+  /** The mimes this model takes, user message and tool result; wins over the provider's and the protocol's. */
+  accepts?: Accepts;
   efforts?: string[];
   price?: { input: number; output?: number; cacheRead?: number; cacheWrite?: number };
   body?: Record<string, unknown>;
@@ -325,6 +327,8 @@ export interface ProviderManifest extends Manifest {
   /** Deep-merged into every request body, under each model's `body` and the chosen effort's `body`. */
   body?: Record<string, unknown>;
   usage?: { streamOptions?: boolean };
+  /** The mimes its models take, unless a model says its own; wins over the protocol's. */
+  accepts?: Accepts;
   catalog?: string;
   defaultModel: string;
   price?: { input: number; output: number };
@@ -339,6 +343,8 @@ export interface ProviderManifest extends Manifest {
 
 export interface ProtocolManifest extends Manifest {
   kind: 'protocol';
+  /** The mimes this wire can carry. None: text only, media goes as notes. */
+  accepts?: Accepts;
 }
 
 export interface LoadedMod {

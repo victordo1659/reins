@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { Diagnostic } from '@reins/core';
+import type { Diagnostic, Media } from '@reins/core';
 import type { Item, Palette } from '@reins/server/palette.js';
-import { ApiError, get, post, sendCard } from './api.js';
+import { ApiError, get, post, sendCard, uploadMedia } from './api.js';
 import { Icon } from './icons.js';
+import { Thumb } from './Media.js';
 import { openMarketplace } from './ModStore.js';
+import './chips.css';
 import { NEW_CHAT, chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, type Chip } from './palette.js';
 
 /** Where Send goes: the template route while a template chip is set, else the message route. */
@@ -48,6 +50,11 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   const [pal, setPal] = useState<Palette | null>(null);   // this folder's / and # items, read when the popup first opens and when the box gets focus
   const [help, setHelp] = useState(false);
   const [sending, setSending] = useState(false); // one request at a time: Enter twice is one card
+  const [media, setMedia] = useState<Media[]>([]);   // stored at once when picked; Send names them by sha
+  const [uploading, setUploading] = useState(0);
+  // Send pressed while a file still uploads: it goes when the last upload ends, not never.
+  const [sendAfter, setSendAfter] = useState(false);
+  const pickFile = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const reading = useRef<Promise<Palette | null> | null>(null);
@@ -58,7 +65,15 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   };
 
   useEffect(() => { box.current?.focus(); }, [id]);
+  // a drop that misses the composer would open the file in the tab
+  useEffect(() => {
+    const stop = (e: Event) => e.preventDefault();
+    window.addEventListener('dragover', stop);
+    window.addEventListener('drop', stop);
+    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); };
+  }, []);
   useEffect(() => { if (focusAsk) box.current?.focus(); }, [focusAsk]);
+  useEffect(() => { if (sendAfter && !uploading) { setSendAfter(false); void send(); } }, [sendAfter, uploading]);
   useEffect(() => {
     const t = takeRefill(text);
     if (t !== text) setText(t);
@@ -85,13 +100,23 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(r.caret, r.caret); });
   };
 
+  const noAttach = template ? 'Attachments cannot go with a template.' : chips.some((c) => c.kind === 'tags') ? 'Attachments cannot go with tags.' : undefined;
+  const attach = (files: FileList | File[] | null | undefined) => {
+    if (noAttach || !files?.length) return;
+    for (const f of Array.from(files)) {
+      setUploading((n) => n + 1);
+      uploadMedia(f).then((m) => setMedia((all) => [...all, m]), fail).finally(() => setUploading((n) => n - 1));
+    }
+  };
+
   // text typed since the send stays
   const sent = (body: string) => { setText((t) => (t.trim() === body ? '' : t)); };
   /** The views a `/name` item with `open` shows; the rest of the app listens for the event. */
   const views: Record<string, () => void> = { 'new-chat': () => { window.dispatchEvent(new Event(NEW_CHAT)); }, marketplace: openMarketplace, help: () => { setHelp(true); void load(); } };
   async function send() {
     const body = text.trim();
-    if (!body || sending) return;
+    if (uploading) { setSendAfter(true); return; }
+    if ((!body && !media.length) || sending) return;
     setNotice(null);
     setSending(true);
     try {
@@ -105,11 +130,13 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
       const missing = missingArg(chips, items);
       if (missing) return flash(`#${missing} needs an argument`);
       if (sendTarget(template) === 'template') {
+        if (!body) return;
         await post(`/api/sessions/${id}/template`, { template: template!.id, task: body });
         onTemplate?.(undefined);
-      } else await post(`/api/sessions/${id}/message`, { text: body, ...chipsToSend(chips) });
+      } else await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips) });
       sent(body);
       setChips([]);
+      setMedia([]);
     } catch (e) {
       fail(e);
     } finally {
@@ -144,7 +171,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   const hint = typed ? items.find((i) => i.name === typed && !i.chip)?.arg : undefined;
 
   return (
-    <div className="composer">
+    <div className="composer" onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); attach(e.dataTransfer.files); } }}>
       {help && (
         <div className="dd-menu pal" role="region" aria-label="Commands, skills and playbooks">
           <Rows items={grouped(items)} />
@@ -181,6 +208,16 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
           })}
         </div>
       )}
+      {media.length > 0 && (
+        <div className="chips mchips">
+          {media.map((m, i) => (
+            <span className="chip mchip" key={`${m.sha}${i}`} title={`about ${m.tokens.toLocaleString('en-US')} tokens`}>
+              <Thumb media={m} />
+              <button aria-label={`Remove ${m.name}`} onClick={() => setMedia(media.filter((_, j) => j !== i))}>x</button>
+            </span>
+          ))}
+        </div>
+      )}
       <textarea
         ref={box} id="chat-input" aria-label="Message" rows={2} value={text} disabled={locked}
         placeholder={hint ?? (runLine ? 'Steer the run…' : busy ? 'Steer the agent…' : 'Message, or / for commands and skills')}
@@ -188,15 +225,18 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(false); setHelp(false); }}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onKeyDown={onKey}
+        onPaste={(e) => { if (!noAttach && e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
         onFocus={() => { warmChat(id); if (pal) void load(); }}
       />
       <div className="cfoot">
+        <input ref={pickFile} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = ''; }} />
+        <button className="cchip" aria-label="Attach files" title={noAttach ?? 'Attach files'} disabled={locked || !!noAttach} onClick={() => pickFile.current?.click()}><Icon name="plus" /></button>
         {bar}
         <span className="grow" />
         {busy && <span className="t3 cnote">Goes to the AI at its next step</span>}
         {busy && text.trim() && <button className="cchip" disabled={sending} onClick={() => void card('now')}>Now</button>}
         {busy && !runLine && <button className="cchip stop" disabled={sending} onClick={() => void card('stop')}><Icon name="stop" />Stop</button>}
-        <button className="send" aria-label="Send" title="Send" disabled={locked || sending || !text.trim()} onClick={() => void send()}><Icon name="up" /></button>
+        <button className="send" aria-label="Send" title="Send" disabled={locked || sending || (!uploading && !text.trim() && !media.length)} onClick={() => void send()}><Icon name="up" /></button>
       </div>
       {notice && (
         <div className="bad" role="alert">

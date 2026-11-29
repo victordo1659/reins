@@ -1,4 +1,5 @@
 // What the CLI shows and asks: the rows of the chats it started, in plain words, and the answers a person types (or, with no terminal, the ones Reins gives).
+import path from 'node:path';
 import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import type { CliCtx } from './cli-command.js';
@@ -104,6 +105,10 @@ export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: n
       const sid = r.sessionId;
       (seen.get(sid) ?? seen.set(sid, []).get(sid)!).push(r);
       const d = (r.data ?? {}) as Record<string, any>;
+      // A message or a tool result with media: where each file is saved (the terminal cannot show it).
+      if (Array.isArray(d.media) && (r.type === 'message' || r.type === 'card_queued' || (r.type === 'engine' && d.type === 'tool_result'))) {
+        for (const m of d.media as Array<{ kind: string; name: string; sha: string }>) say(sid, `  ${m.kind} ${m.name}: ${path.join(c.dir, 'media', m.sha)}`);
+      }
       if (r.type === 'engine') {
         if (d.type === 'text' && typeof d.text === 'string' && d.text.trim()) say(sid, d.text.trimEnd());
         else if (d.type === 'tool_call') say(sid, `  ${d.plain ?? d.tool}`);

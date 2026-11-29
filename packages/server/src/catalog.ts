@@ -1,10 +1,12 @@
 import fs from 'node:fs';
+import { SNIFF, type Accepts } from '@reins/core';
 
 export interface CatalogModel {
   id: string;
   label: string;
   released?: string;
   toolCall?: boolean;
+  accepts?: Accepts;
   context?: number;
   output?: number;
   price?: { input: number; output: number; cacheRead?: number; cacheWrite?: number; tiers?: Array<{ size: number; input?: number }> };
@@ -18,6 +20,14 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
 const defined = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+
+const PDF = 'application/pdf';
+/** models.dev `modalities.input`: `image` gives every image mime of SNIFF, `pdf` gives the PDF mime, for a user message and a tool result alike. */
+function acceptsOf(m: Record<string, unknown>): Accepts | undefined {
+  const input = isObject(m.modalities) && Array.isArray(m.modalities.input) ? m.modalities.input : [];
+  const list = [...(input.includes('image') ? [...new Set(SNIFF.filter((r) => r.kind === 'image').map((r) => r.mime))] : []), ...(input.includes('pdf') ? [PDF] : [])];
+  return list.length ? { user: list, result: [...list] } : undefined;
+}
 
 function modelOf(id: string, m: unknown): CatalogModel | undefined {
   if (!isObject(m)) return undefined;
@@ -34,6 +44,7 @@ function modelOf(id: string, m: unknown): CatalogModel | undefined {
   return defined({
     id, label: str(m.name) ?? id, released: str(m.release_date),
     toolCall: typeof m.tool_call === 'boolean' ? m.tool_call : undefined,
+    accepts: acceptsOf(m),
     context: num(limit.context), output: num(limit.output),
     price: input === undefined || output === undefined ? undefined
       : defined({ input, output, cacheRead: num(cost.cache_read), cacheWrite: num(cost.cache_write), tiers: tiers.length ? tiers : undefined }),

@@ -1,3 +1,8 @@
 /* Time chips (W2b): the small clock on a node. Colours from tokens only. */
 .cv-time { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-time[data-open] { color: var(--run); }
+
+/* Attachments (W25): the chips in the composer. Colours from tokens only. */
+.mchip { display: inline-flex; align-items: center; gap: 4px; }
+.mthumb { height: 40px; max-width: 80px; border-radius: 4px; object-fit: cover; }
+.mname { font-weight: 400; letter-spacing: 0; }

@@ -795,3 +795,9 @@ input.sx-num { min-width: 2.5ch; padding: 1px 6px; text-align: center; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Media in the feed (W25): images inline, sound as a player, files as chips. */
+.media { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.mimg { display: block; max-width: 100%; max-height: 320px; border-radius: 6px; }
+.maudio { max-width: 100%; }
+.mfile { text-decoration: none; margin-right: 0; }

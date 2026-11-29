@@ -1,5 +1,6 @@
+import type { Media } from '@reins/core';
 import { killTree, spawnHeld } from '../proc.js';
-import { openClient, type Answer, type Client, type Tool } from './client.js';
+import { openClient, type Answer, type Block, type Client, type Tool } from './client.js';
 
 // One process per MCP server per open folder (W24 2.3). The pool takes the enabled, trusted servers as input (`sync`) and reads no registry:
 // the caller turns mod manifests into `McpServer` and keys into `deps.key`. Chats in one folder share a process.
@@ -24,6 +25,8 @@ export interface PoolDeps {
   key: (id: string, name: string) => string | undefined;
   /** Hides known keys in words and answers that go to the model or a row. */
   redact?: (s: string) => string;
+  /** Stores the bytes of an image, sound or file an answer carries and returns its ref (the server's media store). */
+  putMedia: (buf: Buffer, name: string) => Promise<Media>;
   /** Tests only: how a command is started. */
   spawn?: typeof spawnHeld;
 }
@@ -68,16 +71,25 @@ const NAME_OK = /^[A-Za-z0-9_-]{1,64}$/;
 
 export const toolName = (server: string, tool: string) => `mcp__${server}__${tool}`;
 
-/** The text of an answer: the text blocks joined; else `structuredContent`; another block is one line. */
-export function answerText(a: Answer): string {
-  const blocks = (a.content ?? []) as Array<{ type: string; text?: string; mimeType?: string; data?: string }>;
-  const texts = blocks.filter((b) => b.type === 'text' && typeof b.text === 'string').map((b) => b.text!);
-  let out = texts.join('\n');
-  if (!texts.length) {
-    const other = blocks.map((b) => `[${b.mimeType ?? b.type}${typeof b.data === 'string' ? `, ${Math.max(1, Math.round((b.data.length * 3) / 4 / 1024))} KB` : ''}, not shown]`);
-    out = a.structuredContent !== undefined ? JSON.stringify(a.structuredContent) : other.join('\n');
+const nameOf = (b: Block) => {
+  const r = b.resource;
+  const tail = (r?.uri ?? '').split(/[\\/]/).pop();
+  return tail || `${b.type}.${(b.mimeType ?? r?.mimeType ?? '').split('/')[1]?.split(/[;+]/)[0] || 'bin'}`;
+};
+
+/** An answer in parts: the text blocks (and a resource's text, and a link's uri) joined; else `structuredContent`. An image, sound or resource blob is stored through `put` and comes back as media. */
+export async function answerParts(a: Answer, put: (buf: Buffer, name: string) => Promise<Media>): Promise<{ text: string; media: Media[] }> {
+  const lines: string[] = [];
+  const media: Media[] = [];
+  for (const b of a.content ?? []) {
+    if (b.type === 'text' && typeof b.text === 'string') lines.push(b.text);
+    else if ((b.type === 'image' || b.type === 'audio') && typeof b.data === 'string') media.push(await put(Buffer.from(b.data, 'base64'), nameOf(b)));
+    else if (b.type === 'resource' && typeof b.resource?.text === 'string') lines.push(b.resource.text);
+    else if (b.type === 'resource' && typeof b.resource?.blob === 'string') media.push(await put(Buffer.from(b.resource.blob, 'base64'), nameOf(b)));
+    else if (b.type === 'resource_link' && typeof b.uri === 'string') lines.push(b.uri);
   }
-  return a.isError ? `The tool reported an error: ${out}` : out;
+  const out = lines.length || a.structuredContent === undefined ? lines.join('\n') : JSON.stringify(a.structuredContent);
+  return { text: a.isError ? `The tool reported an error: ${out}` : out, media };
 }
 
 export function createMcpPool(deps: PoolDeps) {
@@ -217,8 +229,8 @@ export function createMcpPool(deps: PoolDeps) {
         notes: mine.flatMap((s) => (s.state === 'needs-key' ? [s.words!] : s.state === 'failed' ? [`MCP server ${s.server.label} did not start: ${s.words}. Its tools are not in this chat.`] : [])),
       };
     },
-    /** One tool call, as the model named it. Returns the text; an error throws. */
-    async call(cwd: string, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<string> {
+    /** One tool call, as the model named it. Returns the text and the media; an error throws. */
+    async call(cwd: string, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ text: string; media: Media[] }> {
       const s = inFolder(cwd).find((x) => x.state === 'ready' && x.offered.some((o) => o.name === name));
       const tool = s?.offered.find((o) => o.name === name);
       if (!s || !tool) throw new Error(`The MCP tool ${name} is not available.`);
@@ -228,7 +240,8 @@ export function createMcpPool(deps: PoolDeps) {
       if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
       const timer = timeout ? setTimeout(() => ac.abort(new Error(`MCP server ${label} did not answer within ${timeout} s.`)), timeout * 1000) : undefined;
       try {
-        return redact(answerText(await s.client!.call(tool.tool, input, ac.signal)));
+        const { text, media } = await answerParts(await s.client!.call(tool.tool, input, ac.signal), deps.putMedia);
+        return { text: redact(text), media };
       } finally {
         clearTimeout(timer);
         signal.removeEventListener('abort', stop);

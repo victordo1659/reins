@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { CliCommand, CliCtx } from '../cli-command.js';
 import { connect } from '../cli-host.js';
 import { watch } from '../cli-terminal.js';
@@ -17,12 +19,23 @@ export const command: CliCommand = {
     '  reins "<prompt>"                 (one job in this folder, in the terminal; reins ask "<prompt>" does the same)',
     '    --yes        say yes to file edits here and to a short list of check commands; refuse the rest',
     '    --cap <usd>  this chat\'s dollar limit (default: Settings > Safety)',
+    '    --file <path>  attach a file (an image, a PDF, any file); repeat it for more',
   ],
   order: 10,
   booleans: ['yes'],
+  lists: ['file'],
   async run(c) {
     const prompt = c.pos.join(' ').trim();
     if (!prompt) return c.usage();
+    // Every file is read before anything starts: a missing one stops the job here.
+    const attach: Array<{ name: string; bytes: Buffer }> = [];
+    for (const f of c.lists?.file ?? []) {
+      const file = path.resolve(c.cwd, f);
+      try { attach.push({ name: path.basename(file), bytes: fs.readFileSync(file) }); } catch {
+        c.err(`--file ${f}: Reins cannot read that file.`);
+        return 1;
+      }
+    }
     const cap = c.flags.cap === undefined ? undefined : Number(c.flags.cap);   // '' (no value) is 0
     if (cap !== undefined && !(Number.isFinite(cap) && cap > 0)) {
       c.err('--cap needs a dollar amount over 0, like --cap 5.');
@@ -72,6 +85,15 @@ export const command: CliCommand = {
           return 0;
         }
       }
+      const media: Array<{ sha: string; name: string }> = [];
+      for (const a of attach) {
+        const up = await host.call<{ sha?: string; error?: string }>('POST', '/api/media', a.bytes, { 'x-name': encodeURIComponent(a.name) });
+        if (up.status !== 200 || !up.json?.sha) {
+          c.err(up.json?.error ?? `Reins could not take ${a.name}.`);
+          return 1;
+        }
+        media.push({ sha: up.json.sha, name: a.name });
+      }
       const made = await host.call<{ id: string; error?: string }>('POST', '/api/sessions', { cwd: c.cwd, sameAsLast: true, title: prompt.slice(0, 60) });
       if (made.status !== 200) {
         c.err(made.json?.error ?? 'Reins could not start a chat here.');
@@ -88,7 +110,7 @@ export const command: CliCommand = {
       }
       const since = Date.now();
       const watching = watch(host, c, [sid], { since, signal: ended.signal });
-      const sent = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/message`, { text: prompt });
+      const sent = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/message`, { text: prompt, ...(media.length ? { media } : {}) });
       if (sent.status !== 200) {
         c.err(sent.json?.error ?? 'Reins could not send that.');
         return 1;

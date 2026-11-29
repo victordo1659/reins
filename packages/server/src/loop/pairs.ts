@@ -1,12 +1,12 @@
 // Spec 4.12b: the history sent to a model has every tool call answered by exactly one result, in the user message right after it, and no result
 // without its call. Pure; used on load, before every request, when a turn ends early, and after an `unpaired` 400.
-import type { Block, Msg } from './types.js';
+import type { Block, Msg, WireMedia } from './types.js';
 
 export const INTERRUPTED = 'Interrupted; the tool did not finish.';
 
 export type Call = Extract<Block, { type: 'tool_call' }>;
 export const callsOf = (blocks: Block[]): Call[] => blocks.filter((b): b is Call => b.type === 'tool_call');
-export const resultBlock = (id: string, content: string, isError = false): Block => ({ type: 'tool_result', id, content, ...(isError ? { isError } : {}) });
+export const resultBlock = (id: string, content: string, isError = false, media?: WireMedia[]): Block => ({ type: 'tool_result', id, content, ...(isError ? { isError } : {}), ...(media?.length ? { media } : {}) });
 
 const nonEmpty = (m: Msg) => m.blocks.length > 0;
 
@@ -81,6 +81,8 @@ export function pairUp(msgs: Msg[]): { msgs: Msg[]; stubbed: Call[] } {
 
 const TOOL_CALL_CUT = 1000;
 const TOOL_RESULT_CUT = 2000;
+/** What a media is called where only text can go (the summary, a flattened history). */
+const mediaLine = (m: WireMedia) => `[${m.kind} ${m.name}]`;
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}...` : s);
 const argsText = (a: unknown): string => {
   try {
@@ -100,7 +102,8 @@ export function flattenRounds(msgs: Msg[]): Msg[] {
   for (const m of msgs) {
     const blocks = m.blocks.map((b): Block => {
       if (b.type === 'tool_call') return { type: 'text', text: `[tool call ${b.name} ${cut(argsText(b.args), TOOL_CALL_CUT)}]` };
-      if (b.type === 'tool_result') return { type: 'text', text: `[tool result${b.isError ? ' error' : ''} ${cut(b.content, TOOL_RESULT_CUT)}]` };
+      if (b.type === 'tool_result') return { type: 'text', text: `[tool result${b.isError ? ' error' : ''} ${cut(b.content, TOOL_RESULT_CUT)}${(b.media ?? []).map((m) => ` ${mediaLine(m)}`).join('')}]` };
+      if (b.type === 'media') return { type: 'text', text: mediaLine(b.media) };
       return b.type === 'thinking' ? { type: 'text', text: '' } : b;
     }).filter((b) => b.type !== 'text' || b.text !== '');
     if (blocks.length) out.push({ role: m.role, blocks });

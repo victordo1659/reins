@@ -1,7 +1,8 @@
+import type { Media } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import type { SessionStatus } from '@reins/server/session.js';
 
-export interface Call { result?: unknown; refused?: string; ms?: number }
+export interface Call { result?: unknown; media?: Media[]; refused?: string; ms?: number }
 export interface Sess {
   id: string; cwd: string; autoApprove: boolean; status: SessionStatus; rows: LogRow[]; lastSeq: number; lastTs: number; cost: number;
   /** A reply cost something nobody knows (no cost on its row, or marked unknown): `cost` is at least this much, never the exact figure. */
@@ -108,7 +109,7 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
         const call = s.queue[at];
         if (call) {
           n.queue = s.queue.filter((_, i) => i !== at);
-          n.calls = { ...s.calls, [call.seq]: { ...(x.type === 'refusal' ? { refused: x.reason } : { result: x.output }), ms: row.ts - call.ts } };
+          n.calls = { ...s.calls, [call.seq]: { ...(x.type === 'refusal' ? { refused: x.reason } : { result: x.output, ...(Array.isArray(x.media) && x.media.length ? { media: x.media } : {}) }), ms: row.ts - call.ts } };
         }
       }
       break;

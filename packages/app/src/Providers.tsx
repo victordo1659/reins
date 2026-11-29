@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { ApiError, del, get, getBlob, post, put } from './api.js';
+import { ApiError, blobUrl, del, get, post, put } from './api.js';
 import { cx } from './generic.js';
 import { editBody, emptyModel, errorsByField, formToManifest, type AuthStyle, type ProviderForm } from './providerForm.js';
 import { LogIn } from './LogIn.js';
@@ -143,17 +143,7 @@ export function KindDetails({ row }: { row: KindRow }) {
 /** The line icon of each kind (kind id to the `d` of one path), from the server's list of kinds. The Marketplace provides it; no mod kind is named here. */
 export const GlyphContext = createContext<Record<string, string>>({});
 
-const logos = new Map<string, Promise<string>>();
-/** An object URL for the mod's logo, read once with the token (an <img> cannot send it). A failed read is forgotten so the next look asks again. */
-const logoOf = (id: string): Promise<string> => {
-  let p = logos.get(id);
-  if (!p) {
-    p = getBlob(url(id, '/icon')).then((b) => URL.createObjectURL(b));
-    logos.set(id, p);
-    p.catch(() => logos.delete(id));
-  }
-  return p;
-};
+const logoOf = (id: string): Promise<string> => blobUrl(url(id, '/icon'));
 
 function Logo({ id, fallback }: { id: string; fallback: ReactNode }) {
   const [src, setSrc] = useState<string | undefined>();

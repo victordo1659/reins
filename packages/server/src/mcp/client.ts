@@ -1,7 +1,8 @@
 // A generic MCP client. Newline-delimited JSON-RPC over a child's pipes; imports nothing outside `node:` modules.
 export class ToolError extends Error {}
 export interface Tool { name: string; description?: string; inputSchema: Record<string, unknown> }
-export type Answer = { content: Array<{ type: string; text?: string }>; isError?: boolean; structuredContent?: unknown };
+export interface Block { type: string; text?: string; data?: string; mimeType?: string; uri?: string; resource?: { uri?: string; mimeType?: string; text?: string; blob?: string } }
+export type Answer = { content: Block[]; isError?: boolean; structuredContent?: unknown };
 export interface Client {
   tools: Tool[];
   serverVersion: string;
@@ -21,13 +22,14 @@ export interface Pipes {
 /** The words of the two failures a caller sees. A backend puts its own name in them. */
 export interface Words { stopped: string; refused: string }
 
-const MAX_LINE = 4 * 1024 * 1024;
+const MAX_LINE = 256 * 1024 * 1024;
 const TAIL = 2048;
 const NEUTRAL: Words = { stopped: 'The server stopped while answering.', refused: 'The server refused the request.' };
 const FIRST_ID = /"id"\s*:\s*(\d+)/;
 
-// ponytail: MAX_LINE is a memory bound, not a user cap; stream big results to a file if a server needs more.
-export function openClient(io: Pipes, signal: AbortSignal, words: Partial<Words> = {}): Promise<Client> {
+// ponytail: MAX_LINE is a memory bound (the size the conversation file allows), not a user cap; stream big results to a file if a server needs more.
+/** `maxLine`: tests only (the real bound is MAX_LINE). */
+export function openClient(io: Pipes, signal: AbortSignal, words: Partial<Words> = {}, maxLine = MAX_LINE): Promise<Client> {
   const w = { ...NEUTRAL, ...words };
   let next = 0;
   let over = false;
@@ -63,7 +65,7 @@ export function openClient(io: Pipes, signal: AbortSignal, words: Partial<Words>
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
-      if (line.length > MAX_LINE) { tooLong(line); continue; }
+      if (line.length > maxLine) { tooLong(line); continue; }
       let m: any;
       try { m = JSON.parse(line); } catch { continue; }
       if (typeof m?.method === 'string') {
@@ -77,7 +79,7 @@ export function openClient(io: Pipes, signal: AbortSignal, words: Partial<Words>
       if (m.error) p.no(new ToolError(String(m.error.message ?? w.refused).split('\n')[0].slice(0, 200)));
       else p.ok(m.result);
     }
-    if (buf.length > MAX_LINE) { tooLong(buf); buf = ''; skipping = true; }
+    if (buf.length > maxLine) { tooLong(buf); buf = ''; skipping = true; }
   });
   const rpc = (method: string, params: unknown, sig: AbortSignal, cancel = true): Promise<any> => new Promise((ok, no) => {
     if (over) return no(stopError());

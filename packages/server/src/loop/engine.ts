@@ -4,13 +4,16 @@
 // and the USD limits (`usdRoom`, `maxUsd`), held before every model call; and part 6 (compact.ts): compaction by hand, and once when an answer
 // says the conversation is too long.
 import { randomUUID } from 'node:crypto';
-import { checkTool, USD_UNKNOWN, type Decision, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
+import { Readable } from 'node:stream';
+import { checkTool, USD_UNKNOWN, type Accepts, type Decision, type Media, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
 import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards.js';
 import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/types.js';
 import { canLogIn, noKeyWords } from '../run-checks.js';
 import { SETTINGS } from '../settings.js';
 import { chooseCut, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
+import { read as readMedia, put as putMedia } from '../media.js';
 import { callCost, priceOf, USD_EPSILON } from './cost.js';
+import { forWire } from './media.js';
 import { callsOf, flattenRounds, INTERRUPTED, pairUp, resultBlock, type Call } from './pairs.js';
 import { confine, type FsLike } from './paths.js';
 import { bodyOf, classify, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
@@ -41,6 +44,8 @@ export interface LoopDeps {
   convFs?: StoreFs;
   /** What one reply may come to before it is cut off: bytes of text, thinking and tool arguments, and milliseconds from start to end of one call (tests make them small). */
   limits?: { replyBytes?: number; callMs?: number };
+  /** What the provider's protocol can carry (its `accepts`), the last place a session looks; none means text only. */
+  protocolAccepts?: Accepts;
 }
 
 /** A tool input larger than this (in characters, strings and keys together) is shown in the public event as a preview. */
@@ -128,6 +133,14 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const info = p.models.find((m) => m.id === model);
   const platform = deps.platform ?? process.platform;
   const toolsOn = info?.tools !== false;
+  // What this model takes as media: its own list, else the provider's, else the protocol's, else nothing (media goes as notes).
+  const accepts: Accepts = info?.accepts ?? p.accepts ?? deps.protocolAccepts ?? {};
+  // Base64 by sha, kept for the life of the session so a retry does not read or encode again.
+  // ponytail: kept for the life of the chat; drop the cache if a long chat of big files uses too much memory.
+  const b64 = new Map<string, string>();
+  // Shas that went out in a call that worked, and shas a provider refused (notes from then on). In memory only: a reopened chat tries the refused media once more.
+  const took = new Set<string>();
+  const refused = new Set<string>();
   // The Reins agent tools the host answers (onAgentTool); a loop tool of the same name wins. None when tools are off or the host cannot answer.
   const hostTools = toolsOn && opts.onAgentTool ? (opts.agentTools ?? []).filter((a) => !offered(platform).some((t) => t.name === a.name)) : [];
   // The memory backend's tools and guidance (`hostConfig('reins')`), asked at each turn. Same rule: a loop name wins, then a Reins agent tool.
@@ -408,6 +421,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     let stalls = 0;
     let repaired = false;
     let sent = false;
+    // 2.6: after a `bad` refusal of a request with media, one more try with notes for `forced`; `first` is the refusal, kept as the turn's error if that fails too.
+    let forced: Set<string> | undefined;
+    let refusal: { cls: ErrorClass; e: unknown } | undefined;
     for (;;) {
       // Every request that goes out is judged against the live budget: the room may have gone while this one backed off, stalled or was repaired.
       if (sent) {
@@ -417,11 +433,15 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       sent = true;
       let out: Reply | 'stalled' | 'cancelled';
       const seen = { started: false };
+      let wired = { msgs: req.messages, sent: new Set<string>() };
       try {
-        out = await callOnce(req, signal, seen);
+        // Inside the retry, so every try (after a flatten or a compaction too) is built from the history as it is now. The history keeps refs.
+        wired = await forWire(req.messages, accepts, { read: (sha) => readMedia(h.home, sha, signal), red, redAll, cache: b64, noted: forced ? new Set([...refused, ...forced]) : refused });
+        out = await callOnce({ ...req, messages: wired.msgs }, signal, seen);
       } catch (e) {
         if (seen.started) loseSpend();
         const cls = classify(e);
+        if (forced) throw finalError(refusal!.cls, refusal!.e);
         if (cls === 'consent') throw e; // the session asks the user; not rewritten
         if (cls === 'unpaired') {
           // A 400 about a tool id, and the history was already sanitized: the same request would be refused again. So once, at once, every tool
@@ -439,6 +459,17 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           req = { ...req, messages: history };
           continue;
         }
+        if (cls === 'bad' && wired.sent.size) {
+          // The media this request has that no call took yet; with none new (the request grew over many screenshots), all but the last message's.
+          const fresh = [...wired.sent].filter((s) => !took.has(s));
+          const lastShas = new Set(req.messages.at(-1)?.blocks.flatMap((b) => (b.type === 'media' ? [b.media.sha] : b.type === 'tool_result' ? (b.media ?? []).map((m) => m.sha) : [])));
+          const pick = fresh.length ? fresh : [...wired.sent].filter((s) => !lastShas.has(s));
+          if (pick.length) {
+            forced = new Set(pick);
+            refusal = { cls, e };
+            continue;
+          }
+        }
         if (!WORDS[cls].retry || ++tries >= TRIES) throw finalError(cls, e);
         await sleep(retryDelay(tries, (e as { retryAfter?: string }).retryAfter, random), signal);
         if (signal.aborted) return 'cancelled';
@@ -448,6 +479,14 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         if (seen.started) loseSpend();
         if (stalls++ >= 1) throw new Error(WORDS.stall.say(p.label, undefined, ''));
         continue;
+      }
+      if (out !== 'cancelled') {
+        for (const s of wired.sent) took.add(s);
+        if (forced) {
+          // The second try worked: only now are they recorded as not taken, and the chat says so.
+          for (const s of forced) refused.add(s);
+          emit({ type: 'hook', event: 'media-refused', decision: 'notes', reason: `${p.label} refused the attachments (${finalError(refusal!.cls, refusal!.e).message}). Reins sent them as notes instead, so the AI did not see them.` });
+        }
       }
       return out;
     }
@@ -462,7 +501,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       same: c.name,
       run: async () => {
         try {
-          return { text: await opts.onAgentTool!(c.name, input) };
+          const got = await opts.onAgentTool!(c.name, input);
+          return typeof got === 'string' ? { text: got } : { text: got.text, ...(got.media?.length ? { media: got.media } : {}) };
         } catch (e) {
           return { text: `${c.name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
         }
@@ -585,14 +625,15 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     return { before, after };
   }
 
-  async function runTurn(text: string, ac: AbortController): Promise<TurnResult> {
+  async function runTurn(text: string, media: Media[], ac: AbortController): Promise<TurnResult> {
     const signal = ac.signal;
     const max = h.settings?.maxCallsPerTurn ?? SETTINGS.maxCallsPerTurn.default;
     // Where this turn began in the history; a compaction in the turn makes the index mean nothing, and then nothing is cut back (Infinity).
     let mark = history.length;
     turnEvents = [];
     // Written to the file with the first reply, not before: a turn that got no reply at all leaves no trace there either.
-    const userMsg: Msg = { role: 'user', blocks: [{ type: 'text', text }] };
+    // No empty text part next to media (some providers refuse one); the refs ride in the message, never their bytes.
+    const userMsg: Msg = { role: 'user', blocks: [...(text === '' && media.length ? [] : [{ type: 'text' as const, text }]), ...media.map((m): Block => ({ type: 'media', media: m }))] };
     let userSaved = false;
     let shrunk = false;
     history.push(userMsg);
@@ -747,7 +788,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           stubUnanswered();
           return finish('');
         }
-        const ctx: ToolCtx = { cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, ...(deps.fs ? { fs: deps.fs } : {}) };
+        const ctx: ToolCtx = { cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
         // Settles when the turn is aborted: a tool that does not look at the signal (a stuck read) is no longer waited for, and its late answer is dropped.
         const aborted = new Promise<'aborted'>((ok) => {
           if (signal.aborted) ok('aborted');
@@ -761,14 +802,14 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         };
         const results: Block[] = [];
         /** The result enters the conversation and the events once, redacted and capped (spec 8.3 choke point 3). A refusal also says so as events. */
-        const settle = (c: Call, text: string, isError: boolean, denied = false) => {
+        const settle = (c: Call, text: string, isError: boolean, denied = false, media?: Media[]) => {
           const shown = cutText(red, redAll, text);
           if (denied) {
             emit({ type: 'refusal', reason: shown });
             emit({ type: 'hook', event: 'pre-tool', tool: c.name, decision: 'deny', reason: shown });
           }
-          emit({ type: 'tool_result', tool: c.name, output: shown, id: c.id, ...(isError ? { error: true as const } : {}) });
-          results.push(resultBlock(c.id, shown, isError));
+          emit({ type: 'tool_result', tool: c.name, output: shown, id: c.id, ...(isError ? { error: true as const } : {}), ...(media?.length ? { media } : {}) });
+          results.push(resultBlock(c.id, shown, isError, media));
         };
         /**
          * Puts the question to the user (spec 4.5 step 4) and gives the answer; undefined when the turn was aborted first (the question is void:
@@ -833,7 +874,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
               if (!out) continue;
               const text = h.postTool ? await postHook(c, out) : out.text;
               if (text === undefined) break;
-              settle(c, text, out.isError === true);
+              settle(c, text, out.isError === true, false, out.media);
             }
           }
         } else {
@@ -876,7 +917,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
               if (!out) break;
               const text = h.postTool ? await postHook(asked[i]!, out) : out.text;
               if (text === undefined) break;
-              settle(asked[i]!, text, out.isError === true);
+              settle(asked[i]!, text, out.isError === true, false, out.media);
             } else settle(asked[i]!, r.text, true, r.denied);
           }
         }
@@ -891,10 +932,17 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         }
         // Spec 4.5 step 6: the cards queued while the tools ran go in the same user message as the results, after them. An aborted batch leaves them queued.
         // A host that throws, or answers with anything but a list of texts, delivers no card.
-        let cards: string[] = [];
+        // A card is its text, or its text and the media that ride with it (a steer with attachments).
+        let cards: Array<{ text: string; media: Media[] }> = [];
         try {
           const got: unknown = opts.pendingCards?.();
-          if (Array.isArray(got)) cards = got.filter((x): x is string => typeof x === 'string');
+          if (Array.isArray(got)) {
+            cards = got.flatMap((x): Array<{ text: string; media: Media[] }> => {
+              if (typeof x === 'string') return [{ text: x, media: [] }];
+              const o = x as { text?: unknown; media?: unknown } | null;
+              return o && typeof o.text === 'string' ? [{ text: o.text, media: Array.isArray(o.media) ? (o.media as Media[]) : [] }] : [];
+            });
+          }
         } catch {
           cards = [];
         }
@@ -902,9 +950,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         // ponytail: a card is never cut to nothing (at least 500 characters of text), so more than about 20 cards in one round go over the 10,000
         // characters of CARD_CONTEXT_LIMIT. A person types few; a bounded drain (the host handing over only what fits) would belong to the host.
         const budget = Math.max(500, Math.floor(CARD_CONTEXT_LIMIT / Math.max(cards.length, 1)) - 400);
-        const wrapped = cards.map((card): Block => {
+        const wrapped = cards.flatMap(({ text: card, media }): Block[] => {
           emit({ type: 'card_delivered', card, channel: 'mid-turn' });
-          return { type: 'text', text: wrapCard(card.length > budget ? noLoneSurrogate(card.slice(0, budget)) + CARD_CUT : card, nonce) };
+          return [{ type: 'text', text: wrapCard(card.length > budget ? noLoneSurrogate(card.slice(0, budget)) + CARD_CUT : card, nonce) }, ...media.map((m): Block => ({ type: 'media', media: m }))];
         });
         if (wrapped.length) {
           const placed = results.length > 0;
@@ -943,10 +991,10 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   return {
     sessionId,
     holdsSpend: () => kept,
-    async turn(text) {
+    async turn(text, media) {
       const ac = begin();
       try {
-        return await runTurn(text, ac);
+        return await runTurn(text, media ?? [], ac);
       } finally {
         turnAbort = undefined;
       }

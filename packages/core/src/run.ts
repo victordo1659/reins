@@ -3,6 +3,7 @@ import type { ModEvents } from './index.js';
 import { compileProgram, compileTurn, programProblem, sound, type Instr, type Policy, type StepStart } from './compile.js';
 import { fence, isVmError, modOfOp, tame, textOf } from './guard.js';
 import type { Engine, EngineSession, TurnResult } from './fake-engine.js';
+import type { Media } from './media.js';
 import { NODES, opOf, type ExecCtx, type ModInfo, type OpType, type SwitchOutcome, type TrackResult, type TrackSpec, type VmCtx } from './nodes/index.js';
 import { policyOf } from './nodes/turn.js';
 import { CARDS } from './cards/index.js';
@@ -277,6 +278,11 @@ const hashText = (s: string): string => {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
 };
 
+/** A queued card: its text, or its text with the media a steer carried. */
+export type QueuedCard = string | { text: string; media: Media[] };
+const textOfCard = (c: QueuedCard) => (typeof c === 'string' ? c : c.text);
+const cardMedia = (c: QueuedCard): Media[] => (typeof c === 'string' ? [] : c.media);
+
 export interface RunSnapshot {
   sessionId?: string;
   workflow: Workflow;
@@ -288,7 +294,7 @@ export interface RunSnapshot {
   turnOutputs: Record<string, string>;
   totalTurns: number;
   events: RunEventRecord[];
-  pendingCards: string[];
+  pendingCards: QueuedCard[];
   autoArmed: Record<string, boolean>;
   commandResults: CommandResult[];
   lastRecallContext: string[];
@@ -385,7 +391,7 @@ export class Run {
   private turnOutputs = new Map<string, string>();
   private totalTurns = 0;
   private events: RunEventRecord[] = [];
-  private pendingCards: string[] = [];
+  private pendingCards: QueuedCard[] = [];
   /** Finished subagents' results waiting for the next TURN (D-8); taken only after that turn returned, so a throw keeps them. */
   private handback: string[] = [];
   private autoArmed = new Map<string, boolean>();
@@ -524,7 +530,7 @@ export class Run {
     return this.currentPolicy;
   }
 
-  takeCards(): string[] {
+  takeCards(): QueuedCard[] {
     const cards = [...this.pendingCards];
     this.pendingCards = [];
     return cards;
@@ -763,10 +769,10 @@ export class Run {
    * dropped (3b.1). With no turn running, now waits for the next turn and stop pauses before the
    * next step.
    */
-  queueCard(cardText: string, kind: LiveCardKind = 'steer', source: 'live' | 'auto' = 'live') {
-    this.logEvent('card_queued', { card: cardText, kind, source }, this.main);
+  queueCard(cardText: string, kind: LiveCardKind = 'steer', source: 'live' | 'auto' = 'live', media?: Media[]) {
+    this.logEvent('card_queued', { card: cardText, kind, source, ...(media?.length ? { media } : {}) }, this.main);
     if (kind === 'steer') {
-      this.pendingCards.push(cardText);
+      this.pendingCards.push(media?.length ? { text: cardText, media } : cardText);   // media rides on a steer only
     } else if (kind === 'stop' && this.tracks.size) {
       this.stopCard(cardText);
     } else if (this.turnInFlight && this.turnSession) {
@@ -1109,14 +1115,16 @@ export class Run {
     this.subagents[id] = rec;   // before the row below: its snapshot holds the session id, so a crash resumes it
     this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}) }, t);
     // A note typed with Resume (drive.ts queues it as a steer card) was meant for the subagent.
-    const notes = resumed ? (t === this.main ? this.pendingCards.splice(0) : t.notes?.splice(0) ?? []) : [];
+    const cards: QueuedCard[] = resumed ? (t === this.main ? this.pendingCards.splice(0) : t.notes?.splice(0) ?? []) : [];
+    const notes = cards.map(textOfCard);
+    const noteMedia = cards.flatMap(cardMedia);
     for (const n of notes) this.logEvent('card_delivered', { card: n, channel: 'next-turn' }, t);   // the run panel marks a card delivered only on this row
     let result: TurnResult | undefined;
     try {
       const top = this.program[t.pc]?.top ?? 0;
       result = await this.runTurn(t, s, id, resumed ? CARRY_ON + notes.map((n) => `\n\n[Reins · a note from the user]\n${n}`).join('')
         : compileTurn(step, { workflowName: this.workflow.name, stepIndex: top, totalSteps: this.workflow.steps.length, always: this.workflow.always,
-          extras: [...t.handback] }), { rec, slice });   // copied, not taken: the parent's next TURN still gets every result
+          extras: [...t.handback] }), { rec, slice }, noteMedia);   // copied, not taken: the parent's next TURN still gets every result
     } catch (e) {
       if (this.alive(t) && (t === this.main || !this.closing) && !this.usdOver(slice, t))this.pauseForStop(t, `the subagent stopped before it answered (${why(e)}); Resume runs it on`, id);
       return false;
@@ -1273,10 +1281,10 @@ export class Run {
    * on; a stop card pauses the run and returns undefined.
    */
   /** A turn of the parent that carries the subagent results. A copy, spliced only after the turn returns: a turn that throws leaves them for the re-run; one that returns, with a result or not, has taken them. */
-  private async handedTurn(t: Track, session: EngineSession, stepId: string, compile: (handed: string[]) => string): Promise<TurnResult | undefined> {
+  private async handedTurn(t: Track, session: EngineSession, stepId: string, compile: (handed: string[]) => string, media?: Media[]): Promise<TurnResult | undefined> {
     const handed = [...t.handback];
     t.capped = false;
-    const result = await this.runTurn(t, session, stepId, compile(handed));
+    const result = await this.runTurn(t, session, stepId, compile(handed), undefined, media);
     // A capped turn is run again with its full text, so the results stay for that re-run (a stop card still takes them).
     if (!t.capped) t.handback.splice(0, handed.length);
     return result;
@@ -1330,8 +1338,10 @@ export class Run {
   private async runTurn(
     t: Track, session: EngineSession, stepId: string, text: string,
     sub?: { rec: SubagentRecord; slice: { step: string; usd: number } | undefined },
+    media?: Media[],
   ): Promise<TurnResult | undefined> {
     let turnText = text;
+    let turnMedia = media?.length ? media : undefined;   // the first try only: the interrupt's next turn and a carry-on send none again
     for (;;) {
       // A Stop or close that landed while this track waited for its session (or any await before the call) sends nothing; the caller closes the session.
       if (t !== this.main && (this.closing || this.status === 'stopped')) throw new Error('closed');
@@ -1346,7 +1356,8 @@ export class Run {
       t.turnSession = session;
       let result: TurnResult;
       try {
-        result = await session.turn(turnText);
+        result = await session.turn(turnText, turnMedia);
+        turnMedia = undefined;
       } catch (e) {
         // A turn that threw can still have spent money (an engine's paid compaction before the reply that failed): it rides on the error as
         // `paid`, and counts as spend of this step like the cost of a result. No turn_ended row: no turn was answered.
@@ -1985,7 +1996,9 @@ export class Run {
         // Cards queued while the turn runs are drained by the engine at its next tool event.
         // Cards reach only the main session: a track's turn takes none, and they wait for the turn under the split.
         // A track's own notes (typed with its Resume) go the same way.
-        const textCards = t === this.main ? [...this.pendingCards] : [...(t.notes ?? [])];
+        const taken: QueuedCard[] = t === this.main ? [...this.pendingCards] : [...(t.notes ?? [])];
+        const textCards = taken.map(textOfCard);
+        const cardMedias = taken.flatMap(cardMedia);
         if (t === this.main) this.pendingCards = []; else t.notes = undefined;
 
         for (const card of textCards) {
@@ -2002,7 +2015,7 @@ export class Run {
           always: this.workflow.always,
           recallContext: recallCtx.length > 0 ? recallCtx : undefined,
           extras: [...textCards, ...handed],
-        }));
+        }), cardMedias);
         if (!result) return this.status;
         this.turnOutputs.set(instr.step, result.text);
 

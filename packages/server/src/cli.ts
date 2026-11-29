@@ -9,16 +9,18 @@ import { redactEnvNames, redactLogins, shellEnvFrom, startMods } from './engines
 import { Redactor } from './secrets.js';
 
 /** Split argv into positionals and --flags; a flag takes the next word unless it is boolean. */
-function parseArgs(argv: string[], booleans: string[]) {
+function parseArgs(argv: string[], booleans: string[], listed: string[]) {
   const pos: string[] = [];
   const flags: Record<string, string | true> = {};
+  const lists: Record<string, string[]> = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (!a.startsWith('--')) pos.push(a);
     else if (booleans.includes(a.slice(2))) flags[a.slice(2)] = true;
+    else if (listed.includes(a.slice(2))) (lists[a.slice(2)] ??= []).push(argv[++i] ?? '');
     else flags[a.slice(2)] = argv[++i] ?? '';
   }
-  return { pos, flags };
+  return { pos, flags, lists };
 }
 
 /** The lines of every command by `order`; `--version` has no command (it is answered before any is loaded), so its line sits at 140. */
@@ -52,11 +54,12 @@ export async function main(argv: string[], io: Io, commandsDir = fileURLToPath(n
     const err = (s: string) => io.stderr.write(showText(redactor.redact(s), { lines: true }) + '\n');
     const commands = await loadCommands(commandsDir);
     const booleans = [...new Set([...commands.values()].flatMap((k) => k.booleans ?? []))];
+    const listed = [...new Set([...commands.values()].flatMap((k) => k.lists ?? []))];
     const usage = usageOf(commands);
     const base = { io, home, dir, mods, redactor, cwd: io.cwd ?? process.cwd(), out, err, usage: () => { err(usage); return 1; },
       // The one scrubbed env of every child a command starts, worked out when the child starts.
       children: shellEnvFrom(mods, io.env, redactor.has) };
-    const ctx = (rest: string[]): CliCtx => ({ ...base, argv, ...parseArgs(rest, booleans) });
+    const ctx = (rest: string[]): CliCtx => ({ ...base, argv, ...parseArgs(rest, booleans, listed) });
 
     // No word: the bare command. A command word: that command. Else a prompt for `ask`, except one lone plain word (a typo), which gets usage.
     const first = argv[0];
