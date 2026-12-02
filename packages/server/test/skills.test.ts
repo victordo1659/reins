@@ -147,6 +147,35 @@ describe('findSkills', () => {
   });
 });
 
+describe('skill triggers', () => {
+  const withTriggers = (value: string) => `---\nname: t\ndescription: A skill.\ntriggers: ${value}\n---\nBody.\n`;
+  const load = (text: string) => { own('t', text); return byName(find(), 't')!; };
+
+  it('triggers: [pdf, acrobat] is read', () => {
+    expect(load(withTriggers('[pdf, acrobat]')).triggers).toEqual(['pdf', 'acrobat']);
+  });
+
+  it('a skill with no triggers has none', () => {
+    expect(load(fm('t', 'A skill.')).triggers).toBeUndefined();
+  });
+
+  it('a string value, a non-string entry and a 41-character entry are each dropped, and the skill still loads', () => {
+    const s = load(withTriggers('pdf'));
+    expect(s.triggers).toBeUndefined();
+    expect(s.problem).toBeUndefined();
+    const mixed = load(withTriggers(`[pdf, 42, ${'x'.repeat(41)}, acrobat]`));
+    expect(mixed.triggers).toEqual(['pdf', 'acrobat']);
+    expect(mixed.problem).toBeUndefined();
+    expect(load(withTriggers(`[${'x'.repeat(41)}]`)).triggers).toBeUndefined();
+  });
+
+  it('an entry of one line only, at most 20 entries', () => {
+    expect(load(withTriggers('["two\\nlines", ok]')).triggers).toEqual(['ok']);
+    const many = Array.from({ length: 25 }, (_, i) => `w${i}`);
+    expect(load(withTriggers(`[${many.join(', ')}]`)).triggers).toEqual(many.slice(0, 20));
+  });
+});
+
 describe('readSkill', () => {
   const get = (name: string) => byName(find(), name)!;
 

@@ -32,6 +32,8 @@ export interface Skill {
   /** The agent can read it (home and the sources marked `read`). False is a Browse entry. */
   read: boolean;
   userOnly?: boolean;
+  /** Words in a message that bring this skill up (`triggers` in the front matter). */
+  triggers?: string[];
   shadowedBy?: string;
   /** Set when the skill cannot be used; the words say why. */
   problem?: string;
@@ -72,6 +74,15 @@ function split(text: string): { fm: Record<string, unknown>; body: string; error
   }
 }
 
+const TRIGGERS_MAX = 20;
+const TRIGGER_MAX = 40;
+/** The good entries of a front matter `triggers` list: one line of 1 to 40 characters each, the first 20. Anything else is dropped; undefined when none is left. */
+function triggersOf(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.filter((t): t is string => typeof t === 'string' && t.trim() !== '' && t.trim().length <= TRIGGER_MAX && !/[\r\n]/.test(t.trim())).map((t) => t.trim()).slice(0, TRIGGERS_MAX);
+  return out.length ? out : undefined;
+}
+
 function skillAt(dir: string, source: string, read: boolean): Skill {
   const folder = path.basename(dir);
   const text = load(path.join(dir, 'SKILL.md'), keep);
@@ -83,6 +94,8 @@ function skillAt(dir: string, source: string, read: boolean): Skill {
   const description = cut(collapse(raw) || collapse(first));
   const s: Skill = { name, description, dir, source, read };
   if (fm['disable-model-invocation'] === true) s.userOnly = true;
+  const triggers = triggersOf(fm.triggers);
+  if (triggers) s.triggers = triggers;
   if (error !== undefined) s.problem = `front matter could not be read: ${error}`;
   else if (text === undefined) s.problem = 'SKILL.md could not be read';
   else if (!SKILL_NAME.test(name)) s.problem = 'the name must be lowercase letters, digits and hyphens';
