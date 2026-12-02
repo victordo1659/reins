@@ -37,6 +37,8 @@ export interface AgentToolSpec {
   schema: Record<string, unknown>;
   /** Plain words for the approval card, with `{field}` holes filled from the input (like a loop tool's `words`). */
   words?: string;
+  /** The tool only reads: the host runs it without asking. */
+  readOnly?: true;
 }
 
 export interface OpenOptions {
@@ -68,7 +70,7 @@ export interface OpenOptions {
   agentTools?: AgentToolSpec[];
   /** The work rules for an engine that brings none of its own. */
   workRules?: string;
-  /** The skills line, placed after the project files and before the memory; taken once at open. */
+  /** The counts line (what is installed, and how to find it), placed after the project files and before the memory; taken once at open. */
   skills?: string;
   /** The memory block, placed after the guidance; taken once at open. */
   memory?: string;

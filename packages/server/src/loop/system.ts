@@ -26,9 +26,9 @@ export interface PromptParts {
   guidance?: string[] | undefined;
   /** The project files, already redacted and cut (`readInstructions`). */
   instructions?: Array<{ name: string; text: string }> | undefined;
-  /** The skills line (`skillsLine`), taken once at open; placed after the project files and before the memory, so a memory save does not re-cache it. */
+  /** The counts line (what is installed, and how to find it), taken once at open; placed after the project files and before the memory, so a memory save does not re-cache it. */
   skills?: string | undefined;
-  /** The memory block (spec 7), taken once at open; placed after the skills line. */
+  /** The memory block (spec 7), taken once at open; placed after the counts line. */
   memory?: string | undefined;
 }
 
