@@ -211,6 +211,18 @@ describe('suggest', () => {
     expect(suggest('In one line: what does packages/server/src/mcp/pool.ts do?', list, new Set())).toEqual([]);
   });
 
+  it('a 60k-character pasted blob is scanned at once (no backtracking hang)', () => {
+    const t0 = Date.now();
+    expect(suggest('hello ' + 'a'.repeat(60_000) + ' x/' + 'b'.repeat(60_000), filler(400), new Set())).toEqual([]);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
+  it('the floor reads the name and the first line, not words deep in a long text', () => {
+    const deep = { ...one('mcp:mcp__dv__media', 'Project media analysis. Later on: reply with a single word summary of each clip.'), line: 'Project media analysis.' };
+    expect(suggest('Reply with the single word one.', [...filler(40), deep], new Set())).toEqual([]);
+    expect(ids(suggest('run the project media analysis', [...filler(40), deep], new Set()))).toEqual(['mcp:mcp__dv__media']);
+  });
+
   it('words inside a path or a file name are not message words', () => {
     const list = [...filler(40), one('mcp:mcp__dv__media', 'Clips in the media pool kept by the render server.')];
     expect(suggest('what does packages/server/src/mcp/pool.ts do?', list, new Set())).toEqual([]);

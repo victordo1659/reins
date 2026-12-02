@@ -177,11 +177,13 @@ function scan(list: Item[], text: string, whole: boolean, triggers: boolean): Hi
       score += Math.log(1 + (n - d + 0.5) / (d + 0.5)) * (f * (K1 + 1)) / (f + K1 * (1 - B + B * docs[i]!.length / avg));
     }
     const names = [item.id, item.name, ...(item.server ? [item.server] : [])];
+    // The floor reads the name and the one line only: a long MCP tool text holds common words by sheer size (dogfood: a 2k-word video tool matched "reply single word").
+    const short = new Set(wordsOf(`${item.name} ${item.line}`));
     return {
       item, score,
       named: names.some((x) => (whole ? x.toLowerCase() === whole1 : stands(msg, wordsOf(x)))),
       trigger: triggers && (item.triggers ?? []).some((t) => stands(msg, wordsOf(t))),
-      strong: [...rare].filter((w) => tf.has(w)).length >= 2,
+      strong: [...rare].filter((w) => short.has(w)).length >= 2,
     };
   });
 }
@@ -231,12 +233,14 @@ export const callOf = (item: Item, input: Record<string, unknown>) => rowOf(item
 
 /**
  * The items that fit a user's message: triggers first, then exact names, then the rest by the score `find` uses. An item passes the floor
- * when a trigger matches, the message holds its exact id, name or server, or it shares 2 words of 4+ letters that fewer than half of the items hold
- * (the bar `playbookFor` uses; a raw BM25 number means nothing across catalogs of other sizes). At most 5; none when nothing passes. `skip`: ids not to suggest again.
+ * when a trigger matches, the message holds its exact id, name or server, or its name and one line share 2 telling words with the message
+ * (4+ letters, not a function word, in few items; a raw BM25 number means nothing across catalogs of other sizes). At most 5; none when nothing passes. `skip`: ids not to suggest again.
  */
 export function suggest(text: string, list: Item[], skip: ReadonlySet<string>): Item[] {
   // A path or a file name in the message names a file of the project, not an installed item (dogfood: "packages/server/src/mcp/pool.ts" matched a video tool's "media pool" and "server").
-  return scan(list, text.replace(/\S*[\\/]\S*|\S+\.[a-z0-9]{1,5}\b/gi, ' '), false, true)
+  // Split on spaces, not one regex over the text: a pasted 60k-character blob made a backtracking regex hang the server.
+  const words = text.split(/\s+/).filter((t) => !/[\\/]|\w\.[a-z0-9]{1,5}\W*$/i.test(t)).join(' ');
+  return scan(list, words, false, true)
     .filter((h) => (h.trigger || h.named || h.strong) && !skip.has(h.item.id))
     .sort(byRank).slice(0, SUGGEST_MAX).map((h) => h.item);
 }
