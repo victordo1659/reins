@@ -144,6 +144,8 @@ const lineOf = (i: Item): string => {
 };
 
 // BM25 (k1 1.2, b 0.75), built on each call over the items' words. ponytail: no index kept; keep it for the life of the chat if a find takes over 50 ms.
+// ponytail: a short English list; add other languages' function words if users write in them and see noise.
+const STOP = new Set('what does have this that with from your into about there their they them then than when where which while will would could should also just only some more most very much many such these those been being were here want need please make like tell know help thanks look good does didn doesn isn aren wasn line work thing things'.split(' '));
 const K1 = 1.2;
 const B = 0.75;
 interface Hit { item: Item; score: number; named: boolean; trigger: boolean; strong: boolean }
@@ -161,8 +163,9 @@ function scan(list: Item[], text: string, whole: boolean, triggers: boolean): Hi
   const n = list.length;
   const avg = docs.reduce((s, d) => s + d.length, 0) / (n || 1) || 1;
   const whole1 = text.toLowerCase().trim();
-  // A word is worth a count toward the floor only in fewer than half of the items (BM25's idf above 0 in its classic form).
-  const rare = new Set(q.filter((w) => w.length >= 4 && (df.get(w) ?? n) * 2 < n));
+  // A word counts toward the floor only when it says something: not a common function word, and in at most 1 item of 10 (or 2 items, for a small catalog).
+  // Measured on the owner's home (336 skills, ~250 MCP tools): "what does" in a plain question brought up five long MCP tool texts under the old half-of-items bar.
+  const rare = new Set(q.filter((w) => w.length >= 4 && !STOP.has(w) && ((df.get(w) ?? n) * 10 < n || (df.get(w) ?? n) <= 2)));
   return list.map((item, i) => {
     const tf = new Map<string, number>();
     for (const w of docs[i]!) tf.set(w, (tf.get(w) ?? 0) + 1);

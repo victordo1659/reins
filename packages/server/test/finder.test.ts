@@ -205,6 +205,12 @@ describe('suggest', () => {
     expect(ids(suggest('please draw a chart', list, new Set()))).toEqual(['skill:chart']);
   });
 
+  it('function words and words in many items do not count: a plain question gets no hint (owner dogfood)', () => {
+    const long = (i: number) => one(`mcp:mcp__dv__t${i}`, `Actions on the project. Tells you what it does and what the server keeps in its media pool. ${i}`);
+    const list = [...filler(300), ...Array.from({ length: 40 }, (_, i) => long(i))];
+    expect(suggest('In one line: what does packages/server/src/mcp/pool.ts do?', list, new Set())).toEqual([]);
+  });
+
   it('a word that most items hold does not count toward the 2', () => {
     const list = [...filler(40), one('skill:fc', 'file code things')];   // "file" and "code" are in every item
     expect(suggest('please check this file code', list, new Set())).toEqual([]);
