@@ -235,7 +235,8 @@ export const callOf = (item: Item, input: Record<string, unknown>) => rowOf(item
  * (the bar `playbookFor` uses; a raw BM25 number means nothing across catalogs of other sizes). At most 5; none when nothing passes. `skip`: ids not to suggest again.
  */
 export function suggest(text: string, list: Item[], skip: ReadonlySet<string>): Item[] {
-  return scan(list, text, false, true)
+  // A path or a file name in the message names a file of the project, not an installed item (dogfood: "packages/server/src/mcp/pool.ts" matched a video tool's "media pool" and "server").
+  return scan(list, text.replace(/\S*[\\/]\S*|\S+\.[a-z0-9]{1,5}\b/gi, ' '), false, true)
     .filter((h) => (h.trigger || h.named || h.strong) && !skip.has(h.item.id))
     .sort(byRank).slice(0, SUGGEST_MAX).map((h) => h.item);
 }

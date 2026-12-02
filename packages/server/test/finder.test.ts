@@ -211,6 +211,13 @@ describe('suggest', () => {
     expect(suggest('In one line: what does packages/server/src/mcp/pool.ts do?', list, new Set())).toEqual([]);
   });
 
+  it('words inside a path or a file name are not message words', () => {
+    const list = [...filler(40), one('mcp:mcp__dv__media', 'Clips in the media pool kept by the render server.')];
+    expect(suggest('what does packages/server/src/mcp/pool.ts do?', list, new Set())).toEqual([]);
+    expect(suggest('explain server.ts and pool.go', list, new Set())).toEqual([]);
+    expect(ids(suggest('which server holds the media pool?', list, new Set()))).toEqual(['mcp:mcp__dv__media']);
+  });
+
   it('a word that most items hold does not count toward the 2', () => {
     const list = [...filler(40), one('skill:fc', 'file code things')];   // "file" and "code" are in every item
     expect(suggest('please check this file code', list, new Set())).toEqual([]);
