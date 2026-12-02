@@ -166,6 +166,8 @@ describe('the request', () => {
     expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
     expect(keys[1]).toBe(keys[0]);
     expect(keys[2]).not.toBe(keys[0]);
+    // ChatGPT picks the cache by the session-id header, so it carries the same key (Codex CLI does the same)
+    expect(a.requests.map((r) => r.headers['session-id'])).toEqual(keys);
   });
 });
 

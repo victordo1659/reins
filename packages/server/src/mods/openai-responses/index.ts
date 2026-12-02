@@ -91,7 +91,8 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
   if (!h.send) throw new Error('This host cannot send requests to a provider.');
   const res = await h.send(p, `${p.baseUrl.replace(/\/+$/, '')}/responses`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+    // `session-id` = the cache key: ChatGPT picks the cache by this header (Codex CLI sends it, codex-rs core/src/client.rs); the API ignores it.
+    headers: { 'content-type': 'application/json', accept: 'text/event-stream', 'session-id': cacheKey(req) },
     body: JSON.stringify(requestBody(req, p)),
     signal,
   }, 'chat');
