@@ -17,9 +17,9 @@ vi.setConfig({ testTimeout: 120_000 });
 
 const TURN = { text: 'REINS: done' };
 const TASKS = [1, 2, 3].map((i) => ({ name: `lib${i}`, prompt: `Build lib${i}.`, files: [`lib${i}/**`] }));
-/** The chat calls the agent's `reins_parallel` tool (slowly, so the test turns auto-approve on first); each task then answers its own prompt. `task` shapes those replies. */
+/** The chat loads the agent's `reins_parallel` tool and calls it through `reins_call` (slowly, so the test turns auto-approve on first); each task then answers its own prompt. `task` shapes those replies. */
 const CALL = (task: { hangMs?: number } = {}) => [
-  { ...TURN, on: 'build three libs', delayMs: 150, tools: [{ name: 'reins_parallel', input: { tasks: TASKS } }] },
+  { ...TURN, on: 'build three libs', delayMs: 150, tools: [{ name: 'reins_load', input: { id: 'tool:reins_parallel' } }, { name: 'reins_call', input: { id: 'tool:reins_parallel', input: { tasks: TASKS } } }] },
   ...TASKS.map((t) => ({ ...TURN, on: t.prompt, ...task })),
 ];
 const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();

@@ -1,4 +1,4 @@
-// W19: the agent sees which blocks a playbook can use. The line is built from the enabled block mods when a chat opens, after the guidance rules and before the playbooks line.
+// W26: the agent finds the blocks a playbook can use with reins_find (kind block); the system prompt no longer lists them, it only counts them.
 // Its own file: one server per file, so the bundled block mods are the ones registered.
 import { afterEach, describe, expect, it } from 'vitest';
 import { bootLoop, cleanup } from './http-helpers.js';
@@ -6,20 +6,19 @@ import { until } from './helpers.js';
 
 afterEach(cleanup);
 
-describe('the blocks line in the system prompt of a chat', () => {
-  it('lists the bundled block kinds with what they do, after the save rule and before the playbooks line', async () => {
-    const w = await bootLoop([{ text: 'ok' }]);
+describe('the blocks of a chat', () => {
+  it('are counted in the system prompt, not listed, and reins_find kind block lists the bundled block kinds', async () => {
+    const w = await bootLoop([{ tools: [{ name: 'reins_find', input: { query: '', kind: 'block' } }] }, { text: 'ok' }]);
     const id = await w.session();
     expect((await w.say(id, 'hello')).status).toBe(200);
-    await until(() => w.fake.requests.length > 0, 45_000);
+    await until(() => w.fake.requests.length > 1, 45_000);
     const system = JSON.stringify(w.fake.requests[0]!.body.system);
-    const at = system.indexOf('Blocks a playbook can use here:');
-    expect(at).toBeGreaterThan(system.indexOf('Offer to save a job as a playbook'));
-    expect(system).toContain('phase (A titled turn: the step every playbook is built from)');
-    expect(system).toContain('fork (Runs several branches at the same time');
-    expect(system).toMatch(/repeat \(/);
-    expect(system).not.toMatch(/Blocks a playbook can use here: [^"]*\bcond-/);   // condition mods are not listed
-    const playbooks = system.indexOf('Playbooks you can run here:');
-    if (playbooks >= 0) expect(at).toBeLessThan(playbooks);
+    expect(system).not.toContain('Blocks a playbook can use here:');
+    expect(system).toMatch(/\d+ blocks/);
+    const found = JSON.stringify(w.fake.requests[1]!.body.messages.at(-1));
+    expect(found).toContain('block:phase: A titled turn');
+    expect(found).toContain('block:fork:');
+    expect(found).toContain('block:repeat:');
+    expect(found).not.toContain('block:cond-');   // condition mods are not blocks
   }, 90_000);
 });
