@@ -245,13 +245,6 @@ export function createMcpPool(deps: PoolDeps) {
       await settle(mine, signal);
       return seen(mine);
     },
-    /** Waits for the folder's starts; Stop (the signal) ends the wait with what is ready. Never throws. */
-    async ready(cwd: string, signal: AbortSignal): Promise<{ tools: Offered[]; notes: string[] }> {
-      ensure(cwd, false);
-      await settle(inFolder(cwd), signal);
-      const { tools, notes } = seen(inFolder(cwd));
-      return { tools, notes };
-    },
     /** One tool call, as the model named it. Returns the text and the media; an error throws. */
     async call(cwd: string, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ text: string; media: Media[] }> {
       const s = inFolder(cwd).find((x) => x.state === 'ready' && x.offered.some((o) => o.name === name));

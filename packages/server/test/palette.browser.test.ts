@@ -27,13 +27,13 @@ describe.skipIf(skip)('the / and # popup (W23 4)', () => {
   it('lists groups, filters by prefix, picks a skill chip, opens the Marketplace and closes on Escape', async () => {
     const w = await browserLoop([
       { text: 'ONE' },   // the message with the skill chip
-      { tools: [{ name: 'reins_skill', input: { name: 'release-notes' } }], text: 'ONE' },   // a plain ask that fits: the model loads it
+      { tools: [{ name: 'reins_load', input: { id: 'skill:release-notes' } }], text: 'ONE' },   // a plain ask with the skill's trigger word: Reins suggests it, the model loads it
     ], {
       claudeSub: 'key',
       prep: (home) => {
         const dir = path.join(home, 'skills', 'release-notes');
         fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: release-notes\ndescription: Write release notes from the git log\n---\n\nRead the log, then write the notes.\n');
+        fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: release-notes\ndescription: Write release notes from the git log\ntriggers: [zorblax]\n---\n\nRead the log, then write the notes.\n');
       },
       server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog') },
     });
@@ -83,10 +83,11 @@ describe.skipIf(skip)('the / and # popup (W23 4)', () => {
     await page.getByText('Skill release-notes is attached to this message.').waitFor();
     await idle();
 
-    // a plain ask that fits: the fake model loads the skill, and the row says so
-    await box.fill('write release notes again');
+    // a plain ask with the trigger word: the chat shows what Reins suggested, then the fake model loads the skill and the row says so
+    await box.fill('zorblax the notes again');
     await box.press('Enter');
-    await page.locator('details.tool summary', { hasText: 'Load the skill release-notes' }).waitFor();
+    await page.getByText('Suggested: skill:release-notes.').waitFor();
+    await page.locator('details.tool summary', { hasText: 'Load skill:release-notes' }).waitFor();
     await idle();
 
     // /mods opens the Marketplace and posts nothing
