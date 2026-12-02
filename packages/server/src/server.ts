@@ -672,6 +672,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const tooWide = projectFolderWords(b.cwd, o.dir, o.userHome);
     if (tooWide) return fail(400, tooWide);
     for (const k of ['model', 'effort', 'title'] as const) if (b[k] !== undefined && !str(b[k])) return fail(400, `${k} must be a string.`);
+    if (b.autoApprove !== undefined && typeof b.autoApprove !== 'boolean') return fail(400, 'autoApprove must be a boolean.');
     if (b.sameAsLast === true && b.model === undefined) {
       const here = folderKey(b.cwd);
       const last = o.store.listSessions().filter((x) => x.engine === provider.id && folderKey(x.cwd) === here).sort((x, y) => y.updatedAt - x.updatedAt)[0];
@@ -683,7 +684,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       model: str(b.model) ? b.model : provider.defaultModel,
       effort: str(b.effort) ? b.effort : provider.defaultEffort, ...(str(b.title) ? { title: b.title } : {}),
     });
-    const s = openSession(deps, row, true);
+    if (b.autoApprove === true) o.store.updateSession(row.id, { autoApprove: true });
+    const s = openSession(deps, o.store.getSession(row.id)!, true);
     sessions.set(row.id, s);
     memory?.warm(row.cwd);
     mcp.open(row.cwd);
