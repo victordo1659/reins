@@ -430,11 +430,13 @@ A `command` mod lists the `/` commands of the chat box. Each is one of two thing
 
 A `skill-source` mod says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). No other forms. Remove a source mod to stop looking there.
 
+The agent finds skills, playbooks, MCP tools and blocks with `reins_find`, and Reins suggests the ones that fit each message you send. `triggers` helps it: a list of 1 to 20 short words or phrases, each one line of at most 40 characters. When a trigger stands in your message as whole words, in order, that item is suggested. A `SKILL.md` lists them in its front matter (`triggers: [pdf, acrobat]`). A `template` mod and an `mcp-server` mod list them in the manifest (`"triggers": ["pdf"]`); a server's triggers go to each of its tools. A bad list is dropped from a skill (the skill still loads) and refused in a mod manifest. With none, only the name and description words count.
+
 ## MCP servers and hooks (mcp-server, hook and mcp-source mods)
 
 These kinds are data (no `main`), but they run a command, so they need trust like a code mod. Reins hashes the whole mod folder, shows the command lines and variable names (never values), and runs nothing until you trust that hash. A changed file asks again. The folder is copied to `<home>/mod-cache/<hash>`; `{dir}` in a hook command is that copy. Reins ships none of them.
 
-An `mcp-server` mod names one `command`, run in the project folder with the user's environment (no keys) plus `env` (plain values only; one that looks like a key is refused). `keys` is a list of `{ "env": "NAME" }`: each value is kept in the key store as `<id>:<NAME>` and put in that variable for the server. `timeout` (seconds) and `tools` (the only tools to offer) are optional; with none, there is no timer and every tool is offered. `url` is refused: HTTP servers come in a later wave.
+An `mcp-server` mod names one `command`, run in the project folder with the user's environment (no keys) plus `env` (plain values only; one that looks like a key is refused). `keys` is a list of `{ "env": "NAME" }`: each value is kept in the key store as `<id>:<NAME>` and put in that variable for the server. `timeout` (seconds, for the start and for each call), `tools` (the only tools to offer) and `triggers` are optional; with no `timeout`, a start that does not answer in 60 seconds fails with words, a call has no timer, and with no `tools` every tool is offered. `url` is refused: HTTP servers come in a later wave.
 
 ```json
 { "reins": 1, "id": "github", "kind": "mcp-server", "version": "1.0.0", "label": "GitHub", "order": 10,

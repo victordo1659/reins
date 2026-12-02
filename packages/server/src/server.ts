@@ -45,7 +45,7 @@ import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { AGENT_TOOL_SPECS, TEMPLATE_NAME, blocksLine, stepsIn, type Playbook } from './agent-tools.js';
+import { AGENT_TOOL_SPECS, TEMPLATE_NAME, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
@@ -371,6 +371,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // the saved ones, `<mod id>:<VARIABLE>`; its children get `children` (no key, no REINS_* var) plus what the mod names.
   const mcpPool = createMcpPool({ env: children, key: (id, name) => readSecrets(o.dir).get(`${id}:${name}`), redact, putMedia: (buf, name) => putMedia(o.dir, Readable.from([buf]), name, redact) });
   const labelOf = (m: LoadedMod, raw: Record<string, unknown>) => (typeof raw.label === 'string' ? raw.label : m.id);
+  /** The `triggers` of a data mod's manifest (`validate` keeps them to 1 to 20 short lines); none when absent. */
+  const triggersOf = (raw: Record<string, unknown>) => (Array.isArray(raw.triggers) ? { triggers: raw.triggers.filter((w): w is string => typeof w === 'string') } : {});
   const mcpServers = (): McpServer[] => mods.registry.ids('mcp-server').flatMap((id) => {
     const m = mods.registry.get<LoadedMod>('mcp-server', id);
     const raw = isObject(m?.manifest) ? m.manifest : undefined;
@@ -381,6 +383,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       ...(Array.isArray(raw.keys) ? { keys: raw.keys.flatMap((k) => (isObject(k) && typeof k.env === 'string' ? [k.env] : [])) } : {}),
       ...(typeof raw.timeout === 'number' ? { timeout: raw.timeout } : {}),
       ...(Array.isArray(raw.tools) ? { tools: raw.tools.filter((t): t is string => typeof t === 'string') } : {}),
+      ...triggersOf(raw),
     }];
   });
   // The state words of a row (`ModEnv.status`): a server from the pool, a hook by its count. Any other mod has none.
@@ -403,7 +406,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const mcpFolders = new Set<string>();
   const mcp: NonNullable<SessionDeps['mcp']> = {
     open: (cwd) => { mcpFolders.add(cwd); mcpPool.open(cwd); },
-    ready: (cwd, signal) => { mcpFolders.add(cwd); return mcpPool.ready(cwd, signal); },
+    tools: (cwd) => { mcpFolders.add(cwd); return mcpPool.tools(cwd); },
+    one: (cwd, serverId, signal) => { mcpFolders.add(cwd); return mcpPool.one(cwd, serverId, signal); },
     starting: (cwd) => mcpPool.starting(cwd),
     call: (cwd, name, input, signal) => mcpPool.call(cwd, name, input, signal),
     release: async () => {
@@ -573,16 +577,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     phase: (rid) => runById(rid)?.phase,
     guidance: (provider) => {
       const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
-      const text = man ? guidanceOf(mods, man.protocol) : undefined;
-      // The block kinds a playbook can use, from the enabled block mods (data, so a custom block mod appears); after the rules, before the playbooks line. Condition mods are not listed.
-      const blocks = blocksLine(mods.registry.list<LoadedMod>('block').map((m) => { const mf = m.manifest as { description?: string; view?: { kind?: string } }; return { kind: mf.view?.kind ?? m.id, ...(mf.description ? { description: mf.description } : {}) }; }));
-      return text && blocks ? `${text}\n\n${blocks}` : text;
+      return man ? guidanceOf(mods, man.protocol) : undefined;
     },
+    mcpCount: () => mcpServers().length,
+    // The enabled block mods (data, so a custom block mod appears); the loader's block items and the counts line read them. Condition mods are not listed.
+    blocks: () => mods.registry.list<LoadedMod>('block').map((m) => { const mf = m.manifest as { label?: string; description?: string; view?: { kind?: string } }; return { id: mf.view?.kind ?? m.id, label: mf.label ?? m.id, description: mf.description ?? '' }; }),
     templates: () => listTemplates(mods).map((t): Playbook => {
       const text = templateText(mods, t.id);
       const usd = 'text' in text ? usdIn(text.text) : undefined;
       const purpose = t.description.replace(/\s+/g, ' ').trim().slice(0, 160);
-      return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}) };
+      const raw = mods.registry.get<LoadedMod>('template', t.id)?.manifest;
+      return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}), ...(isObject(raw) ? triggersOf(raw) : {}) };
     }),
     templateText: (tid) => templateText(mods, tid),
     skills: (cwd) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }),
@@ -1040,7 +1045,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return ok({ workflows: [...list(path.join(cwd, '.reins', 'workflows'), 'project'), ...list(path.join(o.dir, 'workflows'), 'user')] });
   }
 
-  /** The skills the agent reads in this folder, as the chat's skills line and `reins_skill` see them (a Browse one and a shadowed one are not). */
+  /** The skills the agent reads in this folder, as the chat's counts line and `reins_find` see them (a Browse one and a shadowed one are not). */
   const skillsFor = (cwd: string) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }).filter((s) => s.read && !s.shadowedBy && !s.problem);
   const skillNames = (cwd: string) => new Set(skillsFor(cwd).map((s) => s.name));
   /** The / and # items of a folder (W23 3.2): command mods, its saved playbooks, the templates, its skills, the tags. */

@@ -551,6 +551,9 @@ registerKind({
 });
 // W5: data-only kinds. A `check` mod says how to find a project's test command; a `template` mod is a playbook text a new chat can start from.
 const oneLine = (v: unknown, max: number): v is string => isStr(v) && v.length <= max && !hasHiddenChars(v);
+/** W26 3.7: the words in a message that bring the item up. Same bounds as a skill's front matter `triggers`. Returns the problem, or undefined. */
+const triggersProblem = (v: unknown): string | undefined =>
+  v === undefined || (Array.isArray(v) && v.length >= 1 && v.length <= 20 && v.every((w) => oneLine(w, 40))) ? undefined : '`triggers` must be a list of 1 to 20 one-line words of at most 40 characters.';
 const DOT_PATH = /^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$/;
 const TEMPLATE_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.reins\.md$/;
 /** A path inside the project: not absolute, no drive, no `..` part. (`check.ts` confines it again when it reads.) */
@@ -595,6 +598,8 @@ registerKind({
     if (!oneLine(raw.label, 100)) bad('`label` must be one line of 1 to 100 characters.');
     if (!oneLine(raw.description, 300)) bad('`description` must be one line of 1 to 300 characters.');
     if (raw.needs !== undefined && raw.needs !== 'check') bad('`needs` can only be "check".');
+    const tp = triggersProblem(raw.triggers);
+    if (tp) bad(tp);
     return out;
   },
 });
@@ -744,6 +749,8 @@ registerKind({
     }
     if (secondsProblem(raw.timeout)) bad('`timeout` must be a number of seconds above 0.');
     if (raw.tools !== undefined && !(Array.isArray(raw.tools) && raw.tools.every((t) => oneLine(t, 200)))) bad('`tools` must be a list of tool names.');
+    const tp = triggersProblem(raw.triggers);
+    if (tp) bad(tp);
     return out;
   },
 });

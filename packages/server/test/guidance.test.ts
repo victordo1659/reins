@@ -141,7 +141,7 @@ describe('the shipped work rules', () => {
     const man = JSON.parse(fs.readFileSync(path.join(dir, 'guidance-claude-code', 'mod.json'), 'utf8')) as Record<string, unknown>;
     expect(man.protocol).toBeUndefined();
     const m = await open();
-    expect(guidanceOf(m, 'anthropic-messages')).toContain('reins_find_playbook');
+    expect(guidanceOf(m, 'anthropic-messages')).toContain('reins_find');
   });
 });
 
@@ -190,14 +190,17 @@ describe('W15 guidance words', () => {
     expect(t).not.toContain('and at once');
   });
 
-  it('20-playbook.md points at reins_find_playbook', () => {
-    expect(read('guidance-claude-code/20-playbook.md')).toContain('reins_find_playbook');
+  it('20-playbook.md points at the loader', () => {
+    const t = read('guidance-claude-code/20-playbook.md');
+    for (const n of ['reins_find', 'reins_load', 'reins_call']) expect(t, n).toContain(n);
+    expect(t).not.toContain('reins_find_playbook');
   });
 
   it('the guidance names every always-loaded tool, the fallback when a tool is deferred', async () => {
     const m = await open();
     const text = guidanceOf(m, PROTOCOL) ?? '';
-    for (const n of ['reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory', 'reins_find_playbook']) expect(text, n).toContain(n);
+    for (const n of ['reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']) expect(text, n).toContain(n);
+    expect(text).not.toMatch(/reins_find_playbook|reins_skill|playbooks line/);
     const knowl = read('memory-knowl/guidance.md');
     expect(knowl).toContain('knowl_query');
     expect(knowl).toContain('knowl_store');
