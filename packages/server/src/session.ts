@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   Run, parseWorkflow, receipt, showText, validate,
-  type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type Policy,
+  type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type Policy,
   type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
@@ -24,12 +24,14 @@ import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
-  AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, costLine, findPlaybooks, notSavedWords, playbookFile, playbookFor, playbookLookup, playbooksLine, saveCheck, skillListWords, skillsLine, unknownSkillWords, usableSkills, type Playbook,
+  AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
+  capWords as moneyWords, checkTasks, contextOf, costLine, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
 } from './agent-tools.js';
+import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, suggest, suggestNote, type FindCtx, type Item } from './finder.js';
+import { TOOLS } from './loop/tools.js';
 import { readSkill, type Skill } from './skills.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
-import type { createMcpPool } from './mcp/pool.js';
+import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
 import type { EngineHost, HostConfig } from './mods/types.js';
 import type { AutoLane } from './growth-types.js';
@@ -93,8 +95,8 @@ export interface SessionDeps {
   agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
   /** Memory (W3). None: no memory. */
   memory?: SessionMemory;
-  /** W24 MCP servers: the pool's members a chat uses (the server starts the pool, keys it and syncs it with the mods). `release(cwd)` is told when a chat closes (the server stops the folder's servers only when no chat is left in it). None: no MCP tools. */
-  mcp?: Pick<ReturnType<typeof createMcpPool>, 'open' | 'ready' | 'starting' | 'call' | 'release'>;
+  /** W24 MCP servers: the pool's members a chat uses (the server starts the pool, keys it and syncs it with the mods). `tools` and `one` are the loader's reads (W26: no turn waits for a server); `release(cwd)` is told when a chat closes (the server stops the folder's servers only when no chat is left in it). None: no MCP tools. */
+  mcp?: Pick<ReturnType<typeof createMcpPool>, 'open' | 'starting' | 'tools' | 'one' | 'call' | 'release'>;
   /** W24 hooks: the enabled, trusted hooks in order (mod `order`, then list order), read at each use so a reload counts. None: no hooks. */
   hooks?: () => Hook[];
   /** W6 automatic memory: told when a job ends; nothing awaits it. None: no automatic memory. */
@@ -115,7 +117,7 @@ export interface SessionDeps {
   toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
   /** W12: whether `provider`'s model (none: its default) has a price Reins can hold a limit with. None: not priced, so the chat limit is held between replies only. */
   priced?: (provider: string, name: string | undefined) => boolean;
-  /** W13: the agent's three tools (reins_parallel, reins_run_playbook, reins_save_playbook): what a chat needs of the server. None: the agent has no tools and no guidance. */
+  /** W13: the agent's tools (the loader, and through it reins_parallel, reins_run_playbook, reins_save_playbook): what a chat needs of the server. None: the agent has no tools and no guidance. */
   agentTools?: {
     /** The git project `cwd` is in, or undefined (not a git project, or one Reins will not run in). */
     repoOf(cwd: string): Promise<string | undefined>;
@@ -132,8 +134,12 @@ export interface SessionDeps {
     writeWorkflow(cwd: string, file: string, text: string): { status: number; body: unknown };
     /** W20: a draft of this chat's job as a playbook (the user's own Save path), for reins_suggest_playbook. None: the tool says it cannot. */
     suggest?(cwd: string, sessionId: string, upTo: number, name?: string): Promise<{ id: string; title: string } | { error: string }>;
-    /** W23: every skill found for this folder (`findSkills`), read on each call. None: the chat has no skills, no skills line and no reins_skill. */
+    /** W23: every skill found for this folder (`findSkills`), read on each call. None: the chat has no skills for the loader to find. */
     skills?: AgentSkills;
+    /** W26: how many MCP servers are on. The counts line says servers, not tools: the tools are known only when the servers are up. */
+    mcpCount(): number;
+    /** W26: the enabled block mods, for the loader (what a playbook can use). */
+    blocks(): Array<{ id: string; label: string; description: string }>;
   };
   /** W17: the data-driven work rules for `provider`'s engine, or none. Passed to every open (chat, parallel task, subagent). */
   workRules?: (provider: string) => string | undefined;
@@ -350,8 +356,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
   /** What the engine calls at its tool checkpoints: a reason blocks the call (before) or is added to the result (after). */
   const hookMembers = (): Pick<Parameters<MakeEngine>[0], 'preTool' | 'postTool'> => (deps.hooks ? {
-    preTool: async (tool, input, _id, signal) => (await hookRun('PreToolUse', { tool, input }, signal))?.block,
-    postTool: async (tool, input, output, signal) => {
+    // A tool called through reins_call is the inner tool to a hook (the one unwrap), so a matcher like `mcp__x__.*` still fires.
+    preTool: async (outer, args, _id, signal) => {
+      const { name: tool, input } = innerOf(outer, args);
+      return (await hookRun('PreToolUse', { tool, input }, signal))?.block;
+    },
+    postTool: async (outer, args, output, signal) => {
+      const { name: tool, input } = innerOf(outer, args);
       const a = await hookRun('PostToolUse', { tool, input, output }, signal);
       const words = a?.block ?? a?.context;
       return words ? tag(a!.by ?? '', words) : undefined;
@@ -457,35 +468,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
-      ...(deps.memory || deps.mcp ? { hostConfig: hostTools } : {}),
+      ...(deps.memory ? { hostConfig: hostTools } : {}),
       ...hookMembers(),
     }));
   };
   // The backend tools the loop gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
   let hosted = new Set<string>();
-  // The MCP servers' tools of the same config: asked like any tool that acts (`agentApprove`), called through the pool (`callMcp`). Never filled from a name prefix.
-  let mcpTools = new Set<string>();
-  /** The tools the loop gets from the host at each turn: the memory backend's, then the MCP servers'. Each side has its own catch, so one that fails never drops the other. */
+  /** The tools the loop gets from the host at each turn: the memory backend's only (W26: an MCP tool is found with reins_find and called with reins_call). */
   async function hostTools(host: string): Promise<HostConfig | undefined> {
     let cfg: HostConfig | undefined;
-    if (deps.memory) {
-      try { cfg = await deps.memory.hostConfig(host, cwd); } catch { /* the memory side is down: the MCP tools still go */ }
-      hosted = new Set((cfg?.tools ?? []).map((t) => t.name));
-    }
-    let mcp: Awaited<ReturnType<NonNullable<SessionDeps['mcp']>['ready']>>['tools'] = [];
-    if (deps.mcp) {
-      try {
-        // A Stop ends this wait with the servers that are ready; the notes (a missing key, a failed start) go in the chat at each turn.
-        const found = await stoppable((signal) => {
-          for (const label of deps.mcp!.starting(cwd)) log('note', { text: `Waiting for MCP server ${label} to start.` }, runId);
-          return deps.mcp!.ready(cwd, signal);
-        });
-        for (const text of found.notes) log('note', { text }, runId);
-        mcp = found.tools;
-      } catch { /* the MCP side is down: the memory tools still go */ }
-      mcpTools = new Set(mcp.map((t) => t.name));
-    }
-    return mcp.length ? { ...cfg, tools: [...(cfg?.tools ?? []), ...mcp.map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema }))] } : cfg;
+    try { cfg = await deps.memory!.hostConfig(host, cwd); } catch { /* the memory side is down: the chat goes on without its tools */ }
+    hosted = new Set((cfg?.tools ?? []).map((t) => t.name));
+    return cfg;
   }
 
   function retire(s: EngineSession) {
@@ -727,16 +721,19 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const startAnswer = hookRun('SessionStart', { source: engineStarted ? 'resume' : 'startup' });
     engineStarted = true;
     const startText = startAnswer ? (await startAnswer).context : undefined;
-    const guidance = [tools ? [tools.guidance(store.getSession(id)!.engine), playbooksLine(tools.templates(), tools.workflows(cwd), chatLeft(), !!deps.safety?.check(cwd))].filter(Boolean).join('\n\n') : '', startText].filter(Boolean).join('\n\n');
+    const guidance = [tools?.guidance(store.getSession(id)!.engine), startText].filter(Boolean).join('\n\n');
     // The memory files (W14): a chat and a task read them once, here; a task never moves old preferences and has no tool.
     const files = deps.memoryFiles;
     const fenced = !!deps.parallel?.fenced(id);
     const moved = files && !fenced ? await files.move(cwd).catch(() => undefined) : undefined;
     const block = files?.block(cwd);
-    // The skills (W23): the line is taken once here, like the guidance; a user-only skill alone gives no line but still the tool (it loads by name).
-    const skills = tools?.skills ? usableSkills(tools.skills(cwd)) : [];
-    const skillLine = skillsLine(skills);
-    const agentSpecs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : t.name === 'reins_suggest_playbook' ? !!tools?.suggest : t.name === 'reins_skill' ? skills.length > 0 : !!tools));
+    // The chat's tools (W26): the loader and the memory tool go in the tool list; the rest are loadable (`reins_find`). The counts line says what is installed, once, here,
+    // in the slot the skills line had, so a memory save does not re-cache it and the tool list never changes.
+    const specs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : t.name === 'reins_suggest_playbook' ? !!tools?.suggest : !!tools));
+    const agentSpecs = specs.filter((t) => FIXED_TOOLS.has(t.name));
+    loadable = specs.filter((t) => !FIXED_TOOLS.has(t.name));
+    offered = new Set(agentSpecs.map((t) => t.name));
+    const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpCount() }) : '';
     // The work rules go to every open (a task needs them even without the agent tools); an engine with its own prompt ignores them.
     const workRules = deps.workRules?.(store.getSession(id)!.engine);
     if (moved) log('note', { text: moved });
@@ -745,10 +742,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       cwd, ...(sid ? { sessionId: sid } : {}),
       ...(guidance ? { guidance } : {}),
       ...(workRules ? { workRules } : {}),
-      ...(skillLine ? { skills: skillLine } : {}),
+      ...(counts ? { skills: counts } : {}),
       ...(block?.text ? { memory: block.text } : {}),
-      // A chat's own tools: reins_memory only with the memory files, the other four only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
-      ...(tools || (!fenced && (files || deps.memory || deps.mcp)) ? { onAgentTool: agentCall } : {}),
+      // A chat's own tools: reins_memory only with the memory files, the loader only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
+      ...(tools || (!fenced && (files || deps.memory)) ? { onAgentTool: agentCall } : {}),
       ...(agentSpecs.length ? { agentTools: agentSpecs } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
@@ -960,6 +957,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   const compactCall = (s: EngineSession) => s.compact!();
   const givenPlaybooks = new Set<string>();
+  // The loader's memory of this chat (W26). ponytail: kept for the life of this session object, not rebuilt from the log; a reopen of the chat after a restart may mark, suggest or ask to load an item once more.
+  const loaded = new Set<string>();
+  const suggested = new Set<string>();
+  /** The message that starts this plain turn was written by Reins, not the user: no suggestions on it. */
+  let reinsWrote = false;
   /** The skills the user attached to the message that starts the next plain turn; taken by that turn (`turnWithAutoCompress`). */
   let attach: Skill[] = [];
 
@@ -1023,11 +1025,23 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       sent = m;
     }
     // A saved playbook that fits the message comes with it, once per chat (plain chat only: a run has its own prompt).
-    const fit = !run && deps.agentTools && !deps.parallel?.fenced(id) ? playbookFor(text, deps.agentTools.workflows(cwd), givenPlaybooks) : undefined;
+    const plainTools = !run && deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
+    const fit = plainTools ? playbookFor(text, plainTools.workflows(cwd), givenPlaybooks) : undefined;
     if (fit) {
       givenPlaybooks.add(fit.id);
       sent = `${fit.note}\n\n---\n\n${sent}`;
       log('note', { text: `Saved playbook ${fit.id} fits this message: its steps were sent with it.` }, runId);
+    }
+    // The installed items that fit the user's own words (W26), with the search of reins_find: a note in front of this message, never in the system block. Not for a message
+    // Reins wrote, and never for an item that is loaded, attached, given above or already suggested (the note stays in the history, so saying it again only costs tokens).
+    if (plainTools && !reinsWrote) {
+      const skip = new Set([...loaded, ...suggested, ...attach.map((k) => `skill:${k.name}`), ...[...givenPlaybooks].map((p) => `playbook:${p}`)]);
+      const hits = suggest(text, items(findCtx()), skip);
+      if (hits.length) {
+        for (const h of hits) suggested.add(h.id);
+        sent = `${hintOf(hits)}\n\n---\n\n${sent}`;
+        log('note', { text: suggestNote(hits) }, runId);
+      }
     }
     // The skills the user attached come with the message, at the same spot: each one's text, its folder and its file list.
     if (!run && attach.length) {
@@ -1492,6 +1506,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
   function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = []): Ack {
+    reinsWrote = by === 'reins';
     begin();
     log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}) });
     start(async () => {
@@ -1536,7 +1551,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const notes = () => { for (const s of picked) log('note', { text: `Skill ${s.name} is attached to this message.` }, runId); };
       if (busy) {
         // A steer is plain text for the agent: one line per skill tells it to load the skill itself (the body never goes into the card row).
-        route(`${picked.map((s) => `Load the skill ${s.name} with reins_skill now and follow it.\n\n`).join('')}${text}`, 'steer', media);
+        route(`${picked.map((s) => `Load skill:${s.name} with reins_load now and follow it.\n\n`).join('')}${text}`, 'steer', media);
         notes();
         return OK;
       }
@@ -1642,32 +1657,35 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** The yes for one of the agent's tools: a parallel run's fence says no; the chat's own fence (reins ask --yes) says yes, as auto-approve does (parallel tasks are always fenced, a playbook runs in this fenced chat, a save writes inside the folder); auto-approve says yes at once (no card, no question row); else one tool question. A yes is good for one call. */
   async function agentApprove(r: ToolRequest): Promise<Decision> {
-    const agent = r.agent!;
+    // The one unwrap (W26): the card, the cost words, the `--yes` deny and the yes all act on the tool inside reins_call. A refusal of reins_call (not loaded, a fixed tool) opens no card.
+    const inner = unwrap(r.agent!, r.input);
+    const refused = inner !== undefined && 'refuse' in inner;
+    const req: ToolRequest = inner !== undefined && 'name' in inner ? { ...r, tool: inner.name, input: inner.input, agent: inner.name } : r;
+    const agent = req.agent!;
     if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_AGENT.slice(2) };
     // An MCP tool can do what a shell can, and `--yes` allows only a short list: it is refused there. Otherwise it asks like any tool that acts (the code below).
-    if (ownFence && mcpTools.has(agent)) return { behavior: 'deny', message: DENY_CHAT.slice(2) };
-    // A memory save never asks: it changes only the two memory files, the guards run in code, and the row it logs shows what it did. A playbook lookup only reads, so it never asks either.
-    if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && agent !== 'reins_suggest_playbook' && agent !== 'reins_skill' && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
-      const cost = costWords(agent, r.input);
+    if (ownFence && isMcp(agent)) return { behavior: 'deny', message: DENY_CHAT.slice(2) };
+    // A tool that only reads (`readOnly` on its spec: the loader, a memory save, a playbook suggestion) never asks: a memory save changes only the two memory files, the guards run in code, and the row it logs shows what it did.
+    if (!refused && !AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
+      const cost = costWords(agent, req.input);
       const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
-      const d = await askTool({ ...io, words }, r);
+      const d = await askTool({ ...io, words }, req);
       if (d.behavior !== 'allow') return d;
     }
-    approved.add(agent);
+    approved.add(refused ? r.agent! : agent);
     return { behavior: 'allow' };
   }
 
   /** The agent's tool call. It runs only after a yes for that tool, and uses the yes up. Every refusal is plain words the agent reads and falls back on. */
-  async function agentCall(name: string, args: unknown): Promise<string | { text: string; media: Media[] }> {
+  async function agentCall(outer: string, outerArgs: unknown): Promise<string | { text: string; media: Media[] }> {
+    const un = unwrap(outer, outerArgs);
+    if (un !== undefined && 'refuse' in un) return approved.delete(outer) ? un.refuse : NOT_APPROVED_WORDS;
+    const { name, input: args } = un ?? { name: outer, input: outerArgs };
     if (!approved.delete(name)) return NOT_APPROVED_WORDS;
     if (name === 'reins_memory') return callMemory(args);   // before the busy check: a playbook run holding the chat does not refuse it
     if (hosted.has(name)) return callBackend(name, args);   // the memory backend's tool: same, it never touches the chat
-    if (mcpTools.has(name)) return callMcp(name, args);   // an MCP server's tool: same, before the busy check
-    if (name === 'reins_find_playbook') {   // before the busy check too: it only reads
-      const q = (args as { query?: unknown } | null)?.query;
-      return findPlaybooks(typeof q === 'string' ? q : '', { ...playbooks(), chatLeft: chatLeft(), hasCheck: !!deps.safety?.check(cwd) });
-    }
-    if (name === 'reins_skill') return callSkill(args);   // before the busy check too: it only reads
+    if (isMcp(name)) return callMcp(name, args);   // an MCP server's tool: same, before the busy check
+    if (name === 'reins_find' || name === 'reins_load') return stoppable((signal) => callLoader(name, args, signal));   // before the busy check too: it only reads
     if (run) return BUSY_CHAT_WORDS;
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     try {
@@ -1698,20 +1716,72 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const files = new Set(job.filter((r) => r.type === 'agent_edit').map((r) => (r.data as { file?: unknown }).file)).size;
     if (calls < BIG_CALLS || files < BIG_FILES) return [];
     bigNotedAt = rows[start]!.seq;
-    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files so far. If the user does this kind of job again and its steps fit the blocks in your instructions, call reins_suggest_playbook as your last step. If not, carry on and ignore this note.`];
+    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files so far. If the user does this kind of job again and its steps fit the blocks (find them with reins_find, kind block), load tool:reins_suggest_playbook with reins_load, then call it with reins_call as your last step. If not, carry on and ignore this note.`];
   }
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */
   const skillText = (skill: Skill, file?: string) =>
     readSkill(skill, file, { redact: (t, max) => { const r = redactText(t); return max === undefined ? r : r.slice(0, max); } });
 
-  /** reins_skill: no name lists the skills, a name loads one (and `file` one file of it). It only reads. */
-  async function callSkill(args: unknown): Promise<string> {
-    const a = (args && typeof args === 'object' ? args : {}) as { name?: unknown; file?: unknown };
-    const all = deps.agentTools?.skills?.(cwd) ?? [];
-    if (typeof a.name !== 'string' || a.name === '') return skillListWords(all);
-    const skill = usableSkills(all).find((s) => s.name === a.name);
-    return skill ? (await skillText(skill, typeof a.file === 'string' ? a.file : undefined)).text : unknownSkillWords(a.name);
+  // The loader (W26): what a chat can find, read from the registry data through `FindCtx`, built on each call. `loadable`: the Reins tools this chat may load (set at open).
+  let loadable: AgentToolSpec[] = [];
+  /** The names of the tools in the tool list of this chat (set at open): the loader and the memory tool. */
+  let offered = new Set<string>();
+  const NO_MCP: Seen = { tools: [], notes: [], starting: [] };
+  const findCtx = (signal: AbortSignal = new AbortController().signal): FindCtx => {
+    const skills = () => usableSkills(deps.agentTools?.skills?.(cwd) ?? []);
+    const left = chatLeft();
+    return {
+      skills,
+      readSkill: async (name, file) => {
+        const r = await skillText(skills().find((s) => s.name === name)!, file);
+        if (r.error) throw new Refuse(r.text);
+        return r.text;
+      },
+      playbooks: () => (deps.agentTools ? [...deps.agentTools.workflows(cwd), ...deps.agentTools.templates()] : []),
+      check: { ...(left !== undefined ? { chatLeft: left } : {}), hasCheck: !!deps.safety?.check(cwd) },
+      blocks: () => deps.agentTools?.blocks() ?? [],
+      specs: () => loadable,
+      mcp: { tools: () => deps.mcp?.tools(cwd) ?? NO_MCP, one: async (serverId, sig) => (deps.mcp ? deps.mcp.one(cwd, serverId, sig) : NO_MCP) },
+      loaded, signal,
+      note: (text) => log('note', { text }, runId),
+    };
+  };
+  /** An MCP tool of a server that is up now, by its name. */
+  const isMcp = (name: string) => !!deps.mcp?.tools(cwd).tools.some((t) => t.name === name);
+
+  type Inner = { name: string; input: unknown } | { refuse: string };
+  /**
+   * `reins_call { id, input }` as the tool it stands for, or the words that refuse it; undefined for any other call. The one place that knows the proxy: the hooks, the card,
+   * the `--yes` deny, the cost words and the call itself all read the inner tool. A fixed tool or a memory backend tool named in the id runs as itself (models wrap them by habit);
+   * a loop tool is always loaded; anything else must have been loaded in this chat, and a skill or a block is read, not called.
+   */
+  function unwrap(name: string, args: unknown): Inner | undefined {
+    if (name !== 'reins_call') return undefined;
+    const a = (args && typeof args === 'object' ? args : {}) as { id?: unknown; input?: unknown };
+    const id = typeof a.id === 'string' ? a.id.trim() : '';
+    const input = a.input && typeof a.input === 'object' && !Array.isArray(a.input) ? a.input as Record<string, unknown> : {};
+    const bare = id.replace(/^tool:/, '');
+    if (bare !== name && (offered.has(bare) || hosted.has(bare))) return { name: bare, input };
+    if (bare === name || TOOLS.some((t) => t.name === bare)) return { refuse: `${bare} is always loaded; call ${bare} directly.` };
+    const hit = [...loaded].find((x) => x === id) ?? [...loaded].find((x) => x.slice(x.indexOf(':') + 1) === id);
+    if (!hit) return { refuse: `Load ${id} with reins_load first.` };
+    const at = hit.indexOf(':');
+    const item: Item = { id: hit, kind: hit.slice(0, at), name: hit.slice(at + 1), line: '', words: '' };
+    return callOf(item, input) ?? { refuse: `${hit} is read, not called. Read it with reins_load.` };
+  }
+  /** The tool a call really is (for the hooks): the inner one for reins_call, else the call itself. */
+  const innerOf = (name: string, args: unknown): { name: string; input: unknown } => {
+    const u = unwrap(name, args);
+    return u !== undefined && 'name' in u ? u : { name, input: args };
+  };
+
+  /** reins_find and reins_load: the table of kinds answers both (`finder.ts`); a find never waits, a load of an MCP tool waits for its own server only (a Stop ends it). */
+  async function callLoader(name: string, args: unknown, signal: AbortSignal): Promise<string> {
+    const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+    const text = (k: string) => (typeof a[k] === 'string' ? a[k] as string : undefined);
+    const ctx = findCtx(signal);
+    return name === 'reins_find' ? find(ctx, text('query') ?? '', text('kind')) : (await loadItem(ctx, text('id') ?? '', text('file'))).text;
   }
 
   /** reins_suggest_playbook: once per chat, a draft of this chat's job through the user's own Save path; its row is the Accept / No card. */

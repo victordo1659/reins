@@ -169,7 +169,7 @@ describe('the agent tools', () => {
     expect(w.store.listParallel()).toEqual([]);
   });
 
-  it('5: a cap with no room or an unknown spend refuses; a playbook over the money left is not listed and is refused', async () => {
+  it('5: a cap with no room or an unknown spend refuses; a playbook over the money left is refused', async () => {
     let release = () => {};
     const gate = new Promise<void>((r) => { release = r; });
     let reached = false;
@@ -189,11 +189,10 @@ describe('the agent tools', () => {
     const files = { '.reins/workflows/big.reins.md': PLAY(6), '.reins/workflows/small.reins.md': PLAY(1) };
     const pb = await world([[turn(step('reins_run_playbook', { name: 'big' }))]], { auto: true, cap: 2, files });
     await pb.say('go');
-    const text = pb.engines[0]!.opens[0]!.guidance!;
-    const line = text.slice(text.indexOf('Playbooks you can run here:'));
-    expect(line).toContain('Playbooks you can run here:');
-    expect(line).toContain('small');
-    expect(line).not.toContain('big');
+    const opened = pb.engines[0]!.opens[0]!;
+    expect(opened.skills).toMatch(/^Installed here: .*\d+ playbooks/);   // the prompt holds a count, never a playbook name
+    expect(opened.skills).not.toContain('small');
+    expect(opened.guidance ?? '').not.toContain('Playbooks you can run here');
     expect(pb.words()).toEqual([expect.stringMatching(/spending limit has \$2 left, and this needs up to \$6/)]);
     expect(pb.rows('message').filter((r) => (r.data as { template?: string }).template !== undefined)).toEqual([]);
   });
@@ -235,6 +234,7 @@ describe('the agent tools', () => {
       repoOf: async (c) => c, preview: async () => ({ status: 200, body: { dirty: [] } }),
       start: async () => ({ status: 409, body: { error: 'The working tree is not clean; commit or stash first:\n M a.txt' } }),
       stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
+      mcpCount: () => 0, blocks: () => [],
     };
     const s = openSession({
       store, dir: tmpDir(), agentTools,
@@ -282,7 +282,7 @@ describe('the agent tools', () => {
     await until(() => w.rows('turn_ended').length >= 1 && w.rows().at(-1)?.type === 'status' && (w.rows().at(-1)!.data as { status: string }).status === 'idle', 60_000);
     const u = await world([[turn(step('reins_run_playbook', { name: 'nope' }))]], { auto: true, files });
     await u.say('go');
-    expect(u.words()).toEqual([expect.stringMatching(/^There is no playbook "nope"\. Call reins_find_playbook to find one\.$/)]);
+    expect(u.words()).toEqual([expect.stringMatching(/^There is no playbook "nope"\. Find one with reins_find, kind playbook\.$/)]);
     let release = () => {};
     const gate = new Promise<void>((r) => { release = r; });
     const s = await world([[{ ...turn(step('reins_run_playbook', { name: 'small' })), hold: () => gate }]], { auto: true, files });
@@ -376,19 +376,20 @@ describe('the agent tools', () => {
     }
   });
 
-  it('12: the guidance line lists the fitting playbooks and is cut at 1 KB', async () => {
+  it('12: the prompt names no playbook and holds one counts line under 1 KB; reins_find finds one by words and never a broken one', async () => {
     const files: Record<string, string> = { '.reins/workflows/broken.reins.md': 'not a playbook', '.reins/workflows/big.reins.md': PLAY(6) };
     for (let i = 0; i < 80; i++) files[`.reins/workflows/${'p'.repeat(30)}${i}.reins.md`] = PLAY();
-    const w = await world([[turn()]], { auto: true, files });
+    const w = await world([[turn(step('reins_find', { query: 'big' }), step('reins_find', { query: 'broken' }))]], { auto: true, files });
     await w.say('go');
-    const text = w.engines[0]!.opens[0]!.guidance!;
-    const line = text.slice(text.indexOf('Playbooks you can run here:'));
-    expect(line).not.toContain('broken');
-    expect(line).toContain('big');   // no chat cap, so a playbook with its own $6 budget fits
-    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(1024);
-    expect(line.endsWith('.')).toBe(true);
+    const opened = w.engines[0]!.opens[0]!;
+    expect(opened.guidance ?? '').not.toContain('Playbooks you can run here');
+    expect(opened.skills).toMatch(/^Installed here: .*\d+ playbooks/);
+    expect(Buffer.byteLength(opened.skills!)).toBeLessThan(1024);
+    expect(opened.skills).not.toContain('ppp');
+    expect(w.words()[0]).toContain('playbook:big: ');   // no chat cap, so a playbook with its own $6 budget is found
+    expect(w.words()[1]).not.toContain('playbook:broken');
+    expect(w.rows('question')).toEqual([]);
   });
-
   it('13: a tool call while a playbook run holds the chat gets the busy-chat words', async () => {
     const files = { '.reins/workflows/small.reins.md': PLAY(1) };
     const w = await world([[turn(step('reins_run_playbook', { name: 'small' })), turn(par())]], { auto: true, files });

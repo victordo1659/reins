@@ -1,0 +1,474 @@
+// W26 T4: the loader in a chat (reins_find, reins_load, reins_call), the counts line, the one unwrap at the approval, hook, cost and call seams, and the
+// suggestions on each message. A scripted engine stands in for the loop: it asks the session's approval and then calls `onAgentTool`, as the real engine does.
+// The MCP servers are the real fixture under the real pool. The playbook cases are the ones of the old find-playbook-session test.
+import { afterEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { Decision, EngineSession, OpenOptions } from '@reins/core';
+import { BUSY_CHAT_WORDS, NEEDS_CHECK_WORDS, NOT_APPROVED_WORDS, type Playbook } from '../src/agent-tools.js';
+import { DENY_AGENT, DENY_CHAT } from '../src/approve-fence.js';
+import type { Hook } from '../src/hooks.js';
+import { createMcpPool, type McpServer } from '../src/mcp/pool.js';
+import { put as putMedia } from '../src/media.js';
+import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
+import { findSkills } from '../src/skills.js';
+import { openStore } from '../src/store.js';
+import { usePack } from './pack-helper.js';
+import { until } from './helpers.js';
+
+usePack();
+
+const FAKE = path.join(import.meta.dirname, 'fixtures', 'mcp-fake.mjs');
+const ECHO = 'mcp:mcp__fake__echo';
+const tmps: string[] = [];
+const tmp = () => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-ld-'))); tmps.push(d); return d; };
+const pools: Array<ReturnType<typeof createMcpPool>> = [];
+afterEach(async () => {
+  await Promise.all(pools.splice(0).map((p) => p.stopAll()));
+  for (const d of tmps.splice(0)) {
+    for (let i = 0; i < 25; i++) {
+      try { fs.rmSync(d, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); }
+    }
+  }
+});
+
+const node = (...args: string[]) => `"${process.execPath}" ${args.map((a) => `"${a}"`).join(' ')}`;
+const NOTES_BODY = 'Read the git log, then write the notes.';
+const skillAt = (home: string, name: string, front: string, body = `Body of ${name}.`) => {
+  const dir = path.join(home, 'skills', name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\n${front}\n---\n${body}\n`);
+  return dir;
+};
+
+interface Server { id: string; label: string; flags?: string[] }
+interface Opts {
+  auto?: boolean; servers?: Server[]; skills?: number; playbooks?: Array<Playbook & { path: string }>; hooks?: Hook[]; files?: boolean; memory?: boolean; fenced?: boolean;
+  /** Extra skills, as [name, front matter lines, body]. */
+  extra?: Array<[string, string, string?]>;
+  turn?: (text: string) => Promise<void>;
+}
+const ONE: Server[] = [{ id: 'fake', label: 'Fake' }];
+
+async function setup(o: Opts = {}) {
+  const store = openStore(':memory:');
+  const cwd = tmp();
+  const home = tmp();
+  const servers = o.servers ?? ONE;
+  skillAt(home, 'release-notes', 'description: Write release notes from the git log', NOTES_BODY);
+  fs.writeFileSync(path.join(home, 'skills', 'release-notes', 'extra.md'), 'EXTRA FILE');
+  skillAt(home, 'hidden-one', 'description: Only the user picks me\ndisable-model-invocation: true', 'Hidden body.');
+  for (let i = 0; i < (o.skills ?? 0); i++) skillAt(home, `gen-skill-${i}`, `description: Generated skill number ${i} about topic${i}`);
+  for (const [name, front, body] of o.extra ?? []) skillAt(home, name, front, body);
+  const pool = createMcpPool({
+    env: () => ({ ...process.env }), key: () => undefined,
+    putMedia: (buf, name) => putMedia(home, Readable.from([buf]), name, (s) => s),
+  });
+  pools.push(pool);
+  await pool.sync(servers.map((s): McpServer => ({ id: s.id, label: s.label, command: node(FAKE, ...(s.flags ?? [])) })));
+  pool.open(cwd);
+  const made: Array<Parameters<MakeEngine>[0]> = [];
+  const opens: OpenOptions[] = [];
+  const sent: string[] = [];
+  const makeEngine: MakeEngine = (e) => {
+    made.push(e);
+    return {
+      id: 'fake',
+      probe: async () => ({ installed: true, loggedIn: true, capabilities: { midTurnSteer: 'hook', preToolDeny: true, resume: true }, problems: [] }),
+      open: async (opts) => {
+        opens.push(opts);
+        const s: EngineSession = {
+          sessionId: 'e1', compact: async () => ({ text: '', events: [] }), interrupt: async () => {}, events: { async *[Symbol.asyncIterator]() {} }, close: async () => {},
+          turn: async (t) => { sent.push(t); await o.turn?.(t); return { text: 'ok', events: [], cost: 0 }; },
+        };
+        return s;
+      },
+    };
+  };
+  const playbooks = o.playbooks ?? [];
+  const deps: SessionDeps = {
+    store, makeEngine, dir: home, env: () => ({ ...process.env }),
+    mcp: pool,
+    agentTools: {
+      repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
+      stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined,
+      templates: () => [{ id: 'template-fix', purpose: 'Make failing tests pass.', needs: 'check' }], templateText: () => ({ error: 'none' }),
+      workflows: () => playbooks, writeWorkflow: () => ({ status: 200, body: {} }),
+      skills: (c) => findSkills({ home, cwd: c, sources: [] }),
+      mcpCount: () => servers.length,
+      blocks: () => [{ id: 'fork', label: 'Fork', description: 'Run branches side by side.' }],
+    },
+    toolWords: (_p, tool) => ({ text: `Run ${tool}`, more: 0 }),
+    ...(o.hooks ? { hooks: () => o.hooks! } : {}),
+    ...(o.files ? { memoryFiles: { block: () => ({ skipped: [] }), move: async () => undefined, apply: async () => ({ answer: 'memory saved', changes: [] }) } } : {}),
+    ...(o.memory ? { memory: { hostConfig: async () => ({ tools: [{ name: 'mem_find', description: 'Find a note.', schema: { type: 'object' } }] }), callTool: async () => 'a note', noteTool: () => {}, release: () => {}, beforeTurn: async (t: { text: string }) => t.text } as unknown as NonNullable<SessionDeps['memory']> } : {}),
+    ...(o.fenced ? { parallel: { fenced: () => true, capWords: () => undefined, approve: () => 'fence' as const } } : {}),
+  };
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
+  if (o.auto) store.updateSession('s1', { autoApprove: true });
+  const s = openSession(deps, row, true);
+  const rows = () => store.readLog('s1');
+  const notes = () => rows().filter((r) => r.type === 'note').map((r) => (r.data as { text: string }).text);
+  const questions = () => rows().filter((r) => r.type === 'question').map((r) => r.data as { kind: string; prompt: string; id: string; plain?: string; detail?: string });
+  return { s, pool, made, opens, sent, rows, notes, questions, cwd, home };
+}
+type World = Awaited<ReturnType<typeof setup>>;
+const textOf = (a: string | { text: string }) => (typeof a === 'string' ? a : a.text);
+const first = async (w: World, text = 'go') => { expect(w.s.message(text)).toEqual({ ok: true }); await w.s.idle(); };
+const names = (o: OpenOptions) => (o.agentTools ?? []).map((t) => t.name);
+const live = () => new AbortController().signal;
+/** One agent tool call as the engine makes it: the approval, then the call. */
+const call = async (w: World, name: string, input: unknown): Promise<{ d: Decision; text?: string }> => {
+  const d = await w.made[0]!.onApprove({ tool: name, input, agent: name });
+  return d.behavior === 'allow' ? { d, text: textOf(await w.opens[0]!.onAgentTool!(name, input)) } : { d };
+};
+const ready = (w: World, id = 'fake') => w.pool.one(w.cwd, id, live());
+const hook = (event: Hook['event'], script: string, over: Partial<Hook> = {}): Hook => {
+  const file = path.join(tmp(), 'hook.js');
+  fs.writeFileSync(file, script);
+  return { event, label: 'guard', command: node(file), ...over };
+};
+
+describe('what a chat is offered', () => {
+  it('only the loader goes in the tool list, the memory tool with its files, and the counts line is the only listing', async () => {
+    const w = await setup({ playbooks: [{ id: 'small', path: 'x', purpose: 'Rename the widget' }] });
+    await first(w);
+    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
+    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server, 3 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
+    for (const n of ['release-notes', 'small', 'fork', 'reins_parallel', 'echo']) expect(`${w.opens[0]!.skills}${w.opens[0]!.guidance}`, n).not.toContain(n);
+    const mem = await setup({ files: true });
+    await first(mem);
+    expect(names(mem.opens[0]!)).toEqual(['reins_memory', 'reins_find', 'reins_load', 'reins_call']);
+  });
+
+  it('a fenced task gets no loader, no counts line and no callback', async () => {
+    const w = await setup({ fenced: true });
+    await first(w);
+    expect(w.opens[0]!.agentTools).toBeUndefined();
+    expect(w.opens[0]!.skills).toBeUndefined();
+    expect(w.opens[0]!.onAgentTool).toBeUndefined();
+  });
+
+  it('the MCP tools are not in the host config any more: the engine gets no hostConfig without memory', async () => {
+    const w = await setup();
+    await first(w);
+    expect(w.made[0]!.hostConfig).toBeUndefined();
+  });
+});
+
+describe('find and load', () => {
+  it('find, then load a skill, returns its body; a file reads one file; the (loaded) mark shows; a user-only skill is not found', async () => {
+    const w = await setup({ auto: false });
+    await first(w);
+    const f = await call(w, 'reins_find', { query: 'release notes git log' });
+    expect(f.text).toContain('skill:release-notes: Write release notes from the git log');
+    expect(f.text).not.toContain('(loaded)');
+    expect((await call(w, 'reins_find', { query: 'only the user picks me' })).text).not.toContain('hidden-one');
+    const l = await call(w, 'reins_load', { id: 'skill:release-notes' });
+    expect(l.text).toContain(`[skill release-notes begins]\n${NOTES_BODY}\n[skill release-notes ends]`);
+    expect(l.text).toContain('- extra.md');
+    expect((await call(w, 'reins_find', { query: 'release notes git log' })).text).toContain('skill:release-notes: Write release notes from the git log (loaded)');
+    expect((await call(w, 'reins_load', { id: 'skill:release-notes', file: 'extra.md' })).text).toBe('EXTRA FILE');
+    expect((await call(w, 'reins_load', { id: 'skill:release-notes', file: '../hidden-one/SKILL.md' })).text).toMatch(/^Blocked by Reins/);
+    expect((await call(w, 'reins_load', { id: 'skill:nope' })).text).toMatch(/There is no item "skill:nope"/);
+    expect(w.questions()).toEqual([]);   // find and load never open a card
+  });
+
+  it('a Reins tool and a block load as text; the tool says how to call it', async () => {
+    const w = await setup();
+    await first(w);
+    const t = (await call(w, 'reins_load', { id: 'tool:reins_parallel' })).text!;
+    expect(t).toContain('Input schema:');
+    expect(t).toContain('reins_call { id: "tool:reins_parallel"');
+    expect((await call(w, 'reins_load', { id: 'block:fork' })).text).toBe('Fork: Run branches side by side.');
+  });
+
+  it('the yes of a find is good for one call, like every agent tool', async () => {
+    const w = await setup();
+    await first(w);
+    await call(w, 'reins_find', { query: 'notes' });
+    expect(await w.opens[0]!.onAgentTool!('reins_find', { query: 'notes' })).toBe(NOT_APPROVED_WORDS);
+  });
+});
+
+describe('an MCP tool through the loader', () => {
+  it('load it, then reins_call it: the echo answer comes back and the tool list did not change', async () => {
+    const w = await setup({ auto: true });
+    await first(w);
+    await ready(w);
+    const before = JSON.stringify(w.opens[0]!.agentTools);
+    expect((await call(w, 'reins_find', { query: 'echo' })).text).toContain(`${ECHO}: `);
+    const l = await call(w, 'reins_load', { id: ECHO });
+    expect(l.text).toContain('Input schema:');
+    expect(l.text).toContain(`reins_call { id: "${ECHO}"`);
+    const c = await call(w, 'reins_call', { id: ECHO, input: { text: 'hi' } });
+    expect(c.text).toContain('echo {"text":"hi"}');
+    expect(JSON.stringify(w.opens[0]!.agentTools)).toBe(before);
+    expect(w.opens).toHaveLength(1);
+    // A bare name does as well, once loaded.
+    expect((await call(w, 'reins_call', { id: 'mcp__fake__echo', input: { text: 'again' } })).text).toContain('echo {"text":"again"}');
+  });
+
+  it('a call of an id that was never loaded is refused with the load-first words, and opens no card', async () => {
+    const w = await setup();
+    await first(w);
+    await ready(w);
+    const c = await call(w, 'reins_call', { id: ECHO, input: {} });
+    expect(c.d).toEqual({ behavior: 'allow' });
+    expect(c.text).toBe(`Load ${ECHO} with reins_load first.`);
+    expect(w.questions()).toEqual([]);
+  });
+
+  it('the card of the call is the echo tool\'s, and never says reins_call', async () => {
+    let out: string | undefined;
+    const w: World = await setup({
+      turn: async () => {
+        await ready(w);
+        await call(w, 'reins_load', { id: ECHO });
+        out = (await call(w, 'reins_call', { id: ECHO, input: { text: 'hi' } })).text;
+      },
+    });
+    expect(w.s.message('go')).toEqual({ ok: true });
+    await until(() => w.questions().length === 1);
+    const q = w.questions()[0]!;
+    expect(q.kind).toBe('tool');
+    expect(q.prompt).toContain('mcp__fake__echo');
+    expect(q.plain).toBe('Run mcp__fake__echo');
+    expect(JSON.stringify(q)).not.toContain('reins_call');
+    w.s.answer(q.id, 'y');
+    await w.s.idle();
+    expect(out).toContain('echo {"text":"hi"}');
+    expect(w.questions()).toHaveLength(1);   // the find and the load asked nothing
+  });
+
+  it('a PreToolUse hook with matcher mcp__fake__.* blocks reins_call of the echo tool, and a PostToolUse sees the inner name', async () => {
+    const w = await setup({ auto: true, hooks: [hook('PreToolUse', 'process.stderr.write("no mcp today");process.exit(2)', { matcher: 'mcp__fake__.*' })] });
+    await first(w);
+    await ready(w);
+    await call(w, 'reins_load', { id: ECHO });
+    expect(await w.made[0]!.preTool!('reins_call', { id: ECHO, input: { text: 'x' } }, 'c1', live())).toBe('no mcp today');
+    expect(await w.made[0]!.preTool!('reins_find', { query: 'x' }, 'c2', live())).toBeUndefined();
+    expect(await w.made[0]!.preTool!('reins_call', { id: 'skill:nope', input: {} }, 'c3', live())).toBeUndefined();
+  });
+
+  it('--yes denies it, as it denies an MCP tool called by its own name', async () => {
+    const w = await setup({ auto: true });
+    await first(w);
+    await ready(w);
+    await call(w, 'reins_load', { id: ECHO });
+    expect(w.s.settings({ approve: 'fence' })).toEqual({ ok: true });
+    const d = await w.made[0]!.onApprove({ tool: 'reins_call', input: { id: ECHO, input: {} }, agent: 'reins_call' });
+    expect(d).toEqual({ behavior: 'deny', message: DENY_CHAT.slice(2) });
+  });
+
+  it('a load on a server that is still starting waits for that one and says so', async () => {
+    const w = await setup({ auto: true, servers: [{ id: 'fake', label: 'Fake', flags: ['--slow-init', '3'] }] });
+    await first(w);
+    const l = await call(w, 'reins_load', { id: ECHO });
+    expect(w.notes()).toContain('Waiting for MCP server fake to start.');
+    expect(l.text).toContain('Input schema:');
+  });
+
+  it('a turn with a hanging server does not wait for it', async () => {
+    const w = await setup({ servers: [{ id: 'fake', label: 'Fake', flags: ['--hang-init'] }] });
+    const t = Date.now();
+    await first(w);
+    expect(Date.now() - t).toBeLessThan(8000);
+    expect(w.pool.starting(w.cwd)).toEqual(['Fake']);
+    expect(w.sent).toEqual(['go']);
+    expect((await call(w, 'reins_find', { query: 'echo' })).text).toContain('Not searched yet, still starting: Fake.');
+  });
+});
+
+describe('a fixed tool named in reins_call', () => {
+  it('a Reins tool of the tool list (reins_memory, with or without tool:) runs as that tool, with no card', async () => {
+    const w = await setup({ files: true });
+    await first(w);
+    const ops = { ops: [{ op: 'add', target: 'user', text: 'x' }] };
+    expect((await call(w, 'reins_call', { id: 'reins_memory', input: ops })).text).toBe('memory saved');
+    expect((await call(w, 'reins_call', { id: 'tool:reins_memory', input: ops })).text).toBe('memory saved');
+    expect(w.questions()).toEqual([]);
+  });
+
+  it('a tool of the memory backend runs as that tool', async () => {
+    const w = await setup({ memory: true });
+    await first(w);
+    await w.made[0]!.hostConfig!('reins');
+    expect((await call(w, 'reins_call', { id: 'mem_find', input: { q: 1 } })).text).toBe('a note');
+    expect(w.questions()).toEqual([]);
+  });
+
+  it('a loop tool is answered with the always-loaded words, not the load-first words', async () => {
+    const w = await setup();
+    await first(w);
+    expect((await call(w, 'reins_call', { id: 'Read', input: { file_path: 'a' } })).text).toBe('Read is always loaded; call Read directly.');
+    expect((await call(w, 'reins_call', { id: 'tool:Bash', input: { command: 'ls' } })).text).toBe('Bash is always loaded; call Bash directly.');
+    expect(w.questions()).toEqual([]);
+  });
+});
+
+describe('playbooks through the loader', () => {
+  const small: Playbook & { path: string } = { id: 'small', path: 'x', purpose: 'Rename the widget everywhere', steps: 'do it' };
+
+  it('find shows it, load gives its purpose and steps and how to run it, and neither asks', async () => {
+    const w = await setup({ playbooks: [small] });
+    await first(w);
+    expect((await call(w, 'reins_find', { query: 'rename widget' })).text).toContain('playbook:small: Rename the widget everywhere');
+    const l = (await call(w, 'reins_load', { id: 'playbook:small' })).text!;
+    expect(l).toContain('small: Rename the widget everywhere. Needs: nothing. Budget: none.');
+    expect(l).toContain('Steps of small');
+    expect(l).toContain('Run it with reins_call { id: "playbook:small", input: {} }.');
+    expect(w.questions()).toEqual([]);
+  });
+
+  it('a playbook that needs a test command is refused when none was found, and not marked loaded', async () => {
+    const w = await setup();
+    await first(w);
+    expect((await call(w, 'reins_load', { id: 'playbook:template-fix' })).text).toBe(NEEDS_CHECK_WORDS);
+    expect((await call(w, 'reins_find', { query: 'failing tests' })).text).not.toContain('(loaded)');
+  });
+
+  it('reins_call of a loaded playbook asks about the run (reins_run_playbook), not about reins_call', async () => {
+    let out: string | undefined;
+    const w: World = await setup({ playbooks: [small], turn: async () => { await call(w, 'reins_load', { id: 'playbook:small' }); out = (await call(w, 'reins_call', { id: 'playbook:small', input: {} })).text; } });
+    expect(w.s.message('go')).toEqual({ ok: true });
+    await until(() => w.questions().length === 1);
+    expect(w.questions()[0]!.prompt).toContain('reins_run_playbook');
+    expect(JSON.stringify(w.questions()[0])).not.toContain('reins_call');
+    w.s.answer(w.questions()[0]!.id, 'n');
+    await w.s.idle();
+    expect(out).toBeUndefined();
+  });
+
+  it('under a parallel fence the loader is denied', async () => {
+    const w = await setup({ fenced: true });
+    await first(w);
+    const d = await w.made[0]!.onApprove({ tool: 'reins_find', input: { query: 'x' }, agent: 'reins_find' });
+    expect(d).toEqual({ behavior: 'deny', message: DENY_AGENT.slice(2) });
+  });
+
+  it('during a playbook run find still answers, not the busy words', async () => {
+    const w = await setup({ auto: true });
+    await first(w);
+    const file = path.join(w.cwd, 'w.reins.md');
+    fs.writeFileSync(file, '---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## phase one\n> One.\n');
+    expect(w.s.runFile(file)).toEqual({ ok: true });
+    await until(() => w.s.status() !== 'idle');
+    const r = await call(w, 'reins_find', { query: 'notes' });
+    expect(r.text).not.toBe(BUSY_CHAT_WORDS);
+    expect(r.text).toContain('skill:release-notes');
+  });
+
+  it('a saved playbook that fits the message goes with it once per chat, with a note row, and is not suggested again', async () => {
+    const add: Playbook & { path: string } = { id: 'add-endpoint', path: 'x', purpose: 'Add a REST endpoint with a test and a changelog line', steps: '1. Route in src/app.js.\n2. Test and changelog.' };
+    const w = await setup({ playbooks: [add] });
+    await first(w, 'Add a route listing empty columns, with a test and a changelog note.');
+    expect(w.sent[0]).toMatch(/^A saved playbook may fit this job: add-endpoint\./);
+    expect(w.sent[0]).toContain('1. Route in src/app.js.\n2. Test and changelog.\n\n---\n\nAdd a route listing empty columns');
+    expect(w.notes()).toContain('Saved playbook add-endpoint fits this message: its steps were sent with it.');
+    await first(w, 'Another endpoint, with a test and a changelog line.');
+    expect(w.sent[1]).toBe('Another endpoint, with a test and a changelog line.');
+    await first(w, 'what is the weather');
+    expect(w.sent[2]).toBe('what is the weather');
+  });
+});
+
+describe('the size of the first request', () => {
+  const shape = (o: OpenOptions) => Buffer.byteLength(JSON.stringify([o.agentTools, o.guidance, o.workRules, o.skills, o.memory]));
+
+  it('400 skills, 8 servers (one hangs) and 12 playbooks cost within 2 KB of a clean home, and the turn is sent while the hanging server still starts', async () => {
+    const clean = await setup({ servers: [] });
+    await first(clean);
+    const servers: Server[] = [
+      ...Array.from({ length: 6 }, (_, i): Server => ({ id: `many${i}`, label: `Many${i}`, flags: ['--many', '40'] })),
+      { id: 'hang', label: 'Hang', flags: ['--hang-init'] }, { id: 'plain', label: 'Plain' },
+    ];
+    const playbooks = Array.from({ length: 12 }, (_, i): Playbook & { path: string } => ({ id: `playbook-${i}`, path: 'x', purpose: `Do job number ${i} of the twelve` }));
+    let during: string[] = [];
+    const big: World = await setup({ skills: 400, servers, playbooks, turn: async () => { during = big.pool.starting(big.cwd); } });
+    await first(big);
+    expect(shape(big.opens[0]!) - shape(clean.opens[0]!)).toBeLessThan(2048);
+    expect(big.opens[0]!.skills).toMatch(/^Installed here: 401 skills, 13 playbooks, 8 MCP servers, 3 Reins tools, 1 block\./);
+    expect(during).toContain('Hang');
+    expect(big.sent).toEqual(['go']);
+  }, 60_000);
+});
+
+describe('suggestions on each message', () => {
+  const ZQ: [string, string, string] = ['zq-report', 'description: Compile the quarterly figures\ntriggers: [zorblax]', 'ZQ marker body.'];
+  const QP: [string, string, string] = ['qp-plan', 'description: Lay out a roadmap\ntriggers: [quuxplan]', 'QP marker body.'];
+  const HINT = '[Reins note, not from the user] These installed items may fit this message.';
+  const suggested = (w: World) => w.notes().filter((n) => n.startsWith('Suggested:'));
+
+  it('a message with a trigger word goes with a hint naming that id, and one Suggested row', async () => {
+    const w = await setup({ extra: [ZQ] });
+    await first(w, 'make the zorblax summary for this repo');
+    expect(w.sent[0]).toMatch(/^\[Reins note, not from the user\] These installed items may fit this message\./);
+    expect(w.sent[0]).toContain('- skill:zq-report: Compile the quarterly figures');
+    expect(w.sent[0]!.endsWith('make the zorblax summary for this repo')).toBe(true);
+    expect(suggested(w)).toEqual(['Suggested: skill:zq-report.']);
+    expect(w.rows().find((r) => r.type === 'message')!.data).toMatchObject({ role: 'user', text: 'make the zorblax summary for this repo' });
+  });
+
+  it('an unrelated message goes out as it is, with no Suggested row', async () => {
+    const w = await setup({ extra: [ZQ] });
+    await first(w, 'thanks, looks good');
+    expect(w.sent).toEqual(['thanks, looks good']);
+    expect(suggested(w)).toEqual([]);
+  });
+
+  it('3 turns, hints in turns 1 and 3: one engine open (tools and system as they were), and each hint is inside its own message', async () => {
+    const w = await setup({ extra: [ZQ, QP] });
+    await first(w, 'make the zorblax summary');
+    await first(w, 'thanks, looks good');
+    await first(w, 'now the quuxplan for next year');
+    expect(w.opens).toHaveLength(1);
+    expect(w.sent[0]!.startsWith(HINT)).toBe(true);
+    expect(w.sent[0]).toContain('skill:zq-report');
+    expect(w.sent[1]).toBe('thanks, looks good');
+    expect(w.sent[2]!.startsWith(HINT)).toBe(true);
+    expect(w.sent[2]).toContain('skill:qp-plan');
+    expect(w.sent[2]).not.toContain('skill:zq-report');
+    expect(`${w.opens[0]!.skills}${w.opens[0]!.guidance}`).not.toContain('zq-report');
+  });
+
+  it('an item is suggested once; an item loaded with reins_load is not suggested at all', async () => {
+    const w = await setup({ extra: [ZQ, QP] });
+    await first(w, 'make the zorblax summary');
+    await first(w, 'the zorblax summary again');
+    expect(w.sent[1]).toBe('the zorblax summary again');
+    await call(w, 'reins_load', { id: 'skill:qp-plan' });
+    await first(w, 'the quuxplan please');
+    expect(w.sent[2]).toBe('the quuxplan please');
+    expect(suggested(w)).toEqual(['Suggested: skill:zq-report.']);
+  });
+
+  it('a skill the user attached is not suggested', async () => {
+    const w = await setup({ extra: [ZQ] });
+    expect(w.s.message('make the zorblax summary', [], undefined, ['zq-report'])).toEqual({ ok: true });
+    await w.s.idle();
+    expect(w.sent[0]).toContain('The user attached the skill zq-report.');
+    expect(w.sent[0]).not.toContain(HINT);
+  });
+
+  it('a message Reins wrote, a parallel task and a run step get no hint', async () => {
+    const reins = await setup({ extra: [ZQ] });
+    expect(reins.s.message('make the zorblax summary', [], 'reins')).toEqual({ ok: true });
+    await reins.s.idle();
+    expect(reins.sent).toEqual(['make the zorblax summary']);
+
+    const task = await setup({ extra: [ZQ], fenced: true });
+    await first(task, 'make the zorblax summary');
+    expect(task.sent).toEqual(['make the zorblax summary']);
+
+    const w = await setup({ extra: [ZQ], auto: true });
+    const file = path.join(w.cwd, 'w.reins.md');
+    fs.writeFileSync(file, '---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## phase one\n> make the zorblax summary\n');
+    expect(w.s.runFile(file)).toEqual({ ok: true });
+    await until(() => w.sent.length > 0 && w.s.status() === 'idle', 20_000);
+    expect(w.sent.some((t) => t.includes('zorblax'))).toBe(true);
+    expect(w.sent.some((t) => t.includes(HINT))).toBe(false);
+  });
+});

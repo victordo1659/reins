@@ -1,4 +1,4 @@
-// W23 T3: skills in a chat: reins_skill offered only with a usable skill and never asked, the skills line passed to open, and the user's attach
+// W23 T3 (W26): skills in a chat: the counts line passed to open, find and load never asked, and the user's attach
 // (idle: the skill text goes with the message; busy: a steer that tells the agent to load it; with tags: refused).
 import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
@@ -29,7 +29,7 @@ const NOTES_BODY = 'Read the git log, then write the notes.';
 const STUB = (skills: NonNullable<NonNullable<SessionDeps['agentTools']>['skills']>): NonNullable<SessionDeps['agentTools']> => ({
   repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
   stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
-  skills,
+  skills, mcpCount: () => 0, blocks: () => [{ id: 'fork', label: 'Fork', description: 'Run branches side by side.' }],
 });
 
 interface Opts { skills?: boolean; auto?: boolean; hold?: boolean }
@@ -73,62 +73,36 @@ async function setup(o: Opts = {}) {
 type World = Awaited<ReturnType<typeof setup>>;
 const first = async (w: World) => { expect(w.s.message('go')).toEqual({ ok: true }); await w.s.idle(); };
 const names = (o: OpenOptions) => (o.agentTools ?? []).map((t) => t.name);
-const callSkill = async (w: World, input: unknown) => {
-  const d = await w.approvals[0]!({ tool: 'mcp__reins__reins_skill', input, agent: 'reins_skill' });
+const callTool = async (w: World, name: string, input: unknown) => {
+  const d = await w.approvals[0]!({ tool: name, input, agent: name });
   expect(d).toEqual({ behavior: 'allow' });
-  return w.opens[0]!.onAgentTool!('reins_skill', input);
+  return w.opens[0]!.onAgentTool!(name, input);
 };
 
-describe('reins_skill: offered, never asks, answers', () => {
-  it('is offered only when the chat has a usable skill, and the skills line goes to open', async () => {
+describe('skills in a chat: the counts line and the loader', () => {
+  it('the counts line holds how many skills there are and names none; the loader is offered whatever is installed', async () => {
     const w = await setup();
     await first(w);
-    expect(names(w.opens[0]!)).toContain('reins_skill');
-    expect(w.opens[0]!.skills).toContain('Skills (load one with reins_skill before you start, when the task fits it):');
-    expect(w.opens[0]!.skills).toContain('- release-notes: Write release notes from the git log');
+    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
+    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 3 Reins tools, 1 block\. None is loaded\./);
+    expect(w.opens[0]!.skills).not.toContain('release-notes');
     expect(w.opens[0]!.skills).not.toContain('hidden-one');
     const none = await setup({ skills: false });
     await first(none);
-    expect(names(none.opens[0]!)).not.toContain('reins_skill');
-    expect(none.opens[0]!.skills).toBeUndefined();
+    expect(names(none.opens[0]!)).toContain('reins_load');
+    expect(none.opens[0]!.skills).not.toMatch(/skill/);
   });
 
-  it('a user-only skill alone makes no line but the tool is still offered (it can be loaded by name)', async () => {
-    const w = await setup();
-    fs.rmSync(path.join(w.home, 'skills', 'release-notes'), { recursive: true });
-    await first(w);
-    expect(names(w.opens[0]!)).toContain('reins_skill');
-    expect(w.opens[0]!.skills).toBeUndefined();
-  });
-
-  it('never asks, even with auto-approve off, and its tool row words hold the name', async () => {
+  it('find and load never ask, even with auto-approve off, and the card words of the load hold the id', async () => {
     const w = await setup();
     await first(w);
-    const text = await callSkill(w, { name: 'release-notes' });
+    expect(await callTool(w, 'reins_find', { query: 'release notes' })).toContain('skill:release-notes: Write release notes from the git log');
+    const text = await callTool(w, 'reins_load', { id: 'skill:release-notes' });
     expect(w.rows().filter((r) => r.type === 'question')).toEqual([]);
     expect(text).toContain(`[skill release-notes begins]\n${NOTES_BODY}\n[skill release-notes ends]`);
     expect(text).toContain('- extra.md');
-    const spec = AGENT_TOOL_SPECS.find((t) => t.name === 'reins_skill')!;
-    expect(fillWords(spec.words!, { name: 'release-notes' })).toBe('Load the skill release-notes.');
-  });
-
-  it('the yes is good for one call, like every agent tool', async () => {
-    const w = await setup();
-    await first(w);
-    await callSkill(w, { name: 'release-notes' });
-    expect(await w.opens[0]!.onAgentTool!('reins_skill', { name: 'release-notes' })).toMatch(/not approve/);
-  });
-
-  it('no name lists every skill but a user-only one; a file reads one file; an unknown name says so', async () => {
-    const w = await setup();
-    await first(w);
-    const list = await callSkill(w, {});
-    expect(list).toContain('release-notes');
-    expect(list).toContain('Write release notes from the git log');
-    expect(list).not.toContain('hidden-one');
-    expect(await callSkill(w, { name: 'release-notes', file: 'extra.md' })).toBe('EXTRA FILE');
-    expect(await callSkill(w, { name: 'release-notes', file: '../hidden-one/SKILL.md' })).toMatch(/^Blocked by Reins/);
-    expect(await callSkill(w, { name: 'nope' })).toBe('There is no skill "nope". The skills line names them.');
+    const spec = AGENT_TOOL_SPECS.find((t) => t.name === 'reins_load')!;
+    expect(fillWords(spec.words!, { id: 'skill:release-notes' })).toBe('Load skill:release-notes.');
   });
 });
 
@@ -159,7 +133,7 @@ describe('the user picks a skill', () => {
     await vi_waitFor(() => w.sent.length === 1);
     expect(w.s.message('and the notes', [], undefined, ['release-notes'])).toEqual({ ok: true });
     const queued = w.opens[0]!.pendingCards!();
-    expect(queued).toEqual(['Load the skill release-notes with reins_skill now and follow it.\n\nand the notes']);
+    expect(queued).toEqual(['Load skill:release-notes with reins_load now and follow it.\n\nand the notes']);
     expect(JSON.stringify(w.rows())).not.toContain(NOTES_BODY);
     expect(w.rows().filter((r) => r.type === 'note').map((r) => (r.data as { text: string }).text)).toContain('Skill release-notes is attached to this message.');
     w.release();

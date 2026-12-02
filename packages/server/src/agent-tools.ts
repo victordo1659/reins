@@ -1,6 +1,7 @@
-// The pure checks and words of the agent's three tools (reins_parallel, reins_run_playbook, reins_save_playbook). The calls live in `session.ts`.
+// The pure checks and words of the agent's tools (the loader, reins_parallel, reins_run_playbook, reins_save_playbook, reins_suggest_playbook, reins_memory). The calls live in `session.ts`.
 import path from 'node:path';
 import type { AgentToolSpec } from '@reins/core';
+import { SOURCES } from './finder.js';
 import { filesOverlap, globWords } from './job-files.js';
 import { loadWorkflowText } from './run-cli.js';
 import { KEY_IN_WORKFLOW } from './secrets.js';
@@ -25,16 +26,18 @@ export const NOT_APPROVED_WORDS = no('the user did not approve this tool. Do the
 const money = (n: number) => `$${+n.toFixed(2)}`;
 export const capWords = (left: number, need: number) => no(`this chat's spending limit has ${money(left)} left, and this needs up to ${money(need)}. Do the job in this chat.`);
 export const SPEND_UNKNOWN_WORDS = no('this chat\'s spending so far is not known, so Reins cannot keep it under its limit. Do the job in this chat.');
-export const unknownPlaybookWords = (name: string) => `There is no playbook "${name}". Call reins_find_playbook to find one.`;
-export const noMatchWords = (query: string) => `No playbook matches "${query.slice(0, 60)}". Do the job in this chat. If it turns out large, with several steps that fit the blocks, and the user does it again, call reins_suggest_playbook as your last step.`;
-export const moreMatchWords = (n: number) => `${n} more match; use more words.`;
+export const unknownPlaybookWords = (name: string) => `There is no playbook "${name}". Find one with reins_find, kind playbook.`;
 export const NEEDS_CHECK_WORDS = 'This playbook needs a test command, and none was found here.';
 export const notSavedWords = (why: string) => `Not saved: ${why}${why.endsWith('.') ? '' : '.'}`;
 export const NAME_TAKEN_WORDS = 'A playbook with that name already exists.';
 
 const closed = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
 
-/** The five Reins agent tools with their input schemas and the plain words of their approval card: the one source for the loop's request and the feed. */
+/**
+ * The Reins agent tools with their input schemas and the plain words of their approval card: the one source for the loop's request and the feed.
+ * A chat is sent only `FIXED_TOOLS` (the loader and the memory tool); the rest are found with `reins_find` and called with `reins_call`.
+ * The loader's descriptions are static: no count and no name that changes with what is installed (the counts line says that, once, at open).
+ */
 export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_parallel',
@@ -54,17 +57,18 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_run_playbook',
     words: 'Run the playbook {name}.',
-    description: 'Run a playbook by its id, from your instructions or from reins_find_playbook. It starts when you end your turn.',
+    description: 'Run a playbook by its id, as reins_load shows it. It starts when you end your turn.',
     schema: closed({ name: { type: 'string', description: 'The playbook id.' }, task: { type: 'string', description: 'What the playbook should work on.' } }, ['name']),
   },
   {
     name: 'reins_save_playbook',
     words: 'Save a playbook named {name}.',
-    description: 'Save a playbook for next time. Call it only after the user said yes.',
+    description: 'Save a playbook for next time. Call it only after the user said yes. Find the blocks a playbook can use with reins_find, kind block.',
     schema: closed({ name: { type: 'string', description: 'The playbook name.' }, text: { type: 'string', description: 'How to do this kind of job next time, in plain Markdown: the steps, files, commands and checks. Its first line says what the playbook is for. Reins turns it into a playbook; a whole .reins.md file is used as it is.' } }, ['name', 'text']),
   },
   {
     name: 'reins_memory',
+    readOnly: true,
     words: 'Change the memory files.',
     description: 'Save to your memory files, which are in your instructions in every later chat. user: about the user, every project. project: this project. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. All changes apply together or none do. Put all of a turn\'s changes in one call.',
     schema: closed({
@@ -80,24 +84,40 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
     }, ['ops']),
   },
   {
-    name: 'reins_find_playbook',
-    words: 'Look for a playbook: {query}.',
-    description: 'Find saved playbooks and Reins templates by what they do. Give a few words about the job. Returns the best matches with id, what it does and what it needs; run one with reins_run_playbook.',
-    schema: closed({ query: { type: 'string', description: 'A few words about the job.' } }, ['query']),
+    name: 'reins_find',
+    readOnly: true,
+    words: 'Look for: {query}.',
+    description: 'Search what is installed here and not loaded yet: skills, playbooks, MCP tools, Reins tools and blocks. Give a few words about the job, and a kind if you know it. Returns the best matches, one line each, with their ids. Load one with reins_load.',
+    // The kind list is the loader's table (`SOURCES`), read when the schema is first used: `finder.ts` imports this file, so a plain value here would run before the table exists.
+    schema: closed({
+      query: { type: 'string', description: 'A few words about the job.' },
+      get kind() { return { type: 'string', enum: SOURCES.map((r) => r.kind), description: 'Only this kind of item.' }; },
+    }, ['query']),
+  },
+  {
+    name: 'reins_load',
+    readOnly: true,
+    words: 'Load {id}.',
+    description: 'Load one item that reins_find showed, by its id: a skill gives its instructions, a playbook its steps, a tool its description and input schema. file: one file of a skill, by the path the skill lists. A loaded tool is then called with reins_call.',
+    schema: closed({ id: { type: 'string', description: 'The id from reins_find, like skill:name.' }, file: { type: 'string', description: 'One file of a skill, by the path the skill lists.' } }, ['id']),
+  },
+  {
+    name: 'reins_call',
+    words: 'Use {id}.',
+    description: 'Call a tool or run a playbook that you loaded with reins_load, by its id, with the input its schema asks for. Load it first.',
+    schema: closed({ id: { type: 'string', description: 'The id you loaded.' }, input: { type: 'object', additionalProperties: true, description: 'The input for it.' } }, ['id']),
   },
   {
     name: 'reins_suggest_playbook',
+    readOnly: true,
     words: 'Suggest saving this job as a playbook.',
-    description: 'Offer the user a Save card for this chat\'s job as a playbook. Call it once, as your last step, when the job was large, with several distinct steps that fit the blocks in your instructions, and the user said or showed that this kind of job comes back. Never for a question, a small fix, a small edit or a one-off job. The user decides on the card: do not ask again in words.',
+    description: 'Offer the user a Save card for this chat\'s job as a playbook. Call it once, as your last step, when the job was large, with several distinct steps that fit the blocks (find them with reins_find, kind block), and the user said or showed that this kind of job comes back. Never for a question, a small fix, a small edit or a one-off job. The user decides on the card: do not ask again in words.',
     schema: closed({ name: { type: 'string', description: 'A short name in lower case with dashes, like add-resource.' }, why: { type: 'string', description: 'One line: why this job is worth a playbook.' } }, ['name', 'why']),
   },
-  {
-    name: 'reins_skill',
-    words: 'Load the skill {name}.',
-    description: 'Load a skill from the skills line: its instructions and the list of its files. Load one when the task fits its description, before you start. file: one file of the skill, by the path the list shows. No name: every skill with its description.',
-    schema: closed({ name: { type: 'string', description: 'The skill name.' }, file: { type: 'string', description: 'One file of the skill, by the path the list shows.' } }, []),
-  },
 ];
+
+/** The tools a chat is sent in its tool list, whatever is installed (the loader and the memory tool); every other spec is loadable. */
+export const FIXED_TOOLS: ReadonlySet<string> = new Set(['reins_memory', 'reins_find', 'reins_load', 'reins_call']);
 
 export interface AgentTask { name: string; prompt: string; files: string[] }
 
@@ -189,7 +209,6 @@ export const stepsIn = (text: string): string | undefined => {
 };
 
 const fits = (p: Playbook, left: number | undefined) => left === undefined || p.usd === undefined || p.usd <= left;
-const usable = (p: Playbook, left: number | undefined, hasCheck: boolean) => !p.broken && (p.needs !== 'check' || hasCheck) && fits(p, left);
 
 /** The entry named `name` (templates first), or the words that refuse it. `chatLeft` is undefined when the chat has no cap. */
 export function playbookLookup(name: string, o: { templates: Playbook[]; workflows: Playbook[]; chatLeft: number | undefined; hasCheck: boolean }): { entry: Playbook } | { refused: string } {
@@ -201,84 +220,10 @@ export function playbookLookup(name: string, o: { templates: Playbook[]; workflo
   return { entry };
 }
 
-const LINE_BYTES = 1024;
-const LINE_PURPOSE = 60;   // each entry says what it is for, like a skill list (W15 benchmark: ids alone, five at most, and 8 saved decoys hid the one that fit)
-const HINT_ROOM = 80;   // bytes kept free for ` (and N more: reins_find_playbook finds them by words).`
-const FIND_MATCHES = 5;
-
-/** `Playbooks you can run here: a, b.` for the guidance: the first 5 that work and fit the money left (saved, then templates), then how many more; cut to 1 KB; empty when none. */
-export function playbooksLine(templates: Playbook[], workflows: Playbook[], chatLeft: number | undefined, hasCheck = true): string {
-  const head = 'Playbooks you can run here: ';
-  const ok = [...workflows, ...templates].filter((p) => usable(p, chatLeft, hasCheck));
-  let line = '';
-  let named = 0;
-  for (const p of ok) {
-    const what = (p.purpose ?? '').replace(/\.$/, '').slice(0, LINE_PURPOSE);
-    const entry = what ? `${p.id} (${what})` : p.id;
-    const next = line ? `${line}, ${entry}` : entry;
-    if (Buffer.byteLength(head + next) + HINT_ROOM > LINE_BYTES) break;   // a number, not text: `+ HINT_ROOM` on the string kept no room
-    line = next;
-    named++;
-  }
-  const more = ok.length - named;
-  return !line ? '' : more > 0 ? `${head}${line} (and ${more} more: reins_find_playbook finds them by words).` : `${head}${line}.`;
-}
-
 /** The skills the agent can load: read by the agent, with no problem, not hidden by a same-named one. */
 export const usableSkills = (all: Skill[]): Skill[] => all.filter((s) => s.read && !s.problem && !s.shadowedBy);
-export const unknownSkillWords = (name: string) => `There is no skill "${name}". The skills line names them.`;
-/** The answer of reins_skill with no name: one line per skill the agent may use (not a user-only one): name, description, where it is from. */
-export const skillListWords = (all: Skill[]): string =>
-  usableSkills(all).filter((s) => !s.userOnly).map((s) => `${s.name}: ${s.description} (${s.source})`).join('\n') || 'There are no skills.';
-
-const SKILLS_HEAD = 'Skills (load one with reins_skill before you start, when the task fits it):';
-const SKILLS_MAX = 8000;   // keeps one prompt line sane; it is not a limit on how many skills the user has
-const SKILLS_HINT_ROOM = 70;   // for `(and N more: reins_skill with no name lists them all).`
-
-/**
- * The skills line of the system prompt: the rule, then one `- name: description` row per skill (user-only ones left out). Past 8,000
- * characters the later rows are names only; if names alone pass it, the line ends with how many more there are. Empty when no skill.
- */
-export function skillsLine(all: Skill[]): string {
-  const list = usableSkills(all).filter((s) => !s.userOnly);
-  if (!list.length) return '';
-  const rows = list.map((s) => `- ${s.name}`);
-  let len = SKILLS_HEAD.length + rows.reduce((n, r) => n + 1 + r.length, 0);
-  if (len > SKILLS_MAX) {
-    let keep = rows.length;
-    while (keep > 0 && len + SKILLS_HINT_ROOM > SKILLS_MAX) len -= 1 + rows[--keep]!.length;
-    const more = rows.length - keep;
-    return [SKILLS_HEAD, ...rows.slice(0, keep), `(and ${more} more: reins_skill with no name lists them all).`].join('\n');
-  }
-  for (let i = 0; i < list.length; i++) {
-    const full = `- ${list[i]!.name}: ${list[i]!.description}`;
-    if (len + full.length - rows[i]!.length > SKILLS_MAX) break;
-    len += full.length - rows[i]!.length;
-    rows[i] = full;
-  }
-  return [SKILLS_HEAD, ...rows].join('\n');
-}
-
-/** `Blocks a playbook can use here: phase (A titled turn), fork (...).` for the guidance: each enabled block's kind and its description cut to one line of 60 characters; cut to 1 KB with a count; empty when none. A custom block mod shows up with no code change. */
-export function blocksLine(blocks: Array<{ kind: string; description?: string }>): string {
-  const head = 'Blocks a playbook can use here: ';
-  let line = '';
-  let named = 0;
-  for (const x of blocks) {
-    const what = (x.description ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, '').slice(0, LINE_PURPOSE);
-    const entry = what ? `${x.kind} (${what})` : x.kind;
-    const next = line ? `${line}, ${entry}` : entry;
-    if (Buffer.byteLength(head + next) + 20 > LINE_BYTES) break;   // room for ` (and N more).`
-    line = next;
-    named++;
-  }
-  const more = blocks.length - named;
-  return !line ? '' : more > 0 ? `${head}${line} (and ${more} more).` : `${head}${line}.`;
-}
-
 const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
-/** The answer of reins_find_playbook: the best 5 usable entries by how many query words they hold (id, label, purpose), ties in list order. Reads no file. */
 /**
  * The saved playbook a chat message fits, with its steps, so the agent reads them without a tool call (W15 benchmark: a playbook
  * the agent had to search for was reused in 2 of 4 chats; other harnesses load a fitting skill by relevance).
@@ -297,22 +242,6 @@ export function playbookFor(text: string, workflows: Playbook[], seen: ReadonlyS
   if (!best) return undefined;
   const { p } = best;
   return { id: p.id, note: `A saved playbook may fit this job: ${p.id}. Follow its steps if they fit, skip them if not.\n\n${p.steps}` };
-}
-
-export function findPlaybooks(query: string, o: { templates: Playbook[]; workflows: Playbook[]; chatLeft: number | undefined; hasCheck: boolean }): string {
-  const q = [...new Set(wordsOf(query))];
-  const hits = [...o.workflows, ...o.templates]
-    .filter((p) => usable(p, o.chatLeft, o.hasCheck))
-    .map((p) => { const w = new Set(wordsOf(`${p.id} ${p.label ?? ''} ${p.purpose ?? ''}`)); return { p, score: q.filter((x) => w.has(x)).length }; })
-    .filter((h) => h.score > 0)
-    .sort((a, b) => b.score - a.score);   // stable: ties keep list order
-  if (!hits.length) return noMatchWords(query);
-  const lines = hits.slice(0, FIND_MATCHES).map(({ p }) =>
-    `${p.id}: ${(p.purpose ?? p.label ?? p.id).replace(/\.$/, '')}. Needs: ${p.needs === 'check' ? 'a test command' : 'nothing'}. Budget: ${p.usd === undefined ? 'none' : money(p.usd)}.`);
-  if (hits.length > FIND_MATCHES) lines.push(moreMatchWords(hits.length - FIND_MATCHES));
-  const top = hits[0]!.p;
-  if (top.steps) lines.push('', `Steps of ${top.id} (follow them in this chat, or run it as a run with reins_run_playbook):`, top.steps);
-  return lines.join('\n');
 }
 
 /** Whether a playbook may be saved: a good name, no saved key, text that loads with no error. Returns `{}` or the refusal. */

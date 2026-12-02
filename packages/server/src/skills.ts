@@ -1,4 +1,4 @@
-// Skills: a folder with a SKILL.md that Reins finds and lists, and the text the agent reads (`reins_skill`). Reins never runs one.
+// Skills: a folder with a SKILL.md that Reins finds and lists, and the text the agent reads (`reins_load`). Reins never runs one.
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
@@ -157,7 +157,7 @@ export function findSkills(o: { home: string; cwd: string; sources: SkillSource[
 }
 
 /**
- * The text `reins_skill` returns: with no `file`, the SKILL.md body between begin and end marks, then the folder and its file list; with
+ * The text `reins_load` returns for a skill: with no `file`, the SKILL.md body between begin and end marks, then the folder and its file list; with
  * `file`, that one file. `redact` is the secret filter (text, then an optional cut length). A refusal or miss is `error: true` with words.
  */
 export async function readSkill(skill: Skill, file?: string, opts: { redact?: Redact } = {}): Promise<{ text: string; error?: true }> {
