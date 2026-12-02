@@ -1432,7 +1432,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const before = await net.restore.take(cwd, `${pid}-before`).finally(() => clearTimeout(slow));
     const leave = net.restore.begin(cwd, id);
     const ms = Date.now() - began;
-    try { await work(); } finally { await endJob(net, { pid, began, ms }, before, leave); unsent(); }
+    try { await work(); } finally {
+      await endJob(net, { pid, began, ms }, before, leave);
+      // A message sent while the after-point was taken (seconds on a big folder) is the user's next turn, not a card to hand back.
+      if ((queue.length || queueMedia.length) && !stopping && !stopAsked) {
+        const next = queue.splice(0).join('\n\n') || 'The user sent these attachments with no text.';
+        await guarded(() => plainLoop(next, true));
+      } else unsent();
+    }
   }
 
   async function endJob(net: NonNullable<SessionDeps['safety']>, p: { pid: string; began: number; ms: number }, before: Snap | { why: string }, leave: () => { overlap: boolean }) {

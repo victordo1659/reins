@@ -344,19 +344,22 @@ describe('the check after a job (6, 7, 8, 9)', () => {
     expect(x.data('point')[0]!.check).toMatchObject({ skipped: 'Stopped.' });
   });
 
-  it('a message typed while the check runs is logged as unsent after the point row', async () => {
-    const x = rig();
+  it('a message typed while the check runs is the next turn, after the point row (W26: it was handed back as unsent)', async () => {
+    const x = rig({ script: [{}, {}] });
     x.st.check = { command: 'npm test', at: 1 };
     let done!: (r: CheckResult) => void;
     x.st.run = () => new Promise((res) => { done = res; });
     x.s.message('go');
     await until(() => x.st.runs.length === 1);
     expect(x.s.message('later')).toEqual({ ok: true });
+    x.st.run = () => Promise.resolve(PASSED);   // the carried turn's own check passes at once
     done(PASSED);
     await x.s.idle();
     const types = x.types();
-    expect(types.indexOf('cards_unsent')).toBeGreaterThan(types.indexOf('point'));
-    expect(x.data('cards_unsent')).toEqual([{ cards: ['later'] }]);
+    expect(x.rows('cards_unsent')).toEqual([]);
+    const later = x.log().findIndex((r) => r.type === 'message' && (r.data as { text?: string }).text === 'later');
+    expect(later).toBeGreaterThan(types.indexOf('point'));
+    expect(x.rows('turn_ended')).toHaveLength(2);
   });
 });
 
@@ -473,5 +476,20 @@ describe('plain words (14, 14b, 15)', () => {
     expect(q).not.toHaveProperty('plain');
     none.s.answer(q.id, 'y');
     await none.s.idle();
+  });
+});
+
+describe('a message while the after-point is taken (W26 dogfood)', () => {
+  it('becomes the next turn, not a card handed back', async () => {
+    const x = rig({ script: [{ text: 'one' }, { text: 'two' }] });
+    x.st.delay = 300;   // each point takes 300 ms, so the second message lands while the first job's after-point is taken
+    x.s.message('first');
+    await until(() => x.rows('turn_ended').length === 1);
+    x.s.message('second');
+    await until(() => x.rows('turn_ended').length === 2);
+    await x.s.idle();
+    expect(x.rows('cards_unsent')).toEqual([]);
+    expect(x.data('message').map((m) => m.text)).toEqual(['first', 'second']);
+    expect(x.rows('point')).toHaveLength(2);   // the carried turn is its own job, with its own points
   });
 });
