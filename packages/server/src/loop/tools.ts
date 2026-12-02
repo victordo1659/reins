@@ -574,9 +574,10 @@ export const offered = (platform: NodeJS.Platform): Tool[] => TOOLS.filter((t) =
 
 export const toolSpecs = (platform: NodeJS.Platform): ToolSpec[] => offered(platform).map((t) => ({ name: t.name, description: t.description, schema: t.schema }));
 
-export const noTool = (name: string, platform: NodeJS.Platform, hasTools: boolean) =>
+/** `more`: the host's tool names (the loader among them), so a model that calls a found tool by its own name sees the way in. */
+export const noTool = (name: string, platform: NodeJS.Platform, hasTools: boolean, more: string[] = []) =>
   hasTools
-    ? `Reins has no tool ${name.slice(0, 100)}; use one of: ${offered(platform).map((t) => t.name).join(', ')}.`
+    ? `Reins has no tool ${name.slice(0, 100)}; use one of: ${[...offered(platform).map((t) => t.name), ...more].join(', ')}.`
     : `Reins has no tool ${name.slice(0, 100)}; this model works without tools.`;
 
 /** The first thing wrong with `input` for `tool`, naming the field, or undefined. Never throws. */

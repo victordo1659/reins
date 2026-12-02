@@ -519,7 +519,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       if (entry.bad !== undefined) return plain(entry.bad);
       // Only what this platform offers: a model that calls the other platform's shell gets "no such tool", as for any invented name.
       const tool = toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined;
-      if (!tool) return listed().some((a) => a.name === c.name) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn), true);
+      if (!tool) return listed().some((a) => a.name === c.name) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn, listed().map((t) => t.name)), true);
       const wrong = checkInput(tool, entry.input);
       if (wrong) return plain(wrong);
       const args = entry.input as Record<string, unknown>;

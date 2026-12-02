@@ -65,6 +65,12 @@ describe('the request lists the agent tools', () => {
     expect(answer).toMatch(/^Reins has no tool reins_find_playbook/);
   });
 
+  it('a call to a name nobody offers lists the host tools too, so a found tool called by its own name sees the way in', async () => {
+    const { answer } = await run('mcp__fake__echo', { text: 'x' }, { onAgentTool: async () => 'x', agentTools: AGENT_TOOL_SPECS });
+    expect(answer).toMatch(/^Reins has no tool mcp__fake__echo; use one of: Read, /);
+    for (const s of AGENT_TOOL_SPECS) expect(answer).toContain(s.name);
+  });
+
   it('a loop tool name wins over a host tool of the same name', async () => {
     const r = await make();
     r.push({ text: 'hi' });
