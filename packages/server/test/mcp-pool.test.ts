@@ -195,8 +195,9 @@ describe('the MCP pool', () => {
   it('8b none set: no timer at all; Stop ends a call at once', async () => {
     const p = pool();
     await p.sync([fake()]);
-    const timers = vi.spyOn(globalThis, 'setTimeout');
     await p.ready(folder, live());
+    // The start has its own bound (START_SECS); a call has none.
+    const timers = vi.spyOn(globalThis, 'setTimeout');
     const ac = new AbortController();
     const call = p.call(folder, 'mcp__fake__slow', {}, ac.signal);
     setTimeout(() => ac.abort(new Error('Stopped.')), 50);
@@ -283,5 +284,71 @@ describe('the MCP pool', () => {
     await p.sync([fake()]);
     await p.ready(folder, live());
     expect((await p.call(folder, 'mcp__fake__big', {}, live())).text).toHaveLength(5 * 1024 * 1024);
+  });
+
+  it('15 tools() returns at once while one server hangs, and names it as starting', async () => {
+    const p = pool();
+    await p.sync([fake(['--hang-init'], { id: 'hang', label: 'Hang' }), fake([], { id: 'good', label: 'Good', triggers: ['echo it'] })]);
+    p.open(folder);
+    await until(() => p.status('good').state === 'running', 15_000);
+    const t = Date.now();
+    const r = p.tools(folder);
+    expect(Date.now() - t).toBeLessThan(200);
+    expect(r.starting).toEqual(['Hang']);
+    expect(r.notes).toEqual([]);
+    expect(r.tools.every((o) => o.server === 'good')).toBe(true);
+    // Each offered tool carries its server's triggers.
+    expect(r.tools[0]!.triggers).toEqual(['echo it']);
+  });
+
+  it('16 tools() starts a server switched on after the first call', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    expect(p.tools(folder).tools).toEqual([]);
+    expect(held).toHaveLength(1);
+    await p.sync([fake(), fake([], { id: 'late', label: 'Late' })]);
+    expect(p.tools(folder).starting).toContain('Late');
+    expect(held).toHaveLength(2);
+    await until(() => p.status('late').state === 'running', 15_000);
+    expect(names(p.tools(folder))).toContain('mcp__late__echo');
+  });
+
+  it('17 one() waits for its server only, and a Stop ends it', async () => {
+    const p = pool();
+    await p.sync([fake(['--hang-init'], { id: 'hang', label: 'Hang' }), fake(['--slow-init', '1'], { id: 'slow', label: 'Slow' })]);
+    const t = Date.now();
+    const r = await p.one(folder, 'slow', live());
+    expect(Date.now() - t).toBeLessThan(10_000);
+    expect(names(r)).toContain('mcp__slow__echo');
+    expect(r.starting).toEqual([]);
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 100);
+    const s = Date.now();
+    const stopped = await p.one(folder, 'hang', ac.signal);
+    expect(Date.now() - s).toBeLessThan(1500);
+    expect(stopped).toEqual({ tools: [], notes: [], starting: ['Hang'] });
+  });
+
+  it('18 a hanging start fails at the start bound with words (the mod timeout stands in for START_SECS)', async () => {
+    const p = pool();
+    await p.sync([fake(['--hang-init'], { timeout: 1 })]);
+    const r = await p.one(folder, 'fake', live());
+    expect(r.notes).toEqual(['MCP server Fake did not start: no answer within 1 s. Its tools are not in this chat.']);
+    expect(r.starting).toEqual([]);
+  });
+
+  it('18b a server with no timeout still gets the 60 s start bound', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    await p.one(folder, 'fake', live());
+    expect(timers.mock.calls.some((c) => c[1] === 60_000)).toBe(true);
+  });
+  it('19 --many N adds N described tools', async () => {
+    const p = pool();
+    await p.sync([fake(['--many', '40'])]);
+    const r = await p.one(folder, 'fake', live());
+    expect(r.tools).toHaveLength(46);
+    expect(r.tools.at(-1)).toMatchObject({ name: 'mcp__fake__extra_40', description: expect.stringContaining('40') });
   });
 });
