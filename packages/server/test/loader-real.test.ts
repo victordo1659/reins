@@ -30,10 +30,10 @@ const CLAUDE_HOME = process.env.REINS_LIVE_CLAUDE_HOME || path.join(os.homedir()
 const CODEX_HOME = process.env.REINS_LIVE_CODEX_HOME || path.join(os.homedir(), '.codex');
 
 // 'all' marks the wire that runs checks 2 and 4 and the strict find-free load of check 6. 'reportsCache' says whether the wire's usage ever shows a cache read:
-// chatgpt-sub showed 0 on every call of a 2.4k prompt although the bytes before the new part were identical (measured 2026-12-02), so check 5 asserts the bytes there.
+// chatgpt-sub showed 0 on every call until the wire sent the session-id header (ChatGPT picks the cache by it); with it about half the calls read it (2026-12-02).
 const SUBS = [
-  { id: 'claude-sub', model: 'claude-sonnet-5-5', login: path.join(CLAUDE_HOME, '.credentials.json'), extra: {}, all: true, reportsCache: true },
-  { id: 'chatgpt-sub', model: 'gpt-6.1-sol', login: path.join(CODEX_HOME, 'auth.json'), extra: { effort: 'low' }, all: false, reportsCache: false },
+  { id: 'claude-sub', model: 'claude-sonnet-5-5', login: path.join(CLAUDE_HOME, '.credentials.json'), extra: {}, all: true, reportsCache: 'every' as const },
+  { id: 'chatgpt-sub', model: 'gpt-6.1-sol', login: path.join(CODEX_HOME, 'auth.json'), extra: { effort: 'low' }, all: false, reportsCache: 'some' as const },
 ];
 
 const FLIP_SERVER = `// A test MCP server: text_flip reverses a text; 40 more tools only pad the list.
@@ -185,6 +185,7 @@ for (const sub of SUBS) {
     }, T);
 
     it('3. finds an MCP tool it was not shown: reins_find, reins_load, reins_call, and the reply holds cba', async () => {
+      await boot.session();   // opening a chat starts the servers, so this check does not depend on check 1 having run (a -t filter skips it)
       await up('ms6');
       let last = '';
       for (let attempt = 1; attempt <= 3; attempt++) {
@@ -219,7 +220,11 @@ for (const sub of SUBS) {
         expect(JSON.stringify(b.instructions ?? b.system), `system of request ${i + 1}`).toBe(JSON.stringify(parsed[0]!.instructions ?? parsed[0]!.system));
         expect(msgs(b).slice(0, -1).startsWith(msgs(parsed[i - 1]!).slice(0, -1)), `request ${i + 1} extends the last`).toBe(true);
       }
-      if (sub.reportsCache) for (let i = 1; i < calls.length; i++) expect(calls[i]!.cacheRead, `call ${i + 1} of ${calls.length}`).toBeGreaterThanOrEqual(0.9 * calls[i - 1]!.whole);
+      const hits = calls.slice(1).map((c, i) => c.cacheRead >= 0.9 * calls[i]!.whole);
+      // ChatGPT's cache is best effort even with the session-id header: a direct probe hit 5 of 5 pairs 2 s apart, but in a quick tool loop 4 of 8 calls hit
+      // (measured 2026-12-02). Without the header it was 0 on every call, so one hit proves the header works.
+      if (sub.reportsCache === 'every') hits.forEach((h, i) => expect(h, `call ${i + 2} of ${calls.length}`).toBe(true));
+      else expect(hits.some(Boolean), `calls after the first that read the cache: ${hits}`).toBe(true);
     }, T);
 
     it.skipIf(!sub.all)('4. finds a skill: reins_load of the marker skill, and the reply quotes the marker', async () => {
