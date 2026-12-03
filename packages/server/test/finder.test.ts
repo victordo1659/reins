@@ -246,6 +246,8 @@ describe('suggest', () => {
   it('the exact id, name or server in the message surfaces the item', () => {
     const list = [...filler(20), one('skill:pdf', 'a'), { ...one('mcp:mcp__blender__render', 'x'), server: 'blender' }];
     expect(ids(suggest('open the pdf', list, new Set()))).toEqual(['skill:pdf']);
+    const blocks: Item[] = ['if', 'run'].map((b) => ({ id: `block:${b}`, kind: 'block', name: b, line: `The ${b} block.`, words: `${b} block` }));
+    expect(suggest('If it builds, you can run the check', blocks, new Set())).toEqual([]);   // block names are plain words in a message
     expect(ids(suggest('use blender please', list, new Set()))).toEqual(['mcp:mcp__blender__render']);
   });
 

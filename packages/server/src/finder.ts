@@ -233,7 +233,8 @@ function scan(list: Item[], text: string, whole: boolean, triggers: boolean): Hi
     const short = new Set(wordsOf(`${item.name} ${item.line}`));
     return {
       item, score,
-      named: names.some((x) => (whole ? x.toLowerCase() === whole1 : stands(msg, wordsOf(x)))),
+      // A block's name is a playbook word (if, run, ask): in a message it is plain English, not a pick (bench: "you can run" suggested block:if and block:run).
+      named: whole ? names.some((x) => x.toLowerCase() === whole1) : item.kind !== 'block' && names.some((x) => stands(msg, wordsOf(x))),
       trigger: triggers && (item.triggers ?? []).some((t) => stands(msg, wordsOf(t))),
       strong: [...rare].filter((w) => short.has(w)).length >= 2,
     };
