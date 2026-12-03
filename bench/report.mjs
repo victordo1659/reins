@@ -17,7 +17,9 @@ if (!rows.length) { console.error('no result rows'); process.exit(1); }
 const key = (r) => `${r.run}|${r.harness}|${r.repeat}`;
 const invalid = new Map();
 for (const r of rows) if (r.control && r.done === false && !invalid.has(key(r))) invalid.set(key(r), `${r.task}: ${r.why}`);
-const valid = rows.filter((r) => !r.control && !r.skipped && !invalid.has(key(r)));
+// A row the harness itself failed (a failed turn such as a usage limit, a crash) says nothing about the agent: left out and counted.
+const broken = rows.filter((r) => !r.control && !r.skipped && /^(turn failed|harness error|timeout)/.test(r.why ?? ''));
+const valid = rows.filter((r) => !r.control && !r.skipped && !invalid.has(key(r)) && !broken.includes(r));
 const scored = valid.filter((r) => !r.variant);   // a speed-probe variant (F1) is timed in its own table, not scored in a group
 
 const sorted = (xs) => [...xs].sort((a, b) => a - b);
@@ -71,6 +73,7 @@ table(['Harness', 'Runs', 'Total $ (one price table)', 'Own figure $ (record onl
   return [h, String(t.length), `$${t.reduce((n, x) => n + x.usd, 0).toFixed(3)}`, t.some((x) => x.usdOwn !== undefined) ? `$${t.reduce((n, x) => n + (x.usdOwn ?? 0), 0).toFixed(3)}` : '-'];
 }));
 const skipped = rows.filter((r) => r.skipped);
+if (broken.length) lines.push(`Left out as harness errors (not scored): ${[...by(broken, (r) => r.harness)].map(([h, xs]) => `${h} ${xs.length}`).join('; ')}. First: ${broken[0].why.slice(0, 120)}`, '');
 if (skipped.length) lines.push(`Skipped rows: ${[...by(skipped, (r) => `${r.harness}: ${r.skipped}`)].map(([w, xs]) => `${w} (${xs.length})`).join('; ')}.`, '');
 
 const out = flags.out ?? path.join(BENCH, 'REPORT.md');
