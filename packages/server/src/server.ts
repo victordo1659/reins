@@ -121,7 +121,7 @@ const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'res
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
-  text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown;
+  text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
   state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown;
 }
@@ -680,6 +680,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (tooWide) return fail(400, tooWide);
     for (const k of ['model', 'effort', 'title'] as const) if (b[k] !== undefined && !str(b[k])) return fail(400, `${k} must be a string.`);
     if (b.autoApprove !== undefined && typeof b.autoApprove !== 'boolean') return fail(400, 'autoApprove must be a boolean.');
+    // The settings route's two checks, only when the caller asks (`strict`, from `reins ask --model`): the app and old chats may start from a name no list has.
+    if (b.strict === true && str(b.model) && b.model !== '' && !describeModel(provider.id, b.model.trim(), undefined).listed) return fail(400, "Unknown model for this session's provider.");
+    if (b.strict === true && str(b.effort) && b.effort !== '' && !describeEffort(provider.id, b.effort).listed) return fail(400, 'Unknown reasoning level.');
     if (b.sameAsLast === true && b.model === undefined) {
       const here = folderKey(b.cwd);
       const last = o.store.listSessions().filter((x) => x.engine === provider.id && folderKey(x.cwd) === here).sort((x, y) => y.updatedAt - x.updatedAt)[0];

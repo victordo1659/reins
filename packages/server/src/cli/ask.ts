@@ -20,9 +20,14 @@ export const command: CliCommand = {
     '    --yes        say yes to file edits here and to a short list of check commands; refuse the rest',
     '    --cap <usd>  this chat\'s dollar limit (default: Settings > Safety)',
     '    --file <path>  attach a file (an image, a PDF, any file); repeat it for more',
+    '    --engine <id>  the provider for this chat (default: the one in Settings)',
+    '    --model <id>   the model for this chat (default: the last one used here)',
+    '    --effort <level>  the reasoning level for this chat',
+    '    --auto       every tool runs without asking, in this folder and outside it (not with --yes)',
+    '    --            ends the flags: reins ask -- "-y hello" sends "-y hello"',
   ],
   order: 10,
-  booleans: ['yes'],
+  booleans: ['yes', 'auto'],
   lists: ['file'],
   async run(c) {
     const prompt = c.pos.join(' ').trim();
@@ -41,6 +46,21 @@ export const command: CliCommand = {
       c.err('--cap needs a dollar amount over 0, like --cap 5.');
       return 1;
     }
+    if (c.flags.auto === true && c.flags.yes === true) {
+      c.err('--auto and --yes cannot go together: --auto lets every tool run, --yes keeps to a short list. Pick one.');
+      return 1;
+    }
+    const named: Record<string, string> = {};
+    for (const k of ['engine', 'model', 'effort'] as const) {
+      const v = c.flags[k];
+      if (v === undefined) continue;
+      if (typeof v !== 'string' || !v.trim()) {
+        c.err(`--${k} needs a value, like --${k} ${k === 'effort' ? 'medium' : k === 'model' ? 'claude-sonnet-5-5' : 'claude-sub'}.`);
+        return 1;
+      }
+      named[k] = v.trim();
+    }
+    if (c.flags.auto === true) c.err('--auto: every tool runs without asking, in this folder and outside it.');
     c.out(`Reins: working in ${c.cwd}`);
     const host = await connect(c, { start: true });
     if (host === 'none' || host === 'dead') return 1;
@@ -75,7 +95,7 @@ export const command: CliCommand = {
     const ended = new AbortController();
     try {
       // `/help` is read from the palette and printed here: no chat is made for it.
-      if (prompt.startsWith('/')) {
+      if (prompt.startsWith('/') && !c.argv.includes('--')) {
         const pal = await host.call<Palette>('GET', `/api/palette?cwd=${encodeURIComponent(c.cwd)}`);
         const slash = pal.status === 200 ? resolveSlash(prompt, pal.json.items) : undefined;
         if (slash && 'item' in slash && slash.item.open === 'help') {
@@ -94,7 +114,7 @@ export const command: CliCommand = {
         }
         media.push({ sha: up.json.sha, name: a.name });
       }
-      const made = await host.call<{ id: string; error?: string }>('POST', '/api/sessions', { cwd: c.cwd, sameAsLast: true, title: prompt.slice(0, 60) });
+      const made = await host.call<{ id: string; error?: string }>('POST', '/api/sessions', { cwd: c.cwd, sameAsLast: true, title: prompt.slice(0, 60), ...named, ...(named.model || named.effort ? { strict: true } : {}), ...(c.flags.auto === true ? { autoApprove: true } : {}) });
       if (made.status !== 200) {
         c.err(made.json?.error ?? 'Reins could not start a chat here.');
         return 1;

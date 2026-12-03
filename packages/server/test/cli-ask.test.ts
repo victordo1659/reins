@@ -213,6 +213,95 @@ describe('reins "<prompt>"', () => {
   }, T);
 });
 
+/** The POST bodies `reins` sends to the host, by url. */
+function spyPosts() {
+  const posts: Array<{ url: string; body: any }> = [];
+  const real = globalThis.fetch;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    if (init?.method === 'POST' && typeof init.body === 'string') posts.push({ url: String(input), body: JSON.parse(init.body) });
+    return real(input, init);
+  });
+  return { posts, created: () => posts.find((p) => p.url.endsWith('/api/sessions'))?.body, sent: () => posts.find((p) => p.url.endsWith('/message'))?.body };
+}
+/** The fake provider, given one reasoning level (it has none of its own). */
+function withEffort(f: { dir: string }) {
+  const file = path.join(f.dir, 'mods', 'fake', 'mod.json');
+  const mod = JSON.parse(fs.readFileSync(file, 'utf8'));
+  mod.efforts = [{ id: 'low', label: 'Low', hint: 'Thinks less', body: { output_config: { effort: 'low' } } }];
+  fs.writeFileSync(file, JSON.stringify(mod));
+}
+
+describe('reins ask --engine --model --effort --auto and --', () => {
+  it('--engine, --model and --effort go to the new chat; with no --model the last one here is still asked for', async () => {
+    const f = await fakeHome([TURN, TURN]);
+    withEffort(f);
+    const spy = spyPosts();
+    const r = reins(['ask', '--engine', 'fake', '--model', 'fake-model', '--effort', 'low', 'hello there'], f);
+    expect(await r.done, r.said.err).toBe(0);
+    expect(spy.created()).toMatchObject({ engine: 'fake', model: 'fake-model', effort: 'low' });
+    const plain = spyPosts();
+    expect(await reins(['ask', 'hello again'], f).done).toBe(0);
+    expect(plain.created()).toMatchObject({ sameAsLast: true });
+    expect(plain.created()).not.toHaveProperty('model');
+  }, T);
+
+  it('an unknown engine, model or effort stops with words and exit 1, before any message', async () => {
+    const f = await fakeHome([TURN]);
+    withEffort(f);
+    for (const [flag, value, words] of [
+      ['--engine', 'nope', 'No provider `nope` is installed.'],
+      ['--model', 'no-such-model', "Unknown model for this session's provider."],
+      ['--effort', 'huge', 'Unknown reasoning level.'],
+    ] as const) {
+      const spy = spyPosts();
+      const r = reins(['ask', flag, value, 'hello there'], f);
+      expect(await r.done, flag).toBe(1);
+      expect(r.said.err, flag).toContain(words);
+      expect(spy.sent(), flag).toBeUndefined();
+      vi.restoreAllMocks();
+    }
+    const bare = reins(['ask', 'hello there', '--model'], f);
+    expect(await bare.done).toBe(1);
+    expect(bare.said.err).toContain('--model needs a value');
+  }, T);
+
+  it('--auto makes the chat with auto-approve, warns once on stderr, and a command off the fence list runs with no question', async () => {
+    const f = await fakeHome([APPROVAL]);
+    const spy = spyPosts();
+    const r = reins(['ask', '--auto', 'change upload'], f);
+    expect(await r.done).toBe(0);
+    expect(spy.created()).toMatchObject({ autoApprove: true });
+    expect(r.said.err.split('--auto: every tool runs without asking, in this folder and outside it.').length).toBe(2);
+    expect(r.said.out).not.toContain('[y / n');
+    expect(toolResults(f)).toEqual([{ error: false, text: expect.stringContaining('asked') }]);
+    // without --auto the chat is not auto-approve
+    const g = await fakeHome([TURN]);
+    const plain = spyPosts();
+    expect(await reins(['ask', 'hello there'], g).done).toBe(0);
+    expect(plain.created()).not.toHaveProperty('autoApprove');
+  }, T);
+
+  it('--auto with --yes exits 1 in words and starts nothing', async () => {
+    const home = tmpDir();
+    const r = reins(['ask', '--auto', '--yes', 'hello there'], { home, cwd: tmpDir() });
+    expect(await r.done).toBe(1);
+    expect(r.said.err).toContain('--auto and --yes cannot go together');
+    expect(fs.existsSync(path.join(home, '.reins', 'serve.lock'))).toBe(false);
+  }, T);
+
+  it('-- ends the flags: what follows is the prompt, even with a leading dash or a slash', async () => {
+    const f = await fakeHome([TURN, TURN, TURN]);
+    for (const prompt of ['-y hello', '--yes hello', '/help']) {   // the server answers /help itself (exit 1): the point is that it is sent, not printed as the palette
+      const spy = spyPosts();
+      const r = reins(['ask', '--', prompt], f);
+      await r.done;
+      if (prompt !== '/help') expect(r.said.err, prompt).toBe('');
+      expect(spy.sent(), prompt).toMatchObject({ text: prompt });
+      expect(spy.created(), prompt).toMatchObject({ title: prompt });
+      vi.restoreAllMocks();
+    }
+  }, T);
+});
 /** A Host that plays `rows` for `watch`, and records what was answered. */
 function stub(rows: Array<Partial<LogRow> & { type: string }>) {
   const answers: Array<{ path: string; body: unknown }> = [];

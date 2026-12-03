@@ -15,6 +15,7 @@ function parseArgs(argv: string[], booleans: string[], listed: string[]) {
   const lists: Record<string, string[]> = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
+    if (a === '--') { pos.push(...argv.slice(i + 1)); break; }   // a lone `--` ends the flags: the rest is the prompt
     if (!a.startsWith('--')) pos.push(a);
     else if (booleans.includes(a.slice(2))) flags[a.slice(2)] = true;
     else if (listed.includes(a.slice(2))) (lists[a.slice(2)] ??= []).push(argv[++i] ?? '');
