@@ -56,9 +56,17 @@ describe('find', () => {
     expect(await find(c, 'echo')).toBe('mcp:mcp__fake__echo: Echo the text.');
   });
 
+  it('a kind with no match shows the items of other kinds that match (an MCP tool is not hidden by a playbook search)', async () => {
+    const c = ctxOf({ tools: [tool('flip', 'text_flip', 'Reverse a word or a text.')] });
+    const out = await find(c, 'reverse word', 'playbook');
+    expect(out.split('\n')[0]).toBe('No playbook matches "reverse word". Other items that match:');
+    expect(idsOf(out)).toContain('mcp:mcp__flip__text_flip');
+    expect(await find(c, 'zzz nothing', 'playbook')).toMatch(/^No item matches/);
+  });
+
   it('the kind filter works and the kind enum is the SOURCES kinds', async () => {
     expect(idsOf(await find(ctx(), 'scene', 'mcp')).every((i) => i.startsWith('mcp:'))).toBe(true);
-    expect(await find(ctx(), 'scene', 'skill')).toMatch(/^No item/);
+    expect(await find(ctx(), 'scene', 'skill')).toMatch(/^No skill matches "scene"\. Other items that match:\nmcp:/);
     expect(SOURCES.map((r) => r.kind)).toHaveLength(5);
     expect(new Set(SOURCES.map((r) => r.kind)).size).toBe(5);
   });

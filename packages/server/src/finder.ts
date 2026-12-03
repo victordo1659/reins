@@ -257,6 +257,12 @@ export async function find(ctx: FindCtx, query: string, kind?: string, limit = F
     out = [...lines(pool.slice(0, limit)), `${pool.length} ${rows[0]?.label[1] ?? 'items'} in all.`];
   } else {
     const hits = scan(pool, query, true, false).filter((h) => h.score > 0).sort(byRank);
+    // A kind with no match (bench: GPT looked only for a playbook, never saw the MCP tool that fits, and did the job by hand): the other kinds are searched too.
+    // No wait here: a kind that is not mcp never waits for a server.
+    if (!hits.length && kind !== undefined) {
+      const rest = scan(SOURCES.flatMap((r) => r.list(ctx)), query, true, false).filter((h) => h.score > 0).sort(byRank);
+      if (rest.length) return [`No ${(rows[0]?.label[0] ?? kind).toLowerCase()} matches "${query.slice(0, 60)}". Other items that match:`, ...lines(rest.slice(0, limit).map((h) => h.item))].join('\n');
+    }
     out = hits.length ? lines(hits.slice(0, limit).map((h) => h.item)) : [`No item matches "${query.slice(0, 60)}". Use other words${kind === undefined ? ' or a kind' : ''}.`];
     if (hits.length > limit) out.push(`${hits.length - limit} more match; use more words or a kind.`);
   }
