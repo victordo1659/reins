@@ -54,7 +54,7 @@ class ReinsAgent(BaseInstalledAgent):
                 f"curl -fsSL {url} -o /tmp/node.tgz && "
                 f'echo "{NODE_SHA256}  /tmp/node.tgz" | sha256sum -c - && '
                 f"tar -xzf /tmp/node.tgz -C {BENCH}/node --strip-components=1 && "
-                f"{ENV_PATH} && npm i -g --prefix {BENCH}/npm /tmp/{tgz.name} && "
+                f"{ENV_PATH} && {{ for i in 1 2 3; do npm i -g --fetch-retries=5 --prefix {BENCH}/npm /tmp/{tgz.name} && break; [ $i = 3 ] && exit 1; sleep 10; done; }} && "
                 f"chmod -R a+rwX {BENCH}/home {BENCH}/user {BENCH}/knowl && reins --version"
             ),
         )

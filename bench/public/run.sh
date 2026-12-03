@@ -25,7 +25,7 @@ esac
 
 job="$task-$harness-$(date +%m%d-%H%M%S)"
 harbor run -p ~/tb21/terminal-bench-2-1 -i "$task" -n 1 -k 1 -o ~/jobs --job-name "$job" \
-  "${agent[@]}" -m anthropic/claude-sonnet-5-5 --ek keep_containers=true
+  "${agent[@]}" -m anthropic/claude-sonnet-5-5 --ek keep_containers=true ${MULT:+--agent-timeout-multiplier "$MULT"}
 status=$?
 
 # The token must not be in any file Harbor wrote. The token goes to grep through a pipe, not the command line.
