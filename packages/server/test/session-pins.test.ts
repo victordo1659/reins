@@ -29,7 +29,7 @@ afterEach(async () => {
 
 const live = () => new AbortController().signal;
 
-async function setup(pinned: string[]) {
+async function setup(pinned: string[], slow = 0) {
   const store = openStore(':memory:');
   const cwd = tmp();
   const home = tmp();
@@ -37,9 +37,9 @@ async function setup(pinned: string[]) {
   fs.writeFileSync(path.join(home, 'skills', 'release-notes', 'SKILL.md'), '---\nname: release-notes\ndescription: Write release notes from the git log\n---\nPIN-BODY-4417\n');
   const pool = createMcpPool({ env: () => ({ ...process.env }), key: () => undefined, putMedia: (buf, name) => putMedia(home, Readable.from([buf]), name, (s) => s) });
   pools.push(pool);
-  await pool.sync([{ id: 'fake', label: 'Fake', command: `"${process.execPath}" "${FAKE}"` } as McpServer]);
+  await pool.sync([{ id: 'fake', label: 'Fake', command: `"${process.execPath}" "${FAKE}"${slow ? ` --slow-init ${slow}` : ''}` } as McpServer]);
   pool.open(cwd);
-  await pool.one(cwd, 'fake', live());
+  if (!slow) await pool.one(cwd, 'fake', live());
   const made: Array<Parameters<MakeEngine>[0]> = [];
   const opens: OpenOptions[] = [];
   const sent: string[] = [];
@@ -91,6 +91,13 @@ describe('pinned items', () => {
     expect(d.behavior).toBe('allow');
     const out = await w.opens[0]!.onAgentTool!('mcp__fake__echo', { text: 'hi' });
     expect(typeof out === 'string' ? out : out.text).toContain('echo {"text":"hi"}');
+  });
+
+  it('a pinned tool of a server still starting, with no saved tool list, is waited for and is in the first tools', async () => {
+    const w = await setup(['mcp:mcp__fake__echo'], 2);
+    await w.turn();
+    expect(w.notes().join(' ')).not.toContain('is not available now');
+    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call', 'mcp__fake__echo']);
   });
 
   it('a pinned skill: its text is in the start text, after the counts line', async () => {

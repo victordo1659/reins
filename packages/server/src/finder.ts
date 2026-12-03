@@ -121,8 +121,14 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
     },
     call: (item, input) => ({ name: item.name, input }),
     async pin(ctx, item) {
-      const { tools, cached } = ctx.mcp.tools();
-      const t = [...tools, ...(cached ?? [])].find((o) => o.name === item.name);
+      const has = (s: Seeing) => [...s.tools, ...(s.cached ?? [])].find((o) => o.name === item.name);
+      let seen = ctx.mcp.tools();
+      // A pinned tool of a server still starting with no tool list on disk yet (its first run): the chat waits for that server, bounded as a find is.
+      if (!has(seen) && item.server && seen.startingIds?.includes(item.server)) {
+        await capped(ctx.mcp.one(item.server, ctx.signal).catch(() => undefined), ctx.signal);
+        seen = ctx.mcp.tools();
+      }
+      const t = has(seen);
       if (!t) throw gone(item);
       return { spec: { name: t.name, description: t.description, schema: t.inputSchema } };
     },
