@@ -84,8 +84,10 @@ async function drive(h, task, world, run) {
       await sleep(500);
       rows = (await api('GET', `/api/sessions/${id}/log`)).rows;
       const sent = rows.findLast((r) => r.type === 'message');
-      end = sent && rows.find((r) => r.seq > sent.seq && (r.type === 'turn_ended' || r.type === 'turn_failed'));
-      for (const q of (await api('GET', '/api/state')).sessions.find((s) => s.id === id)?.open ?? []) await api('POST', `/api/sessions/${id}/answer`, { questionId: q.id, answer: q.kind === 'usd' ? 'allow $100 more' : 'y' }).catch(() => {});
+      const me = (await api('GET', '/api/state')).sessions.find((s) => s.id === id);
+      // A playbook the agent starts runs after its turn ends, so the task ends when the chat is idle again, at its last turn end.
+      end = sent && me?.status === 'idle' ? rows.findLast((r) => r.seq > sent.seq && (r.type === 'turn_ended' || r.type === 'turn_failed')) : undefined;
+      for (const q of me?.open ?? []) await api('POST', `/api/sessions/${id}/answer`, { questionId: q.id, answer: q.kind === 'usd' ? 'allow $100 more' : 'y' }).catch(() => {});
     }
     const sent = rows.findLast((r) => r.type === 'message');
     const mine = rows.filter((r) => r.seq > (sent?.seq ?? 0));
@@ -95,6 +97,7 @@ async function drive(h, task, world, run) {
     const own = mine.reduce((n, r) => n + (r.type === 'turn_ended' ? Number(r.data?.cost) || 0 : 0), 0);
     const trace = { text, calls: callsOf(mine), tokens, ms: end ? end.ts - sent.ts : Date.now() - t0, ...(end ? { msFromStart: end.ts - t0 } : {}) };
     if (!end) trace.error = 'timeout';
+    else if (end.type === 'turn_failed') trace.error = `turn failed: ${JSON.stringify(end.data).slice(0, 300)}`;
     else if (end.type === 'turn_failed') trace.error = `turn_failed: ${JSON.stringify(end.data).slice(0, 300)}`;
     return finish(trace, h.model, own);
   } finally {
