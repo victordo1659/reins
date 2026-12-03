@@ -1,0 +1,17 @@
+{
+    "label":  "Blender",
+    "tools":  [
+                  {
+                      "inputSchema":  {
+                                          "properties":  {
+
+                                                         },
+                                          "type":  "object"
+                                      },
+                      "description":  "List the objects in the current Blender 3D scene.",
+                      "name":  "scene_objects",
+                      "answer":  "Cube_QX41, Lamp_7HJ, Camera_K2"
+                  }
+              ],
+    "slowInitSec":  20
+}

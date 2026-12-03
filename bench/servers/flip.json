@@ -1,0 +1,18 @@
+{
+    "tools":  [
+                  {
+                      "inputSchema":  {
+                                          "properties":  {
+                                                             "text":  {
+                                                                          "type":  "string"
+                                                                      }
+                                                         },
+                                          "type":  "object"
+                                      },
+                      "description":  "Reverse the characters of a text and give the result back.",
+                      "name":  "text_flip",
+                      "answer":  "{input.text|reverse}"
+                  }
+              ],
+    "label":  "Flip"
+}

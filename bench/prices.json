@@ -1,0 +1,7 @@
+{
+  "_note": "$ per million tokens. One table for every harness: bench/lib/trace.mjs prices every trace from it. List prices from the provider mods (packages/server/src/mods/*/mod.json). A model with no row here is priced at 0 and the run says so.",
+  "claude-sonnet-5-5": { "input": 2, "cachedInput": 0.2, "cacheWrite": 2.5, "output": 10 },
+  "claude-opus-5-5": { "input": 4, "cachedInput": 0.4, "cacheWrite": 5, "output": 20 },
+  "claude-haiku-5-5": { "input": 0.1, "cachedInput": 0.01, "cacheWrite": 0.125, "output": 0.5 },
+  "gpt-6.1-sol": { "input": 2, "cachedInput": 0.1, "cacheWrite": 0, "output": 10 }
+}

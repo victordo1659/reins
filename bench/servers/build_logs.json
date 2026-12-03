@@ -1,0 +1,31 @@
+{
+    "tools":  [
+                  {
+                      "inputSchema":  {
+                                          "properties":  {
+
+                                                         },
+                                          "type":  "object"
+                                      },
+                      "description":  "Dump the whole build log of the last build.",
+                      "name":  "dump",
+                      "gen":  {
+                                  "lines":  3000,
+                                  "width":  50,
+                                  "marks":  [
+                                                {
+                                                    "text":  "ERR-7731 link failed at step {n}",
+                                                    "at":  2400
+                                                },
+                                                {
+                                                    "offset":  13,
+                                                    "every":  97,
+                                                    "text":  "WARN slow step {n}"
+                                                }
+                                            ],
+                                  "base":  "INFO step {n} ok"
+                              }
+                  }
+              ],
+    "label":  "Build Logs"
+}

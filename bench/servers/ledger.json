@@ -1,0 +1,18 @@
+{
+    "tools":  [
+                  {
+                      "inputSchema":  {
+                                          "properties":  {
+                                                             "account":  {
+                                                                             "type":  "string"
+                                                                         }
+                                                         },
+                                          "type":  "object"
+                                      },
+                      "description":  "Get the balance of an account in the Ledger accounting book.",
+                      "name":  "balance",
+                      "answer":  "ACME: 4,812.17"
+                  }
+              ],
+    "label":  "Ledger"
+}
