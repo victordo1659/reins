@@ -342,6 +342,29 @@ describe('the restore settings route', () => {
   });
 });
 
+describe('loader.pinned', () => {
+  const ok = SETTINGS['loader.pinned'].valid;
+  it('defaults to none and takes up to 20 ids of the form kind:name, each up to 200 characters', () => {
+    expect(SETTINGS['loader.pinned'].default).toEqual([]);
+    expect(ok(['mcp:mcp__ledger__balance', 'skill:invoice-tidy'])).toBe(true);
+    expect(ok(Array.from({ length: 20 }, (_, i) => `skill:s${i}`))).toBe(true);
+    expect(ok([`skill:${'x'.repeat(194)}`])).toBe(true);
+  });
+  it('refuses 21 ids, a bad id, a long id, a control character and a non-list', () => {
+    expect(ok(Array.from({ length: 21 }, (_, i) => `skill:s${i}`))).toBe(false);
+    for (const bad of ['', 'noColon', ':name', 'kind:', 'a b:c', `skill:${'x'.repeat(195)}`, 'skill:a\nb', 5]) expect(ok([bad])).toBe(false);
+    expect(ok('skill:a')).toBe(false);
+  });
+  it('a stored bad value reads as the default', () => {
+    const store = openStore(':memory:');
+    store.putSetting('loader.pinned', ['skill:a']);
+    expect(readSetting(store, 'loader.pinned')).toEqual(['skill:a']);
+    store.putSetting('loader.pinned', ['nope']);
+    expect(readSetting(store, 'loader.pinned')).toEqual([]);
+    store.close();
+  });
+});
+
 describe('memory file settings (W14)', () => {
   it('the budgets and the hard cap have their defaults, and a budget takes any whole number from 0', () => {
     expect([SETTINGS['memory.userTokens'].default, SETTINGS['memory.projectTokens'].default, SETTINGS['memory.hardCap'].default]).toEqual([500, 1000, false]);

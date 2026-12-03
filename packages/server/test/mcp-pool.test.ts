@@ -191,6 +191,8 @@ describe('the MCP pool', () => {
     await q.sync([fake([], { timeout: 1 })]);
     await ready(q, folder, live());
     await expect(q.call(folder, 'mcp__fake__slow', {}, live())).rejects.toThrow('MCP server Fake did not answer within 1 s.');
+    // The fake writes the file when the cancel arrives, which can land after the rejection.
+    await until(() => fs.existsSync(path.join(dir, 'cancelled.txt')));
     expect(fs.readFileSync(path.join(dir, 'cancelled.txt'), 'utf8')).toBe('cancelled');
   });
 
@@ -297,6 +299,7 @@ describe('the MCP pool', () => {
     const r = p.tools(folder);
     expect(Date.now() - t).toBeLessThan(200);
     expect(r.starting).toEqual(['Hang']);
+    expect(r.startingIds).toEqual(['hang']);
     expect(r.notes).toEqual([]);
     expect(r.tools.every((o) => o.server === 'good')).toBe(true);
     // Each offered tool carries its server's triggers.
@@ -328,7 +331,7 @@ describe('the MCP pool', () => {
     const s = Date.now();
     const stopped = await p.one(folder, 'hang', ac.signal);
     expect(Date.now() - s).toBeLessThan(1500);
-    expect(stopped).toEqual({ tools: [], notes: [], starting: ['Hang'] });
+    expect(stopped).toEqual({ tools: [], notes: [], starting: ['Hang'], startingIds: ['hang'] });
   });
 
   it('18 a hanging start fails at the start bound with words (the mod timeout stands in for START_SECS)', async () => {

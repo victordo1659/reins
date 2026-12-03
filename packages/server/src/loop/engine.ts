@@ -4,6 +4,8 @@
 // and the USD limits (`usdRoom`, `maxUsd`), held before every model call; and part 6 (compact.ts): compaction by hand, and once when an answer
 // says the conversation is too long.
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import { checkTool, USD_UNKNOWN, type Accepts, type Decision, type Media, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
 import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards.js';
@@ -33,6 +35,10 @@ const DENIED = 'Denied by the user in Reins.';
 const CARD_CUT = ' […cut]';
 const PATH_CHANGED = 'Blocked by Reins: the path changed while the question was open.';
 const USD_USED_UP = 'The USD budget is used up.';
+/** A result over SPILL_AT characters goes to a file; the agent gets the first SPILL_HEAD and the last SPILL_TAIL (above the p99 of real results, 13.6k). */
+const SPILL_AT = 20_000;
+const SPILL_HEAD = 8000;
+const SPILL_TAIL = 4000;
 
 /** The clock and the dice of the retry back-off, and the platform and fs the tools see, for tests. */
 export interface LoopDeps {
@@ -150,6 +156,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const noKey = () => noKeyWords({ label: p.label, keyEnv: p.auth?.keyEnv ?? [], login });
   // The card marker of this session: in its system prompt (trust note) and on every card it is sent.
   const nonce = nonceOf(h.home, sessionId);
+  /** This chat's spilled tool output, beside its conversation file. */
+  const outDir = path.join(h.home, 'conversations', `${sessionId}.out`);
   const onApprove = opts.onApprove ?? h.onApprove;
   const red = (t: string, max?: number) => (h.redact ? h.redact(t, max) : max === undefined ? t : t.slice(0, max));
   /** A whole text redacted, with no trim of an ending that could be the start of a key. */
@@ -519,7 +527,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       if (entry.bad !== undefined) return plain(entry.bad);
       // Only what this platform offers: a model that calls the other platform's shell gets "no such tool", as for any invented name.
       const tool = toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined;
-      if (!tool) return listed().some((a) => a.name === c.name) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn, listed().map((t) => t.name)), true);
+      // `known`: a found tool called by its real name is answered by the host too (only with onAgentTool, which hostPrep needs).
+      if (!tool) return listed().some((a) => a.name === c.name) || (toolsOn && opts.onAgentTool && opts.known?.(c.name)) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn, listed().map((t) => t.name)), true);
       const wrong = checkInput(tool, entry.input);
       if (wrong) return plain(wrong);
       const args = entry.input as Record<string, unknown>;
@@ -528,7 +537,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       let target: Target | undefined;
       let inside = true;
       if (tool.path) {
-        const at = confine((args[tool.path.arg] as string | undefined) ?? '.', { cwd: ctx.cwd, home: ctx.home, platform, ...(ctx.fs ? { fs: ctx.fs } : {}) });
+        // A read may open this chat's spilled output (4.1); a write may not.
+        const at = confine((args[tool.path.arg] as string | undefined) ?? '.', { cwd: ctx.cwd, home: ctx.home, platform, ...(ctx.fs ? { fs: ctx.fs } : {}), ...(tool.class === 'read' ? { open: outDir } : {}) });
         if (!at.ok) return plain(at.reason, true);
         inside = at.inside;
         target = { abs: at.abs, root: at.root, ...(inside ? {} : { scope: at.abs }) };
@@ -801,9 +811,25 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           return out === 'aborted' || signal.aborted ? undefined : out;
         };
         const results: Block[] = [];
+        /**
+         * A result over SPILL_AT (redacted) goes whole to `<outDir>/<call id>.txt`; the agent gets its head, its tail and the path. A tool that pages
+         * itself is left as it is. undefined: not spilled (small, pages, or the file could not be written), so the usual cut applies.
+         */
+        const spill = (c: Call, text: string): string | undefined => {
+          const full = redAll(text);
+          if (full.length <= SPILL_AT || (toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined)?.pages) return undefined;
+          try {
+            const file = path.join(outDir, `${c.id.replace(/[^\w.-]/g, '_')}.txt`);
+            fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
+            fs.writeFileSync(file, full, { mode: 0o600 });
+            return `${full.slice(0, SPILL_HEAD)}\n[…]\n${full.slice(-SPILL_TAIL)}\n[Reins: the whole output, ${full.length} characters, is in ${file}. Read it with offset and limit, or Grep it.]`;
+          } catch {
+            return undefined;
+          }
+        };
         /** The result enters the conversation and the events once, redacted and capped (spec 8.3 choke point 3). A refusal also says so as events. */
         const settle = (c: Call, text: string, isError: boolean, denied = false, media?: Media[]) => {
-          const shown = cutText(red, redAll, text);
+          const shown = spill(c, text) ?? cutText(red, redAll, text);
           if (denied) {
             emit({ type: 'refusal', reason: shown });
             emit({ type: 'hook', event: 'pre-tool', tool: c.name, decision: 'deny', reason: shown });
@@ -855,6 +881,14 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           emit({ type: 'hook', event: 'post-tool', tool: c.name, decision: 'block', reason: cutText(red, redAll, more) });
           return `${out.text}\n\n${more}`;
         };
+        // The host's gate (the restore point on a plain chat): nothing above ran a hook or a tool yet. A Stop does not wait for it; a throw is the same as done.
+        if (opts.beforeTools) {
+          const gate = Promise.resolve().then(opts.beforeTools).then(() => undefined, () => undefined);
+          if ((await Promise.race([gate, aborted])) === 'aborted' || signal.aborted) {
+            stubUnanswered();
+            return finish('');
+          }
+        }
         const ready = asked.map((c) => prepare(c, parsed.get(c)!, ctx));
         if (ready.every((r) => 'run' in r && r.parallel)) {
           // Only reads inside the folder: all at once, the results in the model's order. A call that was cut short by an interrupt does not count.

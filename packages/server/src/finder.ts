@@ -29,13 +29,16 @@ export interface FindCtx {
   blocks(): Array<{ id: string; label: string; description: string }>;
   /** The loadable Reins tools this chat may use. */
   specs(): AgentToolSpec[];
-  mcp: { tools(): Seen; one(serverId: string, signal: AbortSignal): Promise<Seen> };
+  mcp: { tools(): Seeing; one(serverId: string, signal: AbortSignal): Promise<Seen> };
   /** The ids loaded in this chat. */
   loaded: Set<string>;
   signal: AbortSignal;
   /** A short line for the chat (the wait note). */
   note?(text: string): void;
 }
+
+/** `Seen` as the pool gives it, plus two optional parts: the ids of the servers still starting (same order as `starting`) and the tools they had on their last run. */
+type Seeing = Seen & { startingIds?: string[]; cached?: Offered[] };
 
 /** A refusal a row's `load` gives: its words go to the agent and the item is not marked loaded. */
 export class Refuse extends Error {}
@@ -52,6 +55,10 @@ export interface Source {
   pending?(ctx: FindCtx, id: string): Item | undefined;
   /** Words about this row's own state (servers starting or failed), shown under a find. */
   notes?(ctx: FindCtx): string[];
+  /** Waits for what this row holds back from a find on `query` (a server that is still starting). Bounded, and ended by `ctx.signal`. */
+  wait?(ctx: FindCtx, query: string): Promise<void>;
+  /** An item as it goes in the chat's start: a fixed tool spec, or the text a load would give. A refusal means it is not available now. */
+  pin(ctx: FindCtx, item: Item): Promise<{ spec: AgentToolSpec } | { text: string }>;
 }
 
 const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -61,7 +68,19 @@ const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const waiting = (server: string) => `Waiting for MCP server ${server} to start.`;
 const callWords = (id: string, input: string) => `Call it with reins_call { id: "${id}", input: ${input} }.`;
 
-const DEFS: Array<Omit<Source, 'list'> & { list(ctx: FindCtx): Array<Omit<Item, 'id' | 'kind'>> }> = [
+const gone = (item: Item) => new Refuse(`Pinned ${item.id} is not available now; find it with reins_find.`);
+
+const FIND_WAIT_MS = 15_000;
+/** Settles when `p` does, or at the cap, or at a Stop. ponytail: one cap; a one-word label like "Git" costs at most this. */
+const capped = (p: Promise<unknown>, signal: AbortSignal) => new Promise<void>((done) => {
+  const end = () => { clearTimeout(t); signal.removeEventListener('abort', end); done(); };
+  const t = setTimeout(end, FIND_WAIT_MS);
+  if (signal.aborted) return end();
+  signal.addEventListener('abort', end);
+  p.then(end, end);
+});
+
+const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx: FindCtx): Array<Omit<Item, 'id' | 'kind'>> }> = [
   {
     kind: 'skill', label: ['skill', 'skills'],
     list: (ctx) => ctx.skills().filter((s) => !s.userOnly).map((s) => ({ name: s.name, line: s.description, words: `${s.name} ${s.description}`, ...(s.triggers && { triggers: s.triggers }) })),
@@ -84,7 +103,7 @@ const DEFS: Array<Omit<Source, 'list'> & { list(ctx: FindCtx): Array<Omit<Item, 
   },
   {
     kind: 'mcp', label: ['MCP server', 'MCP servers'],
-    list: (ctx) => ctx.mcp.tools().tools.map((o) => ({ name: o.name, line: first(o.description), words: `${o.name} ${o.description} ${o.server}`, server: o.server, ...(o.triggers && { triggers: o.triggers }) })),
+    list: (ctx) => { const seen = ctx.mcp.tools(); return [...seen.tools, ...(seen.cached ?? [])].map((o) => ({ name: o.name, line: first(o.description), words: `${o.name} ${o.description} ${o.server}`, server: o.server, ...(o.triggers && { triggers: o.triggers }) })); },
     pending(_ctx, id) {
       const m = /^(?:mcp:)?(mcp__(.+?)__.+)$/.exec(id);
       return m ? { id: `mcp:${m[1]}`, kind: 'mcp', name: m[1]!, line: '', words: '', server: m[2]! } : undefined;
@@ -101,9 +120,31 @@ const DEFS: Array<Omit<Source, 'list'> & { list(ctx: FindCtx): Array<Omit<Item, 
       return `${t.description}\n\nInput schema:\n${JSON.stringify(t.inputSchema)}\n\n${callWords(item.id, '{...}')}`;
     },
     call: (item, input) => ({ name: item.name, input }),
+    async pin(ctx, item) {
+      const { tools, cached } = ctx.mcp.tools();
+      const t = [...tools, ...(cached ?? [])].find((o) => o.name === item.name);
+      if (!t) throw gone(item);
+      return { spec: { name: t.name, description: t.description, schema: t.inputSchema } };
+    },
     notes(ctx) {
-      const { notes, starting } = ctx.mcp.tools();
-      return [...(starting.length ? [`Not searched yet, still starting: ${starting.join(', ')}.`] : []), ...new Set(notes)];
+      const { notes, starting, startingIds, cached } = ctx.mcp.tools();
+      const has = new Set((cached ?? []).map((o) => o.server));
+      const warm = starting.filter((_, i) => has.has(startingIds?.[i] ?? ''));
+      const cold = starting.filter((l) => !warm.includes(l));
+      return [
+        ...(cold.length ? [`Not searched yet, still starting: ${cold.join(', ')}.`] : []),
+        ...(warm.length ? [`Starting (tools from its last run are listed; a load waits for it): ${warm.join(', ')}.`] : []),
+        ...new Set(notes),
+      ];
+    },
+    async wait(ctx, query) {
+      const seen = ctx.mcp.tools();
+      const q = wordsOf(query);
+      const has = new Set((seen.cached ?? []).map((o) => o.server));
+      const ids = (seen.startingIds ?? []).filter((id, i) => !has.has(id) && (stands(q, wordsOf(id)) || stands(q, wordsOf(seen.starting[i] ?? ''))));
+      if (!ids.length) return;
+      ctx.note?.(waiting(ids.join(', ')));
+      await capped(Promise.all(ids.map((id) => ctx.mcp.one(id, ctx.signal).catch(() => undefined))), ctx.signal);
     },
   },
   {
@@ -114,6 +155,11 @@ const DEFS: Array<Omit<Source, 'list'> & { list(ctx: FindCtx): Array<Omit<Item, 
       return `${s.description}\n\nInput schema:\n${JSON.stringify(s.schema)}\n\n${callWords(item.id, '{...}')}`;
     },
     call: (item, input) => ({ name: item.name, input }),
+    async pin(ctx, item) {
+      const s = ctx.specs().find((x) => x.name === item.name);
+      if (!s) throw gone(item);
+      return { spec: s };
+    },
   },
   {
     kind: 'block', label: ['block', 'blocks'],
@@ -126,7 +172,7 @@ const DEFS: Array<Omit<Source, 'list'> & { list(ctx: FindCtx): Array<Omit<Item, 
 ];
 
 /** The table: each row's items get their kind and their id (`<kind>:<name>`) here, so a row writes neither. */
-export const SOURCES: Source[] = DEFS.map((d) => ({ ...d, list: (ctx) => d.list(ctx).map((r) => ({ ...r, id: `${d.kind}:${r.name}`, kind: d.kind })) }));
+export const SOURCES: Source[] = DEFS.map((d) => ({ ...d, pin: d.pin ?? (async (ctx, item) => ({ text: await d.load(ctx, item) })), list: (ctx) => d.list(ctx).map((r) => ({ ...r, id: `${d.kind}:${r.name}`, kind: d.kind })) }));
 
 const rowOf =(item: Item): Source => SOURCES.find((r) => r.kind === item.kind)!;
 
@@ -192,9 +238,10 @@ function scan(list: Item[], text: string, whole: boolean, triggers: boolean): Hi
 const tier = (h: Hit) => (h.trigger ? 0 : h.named ? 1 : 2);
 const byRank = (a: Hit, b: Hit) => tier(a) - tier(b) || (tier(a) === 2 ? b.score - a.score : 0);
 
-/** The items `reins_find` shows for `query` (at most `limit`), as lines; `kind` narrows to one row. Never waits, never asks. */
-export function find(ctx: FindCtx, query: string, kind?: string, limit = FIND_MAX): string {
+/** The items `reins_find` shows for `query` (at most `limit`), as lines; `kind` narrows to one row. Waits only for a server its words name (a row's `wait`); never asks. */
+export async function find(ctx: FindCtx, query: string, kind?: string, limit = FIND_MAX): Promise<string> {
   const rows = SOURCES.filter((r) => kind === undefined || r.kind === kind);
+  if (query.trim()) await Promise.all(rows.map((r) => r.wait?.(ctx, query)));
   const pool = rows.flatMap((r) => r.list(ctx));
   const state = rows.flatMap((r) => r.notes?.(ctx) ?? []);
   const lines = (list: Item[]) => list.map((i) => `${lineOf(i)}${ctx.loaded.has(i.id) ? ' (loaded)' : ''}`);
@@ -210,14 +257,21 @@ export function find(ctx: FindCtx, query: string, kind?: string, limit = FIND_MA
   return [...out, ...state].join('\n');
 }
 
-/** Loads an item by its id (or a bare name that only one item has). The text is what the agent reads; `error` means a refusal, and the item is then not marked loaded. */
-export async function loadItem(ctx: FindCtx, id: string, file?: string): Promise<{ item?: Item; text: string; error?: true }> {
+/** The item an id names: the exact id, a bare name that only one item has, else a row's pending item (a server still starting). Words when there is none or more than one. */
+export function resolve(ctx: FindCtx, id: string): { item: Item } | { text: string; error: true } {
   const all = items(ctx);
   let hit = all.filter((i) => i.id === id);
   if (!hit.length) hit = all.filter((i) => i.name === id);
   if (hit.length > 1) return { text: `More than one item is named "${id}": ${hit.map((i) => i.id).join(', ')}. Use the full id.`, error: true };
   const item = hit[0] ?? SOURCES.map((r) => r.pending?.(ctx, id)).find((x) => x !== undefined);
-  if (!item) return { text: `There is no item "${id}". Find one with reins_find.`, error: true };
+  return item ? { item } : { text: `There is no item "${id}". Find one with reins_find.`, error: true };
+}
+
+/** Loads an item by its id (or a bare name that only one item has). The text is what the agent reads; `error` means a refusal, and the item is then not marked loaded. */
+export async function loadItem(ctx: FindCtx, id: string, file?: string): Promise<{ item?: Item; text: string; error?: true }> {
+  const r = resolve(ctx, id);
+  if ('error' in r) return r;
+  const { item } = r;
   try {
     const text = await rowOf(item).load(ctx, item, file);
     ctx.loaded.add(item.id);
@@ -230,6 +284,9 @@ export async function loadItem(ctx: FindCtx, id: string, file?: string): Promise
 
 /** The real tool call an item stands for; undefined when it has none (a skill, a block). */
 export const callOf = (item: Item, input: Record<string, unknown>) => rowOf(item).call?.(item, input);
+
+/** An item as it goes in the chat's start (a pin): a tool spec, or text. Throws `Refuse` when it is not available now. */
+export const pinOf = (ctx: FindCtx, item: Item) => rowOf(item).pin(ctx, item);
 
 /**
  * The items that fit a user's message: triggers first, then exact names, then the rest by the score `find` uses. An item passes the floor
@@ -252,8 +309,21 @@ export const hintOf = (list: Item[]): string =>
 /** The row in the chat. */
 export const suggestNote = (list: Item[]): string => `Suggested: ${list.map((i) => i.id).join(', ')}.`;
 
-/** The counts line of the prompt: only rows above 0, in table order. `count` replaces a row's item count (MCP is counted by servers). Empty when nothing is installed. */
-export function countsLine(ctx: FindCtx, count: Record<string, number> = {}): string {
-  const parts = SOURCES.map((r) => ({ n: count[r.kind] ?? r.list(ctx).length, label: r.label })).filter((c) => c.n > 0).map((c) => `${c.n} ${c.n === 1 ? c.label[0] : c.label[1]}`);
+const LIST_MAX = 600;
+/** The labels, comma by comma, cut at 600 characters with `and N more`. */
+function listed(labels: string[]): string {
+  const all = labels.join(', ');
+  if (all.length <= LIST_MAX) return all;
+  const tail = (k: number) => `, and ${labels.length - k} more`;
+  let k = 0;
+  while (k < labels.length && labels.slice(0, k + 1).join(', ').length + tail(k + 1).length <= LIST_MAX) k++;
+  return labels.slice(0, k).join(', ') + tail(k);
+}
+
+/** The counts line of the prompt: only rows above 0, in table order. `count` replaces a row's item count (MCP is counted by servers): a number, or the labels, which are named. Empty when nothing is installed. */
+export function countsLine(ctx: FindCtx, count: Record<string, number | string[]> = {}): string {
+  const parts = SOURCES.map((r) => ({ c: count[r.kind] ?? r.list(ctx).length, label: r.label }))
+    .map(({ c, label }) => ({ n: Array.isArray(c) ? c.length : c, names: Array.isArray(c) ? c : [], label }))
+    .filter((c) => c.n > 0).map((c) => `${c.n} ${c.n === 1 ? c.label[0] : c.label[1]}${c.names.length ? ` (${listed(c.names)})` : ''}`);
   return parts.length ? `Installed here: ${parts.join(', ')}. None is loaded. Find one with reins_find (a few words, a kind if you know it), load it with reins_load, call a loaded tool with reins_call.` : '';
 }

@@ -369,7 +369,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const redact = (s: string) => (o.redactor ? o.redactor.redact(s) : s);
   // W24 MCP servers: one pool for the process, kept in step with the mods that are on and trusted (the registry holds only those) at every reload. Its keys are
   // the saved ones, `<mod id>:<VARIABLE>`; its children get `children` (no key, no REINS_* var) plus what the mod names.
-  const mcpPool = createMcpPool({ env: children, key: (id, name) => readSecrets(o.dir).get(`${id}:${name}`), redact, putMedia: (buf, name) => putMedia(o.dir, Readable.from([buf]), name, redact) });
+  const mcpPool = createMcpPool({ env: children, key: (id, name) => readSecrets(o.dir).get(`${id}:${name}`), redact, putMedia: (buf, name) => putMedia(o.dir, Readable.from([buf]), name, redact), cacheDir: path.join(o.dir, 'mcp-cache') });
   const labelOf = (m: LoadedMod, raw: Record<string, unknown>) => (typeof raw.label === 'string' ? raw.label : m.id);
   /** The `triggers` of a data mod's manifest (`validate` keeps them to 1 to 20 short lines); none when absent. */
   const triggersOf = (raw: Record<string, unknown>) => (Array.isArray(raw.triggers) ? { triggers: raw.triggers.filter((w): w is string => typeof w === 'string') } : {});

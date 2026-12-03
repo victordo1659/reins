@@ -216,3 +216,41 @@ describe('toRel', () => {
     expect(toRel('C:\\w\\p\\a\\b.txt', 'c:\\w\\p', 'win32')).toBe('a/b.txt');
   });
 });
+
+describe('confine `open` (W27 4.1): one folder under the home that a read may open', () => {
+  let out = '';
+  beforeEach(() => {
+    out = path.join(home, 'conversations', 'chat.out');
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(out, 'a.txt'), 'spilled');
+    fs.writeFileSync(path.join(home, 'secret.json'), 'key');
+  });
+
+  it('a file below open is allowed, inside, with open as the root', () => {
+    expect(confine(path.join(out, 'a.txt'), { cwd, home, open: out })).toEqual({ ok: true, abs: path.join(out, 'a.txt'), inside: true, root: out });
+  });
+
+  it('without open the same path is refused as the home', () => {
+    expect(confine(path.join(out, 'a.txt'), { cwd, home })).toEqual({ ok: false, reason: HOME_WORDS });
+  });
+
+  it('the rest of the home, and a `..` out of open, are still refused', () => {
+    expect(confine(path.join(home, 'secret.json'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
+    expect(confine(path.join(out, '..', 'chat.jsonl'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
+    expect(confine(path.join(out, '..', '..', 'secret.json'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
+  });
+
+  it('a link inside open that leads out of it is refused', () => {
+    const bad = link(home, path.join(out, 'up'));
+    if (bad) return; // ponytail: no links here, so nothing to test
+    expect(confine(path.join(out, 'up', 'secret.json'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
+  });
+
+  it('a folder that is not there yet still opens (the first spill makes it)', () => {
+    expect(confine(path.join(home, 'conversations', 'new.out', 'x.txt'), { cwd, home, open: path.join(home, 'conversations', 'new.out') })).toMatchObject({ ok: true, inside: true });
+  });
+
+  it('a path in the project is as before', () => {
+    expect(confine('a/new.txt', { cwd, home, open: out })).toEqual({ ok: true, abs: path.join(cwd, 'a', 'new.txt'), inside: true, root: cwd });
+  });
+});

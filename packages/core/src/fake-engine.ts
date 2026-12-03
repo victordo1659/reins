@@ -68,6 +68,10 @@ export interface OpenOptions {
   onAgentTool?: (name: string, args: unknown) => Promise<string | { text: string; media?: Media[] }>;
   /** The Reins agent tools the host answers through `onAgentTool`, with their input schemas. */
   agentTools?: AgentToolSpec[];
+  /** True for a name the host can answer through `onAgentTool` though it is not in `agentTools` (a found tool called by its real name). Only honoured with `onAgentTool`. */
+  known?: (name: string) => boolean;
+  /** Awaited once per tool batch, after the tool_call events and before any hook or tool runs; a Stop does not wait for it. A throw is the same as done. */
+  beforeTools?: () => Promise<void>;
   /** The work rules for an engine that brings none of its own. */
   workRules?: string;
   /** The counts line (what is installed, and how to find it), placed after the project files and before the memory; taken once at open. */

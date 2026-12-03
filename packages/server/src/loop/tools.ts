@@ -66,6 +66,8 @@ export interface Tool {
   schema: { type: 'object'; properties: Record<string, Prop>; required: string[]; additionalProperties: false };
   /** The input field that names the path the tool touches. `optional`: the cwd when it is missing. */
   path?: { arg: string; optional?: boolean };
+  /** The tool pages its own output (offset, limit), so a long result is not sent to a file. */
+  pages?: true;
   /** A refusal that needs only the input (and where the Reins home, the cwd and the platform are). */
   refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform }): string | undefined;
   /** Absent for a tool that cannot run. */
@@ -143,6 +145,7 @@ const read: Tool = {
     additionalProperties: false,
   },
   path: { arg: 'file_path' },
+  pages: true,
   async run(input, ctx, t) {
     const shown = rel(t, ctx);
     let kind: fs.Stats;

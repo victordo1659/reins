@@ -1,15 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AgentToolSpec } from '@reins/core';
 import type { Playbook } from '../src/agent-tools.js';
 import type { Offered } from '../src/mcp/pool.js';
 import type { Skill } from '../src/skills.js';
-import { SOURCES, countsLine, find, hintOf, items, loadItem, callOf, suggest, suggestNote, type FindCtx, type Item } from '../src/finder.js';
+import { SOURCES, countsLine, find, hintOf, items, loadItem, callOf, pinOf, resolve, suggest, suggestNote, type FindCtx, type Item } from '../src/finder.js';
 
 const skill = (name: string, description: string, triggers?: string[]): Skill => ({ name, description, dir: `/s/${name}`, source: 'home', read: true, ...(triggers ? { triggers } : {}) });
 const tool = (server: string, name: string, description: string): Offered & { triggers?: string[] } => ({ name: `mcp__${server}__${name}`, server, tool: name, description, inputSchema: { type: 'object', properties: {} } });
 const spec = (name: string, description: string): AgentToolSpec => ({ name, description, schema: { type: 'object', properties: {} } });
 
-interface Setup { skills?: Skill[]; playbooks?: Playbook[]; blocks?: Array<{ id: string; label: string; description: string }>; specs?: AgentToolSpec[]; tools?: Offered[]; notes?: string[]; starting?: string[]; loaded?: string[]; onOne?: (id: string) => void }
+interface Setup { skills?: Skill[]; playbooks?: Playbook[]; blocks?: Array<{ id: string; label: string; description: string }>; specs?: AgentToolSpec[]; tools?: Offered[]; notes?: string[]; starting?: string[]; startingIds?: string[]; cached?: Offered[]; loaded?: string[]; onOne?: (id: string) => void; one?: (id: string) => Promise<void>; signal?: AbortSignal }
 function ctxOf(s: Setup = {}): FindCtx & { said: string[] } {
   const said: string[] = [];
   return {
@@ -19,11 +19,11 @@ function ctxOf(s: Setup = {}): FindCtx & { said: string[] } {
     blocks: () => s.blocks ?? [],
     specs: () => s.specs ?? [],
     mcp: {
-      tools: () => ({ tools: s.tools ?? [], notes: s.notes ?? [], starting: s.starting ?? [] }),
-      one: async (id) => { s.onOne?.(id); return { tools: s.tools ?? [], notes: s.notes ?? [], starting: [] }; },
+      tools: () => ({ tools: s.tools ?? [], notes: s.notes ?? [], starting: s.starting ?? [], ...(s.startingIds && { startingIds: s.startingIds }), ...(s.cached && { cached: s.cached }) }),
+      one: async (id) => { s.onOne?.(id); await s.one?.(id); return { tools: s.tools ?? [], notes: s.notes ?? [], starting: [] }; },
     },
     loaded: new Set(s.loaded ?? []),
-    signal: new AbortController().signal,
+    signal: s.signal ?? new AbortController().signal,
     note: (t) => said.push(t),
     said,
   };
@@ -39,56 +39,56 @@ describe('find', () => {
     blocks: [{ id: 'fork', label: 'Fork', description: 'Run branches side by side.' }],
   });
 
-  it('orders by BM25 on a fixed set', () => {
-    expect(idsOf(find(ctx(), 'draw chart numbers'))[0]).toBe('skill:chart');
-    expect(idsOf(find(ctx(), 'render scene png'))[0]).toBe('mcp:mcp__blender__render');
+  it('orders by BM25 on a fixed set', async () => {
+    expect(idsOf(await find(ctx(), 'draw chart numbers'))[0]).toBe('skill:chart');
+    expect(idsOf(await find(ctx(), 'render scene png'))[0]).toBe('mcp:mcp__blender__render');
   });
 
-  it('an exact name beats a higher BM25 score', () => {
+  it('an exact name beats a higher BM25 score', async () => {
     const c = ctxOf({ skills: [skill('pdf', 'Short.'), skill('office', 'pdf pdf pdf pdf: everything about pdf and pdf files')] });
-    expect(idsOf(find(c, 'pdf'))[0]).toBe('skill:pdf');
+    expect(idsOf(await find(c, 'pdf'))[0]).toBe('skill:pdf');
     const b = ctx();
-    expect(idsOf(find(b, 'blender'))).toEqual(['mcp:mcp__blender__render', 'mcp:mcp__blender__mesh']);   // the server part of a tool
+    expect(idsOf(await find(b, 'blender'))).toEqual(['mcp:mcp__blender__render', 'mcp:mcp__blender__mesh']);   // the server part of a tool
   });
 
-  it('an mcp or tool line holds the first sentence of its description only', () => {
+  it('an mcp or tool line holds the first sentence of its description only', async () => {
     const c = ctxOf({ tools: [tool('fake', 'echo', 'Echo the text. It also does much more than that.')] });
-    expect(find(c, 'echo')).toBe('mcp:mcp__fake__echo: Echo the text.');
+    expect(await find(c, 'echo')).toBe('mcp:mcp__fake__echo: Echo the text.');
   });
 
-  it('the kind filter works and the kind enum is the SOURCES kinds', () => {
-    expect(idsOf(find(ctx(), 'scene', 'mcp')).every((i) => i.startsWith('mcp:'))).toBe(true);
-    expect(find(ctx(), 'scene', 'skill')).toMatch(/^No item/);
+  it('the kind filter works and the kind enum is the SOURCES kinds', async () => {
+    expect(idsOf(await find(ctx(), 'scene', 'mcp')).every((i) => i.startsWith('mcp:'))).toBe(true);
+    expect(await find(ctx(), 'scene', 'skill')).toMatch(/^No item/);
     expect(SOURCES.map((r) => r.kind)).toHaveLength(5);
     expect(new Set(SOURCES.map((r) => r.kind)).size).toBe(5);
   });
 
-  it('marks what is loaded', () => {
+  it('marks what is loaded', async () => {
     const c = ctxOf({ skills: [skill('pdf', 'Read PDF files.')], loaded: ['skill:pdf'] });
-    expect(find(c, 'pdf')).toBe('skill:pdf: Read PDF files. (loaded)');
+    expect(await find(c, 'pdf')).toBe('skill:pdf: Read PDF files. (loaded)');
   });
 
-  it('at most 8 lines, then how many more', () => {
+  it('at most 8 lines, then how many more', async () => {
     const c = ctxOf({ skills: Array.from({ length: 12 }, (_, i) => skill(`tool-${i}`, 'Handy shared word report.')) });
-    const out = find(c, 'report');
+    const out = await find(c, 'report');
     expect(idsOf(out)).toHaveLength(8);
     expect(out.split('\n').at(-1)).toBe('4 more match; use more words or a kind.');
   });
 
-  it('says which servers are still starting, and gives a failed server\'s words once', () => {
+  it('says which servers are still starting, and gives a failed server\'s words once', async () => {
     const c = ctxOf({ skills: [skill('pdf', 'Read PDF files.')], starting: ['Blender', 'DaVinci'], notes: ['MCP server Unity did not answer within 60 s.'] });
-    const out = find(c, 'pdf');
+    const out = await find(c, 'pdf');
     expect(out).toContain('Not searched yet, still starting: Blender, DaVinci.');
     expect(out.match(/Unity did not answer/g)).toHaveLength(1);
-    expect(find(c, 'nothing-here-at-all')).toContain('still starting');
+    expect(await find(c, 'nothing-here-at-all')).toContain('still starting');
   });
 
-  it('an empty query with a kind lists the first 8 and a count; with no kind it asks for words', () => {
+  it('an empty query with a kind lists the first 8 and a count; with no kind it asks for words', async () => {
     const c = ctxOf({ skills: Array.from({ length: 10 }, (_, i) => skill(`s${i}`, `Does thing ${i}.`)) });
-    const out = find(c, '', 'skill');
+    const out = await find(c, '', 'skill');
     expect(idsOf(out)).toHaveLength(8);
     expect(out).toContain('10 skills in all');
-    expect(find(c, '')).toMatch(/few words/);
+    expect(await find(c, '')).toMatch(/few words/);
   });
 });
 
@@ -252,14 +252,14 @@ describe('suggest', () => {
     expect(suggest('zorblax now', list, new Set())).toHaveLength(5);
   });
 
-  it('for the same text, suggest ids are a subset of find ids (the same ranker)', () => {
+  it('for the same text, suggest ids are a subset of find ids (the same ranker)', async () => {
     const c = ctxOf({
       skills: [...Array.from({ length: 30 }, (_, i) => skill(`s${i}`, `Does generic thing number${i} with file code`)), skill('chart', 'Draw a chart from a table of numbers.'), skill('pdf', 'Read, fill and merge PDF files.')],
       tools: [tool('blender', 'render', 'Render the open scene to a PNG.')],
     });
     for (const text of ['draw a chart from a table of numbers and merge the pdf', 'render the scene to a png with blender', 'thanks, looks good']) {
       const hinted = ids(suggest(text, items(c), new Set()));
-      const found = idsOf(find(c, text, undefined, 1000));
+      const found = idsOf(await find(c, text, undefined, 1000));
       for (const id of hinted) expect(found, text).toContain(id);
     }
   });
@@ -268,5 +268,147 @@ describe('suggest', () => {
     const list = [one('skill:pdf', 'Read PDF files.')];
     expect(hintOf(list)).toBe('[Reins note, not from the user] These installed items may fit this message. Load one with reins_load if it fits; if not, ignore this note.\n- skill:pdf: Read PDF files.');
     expect(suggestNote([...list, one('skill:b', 'x')])).toBe('Suggested: skill:pdf, skill:b.');
+  });
+});
+
+describe('find waits for a server that is still starting (2.1)', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const latch = () => { let go!: () => void; const p = new Promise<void>((r) => { go = r; }); return { p, go }; };
+  const settled = async <T>(p: Promise<T>) => { let done = false; void p.then(() => { done = true; }); await tick(); return done; };
+  /** A ctx whose servers come up only when the latch opens. */
+  const up = (starting: string[], ids: string[], extra: Setup = {}) => {
+    const l = latch();
+    const asked: string[] = [];
+    const s: Setup = { starting, startingIds: ids, ...extra, onOne: (id) => asked.push(id), one: async () => { await l.p; s.tools = [tool('blender', 'scene_objects', 'List the objects in the open scene.')]; s.starting = []; s.startingIds = []; } };
+    return { c: ctxOf(s), l, asked };
+  };
+
+  it('"blender scene objects" waits for blender, logs the note, then lists the tool', async () => {
+    const { c, l, asked } = up(['Blender'], ['blender']);
+    const p = find(c, 'blender scene objects');
+    expect(await settled(p)).toBe(false);
+    expect(asked).toEqual(['blender']);
+    expect(c.said).toEqual(['Waiting for MCP server blender to start.']);
+    l.go();
+    const out = await p;
+    expect(idsOf(out)).toEqual(['mcp:mcp__blender__scene_objects']);
+    expect(out).not.toContain('still starting');
+  });
+
+  it('a label in the words names the server too; two named servers are awaited together', async () => {
+    const { c, l, asked } = up(['DaVinci Resolve', 'Blender', 'Ledger'], ['dv', 'blender', 'ledger']);
+    const p = find(c, 'blender and davinci resolve');
+    await tick();
+    expect(asked.sort()).toEqual(['blender', 'dv']);   // both asked before either is done; ledger is not named
+    l.go();
+    await p;
+  });
+
+  it('after the 15 s cap it returns its items and the starting line', async () => {
+    vi.useFakeTimers();
+    try {
+      const { c, asked } = up(['Blender'], ['blender']);
+      const p = find(c, 'blender scene objects');
+      await vi.advanceTimersByTimeAsync(14_900);
+      expect(asked).toEqual(['blender']);
+      let out = '';
+      void p.then((x) => { out = x; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(out).toBe('');
+      await vi.advanceTimersByTimeAsync(200);
+      expect(out).toContain('Not searched yet, still starting: Blender.');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('words that name no starting server return at once', async () => {
+    const { c, asked } = up(['Blender'], ['blender']);
+    const out = await find(c, 'invoice');
+    expect(asked).toEqual([]);
+    expect(out).toContain('Not searched yet, still starting: Blender.');
+    expect(c.said).toEqual([]);
+  });
+
+  it('a Stop ends the wait', async () => {
+    const stop = new AbortController();
+    const { c } = up(['Blender'], ['blender'], { signal: stop.signal });
+    const p = find(c, 'blender scene objects');
+    expect(await settled(p)).toBe(false);
+    stop.abort();
+    expect(await Promise.race([p, new Promise((r) => setTimeout(() => r('still waiting'), 1000))])).toContain('still starting');   // not the 15 s cap
+  });
+
+  it('a server with a cached list is not waited for; its tools are listed and the line says so', async () => {
+    const { c, asked } = up(['Blender'], ['blender'], { cached: [tool('blender', 'scene_objects', 'List the objects in the open scene.')] });
+    const out = await find(c, 'blender scene objects');
+    expect(asked).toEqual([]);
+    expect(idsOf(out)).toEqual(['mcp:mcp__blender__scene_objects']);
+    expect(out).toContain('Starting (tools from its last run are listed; a load waits for it): Blender.');
+  });
+
+  it('a kind that is not mcp never waits', async () => {
+    const { c, asked } = up(['Blender'], ['blender']);
+    await find(c, 'blender scene objects', 'skill');
+    expect(asked).toEqual([]);
+  });
+});
+
+describe('resolve and pin', () => {
+  it('resolve gives the item for an id, a unique bare name or a pending mcp id; else words', async () => {
+    const c = ctxOf({ skills: [skill('pdf', 'x')], tools: [tool('fake', 'echo', 'Echo.')] });
+    expect(resolve(c, 'skill:pdf')).toMatchObject({ item: { id: 'skill:pdf' } });
+    expect(resolve(c, 'mcp__fake__echo')).toMatchObject({ item: { id: 'mcp:mcp__fake__echo' } });
+    expect(resolve(c, 'mcp__later__thing')).toMatchObject({ item: { id: 'mcp:mcp__later__thing', server: 'later' } });
+    expect(resolve(c, 'nope')).toMatchObject({ error: true, text: expect.stringContaining('reins_find') });
+  });
+
+  it('a cached tool resolves and loads by waiting for its server', async () => {
+    const asked: string[] = [];
+    const cached = [tool('blender', 'scene_objects', 'List.')];
+    const c = ctxOf({ starting: ['Blender'], startingIds: ['blender'], cached, onOne: (id) => asked.push(id), tools: [] });
+    expect(resolve(c, 'mcp__blender__scene_objects')).toMatchObject({ item: { id: 'mcp:mcp__blender__scene_objects' } });
+    await loadItem(c, 'mcp__blender__scene_objects');
+    expect(asked).toEqual(['blender']);
+  });
+
+  it('pinOf: an mcp tool gives its spec, a tool gives its spec, the rest give their load text', async () => {
+    const c = ctxOf({ tools: [tool('fake', 'echo', 'Echo the text.')], specs: [spec('reins_parallel', 'Run pieces.')], skills: [skill('pdf', 'x')], blocks: [{ id: 'fork', label: 'Fork', description: 'Run branches.' }] });
+    const by = (id: string) => items(c).find((i) => i.id === id)!;
+    expect(await pinOf(c, by('mcp:mcp__fake__echo'))).toEqual({ spec: { name: 'mcp__fake__echo', description: 'Echo the text.', schema: { type: 'object', properties: {} } } });
+    expect(await pinOf(c, by('tool:reins_parallel'))).toEqual({ spec: spec('reins_parallel', 'Run pieces.') });
+    expect(await pinOf(c, by('skill:pdf'))).toEqual({ text: '[skill pdf]' });
+    expect(await pinOf(c, by('block:fork'))).toEqual({ text: 'Fork: Run branches.' });
+  });
+
+  it('pinOf: an mcp tool with neither a live nor a cached list is refused with the note words', async () => {
+    const c = ctxOf();
+    const r = resolve(c, 'mcp__gone__x');
+    await expect(pinOf(c, (r as { item: Item }).item)).rejects.toThrow('Pinned mcp:mcp__gone__x is not available now; find it with reins_find.');
+  });
+
+  it('pinOf: a cached tool gives its spec', async () => {
+    const c = ctxOf({ starting: ['Blender'], startingIds: ['blender'], cached: [tool('blender', 'scene_objects', 'List.')] });
+    expect(await pinOf(c, (resolve(c, 'mcp__blender__scene_objects') as { item: Item }).item)).toMatchObject({ spec: { name: 'mcp__blender__scene_objects' } });
+  });
+});
+
+describe('countsLine names the MCP servers (2.4)', () => {
+  const c = ctxOf({ skills: [skill('a', 'x')] });
+  it('a list gives the count and the labels; a number still works', () => {
+    expect(countsLine(c, { mcp: ['Blender', 'DaVinci Resolve'] })).toContain('1 skill, 2 MCP servers (Blender, DaVinci Resolve). None is loaded.');
+    expect(countsLine(c, { mcp: ['Blender'] })).toContain('1 MCP server (Blender)');
+    expect(countsLine(c, { mcp: 3 })).toContain('3 MCP servers. None');
+  });
+  it('an empty list is left out', () => {
+    expect(countsLine(c, { mcp: [] })).not.toContain('MCP');
+  });
+  it('the labels are capped at 600 characters with "and N more"', () => {
+    const labels = Array.from({ length: 100 }, (_, i) => `Server number ${i}`);
+    const line = countsLine(c, { mcp: labels });
+    const list = /\((.*)\)\./.exec(line)![1]!;
+    expect(list.length).toBeLessThanOrEqual(600);
+    expect(line).toContain('100 MCP servers (');
+    expect(list).toMatch(/, and \d+ more$/);
+    const shown = list.split(', ').length - 1;
+    expect(list.endsWith(`and ${100 - shown} more`)).toBe(true);
   });
 });

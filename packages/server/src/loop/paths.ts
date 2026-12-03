@@ -19,6 +19,8 @@ export interface ConfineCtx {
   home: string;
   platform?: NodeJS.Platform;
   fs?: FsLike;
+  /** One folder under the home (a chat's spilled output) that a read may open: checked first, on the real path, before the home refusals. */
+  open?: string;
 }
 
 export type Confined =
@@ -177,6 +179,19 @@ export function confine(raw: string, ctx: ConfineCtx): Confined {
       if (!isNetworkForm(start) && leadsToForbidden(fs, P, start, P.parse(start).root)) return { ok: false, reason: LEXICAL_WORDS(raw) };
     }
     const root = realOf(fs, P, lexCwd);
+    if (ctx.open) {
+      // The real path of the path, which must lie under the real path of `open`: a `..` or a link out of it falls through to the refusals below.
+      try {
+        const named = P.resolve(root, raw);
+        if (!leadsToForbidden(fs, P, named, P.parse(named).root)) {
+          const real = targetText(realOf(fs, P, named));
+          const open = targetText(realOf(fs, P, P.resolve(ctx.open)));
+          if (!isNetworkForm(real) && under(P, ci, real, open)) return { ok: true, abs: real, inside: true, root: open };
+        }
+      } catch (e) {
+        if (!(e instanceof Unresolved)) throw e;
+      }
+    }
     const homes = new Set([lexHome, realOf(fs, P, lexHome)]);
     // Before any component is followed: a name that lies under the home as written (or as the cwd spells it) is refused, so a link inside the
     // home that leads back into the project cannot make it allowed.

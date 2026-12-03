@@ -828,14 +828,14 @@ describe('redaction (8.3)', () => {
     expect(asked(r)[0]!.content).toBe(out);
   });
 
-  it('a Grep result over 100,000 characters is cut with the generic note', async () => {
+  it('a Grep result over 100,000 characters goes to a file now (W27 4.1: the spill comes before the generic cut)', async () => {
     put('wide.txt', `${'m'.repeat(450)}\n`.repeat(400));
     const r = await make('openai-chat', { strictPairs: true });
     r.push(calls(call('a', 'Grep', { pattern: 'm' })), { text: 'ok' });
     const res = await (await open(r)).turn('go');
     const out = ofType(res.events!, 'tool_result')[0]!.output as string;
     expect(out.length).toBeLessThanOrEqual(RESULT_CAP);
-    expect(out.endsWith(CUT_NOTE)).toBe(true);
+    expect(out).toContain('the whole output');
   });
 });
 

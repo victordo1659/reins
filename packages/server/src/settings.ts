@@ -92,6 +92,11 @@ export const SETTINGS = {
     default: ['node_modules/'] as string[],
     valid: (v: unknown) => Array.isArray(v) && v.length <= 200 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 400 && noControl(s)),
   },
+  // W27: items always loaded in a new chat, one `<kind>:<name>` per entry (read at open only).
+  'loader.pinned': {
+    default: [] as string[],
+    valid: (v: unknown) => Array.isArray(v) && v.length <= 20 && v.every((s) => typeof s === 'string' && s.length <= 200 && /^[^\s:]+:\S+$/.test(s) && noControl(s)),
+  },
   'check.afterJob': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'check.timeoutMs': { default: 600_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 10_000 && (v as number) <= 3_600_000 },
 };

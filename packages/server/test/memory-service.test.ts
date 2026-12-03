@@ -166,15 +166,33 @@ describe('turns', () => {
     expect((recall.args[1] as { text: string }).text).toContain(MARK);
   });
 
-  it('9b: a cold start slower than the deadline still gets the first reply its recall', async () => {
+  it('9b: a cold start of 5 s does not hold the first reply past the usual deadline: it goes out unchanged and calls late', async () => {
     vi.useFakeTimers();
     const a = make();
     a.fake.slow.set('start', 5000);
-    const p = a.mem.beforeTurn(turn());
-    await vi.advanceTimersByTimeAsync(5200);
-    await p;
-    expect(memRows().some((r) => r.skipped)).toBe(false);
-    expect(a.fake.calls.some((c) => c.fn === 'recall')).toBe(true);
+    const late = vi.fn();
+    const p = a.mem.beforeTurn(turn({ late }));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await p).toBe(TEXT);
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory is starting.' })]);
+    expect(a.fake.calls.some((c) => c.fn === 'recall')).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it('9c: a warm folder is unchanged: recall lands in the block and late is not called; a late recall after that calls late', async () => {
+    vi.useFakeTimers();
+    const a = make();
+    a.fake.items = [item('k_1', 'warm note')];
+    const late = vi.fn();
+    const out = await a.mem.beforeTurn(turn({ late }));
+    expect(out).toContain('warm note');
+    expect(late).not.toHaveBeenCalled();
+    a.fake.hang.add('recall');
+    const p = a.mem.beforeTurn(turn({ late, fresh: false, text: 'again' }));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await p).toBe('again');
+    expect(late).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 
@@ -192,12 +210,7 @@ describe('turns', () => {
     b.fake.hang.add('start');
     p = b.mem.beforeTurn(turn());
     await vi.advanceTimersByTimeAsync(1500);
-    // a cold start gets the longer first-reply wait: still waiting at the usual deadline, gone at the cold one
-    let early = false;
-    void p.then(() => { early = true; });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(early).toBe(false);
-    await vi.advanceTimersByTimeAsync(15_000);
+    // no cold allowance: a hung start is gone at the usual deadline
     expect(await p).toBe(TEXT);
     expect(memRows()).toEqual([expect.objectContaining({ skipped: 'Memory is starting.' })]);
 
