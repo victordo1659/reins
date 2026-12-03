@@ -29,7 +29,7 @@ const NOTES_BODY = 'Read the git log, then write the notes.';
 const STUB = (skills: NonNullable<NonNullable<SessionDeps['agentTools']>['skills']>): NonNullable<SessionDeps['agentTools']> => ({
   repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
   stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
-  skills, mcpCount: () => 0, blocks: () => [{ id: 'fork', label: 'Fork', description: 'Run branches side by side.' }],
+  skills, mcpLabels: () => [], blocks: () => [{ id: 'fork', label: 'Fork', description: 'Run branches side by side.' }],
 });
 
 interface Opts { skills?: boolean; auto?: boolean; hold?: boolean }

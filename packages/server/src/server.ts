@@ -117,7 +117,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
@@ -579,7 +579,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
       return man ? guidanceOf(mods, man.protocol) : undefined;
     },
-    mcpCount: () => mcpServers().length,
+    mcpLabels: () => mcpServers().map((s) => s.label),
     // The enabled block mods (data, so a custom block mod appears); the loader's block items and the counts line read them. Condition mods are not listed.
     blocks: () => mods.registry.list<LoadedMod>('block').map((m) => { const mf = m.manifest as { label?: string; description?: string; view?: { kind?: string } }; return { id: mf.view?.kind ?? m.id, label: mf.label ?? m.id, description: mf.description ?? '' }; }),
     templates: () => listTemplates(mods).map((t): Playbook => {

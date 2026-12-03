@@ -234,7 +234,7 @@ describe('the agent tools', () => {
       repoOf: async (c) => c, preview: async () => ({ status: 200, body: { dirty: [] } }),
       start: async () => ({ status: 409, body: { error: 'The working tree is not clean; commit or stash first:\n M a.txt' } }),
       stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
-      mcpCount: () => 0, blocks: () => [],
+      mcpLabels: () => [], blocks: () => [],
     };
     const s = openSession({
       store, dir: tmpDir(), agentTools,

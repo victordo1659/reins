@@ -92,7 +92,7 @@ async function setup(o: Opts = {}) {
     agentTools: {
       repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
       stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }),
-      workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }), mcpCount: () => 1, blocks: () => [],
+      workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }), mcpLabels: () => ['Fake'], blocks: () => [],
     },
     ...(o.hooks ? { hooks: () => o.hooks! } : {}),
     ...(o.parallel ? { parallel: o.parallel } : {}),

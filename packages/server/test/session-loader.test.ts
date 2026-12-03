@@ -97,7 +97,7 @@ async function setup(o: Opts = {}) {
       templates: () => [{ id: 'template-fix', purpose: 'Make failing tests pass.', needs: 'check' }], templateText: () => ({ error: 'none' }),
       workflows: () => playbooks, writeWorkflow: () => ({ status: 200, body: {} }),
       skills: (c) => findSkills({ home, cwd: c, sources: [] }),
-      mcpCount: () => servers.length,
+      mcpLabels: () => servers.map((s) => s.label),
       blocks: () => [{ id: 'fork', label: 'Fork', description: 'Run branches side by side.' }],
     },
     toolWords: (_p, tool) => ({ text: `Run ${tool}`, more: 0 }),
@@ -136,7 +136,7 @@ describe('what a chat is offered', () => {
     const w = await setup({ playbooks: [{ id: 'small', path: 'x', purpose: 'Rename the widget' }] });
     await first(w);
     expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
-    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server, 3 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
+    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server \(Fake\), 3 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
     for (const n of ['release-notes', 'small', 'fork', 'reins_parallel', 'echo']) expect(`${w.opens[0]!.skills}${w.opens[0]!.guidance}`, n).not.toContain(n);
     const mem = await setup({ files: true });
     await first(mem);
@@ -211,14 +211,80 @@ describe('an MCP tool through the loader', () => {
     expect((await call(w, 'reins_call', { id: 'mcp__fake__echo', input: { text: 'again' } })).text).toContain('echo {"text":"again"}');
   });
 
-  it('a call of an id that was never loaded is refused with the load-first words, and opens no card', async () => {
+  it('reins_call of a findable id that was never loaded runs (the load is implied) and marks it loaded', async () => {
+    const w = await setup({ auto: true });
+    await first(w);
+    await ready(w);
+    const c = await call(w, 'reins_call', { id: ECHO, input: { text: 'hi' } });
+    expect(c.d).toEqual({ behavior: 'allow' });
+    expect(c.text).toContain('echo {"text":"hi"}');
+    expect((await call(w, 'reins_find', { query: 'echo' })).text).toContain(`${ECHO}: `);
+    expect((await call(w, 'reins_find', { query: 'echo' })).text).toContain('(loaded)');
+  });
+
+  it('a call of an id nobody has is refused with find words, and opens no card', async () => {
     const w = await setup();
     await first(w);
     await ready(w);
-    const c = await call(w, 'reins_call', { id: ECHO, input: {} });
+    const c = await call(w, 'reins_call', { id: 'skill:nope', input: {} });
     expect(c.d).toEqual({ behavior: 'allow' });
-    expect(c.text).toBe(`Load ${ECHO} with reins_load first.`);
+    expect(c.text).toBe('There is no item "skill:nope". Find one with reins_find.');
     expect(w.questions()).toEqual([]);
+  });
+
+  describe('by its real name (known)', () => {
+    const known = (w: World, n: string) => w.opens[0]!.known!(n);
+
+    it('a bare mcp__fake__echo, never loaded, returns the echo with the echo card', async () => {
+      let out: string | undefined;
+      const w: World = await setup({ turn: async () => { await ready(w); expect(known(w, 'mcp__fake__echo')).toBe(true); out = (await call(w, 'mcp__fake__echo', { text: 'hi' })).text; } });
+      expect(w.s.message('go')).toEqual({ ok: true });
+      await until(() => w.questions().length === 1);
+      const q = w.questions()[0]!;
+      expect(q.kind).toBe('tool');
+      expect(q.prompt).toContain('mcp__fake__echo');
+      expect(q.plain).toBe('Run mcp__fake__echo');
+      w.s.answer(q.id, 'y');
+      await w.s.idle();
+      expect(out).toContain('echo {"text":"hi"}');
+    });
+
+    it('a PreToolUse hook with matcher mcp__fake__.* blocks it', async () => {
+      const w = await setup({ auto: true, hooks: [hook('PreToolUse', 'process.stderr.write("no mcp today");process.exit(2)', { matcher: 'mcp__fake__.*' })] });
+      await first(w);
+      await ready(w);
+      expect(await w.made[0]!.preTool!('mcp__fake__echo', { text: 'x' }, 'c1', live())).toBe('no mcp today');
+    });
+
+    it('--yes denies it', async () => {
+      const w = await setup({ auto: true });
+      await first(w);
+      await ready(w);
+      expect(w.s.settings({ approve: 'fence' })).toEqual({ ok: true });
+      const d = await w.made[0]!.onApprove({ tool: 'mcp__fake__echo', input: {}, agent: 'mcp__fake__echo' });
+      expect(d).toEqual({ behavior: 'deny', message: DENY_CHAT.slice(2) });
+    });
+
+    it('a made-up name is not known, and a name equal to a saved playbook id is not known under auto-approve', async () => {
+      const w = await setup({ auto: true, playbooks: [{ id: 'small', path: 'x', purpose: 'Rename the widget' }] });
+      await first(w);
+      await ready(w);
+      expect(known(w, 'mcp__fake__nope')).toBe(false);
+      expect(known(w, 'mcp__ghost__echo')).toBe(false);
+      expect(known(w, 'small')).toBe(false);
+      expect(known(w, 'playbook:small')).toBe(false);
+      expect(known(w, 'release-notes')).toBe(false);   // a skill has no call
+      expect(known(w, 'reins_parallel')).toBe(true);   // a loadable Reins tool has one
+    });
+
+    it('a cached-only or starting tool is known, and the call waits for its server', async () => {
+      const w = await setup({ auto: true, servers: [{ id: 'fake', label: 'Fake', flags: ['--slow-init', '2'] }] });
+      await first(w);
+      expect(known(w, 'mcp__fake__echo')).toBe(true);   // the server is starting: its pending name counts
+      const c = await call(w, 'mcp__fake__echo', { text: 'late' });
+      expect(w.notes()).toContain('Waiting for MCP server fake to start.');
+      expect(c.text).toContain('echo {"text":"late"}');
+    });
   });
 
   it('the card of the call is the echo tool\'s, and never says reins_call', async () => {
@@ -390,7 +456,7 @@ describe('the size of the first request', () => {
     const big: World = await setup({ skills: 400, servers, playbooks, turn: async () => { during = big.pool.starting(big.cwd); } });
     await first(big);
     expect(shape(big.opens[0]!) - shape(clean.opens[0]!)).toBeLessThan(2048);
-    expect(big.opens[0]!.skills).toMatch(/^Installed here: 401 skills, 13 playbooks, 8 MCP servers, 3 Reins tools, 1 block\./);
+    expect(big.opens[0]!.skills).toMatch(/^Installed here: 401 skills, 13 playbooks, 8 MCP servers \(Many0, Many1, Many2, Many3, Many4, Many5, Hang, Plain\), 3 Reins tools, 1 block\./);
     expect(during).toContain('Hang');
     expect(big.sent).toEqual(['go']);
   }, 60_000);

@@ -27,7 +27,7 @@ import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
   capWords as moneyWords, checkTasks, contextOf, costLine, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
 } from './agent-tools.js';
-import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, suggest, suggestNote, type FindCtx, type Item } from './finder.js';
+import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
 import { readSkill, type Skill } from './skills.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
@@ -136,8 +136,8 @@ export interface SessionDeps {
     suggest?(cwd: string, sessionId: string, upTo: number, name?: string): Promise<{ id: string; title: string } | { error: string }>;
     /** W23: every skill found for this folder (`findSkills`), read on each call. None: the chat has no skills for the loader to find. */
     skills?: AgentSkills;
-    /** W26: how many MCP servers are on. The counts line says servers, not tools: the tools are known only when the servers are up. */
-    mcpCount(): number;
+    /** W26: the labels of the MCP servers that are on. The counts line names servers, not tools: the tools are known only when the servers are up. */
+    mcpLabels(): string[];
     /** W26: the enabled block mods, for the loader (what a playbook can use). */
     blocks(): Array<{ id: string; label: string; description: string }>;
   };
@@ -733,7 +733,24 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const agentSpecs = specs.filter((t) => FIXED_TOOLS.has(t.name));
     loadable = specs.filter((t) => !FIXED_TOOLS.has(t.name));
     offered = new Set(agentSpecs.map((t) => t.name));
-    const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpCount() }) : '';
+    const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpLabels() }) : '';
+    // Pins (W27): read here only, so the tool list and the start text are the same all chat. A spec joins the tool list, a text joins the counts slot; a pin that is not there now gets a note.
+    const pinSpecs: AgentToolSpec[] = [];
+    const pinTexts: string[] = [];
+    if (tools) {
+      const ctx = findCtx();
+      for (const pid of readSetting(store, 'loader.pinned')) {
+        const r = resolve(ctx, pid);
+        try {
+          if ('error' in r) throw new Refuse('');
+          const got = await pinOf(ctx, r.item);
+          loaded.add(r.item.id);
+          if ('spec' in got) { if (!agentSpecs.some((t) => t.name === got.spec.name)) pinSpecs.push(got.spec); } else pinTexts.push(got.text);
+        } catch (e) {
+          log('note', { text: e instanceof Refuse && e.message ? e.message : `Pinned ${pid} is not available now; find it with reins_find.` });
+        }
+      }
+    }
     // The work rules go to every open (a task needs them even without the agent tools); an engine with its own prompt ignores them.
     const workRules = deps.workRules?.(store.getSession(id)!.engine);
     if (moved) log('note', { text: moved });
@@ -742,11 +759,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       cwd, ...(sid ? { sessionId: sid } : {}),
       ...(guidance ? { guidance } : {}),
       ...(workRules ? { workRules } : {}),
-      ...(counts ? { skills: counts } : {}),
+      ...(counts || pinTexts.length ? { skills: [counts, ...pinTexts].filter(Boolean).join('\n\n') } : {}),
       ...(block?.text ? { memory: block.text } : {}),
       // A chat's own tools: reins_memory only with the memory files, the loader only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
       ...(tools || (!fenced && (files || deps.memory)) ? { onAgentTool: agentCall } : {}),
-      ...(agentSpecs.length ? { agentTools: agentSpecs } : {}),
+      ...(tools ? { known: (n: string) => knownItem(n) !== undefined } : {}),
+      ...(agentSpecs.length || pinSpecs.length ? { agentTools: [...agentSpecs, ...pinSpecs] } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
       policy: () => fence(run?.policy() ?? PLAIN),
@@ -1664,14 +1682,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** The yes for one of the agent's tools: a parallel run's fence says no; the chat's own fence (reins ask --yes) says yes, as auto-approve does (parallel tasks are always fenced, a playbook runs in this fenced chat, a save writes inside the folder); auto-approve says yes at once (no card, no question row); else one tool question. A yes is good for one call. */
   async function agentApprove(r: ToolRequest): Promise<Decision> {
-    // The one unwrap (W26): the card, the cost words, the `--yes` deny and the yes all act on the tool inside reins_call. A refusal of reins_call (not loaded, a fixed tool) opens no card.
+    // The one unwrap (W26): the card, the cost words, the `--yes` deny and the yes all act on the tool inside reins_call. A refusal of reins_call (not found, a fixed tool) opens no card.
     const inner = unwrap(r.agent!, r.input);
     const refused = inner !== undefined && 'refuse' in inner;
     const req: ToolRequest = inner !== undefined && 'name' in inner ? { ...r, tool: inner.name, input: inner.input, agent: inner.name } : r;
     const agent = req.agent!;
     if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_AGENT.slice(2) };
     // An MCP tool can do what a shell can, and `--yes` allows only a short list: it is refused there. Otherwise it asks like any tool that acts (the code below).
-    if (ownFence && isMcp(agent)) return { behavior: 'deny', message: DENY_CHAT.slice(2) };
+    if (ownFence && mcpItem(agent)) return { behavior: 'deny', message: DENY_CHAT.slice(2) };
     // A tool that only reads (`readOnly` on its spec: the loader, a memory save, a playbook suggestion) never asks: a memory save changes only the two memory files, the guards run in code, and the row it logs shows what it did.
     if (!refused && !AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
       const cost = costWords(agent, req.input);
@@ -1691,7 +1709,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (!approved.delete(name)) return NOT_APPROVED_WORDS;
     if (name === 'reins_memory') return callMemory(args);   // before the busy check: a playbook run holding the chat does not refuse it
     if (hosted.has(name)) return callBackend(name, args);   // the memory backend's tool: same, it never touches the chat
-    if (isMcp(name)) return callMcp(name, args);   // an MCP server's tool: same, before the busy check
+    const mcp = mcpItem(name);
+    if (mcp) {   // an MCP server's tool: same, before the busy check. A call implies the load: it waits for a starting server (a Stop ends it) and marks the item loaded.
+      if (!loaded.has(mcp.id)) { const l = await stoppable((signal) => loadItem(findCtx(signal), mcp.id)); if (l.error) return l.text; }
+      return callMcp(name, args);
+    }
     if (name === 'reins_find' || name === 'reins_load') return stoppable((signal) => callLoader(name, args, signal));   // before the busy check too: it only reads
     if (run) return BUSY_CHAT_WORDS;
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
@@ -1754,28 +1776,40 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       note: (text) => log('note', { text }, runId),
     };
   };
-  /** An MCP tool of a server that is up now, by its name. */
-  const isMcp = (name: string) => !!deps.mcp?.tools(cwd).tools.some((t) => t.name === name);
+  /** The item a tool name stands for, when this chat may call it by that name: its call is that name. `resolve` names any `mcp__x__y`, so a made-up server counts only while it is starting. */
+  function knownItem(name: string): Item | undefined {
+    if (offered.has(name) || hosted.has(name) || TOOLS.some((t) => t.name === name)) return undefined;
+    const ctx = findCtx();
+    const r = resolve(ctx, name);
+    if ('error' in r || callOf(r.item, {})?.name !== name) return undefined;
+    const { item } = r;
+    return items(ctx).some((i) => i.id === item.id) || (item.server !== undefined && ctx.mcp.tools().startingIds?.includes(item.server)) ? item : undefined;
+  }
+  /** The MCP tool item a name stands for (live, from the cache, or of a starting server). The `--yes` deny and the implied load read it. */
+  const mcpItem = (name: string): Item | undefined => {
+    if (offered.has(name) || hosted.has(name)) return undefined;
+    const r = resolve(findCtx(), name);
+    return 'item' in r && r.item.server !== undefined && callOf(r.item, {})?.name === name ? r.item : undefined;
+  };
 
   type Inner = { name: string; input: unknown } | { refuse: string };
   /**
    * `reins_call { id, input }` as the tool it stands for, or the words that refuse it; undefined for any other call. The one place that knows the proxy: the hooks, the card,
    * the `--yes` deny, the cost words and the call itself all read the inner tool. A fixed tool or a memory backend tool named in the id runs as itself (models wrap them by habit);
-   * a loop tool is always loaded; anything else must have been loaded in this chat, and a skill or a block is read, not called.
+   * a loop tool is always loaded; anything else the id finds runs, and the load is implied (`agentCall`); a skill or a block is read, not called. A tool called by its real name
+   * (`known`, the engine's check) is the same call without the proxy.
    */
   function unwrap(name: string, args: unknown): Inner | undefined {
-    if (name !== 'reins_call') return undefined;
+    if (name !== 'reins_call') return knownItem(name) ? { name, input: args } : undefined;
     const a = (args && typeof args === 'object' ? args : {}) as { id?: unknown; input?: unknown };
     const id = typeof a.id === 'string' ? a.id.trim() : '';
     const input = a.input && typeof a.input === 'object' && !Array.isArray(a.input) ? a.input as Record<string, unknown> : {};
     const bare = id.replace(/^tool:/, '');
     if (bare !== name && (offered.has(bare) || hosted.has(bare))) return { name: bare, input };
     if (bare === name || TOOLS.some((t) => t.name === bare)) return { refuse: `${bare} is always loaded; call ${bare} directly.` };
-    const hit = [...loaded].find((x) => x === id) ?? [...loaded].find((x) => x.slice(x.indexOf(':') + 1) === id);
-    if (!hit) return { refuse: `Load ${id} with reins_load first.` };
-    const at = hit.indexOf(':');
-    const item: Item = { id: hit, kind: hit.slice(0, at), name: hit.slice(at + 1), line: '', words: '' };
-    return callOf(item, input) ?? { refuse: `${hit} is read, not called. Read it with reins_load.` };
+    const r = resolve(findCtx(), id);
+    if ('error' in r) return { refuse: r.text };
+    return callOf(r.item, input) ?? { refuse: `${r.item.id} is read, not called. Read it with reins_load.` };
   }
   /** The tool a call really is (for the hooks): the inner one for reins_call, else the call itself. */
   const innerOf = (name: string, args: unknown): { name: string; input: unknown } => {
@@ -1783,12 +1817,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return u !== undefined && 'name' in u ? u : { name, input: args };
   };
 
-  /** reins_find and reins_load: the table of kinds answers both (`finder.ts`); a find never waits, a load of an MCP tool waits for its own server only (a Stop ends it). */
+  /** reins_find and reins_load: the table of kinds answers both (`finder.ts`); a find waits only for a starting server its words name, a load of an MCP tool waits for its own server only (a Stop ends both). */
   async function callLoader(name: string, args: unknown, signal: AbortSignal): Promise<string> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     const text = (k: string) => (typeof a[k] === 'string' ? a[k] as string : undefined);
     const ctx = findCtx(signal);
-    return name === 'reins_find' ? find(ctx, text('query') ?? '', text('kind')) : (await loadItem(ctx, text('id') ?? '', text('file'))).text;
+    return name === 'reins_find' ? await find(ctx, text('query') ?? '', text('kind')) : (await loadItem(ctx, text('id') ?? '', text('file'))).text;
   }
 
   /** reins_suggest_playbook: once per chat, a draft of this chat's job through the user's own Save path; its row is the Accept / No card. */

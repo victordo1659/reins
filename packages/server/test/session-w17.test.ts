@@ -22,7 +22,7 @@ const BACKEND_TOOLS = [{ name: 'knowl_store', description: 'Save a note', schema
 const AGENT_STUB: NonNullable<SessionDeps['agentTools']> = {
   repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
   stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
-  mcpCount: () => 0, blocks: () => [],
+  mcpLabels: () => [], blocks: () => [],
 };
 
 interface Opts { agentTools?: boolean; files?: boolean; memory?: boolean; fenced?: boolean; fence?: boolean; auto?: boolean }
