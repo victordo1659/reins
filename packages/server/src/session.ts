@@ -280,6 +280,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // Counts the engines opened: a reply after a compaction on a NEW engine already holds the compaction's cost (its base is the old stored total).
   let opened = 0;
   let memFresh = true;
+  // W27 (spec 3.1): the restore point of a plain message is taken in the background. The tool gate and a UserPromptSubmit hook wait for it; `jobDirty` says
+  // that something which may change the folder (a tool that is not a plain read, a hook, a playbook) ran in this job, so its after-point is taken.
+  let pointTake: Promise<unknown> | undefined;
+  let jobDirty = false;
+  const readOnlyTool = (n: string) => TOOLS.find((t) => t.name === n)?.class === 'read' || !!AGENT_TOOL_SPECS.find((t) => t.name === n)?.readOnly;
   // The first engine open of this chat said `startup` to the SessionStart hooks; every later one says `resume`.
   let engineStarted = false;
   const memTurns = new Set<AbortController>();
@@ -347,6 +352,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const hookRun = (event: HookCall['event'], o: Pick<HookCall, 'tool' | 'input' | 'output' | 'prompt' | 'source'> = {}, signal?: AbortSignal): Promise<HookAnswer & { stopped: boolean }> | undefined => {
     const list = deps.hooks?.().filter((h) => matches(h, event, o.tool));
     if (!list?.length) return undefined;
+    jobDirty = true;
     const ac = signal ? undefined : new AbortController();
     if (ac) memTurns.add(ac);
     const used = signal ?? ac!.signal;
@@ -466,7 +472,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.model ? { model: cur.model } : {}),
       ...(cur.effort ? { effort: cur.effort } : {}),
       onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
-      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
+      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
       ...hookMembers(),
@@ -768,6 +774,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
       policy: () => fence(run?.policy() ?? PLAIN),
+      // The first tool batch of a plain message waits for its restore point (none on a run or when the point is done); the note comes only when that wait passes 1 s.
+      beforeTools: async () => {
+        const t = pointTake;
+        if (!t) return;
+        const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }, runId), 1000);
+        await t.finally(() => clearTimeout(slow));
+      },
       pendingCards: () => (run ? run.takeCards() : takeQueue()),
       ...(tools?.suggest ? { hostNotes: bigJobNote } : {}),
       // The run borrows this session, so its USD room is read here live; the chat limit's room joins it (the less of the two) while the chat holds the job.
@@ -1020,6 +1033,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     let sent = text;
     // UserPromptSubmit hooks (W24), a plain turn only (a run's step has its own prompt): a block or a Stop sends nothing; their text goes before the message, below.
     let hookText: string | undefined;
+    // A matching hook may change the folder: on a plain message it waits for the restore point first (hookRun starts the hook, so ask before calling it).
+    if (!run && pointTake && deps.hooks?.().some((h) => matches(h, 'UserPromptSubmit'))) await pointTake;
     const submitted = run ? undefined : hookRun('UserPromptSubmit', { prompt: text });
     if (submitted) {
       const h = await submitted;
@@ -1034,7 +1049,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (pre) memFresh = true;
       const fresh = memFresh;
       memFresh = false;
-      const m = await withMemory({ sessionId: id, cwd, owner: '', ...agentOf(mainAgent()), ...(runId !== undefined ? { runId } : {}), text, fresh });
+      // A recall that ran out of time sends the turn without it; the next turn asks for the standing tier again.
+      const m = await withMemory({ sessionId: id, cwd, owner: '', ...agentOf(mainAgent()), ...(runId !== undefined ? { runId } : {}), text, fresh, late: () => { memFresh = true; } });
       // A Stop during the memory wait: nothing is sent (as after a compaction, above).
       if (m === undefined) {
         notSent = true;
@@ -1441,28 +1457,40 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** W5: a restore point before the job and another after it, the check after that, and one `point` row (spec 5.2). */
-  async function guarded(work: () => Promise<void>) {
+  async function guarded(work: () => Promise<void>, bg = false) {
     const net = deps.safety && deps.safety.on() && !deps.parallel?.fenced(id) ? deps.safety : undefined;
     if (!net) return work();
     const pid = `r_${randomBytes(4).toString('hex')}`;
-    const began = Date.now();
-    const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }), 1000);
-    const before = await net.restore.take(cwd, `${pid}-before`).finally(() => clearTimeout(slow));
+    const p = { pid, began: Date.now(), ms: 0, bg };
+    jobDirty = false;
+    // The take never throws and is bounded by `restore.waitMs`; `ms` is its own time.
+    const taking = net.restore.take(cwd, `${pid}-before`).then((r) => { p.ms = Date.now() - p.began; return r; });
+    let taken = taking;
+    if (bg) {
+      // A plain message: the model call goes out now; the first tool batch (the gate), a matching hook and a playbook the agent asked for wait for the take.
+      pointTake = taking;
+    } else {
+      const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }), 1000);
+      const done = await taking.finally(() => clearTimeout(slow));
+      taken = Promise.resolve(done);
+    }
     const leave = net.restore.begin(cwd, id);
-    const ms = Date.now() - began;
     try { await work(); } finally {
-      await endJob(net, { pid, began, ms }, before, leave);
+      await endJob(net, p, taken, leave);
+      pointTake = undefined;
       // A message sent while the after-point was taken (seconds on a big folder) is the user's next turn, not a card to hand back.
       if ((queue.length || queueMedia.length) && !stopping && !stopAsked) {
         const next = queue.splice(0).join('\n\n') || 'The user sent these attachments with no text.';
-        await guarded(() => plainLoop(next, true));
+        await guarded(() => plainLoop(next, true), true);
       } else unsent();
     }
   }
 
-  async function endJob(net: NonNullable<SessionDeps['safety']>, p: { pid: string; began: number; ms: number }, before: Snap | { why: string }, leave: () => { overlap: boolean }) {
-    const finished = Date.now();
+  async function endJob(net: NonNullable<SessionDeps['safety']>, p: { pid: string; began: number; ms: number; bg: boolean }, taken: Promise<Snap | { why: string }>, leave: () => { overlap: boolean }) {
     const { overlap } = leave();
+    // The take of a plain message may still be running: the job's end waits for it.
+    const before = await taken;
+    const finished = Date.now();
     const row = (more: Partial<PointRow>): PointRow => ({ id: p.pid, at: p.began, ms: p.ms, ended: finished, files: [], ...more });
     try {
       if ('why' in before) {
@@ -1470,6 +1498,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (!again) log('point', row({ why: before.why }));
         return;
       }
+      // A plain message that ran only plain reads (and no hook, no playbook) changed nothing: no after-point.
+      if (p.bg && !jobDirty) return;
       const after = await net.restore.take(cwd, `${p.pid}-after`);
       const found = 'why' in after ? after : await net.restore.changed(cwd, before.commit, after.commit);
       let why = before.partial ?? ('partial' in after ? after.partial : undefined);
@@ -1493,13 +1523,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
   /** The queue's wait for a slot, while the work of a parallel task has not begun: Stop and close cancel it. */
   let held: AbortController | undefined;
-  function start(work: () => Promise<void>, bare = false) {
+  function start(work: () => Promise<void>, bare = false, bg = false) {
     const c = held = new AbortController();
     let waited = false;
     let granted = false;
     // The queue gave the task its slot: end the waiting note and say what the folder is getting. `held` stays, so Stop still cancels the folder work.
     const slot = (words?: string) => { granted = true; if (waited) { waited = false; log('queue_ended', { queued: false }); } if (words) log('note', { text: words }); };
-    const begun = () => { held = undefined; if (waited) log('queue_ended', { queued: false }); return bare ? work() : guarded(work); };
+    const begun = () => { held = undefined; if (waited) log('queue_ended', { queued: false }); return bare ? work() : guarded(work, bg); };
     worker = (deps.parallel?.hold ? deps.parallel.hold(id, begun, c.signal, slot) : begun())
       // A refused identity write is plain words (its text is never repeated); anything else keeps the old note.
       .catch((e) => {
@@ -1539,8 +1569,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // The playbook the agent asked for runs here, in the same worker, so no idle row comes between. Only when the turn ended well and nothing asked to stop.
       const go = after;
       after = undefined;
-      if (go && turnOk && !stopping && !stopAsked) await go();
-    });
+      if (go && turnOk && !stopping && !stopAsked) {
+        // A run's steps are not behind the tool gate: the restore point is done before the first one starts.
+        await pointTake;
+        jobDirty = true;
+        await go();
+      }
+    }, false, true);
     return OK;
   }
 

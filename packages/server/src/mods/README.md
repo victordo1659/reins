@@ -452,3 +452,18 @@ A `hook` mod lists `hooks`, each with an `event` (`PreToolUse`, `PostToolUse`, `
 ```
 
 An `mcp-source` mod says which files of other tools list MCP servers (`mcp-claude-code`: `~/.claude.json`). They are offered on Browse and Add copies one into `<home>/mods`. The path rules are those of `skill-source`.
+
+### Finding MCP tools: wait, cache, bare names
+
+- **A find waits for a server that is starting.** When the words of a `reins_find` name a server (its id or label) that is still starting, the find waits for that server, at most 15 seconds, then searches. A Stop ends the wait. Servers the words do not name are not waited for.
+- **Tool lists are cached on disk.** Each server's tool list is saved in `<home>/mcp-cache/<server id>.json` after it starts, so its tools can be found at second 0 of the next run. The tool text is saved redacted, and no key value is saved: the file is tied to a hash of the command and the key names. A load or a call still waits for the real server. The file is ignored when the command, its variables or the key names change. It is deleted when the server fails to start, and when the server is removed.
+- **A found tool can be called by its own name.** After a find shows `mcp__ledger__balance`, the agent may call it by that name without a `reins_load` first. The call runs as if it were loaded: the same approval card, the same hooks and the same deny rules as `reins_call`, and it waits for a starting server. With `--yes` a call to a starting or cached-only server's tool is still denied. A name that is not a found tool (a playbook id, a made-up name) is refused as an unknown tool.
+- **The "Installed here" line names the MCP servers** by label, so a search has names to go on. It is taken when the chat opens and does not change in the chat.
+
+### Big tool output goes to a file
+
+A tool result over 20,000 characters (not Read, which pages itself) is saved in `<home>/conversations/<chat id>.out/<call id>.txt`, redacted. The agent gets the first 8,000 and the last 4,000 characters and the path. It reads the rest with Read (offset and limit), Glob or Grep: those three may open files in that chat's `.out` folder, and nothing else under the home. Folders older than 14 days are deleted when the server starts. The chat's own file is never deleted.
+
+### Pinned items
+
+Settings > Safety > More has a box, "Always loaded in a new chat", one id per line (`<kind>:<name>`, like `mcp:mcp__ledger__balance` or `skill:invoice-tidy`; at most 20). The setting is `loader.pinned`. It is read when a chat opens and never again in that chat, so the tool list and the start text keep the same bytes and the prompt cache holds. A pinned tool joins the tool list and is called by its name (it still asks, and waits for a starting server). A pinned skill, playbook or block puts its text in the start text. A pin Reins cannot resolve is left out with a note that says to use `reins_find`. A pinned tool taken from the disk cache stays as it was until the chat is reopened.

@@ -1463,7 +1463,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok({
         'restore.on': readSetting(o.store, 'restore.on'), 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip,
         'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
-        chatCapUsd: readSetting(o.store, 'chatCapUsd'),
+        chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'loader.pinned': readSetting(o.store, 'loader.pinned'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
@@ -1718,13 +1718,25 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const port = (server.address() as AddressInfo).port;
   host = `127.0.0.1:${port}`;
   origin = `http://${host}`;
-  void restore.prune().catch(() => undefined);
-  const pruneTimer = setInterval(() => { void restore.prune().catch(() => undefined); }, 24 * 60 * 60 * 1000);
+  // The prune (`gc --prune=now`) runs 10 minutes after boot, so the first restore point is not queued behind it; the spilled tool output of chats older than 14 days goes with it.
+  const sweep = () => {
+    void restore.prune().catch(() => undefined);
+    const conv = path.join(o.dir, 'conversations');
+    // ponytail: a fixed 14 days; the conversation files themselves are never deleted
+    for (const n of fs.existsSync(conv) ? fs.readdirSync(conv) : []) {
+      const d = path.join(conv, n);
+      try { if (n.endsWith('.out') && Date.now() - fs.statSync(d).mtimeMs > 14 * 24 * 60 * 60 * 1000) fs.rmSync(d, { recursive: true, force: true }); } catch { /* a folder in use stays */ }
+    }
+  };
+  const bootPrune = setTimeout(sweep, 10 * 60 * 1000);
+  bootPrune.unref();
+  const pruneTimer = setInterval(sweep, 24 * 60 * 60 * 1000);
   pruneTimer.unref();
   let locked = false;
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= (async () => {
     clearInterval(pruneTimer);
+    clearTimeout(bootPrune);
     subs.clear();
     catalog?.close();
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));

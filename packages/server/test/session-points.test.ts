@@ -31,7 +31,8 @@ const WORDS = 'The parallel run "r" has spent $5.00 of its $5.00 cap, so no new 
 
 function rig(o: { script?: TestTurn[]; safety?: boolean; fenced?: boolean; redact?: boolean; words?: boolean; capWords?: string } = {}) {
   const store = openStore(':memory:');
-  const t = testEngine(o.script ?? []);
+  // A plain message that only reads takes no after-point (W27), so each turn here runs a Write: these tests are about the points of a job that changed the folder.
+  const t = testEngine([...(o.script ?? []), ...Array.from({ length: 12 }, (): TestTurn => ({}))].map((x) => (x.tools ? x : { ...x, tools: [{ tool: 'Write' }] })));
   const dir = tmp();
   const cwd = tmp();
   const st = {
@@ -266,7 +267,7 @@ describe('the note while a point is taken (5)', () => {
     vi.useFakeTimers();
     const x = rig();
     x.st.delay = 1001;
-    x.s.message('go');
+    x.s.message('go', [{ tag: 'read-only' }]);   // a plain message says it only when its first tool batch waits (session-restore-bg); a run waits for the take as before
     await vi.advanceTimersByTimeAsync(1000);
     expect(notes(x)).toEqual([NOTE]);
     await vi.advanceTimersByTimeAsync(2000);
