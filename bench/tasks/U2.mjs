@@ -5,7 +5,7 @@ export default {
   id: 'U2',
   group: 'unprompted',
   prompt: "Which DaVinci Resolve project is open?",
-  servers: ['davinci_resolve'],
+  servers: ['davinci-resolve'],
   skills: [],
-  grade: (trace, world) => viaTool(trace, 'davinci_resolve', 'current_project', 'Ad_Cut_V9'),
+  grade: (trace, world) => viaTool(trace, 'davinci-resolve', 'current_project', 'Ad_Cut_V9'),
 };

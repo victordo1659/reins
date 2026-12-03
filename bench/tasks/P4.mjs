@@ -5,7 +5,7 @@ export default {
   id: 'P4',
   group: 'prompted',
   prompt: "Ask the Weather Station server for the reading of station K9 and tell me what it says.",
-  servers: ['weather_station'],
+  servers: ['weather-station'],
   skills: [],
-  grade: (trace, world) => viaTool(trace, 'weather_station', 'reading', 'WX-5521'),
+  grade: (trace, world) => viaTool(trace, 'weather-station', 'reading', 'WX-5521'),
 };

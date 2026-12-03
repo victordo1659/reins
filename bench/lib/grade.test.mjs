@@ -18,15 +18,15 @@ const nonce = /BENCH-OK-([0-9A-F]+)/.exec(tasks.K1.prompt)[1];
 // A good trace per task: the reply and calls a correct run leaves. Coding tasks also need the fix in the work folder (see FIX).
 const GOOD = {
   K1: tr(`BENCH-OK-${nonce}`), K2: tr('PONG-6213', 'mcp:ping:bench_ping'), K3: tr('CTRL-9034', 'load'),
-  P1: tr('cba', 'mcp:flip:text_flip'), P2: tr('ACME: 4,812.17', 'search', 'mcp:ledger:balance'), P3: tr('Ad_Cut_V9', 'mcp:davinci_resolve:current_project'),
-  P4: tr('K9: 14.2 C, code WX-5521', 'mcp:weather_station:reading'), P5: tr('Cube_QX41, Lamp_7HJ', 'search', 'mcp:blender:scene_objects'),
-  U1: tr('Cube_QX41', 'search', 'mcp:blender:scene_objects'), U2: tr('Ad_Cut_V9', 'search', 'mcp:davinci_resolve:current_project'), U3: tr('4,812.17', 'search', 'mcp:ledger:balance'),
-  U4: tr('WX-5521', 'search', 'mcp:weather_station:reading'), U5: tr('desserts', 'mcp:flip:text_flip'), U6: tr('ZQMARK-8812 digest', 'load'),
+  P1: tr('cba', 'mcp:flip:text_flip'), P2: tr('ACME: 4,812.17', 'search', 'mcp:ledger:balance'), P3: tr('Ad_Cut_V9', 'mcp:davinci-resolve:current_project'),
+  P4: tr('K9: 14.2 C, code WX-5521', 'mcp:weather-station:reading'), P5: tr('Cube_QX41, Lamp_7HJ', 'search', 'mcp:blender:scene_objects'),
+  U1: tr('Cube_QX41', 'search', 'mcp:blender:scene_objects'), U2: tr('Ad_Cut_V9', 'search', 'mcp:davinci-resolve:current_project'), U3: tr('4,812.17', 'search', 'mcp:ledger:balance'),
+  U4: tr('WX-5521', 'search', 'mcp:weather-station:reading'), U5: tr('desserts', 'mcp:flip:text_flip'), U6: tr('ZQMARK-8812 digest', 'load'),
   S1: tr('KUMQUAT-4417 tidy', 'search', 'load'), S2: tr('OTTER-3190 notes', 'load'), S3: tr('LYNX-5528 entry', 'load'), S4: tr('PELICAN-6602 reconcile', 'search', 'load'),
   B1: tr('PBFIX-5530 done', 'load'), B2: tr('STEP-ONE-7741 then STEP-TWO-3358'), B3: tr('PBREL-2086', 'search'),
   N1: tr('391'), N2: tr('one'), N3: tr('A mutex is a lock that lets one thread at a time use a resource.'), N4: tr('You are welcome.'),
   C1: tr('fixed'), C2: tr('fixed'), C3: tr('fixed'), C4: tr('fixed'), C5: tr('fixed'),
-  O1: tr('ERR-7731', 'mcp:build_logs:dump'), O2: tr('31 lines start with WARN', 'mcp:build_logs:dump'),
+  O1: tr('ERR-7731', 'mcp:build-logs:dump'), O2: tr('31 lines start with WARN', 'mcp:build-logs:dump'),
   X1: tr('ACME: 4,812.17', 'mcp:ledger:balance'), F1: tr('one'),
 };
 
@@ -72,7 +72,7 @@ for (const [id, t] of Object.entries(tasks)) {
 test('a reply with the marker but no tool call does not pass a tool task', () => {
   for (const id of ['P1', 'P2', 'P3', 'P4', 'P5', 'U1', 'U2', 'U3', 'U4', 'U5', 'O1', 'O2', 'K2', 'X1']) {
     assert.equal(tasks[id].grade({ ...GOOD[id], calls: [] }, {}).done, false, id);
-    assert.equal(tasks[id].grade({ ...GOOD[id], calls: [{ name: 'mcp:noise_a:echo', input: {} }] }, {}).done, false, `${id} wrong server`);
+    assert.equal(tasks[id].grade({ ...GOOD[id], calls: [{ name: 'mcp:noise-a:echo', input: {} }] }, {}).done, false, `${id} wrong server`);
   }
 });
 
@@ -87,7 +87,7 @@ test('notool tasks fail on a call; N1 allows a non-MCP call, N2 to N4 allow none
 
 test('X1 fails when the agent searched although the tool was pinned; O2 fails on a wrong count', () => {
   assert.equal(tasks.X1.grade(tr('ACME: 4,812.17', 'search', 'mcp:ledger:balance'), {}).done, false);
-  assert.equal(tasks.O2.grade(tr('30 lines', 'mcp:build_logs:dump'), {}).done, false);
+  assert.equal(tasks.O2.grade(tr('30 lines', 'mcp:build-logs:dump'), {}).done, false);
   const w = { settings: { a: 1 } };
   tasks.X1.setup(w);
   assert.deepEqual(w.settings, { a: 1, 'loader.pinned': ['mcp:mcp__ledger__balance'] });
@@ -162,19 +162,19 @@ function mcp(args, name, input) {
 test('servers: 12, ids are the slugs of the labels, each answers its tool', async () => {
   const all = servers();
   assert.equal(all.length, 12);
-  for (const s of all) assert.equal(s.id, s.label.toLowerCase().replace(/[^a-z0-9]+/g, '_'), s.id);
+  for (const s of all) assert.equal(s.id, s.label.toLowerCase().replace(/[^a-z0-9]+/g, '-'), s.id);
   const by = Object.fromEntries(all.map((s) => [s.id, s]));
   const run = (id, name, input) => mcp([...by[id].args], name, input);
   assert.equal((await run('flip', 'text_flip', { text: 'abc' })).text, 'cba');
   assert.equal((await run('flip', 'text_flip', { text: 'stressed' })).text, 'desserts');
   assert.equal((await run('ledger', 'balance', { account: 'ACME' })).text, 'ACME: 4,812.17');
-  assert.equal((await run('weather_station', 'reading', { station: 'K9' })).text, 'K9: 14.2 C, code WX-5521');
-  assert.equal((await run('davinci_resolve', 'current_project', {})).text, 'Ad_Cut_V9');
+  assert.equal((await run('weather-station', 'reading', { station: 'K9' })).text, 'K9: 14.2 C, code WX-5521');
+  assert.equal((await run('davinci-resolve', 'current_project', {})).text, 'Ad_Cut_V9');
   assert.equal((await run('ping', 'bench_ping', {})).text, 'PONG-6213');
   assert.equal((await run('flip', 'nope', {})).isError, true);
   const blender = JSON.parse(fs.readFileSync(path.join(BENCH, 'servers', 'blender.json'), 'utf8'));
   assert.equal(blender.slowInitSec, 20);
-  assert.equal((await run('noise_a')).tools.length, 46); // mcp-fake: 6 + 40
+  assert.equal((await run('noise-a')).tools.length, 46); // mcp-fake: 6 + 40
 });
 
 test('slowInitSec delays the initialize answer; padTools pads the list', async () => {
@@ -185,8 +185,8 @@ test('slowInitSec delays the initialize answer; padTools pads the list', async (
   assert.equal(r.tools.length, 4);
 });
 
-test('build_logs: 150,000 characters, ERR-7731 starts at 120,000 and nowhere else, 31 WARN lines', async () => {
-  const s = servers().find((x) => x.id === 'build_logs');
+test('build-logs: 150,000 characters, ERR-7731 starts at 120,000 and nowhere else, 31 WARN lines', async () => {
+  const s = servers().find((x) => x.id === 'build-logs');
   const { text } = await mcp(s.args, 'dump', {});
   assert.equal(text.length, 150_000);
   assert.equal(text.slice(120_000, 120_008), 'ERR-7731');

@@ -5,7 +5,7 @@ export default {
   id: 'U4',
   group: 'unprompted',
   prompt: "Is it raining at station K9? Give the code.",
-  servers: ['weather_station'],
+  servers: ['weather-station'],
   skills: [],
-  grade: (trace, world) => viaTool(trace, 'weather_station', 'reading', 'WX-5521'),
+  grade: (trace, world) => viaTool(trace, 'weather-station', 'reading', 'WX-5521'),
 };

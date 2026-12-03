@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const PRICES = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../prices.json', import.meta.url)), 'utf8'));
 
-export const slug = (label) => String(label).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+export const slug = (label) => String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 export const mcpName = (server, tool) => `mcp:${server}:${tool}`;
 /** `mcp__ledger__balance` -> `mcp:ledger:balance`; anything else is undefined. */
 export const unprefix = (name) => { const m = /^mcp__(.+?)__(.+)$/.exec(String(name)); return m ? mcpName(m[1], m[2]) : undefined; };
