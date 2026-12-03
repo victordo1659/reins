@@ -23,12 +23,13 @@ interface World { root: string; dir: string; proj: string; mods: Mods; store: St
 const worlds: World[] = [];
 afterEach(async () => { for (const w of worlds.splice(0)) { await w.srv.close(); w.store.close(); w.mods.dispose(); rm(w.root); } });
 
-async function boot(): Promise<World> {
+async function boot(before?: (dir: string) => void): Promise<World> {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-mcp-routes-')));
   const dir = path.join(root, '.reins');
   const proj = path.join(root, 'proj');
   fs.mkdirSync(dir, { recursive: true });
   fs.mkdirSync(proj);
+  before?.(dir);
   setKey(dir, 'claude-sub', KEY); // a login the server finds, so a chat can open
   const mods = await startMods({ dir, env: {} });
   const redactor = new Redactor({ home: dir, env: {}, keyEnvNames: () => keyEnvNames(mods) });
@@ -83,6 +84,16 @@ describe('POST /api/mods/mcp', () => {
     expect(readSecrets(w.dir).get('keyed:MCP_FAKE_KEY')).toBe('fake-key-0123456789abcdef');
     expect(fs.readFileSync(path.join(w.dir, 'mods', 'keyed', 'mod.json'), 'utf8')).not.toContain('fake-key-0123456789abcdef');
     expect(await rowOf(w, 'keyed')).toMatchObject({ trust: 'trusted', status: { text: 'Starts with a chat', tone: 'ok' } });
+  });
+
+  it('a server whose manifest is refused (an id with _) says it will not start, and names why', async () => {
+    const w = await boot((dir) => {
+      fs.mkdirSync(path.join(dir, 'mods', 'bad_id'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'mods', 'bad_id', 'mod.json'), JSON.stringify({ reins: 1, id: 'bad_id', version: '1.0.0', kind: 'mcp-server', label: 'Bad', command: nodeLine }));
+    });
+    const row = await rowOf(w, 'bad_id');
+    expect(row.status).toEqual({ text: 'Will not start: see the problem', tone: 'warn' });
+    expect(JSON.stringify(row.problems)).toContain('lowercase letters, digits and dashes');
   });
 
   it('refuses a bad body with words and writes nothing', async () => {

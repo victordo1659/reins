@@ -391,6 +391,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   function modStatus(m: LoadedMod): { text: string; tone: string; tools?: string[] } | undefined {
     if (m.kind === 'hook') { const h = isObject(m.manifest) ? m.manifest.hooks : undefined; return Array.isArray(h) ? { text: plural(h.length, 'hook'), tone: 'ok' } : undefined; }
     if (m.kind !== 'mcp-server') return undefined;
+    // A refused manifest (a bad id, no trust yet) never reaches the pool: its row must not say it will start (bench: `davinci_resolve` said "Starts with a chat" and never ran).
+    if (m.problems.length) return { text: 'Will not start: see the problem', tone: 'warn' };
     const s = mcpPool.status(m.id);
     if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
     if (s.state === 'failed') return { text: 'Failed to start', tone: 'warn' };
