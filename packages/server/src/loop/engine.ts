@@ -541,7 +541,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         const at = confine((args[tool.path.arg] as string | undefined) ?? '.', { cwd: ctx.cwd, home: ctx.home, platform, ...(ctx.fs ? { fs: ctx.fs } : {}), ...(tool.class === 'read' ? { open: outDir } : {}) });
         if (!at.ok) return plain(at.reason, true);
         inside = at.inside;
-        target = { abs: at.abs, root: at.root, ...(inside ? {} : { scope: at.abs }) };
+        target = { abs: at.abs, root: at.root, ...(inside ? {} : { scope: at.abs }), ...(tool.class === 'read' ? { open: outDir } : {}) };
       }
       if (tool.class !== 'read') {
         // The path as the model wrote it, then the real path the tool would open: a guard holds for both.

@@ -73,6 +73,21 @@ describe('spill of a big result', () => {
     expect(fs.readFileSync(file, 'utf8')).toContain('START');
   });
 
+  it('Grep of the path finds a line in it (the file or its folder)', async () => {
+    const cwd = loopTmp('reins-sp-');
+    const r = await make();
+    r.push(call('a', TOOL, {}));
+    const s = await r.open({ cwd, policy, onAgentTool: async () => `${'INFO ok\n'.repeat(3000)}ERR-7731 link failed\n${'INFO ok\n'.repeat(10)}`, known: () => true });
+    r.push({ text: 'ok' });
+    await s.turn('go');
+    const file = pathOf(toolResults(r.fake.requests[1]!.body)[0]!.content);
+    r.push(call('b', 'Grep', { pattern: 'ERR-\\d+', path: file }), call('c', 'Grep', { pattern: '^(?!INFO ok)\\S', path: path.dirname(file) }), { text: 'done' });
+    await s.turn('grep it');
+    const got = toolResults(r.fake.requests[4]!.body).map((x) => x.content);
+    expect(got.slice(-2)[0]).toContain('ERR-7731');
+    expect(got.slice(-1)[0]).toContain('ERR-7731');
+  });
+
   it('a 30k Read is not spilled (Read pages itself)', async () => {
     const cwd = loopTmp('reins-sp-');
     fs.writeFileSync(path.join(cwd, 'big.txt'), Array.from({ length: 3000 }, () => 'ab'.repeat(5)).join('\n'));

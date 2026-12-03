@@ -47,6 +47,8 @@ export interface Target {
    * to it. The Reins home is refused all the same.
    */
   scope?: string;
+  /** This chat's spilled-output folder, for a read (4.1): a Glob or Grep result in it passes the same check the target did. */
+  open?: string;
 }
 
 export interface ToolOut {
@@ -334,12 +336,13 @@ async function* results(ctx: ToolCtx, t: Target, state: WalkState, deadline: num
   } catch {
     return;
   }
-  const cf = { cwd: ctx.cwd, home: ctx.home, platform: ctx.platform, ...(ctx.fs ? { fs: ctx.fs } : {}) };
+  const cf = { cwd: ctx.cwd, home: ctx.home, platform: ctx.platform, ...(ctx.fs ? { fs: ctx.fs } : {}), ...(t.open ? { open: t.open } : {}) };
   // Inside the cwd, or, for a path the user approved outside it, inside that path. The Reins home is refused by `confine` either way.
   // ponytail: the scope test on a result is a defensive second check behind `confine` and a walk that follows no link; no test can make a result
   // outside the approved path, so none turns red if it is removed. Keep it: it is the line that holds if the walk ever follows a link.
   const allowed = (abs: string) => {
-    const c = confine(toRel(abs, t.root, ctx.platform), cf);
+    // Under the spilled-output folder the root is not the cwd, so the path goes in whole (a relative one would be read against the cwd).
+    const c = confine(t.open && t.root !== ctx.cwd ? abs : toRel(abs, t.root, ctx.platform), cf);
     return c.ok && (t.scope === undefined ? c.inside : isUnder(c.abs, t.scope, ctx.platform)) ? c : undefined;
   };
   const files = state.single ? [t.abs] : walkFiles(t.abs, { allowDir: (abs) => allowed(abs) !== undefined, signal: ctx.signal, state, deadline, now: ctx.now ?? Date.now, ...(ctx.maxEntries ? { maxEntries: ctx.maxEntries } : {}) });
