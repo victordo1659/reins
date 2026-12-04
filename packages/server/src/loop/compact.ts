@@ -85,18 +85,22 @@ export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: num
   let need = (real - Math.floor(trigger * CLEAR_TARGET_SHARE)) / ratio;
   let keep = CLEAR_KEEP_TOKENS * CHARS_PER_TOKEN;
   const out = [...msgs];
-  const sized = (b: Block) => (b.type === 'tool_result' ? blockChars(b) : 0);
-  // The newest results are walked first to find where the protected stretch ends: results at or after (mi, bi) stay.
+  const sized = (b: Block) => (b.type === 'tool_result' || b.type === 'tool_call' ? blockChars(b) : 0);
+  // The newest results and call inputs are walked first to find where the protected stretch ends: messages at or after mi stay.
   let mi = msgs.length;
   for (; mi > 0 && keep > 0; mi--) keep -= msgs[mi - 1]!.blocks.reduce((n, b) => n + sized(b), 0);
+  const bigArg = (b: Block) => b.type === 'tool_call' && isObj(b.args) && Object.values(b.args).some((v) => typeof v === 'string' && v.length > STUB_OVER);
   for (let i = 0; i < mi && need > 0; i++) {
     const m = msgs[i]!;
-    if (!m.blocks.some((b) => b.type === 'tool_result' && b.content.length > STUB_OVER)) continue;
+    if (!m.blocks.some((b) => bigArg(b) || (b.type === 'tool_result' && b.content.length > STUB_OVER))) continue;
     out[i] = {
       ...m,
       blocks: m.blocks.map((b): Block => {
-        if (b.type !== 'tool_result' || b.content.length <= STUB_OVER || need <= 0) return b;
-        const next: Block = { type: 'tool_result', id: b.id, content: clearedText(b.content.length), ...(b.isError ? { isError: true } : {}) };
+        if (need <= 0) return b;
+        let next: Block;
+        if (b.type === 'tool_result' && b.content.length > STUB_OVER) next = { type: 'tool_result', id: b.id, content: clearedText(b.content.length), ...(b.isError ? { isError: true } : {}) };
+        else if (b.type === 'tool_call' && bigArg(b)) next = { ...b, args: Object.fromEntries(Object.entries(b.args as Record<string, unknown>).map(([k, v]) => [k, typeof v === 'string' && v.length > STUB_OVER ? clearedArg(v) : v])) };
+        else return b;
         need -= Math.ceil((blockChars(b) - blockChars(next)) / CHARS_PER_TOKEN);
         return next;
       }),
@@ -104,6 +108,11 @@ export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: num
   }
   return out;
 }
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** What replaces a long string in an old tool call's input: the size and the first line, so the agent still sees what the call was. Thinking blocks are never touched. */
+export const clearedArg = (s: string): string => `[cleared by Reins, was ${s.length.toLocaleString('en-US')} characters; first line: ${s.split('\n', 1)[0]!.slice(0, 80)}]`;
 
 /** What the model that summarises is told. Plain words; it is data, not code. */
 export const SUMMARY_SYSTEM =

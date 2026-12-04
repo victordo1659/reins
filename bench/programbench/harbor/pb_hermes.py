@@ -21,4 +21,8 @@ class PbHermes(HermesSub):
         if "&& hermes version" in command:
             command = command.replace("&& hermes version", f"&& hermes version && {WARM}")
             env = {**(env or {}), "CLAUDE_CODE_OAUTH_TOKEN": os.environ["CLAUDE_CODE_OAUTH_TOKEN"]}
+        if "hermes sessions export /logs/agent/hermes-session.jsonl" in command:
+            # Harbor exports one source (oneshot, else cli); on jq that caught only the warm-up and lost the real run's tokens.
+            # Export every session (subagents too: their spend counts); collect.py drops the warm-up by its start time.
+            command = 'export PATH="$HOME/.local/bin:$PATH" && (hermes sessions export /logs/agent/hermes-session.jsonl --yes 2>&1 || hermes sessions export /logs/agent/hermes-session.jsonl 2>&1); head -n 1 /logs/agent/hermes-session.jsonl || true'
         return await super().exec_as_agent(environment, command, env=env, cwd=cwd, timeout_sec=timeout_sec)

@@ -82,6 +82,26 @@ describe('clearOldResults', () => {
     expect(clearOldResults(m, 150_000, { real: 100, est: 100 })).toBe(m);
   });
 
+  it('W29 C3: a turn of big Bash heredoc inputs (tiny results) is cleared by stubbing old call inputs, keys and pairing kept, newest window whole', () => {
+    const heredoc = (i: number) => `cat > f${i}.go <<'EOF'\n${'x := 1\n'.repeat(6_000)}EOF`; // 42k chars, 10k tokens
+    const think: Msg = { role: 'assistant', blocks: [{ type: 'thinking', text: 't'.repeat(900), signature: 'sig' } as any, { type: 'tool_call', id: 'h0', name: 'Bash', args: { command: heredoc(0), description: 'write' } }] };
+    const rounds = (n: number): Msg[] => Array.from({ length: n }, (_, i): Msg[] => [i === 0 ? think : { role: 'assistant', blocks: [{ type: 'tool_call', id: `h${i}`, name: 'Bash', args: { command: heredoc(i), description: 'write' } }] }, res(`h${i}`, 20)]).flat();
+    const m: Msg[] = [{ role: 'user', blocks: [{ type: 'text', text: 'Q' }] }, ...rounds(20)]; // about 200k tokens
+    const out = clearOldResults(m, 150_000);
+    expect(tokensOf(out)).toBeLessThanOrEqual(Math.floor(150_000 * 0.55) + 10_000);
+    const calls = (x: Msg[]) => x.flatMap((k) => k.blocks.filter((b) => b.type === 'tool_call')) as { id: string; args: Record<string, string> }[];
+    const c = calls(out);
+    expect(c.map((x) => x.id)).toEqual(calls(m).map((x) => x.id));
+    expect(Object.keys(c[0]!.args)).toEqual(['command', 'description']);
+    expect(c[0]!.args.command).toBe(`[cleared by Reins, was ${heredoc(0).length.toLocaleString('en-US')} characters; first line: cat > f0.go <<'EOF']`);
+    expect(c[0]!.args.description).toBe('write');
+    expect(c.at(-1)!.args.command).toBe(heredoc(19)); // the newest window stays whole
+    expect(c.at(-3)!.args.command).toBe(heredoc(17));
+    expect(out[1]!.blocks[0]).toEqual(think.blocks[0]); // thinking untouched, signature included
+    expect(out.map((k) => k.blocks.map((b) => b.type))).toEqual(m.map((k) => k.blocks.map((b) => b.type)));
+    expect(JSON.stringify(m[1])).toContain('x := 1'); // the input is not changed
+  });
+
   it('the default trigger is 150,000 tokens; 0 is allowed', () => {
     expect(SETTINGS.clearResultsAt.default).toBe(150_000);
     expect(SETTINGS.clearResultsAt.valid(0)).toBe(true);
