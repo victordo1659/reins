@@ -40,8 +40,13 @@ def usage(trial, harness):
     elif harness == 'hermes':
         f = os.path.join(a, 'hermes-session.jsonl')
         if os.path.exists(f):
+            # ProgramBench's Hermes install makes one tiny warm-up call: skip sessions that started before the agent phase.
+            t0 = (json.load(open(os.path.join(trial, 'result.json'))).get('agent_execution') or {}).get('started_at')
+            t0 = datetime.fromisoformat(t0).timestamp() if t0 else 0
             for line in open(f, errors='ignore'):
                 d = json.loads(line)
+                if (d.get('started_at') or t0) < t0:
+                    continue
                 u['input'] += d.get('input_tokens', 0) or 0; u['output'] += d.get('output_tokens', 0) or 0
                 u['cacheRead'] += d.get('cache_read_tokens', 0) or 0; u['cacheWrite'] += d.get('cache_write_tokens', 0) or 0
     cost = (u['input'] * PRICE['input'] + u['cacheRead'] * PRICE['cachedInput'] + u['cacheWrite'] * PRICE['cacheWrite'] + u['output'] * PRICE['output']) / 1e6

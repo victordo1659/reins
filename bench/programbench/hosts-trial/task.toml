@@ -1,0 +1,33 @@
+schema_version = "1.1"
+artifacts = []
+
+[task]
+name = "programbench/hosts-trial"
+description = "Tiny trial to find the hosts each harness needs on the OAuth token. Same image and network policy as the figlet task."
+keywords = ["programbench"]
+
+[metadata]
+difficulty = "easy"
+category = "programbench"
+
+[verifier]
+timeout_sec = 300.0
+
+[agent]
+timeout_sec = 240.0
+user = "agent"
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+
+[environment]
+build_timeout_sec = 600.0
+docker_image = "programbench/cmatsuoka_1776_figlet.202a0a8:task_cleanroom_v6"
+cpus = 2
+memory_mb = 3072
+storage_mb = 10240
+gpus = 0
+mcp_servers = []
+
+[verifier.env]
+
+[environment.env]
