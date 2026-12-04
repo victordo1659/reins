@@ -48,7 +48,7 @@ if [ -n "$sub" ] && true; then
   iid=${task}
   run=~/jobs-pb/eval-$job
   mkdir -p "$run/$iid" && cp "$sub" "$run/$iid/submission.tar.gz"
-  PROGRAMBENCH_DOCKER_CPUS=2 uvx programbench eval "$run" 2>&1 | tail -8
+  PATH="$here/memshim:$PATH" PROGRAMBENCH_DOCKER_CPUS=2 uvx programbench eval "$run" 2>&1 | tail -8
   uvx programbench info "$run" 2>&1 | tail -8
   python3 "$here/tests_passed.py" "$run"/*/*.eval.json
 else
