@@ -13,6 +13,7 @@ import type { Hook } from '../src/hooks.js';
 import { createMcpPool, type McpServer } from '../src/mcp/pool.js';
 import { put as putMedia } from '../src/media.js';
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
+import { namesHome } from '../src/loop/shell.js';
 import { findSkills } from '../src/skills.js';
 import { openStore } from '../src/store.js';
 import { usePack } from './pack-helper.js';
@@ -45,7 +46,7 @@ const skillAt = (home: string, name: string, front: string, body = `Body of ${na
 
 interface Server { id: string; label: string; flags?: string[] }
 interface Opts {
-  auto?: boolean; servers?: Server[]; skills?: number; playbooks?: Array<Playbook & { path: string }>; hooks?: Hook[]; files?: boolean; memory?: boolean; fenced?: boolean;
+  auto?: boolean; home?: string; servers?: Server[]; skills?: number; playbooks?: Array<Playbook & { path: string }>; hooks?: Hook[]; files?: boolean; memory?: boolean; fenced?: boolean;
   /** Extra skills, as [name, front matter lines, body]. */
   extra?: Array<[string, string, string?]>;
   turn?: (text: string) => Promise<void>;
@@ -55,7 +56,7 @@ const ONE: Server[] = [{ id: 'fake', label: 'Fake' }];
 async function setup(o: Opts = {}) {
   const store = openStore(':memory:');
   const cwd = tmp();
-  const home = tmp();
+  const home = o.home ?? tmp();
   const servers = o.servers ?? ONE;
   skillAt(home, 'release-notes', 'description: Write release notes from the git log', NOTES_BODY);
   fs.writeFileSync(path.join(home, 'skills', 'release-notes', 'extra.md'), 'EXTRA FILE');
@@ -348,6 +349,18 @@ describe('an MCP tool through the loader', () => {
   });
 });
 
+/** A chat whose one playbook has a saved file in a real `.reins/workflows/<name>.files/` folder. */
+async function withSavedFiles() {
+  const home = path.join(tmp(), '.reins');
+  const file = path.join(home, 'workflows', 'add-endpoint.reins.md');
+  const saved = path.join(home, 'workflows', 'add-endpoint.files', 'scripts', 'run.py');
+  fs.mkdirSync(path.dirname(saved), { recursive: true });
+  fs.writeFileSync(saved, 'print("saved")\n');
+  fs.writeFileSync(file, '---\nreins: 1\nname: add-endpoint\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## phase one\n> Run the script.\n');
+  const add: Playbook & { path: string } = { id: 'add-endpoint', path: file, purpose: 'Add a REST endpoint with a test and a changelog line', steps: '1. Run the script.', files: [saved] };
+  return { w: await setup({ playbooks: [add], auto: true, home }), saved, home, add };
+}
+
 describe('a fixed tool named in reins_call', () => {
   it('a Reins tool of the tool list (reins_memory, with or without tool:) runs as that tool, with no card', async () => {
     const w = await setup({ files: true });
@@ -441,14 +454,37 @@ describe('playbooks through the loader', () => {
   });
 
   it('the saved files of a playbook reach the agent: in the note that comes with a fitting message and in reins_load; an old playbook has no such lines', async () => {
-    const files = ['/home/u/.reins/workflows/add-endpoint.files/scripts/run.py'];
-    const add: Playbook & { path: string } = { id: 'add-endpoint', path: 'x', purpose: 'Add a REST endpoint with a test and a changelog line', steps: '1. Run the script.', files };
-    const old: Playbook & { path: string } = { id: 'add-column', path: 'y', purpose: 'Add a database column with a migration and a test', steps: '1. Write it.' };
-    const w = await setup({ playbooks: [add, old] });
+    const { w } = await withSavedFiles();
     await first(w, 'Add a route listing empty columns, with a test and a changelog note.');
-    expect(w.sent[0]).toContain(`- ${files[0]}`);
-    const loaded = (await call(w, 'reins_load', { id: 'playbook:add-endpoint' })).text;
-    expect(loaded).toContain(`- ${files[0]}`);
+    const shown = (text: string) => [...text.matchAll(/^- (.+run\.py)$/gm)].map((m) => m[1]!);
+    expect(shown(w.sent[0]!)).toHaveLength(1);
+    const loaded = (await call(w, 'reins_load', { id: 'playbook:add-endpoint' })).text!;
+    expect(shown(loaded)).toEqual(shown(w.sent[0]!));   // the same copy, made once per chat
+  });
+
+  it('the shown paths of a playbook are a copy outside .reins and the project that the shell does not refuse, and the saved files stay as they were', async () => {
+    const { w, saved, home } = await withSavedFiles();
+    await first(w, 'Add a route listing empty columns, with a test and a changelog note.');
+    const shown = /^- (.+run\.py)$/m.exec(w.sent[0]!)![1]!;
+    expect(shown).not.toContain('.reins');
+    expect(path.relative(w.cwd, shown).startsWith('..')).toBe(true);
+    expect(fs.readFileSync(shown, 'utf8')).toBe('print("saved")\n');
+    expect(namesHome(`python3 ${shown}`, { home, platform: process.platform })).toBe(false);
+    expect(namesHome(`python3 ${saved}`, { home, platform: process.platform })).toBe(true);   // the guard is as it was
+    fs.writeFileSync(shown, 'print("changed")\n');
+    expect(fs.readFileSync(saved, 'utf8')).toBe('print("saved")\n');
+    // the reins_run_playbook reply (a run, in its own copy of the project) shows the same working paths
+    const r = (await call(w, 'reins_run_playbook', { name: 'add-endpoint' })).text!;
+    expect(r).toContain(shown);
+    expect(r).not.toContain('.reins');
+    await w.s.close();
+    expect(fs.existsSync(shown)).toBe(false);   // gone with the chat
+  });
+
+  it('an old playbook with no saved files has no such lines', async () => {
+    const old: Playbook & { path: string } = { id: 'add-column', path: 'y', purpose: 'Add a database column with a migration and a test', steps: '1. Write it.' };
+    const w = await setup({ playbooks: [old] });
+    await first(w);
     const oldLoaded = (await call(w, 'reins_load', { id: 'playbook:add-column' })).text;
     expect(oldLoaded).toContain('1. Write it.');
     expect(oldLoaded).not.toContain('Saved files');

@@ -1,0 +1,4 @@
+## Lead notes: resume (2026-12-04 18:05)
+
+A first J run did: jq Harbor task, oracle (upstream jq scores 100, 6444 of 6491 results), and the Claude Code agent run (about 17.5 min, token scan clean). WSL then died during the Claude Code eval (Wsl/Service/0x8007274c). The lead restarted WSL (wsl --shutdown) and Docker; GitLabCI answers again. Do NOT redo finished work: find the existing task folder, oracle result and Claude Code job in ~/jobs-pb, rerun only the Claude Code eval from its saved submission tarball, then run Reins and Hermes one at a time, eval each, write the report.
+WSL dying is likely memory: WSL has 6 GB total. Keep eval at PROGRAMBENCH_DOCKER_CPUS=2, make sure no other container is up during an eval, and if the eval itself needs more than about 3 GB, say so in the report. If WSL dies again, restart it yourself with `wsl --shutdown` then start Docker Desktop (E:/Docker/Program/Docker Desktop.exe) and wait about 90 s; this is approved.

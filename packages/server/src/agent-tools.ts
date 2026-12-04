@@ -214,7 +214,19 @@ export interface Playbook { id: string; label?: string; purpose?: string; broken
 export const filesDirOf = (playbookPath: string) => playbookPath.replace(/\.reins\.md$/, '.files');
 
 /** The absolute paths of a playbook's saved files (none for an old single-file playbook). Links are skipped. */
-export function savedFiles(playbookPath: string): string[] {
+export const savedFiles = (playbookPath: string): string[] => filesIn(filesDirOf(playbookPath));
+
+/**
+ * Copies a playbook's `.files` folder to `dest` (cleared first) and returns the copied paths. The shell refuses any command that names a `.reins` path,
+ * so the agent runs the copy, and the saved original stays closed: nothing the agent writes there can change the playbook.
+ */
+export function copyFilesTo(playbookPath: string, dest: string): string[] {
+  fs.rmSync(dest, { recursive: true, force: true });
+  fs.cpSync(filesDirOf(playbookPath), dest, { recursive: true });
+  return filesIn(dest);
+}
+
+function filesIn(root: string): string[] {
   const out: string[] = [];
   const walk = (d: string) => {
     let ents: fs.Dirent[];
@@ -224,13 +236,13 @@ export function savedFiles(playbookPath: string): string[] {
       if (e.isDirectory()) walk(p); else if (e.isFile() && out.length < FILES_MAX) out.push(p);
     }
   };
-  walk(filesDirOf(playbookPath));
+  walk(root);
   return out;
 }
 
 /** The lines that tell the agent where a playbook's files are, so it runs them instead of writing the code again. */
 export const filesNote = (files: string[] | undefined): string =>
-  files?.length ? `\n\nSaved files of this playbook (the code from the first run; run them, do not write them again):\n${files.map((f) => `- ${f}`).join('\n')}` : '';
+  files?.length ? `\n\nSaved files of this playbook (the code from the first run, copied for this chat: run the entry script at these paths directly, do not rewrite it):\n${files.map((f) => `- ${f}`).join('\n')}` : '';
 
 /** The files of a save, checked: relative names that stay in the folder, no secret, within the caps. Returns the files to write, or the refusal. */
 export function filesCheck(files: unknown, redactor: { has(s: string): boolean }): { refused: string } | { files: Array<[string, string]> } {

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+﻿import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,7 +25,7 @@ import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, costLine, filesCheck, filesDirOf, filesNote, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
+  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesCheck, filesDirOf, filesNote, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
 } from './agent-tools.js';
 import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
@@ -988,6 +988,17 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   const compactCall = (s: EngineSession) => s.compact!();
   const givenPlaybooks = new Set<string>();
+  // A playbook's saved files are shown as a copy in the tmp dir (outside every Reins home and the project, so the shell does not refuse the path). One copy per playbook per chat, made when the files are first shown.
+  const workDir = path.join(os.tmpdir(), 'reins-playbooks', id);
+  const workCopies = new Map<string, string[]>();
+  const withWork = (list: Array<Playbook & { path: string }>) => list.map((p) => !p.files?.length ? p : {
+    ...p,
+    get files() {
+      let c = workCopies.get(p.id);
+      if (!c) workCopies.set(p.id, c = (() => { try { return copyFilesTo(p.path, path.join(workDir, p.id)); } catch { return []; } })());   // a failed copy shows no files, never a path the shell refuses
+      return c;
+    },
+  });
   // The loader's memory of this chat (W26). ponytail: kept for the life of this session object, not rebuilt from the log; a reopen of the chat after a restart may mark, suggest or ask to load an item once more.
   const loaded = new Set<string>();
   const suggested = new Set<string>();
@@ -1060,7 +1071,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     // A saved playbook that fits the message comes with it, once per chat (plain chat only: a run has its own prompt).
     const plainTools = !run && deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
-    const fit = plainTools ? playbookFor(text, plainTools.workflows(cwd), givenPlaybooks) : undefined;
+    const fit = plainTools ? playbookFor(text, withWork(plainTools.workflows(cwd)), givenPlaybooks) : undefined;
     if (fit) {
       givenPlaybooks.add(fit.id);
       sent = `${fit.note}\n\n---\n\n${sent}`;
@@ -1704,7 +1715,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // The agent's tools (W13). Reins checks in code; the guidance only shapes what the agent asks for.
   const redactText = (s: string) => (deps.redactor ? deps.redactor.redact(s) : s);
   const spentSoFar = () => { const s = spentOf(store.readLog(id)); return s.unknown ? undefined : s.usd; };
-  const playbooks = () => ({ templates: deps.agentTools!.templates(), workflows: deps.agentTools!.workflows(cwd) });
+  const playbooks = () => ({ templates: deps.agentTools!.templates(), workflows: withWork(deps.agentTools!.workflows(cwd)) });
   const nameOf = (input: unknown) => { const n = (input as { name?: unknown } | null)?.name; return typeof n === 'string' ? n : ''; };
 
   /** The cost words under a card: what the run may spend (the chat's money left, or its own limit) and what the chat has spent. */
@@ -1802,7 +1813,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (r.error) throw new Refuse(r.text);
         return r.text;
       },
-      playbooks: () => (deps.agentTools ? [...deps.agentTools.workflows(cwd), ...deps.agentTools.templates()] : []),
+      playbooks: () => (deps.agentTools ? [...withWork(deps.agentTools.workflows(cwd)), ...deps.agentTools.templates()] : []),
       check: { ...(left !== undefined ? { chatLeft: left } : {}), hasCheck: !!deps.safety?.check(cwd) },
       blocks: () => deps.agentTools?.blocks() ?? [],
       specs: () => loadable,
@@ -1950,7 +1961,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if ('ack' in x) return x.ack.ok ? 'Not started.' : x.ack.error;
       after = x.work;
     }
-    return `The playbook "${label}" starts when you end this turn.${filesNote(found.entry.files)} End your turn now with one line for the user.`;
+    return `The playbook "${label}" starts when you end this turn.${filesNote(found.entry.files)}${found.entry.files?.length ? '\n\n' : ' '}End your turn now with one line for the user.`;
   }
 
   function callSave(a: Record<string, unknown>): string {
@@ -2109,6 +2120,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     refresh();
     deps.memory?.release();
     void deps.mcp?.release(cwd);
+    workCopies.clear();
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
   const close = () => (closingP ??= endSession().finally(() => { closingP = undefined; }));
 
