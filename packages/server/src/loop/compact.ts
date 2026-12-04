@@ -72,12 +72,17 @@ export const clearedText = (chars: number): string => `[old tool result cleared 
 
 /**
  * When `tokensOf(msgs)` is over `trigger`, the same messages with the bodies of the OLDEST tool results (over STUB_OVER characters, media dropped) replaced
- * by `clearedText` until the estimate is at or under trigger * CLEAR_TARGET_SHARE; the newest CLEAR_KEEP_TOKENS of results are never touched. Ids, pairing,
+ * by `clearedText` until the size is at or under trigger * CLEAR_TARGET_SHARE (`seen`: the size the provider reported for the last call, and the estimate of the history it was sent); the newest CLEAR_KEEP_TOKENS of results are never touched. Ids, pairing,
  * calls and every other block stay. Otherwise `msgs` itself. Pure: the caller keeps the result, so later calls share the cleared prefix and stay cached.
  */
-export function clearOldResults(msgs: Msg[], trigger: number): Msg[] {
-  if (trigger <= 0 || tokensOf(msgs) <= trigger) return msgs;
-  let need = tokensOf(msgs) - Math.floor(trigger * CLEAR_TARGET_SHARE);
+export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: number; est: number }): Msg[] {
+  const est = tokensOf(msgs);
+  // The provider's own count is the truth when known: what the last call reported plus the estimate of what came after it. Never under the plain estimate.
+  const real = seen && seen.real > 0 ? Math.max(est, seen.real + Math.max(0, est - seen.est)) : est;
+  if (trigger <= 0 || real <= trigger) return msgs;
+  // Real tokens per estimated token at the last call (code runs near 3 characters per token): the cut is measured in the same unit as the trigger.
+  const ratio = seen && seen.real > 0 && seen.est > 0 ? Math.max(1, seen.real / seen.est) : 1;
+  let need = (real - Math.floor(trigger * CLEAR_TARGET_SHARE)) / ratio;
   let keep = CLEAR_KEEP_TOKENS * CHARS_PER_TOKEN;
   const out = [...msgs];
   const sized = (b: Block) => (b.type === 'tool_result' ? blockChars(b) : 0);

@@ -67,6 +67,21 @@ describe('clearOldResults', () => {
     expect(CLEAR_KEEP_TOKENS).toBe(30_000);
   });
 
+  it('W29 C2: a reported size over the trigger clears although the estimate is under it; the cut is measured in real tokens', () => {
+    const m = long(14); // estimate about 140k, under 150k
+    expect(clearOldResults(m, 150_000)).toBe(m);
+    // the last call reported 1.35x the estimate, 10k tokens ago in the estimate
+    const est = tokensOf(m) - 10_000;
+    const seen = { real: Math.round(est * 1.35), est };
+    const out = clearOldResults(m, 150_000, seen);
+    expect(out).not.toBe(m);
+    const realAfter = seen.real + (tokensOf(out) - est); // the reported size, less what the cut removed in real tokens
+    expect(tokensOf(out) * 1.35).toBeLessThanOrEqual(150_000 * 0.55 + 10_000 * 1.35);
+    expect(realAfter).toBeGreaterThan(0);
+    // a reported size under the trigger, or under the estimate, changes nothing
+    expect(clearOldResults(m, 150_000, { real: 100, est: 100 })).toBe(m);
+  });
+
   it('the default trigger is 150,000 tokens; 0 is allowed', () => {
     expect(SETTINGS.clearResultsAt.default).toBe(150_000);
     expect(SETTINGS.clearResultsAt.valid(0)).toBe(true);
@@ -130,6 +145,21 @@ describe.each(WIRES)('the engine clears old results in a long turn (%s)', (wire)
     }
     expect(breaks).toBeGreaterThanOrEqual(1);
     expect(breaks).toBeLessThanOrEqual(4);
+  });
+
+  it('W29 C2: clears when the provider-reported size crosses the trigger, though the estimate stays under it', async () => {
+    const r = await make(wire, 100_000);
+    const s = await r.open({ cwd: bigDir() });
+    // each call reports 7,000 tokens per round so far: about 2.3x the chars/4 estimate of this history
+    const usage = (n: number) => (wire === 'openai-chat' ? { prompt_tokens: 7000 * (n + 1), completion_tokens: 5 } : { input_tokens: 7000 * (n + 1), output_tokens: 5 });
+    for (let i = 0; i < 25; i++) r.push({ ...READ(i), usage: usage(i) });
+    r.push({ text: 'ALL DONE' });
+    await s.turn('QUESTION ONE');
+    const reqs = r.fake.requests.map((x) => x.body);
+    expect(Math.max(...reqs.map(tokens))).toBeLessThan(100_000); // the estimate alone never reaches the trigger
+    const first = reqs.findIndex((b) => JSON.stringify(b.messages).includes('cleared by Reins'));
+    expect(first).toBeGreaterThan(10); // after the reported size passed 100k (call 15), not before
+    expect(first).toBeLessThanOrEqual(16);
   });
 
   it('a trigger of 0 is off: nothing is cleared', async () => {

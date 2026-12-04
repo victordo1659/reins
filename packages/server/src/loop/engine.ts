@@ -650,6 +650,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     let calls = 0;
     let finished = 0;
     let lastUsage: Usage | undefined;
+    /** The prompt size the provider reported for the last call, and the estimate of the history that call was sent (see clearOldResults). */
+    let seen: { real: number; est: number } | undefined;
     let lastUnknown = false;
     const unknownAtStart = unknownCalls;
     // Each turn, not once: a tool added while the chat is open is offered at the next turn (the host answers from its cache when warm).
@@ -720,7 +722,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           return finish(words, words);
         }
         // Kept in memory for the rest of the session (the file still has the whole results), so later calls send the same cleared prefix and stay cached.
-        history = clearOldResults(pairUp(history).msgs, h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default);
+        history = clearOldResults(pairUp(history).msgs, h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, seen);
+        const sentEst = tokensOf(history);
         const req: ModelRequest = {
           model,
           system,
@@ -736,6 +739,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           again: async () => {
             if (shrunk) return undefined;
             shrunk = true;
+            seen = undefined;
             const done = await compactNow(signal, 'overflow');
             if (done === 'cancelled' || done === 'none' || 'stop' in done) return done === 'none' ? undefined : done;
             // The tail, which holds this turn's user message, was written to the file with the boundary.
@@ -754,6 +758,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         finished++;
         lastUsage = reply.usage;
         lastUnknown = reply.unknownUsage === true;
+        seen = lastUnknown ? undefined : { real: reply.usage.input + reply.usage.cacheRead + reply.usage.cacheWrite, est: sentEst };
         const spent = charge(reply.usage, reply.unknownUsage);
 
         // Tool-call arguments arrive as JSON text; a block keeps them parsed when they are, as the text when they are not.
