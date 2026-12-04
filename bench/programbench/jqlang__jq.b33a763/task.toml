@@ -1,0 +1,36 @@
+schema_version = "1.1"
+artifacts = []
+
+[task]
+name = "programbench/jqlang__jq.b33a763"
+description = "ProgramBench: rebuild jq from ./executable and its docs. Scored on the host with programbench eval."
+keywords = ["programbench", "c", "clean-room"]
+
+[metadata]
+difficulty = "hard"
+category = "programbench"
+
+# The verifier only packs /workspace into /logs/artifacts/submission.tar.gz; the score comes from `programbench eval` on the host.
+[verifier]
+timeout_sec = 300.0
+
+# user = "agent": the image makes ./executable root-owned and execute-only, so the agent must run as `agent`
+# (the official run uses --user agent). Install steps run as root and keep the open network.
+# Agent phase: allowlist. api.anthropic.com is the floor; run.sh adds each harness's other hosts with --allow-agent-host.
+[agent]
+timeout_sec = 7200.0
+user = "agent"
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 2
+memory_mb = 3072
+storage_mb = 10240
+gpus = 0
+mcp_servers = []
+
+[verifier.env]
+
+[environment.env]

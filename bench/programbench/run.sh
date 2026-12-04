@@ -31,7 +31,7 @@ job="$task-$harness-$(date +%m%d-%H%M%S)"
 # The job name must contain -<harness>- for collect.py.
 harbor run -p "$here/$task" -n 1 -k 1 -o ~/jobs-pb --job-name "$job" \
   "${agent[@]}" -m anthropic/claude-sonnet-5-5 "${allow[@]}" ${MULT:+--agent-timeout-multiplier "$MULT"} \
-  --agent-setup-timeout-multiplier 4   # the image's apt mirror (snapshot.ubuntu.com) was slow and flaky on 2026-12-04; setup is not in the 60 min cap
+  --agent-setup-timeout-multiplier 4   # the image's apt mirror (snapshot.ubuntu.com) was slow and flaky on 2026-12-04; setup is not in the agent cap
 status=$?
 jobdir=~/jobs-pb/$job
 
@@ -44,7 +44,7 @@ fi
 
 # Score on the host: programbench eval needs the Docker socket, so it runs here, not in the task.
 sub=$(ls "$jobdir"/*/verifier/submission.tar.gz 2>/dev/null | head -1)
-if [ -n "$sub" ] && [ "$task" = cmatsuoka__figlet.202a0a8 ]; then
+if [ -n "$sub" ] && true; then
   iid=${task}
   run=~/jobs-pb/eval-$job
   mkdir -p "$run/$iid" && cp "$sub" "$run/$iid/submission.tar.gz"

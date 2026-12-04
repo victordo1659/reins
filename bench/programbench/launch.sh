@@ -8,7 +8,7 @@ case $1 in
   start) mkdir -p ~/jobs-pb; : > "$log"
          setsid nohup bash "$here/run.sh" "$2" >"$log" 2>&1 < /dev/null &
          disown; sleep 15; echo "started $2; run.sh alive: $(pgrep -f 'programbench/run.sh' | wc -l); log bytes: $(wc -c < "$log")" ;;
-  wait)  for _ in $(seq 54); do grep -q 'harbor exit:' "$log" && { echo DONE; tail -45 "$log"; exit 0; }
+  wait)  for _ in $(seq 48); do grep -q 'harbor exit:' "$log" && { echo DONE; tail -45 "$log"; exit 0; }
            pgrep -f 'programbench/run.sh' >/dev/null || { echo "run.sh is not running and never finished"; tail -20 "$log"; exit 1; }
            sleep 10; done
          echo "RUNNING: $(tail -c 300 "$log" | tr '\r' '\n' | tail -2)" ;;
