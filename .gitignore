@@ -20,3 +20,4 @@ spike/tmp/
 
 # bench results (the report is bench/REPORT.md)
 bench/results/
+__pycache__/
