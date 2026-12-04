@@ -1,4 +1,5 @@
 // The pure checks and words of the agent's tools (the loader, reins_parallel, reins_run_playbook, reins_save_playbook, reins_suggest_playbook, reins_memory). The calls live in `session.ts`.
+import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentToolSpec } from '@reins/core';
 import { SOURCES } from './finder.js';
@@ -30,6 +31,11 @@ export const unknownPlaybookWords = (name: string) => `There is no playbook "${n
 export const NEEDS_CHECK_WORDS = 'This playbook needs a test command, and none was found here.';
 export const notSavedWords = (why: string) => `Not saved: ${why}${why.endsWith('.') ? '' : '.'}`;
 export const NAME_TAKEN_WORDS = 'A playbook with that name already exists.';
+
+/** What a playbook may keep next to it: files, bytes per file, bytes in all. */
+export const FILES_MAX = 30;
+export const FILE_BYTES = 200_000;
+export const FILES_BYTES = 1_000_000;
 
 const closed = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
 
@@ -63,8 +69,12 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_save_playbook',
     words: 'Save a playbook named {name}.',
-    description: 'Save a playbook for next time. Call it only after the user said yes. Find the blocks a playbook can use with reins_find, kind block.',
-    schema: closed({ name: { type: 'string', description: 'The playbook name.' }, text: { type: 'string', description: 'How to do this kind of job next time, in plain Markdown: the steps, files, commands and checks. Its first line says what the playbook is for. Reins turns it into a playbook; a whole .reins.md file is used as it is.' } }, ['name', 'text']),
+    description: 'Save a playbook for next time. Call it only after the user said yes. Find the blocks a playbook can use with reins_find, kind block. Save the code you wrote for the job (scripts, templates, data) in `files`, not only the steps: next time the agent runs that code instead of writing it again, which is much faster and cheaper. Say in the text which file to run and how.',
+    schema: closed({
+      name: { type: 'string', description: 'The playbook name.' },
+      text: { type: 'string', description: 'How to do this kind of job next time, in plain Markdown: the steps, files, commands and checks. Its first line says what the playbook is for. Reins turns it into a playbook; a whole .reins.md file is used as it is.' },
+      files: { type: 'object', additionalProperties: { type: 'string' }, description: `Optional. Files the job needs, as relative path (like "scripts/run.py") to the file's text. Saved next to the playbook; the agent is told their full paths on reuse. Up to ${FILES_MAX} files, ${FILE_BYTES / 1000} KB each, ${FILES_BYTES / 1000} KB in all. No secrets.` },
+    }, ['name', 'text']),
   },
   {
     name: 'reins_memory',
@@ -198,7 +208,50 @@ export function costLine(capUsd: number | undefined, spent: number | undefined):
 }
 
 /** A template or a saved playbook as the lookups see it; `usd` is its own budget. */
-export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string; triggers?: string[] }
+export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string; triggers?: string[]; files?: string[] }
+
+/** The folder of a playbook's files: `<name>.files` next to `<name>.reins.md` (the workflow list reads only `*.reins.md`, so the folder never shows as a playbook). */
+export const filesDirOf = (playbookPath: string) => playbookPath.replace(/\.reins\.md$/, '.files');
+
+/** The absolute paths of a playbook's saved files (none for an old single-file playbook). Links are skipped. */
+export function savedFiles(playbookPath: string): string[] {
+  const out: string[] = [];
+  const walk = (d: string) => {
+    let ents: fs.Dirent[];
+    try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p); else if (e.isFile() && out.length < FILES_MAX) out.push(p);
+    }
+  };
+  walk(filesDirOf(playbookPath));
+  return out;
+}
+
+/** The lines that tell the agent where a playbook's files are, so it runs them instead of writing the code again. */
+export const filesNote = (files: string[] | undefined): string =>
+  files?.length ? `\n\nSaved files of this playbook (the code from the first run; run them, do not write them again):\n${files.map((f) => `- ${f}`).join('\n')}` : '';
+
+/** The files of a save, checked: relative names that stay in the folder, no secret, within the caps. Returns the files to write, or the refusal. */
+export function filesCheck(files: unknown, redactor: { has(s: string): boolean }): { refused: string } | { files: Array<[string, string]> } {
+  if (files === undefined) return { files: [] };
+  if (typeof files !== 'object' || files === null || Array.isArray(files)) return { refused: notSavedWords('files must map a relative path to the text of the file') };
+  const all = Object.entries(files);
+  if (all.length > FILES_MAX) return { refused: notSavedWords(`at most ${FILES_MAX} files`) };
+  let total = 0;
+  for (const [rel, text] of all) {
+    if (typeof text !== 'string') return { refused: notSavedWords(`the file ${rel} is not text`) };
+    if (!rel || rel.includes('\0') || rel.includes('\\') || rel.includes(':') || rel.startsWith('/') || path.posix.normalize(rel) !== rel || rel.split('/').some((s) => s === '..' || s === '.' || !s)) {
+      return { refused: notSavedWords(`the file name ${JSON.stringify(rel.slice(0, 80))} must be a relative path inside the folder, with no .. and no colon`) };
+    }
+    const bytes = Buffer.byteLength(text);
+    total += bytes;
+    if (bytes > FILE_BYTES) return { refused: notSavedWords(`the file ${rel} is over ${FILE_BYTES / 1000} KB`) };
+    if (redactor.has(rel) || redactor.has(text)) return { refused: KEY_IN_WORKFLOW };
+  }
+  if (total > FILES_BYTES) return { refused: notSavedWords(`the files are over ${FILES_BYTES / 1000} KB in all`) };
+  return { files: all };
+}
 
 /** A saved playbook's prompt text, so the agent can follow it in the chat like a skill (W15 benchmark: a playbook that only runs as a separate run was never used for a small job). */
 export const STEPS_MAX = 2000;
@@ -241,7 +294,7 @@ export function playbookFor(text: string, workflows: Playbook[], seen: ReadonlyS
   }
   if (!best) return undefined;
   const { p } = best;
-  return { id: p.id, note: `A saved playbook may fit this job: ${p.id}. Follow its steps if they fit, skip them if not.\n\n${p.steps}` };
+  return { id: p.id, note: `A saved playbook may fit this job: ${p.id}. Follow its steps if they fit, skip them if not.\n\n${p.steps}${filesNote(p.files)}` };
 }
 
 /** Whether a playbook may be saved: a good name, no saved key, text that loads with no error. Returns `{}` or the refusal. */

@@ -439,6 +439,20 @@ describe('playbooks through the loader', () => {
     await first(w, 'what is the weather');
     expect(w.sent[2]).toBe('what is the weather');
   });
+
+  it('the saved files of a playbook reach the agent: in the note that comes with a fitting message and in reins_load; an old playbook has no such lines', async () => {
+    const files = ['/home/u/.reins/workflows/add-endpoint.files/scripts/run.py'];
+    const add: Playbook & { path: string } = { id: 'add-endpoint', path: 'x', purpose: 'Add a REST endpoint with a test and a changelog line', steps: '1. Run the script.', files };
+    const old: Playbook & { path: string } = { id: 'add-column', path: 'y', purpose: 'Add a database column with a migration and a test', steps: '1. Write it.' };
+    const w = await setup({ playbooks: [add, old] });
+    await first(w, 'Add a route listing empty columns, with a test and a changelog note.');
+    expect(w.sent[0]).toContain(`- ${files[0]}`);
+    const loaded = (await call(w, 'reins_load', { id: 'playbook:add-endpoint' })).text;
+    expect(loaded).toContain(`- ${files[0]}`);
+    const oldLoaded = (await call(w, 'reins_load', { id: 'playbook:add-column' })).text;
+    expect(oldLoaded).toContain('1. Write it.');
+    expect(oldLoaded).not.toContain('Saved files');
+  });
 });
 
 describe('the size of the first request', () => {

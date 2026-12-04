@@ -1,7 +1,7 @@
 // The loader's one table: every kind of thing the agent can find, load and call (`reins_find`, `reins_load`, `reins_call`) and the
 // suggestions on each message are rows of `SOURCES`. The rows read only what `FindCtx` hands them, so this file imports no session code.
 import type { AgentToolSpec } from '@reins/core';
-import { playbookLookup, type Playbook } from './agent-tools.js';
+import { filesNote, playbookLookup, type Playbook } from './agent-tools.js';
 import type { Offered, Seen } from './mcp/pool.js';
 import type { Skill } from './skills.js';
 
@@ -96,6 +96,7 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
       return [
         `${p.id}: ${(p.purpose ?? p.label ?? p.id).replace(/\.$/, '')}. Needs: ${p.needs === 'check' ? 'a test command' : 'nothing'}. Budget: ${p.usd === undefined ? 'none' : money(p.usd)}.`,
         ...(p.steps ? ['', `Steps of ${p.id} (follow them in this chat, or run it as a run):`, p.steps] : []),
+        ...(p.files?.length ? [filesNote(p.files).trimStart()] : []),
         '', `Run it with reins_call { id: "${item.id}", input: {} }.`,
       ].join('\n');
     },

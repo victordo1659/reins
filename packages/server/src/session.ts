@@ -25,7 +25,7 @@ import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, costLine, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
+  capWords as moneyWords, checkTasks, contextOf, costLine, filesCheck, filesDirOf, filesNote, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
 } from './agent-tools.js';
 import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
@@ -1950,7 +1950,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if ('ack' in x) return x.ack.ok ? 'Not started.' : x.ack.error;
       after = x.work;
     }
-    return `The playbook "${label}" starts when you end this turn. End your turn now with one line for the user.`;
+    return `The playbook "${label}" starts when you end this turn.${filesNote(found.entry.files)} End your turn now with one line for the user.`;
   }
 
   function callSave(a: Record<string, unknown>): string {
@@ -1958,9 +1958,28 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const text = playbookFile(name, typeof a.text === 'string' ? a.text : '');
     const refused = saveCheck(name, text, { has: (s) => !!deps.redactor?.has(s) }).refused;
     if (refused) return refused;
-    const w = deps.agentTools!.writeWorkflow(cwd, path.join(dir, 'workflows', `${name}.reins.md`), text);
+    const fc = filesCheck(a.files, { has: (s) => !!deps.redactor?.has(s) });
+    if ('refused' in fc) return fc.refused;
+    const file = path.join(dir, 'workflows', `${name}.reins.md`);
+    const w = deps.agentTools!.writeWorkflow(cwd, file, text);
     if (w.status === 409) return NAME_TAKEN_WORDS;
-    return w.status === 200 ? `Saved as "${name}". Run it next time with reins_run_playbook.` : notSavedWords((w.body as { error?: string }).error ?? 'Reins could not write the file');
+    if (w.status !== 200) return notSavedWords((w.body as { error?: string }).error ?? 'Reins could not write the file');
+    if (fc.files.length) {
+      const folder = filesDirOf(file);
+      try {
+        fs.rmSync(folder, { recursive: true, force: true }); // a leftover of a deleted playbook of this name
+        for (const [rel, body] of fc.files) {
+          const to = path.join(folder, ...rel.split('/'));
+          fs.mkdirSync(path.dirname(to), { recursive: true });
+          fs.writeFileSync(to, body);
+        }
+      } catch {
+        fs.rmSync(folder, { recursive: true, force: true });
+        fs.rmSync(file, { force: true });
+        return notSavedWords('Reins could not write the files');
+      }
+    }
+    return `Saved as "${name}"${fc.files.length ? ` with ${fc.files.length} file${fc.files.length === 1 ? '' : 's'} in ${filesDirOf(file)}` : ''}. Run it next time with reins_run_playbook.`;
   }
 
   /** The run the chat's newest note names, while it has not ended (merging and gating count): what Stop reaches. */

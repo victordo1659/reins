@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
-import { BUSY_CHAT_WORDS, DIRTY_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, countWords, noFilesWords, overlapWords } from '../src/agent-tools.js';
+import { BUSY_CHAT_WORDS, DIRTY_WORDS, FILE_BYTES, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, countWords, noFilesWords, overlapWords, savedFiles } from '../src/agent-tools.js';
 import { DENY_AGENT } from '../src/approve-fence.js';
 import { Redactor, KEY_IN_WORKFLOW, setKey } from '../src/secrets.js';
 import { openSession, type SessionDeps } from '../src/session.js';
@@ -329,6 +329,31 @@ describe('the agent tools', () => {
     const q = await askedQuestion(card.store, card.id, 'tool');
     expect(JSON.stringify(q)).not.toContain(KEY);
     expect(q.plain).toContain('Save a playbook named');
+  });
+
+  it('9b: save keeps files next to the playbook, refuses a key in a file, a path out of the folder and a file over the cap; an old playbook has none', async () => {
+    const redactor = new Redactor({ home: tmpDir(), env: { MY_KEY: KEY }, keyEnvNames: () => ['MY_KEY'] });
+    const save = (name: string, files: unknown) => turn(step('reins_save_playbook', { name, text: PLAY(), files }));
+    const run = 'print(1)\n';
+    const w = await world([[
+      save('with-code', { 'scripts/run.py': run, 'data.txt': 'x' }),
+      save('leaky', { 'a.sh': `echo ${KEY}` }),
+      save('escape', { '../x': 'y' }),
+      save('absolute', { '/etc/x': 'y' }),
+      save('big', { 'a.txt': 'x'.repeat(FILE_BYTES + 1) }),
+    ]], { auto: true, redactor });
+    for (const m of ['a', 'b', 'c', 'd', 'e']) await w.say(m);
+    const out = w.words();
+    const folder = path.join(w.dir, 'workflows', 'with-code.files');
+    expect(out[0]).toContain(`with 2 files in ${folder}`);
+    expect(fs.readFileSync(path.join(folder, 'scripts', 'run.py'), 'utf8')).toBe(run);
+    expect(savedFiles(path.join(w.dir, 'workflows', 'with-code.reins.md'))).toEqual([path.join(folder, 'data.txt'), path.join(folder, 'scripts', 'run.py')]);
+    expect(out[1]).toBe(KEY_IN_WORKFLOW);
+    expect(out[2]).toMatch(/^Not saved: the file name .*relative path/);
+    expect(out[3]).toMatch(/^Not saved: the file name .*relative path/);
+    expect(out[4]).toMatch(/^Not saved: the file a\.txt is over/);
+    expect(fs.readdirSync(path.join(w.dir, 'workflows')).sort()).toEqual(['with-code.files', 'with-code.reins.md']);
+    expect(savedFiles(path.join(w.dir, 'workflows', 'nothing.reins.md'))).toEqual([]);
   });
 
   it('10: Stop at idle stops the attached run: running and merging', async () => {
