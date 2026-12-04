@@ -63,6 +63,43 @@ export function stubOldResults(msgs: Msg[], keepFrom: number): Msg[] {
   });
 }
 
+/** Mid-turn clearing: the newest tool results kept whole whatever the size, and the trigger-to-target ratio (cut to about half, so the cache breaks once per big step). */
+export const CLEAR_KEEP_TOKENS = 30_000;
+export const CLEAR_TARGET_SHARE = 0.55;
+
+/** What replaces a tool result cleared in the middle of a turn. It is told once, here, that the agent may run the tool again. */
+export const clearedText = (chars: number): string => `[old tool result cleared by Reins to keep the context small, was ${chars} characters; run the tool again if you need it]`;
+
+/**
+ * When `tokensOf(msgs)` is over `trigger`, the same messages with the bodies of the OLDEST tool results (over STUB_OVER characters, media dropped) replaced
+ * by `clearedText` until the estimate is at or under trigger * CLEAR_TARGET_SHARE; the newest CLEAR_KEEP_TOKENS of results are never touched. Ids, pairing,
+ * calls and every other block stay. Otherwise `msgs` itself. Pure: the caller keeps the result, so later calls share the cleared prefix and stay cached.
+ */
+export function clearOldResults(msgs: Msg[], trigger: number): Msg[] {
+  if (trigger <= 0 || tokensOf(msgs) <= trigger) return msgs;
+  let need = tokensOf(msgs) - Math.floor(trigger * CLEAR_TARGET_SHARE);
+  let keep = CLEAR_KEEP_TOKENS * CHARS_PER_TOKEN;
+  const out = [...msgs];
+  const sized = (b: Block) => (b.type === 'tool_result' ? blockChars(b) : 0);
+  // The newest results are walked first to find where the protected stretch ends: results at or after (mi, bi) stay.
+  let mi = msgs.length;
+  for (; mi > 0 && keep > 0; mi--) keep -= msgs[mi - 1]!.blocks.reduce((n, b) => n + sized(b), 0);
+  for (let i = 0; i < mi && need > 0; i++) {
+    const m = msgs[i]!;
+    if (!m.blocks.some((b) => b.type === 'tool_result' && b.content.length > STUB_OVER)) continue;
+    out[i] = {
+      ...m,
+      blocks: m.blocks.map((b): Block => {
+        if (b.type !== 'tool_result' || b.content.length <= STUB_OVER || need <= 0) return b;
+        const next: Block = { type: 'tool_result', id: b.id, content: clearedText(b.content.length), ...(b.isError ? { isError: true } : {}) };
+        need -= Math.ceil((blockChars(b) - blockChars(next)) / CHARS_PER_TOKEN);
+        return next;
+      }),
+    };
+  }
+  return out;
+}
+
 /** What the model that summarises is told. Plain words; it is data, not code. */
 export const SUMMARY_SYSTEM =
   'You write the summary of an earlier part of a conversation between a user and a coding agent. The summary replaces that part, and the agent '

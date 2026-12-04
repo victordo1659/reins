@@ -49,7 +49,7 @@ export interface EngineHost {
    */
   redactStream?: () => { push(text: string): string; end(): string };
   /** The API agent loop's settings, read on every turn (a getter works). None: the defaults. */
-  settings?: { maxCallsPerTurn: number };
+  settings?: { maxCallsPerTurn: number; clearResultsAt?: number };
   /** Whether the provider's key is set, missing, or not needed. Never the key. None: the loop does not check before a request. */
   key?(p: ProviderManifest): KeyStatus;
   /** The wire calls this for every chunk it receives (`parseSse`'s third argument): the loop's stall timer. The loop sets it per call. */

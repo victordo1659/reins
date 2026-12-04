@@ -12,7 +12,7 @@ import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards
 import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/types.js';
 import { canLogIn, noKeyWords } from '../run-checks.js';
 import { SETTINGS } from '../settings.js';
-import { chooseCut, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
+import { chooseCut, clearOldResults, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
 import { read as readMedia, put as putMedia } from '../media.js';
 import { callCost, priceOf, USD_EPSILON } from './cost.js';
 import { forWire } from './media.js';
@@ -719,7 +719,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           // An error result carries its words as its text: that is what a Run shows ("the subagent's reply was an error (...)").
           return finish(words, words);
         }
-        history = pairUp(history).msgs;
+        // Kept in memory for the rest of the session (the file still has the whole results), so later calls send the same cleared prefix and stay cached.
+        history = clearOldResults(pairUp(history).msgs, h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default);
         const req: ModelRequest = {
           model,
           system,

@@ -1,0 +1,158 @@
+// W29 C: mid-turn clearing of old tool results (compact.ts clearOldResults, called by the engine before every model call).
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { CLEAR_KEEP_TOKENS, clearedText, clearOldResults, tokensOf } from '../src/loop/compact.js';
+import type { Msg } from '../src/loop/types.js';
+import { SETTINGS } from '../src/settings.js';
+import { cleanup } from './http-helpers.js';
+import { loopTmp, rig, toolResults, WIRES, type Rig } from './loop-harness.js';
+
+const rigs: Rig[] = [];
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const r of rigs.splice(0)) await r.cleanup();
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  await cleanup();
+});
+
+// ---- the pure function --------------------------------------------------------------------------------------------------------------------------
+const call = (id: string): Msg => ({ role: 'assistant', blocks: [{ type: 'text', text: `calling ${id}` }, { type: 'tool_call', id, name: 'Read', args: { file_path: id } }] });
+const res = (id: string, n: number): Msg => ({ role: 'user', blocks: [{ type: 'tool_result', id, content: 'r'.repeat(n) }] });
+/** A user message, then `n` rounds of 40,000 characters (10k tokens) each. */
+const long = (n: number): Msg[] => [{ role: 'user', blocks: [{ type: 'text', text: 'Q' }] }, ...Array.from({ length: n }, (_, i) => [call(`c${i}`), res(`c${i}`, 40_000)]).flat()];
+const bodies = (m: Msg[]) => m.flatMap((x) => x.blocks.flatMap((b) => (b.type === 'tool_result' ? [b.content] : [])));
+
+describe('clearOldResults', () => {
+  it('is the same array when under the trigger or when the trigger is 0', () => {
+    const m = long(5);
+    expect(clearOldResults(m, 100_000)).toBe(m);
+    expect(clearOldResults(m, 0)).toBe(m);
+  });
+
+  it('clears the oldest results down to the target, keeps the newest ~30k tokens, ids and pairing and every other block', () => {
+    const m = long(20); // about 200k tokens
+    const out = clearOldResults(m, 150_000);
+    expect(out).not.toBe(m);
+    expect(tokensOf(out)).toBeLessThanOrEqual(Math.floor(150_000 * 0.55) + 10_000); // the target, to within one result
+    expect(tokensOf(out)).toBeLessThan(150_000);
+    const b = bodies(out);
+    expect(b[0]).toBe(clearedText(40_000));
+    expect(b.at(-1)).toBe('r'.repeat(40_000));
+    expect(b.at(-2)).toBe('r'.repeat(40_000));
+    expect(b.at(-3)).toBe('r'.repeat(40_000)); // 30k tokens = 3 results of 10k
+    // cleared ones are the oldest: no whole result sits before a cleared one
+    const firstWhole = b.findIndex((x) => x.startsWith('r'));
+    expect(b.slice(firstWhole).every((x) => x.startsWith('r'))).toBe(true);
+    expect(out.length).toBe(m.length);
+    out.forEach((x, i) => {
+      expect(x.role).toBe(m[i]!.role);
+      expect(x.blocks.map((k) => k.type)).toEqual(m[i]!.blocks.map((k) => k.type));
+      x.blocks.forEach((k, j) => {
+        const o = m[i]!.blocks[j]!;
+        if (k.type === 'tool_result') expect(k.id).toBe((o as typeof k).id);
+        else expect(k).toEqual(o); // user text, assistant text and tool calls untouched
+      });
+    });
+    expect(m[1 + 1]!.blocks[0]).toEqual({ type: 'tool_result', id: 'c0', content: 'r'.repeat(40_000) }); // the input is not changed
+  });
+
+  it('the stub says the result was cleared and the tool can be run again', () => {
+    expect(clearedText(9)).toMatch(/cleared.*run the tool again/);
+  });
+
+  it('a short result and a small history are left alone: nothing before the protected stretch', () => {
+    const m = long(2);
+    expect(clearOldResults(m, 1000)).toEqual(m); // 20k tokens, all inside the newest 30k
+    expect(CLEAR_KEEP_TOKENS).toBe(30_000);
+  });
+
+  it('the default trigger is 150,000 tokens; 0 is allowed', () => {
+    expect(SETTINGS.clearResultsAt.default).toBe(150_000);
+    expect(SETTINGS.clearResultsAt.valid(0)).toBe(true);
+    expect(SETTINGS.clearResultsAt.valid(-1)).toBe(false);
+  });
+});
+
+// ---- through the engine -------------------------------------------------------------------------------------------------------------------------
+const TRIGGER = 50_000;
+const make = async (wire: (typeof WIRES)[number], at: number) => {
+  const r = await rig(wire, { host: { settings: { maxCallsPerTurn: 0, clearResultsAt: at } }, manifest: { models: [{ id: 'm', context: 200_000, maxOutput: 100 }] } });
+  rigs.push(r);
+  return r;
+};
+/** A file of 200 lines of 60 characters: a Read of it is about 3,000 tokens. */
+const bigDir = () => {
+  const d = loopTmp('reins-clear-');
+  dirs.push(d);
+  fs.writeFileSync(path.join(d, 'big.txt'), `${'z'.repeat(60)}\n`.repeat(200));
+  return d;
+};
+const READ = (n: number) => ({ toolCalls: [{ id: `c${n}`, name: 'Read', args: JSON.stringify({ file_path: 'big.txt' }) }] });
+/** The messages without cache markers, one string each, with the system prompt out. */
+const sent = (body: any): string[] => body.messages.filter((m: any) => m.role !== 'system').map((m: any) => JSON.stringify(m, (k, v) => (k === 'cache_control' ? undefined : v)));
+const tokens = (body: any) => toolResults(body).reduce((n, t) => n + Math.ceil(t.content.length / 4), 0);
+
+describe.each(WIRES)('the engine clears old results in a long turn (%s)', (wire) => {
+  const run = async (at: number, calls = 25) => {
+    const r = await make(wire, at);
+    const s = await r.open({ cwd: bigDir() });
+    for (let i = 0; i < calls; i++) r.push(READ(i));
+    r.push({ text: 'ALL DONE' });
+    const out = await s.turn('QUESTION ONE');
+    return { r, s, out, reqs: r.fake.requests.map((x) => x.body) };
+  };
+
+  it('the context sent stays under the trigger, old results are stubs, the newest whole, pairing intact, user and assistant text untouched', async () => {
+    const { reqs, out } = await run(TRIGGER);
+    expect(out.text).toBe('ALL DONE');
+    expect(reqs).toHaveLength(26);
+    for (const b of reqs) expect(tokens(b)).toBeLessThan(TRIGGER);
+    const last = reqs.at(-1)!;
+    const results = toolResults(last);
+    expect(results).toHaveLength(25);
+    expect(results[0]!.content).toContain('cleared by Reins');
+    expect(results.at(-1)!.content).toContain('zzzz');
+    expect(results.at(-1)!.content).not.toContain('cleared by Reins');
+    expect(results.map((x) => x.id)).toEqual(Array.from({ length: 25 }, (_, i) => `c${i}`));
+    const text = JSON.stringify(last.messages);
+    expect(text).toContain('QUESTION ONE');
+    for (let i = 0; i < 25; i++) expect(text).toContain(`c${i}`); // every call is still there
+  });
+
+  it('cache friendly: between two cuts each call sends the previous one as its prefix, and there are only a few cuts', async () => {
+    const { reqs } = await run(TRIGGER);
+    let breaks = 0;
+    for (let i = 1; i < reqs.length; i++) {
+      const a = sent(reqs[i - 1]);
+      const b = sent(reqs[i]);
+      if (!a.every((x, j) => x === b[j])) breaks++;
+    }
+    expect(breaks).toBeGreaterThanOrEqual(1);
+    expect(breaks).toBeLessThanOrEqual(4);
+  });
+
+  it('a trigger of 0 is off: nothing is cleared', async () => {
+    const { reqs } = await run(0);
+    expect(JSON.stringify(reqs.at(-1)!.messages)).not.toContain('cleared by Reins');
+    expect(tokens(reqs.at(-1)!)).toBeGreaterThan(TRIGGER);
+  });
+
+  it('the file keeps the whole results, and a resumed chat works after a cut', async () => {
+    const { r, s } = await run(TRIGGER);
+    const id = s.sessionId;
+    await s.close();
+    const file = fs.readFileSync(path.join(r.host.home, 'conversations', `${id}.jsonl`), 'utf8');
+    expect(file).not.toContain('cleared by Reins');
+    expect(file).toContain('zzzz');
+    const again = await r.open({ cwd: bigDir(), sessionId: id });
+    r.push({ text: 'AFTER RESUME' });
+    const out = await again.turn('QUESTION TWO');
+    expect(out.text).toBe('AFTER RESUME');
+    const body = r.fake.requests.at(-1)!.body;
+    expect(tokens(body)).toBeLessThan(TRIGGER);
+    expect(JSON.stringify(body.messages)).toContain('QUESTION ONE');
+    expect(JSON.stringify(body.messages)).toContain('QUESTION TWO');
+    expect(JSON.stringify(body.messages)).toContain('cleared by Reins');
+  });
+});

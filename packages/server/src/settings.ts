@@ -29,6 +29,9 @@ export const SETTINGS = {
   pickerLimit: { default: 8, valid: (v: unknown) => Number.isInteger(v) && (v as number) > 0 },
   // The fraction of the window at which a reply is preceded by a compression. 1 is off: at 100 % the window is already full.
   autoCompressAt: { default: 0.9, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 },
+  // Tokens of history over which, before a model call, the bodies of old tool results are cleared (to about 55 % of this; the newest 30k of results stay).
+  // 150k: a Claude window is 200k, and Claude Code's own runs peak near 160k. One big cut leaves ~80k, so the cache breaks once per ~70k of growth. 0 is off.
+  clearResultsAt: { default: 150_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
   // A subagent's tool request: a card on the parent run (ask), or refused with a note and a hook row (deny, Hermes's default).
   // The provider a new session uses when the request names none. '' = the provider whose manifest says `default`, else the first installed.
   defaultProvider: { default: '', valid: (v: unknown) => typeof v === 'string' },
