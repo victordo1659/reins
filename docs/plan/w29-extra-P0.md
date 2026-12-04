@@ -1,0 +1,8 @@
+## Lead notes (2026-12-04, after a PC restart killed the first P0 run at 09:26)
+
+Scope change the owner accepted: LiveMCPBench is DROPPED (built around its own agent; needs OPENAI_API_KEY plus an embedding key; we use subscriptions only; W27's private bench already covers many tools). Do not probe it beyond one line confirming that.
+New pilot size: EvoClawBench 3 to 5 tasks, ProgramBench 1 task, 3 harnesses, 1 try, one container at a time.
+
+Already found by the lead (verify, do not redo from scratch). Clones are in E:/bench/w29/{ProgramBench,EvoClawBench,LiveMCPBench} (shallow):
+- ProgramBench: `uvx programbench`; docs/README.md says images `programbench/<id with __ -> _1776_>:task_cleanroom_v6` (linux/amd64), the agent MUST NOT have internet during inference (we can only allow the Claude API host), submission = tar.gz of the codebase per instance, `programbench eval <dir>` scores it with docker images `:task_v6` and HF test blobs. No built-in agent runtimes besides mini-swe-agent. Pick 1 task that builds within <=2 CPU / <=3 GB and is not huge (e.g. a small C/Rust/Go CLI).
+- EvoClawBench: real code in E:/bench/w29/EvoClawBench/evoclawbench (README.md, scripts/benchmark.py, lib_agent.py runtime adapters, lib_grading.py automated/LLM/hybrid, tasks/task_*.md = 102 files). Runtimes today: nanobot and openclaw only, modes baseline / preskill / postskill. Find how to add runtimes reins, claude-code, hermes, which grader model the LLM/hybrid grading needs and how to route it through a subscription CLI (claude -p with the OAuth token) instead of an API key; prefer tasks with automated grading.
