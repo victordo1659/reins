@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Decision, OpenOptions, ToolRequest } from '@reins/core';
 import { readAgents, readInstructions, systemPrompt } from '../src/loop/system.js';
+import { TOOLS } from '../src/loop/tools.js';
 import type { HostConfig } from '../src/mods/types.js';
 import { WIRES, loopTmp, rig, toolResults, type Rig, type WireId } from './loop-harness.js';
 
@@ -11,6 +12,23 @@ const NONCE = 'a'.repeat(32);
 const parts = (o: Partial<Parameters<typeof systemPrompt>[0]> = {}) => ({ cwd: '/work/proj', platform: 'linux' as NodeJS.Platform, tools: ['Read', 'Bash'], nonce: NONCE, ...o });
 const plain = { redact: (t: string, max?: number) => (max === undefined ? t : t.slice(0, max)), redactAll: (t: string) => t };
 const ALLOW = async (_q?: ToolRequest): Promise<Decision> => ({ behavior: 'allow' });
+
+describe('file work goes through the file tools', () => {
+  it('the system prompt says so when Write is offered, and not when it is not', () => {
+    const on = systemPrompt(parts({ tools: ['Read', 'Write', 'Edit', 'Bash'] })).system;
+    expect(on).toContain('Use Read, Write, Edit, Glob and Grep');
+    expect(on).toContain('not shell commands');
+    expect(systemPrompt(parts()).system).not.toContain('not shell commands');
+  });
+
+  it('both shell tool descriptions say so', () => {
+    for (const name of ['Bash', 'PowerShell']) {
+      const d = TOOLS.find((t) => t.name === name)!.description;
+      expect(d).toContain('use Read, Write, Edit, Glob and Grep');
+      expect(d).toContain('heredocs');
+    }
+  });
+});
 
 describe('systemPrompt: order and the tail', () => {
   it('who, work rules, guidance, backend guidance, project files, memory; the trust note is only in the tail', () => {

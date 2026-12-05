@@ -562,7 +562,7 @@ export const shellToolName = (platform: NodeJS.Platform) => (platform === 'win32
 const shell = (name: string, what: string): Tool => ({
   name,
   class: 'shell',
-  description: `Runs a ${what} command in the project folder and returns its output. At most 30000 characters come back (the first 10000 and the last 20000).`,
+  description: `Runs a ${what} command in the project folder and returns its output. At most 30000 characters come back (the first 10000 and the last 20000). Use it to run programs, builds, tests and git. Do not use it to read, create, change or find files: use Read, Write, Edit, Glob and Grep, not cat, head, tail, sed, awk, echo or heredocs.`,
   words: 'Run a command: {command}',
   schema: shellSchema,
   refuse: (input, c) => (namesHome(input.command as string, c) ? HOME_NAMED_WORDS : undefined),

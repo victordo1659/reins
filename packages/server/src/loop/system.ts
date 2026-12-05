@@ -34,7 +34,7 @@ export interface PromptParts {
 
 /** `system` is the stable part (it can carry a cache breakpoint); `tail` is the per-session trust note, sent after it (a new nonce per session would break the prefix). */
 export function systemPrompt({ cwd, platform, tools, nonce, workRules, guidance, instructions, skills, memory }: PromptParts): { system: string; tail: string } {
-  const who = `You are a coding agent working in ${JSON.stringify(cwd)} on ${OS_NAME[platform] ?? 'Linux'}. ${tools.length ? `You have these tools: ${tools.join(', ')}.` : 'You have no tools in this session.'}`;
+  const who = `You are a coding agent working in ${JSON.stringify(cwd)} on ${OS_NAME[platform] ?? 'Linux'}. ${tools.length ? `You have these tools: ${tools.join(', ')}.` : 'You have no tools in this session.'}${tools.includes('Write') ? ' Use Read, Write, Edit, Glob and Grep to read, create, change and find files, not shell commands (cat, sed, echo, heredocs); keep the shell for running programs, builds, tests and git.' : ''}`;
   const system = [
     who,
     ...(workRules ? [`## How to work\n${workRules.trim()}`] : []),
