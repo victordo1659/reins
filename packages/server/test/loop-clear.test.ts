@@ -102,6 +102,23 @@ describe('clearOldResults', () => {
     expect(JSON.stringify(m[1])).toContain('x := 1'); // the input is not changed
   });
 
+  it('W29 T: with dropThinking, thinking of the cleared old rounds goes, the newest keep theirs; without it nothing is dropped', () => {
+    const rounds: Msg[] = Array.from({ length: 20 }, (_, i): Msg[] => [{ role: 'assistant', blocks: [{ type: 'thinking', text: `t${i}`, signature: `sig${i}` } as any, { type: 'tool_call', id: `h${i}`, name: 'Read', args: { file_path: `f${i}` } }] }, res(`h${i}`, 40_000)]).flat();
+    const m: Msg[] = [{ role: 'user', blocks: [{ type: 'text', text: 'Q' }] }, ...rounds];
+    const sigs = (x: Msg[]) => x.flatMap((k) => k.blocks.flatMap((b) => (b.type === 'thinking' ? [b.signature] : [])));
+    expect(sigs(clearOldResults(m, 150_000))).toHaveLength(20);
+    expect(sigs(clearOldResults(m, 10_000_000, undefined, true))).toHaveLength(20); // no cut, no drop
+    const out = clearOldResults(m, 150_000, undefined, true);
+    const kept = sigs(out);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(20);
+    expect(kept).toEqual(Array.from({ length: kept.length }, (_, i) => `sig${20 - kept.length + i}`)); // the newest, in order
+    expect(out.flatMap((k) => k.blocks.filter((b) => b.type === 'tool_call').map((b: any) => b.id))).toHaveLength(20); // calls stay
+    expect(out[1]!.blocks.map((b) => b.type)).toEqual(['tool_call']);
+    expect(out.at(-2)!.blocks.map((b) => b.type)).toEqual(['thinking', 'tool_call']);
+    expect(JSON.stringify(m[1])).toContain('sig0'); // the input is not changed
+  });
+
   it('the default trigger is 150,000 tokens; 0 is allowed', () => {
     expect(SETTINGS.clearResultsAt.default).toBe(150_000);
     expect(SETTINGS.clearResultsAt.valid(0)).toBe(true);
@@ -180,6 +197,34 @@ describe.each(WIRES)('the engine clears old results in a long turn (%s)', (wire)
     const first = reqs.findIndex((b) => JSON.stringify(b.messages).includes('cleared by Reins'));
     expect(first).toBeGreaterThan(10); // after the reported size passed 100k (call 15), not before
     expect(first).toBeLessThanOrEqual(16);
+  });
+
+  it.runIf(wire === 'anthropic-messages')('W29 T: old thinking is dropped only at a cut, only from cleared rounds, the newest kept', async () => {
+    const r = await make(wire, TRIGGER);
+    const s = await r.open({ cwd: bigDir() });
+    for (let i = 0; i < 25; i++) r.push({ ...READ(i), thinking: { text: `think ${i}`, signature: `sig-${i}` } });
+    r.push({ text: 'ALL DONE' });
+    await s.turn('QUESTION ONE');
+    const reqs = r.fake.requests.map((x) => x.body);
+    const sigs = (b: any): string[] => b.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content.filter((c: any) => c.type === 'thinking').map((c: any) => c.signature) : []));
+    expect(sigs(reqs[0]!)).toHaveLength(0);
+    let drops = 0;
+    for (let i = 1; i < reqs.length; i++) {
+      const a = sigs(reqs[i - 1]!);
+      const b = sigs(reqs[i]!);
+      if (b.length < a.length + (i > 1 ? 1 : 0)) drops++; // each call adds one block; fewer than that means a cut
+      if (!sent(reqs[i - 1]!).every((x, j) => x === sent(reqs[i]!)[j])) continue; // a cut: the prefix changed
+      expect(b.slice(0, a.length)).toEqual(a); // no cut: only appended
+    }
+    expect(drops).toBeGreaterThanOrEqual(1);
+    expect(drops).toBeLessThanOrEqual(4);
+    const last = sigs(reqs.at(-1)!);
+    expect(last.length).toBeLessThan(25);
+    expect(last.at(-1)).toBe('sig-24');
+    // the dropped ones are the oldest: what is left is a run ending at the newest
+    expect(last).toEqual(Array.from({ length: last.length }, (_, i) => `sig-${25 - last.length + i}`));
+    // the call and result of a round whose thinking went are still there
+    expect(JSON.stringify(reqs.at(-1)!.messages)).toContain('c0');
   });
 
   it('a trigger of 0 is off: nothing is cleared', async () => {

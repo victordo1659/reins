@@ -765,9 +765,9 @@ describe('through the engine', () => {
   });
 
   it.each([
-    ['win32', 'Bash', 'Read, Write, Edit, Glob, Grep, PowerShell'],
-    ['linux', 'PowerShell', 'Read, Write, Edit, Glob, Grep, Bash'],
-    ['darwin', 'PowerShell', 'Read, Write, Edit, Glob, Grep, Bash'],
+    ['win32', 'Bash', 'Read, Write, Edit, Glob, Grep, TodoWrite, PowerShell'],
+    ['linux', 'PowerShell', 'Read, Write, Edit, Glob, Grep, TodoWrite, Bash'],
+    ['darwin', 'PowerShell', 'Read, Write, Edit, Glob, Grep, TodoWrite, Bash'],
   ] as const)('on %s a %s call is an unknown tool', async (platform, name, list) => {
     const r = await make({ deps: { platform } });
     const { res, said } = await go(r, WRITE_MODE, call('a', name, { command: 'echo hi' }));

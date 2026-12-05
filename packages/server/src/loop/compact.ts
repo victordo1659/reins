@@ -73,9 +73,10 @@ export const clearedText = (chars: number): string => `[old tool result cleared 
 /**
  * When `tokensOf(msgs)` is over `trigger`, the same messages with the bodies of the OLDEST tool results (over STUB_OVER characters, media dropped) replaced
  * by `clearedText` until the size is at or under trigger * CLEAR_TARGET_SHARE (`seen`: the size the provider reported for the last call, and the estimate of the history it was sent); the newest CLEAR_KEEP_TOKENS of results are never touched. Ids, pairing,
- * calls and every other block stay. Otherwise `msgs` itself. Pure: the caller keeps the result, so later calls share the cleared prefix and stay cached.
+ * calls and every other block stay. With `dropThinking` (the Messages wire, probed against the real API in W29 T: it accepts a tool loop with older thinking
+ * missing) the thinking blocks of those same old rounds go too, counted in the same target; the newest rounds keep theirs. Otherwise `msgs` itself. Pure: the caller keeps the result, so later calls share the cleared prefix and stay cached.
  */
-export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: number; est: number }): Msg[] {
+export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: number; est: number }, dropThinking = false): Msg[] {
   const est = tokensOf(msgs);
   // The provider's own count is the truth when known: what the last call reported plus the estimate of what came after it. Never under the plain estimate.
   const real = seen && seen.real > 0 ? Math.max(est, seen.real + Math.max(0, est - seen.est)) : est;
@@ -92,17 +93,22 @@ export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: num
   const bigArg = (b: Block) => b.type === 'tool_call' && isObj(b.args) && Object.values(b.args).some((v) => typeof v === 'string' && v.length > STUB_OVER);
   for (let i = 0; i < mi && need > 0; i++) {
     const m = msgs[i]!;
-    if (!m.blocks.some((b) => bigArg(b) || (b.type === 'tool_result' && b.content.length > STUB_OVER))) continue;
+    // A message of nothing but thinking is kept as it is (an empty message is not valid on every wire).
+    const thinks = dropThinking && m.role === 'assistant' && m.blocks.some((b) => b.type === 'thinking') && m.blocks.some((b) => b.type !== 'thinking');
+    if (!thinks && !m.blocks.some((b) => bigArg(b) || (b.type === 'tool_result' && b.content.length > STUB_OVER))) continue;
     out[i] = {
       ...m,
-      blocks: m.blocks.map((b): Block => {
-        if (need <= 0) return b;
+      blocks: m.blocks.flatMap((b): Block[] => {
+        if (need <= 0) return [b];
         let next: Block;
-        if (b.type === 'tool_result' && b.content.length > STUB_OVER) next = { type: 'tool_result', id: b.id, content: clearedText(b.content.length), ...(b.isError ? { isError: true } : {}) };
+        if (thinks && b.type === 'thinking') {
+          need -= Math.ceil((b.text.length + (b.signature?.length ?? 0)) / CHARS_PER_TOKEN);
+          return [];
+        } else if (b.type === 'tool_result' && b.content.length > STUB_OVER) next = { type: 'tool_result', id: b.id, content: clearedText(b.content.length), ...(b.isError ? { isError: true } : {}) };
         else if (b.type === 'tool_call' && bigArg(b)) next = { ...b, args: Object.fromEntries(Object.entries(b.args as Record<string, unknown>).map(([k, v]) => [k, typeof v === 'string' && v.length > STUB_OVER ? clearedArg(v) : v])) };
-        else return b;
+        else return [b];
         need -= Math.ceil((blockChars(b) - blockChars(next)) / CHARS_PER_TOKEN);
-        return next;
+        return [next];
       }),
     };
   }

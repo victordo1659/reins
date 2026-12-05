@@ -62,13 +62,13 @@ function link(target: string, at: string): string | undefined {
 describe('the tool table (4.2)', () => {
   it('lists Claude Code\'s names with their classes, as data', () => {
     expect(TOOLS.map((t) => [t.name, t.class])).toEqual([
-      ['Read', 'read'], ['Write', 'write'], ['Edit', 'write'], ['Glob', 'read'], ['Grep', 'read'], ['Bash', 'shell'], ['PowerShell', 'shell'],
+      ['Read', 'read'], ['Write', 'write'], ['Edit', 'write'], ['Glob', 'read'], ['Grep', 'read'], ['TodoWrite', 'read'], ['Bash', 'shell'], ['PowerShell', 'shell'],
     ]);
   });
 
   it('the model is offered the file tools and this platform\'s shell only', () => {
-    expect(toolSpecs('linux').map((t) => t.name)).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash']);
-    expect(toolSpecs('win32').map((t) => t.name)).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'PowerShell']);
+    expect(toolSpecs('linux').map((t) => t.name)).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'TodoWrite', 'Bash']);
+    expect(toolSpecs('win32').map((t) => t.name)).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'TodoWrite', 'PowerShell']);
     expect(shellToolName('win32')).toBe('PowerShell');
     expect(shellToolName('darwin')).toBe('Bash');
     for (const s of toolSpecs('linux')) expect(s.schema).toMatchObject({ type: 'object', additionalProperties: false });
@@ -276,17 +276,22 @@ describe('Edit', () => {
 describe('Glob', () => {
   it('matches below the search folder and returns paths relative to the project, with /', async () => {
     put('src/a.ts', ''); put('src/deep/b.ts', ''); put('src/c.js', ''); put('.hidden/d.ts', '');
-    expect((await run('Glob', { pattern: '**/*.ts' })).text).toBe('.hidden/d.ts\nsrc/a.ts\nsrc/deep/b.ts');
+    expect((await run('Glob', { pattern: '**/*.ts' })).text.split('\n').sort()).toEqual(['.hidden/d.ts', 'src/a.ts', 'src/deep/b.ts']);
     expect((await run('Glob', { pattern: '*.ts', path: 'src' })).text).toBe('src/a.ts');
     expect((await run('Glob', { pattern: '**/*.zip' })).text).toBe('No files found.');
   });
 
   it('at most 500 paths, and it says so', async () => {
-    for (let i = 0; i < 520; i++) put(`many/f${String(i).padStart(3, '0')}.txt`, '');
+    // f000 is the oldest, f519 the newest: the cut drops the oldest, and the list is newest first.
+    for (let i = 0; i < 520; i++) {
+      const abs = put(`many/f${String(i).padStart(3, '0')}.txt`, '');
+      fs.utimesSync(abs, new Date(1_700_000_000_000 + i * 1000), new Date(1_700_000_000_000 + i * 1000));
+    }
     const out = (await run('Glob', { pattern: 'many/*.txt' })).text.split('\n');
     expect(out).toHaveLength(501);
-    expect(out[499]).toBe('many/f499.txt');
-    expect(out[500]).toBe('[results cut at 500 paths]');
+    expect(out[0]).toBe('many/f519.txt');
+    expect(out[499]).toBe('many/f020.txt');
+    expect(out[500]).toBe('[results cut at 500 paths, newest first]');
     put('few/a.txt', '');
     expect((await run('Glob', { pattern: 'few/*' })).text).toBe('few/a.txt');
   });
@@ -369,7 +374,7 @@ describe('Grep', () => {
     put('big.txt', 'hit\n'.repeat(700));
     const out = (await run('Grep', { pattern: 'hit' })).text.split('\n');
     expect(out).toHaveLength(501);
-    expect(out[500]).toBe('[results cut at 500]');
+    expect(out[500]).toBe('[results cut at 500: use offset 500 for more]');
   });
 
   it('skips binary files and files over 2 MB', async () => {
@@ -480,7 +485,7 @@ describe.each(WIRES)('the loop runs the tools, on %s', (wireId) => {
     on.push({ text: 'ok' });
     await (await open(on)).turn('hi');
     const names = on.fake.requests[0]!.body.tools.map((t: any) => t.name ?? t.function?.name);
-    expect(names).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', SHELL]);
+    expect(names).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'TodoWrite', SHELL]);
   });
 
   it('an unknown tool is refused with the 4.2 words, with refusal and hook events, and nothing runs', async () => {
@@ -488,7 +493,7 @@ describe.each(WIRES)('the loop runs the tools, on %s', (wireId) => {
     const r = await make(wireId, { strictPairs: true, deps: { platform: 'linux' } });
     r.push(calls(call('c1', 'Patch', { file_path: 'a.txt', diff: 'x' })), { text: 'ok' });
     const res = await (await open(r)).turn('go');
-    const words = 'Reins has no tool Patch; use one of: Read, Write, Edit, Glob, Grep, Bash.';
+    const words = 'Reins has no tool Patch; use one of: Read, Write, Edit, Glob, Grep, TodoWrite, Bash.';
     expect(asked(r)).toEqual([{ id: 'c1', content: words }]);
     expect(res.events).toContainEqual({ type: 'refusal', reason: words });
     expect(res.events).toContainEqual({ type: 'hook', event: 'pre-tool', tool: 'Patch', decision: 'deny', reason: words });
@@ -500,7 +505,7 @@ describe.each(WIRES)('the loop runs the tools, on %s', (wireId) => {
     const r = await make(wireId, { deps: { platform: 'win32' }, strictPairs: true });
     r.push(calls(call('c1', 'Patch', {})), { text: 'ok' });
     await (await open(r)).turn('go');
-    expect(asked(r)[0]!.content).toBe('Reins has no tool Patch; use one of: Read, Write, Edit, Glob, Grep, PowerShell.');
+    expect(asked(r)[0]!.content).toBe('Reins has no tool Patch; use one of: Read, Write, Edit, Glob, Grep, TodoWrite, PowerShell.');
   });
 });
 
@@ -708,7 +713,7 @@ describe('batches (4.4)', () => {
     expect(done).toHaveLength(2);
     expect(took).toBeGreaterThanOrEqual(380);
     expect(took).toBeLessThan(700);
-    expect(asked(r).map((x) => x.content)).toEqual(['     1\tA', '     1\tB', 'a.txt\nb.txt']);
+    expect(asked(r).map((x) => x.content)).toEqual(['     1\tA', '     1\tB', expect.stringMatching(/^(a\.txt\nb\.txt|b\.txt\na\.txt)$/)]);
   });
 
   it('the results keep the model\'s order, not the order the reads finished in', async () => {

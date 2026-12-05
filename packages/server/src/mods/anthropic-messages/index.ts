@@ -4,7 +4,7 @@ import type { Msg, ModelRequest, WireEvent, WireMedia } from '../../loop/types.j
 import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, accumulate, count, failures, given, isObj, listModelIds, merge, mergeBodies, setOwn, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
 
-/** [needs key]: confirm against the real API in Task 29. Thinking blocks go back only within the turn being continued (after a tool result). */
+/** Thinking blocks go back only within the turn being continued (after a tool result). Confirmed against the real API in W29 T: thinking of an earlier turn may be left out (200). */
 const THINKING_ONLY_IN_THE_TURN = true;
 /** The API refuses any request without this header (the model list too: a 400 "header is required"), so every request carries it. */
 const API_VERSION = '2023-06-01';

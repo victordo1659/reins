@@ -21,7 +21,7 @@ import { confine, type FsLike } from './paths.js';
 import { bodyOf, classify, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
 import { openConversation, type StoreFs } from './store.js';
 import { readInstructions, systemPrompt } from './system.js';
-import { checkInput, cutText, noTool, offered, toolSpecs, type Target, type ToolCtx, type ToolOut } from './tools.js';
+import { checkInput, cutText, noTool, offered, toolSpecs, type Target, type Todo, type ToolCtx, type ToolOut } from './tools.js';
 import type { Block, Extra, ModelRequest, Msg, ToolSpec, Usage, WireEvent } from './types.js';
 import { MAX_CALL_MS, MAX_REPLY } from './wire-util.js';
 
@@ -147,6 +147,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   // Shas that went out in a call that worked, and shas a provider refused (notes from then on). In memory only: a reopened chat tries the refused media once more.
   const took = new Set<string>();
   const refused = new Set<string>();
+  // What this chat has read (Write and Edit refuse an unread existing file) and its task list. In memory only: a resumed chat starts empty, so its first Write or Edit of an old file needs one Read.
+  const reads = new Map<string, number>();
+  const todos: { items: Todo[] } = { items: [] };
   // The Reins agent tools the host answers (onAgentTool); a loop tool of the same name wins. None when tools are off or the host cannot answer.
   const hostTools = toolsOn && opts.onAgentTool ? (opts.agentTools ?? []).filter((a) => !offered(platform).some((t) => t.name === a.name)) : [];
   // The memory backend's tools and guidance (`hostConfig('reins')`), asked at each turn. Same rule: a loop name wins, then a Reins agent tool.
@@ -722,7 +725,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           return finish(words, words);
         }
         // Kept in memory for the rest of the session (the file still has the whole results), so later calls send the same cleared prefix and stay cached.
-        history = clearOldResults(pairUp(history).msgs, h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, seen);
+        history = clearOldResults(pairUp(history).msgs, h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, seen, p.protocol === 'anthropic-messages');
         const sentEst = tokensOf(history);
         const req: ModelRequest = {
           model,
@@ -804,7 +807,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           stubUnanswered();
           return finish('');
         }
-        const ctx: ToolCtx = { cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
+        const ctx: ToolCtx = { reads, todos, cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
         // Settles when the turn is aborted: a tool that does not look at the signal (a stuck read) is no longer waited for, and its late answer is dropped.
         const aborted = new Promise<'aborted'>((ok) => {
           if (signal.aborted) ok('aborted');
