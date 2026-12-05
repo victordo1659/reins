@@ -360,6 +360,8 @@ export function openStore(file: string) {
   const listAutoCallRows = db.prepare('select * from auto_calls where at >= ? order by at, rowid');
   const undoRow = db.prepare('update memory_ledger set undone = ? where seq = ? and undone is null');
   const seqs = new Map<string, number>();
+  let dropped = 0;
+  const warned = new Set<string>();
 
   return {
     createRun(r: { id: string; workflowPath: string; cwd: string }) {
@@ -406,10 +408,24 @@ export function openStore(file: string) {
     appendLog(sessionId: string, row: { type: string; runId?: string; data?: unknown }): LogRow {
       const seq = (seqs.get(sessionId) ?? ((maxSeq.get(sessionId) as any).m ?? 0)) + 1;
       const ts = Date.now();
-      insLog.run(sessionId, seq, ts, row.runId ?? null, row.type, JSON.stringify(row.data ?? null));
+      const json = JSON.stringify(row.data ?? null);
+      try {
+        insLog.run(sessionId, seq, ts, row.runId ?? null, row.type, json);
+      } catch (e) {
+        // A full disk (or any failed insert) must not end the agent's work: the row is dropped from the database but still returned, so the live
+        // stream (and the terminal waiting for the turn to end) gets it. Warned once per session. A row lost here is lost to a reopen (history, a run's cost in `spentOf`), never to the turn in flight.
+        if ((e as { code?: string }).code !== 'ERR_SQLITE_ERROR') throw e;
+        dropped++;
+        if (!warned.has(sessionId)) {
+          warned.add(sessionId);
+          process.stderr.write(`reins: the chat log cannot be written (${(e as Error).message}). The work goes on, but this chat's history will have gaps.\n`);
+        }
+      }
       seqs.set(sessionId, seq);
       return { sessionId, seq, ts, ...(row.runId ? { runId: row.runId } : {}), type: row.type, data: row.data ?? null };
     },
+    /** How many log rows a failed write dropped since this store opened. */
+    droppedLogs: () => dropped,
     readLog(sessionId: string, after = 0): LogRow[] {
       return getLog.all(sessionId, after).map(toLog);
     },
