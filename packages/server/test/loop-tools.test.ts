@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+﻿import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -840,7 +840,7 @@ describe('redaction (8.3)', () => {
     const res = await (await open(r)).turn('go');
     const out = ofType(res.events!, 'tool_result')[0]!.output as string;
     expect(out.length).toBeLessThanOrEqual(RESULT_CAP);
-    expect(out).toContain('the whole output');
+    expect(out).toContain('The whole output');
   });
 });
 

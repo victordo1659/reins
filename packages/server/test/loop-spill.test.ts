@@ -1,8 +1,9 @@
-// W27 T3 (spec 4.1): a tool result over 20,000 characters goes to `<home>/conversations/<session>.out/<call id>.txt`; the agent gets the head, the tail and the path.
+﻿// W27 T3 (spec 4.1): a tool result over 20,000 characters goes to `<home>/conversations/<session>.out/<call id>.txt`; the agent gets the head, the tail and the path.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HOME_WORDS } from '../src/loop/paths.js';
+import { loneFile } from '../src/loop/shell-guard.js';
 import { shellToolName } from '../src/loop/tools.js';
 import { KEY, loopTmp, rig, toolResults, type Rig } from './loop-harness.js';
 
@@ -18,7 +19,7 @@ const call = (id: string, name: string, args: unknown) => ({ toolCalls: [{ id, n
 const TOOL = 'mcp__fake__echo';
 /** 25,000 characters: a start mark, the key in the middle, an end mark. */
 const BIG = `START${'x'.repeat(12_000)}${KEY}${'y'.repeat(12_980)}END`;
-const pathOf = (answer: string) => /is in (.+?)\. Read it with offset and limit, or Grep it\.\]/.exec(answer)?.[1] ?? '';
+const pathOf = (answer: string) => /The whole output is in (.+?); Read it with offset/.exec(answer)?.[1] ?? '';
 
 describe('spill of a big result', () => {
   it('goes to a file with the key redacted; the agent gets head, tail and the path', async () => {
@@ -34,13 +35,64 @@ describe('spill of a big result', () => {
     const file = pathOf(answer);
     expect(file).toBe(path.join(r.host.home, 'conversations', `${s.sessionId}.out`, 'a.txt'));
     const kept = fs.readFileSync(file, 'utf8');
-    expect(answer).toContain(`the whole output, ${kept.length} characters,`);
+    expect(answer).toContain(`${kept.length - 12_000} characters (lines`);
     expect(kept).not.toContain(KEY);
     expect(kept.startsWith('START')).toBe(true);
     expect(kept.endsWith('END')).toBe(true);
     expect(kept.length).toBeGreaterThan(20_000);
     // The event shows the same short text.
     expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: TOOL, output: answer }));
+  });
+
+  it('the note is at the cut with right line numbers and Read of them returns the middle', async () => {
+    const lines = Array.from({ length: 480 }, (_, i) => (i === 349 ? `FIGLET_FONTDIR marker, line ${i + 1}` : `row ${i + 1} ${'.'.repeat(40)}`));
+    const text = lines.join('\n');
+    expect(text.length).toBeGreaterThan(21_000);
+    const r = await make();
+    const cwd = loopTmp('reins-sp-');
+    r.push(call('a', TOOL, {}));
+    const s = await r.open({ cwd, policy, onAgentTool: async () => text, known: () => true });
+    r.push({ text: 'ok' });
+    await s.turn('go');
+    const answer = toolResults(r.fake.requests[1]!.body)[0]!.content;
+    expect(answer).not.toContain('FIGLET_FONTDIR');
+    const m = /\[Reins: (\d+) characters \(lines (\d+) to (\d+) of 480\) are not shown here\. The whole output is in (.+?); Read it with offset (\d+) and limit (\d+),/.exec(answer)!;
+    expect(m).not.toBeNull();
+    const [a, b] = [Number(m[2]), Number(m[3])];
+    expect(Number(m[5])).toBe(a);
+    expect(Number(m[6])).toBe(b - a + 1);
+    expect(a).toBeLessThanOrEqual(350);
+    expect(b).toBeGreaterThanOrEqual(350);
+    // The note comes before the tail, not after it.
+    expect(answer.indexOf('[Reins:')).toBeLessThan(answer.indexOf('row 480'));
+    expect(answer.endsWith(lines.at(-1)!)).toBe(true);
+    r.push(call('b', 'Read', { file_path: m[4], offset: a, limit: b - a + 1 }), { text: 'done' });
+    await s.turn('read the cut');
+    expect(toolResults(r.fake.requests[3]!.body).slice(-1)[0]!.content).toContain('FIGLET_FONTDIR marker, line 350');
+  });
+
+  it('a shell command that only prints a file gets the Read hint; another command does not', async () => {
+    const cwd = loopTmp('reins-sp-');
+    fs.writeFileSync(path.join(cwd, 'page.6'), Array.from({ length: 600 }, (_, i) => `row ${i} ${'.'.repeat(40)}`).join('\n'));
+    fs.writeFileSync(path.join(cwd, 'z.js'), `process.stdout.write('z\\n'.repeat(12000));`);
+    const r = await make();
+    const sh = shellToolName(process.platform);
+    r.push(call('a', sh, { command: 'cat page.6' }), call('b', sh, { command: `${process.platform === 'win32' ? '& $env:NODE' : '"$NODE"'} 'z.js'` }), { text: 'done' });
+    const s = await r.open({ cwd, policy, onApprove: async () => ({ behavior: 'allow' }) });
+    await s.turn('go');
+    const cat = toolResults(r.fake.requests[1]!.body)[0]!.content;
+    const other = toolResults(r.fake.requests[2]!.body).slice(-1)[0]!.content;
+    expect(cat).toContain(`This is a file: Read ${path.resolve(cwd, 'page.6')} shows it in pages without a cut.`);
+    expect(other).toContain('are not shown here');
+    expect(other).not.toContain('This is a file');
+  });
+
+  it('loneFile reads a lone file print and nothing else', () => {
+    expect(loneFile('cat a.txt')).toEqual(['a.txt']);
+    expect(loneFile('cd docs && cat figlet.6 | head -n 900')).toEqual(['docs', 'figlet.6']);
+    expect(loneFile("sed -n '10,20p' a.txt")).toEqual(['a.txt']);
+    expect(loneFile('less a.txt')).toEqual(['a.txt']);
+    for (const no of ['make', 'make 2>&1 | tail -50', 'cat a b', 'cat a > b', 'cat <<EOF\nx\nEOF', 'cat a | grep x', 'sed -n p a.txt', 'cd x && make']) expect(loneFile(no), no).toBeUndefined();
   });
 
   it('a result under the bound is as it was, and no folder is made', async () => {
@@ -97,7 +149,7 @@ describe('spill of a big result', () => {
     await s.turn('go');
     const answer = toolResults(r.fake.requests[1]!.body)[0]!.content;
     expect(answer.length).toBeGreaterThan(30_000);
-    expect(answer).not.toContain('the whole output');
+    expect(answer).not.toContain('The whole output');
     expect(fs.existsSync(path.join(r.host.home, 'conversations', `${s.sessionId}.out`))).toBe(false);
   });
 
@@ -110,7 +162,7 @@ describe('spill of a big result', () => {
     const s = await r.open({ cwd, policy, onApprove: async () => ({ behavior: 'allow' }) });
     await s.turn('go');
     const answer = toolResults(r.fake.requests[1]!.body)[0]!.content;
-    expect(answer).toContain('the whole output');
+    expect(answer).toContain('The whole output');
     expect(answer.length).toBeLessThan(13_000);
   });
 });

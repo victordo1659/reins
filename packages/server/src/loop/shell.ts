@@ -107,7 +107,8 @@ export class Collector {
     const head = isHigh(this.head.at(-1)) ? this.head.slice(0, -1) : this.head;
     let tail = this.tail.slice(-TAIL);
     if (isLow(tail[0])) tail = tail.slice(1);
-    return `${head}\n[${this.total - head.length - tail.length} characters cut]\n${tail}`;
+    // No file holds the cut part (the live stream is capped as it comes), so the note says how to get at it.
+    return `${head}\n[Reins: ${this.total - head.length - tail.length} characters are not shown here and are not saved. Run the command again with its output narrowed (grep, head, sed -n), or send it to a file and Read that, before you rely on what is missing.]\n${tail}`;
   }
 }
 

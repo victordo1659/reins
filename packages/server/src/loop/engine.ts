@@ -21,7 +21,8 @@ import { confine, type FsLike } from './paths.js';
 import { bodyOf, classify, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
 import { openConversation, type StoreFs } from './store.js';
 import { readInstructions, systemPrompt } from './system.js';
-import { checkInput, cutText, noTool, offered, toolSpecs, type Target, type ToolCtx, type ToolOut } from './tools.js';
+import { loneFile } from './shell-guard.js';
+import { checkInput, cutText, noTool, offered, shellToolName, toolSpecs, type Target, type ToolCtx, type ToolOut } from './tools.js';
 import type { Block, Extra, ModelRequest, Msg, ToolSpec, Usage, WireEvent } from './types.js';
 import { MAX_CALL_MS, MAX_REPLY } from './wire-util.js';
 
@@ -860,7 +861,16 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
             const file = path.join(outDir, `${c.id.replace(/[^\w.-]/g, '_')}.txt`);
             fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
             fs.writeFileSync(file, full, { mode: 0o600 });
-            return `${full.slice(0, SPILL_HEAD)}\n[…]\n${full.slice(-SPILL_TAIL)}\n[Reins: the whole output, ${full.length} characters, is in ${file}. Read it with offset and limit, or Grep it.]`;
+            // The note sits at the cut: the first hidden line is the one the head ends in, the last is the one the tail starts in (both partly shown, so Read gets them whole).
+            const head = full.slice(0, SPILL_HEAD);
+            const tail = full.slice(-SPILL_TAIL);
+            const lines = (s: string) => s.split('\n').length;
+            const a = lines(head);
+            const b = lines(full) - lines(tail) + 1;
+            const command = c.name === shellToolName(platform) ? (c.args as { command?: unknown } | null)?.command : undefined;
+            const lone = typeof command === 'string' ? loneFile(command) : undefined;
+            const isFile = lone ? ` This is a file: Read ${path.resolve(cwd, ...lone)} shows it in pages without a cut.` : '';
+            return `${head}\n[Reins: ${full.length - SPILL_HEAD - SPILL_TAIL} characters (lines ${a} to ${b} of ${lines(full)}) are not shown here. The whole output is in ${file}; Read it with offset ${a} and limit ${b - a + 1}, or Grep it, before you rely on what is missing.${isFile}]\n${tail}`;
           } catch {
             return undefined;
           }

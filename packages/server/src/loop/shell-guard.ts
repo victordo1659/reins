@@ -129,6 +129,31 @@ function programAt(words: string[]): number[] {
   return at;
 }
 
+const SHOWERS = new Set(['cat', 'less', 'more', 'head', 'tail', 'sed', 'nl']);
+
+/**
+ * The file a command only prints, as path parts to resolve against the cwd (`cd X &&` first): a lone `cat <file>`, `less/more <file>`,
+ * `cat <file> | head/tail/sed ...`, `sed -n 'X,Yp' <file>`. Best effort: anything else (two files, stdin, a redirect, a build) is undefined.
+ */
+export function loneFile(command: string): string[] | undefined {
+  const segs = segments(withoutBodies(command));
+  const dirs: string[] = [];
+  let i = 0;
+  while (i < segs.length - 1 && segs[i]!.words[0] === 'cd' && segs[i]!.words.length === 2) dirs.push(segs[i++]!.words[1]!);
+  const rest = segs.slice(i);
+  if (!rest.length || rest.some((s) => s.pipe !== rest[0]!.pipe || s.out.length || programAt(s.words).join() !== '0')) return undefined;
+  const names = rest.map((s) => nameOf(s.words[0]!));
+  if (!names.every((n) => SHOWERS.has(n))) return undefined;
+  const first = rest[0]!.words.slice(1);
+  if (first.some((w) => w.startsWith('<'))) return undefined;
+  const args = first.filter((w) => !w.startsWith('-'));
+  const sed = names[0] === 'sed';
+  if (sed && (!first.includes('-n') || !/^\d+(,(\d+|\$))?p$/.test(args[0] ?? ''))) return undefined;
+  // `head -n 5 f` has a value word; only cat, less, more and sed read a lone file by their own words.
+  if (!['cat', 'less', 'more', 'sed'].includes(names[0]!) || args.length !== (sed ? 2 : 1) || args.at(-1) === '-') return undefined;
+  return [...dirs, args.at(-1)!];
+}
+
 /** The refusal for a command that writes file content directly, or undefined. */
 export function fileWriteWords(command: string): string | undefined {
   // A PowerShell here-string written to a file is a heredoc by another name.
