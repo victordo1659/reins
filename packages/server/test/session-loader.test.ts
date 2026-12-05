@@ -253,6 +253,18 @@ describe('an MCP tool through the loader', () => {
     expect((await call(w, 'reins_find', { query: 'echo' })).text).toContain('(loaded)');
   });
 
+  it('an unload told by the engine (onUnload) clears the "(loaded)" mark, and a load marks it again', async () => {
+    const w = await setup({ auto: true });
+    await first(w);
+    await ready(w);
+    await call(w, 'reins_call', { id: ECHO, input: { text: 'hi' } });
+    expect((await call(w, 'reins_find', { query: 'echo' })).text).toContain('(loaded)');
+    w.opens[0]!.onUnload!([ECHO]);
+    expect((await call(w, 'reins_find', { query: 'echo' })).text).not.toContain('(loaded)');
+    await call(w, 'reins_load', { id: ECHO });
+    expect((await call(w, 'reins_find', { query: 'echo' })).text).toContain('(loaded)');
+  });
+
   it('a call of an id nobody has is refused with find words, and opens no card', async () => {
     const w = await setup();
     await first(w);

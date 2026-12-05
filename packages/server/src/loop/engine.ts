@@ -207,6 +207,17 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     }
     return itemsByCall;
   };
+  /** Tells the host which items a clear just unloaded: the loads whose result changed (a load of an unloadable item only ever changes into the unload note). */
+  const tellUnloaded = (before: Msg[], after: Msg[]) => {
+    const old = new Map<string, string>();
+    for (const m of before) for (const b of m.blocks) if (b.type === 'tool_result') old.set(b.id, b.content);
+    const ids = new Set<string>();
+    for (const m of after) for (const b of m.blocks) {
+      const x = b.type === 'tool_result' && old.get(b.id) !== b.content ? itemsByCall.get(b.id) : undefined;
+      if (x?.load && x.unloadable) ids.add(x.id);
+    }
+    if (ids.size) opts.onUnload!([...ids]);
+  };
   // The running total of USD; undefined = unknown (an unpriced call, or a resumed session whose total was not kept), and it stays so.
   // What Reins counted (`costBase`) is the baseline a turn's cost is measured from. What was paid is the file's sum: when it is larger, a call
   // was paid that the Run never counted (a turn that threw), and the next turn is charged for it. The larger of the two is the running total.
@@ -743,6 +754,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         // Kept in memory for the rest of the session (the file still has the whole results), so later calls send the same cleared prefix and stay cached.
         const paired = pairUp(history).msgs;
         history = clearOldResults(paired, clearPoint(h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, info?.context), seen, p.dropOldThinking === true, itemsOfHistory(paired));
+        if (opts.onUnload && history !== paired) tellUnloaded(paired, history);
         const sentEst = tokensOf(history);
         const req: ModelRequest = {
           model,

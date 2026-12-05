@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  Run, parseWorkflow, receipt, showText, validate,
+  Run, handbackText, parseWorkflow, receipt, showText, validate,
   type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type Policy,
   type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
@@ -24,7 +24,7 @@ import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
-  AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
+  AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
   capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesCheck, filesDirOf, filesNote, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
 } from './agent-tools.js';
 import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
@@ -277,6 +277,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // that is really left. The stored total moves only when the Run takes the cost: a restart in between finds the compaction in the conversation
   // file and not in the stored total, and the engine charges the difference to the next turn.
   let debit = 0;
+  // What the helpers of this turn spent (`callHelpers`): in `debit` as each lands, and written into the turn's `turn_ended` cost. Never in the engine's total.
+  let helpersCost = 0;
+  let helpersUnknown = false;
+  let helperSeq = 0;
   // Counts the engines opened: a reply after a compaction on a NEW engine already holds the compaction's cost (its base is the old stored total).
   let opened = 0;
   let memFresh = true;
@@ -769,7 +773,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(block?.text ? { memory: block.text } : {}),
       // A chat's own tools: reins_memory only with the memory files, the loader only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
       ...(tools || (!fenced && (files || deps.memory)) ? { onAgentTool: agentCall } : {}),
-      ...(tools ? { known: (n: string) => knownItem(n) !== undefined, itemOf } : {}),
+      ...(tools ? { known: (n: string) => knownItem(n) !== undefined, itemOf, onUnload: (ids: string[]) => ids.forEach((i) => loaded.delete(i)) } : {}),
       ...(agentSpecs.length || pinSpecs.length ? { agentTools: [...agentSpecs, ...pinSpecs] } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
@@ -1231,6 +1235,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // A compression that was paid and failed (an empty summary): its spend is in the chat's figures. (A reply's is logged where it failed.)
       const paid = compact ? (e as { paid?: Paid } | null)?.paid : undefined;
       if (paid && (paid.cost !== undefined || paid.unknownCost)) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
+      // Helpers that were paid before the reply failed: their spend is in the chat's figures too.
+      if (helpersCost > 0 || helpersUnknown) log('turn_ended', { text: '', ...(helpersCost > 0 ? { cost: helpersCost } : {}), ...(helpersUnknown ? { unknown: true } : {}) });
+      helpersCost = 0; helpersUnknown = false;
       // The spend is in the log now: it is also the counted baseline, so the next call is charged only for itself.
       if (paid?.total !== undefined) store.putEngineTotal(lent.sessionId, paid.total, paid.totals);
       return false;
@@ -1239,7 +1246,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // A compression's text is the loop's own words ("Nothing to compress yet..."): the feed draws notes, not a turn's text.
     if (compact && res.text) log('note', { text: res.text });
     if (!notSent) {
-      log('turn_ended', { text: res.text, cost: res.cost, ...(res.unknownCost && res.cost !== undefined ? { unknown: true } : {}) });
+      // The helpers' spend joins the reply's, as a compaction's does; an unknown cost on either side stays unknown.
+      const cost = res.cost === undefined && helpersCost === 0 ? undefined : (res.cost ?? 0) + helpersCost;
+      const unknown = res.unknownCost === true || helpersUnknown;
+      helpersCost = 0; helpersUnknown = false;
+      log('turn_ended', { text: res.text, cost, ...(unknown && cost !== undefined ? { unknown: true } : {}) });
       void hookRun('Stop', {}, bgHooks.signal)?.catch(() => {});   // not awaited, and it cannot block (the owner's O1); a failure is a note row
     }
     turnOk = true;
@@ -1748,6 +1759,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return { behavior: 'allow' };
   }
 
+  /** The agent tools that need the chat idle, by name (the loader, the memory tool and MCP tools answer before the busy check). */
+  const CALLS: Record<string, (a: Record<string, unknown>) => string | Promise<string>> = {
+    reins_parallel: (a) => callParallel(a),
+    reins_helpers: (a) => callHelpers(a),
+    reins_run_playbook: (a) => callPlaybook(a),
+    reins_save_playbook: (a) => callSave(a),
+    reins_suggest_playbook: (a) => callSuggest(a),
+  };
+
   /** The agent's tool call. It runs only after a yes for that tool, and uses the yes up. Every refusal is plain words the agent reads and falls back on. */
   async function agentCall(outer: string, outerArgs: unknown): Promise<string | { text: string; media: Media[] }> {
     const un = unwrap(outer, outerArgs);
@@ -1764,12 +1784,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (name === 'reins_find' || name === 'reins_load') return stoppable((signal) => callLoader(name, args, signal));   // before the busy check too: it only reads
     if (run) return BUSY_CHAT_WORDS;
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+    const handler = CALLS[name];
     try {
-      if (name === 'reins_parallel') return await callParallel(a);
-      if (name === 'reins_run_playbook') return callPlaybook(a);
-      if (name === 'reins_save_playbook') return callSave(a);
-      if (name === 'reins_suggest_playbook') return await callSuggest(a);
-      return `There is no tool ${name}.`;
+      return handler ? await handler(a) : `There is no tool ${name}.`;
     } catch (e) {
       return `Not done: Reins could not run this tool (${redactText(msg(e))}). Do the job in this chat.`;
     }
@@ -1955,6 +1972,52 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (started.status !== 200 || !sb.id) return `Not started: ${sb.error ?? 'Reins could not start the tasks.'} Do the job in this chat.`;
     log('note', { text: `Started ${tasks.length} tasks in parallel: ${redactText(tasks.map((x) => x.name).join(', '))}.`, run: sb.id });
     return `Started ${tasks.length} tasks in parallel (run ${sb.id}), each in its own copy of the project${left !== undefined ? `, up to $${+left.toFixed(2)} in all` : ''}. Tell the user in one line and end your turn.`;
+  }
+
+  /**
+   * reins_helpers: the tasks run at once, each on its own engine through `openSubagent` (approvals, hooks, rows under its step), and the answers come back in this
+   * turn. A helper with files writes only those (the siblings' files are guarded); one without only reads. Each is held to an equal share of what the chat limit has left.
+   */
+  async function callHelpers(a: Record<string, unknown>): Promise<string> {
+    const cap = chatCap();
+    const left = chatLeft();
+    if (cap > 0) {
+      if (spentOf(store.readLog(id)).unknown) return SPEND_UNKNOWN_WORDS;
+      if (left! <= USD_EPSILON) return moneyWords(Math.max(left!, 0), cap);
+    }
+    if (holdsKey(JSON.stringify(a))) return KEY_IN_IDENTITY;
+    const checked = checkTasks(a.tasks, { repo: cwd, cwd }, HELPERS_LIMITS);
+    if ('refused' in checked) return checked.refused;
+    const { tasks } = checked;
+    const context = contextOf(store.readLog(id), redactText);
+    const share = left === undefined ? undefined : left / tasks.length;
+    const first = helperSeq;
+    helperSeq += tasks.length;
+    const results = await Promise.all(tasks.map(async (t, i) => {
+      const step = `helper-${first + i + 1}`;
+      const policy: Policy = t.files.length
+        ? { ...PLAIN, guards: tasks.filter((_, j) => j !== i).flatMap((x) => x.files.flatMap(forms)), writeOnly: t.files.flatMap(forms) }
+        : { mode: 'read-only', guards: [], allowShell: false };
+      let child: SubagentOpened | undefined;
+      let text: string;
+      let paid: { cost?: number; unknownCost?: boolean } = {};
+      try {
+        child = await openSubagent({ step, title: t.name, policy: () => policy, ...(share !== undefined ? { usdRoom: () => share } : {}) });
+        const r = await child.session.turn(`${t.prompt}\n\nThe whole job, for context:\n${context}`);
+        text = r.text;
+        paid = r;
+      } catch (e) {
+        text = `Not finished: ${redactText(msg(e))}`;
+        paid = (e as { paid?: typeof paid } | null)?.paid ?? { unknownCost: true };
+      } finally {
+        await child?.session.close().catch(() => {});
+      }
+      // As each lands, the parent's next call is judged with the room that is really left.
+      if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
+      if (paid.unknownCost || paid.cost === undefined) helpersUnknown = true;
+      return { t, text, cost: paid.cost };
+    }));
+    return results.map(({ t, text, cost }) => `${handbackText(t.name, 'helper', text)}\n(cost ${cost === undefined ? 'not known' : `$${+cost.toFixed(4)}`})`).join('\n\n');
   }
 
   /** Checks everything now and sets the one `after` slot; the playbook starts when the turn ends well (see startPlain). */

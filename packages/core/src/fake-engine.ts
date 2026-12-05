@@ -75,6 +75,8 @@ export interface OpenOptions {
    * unloaded when no call uses it any more (a tool that is called, not a skill that is read). undefined: not an item. Asked once per call, by call content only.
    */
   itemOf?: (tool: string, args: unknown) => { id: string; load: boolean; unloadable: boolean } | undefined;
+  /** Called with the ids of the items whose load the clearing just unloaded, so the host's "loaded" state follows the history. */
+  onUnload?: (ids: string[]) => void;
   /** Awaited once per tool batch, after the tool_call events and before any hook or tool runs; a Stop does not wait for it. A throw is the same as done. */
   beforeTools?: () => Promise<void>;
   /** The work rules for an engine that brings none of its own. */

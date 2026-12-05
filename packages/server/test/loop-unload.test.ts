@@ -28,7 +28,7 @@ const USE = (n: number, ks: number[], read = false): FakeReply => ({
 });
 const READ = (n: number): FakeReply => USE(n, [], true);
 
-interface Run { reqs: any[]; breaks: number; first: number }
+interface Run { reqs: any[]; breaks: number; first: number; unloaded: string[][] }
 const sent = (body: any): string[] => body.messages.filter((m: any) => m.role !== 'system').map((m: any) => JSON.stringify(m, (k, v) => (k === 'cache_control' ? undefined : v)));
 
 /** Runs the replies as one turn; `unload`: the host answers `itemOf` (a skill's load is not unloadable). */
@@ -38,6 +38,7 @@ async function run(replies: FakeReply[], unload: boolean): Promise<Run> {
   const cwd = loopTmp('reins-unload-');
   dirs.push(cwd);
   fs.writeFileSync(path.join(cwd, 'big.txt'), `${'z'.repeat(60)}\n`.repeat(200));
+  const unloaded: string[][] = [];
   const itemOf: OpenOptions['itemOf'] = (tool, args) => {
     const id = (args as { id?: string } | null)?.id;
     return (tool === 'reins_load' || tool === 'reins_call') && typeof id === 'string' ? { id, load: tool === 'reins_load', unloadable: !id.startsWith('skill:') } : undefined;
@@ -46,7 +47,7 @@ async function run(replies: FakeReply[], unload: boolean): Promise<Run> {
     cwd, policy: () => ({ mode: 'write', guards: [], allowShell: true }),
     agentTools: AGENT_TOOL_SPECS.filter((t) => t.name === 'reins_load' || t.name === 'reins_call'),
     onAgentTool: async (name) => (name === 'reins_load' ? SCHEMA : 'ok'),
-    ...(unload ? { itemOf } : {}),
+    ...(unload ? { itemOf, onUnload: (ids: string[]) => unloaded.push(ids) } : {}),
   });
   for (const x of replies) r.push(x);
   r.push({ text: 'ALL DONE' });
@@ -55,7 +56,7 @@ async function run(replies: FakeReply[], unload: boolean): Promise<Run> {
   let breaks = 0;
   for (let i = 1; i < reqs.length; i++) if (!sent(reqs[i - 1]).every((x, j) => x === sent(reqs[i])[j])) breaks++;
   const first = reqs.findIndex((b) => JSON.stringify(b.messages).includes('Reins unloaded'));
-  return { reqs, breaks, first };
+  return { reqs, breaks, first, unloaded };
 }
 
 const whole = (b: any, id: string) => toolResults(b).find((t) => t.id === id)!.content === SCHEMA;
@@ -97,6 +98,9 @@ describe('W30 3: unload what the agent stopped using, at a clear', () => {
     for (let i = 2; i < 20; i++) expect(text(after.reqs[k], `Lmcp${i}`)).toBe(unloadedText(`mcp:t${i}`, 2000));
     for (let i = k; i < after.reqs.length; i++) expect(requestTokens(control.reqs[i]) - requestTokens(after.reqs[i])).toBeGreaterThanOrEqual(18 * 450);
     expect(after.breaks).toBe(control.breaks);
+    // The host hears of exactly the 18 unloaded items, once (a later call over the cleared history tells nothing); the control has no host callback.
+    expect(after.unloaded).toEqual([Array.from({ length: 18 }, (_, i) => `mcp:t${i + 2}`)]);
+    expect(control.unloaded).toEqual([]);
   });
 
   it('a stale skill load inside the protected results is still whole after a clear that unloaded a stale tool load', async () => {
@@ -111,5 +115,6 @@ describe('W30 3: unload what the agent stopped using, at a clear', () => {
     const b = after.reqs.at(-1);
     expect(whole(b, 'Lskill0')).toBe(true);
     expect(text(b, 'Lmcp1')).toBe(unloadedText('mcp:t1', 2000));
+    expect(after.unloaded.flat()).toEqual(['mcp:t1']);   // the skill is not reported: it stays loaded
   });
 });

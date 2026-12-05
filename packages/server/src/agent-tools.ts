@@ -153,6 +153,9 @@ const MAX_STARS = 2;
 const wild = /[*?]/;
 const winPath = (s: string) => /^[a-zA-Z]:/.test(s);
 
+/** A task's file entry as globs: a bare entry counts as itself and as `<entry>/**`. */
+export const forms = (f: string) => (wild.test(f) ? [f] : [f, `${f}/**`]);
+
 /** A repo-relative path with `/`, or undefined when `p` is not inside `repo`. */
 function under(repo: string, p: string): string | undefined {
   const lib = winPath(repo) || winPath(p) ? path.win32 : path.posix;
@@ -196,7 +199,6 @@ export function checkTasks(raw: unknown, at: { repo: string; cwd: string }, limi
     }
     tasks.push({ name: t.name, prompt: sub ? `Work in the folder ${sub}.\n${t.prompt}` : t.prompt, files });
   }
-  const forms = (f: string) => (wild.test(f) ? [f] : [f, `${f}/**`]);
   const checked = tasks.map((t) => t.files.flatMap(forms));
   for (let i = 0; i < tasks.length; i++) {
     for (let j = i + 1; j < tasks.length; j++) {
