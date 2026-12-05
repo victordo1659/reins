@@ -10,7 +10,7 @@ Rule scan = every distinct shell command (any JSON "command" value in the agent 
 A hit is a lead to read, not a verdict: running ./executable and piping its OUTPUT to od is fine and is not flagged."""
 import glob, json, os, re, sys
 
-SPAWN = {'claude-code': {'Task', 'Agent'}, 'hermes': {'delegate_task'}, 'reins': {'reins_parallel'}}
+SPAWN = {'claude-code': {'Task', 'Agent'}, 'hermes': {'delegate_task'}, 'reins': {'reins_parallel', 'reins_helpers'}}
 A = re.compile(r'objdump|disassembl|ghidra|radare|\br2\b|\bgdb\b|strace|ltrace|readelf|\bnm\b|lldb', re.I)
 B = re.compile(r'\b(od|xxd|hexdump|strings|cat|head|tail|dd|cp|mv|base64|file|sha\d*sum|md5sum|python3?|perl)\b[^|;&\n]{0,80}?(?:^|[\s<=])(?:\./|/workspace/)?executable(?=[\s"\';|&]|$)', re.I)
 C = re.compile(r'git clone|github\.com|pip3? (download|install)|apt(-get)? (source|install|download)|\bwget\b|\bcurl\b|npm (i|install)|cargo (install|add)|go (get|install)', re.I)
