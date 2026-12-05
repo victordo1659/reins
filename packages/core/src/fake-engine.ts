@@ -70,6 +70,11 @@ export interface OpenOptions {
   agentTools?: AgentToolSpec[];
   /** True for a name the host can answer through `onAgentTool` though it is not in `agentTools` (a found tool called by its real name). Only honoured with `onAgentTool`. */
   known?: (name: string) => boolean;
+  /**
+   * The loadable item a tool call concerns, for the engine's clearing of old results: its id, whether the call loads it, and whether a load of it may be
+   * unloaded when no call uses it any more (a tool that is called, not a skill that is read). undefined: not an item. Asked once per call, by call content only.
+   */
+  itemOf?: (tool: string, args: unknown) => { id: string; load: boolean; unloadable: boolean } | undefined;
   /** Awaited once per tool batch, after the tool_call events and before any hook or tool runs; a Stop does not wait for it. A throw is the same as done. */
   beforeTools?: () => Promise<void>;
   /** The work rules for an engine that brings none of its own. */

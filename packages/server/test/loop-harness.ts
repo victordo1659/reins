@@ -108,7 +108,10 @@ export function toolResults(body: any): Array<{ id: string; content: string }> {
   return out;
 }
 
-export const types = (ev: EngineEvent[] | undefined) => (ev ?? []).map((e) => e.type);
+/** Estimated tokens of a whole request body (system, tools, messages): characters / 4, the estimate of compact.ts. */
+export const requestTokens = (body: unknown): number => Math.ceil(JSON.stringify(body).length / 4);
+
+export const types =(ev: EngineEvent[] | undefined) => (ev ?? []).map((e) => e.type);
 /** A call to a real tool whose answer is a fixed plain result: the file is not there. */
 export const MISSING = 'reins-no-such-file.txt';
 export const MISSING_RESULT = `File not found: ${MISSING}`;

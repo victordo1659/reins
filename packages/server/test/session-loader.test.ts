@@ -137,7 +137,7 @@ describe('what a chat is offered', () => {
     const w = await setup({ playbooks: [{ id: 'small', path: 'x', purpose: 'Rename the widget' }] });
     await first(w);
     expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
-    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server \(Fake\), 3 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
+    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server \(Fake\), 4 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
     for (const n of ['release-notes', 'small', 'fork', 'reins_parallel', 'echo']) expect(`${w.opens[0]!.skills}${w.opens[0]!.guidance}`, n).not.toContain(n);
     const mem = await setup({ files: true });
     await first(mem);
@@ -184,6 +184,36 @@ describe('find and load', () => {
     expect(t).toContain('Input schema:');
     expect(t).toContain('reins_call { id: "tool:reins_parallel"');
     expect((await call(w, 'reins_load', { id: 'block:fork' })).text).toBe('Fork: Run branches side by side.');
+  });
+
+  it('reins_helpers is found and loadable and not in the tool list', async () => {
+    const w = await setup();
+    await first(w);
+    expect((await call(w, 'reins_find', { query: 'split work' })).text).toContain('tool:reins_helpers');
+    expect((await call(w, 'reins_load', { id: 'tool:reins_helpers' })).text).toContain('Input schema:');
+    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
+  });
+
+  it('W30 3: itemOf gives one id for a load, a reins_call and a call by real name; only MCP and Reins tool items are unloadable', async () => {
+    const w = await setup({ playbooks: [{ id: 'small', path: 'x', purpose: 'Rename the widget', steps: 'do it' }] });
+    await first(w);
+    await ready(w);
+    const of = w.opens[0]!.itemOf!;
+    const mcp = { id: ECHO, load: false, unloadable: true };
+    expect(of('reins_load', { id: ECHO })).toEqual({ ...mcp, load: true });
+    expect(of('reins_load', { id: 'mcp__fake__echo' })).toEqual({ ...mcp, load: true });
+    expect(of('reins_call', { id: 'mcp__fake__echo', input: {} })).toEqual(mcp);
+    expect(of('reins_call', { id: ECHO, input: {} })).toEqual(mcp);
+    expect(of('mcp__fake__echo', { text: 'hi' })).toEqual(mcp);
+    expect(of('reins_load', { id: 'tool:reins_parallel' })).toEqual({ id: 'tool:reins_parallel', load: true, unloadable: true });
+    expect(of('reins_load', { id: 'skill:release-notes' })).toEqual({ id: 'skill:release-notes', load: true, unloadable: false });
+    expect(of('reins_load', { id: 'playbook:small' })).toEqual({ id: 'playbook:small', load: true, unloadable: false });
+    expect(of('reins_load', { id: 'block:fork' })).toEqual({ id: 'block:fork', load: true, unloadable: false });
+    // Not items: a fixed tool in a reins_call, a made-up id, a plain tool, bad args.
+    expect(of('reins_call', { id: 'reins_find' })).toBeUndefined();
+    expect(of('reins_load', { id: 'nope' })).toBeUndefined();
+    expect(of('Read', { file_path: 'x' })).toBeUndefined();
+    expect(of('reins_load', null)).toBeUndefined();
   });
 
   it('the yes of a find is good for one call, like every agent tool', async () => {
@@ -523,7 +553,7 @@ describe('the size of the first request', () => {
     const big: World = await setup({ skills: 400, servers, playbooks, turn: async () => { during = big.pool.starting(big.cwd); } });
     await first(big);
     expect(shape(big.opens[0]!) - shape(clean.opens[0]!)).toBeLessThan(2048);
-    expect(big.opens[0]!.skills).toMatch(/^Installed here: 401 skills, 13 playbooks, 8 MCP servers \(Many0, Many1, Many2, Many3, Many4, Many5, Hang, Plain\), 3 Reins tools, 1 block\./);
+    expect(big.opens[0]!.skills).toMatch(/^Installed here: 401 skills, 13 playbooks, 8 MCP servers \(Many0, Many1, Many2, Many3, Many4, Many5, Hang, Plain\), 4 Reins tools, 1 block\./);
     expect(during).toContain('Hang');
     expect(big.sent).toEqual(['go']);
   }, 60_000);

@@ -59,6 +59,21 @@ describe('Policy.inside: shell', () => {
   });
 });
 
+describe('Policy.writeOnly', () => {
+  const ONLY: Policy = { mode: 'write', guards: ['b/**'], allowShell: true, writeOnly: ['a/**'] };
+  it('lets a write to an own file pass and refuses any other path', () => {
+    expect(checkTool(ONLY, 'Write', { file_path: 'a/x' }, CWD)).toBeNull();
+    expect(checkTool(ONLY, 'Edit', { file_path: 'D:\\wt\\r1\\a\\a\\y.rs' }, CWD)).toBeNull();
+    expect(checkTool(ONLY, 'Write', { file_path: 'Cargo.toml' }, CWD)).toContain('may write only its own files (a/**)');
+    expect(checkTool(ONLY, 'Write', { file_path: 'b/z' }, CWD)).toContain('may write only its own files');
+    expect(checkTool(ONLY, 'Write', {}, CWD)).toContain('may write only its own files');
+  });
+  it('does not touch the shell', () => {
+    expect(checkTool(ONLY, 'Bash', { command: 'echo hi > Cargo.toml' }, CWD)).toBeNull();
+    expect(checkTool(ONLY, 'Bash', { command: 'cat b/z' }, CWD)).toContain('guarded');
+  });
+});
+
 describe('Policy.inside: reads', () => {
   it('Read of an outside path passes', () => {
     expect(checkTool(IN, 'Read', { file_path: 'D:\\coding\\reins\\x.ts' }, CWD)).toBeNull();

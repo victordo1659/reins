@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   AGENT_TOOL_SPECS, FIXED_TOOLS, TEMPLATE_NAME, checkTasks, usableSkills, contextOf, costLine, playbookLookup, playbookFile, playbookFor, saveCheck, stepsIn,
-  NAME_TAKEN_WORDS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
+  HELPERS_LIMITS, PARALLEL_LIMITS, NAME_TAKEN_WORDS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
   type Playbook,
 } from '../src/agent-tools.js';
 import { SOURCES } from '../src/finder.js';
@@ -42,6 +42,24 @@ describe('checkTasks', () => {
     expect(checkTasks(nine, at)).toEqual({ refused: countWords(9) });
     expect(checkTasks('nope', at)).toEqual({ refused: countWords(0) });
     expect(checkTasks(nine.slice(0, 8), at)).toHaveProperty('tasks');
+  });
+
+  it('helpers: 2 to 6 tasks, files optional, overlap still refused', () => {
+    const h = (r: unknown) => checkTasks(r, at, HELPERS_LIMITS);
+    const mk = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `h${i}`, prompt: `do ${i}` }));
+    expect(ok(h(mk(2)))[0]!.files).toEqual([]);
+    expect(h(mk(1))).toEqual({ refused: countWords(1, HELPERS_LIMITS) });
+    expect(countWords(1, HELPERS_LIMITS)).toContain('2 to 6');
+    expect(h(mk(7))).toEqual({ refused: countWords(7, HELPERS_LIMITS) });
+    expect(h(mk(6))).toHaveProperty('tasks');
+    expect(h([task('a', ['x/**']), { name: 'b', prompt: 'p' }, task('c', ['y/**'])])).toHaveProperty('tasks');
+    expect(h([task('a', ['x/**']), task('b', ['x/f.rs'])])).toEqual({ refused: overlapWords('a', 'b', 'x/**', 'x/f.rs') });
+    expect(h([task('a', []), { name: 'b', prompt: 'p' }])).toEqual({ refused: noFilesWords('a') });
+  });
+
+  it('parallel keeps 3 to 8 and needs files', () => {
+    expect(checkTasks(three(['a/**'], ['b/**']), at, PARALLEL_LIMITS)).toEqual({ refused: countWords(2) });
+    expect(countWords(2)).toContain('parallel takes 3 to 8');
   });
 
   it('refuses a task with no files', () => {
@@ -236,7 +254,7 @@ describe('the agent tool specs', () => {
   });
   it('a chat is sent the loader and the memory tool; the rest are loadable', () => {
     expect([...FIXED_TOOLS].sort()).toEqual(['reins_call', 'reins_find', 'reins_load', 'reins_memory']);
-    expect(AGENT_TOOL_SPECS.filter((t) => !FIXED_TOOLS.has(t.name)).map((t) => t.name)).toEqual(['reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_suggest_playbook']);
+    expect(AGENT_TOOL_SPECS.filter((t) => !FIXED_TOOLS.has(t.name)).map((t) => t.name)).toEqual(['reins_parallel', 'reins_helpers', 'reins_run_playbook', 'reins_save_playbook', 'reins_suggest_playbook']);
   });
   it('readOnly is data on the four tools that only read or only write memory', () => {
     expect(AGENT_TOOL_SPECS.filter((t) => t.readOnly).map((t) => t.name).sort()).toEqual(['reins_find', 'reins_load', 'reins_memory', 'reins_suggest_playbook']);

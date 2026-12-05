@@ -12,7 +12,7 @@ import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards
 import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/types.js';
 import { canLogIn, noKeyWords } from '../run-checks.js';
 import { SETTINGS } from '../settings.js';
-import { chooseCut, clearOldResults, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
+import { chooseCut, clearOldResults, clearPoint, type LoadInfo, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
 import { read as readMedia, put as putMedia } from '../media.js';
 import { callCost, priceOf, USD_EPSILON } from './cost.js';
 import { forWire } from './media.js';
@@ -190,6 +190,23 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     }
   }
   let history: Msg[] = loaded?.msgs ?? [];
+  /** What the host says each tool call concerns (`itemOf`), by call id: asked once per call, on first need. Plain data for `clearOldResults`. */
+  const itemsByCall = new Map<string, LoadInfo>();
+  const askedCalls = new Set<string>();
+  const itemsOfHistory = (msgs: Msg[]): ReadonlyMap<string, LoadInfo> | undefined => {
+    if (!opts.itemOf) return undefined;
+    for (const m of msgs) for (const b of m.blocks) {
+      if (b.type !== 'tool_call' || askedCalls.has(b.id)) continue;
+      askedCalls.add(b.id);
+      try {
+        const x = opts.itemOf(b.name, b.args);
+        if (x) itemsByCall.set(b.id, x);
+      } catch {
+        // The host could not say: the call is no load, and today's age rule applies to its result.
+      }
+    }
+    return itemsByCall;
+  };
   // The running total of USD; undefined = unknown (an unpriced call, or a resumed session whose total was not kept), and it stays so.
   // What Reins counted (`costBase`) is the baseline a turn's cost is measured from. What was paid is the file's sum: when it is larger, a call
   // was paid that the Run never counted (a turn that threw), and the next turn is charged for it. The larger of the two is the running total.
@@ -724,7 +741,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           return finish(words, words);
         }
         // Kept in memory for the rest of the session (the file still has the whole results), so later calls send the same cleared prefix and stay cached.
-        history = clearOldResults(pairUp(history).msgs, h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, seen, p.dropOldThinking === true);
+        const paired = pairUp(history).msgs;
+        history = clearOldResults(paired, clearPoint(h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, info?.context), seen, p.dropOldThinking === true, itemsOfHistory(paired));
         const sentEst = tokensOf(history);
         const req: ModelRequest = {
           model,

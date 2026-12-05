@@ -75,6 +75,9 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
     if (policy.inside && typeof p === 'string' && outside(p, cwd)) {
       return `Blocked by Reins: ${p} is outside this task's folder, which a parallel run guards. Write only inside ${cwd}.`;
     }
+    if (policy.writeOnly && (typeof p !== 'string' || !policy.writeOnly.some((w) => picomatch(w, { dot: true, nocase: true })(relPath(p, cwd))))) {
+      return `Blocked by Reins: this helper may write only its own files (${policy.writeOnly.join(', ')}). Leave ${typeof p === 'string' ? relPath(p, cwd) : 'that path'} to the main agent.`;
+    }
     const g = typeof p === 'string' ? guardHit(policy, p, cwd) : undefined;
     return g ? `Blocked by Reins: ${relPath(p, cwd)} is guarded (${g}). Do not touch it.` : null;
   }

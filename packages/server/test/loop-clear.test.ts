@@ -2,11 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CLEAR_KEEP_TOKENS, clearedText, clearOldResults, tokensOf } from '../src/loop/compact.js';
+import { CLEAR_KEEP_TOKENS, clearedText, clearOldResults, clearPoint, tokensOf, unloadedText, type LoadInfo } from '../src/loop/compact.js';
 import type { Msg } from '../src/loop/types.js';
 import { SETTINGS } from '../src/settings.js';
 import { cleanup } from './http-helpers.js';
-import { loopTmp, rig, toolResults, WIRES, type Rig } from './loop-harness.js';
+import { loopTmp, requestTokens, rig, toolResults, WIRES, type Rig } from './loop-harness.js';
 
 const rigs: Rig[] = [];
 const dirs: string[] = [];
@@ -62,8 +62,10 @@ describe('clearOldResults', () => {
   });
 
   it('a short result and a small history are left alone: nothing before the protected stretch', () => {
-    const m = long(2);
-    expect(clearOldResults(m, 1000)).toEqual(m); // 20k tokens, all inside the newest 30k
+    const m = long(1);
+    expect(clearOldResults(m, 1000)).toEqual(m); // one result, always inside the protected newest ones
+    const two = bodies(clearOldResults(long(2), 1000)); // the protected part is 20% of the trigger (200 tokens): the newest result only
+    expect(two).toEqual([clearedText(40_000), 'r'.repeat(40_000)]);
     expect(CLEAR_KEEP_TOKENS).toBe(30_000);
   });
 
@@ -119,6 +121,24 @@ describe('clearOldResults', () => {
     expect(JSON.stringify(m[1])).toContain('sig0'); // the input is not changed
   });
 
+  it('W30 2: the clear point is the smaller of the setting and 75% of a known window; 0 stays off', () => {
+    expect(clearPoint(150_000, 100_000)).toBe(75_000);
+    expect(clearPoint(150_000, 1_000_000)).toBe(150_000);
+    expect(clearPoint(150_000, undefined)).toBe(150_000);
+    expect(clearPoint(0, 100_000)).toBe(0);
+    expect(clearPoint(50_000, 100_000)).toBe(50_000);
+    expect(clearPoint(150_000, 200_000)).toBe(150_000);
+  });
+
+  it('W30 2: the protected newest results scale with the trigger: 9.6k tokens at 48k, 30k at 150k', () => {
+    // A reported size far over the estimate asks for more than can be cut, so only the protected results are left whole.
+    const m = long(20);
+    const seen = { real: 2_000_000, est: tokensOf(m) };
+    const whole = (trigger: number) => bodies(clearOldResults(m, trigger, seen)).filter((x) => x.startsWith('r')).length;
+    expect(whole(150_000)).toBe(3); // 30k tokens: unchanged
+    expect(whole(48_000)).toBe(1); // 9.6k tokens: the one result that crosses it
+  });
+
   it('the default trigger is 150,000 tokens; 0 is allowed', () => {
     expect(SETTINGS.clearResultsAt.default).toBe(150_000);
     expect(SETTINGS.clearResultsAt.valid(0)).toBe(true);
@@ -126,10 +146,89 @@ describe('clearOldResults', () => {
   });
 });
 
+// ---- unloading stale loads (W30 3) --------------------------------------------------------------------------------------------------------------
+const info = new Map<string, LoadInfo>();
+const loadMsgs = (i: number, kind = 'mcp', unloadable = true): Msg[] => {
+  info.set(`l${i}`, { id: `${kind}:t${i}`, load: true, unloadable });
+  return [
+    { role: 'assistant', blocks: [{ type: 'tool_call', id: `l${i}`, name: 'reins_load', args: { id: `${kind}:t${i}` } }] },
+    res(`l${i}`, 2000),
+  ];
+};
+/** A round that calls the tool `t<k>` (a short answer). */
+const useMsgs = (n: number, k: number): Msg[] => {
+  info.set(`u${n}`, { id: `mcp:t${k}`, load: false, unloadable: true });
+  return [{ role: 'assistant', blocks: [{ type: 'tool_call', id: `u${n}`, name: 'reins_call', args: { id: `mcp:t${k}` } }] }, res(`u${n}`, 30)];
+};
+const bigRound = (n: number): Msg[] => [call(`c${n}`), res(`c${n}`, 40_000)];
+const ask = (): Msg => ({ role: 'user', blocks: [{ type: 'text', text: 'Q' }] });
+const whole = (m: Msg[], id: string) => (bodies(m.filter((x) => x.blocks.some((b) => b.type === 'tool_result' && b.id === id))) as string[])[0]!.startsWith('r');
+const body = (m: Msg[], id: string) => bodies(m.filter((x) => x.blocks.some((b) => b.type === 'tool_result' && b.id === id)))[0]!;
+
+describe('clearOldResults unloads stale loads (W30 3)', () => {
+  // 20 loads, then 20 rounds of a big read and a call of t0 and t1 each: 200k tokens of reads
+  const s1 = (): Msg[] => [ask(), ...Array.from({ length: 20 }, (_, i) => loadMsgs(i)).flat(), ...Array.from({ length: 20 }, (_, n) => [...bigRound(n), ...useMsgs(2 * n, 0), ...useMsgs(2 * n + 1, 1)]).flat()];
+
+  it('S1: the two loads in use stay whole, the 18 others carry the note with their id; without items every load is cleared (red today)', () => {
+    const m = s1();
+    const control = clearOldResults(m, 150_000);
+    for (let i = 0; i < 20; i++) expect(body(control, `l${i}`)).toBe(clearedText(2000));
+    const out = clearOldResults(m, 150_000, undefined, false, info);
+    expect(whole(out, 'l0')).toBe(true);
+    expect(whole(out, 'l1')).toBe(true);
+    for (let i = 2; i < 20; i++) expect(body(out, `l${i}`)).toBe(unloadedText(`mcp:t${i}`, 2000));
+  });
+
+  it('S2: loads that sit after the big reads are never reached by the walk, yet the 18 stale ones are unloaded and the 2 in use stay', () => {
+    const reads = Array.from({ length: 10 }, (_, n) => bigRound(n)).flat();
+    const uses = Array.from({ length: 10 }, (_, n) => [...useMsgs(2 * n, 0), ...useMsgs(2 * n + 1, 1)]).flat();
+    const tail = Array.from({ length: 5 }, (_, n) => bigRound(10 + n)).flat();
+    const m = [ask(), ...reads, ...Array.from({ length: 20 }, (_, i) => loadMsgs(i)).flat(), ...uses, ...tail]; // 150k of reads, 10k of loads
+    const control = clearOldResults(m, 140_000);
+    for (let i = 0; i < 20; i++) expect(whole(control, `l${i}`)).toBe(true); // today: the walk stops before the loads
+    const out = clearOldResults(m, 140_000, undefined, false, info);
+    expect(whole(out, 'l0') && whole(out, 'l1')).toBe(true);
+    for (let i = 2; i < 20; i++) expect(body(out, `l${i}`)).toBe(unloadedText(`mcp:t${i}`, 2000));
+    expect(tokensOf(out)).toBeLessThan(tokensOf(control) - 18 * 450);
+  });
+
+  it('a load used three assistant messages ago is not unloaded, though it is the oldest result', () => {
+    info.clear();
+    const m = [ask(), ...loadMsgs(0), ...Array.from({ length: 17 }, (_, n) => bigRound(n)).flat(), ...useMsgs(0, 0), ...bigRound(17), ...bigRound(18)];
+    expect(whole(clearOldResults(m, 150_000), 'l0')).toBe(false); // today
+    const out = clearOldResults(m, 150_000, undefined, false, info);
+    expect(whole(out, 'l0')).toBe(true);
+    expect(body(out, 'c0')).toBe(clearedText(40_000)); // the clear itself still ran
+  });
+
+  it('a stale skill inside the protected results is whole after a clear where unloading ran; a stale tool load there is unloaded', () => {
+    info.clear();
+    const m = [ask(), ...Array.from({ length: 18 }, (_, n) => bigRound(n)).flat(), ...loadMsgs(0, 'skill', false), ...loadMsgs(1), ...Array.from({ length: 9 }, (_, n) => [call(`s${n}`), res(`s${n}`, 20)]).flat()];
+    const out = clearOldResults(m, 150_000, undefined, false, info);
+    expect(body(out, 'c0')).toBe(clearedText(40_000)); // the walk cut: unloading ran
+    expect(whole(out, 'l0')).toBe(true); // the skill, quiet for over 8 messages, is read and not called
+    expect(body(out, 'l1')).toBe(unloadedText('mcp:t1', 2000));
+  });
+
+  it('a clear where the walk cuts nothing leaves stale loads as they are, and the same array comes back', () => {
+    info.clear();
+    // A long first message makes the history big; the only big result is inside the protected newest ones.
+    const m: Msg[] = [{ role: 'user', blocks: [{ type: 'text', text: 'Q'.repeat(8000) }] }, ...loadMsgs(0), ...Array.from({ length: 9 }, (_, n) => [call(`s${n}`), res(`s${n}`, 20)]).flat()];
+    expect(tokensOf(m)).toBeGreaterThan(2000);
+    expect(clearOldResults(m, 2000, undefined, false, info)).toBe(m);
+    expect(whole(m, 'l0')).toBe(true);
+  });
+
+  it('under the trigger nothing changes: the same array', () => {
+    const m = s1();
+    expect(clearOldResults(m, 10_000_000, undefined, false, info)).toBe(m);
+  });
+});
+
 // ---- through the engine -------------------------------------------------------------------------------------------------------------------------
 const TRIGGER = 50_000;
-const make = async (wire: (typeof WIRES)[number], at: number, dropOldThinking = false) => {
-  const r = await rig(wire, { host: { settings: { maxCallsPerTurn: 0, clearResultsAt: at } }, manifest: { ...(dropOldThinking ? { dropOldThinking } : {}), models: [{ id: 'm', context: 200_000, maxOutput: 100 }] } });
+const make = async (wire: (typeof WIRES)[number], at: number, dropOldThinking = false, context = 200_000) => {
+  const r = await rig(wire, { host: { settings: { maxCallsPerTurn: 0, clearResultsAt: at } }, manifest: { ...(dropOldThinking ? { dropOldThinking } : {}), models: [{ id: 'm', context, maxOutput: 100 }] } });
   rigs.push(r);
   return r;
 };
@@ -238,6 +337,44 @@ describe.each(WIRES)('the engine clears old results in a long turn (%s)', (wire)
     expect(JSON.stringify(last.messages)).toContain('cleared by Reins');
     const sigs: string[] = last.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content.filter((c: any) => c.type === 'thinking').map((c: any) => c.signature) : []));
     expect(sigs).toEqual(Array.from({ length: 25 }, (_, i) => `sig-${i}`));
+  });
+
+  it('W30 1: requestTokens counts the whole body (system, tools, messages), tool results only are fewer', async () => {
+    expect(requestTokens({ a: 'xxxx' })).toBe(3); // {"a":"xxxx"} is 12 characters
+    const { reqs } = await run(0, 1);
+    const body = reqs[1]!;
+    expect(requestTokens(body)).toBe(Math.ceil(JSON.stringify(body).length / 4));
+    expect(requestTokens(body)).toBeGreaterThan(tokens(body)); // system prompt, tools and the call count too
+  });
+
+  it('W30 2: a 100k window clears at 75k although the setting is 150k', async () => {
+    const r = await make(wire, 150_000, false, 100_000);
+    const s = await r.open({ cwd: bigDir() });
+    for (let i = 0; i < 40; i++) r.push(READ(i)); // about 3k tokens a round: 120k in all
+    r.push({ text: 'ALL DONE' });
+    await s.turn('QUESTION ONE');
+    const reqs = r.fake.requests.map((x) => x.body);
+    const first = reqs.findIndex((b) => JSON.stringify(b.messages).includes('cleared by Reins'));
+    expect(first).toBeGreaterThan(0);
+    expect(requestTokens(reqs[first]!)).toBeLessThan(75_000);
+    expect(Math.max(...reqs.map(tokens))).toBeLessThan(75_000);
+  });
+
+  it('W30 2: a 64k window with a long run of Reads clears only a few times', async () => {
+    const r = await make(wire, 150_000, false, 64_000);
+    const s = await r.open({ cwd: bigDir() });
+    for (let i = 0; i < 30; i++) r.push(READ(i)); // about 90k tokens: two or three cycles of growth to 48k and back to 26k
+    r.push({ text: 'ALL DONE' });
+    await s.turn('QUESTION ONE');
+    const reqs = r.fake.requests.map((x) => x.body);
+    let breaks = 0;
+    for (let i = 1; i < reqs.length; i++) {
+      const a = sent(reqs[i - 1]!);
+      const b = sent(reqs[i]!);
+      if (!a.every((x, j) => x === b[j])) breaks++;
+    }
+    expect(breaks).toBeGreaterThanOrEqual(1);
+    expect(breaks).toBeLessThanOrEqual(4);
   });
 
   it('a trigger of 0 is off: nothing is cleared', async () => {

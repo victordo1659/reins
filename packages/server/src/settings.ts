@@ -30,6 +30,7 @@ export const SETTINGS = {
   // The fraction of the window at which a reply is preceded by a compression. 1 is off: at 100 % the window is already full.
   autoCompressAt: { default: 0.9, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 },
   // Tokens of history over which, before a model call, the bodies of old tool results are cleared (to about 55 % of this; the newest 30k of results stay).
+  // The smaller of this and 75 % of the model's window (from the provider manifest) is used.
   // 150k: a 200k window is the common one, and a long coding agent's runs peak near 160k. One big cut leaves ~80k, so the cache breaks once per ~70k of growth. 0 is off.
   clearResultsAt: { default: 150_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
   // The shell tool refuses a command that writes file content itself (a heredoc into a file, sed -i) and names Write or Edit. false: no check.

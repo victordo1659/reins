@@ -51,6 +51,8 @@ export interface Source {
   load(ctx: FindCtx, item: Item, file?: string): Promise<string>;
   /** The real tool call a loaded item stands for. None: it is read, not called. */
   call?(item: Item, input: Record<string, unknown>): { name: string; input: Record<string, unknown> };
+  /** A load of this row's items may be unloaded from the history when no call uses them any more. Not a playbook: it has `call`, but its load holds steps to follow. */
+  unload?: true;
   /** An item this row can load that `list` does not show (a server that is still starting), from its id. */
   pending?(ctx: FindCtx, id: string): Item | undefined;
   /** Words about this row's own state (servers starting or failed), shown under a find. */
@@ -121,6 +123,7 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
       return `${t.description}\n\nInput schema:\n${JSON.stringify(t.inputSchema)}\n\n${callWords(item.id, '{...}')}`;
     },
     call: (item, input) => ({ name: item.name, input }),
+    unload: true,
     async pin(ctx, item) {
       const has = (s: Seeing) => [...s.tools, ...(s.cached ?? [])].find((o) => o.name === item.name);
       let seen = ctx.mcp.tools();
@@ -162,6 +165,7 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
       return `${s.description}\n\nInput schema:\n${JSON.stringify(s.schema)}\n\n${callWords(item.id, '{...}')}`;
     },
     call: (item, input) => ({ name: item.name, input }),
+    unload: true,
     async pin(ctx, item) {
       const s = ctx.specs().find((x) => x.name === item.name);
       if (!s) throw gone(item);
@@ -298,6 +302,9 @@ export async function loadItem(ctx: FindCtx, id: string, file?: string): Promise
 
 /** The real tool call an item stands for; undefined when it has none (a skill, a block). */
 export const callOf = (item: Item, input: Record<string, unknown>) => rowOf(item).call?.(item, input);
+
+/** True when a load of this item may be unloaded once no call uses it (an MCP or Reins tool: called, not read). */
+export const unloadable = (item: Item): boolean => rowOf(item).unload === true;
 
 /** An item as it goes in the chat's start (a pin): a tool spec, or text. Throws `Refuse` when it is not available now. */
 export const pinOf = (ctx: FindCtx, item: Item) => rowOf(item).pin(ctx, item);

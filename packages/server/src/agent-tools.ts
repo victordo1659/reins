@@ -13,7 +13,10 @@ export const TEMPLATE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** The refusal words of the agent's tools: the agent reads them and falls back to doing the job in the chat. */
 const no = (s: string) => `Not started: ${s}`;
 export const overlapWords = (a: string, b: string, x: string, y: string) => no(`"${a}" and "${b}" would change the same files (${x} and ${y}). Do the job in this chat, or split it so no two tasks share files.`);
-export const countWords = (n: number) => no(`parallel takes 3 to 8 tasks, this has ${n}. Do the job in this chat.`);
+export interface TaskLimits { min: number; max: number; filesOptional: boolean }
+export const PARALLEL_LIMITS: TaskLimits = { min: 3, max: 8, filesOptional: false };
+export const HELPERS_LIMITS: TaskLimits = { min: 2, max: 6, filesOptional: true };
+export const countWords = (n: number, l: TaskLimits = PARALLEL_LIMITS) => no(`${l === HELPERS_LIMITS ? 'helpers take' : 'parallel takes'} ${l.min} to ${l.max} tasks, this has ${n}. Do the job in this chat.`);
 export const noFilesWords = (name: string) => no(`"${name}" lists no folders. Name the folders each task changes, like lib/**.`);
 export const manyStarsWords = (e: string) => no(`"${e}" has more than two **. Name the folders, like lib/**.`);
 export const unknownFieldWords = (f: string) => no(`"${f}" is not a task field. Use name, prompt and files.`);
@@ -57,6 +60,21 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
           prompt: { type: 'string', description: 'What to do in this piece, in full.' },
           files: { type: 'array', items: { type: 'string' }, description: 'The folders this piece changes, like lib/**.' },
         }, ['name', 'prompt', 'files']),
+      },
+    }, ['tasks']),
+  },
+  {
+    name: 'reins_helpers',
+    words: 'Give these parts to helpers: {tasks}.',
+    description: 'Split the work of one job: run 2 to 6 separate parts of it at the same time, each by a helper in this project, and get their answers back in this turn. Give a helper `files` when it must write: it can write only those, and its sibling\'s files are closed to it. A helper without `files` only reads (Read, Grep, Glob) and runs no commands. Shared files (build files, module lists) are yours: change them after the helpers return. Do not ask a helper to run the whole build. If it says no, do the job in this chat.',
+    schema: closed({
+      tasks: {
+        type: 'array',
+        items: closed({
+          name: { type: 'string', description: 'A short name for this part.' },
+          prompt: { type: 'string', description: 'What to do in this part, in full: the helper sees nothing else of this chat.' },
+          files: { type: 'array', items: { type: 'string' }, description: 'The files or folders this helper may write, like src/cmd/sort.rs or lib/**. Leave out for a helper that only reads.' },
+        }, ['name', 'prompt']),
       },
     }, ['tasks']),
   },
@@ -147,9 +165,9 @@ function under(repo: string, p: string): string | undefined {
  * at most two `**`), then every pair for overlap. A bare entry counts as itself and as `<entry>/**`. Returns the tasks with checked files and prompts,
  * or the words that refuse the call.
  */
-export function checkTasks(raw: unknown, at: { repo: string; cwd: string }): { tasks: AgentTask[] } | { refused: string } {
+export function checkTasks(raw: unknown, at: { repo: string; cwd: string }, limits: TaskLimits = PARALLEL_LIMITS): { tasks: AgentTask[] } | { refused: string } {
   const list = Array.isArray(raw) ? raw : [];
-  if (list.length < 3 || list.length > 8) return { refused: countWords(list.length) };
+  if (list.length < limits.min || list.length > limits.max) return { refused: countWords(list.length, limits) };
   for (const t of list) {
     const extra = t && typeof t === 'object' ? Object.keys(t).find((k) => !['name', 'prompt', 'files'].includes(k)) : undefined;
     if (extra !== undefined) return { refused: unknownFieldWords(extra) };
@@ -158,9 +176,10 @@ export function checkTasks(raw: unknown, at: { repo: string; cwd: string }): { t
   const tasks: AgentTask[] = [];
   for (const t of list as Array<{ name?: unknown; prompt?: unknown; files?: unknown }>) {
     if (typeof t?.name !== 'string' || !t.name.trim() || typeof t.prompt !== 'string' || !t.prompt.trim()) return { refused: taskWords };
-    if (!Array.isArray(t.files) || !t.files.length || !t.files.every((f) => typeof f === 'string')) return { refused: noFilesWords(t.name) };
+    const none = limits.filesOptional && t.files === undefined;
+    if (!none && (!Array.isArray(t.files) || !t.files.length || !t.files.every((f) => typeof f === 'string'))) return { refused: noFilesWords(t.name) };
     const files: string[] = [];
-    for (const e of t.files as string[]) {
+    for (const e of none ? [] : (t.files as string[])) {
       const abs = path.isAbsolute(e) || path.win32.isAbsolute(e);
       let f = e;
       if (abs) {

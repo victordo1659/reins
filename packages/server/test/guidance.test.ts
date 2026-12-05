@@ -157,6 +157,9 @@ describe('the shipped guidance mod', () => {
     expect(text).toContain('Do not ask the user in the chat');
     expect(text).toContain('before you change any file');
     expect(text).toContain('reins_parallel');
+    expect(text.indexOf('load tool:reins_helpers')).toBeGreaterThan(-1);
+    expect(text.indexOf('load tool:reins_helpers')).toBeLessThan(text.indexOf('`reins_parallel` is for'));
+    expect(text).toContain('A helper without `files` only reads');
     expect(text).toContain('reins_run_playbook');
     expect(text).toContain('reins_save_playbook');
     expect(text).toContain('reins_memory');

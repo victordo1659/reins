@@ -27,7 +27,7 @@ import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
   capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesCheck, filesDirOf, filesNote, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
 } from './agent-tools.js';
-import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, type FindCtx, type Item } from './finder.js';
+import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
 import { readSkill, type Skill } from './skills.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
@@ -769,7 +769,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(block?.text ? { memory: block.text } : {}),
       // A chat's own tools: reins_memory only with the memory files, the loader only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
       ...(tools || (!fenced && (files || deps.memory)) ? { onAgentTool: agentCall } : {}),
-      ...(tools ? { known: (n: string) => knownItem(n) !== undefined } : {}),
+      ...(tools ? { known: (n: string) => knownItem(n) !== undefined, itemOf } : {}),
       ...(agentSpecs.length || pinSpecs.length ? { agentTools: [...agentSpecs, ...pinSpecs] } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
@@ -1857,6 +1857,21 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const r = resolve(findCtx(), id);
     if ('error' in r) return { refuse: r.text };
     return callOf(r.item, input) ?? { refuse: `${r.item.id} is read, not called. Read it with reins_load.` };
+  }
+  /**
+   * The item a tool call concerns, for the engine's unloading of stale loads (`OpenOptions.itemOf`): `reins_load`, `reins_call` and a call by the tool's real name all
+   * give the same id. A fixed or hosted tool named in a `reins_call` is no item (as `unwrap` reads it). `unloadable`: the item's row marks it (MCP and Reins tools, not skills or playbooks).
+   */
+  function itemOf(name: string, args: unknown): { id: string; load: boolean; unloadable: boolean } | undefined {
+    const id = ((args as { id?: unknown } | null)?.id as string | undefined)?.trim?.() ?? '';
+    let item: Item | undefined;
+    if (name === 'reins_load' || name === 'reins_call') {
+      const bare = id.replace(/^tool:/, '');
+      if (name === 'reins_call' && (offered.has(bare) || hosted.has(bare) || TOOLS.some((t) => t.name === bare))) return undefined;
+      const r = resolve(findCtx(), id);
+      item = 'item' in r ? r.item : undefined;
+    } else item = knownItem(name);
+    return item ? { id: item.id, load: name === 'reins_load', unloadable: unloadable(item) } : undefined;
   }
   /** The tool a call really is (for the hooks): the inner one for reins_call, else the call itself. */
   const innerOf = (name: string, args: unknown): { name: string; input: unknown } => {

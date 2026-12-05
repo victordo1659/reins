@@ -12,6 +12,8 @@ export interface Policy {
   pendingGate?: string;
   /** A parallel run's session: writes stay inside cwd. */
   inside?: true;
+  /** Write, Edit and the like may touch only paths that match one of these globs (a helper's own files). The shell is not checked here: `guards` cover it. */
+  writeOnly?: string[];
   /** A fenced session (parallel fence, CLI --yes): the refusal words for a shell command off its list, or undefined to pass. Checked in the
    *  guard, not only at the approval card, because an engine may run a command without asking (a CLI engine that auto-accepts file commands does). */
   shellCheck?: (command: string) => string | undefined;
