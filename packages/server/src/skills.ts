@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
 import { noLoneSurrogate } from './cards.js';
-import { loginPath } from './login.js';
+import { envHome, loginPath } from './login.js';
 import { readBoundedSync } from './loop/fileio.js';
 import { isUnder, walkFiles } from './loop/paths.js';
 import { AGENTS_BYTES, AGENTS_MAX } from './loop/system.js';
@@ -145,8 +145,12 @@ export function findSkills(o: { home: string; cwd: string; sources: SkillSource[
     for (const p of src.paths) {
       const far = p.path.startsWith('~/');
       let root: string;
-      if (far) root = loginPath({ path: p.path, ...(p.dirEnv ? { dirEnv: p.dirEnv } : {}) } as LoginSpec, p.dirEnv ? env[p.dirEnv] : undefined);
-      else {
+      if (far) {
+        const moved = p.dirEnv ? env[p.dirEnv] : undefined;
+        const home = envHome(env);
+        if (!moved && !home) continue;
+        root = loginPath({ path: p.path, ...(p.dirEnv ? { dirEnv: p.dirEnv } : {}) } as LoginSpec, moved, home);
+      } else {
         root = real(path.resolve(o.cwd, p.path));
         if (!isUnder(root, real(o.cwd))) continue; // a project folder that is a link out of the project is not read
       }

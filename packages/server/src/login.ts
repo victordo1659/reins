@@ -33,9 +33,12 @@ export const FAR_PATH = /^(~\/|\/|[A-Za-z]:[\\/])/;
 export const ownDir = (home: string) => path.join(home, 'logins');
 export const isOwn = (login: LoginSpec) => !FAR_PATH.test(login.path);
 
+/** The user's home as `env` names it (not the process's own), or undefined: an env with no home (a test's `{}`) reads no file of the machine. */
+export const envHome = (env: NodeJS.ProcessEnv): string | undefined => (process.platform === 'win32' ? env.USERPROFILE ?? env.HOME : env.HOME ?? env.USERPROFILE)?.trim() || undefined;
+
 /** The login file as a path: `~` expanded, the folder replaced by `dir` (the value of `dirEnv`) when given, symlinks resolved so a link is written through. */
-export function loginPath(login: LoginSpec, dir: string | undefined): string {
-  const p = login.path.startsWith('~') ? path.join(os.homedir(), login.path.slice(1)) : login.path;
+export function loginPath(login: LoginSpec, dir: string | undefined, home: string = os.homedir()): string {
+  const p = login.path.startsWith('~') ? path.join(home, login.path.slice(1)) : login.path;
   const abs = dir ? path.join(dir, path.basename(p)) : path.resolve(p);
   try { return fs.realpathSync(abs); } catch { return abs; }
 }
