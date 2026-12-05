@@ -21,6 +21,7 @@ All runs: claude-sonnet-5-5, medium effort, Claude subscription, one container a
 - Reins run 2 (C, did not fire): 91, 18 min, $3.02.
 - Reins run 3 (C2, did not fire): 89, 20 min, $3.79, context up to 201k.
 - Reins run 4 (C3): 90, 23 min, $3.46. Clearing fired once at call 27 (146k to 74k); max context after that 148k.
+- Reins run 5 (all fixes, a7d9bd0): 92, 31 min, $5.26, 97 model calls. Tools: Write 12, Edit 95, Read 21, Grep 6, shell 57 (before: whole files through shell heredocs). Shell guard refused 3 file-writing commands. Context cut twice (149k to 101k, 147k to 95k), never above 149k. Cost per model call about $0.054 (run 1: $0.090).
 - No harness used parallel helpers on any ProgramBench task.
 
 ## Reins fixes (each with a test red without it)
@@ -32,6 +33,9 @@ All runs: claude-sonnet-5-5, medium effort, Claude subscription, one container a
 - f55d0ca C3: also stub big old tool-call inputs; keep window counts inputs.
 - 3a467e8 bench: ProgramBench eval under a 3 GB cap (WSL died twice).
 - f55d0ca bench: Hermes exports every session so its cost is captured.
+
+- a270cdd F: shell and prompt steer file work to the file tools.
+- a7d9bd0 T + TL: drop old-round thinking at a cut (real API probe accepted all variants); shell guard on file writes; read-before-write; Grep -C, paging and glob path fix; Edit loose match; Glob newest first; TodoWrite; tool audit docs/plan/w29-tools-audit.md.
 
 ## Open
 
