@@ -477,8 +477,25 @@ describe('playbooks through the loader', () => {
     const r = (await call(w, 'reins_run_playbook', { name: 'add-endpoint' })).text!;
     expect(r).toContain(shown);
     expect(r).not.toContain('.reins');
+    // the copy sits in a private dir of its own, not in a shared fixed folder, and is gone with the chat
+    const own = path.dirname(path.dirname(path.dirname(shown)));   // <own>/<playbook id>/scripts/run.py
+    expect(path.basename(own)).toMatch(/^reins-playbooks-.{6}$/);
+    if (process.platform !== 'win32') expect(fs.statSync(own).mode & 0o777).toBe(0o700);
     await w.s.close();
     expect(fs.existsSync(shown)).toBe(false);   // gone with the chat
+    expect(fs.existsSync(own)).toBe(false);
+  });
+
+  it('two chats copy the same playbook to two different private dirs', async () => {
+    const a = await withSavedFiles();
+    const b = await withSavedFiles();
+    await first(a.w, 'Add a route listing empty columns, with a test and a changelog note.');
+    await first(b.w, 'Add a route listing empty columns, with a test and a changelog note.');
+    const at = (w: World) => /^- (.+run\.py)$/m.exec(w.sent[0]!)![1]!;
+    expect(at(a.w)).not.toBe(at(b.w));
+    await a.w.s.close();
+    expect(fs.existsSync(at(b.w))).toBe(true);   // closing one chat leaves the other's copy
+    await b.w.s.close();
   });
 
   it('an old playbook with no saved files has no such lines', async () => {

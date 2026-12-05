@@ -356,6 +356,14 @@ describe('the agent tools', () => {
     expect(savedFiles(path.join(w.dir, 'workflows', 'nothing.reins.md'))).toEqual([]);
   });
 
+  it.skipIf(process.platform === 'win32')('9c: a saved file that starts with #! is executable, another file is not', async () => {
+    const w = await world([[turn(step('reins_save_playbook', { name: 'with-sh', text: PLAY(), files: { 'run.sh': '#!/bin/sh\necho hi\n', 'notes.txt': 'x' } }))]], { auto: true });
+    await w.say('a');
+    const folder = path.join(w.dir, 'workflows', 'with-sh.files');
+    expect(fs.statSync(path.join(folder, 'run.sh')).mode & 0o111).toBe(0o111);
+    expect(fs.statSync(path.join(folder, 'notes.txt')).mode & 0o111).toBe(0);
+  });
+
   it('10: Stop at idle stops the attached run: running and merging', async () => {
     let release = () => {};
     const gate = new Promise<void>((r) => { release = r; });

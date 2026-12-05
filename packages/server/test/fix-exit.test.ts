@@ -97,7 +97,7 @@ async function world(o: Opts = {}) {
   toyRunnerInHome(dir);
   // A rule answers every request whose user text holds has (a write rule also writes its file first), as many times as it is asked.
   const rules = (o.when ?? [PLANS, REDOES]) as Array<{ has: string; text?: string; write?: { file: string; text: string } }>;
-  const turns = Array.from({ length: 30 }, () => rules.map((r) => ({ on: r.has, text: r.text ?? 'REINS: done', ...(r.write ? { tools: [{ name: 'Write', input: { file_path: r.write.file, content: r.write.text } }] } : {}) }))).flat();
+  const turns = Array.from({ length: 30 }, () => rules.map((r) => ({ on: r.has, text: r.text ?? 'REINS: done', ...(r.write ? { tools: [{ name: 'Read', input: { file_path: r.write.file } }, { name: 'Write', input: { file_path: r.write.file, content: r.write.text } }] } : {}) }))).flat();
   const w = await bootLoop([...turns, ...Array.from({ length: 30 }, () => TURNS)], { dir, ...(o.machine ? { machine: o.machine } : {}) });
   w.store.putSetting('jobs.ceiling', { pct: 0, min: 4, max: 4 });
   return w;

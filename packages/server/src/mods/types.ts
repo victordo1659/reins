@@ -49,7 +49,7 @@ export interface EngineHost {
    */
   redactStream?: () => { push(text: string): string; end(): string };
   /** The API agent loop's settings, read on every turn (a getter works). None: the defaults. */
-  settings?: { maxCallsPerTurn: number; clearResultsAt?: number };
+  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean };
   /** Whether the provider's key is set, missing, or not needed. Never the key. None: the loop does not check before a request. */
   key?(p: ProviderManifest): KeyStatus;
   /** The wire calls this for every chunk it receives (`parseSse`'s third argument): the loop's stall timer. The loop sets it per call. */
@@ -324,6 +324,8 @@ export interface ProviderManifest extends Manifest {
   instructions?: string[];
   /** Where the model's reasoning text comes in the stream, and whether it is sent back on later assistant messages. */
   reasoning?: { field?: string; echo?: boolean };
+  /** True only where the API was probed to accept a tool loop whose older thinking blocks are gone: mid-turn clearing may then drop them. */
+  dropOldThinking?: boolean;
   /** Deep-merged into every request body, under each model's `body` and the chosen effort's `body`. */
   body?: Record<string, unknown>;
   usage?: { streamOptions?: boolean };

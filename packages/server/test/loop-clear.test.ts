@@ -128,8 +128,8 @@ describe('clearOldResults', () => {
 
 // ---- through the engine -------------------------------------------------------------------------------------------------------------------------
 const TRIGGER = 50_000;
-const make = async (wire: (typeof WIRES)[number], at: number) => {
-  const r = await rig(wire, { host: { settings: { maxCallsPerTurn: 0, clearResultsAt: at } }, manifest: { models: [{ id: 'm', context: 200_000, maxOutput: 100 }] } });
+const make = async (wire: (typeof WIRES)[number], at: number, dropOldThinking = false) => {
+  const r = await rig(wire, { host: { settings: { maxCallsPerTurn: 0, clearResultsAt: at } }, manifest: { ...(dropOldThinking ? { dropOldThinking } : {}), models: [{ id: 'm', context: 200_000, maxOutput: 100 }] } });
   rigs.push(r);
   return r;
 };
@@ -200,7 +200,7 @@ describe.each(WIRES)('the engine clears old results in a long turn (%s)', (wire)
   });
 
   it.runIf(wire === 'anthropic-messages')('W29 T: old thinking is dropped only at a cut, only from cleared rounds, the newest kept', async () => {
-    const r = await make(wire, TRIGGER);
+    const r = await make(wire, TRIGGER, true);
     const s = await r.open({ cwd: bigDir() });
     for (let i = 0; i < 25; i++) r.push({ ...READ(i), thinking: { text: `think ${i}`, signature: `sig-${i}` } });
     r.push({ text: 'ALL DONE' });
@@ -225,6 +225,19 @@ describe.each(WIRES)('the engine clears old results in a long turn (%s)', (wire)
     expect(last).toEqual(Array.from({ length: last.length }, (_, i) => `sig-${25 - last.length + i}`));
     // the call and result of a round whose thinking went are still there
     expect(JSON.stringify(reqs.at(-1)!.messages)).toContain('c0');
+  });
+
+  // The same wire under a provider that did not set dropOldThinking (a MiniMax-like one): results are cleared, no thinking block is touched.
+  it.runIf(wire === 'anthropic-messages')('W29 FX: without the provider flag no thinking is dropped, whatever the wire', async () => {
+    const r = await make(wire, TRIGGER);
+    const s = await r.open({ cwd: bigDir() });
+    for (let i = 0; i < 25; i++) r.push({ ...READ(i), thinking: { text: `think ${i}`, signature: `sig-${i}` } });
+    r.push({ text: 'ALL DONE' });
+    await s.turn('QUESTION ONE');
+    const last = r.fake.requests.at(-1)!.body as any;
+    expect(JSON.stringify(last.messages)).toContain('cleared by Reins');
+    const sigs: string[] = last.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content.filter((c: any) => c.type === 'thinking').map((c: any) => c.signature) : []));
+    expect(sigs).toEqual(Array.from({ length: 25 }, (_, i) => `sig-${i}`));
   });
 
   it('a trigger of 0 is off: nothing is cleared', async () => {

@@ -4,33 +4,41 @@ const WRITE_WORDS = 'Blocked by Reins: do not write file content through the she
 const EDIT_WORDS = 'Blocked by Reins: do not edit a file in place through the shell. Use Edit to change part of a file.';
 const NOWHERE = /^(\/dev\/null|nul|\$null)$/i;
 const WRAPPERS = new Set(['sudo', 'xargs', 'time', 'env', 'nice', 'command', 'exec', 'nohup']);
+// A Windows path (`C:\tools\node\bin`), a `~\` path or a UNC path: its `\n` is a folder name, not a line break.
+const WIN_PATH = /(?:[A-Za-z]:|~)(?:\\[^\s\\'"]*)+|\\\\[^\s'"]+/g;
 
 interface Seg {
   words: string[];
   /** Files its stdout goes to (`>`, `>>`; not stderr, not a duplicated stream, not the null device). */
   out: string[];
   text: string;
+  /** The pipeline it is in: segments joined by a single `|` share one number. */
+  pipe: number;
 }
 
+/** Whether a word of echo or printf holds a line break in its middle. One break at its very end is the last line's own (`printf '%s\n' x`). */
+const breaksInside = (w: string): boolean => /\n|\\n/.test(w.replace(WIN_PATH, '').replace(/(\\n|\n)$/, ''));
+
 /** The command with every heredoc body cut out, so text inside a heredoc is never read as a command. */
-function withoutBodies(cmd: string): string {
+function withoutBodies(command: string): string {
   const keep: string[] = [];
-  let end: string | undefined;
-  for (const line of cmd.split('\n')) {
-    if (end !== undefined) {
-      if (line.trim() === end) end = undefined;
+  let tag: string | undefined;
+  for (const line of command.split('\n')) {
+    if (tag !== undefined) {
+      if (line.trim() === tag) tag = undefined;
       continue;
     }
     keep.push(line);
     const m = /(?<!<)<<-?\s*(['"]?)([\w.-]+)\1/.exec(line);
-    if (m) end = m[2];
+    if (m) tag = m[2];
   }
   return keep.join('\n');
 }
 
 /** Splits at unquoted `&&`, `||`, `;`, `|`, `&` and line ends; reads words and stdout redirects outside quotes. */
-function segments(cmd: string): Seg[] {
+function segments(command: string): Seg[] {
   const segs: Seg[] = [];
+  let pipe = 0;
   let words: string[] = [];
   let out: string[] = [];
   let cur = '';
@@ -47,35 +55,38 @@ function segments(cmd: string): Seg[] {
     cur = '';
     has = false;
   };
-  const split = (at: number) => {
+  // `joins`: a single `|` ended it, so the next segment is in the same pipeline.
+  const split = (at: number, joins = false) => {
     flush();
-    if (words.length || out.length) segs.push({ words, out, text: cmd.slice(start, at) });
+    if (words.length || out.length) segs.push({ words, out, text: command.slice(start, at), pipe });
+    if (!joins) pipe++;
     words = [];
     out = [];
     start = at + 1;
   };
-  for (let i = 0; i < cmd.length; i++) {
-    const c = cmd[i]!;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
     if (q) {
       if (c === q) q = '';
-      else if (c === '\\' && q === '"' && i + 1 < cmd.length) cur += c + cmd[++i];
+      else if (c === '\\' && q === '"' && i + 1 < command.length) cur += c + command[++i];
       else cur += c;
       continue;
     }
     if (c === "'" || c === '"') {
       q = c;
       has = true;
-    } else if (c === '\\' && i + 1 < cmd.length) {
-      cur += c + cmd[++i];
+    } else if (c === '\\' && i + 1 < command.length) {
+      cur += c + command[++i];
       has = true;
     } else if (c === ' ' || c === '\t' || c === '\r') flush();
     else if (c === '\n' || c === ';' || c === '|') {
-      if (c === '|' && cmd[i + 1] === '|') i++;
+      const joins = c === '|' && command[i + 1] !== '|';
+      if (c === '|' && !joins) i++;
+      split(i, joins);
+    } else if (c === '&' && command[i + 1] !== '>') {
+      if (command[i + 1] === '&') i++;
       split(i);
-    } else if (c === '&' && cmd[i + 1] !== '>') {
-      if (cmd[i + 1] === '&') i++;
-      split(i);
-    } else if (c === '>' || (c === '&' && cmd[i + 1] === '>')) {
+    } else if (c === '>' || (c === '&' && command[i + 1] === '>')) {
       // An fd number just before (2>) belongs to the redirect; `&>` sends both streams, which is a program's output.
       const fd = c === '&' ? '' : has && /^\d+$/.test(cur) ? cur : undefined;
       if (c === '&') i++;
@@ -83,8 +94,8 @@ function segments(cmd: string): Seg[] {
         cur = '';
         has = false;
       } else flush();
-      if (cmd[i + 1] === '>') i++;
-      const dup = cmd[i + 1] === '&';
+      if (command[i + 1] === '>') i++;
+      const dup = command[i + 1] === '&';
       if (dup) i++;
       redir = { skip: dup || (fd !== undefined && fd !== '' && fd !== '1') };
     } else {
@@ -92,7 +103,7 @@ function segments(cmd: string): Seg[] {
       has = true;
     }
   }
-  split(cmd.length);
+  split(command.length);
   return segs;
 }
 
@@ -128,16 +139,17 @@ export function fileWriteWords(command: string): string | undefined {
   }
   const segs = segments(withoutBodies(command));
   const heredoc = (s: Seg) => /(?<!<)<<(?!<)/.test(s.text);
-  const catHeredoc = segs.some((s) => heredoc(s) && programAt(s.words).some((i) => nameOf(s.words[i]!) === 'cat'));
+  // A `cat <<EOF` feeds only the pipeline it is in: a later `tee file` on another line is the user's own pipeline.
+  const catPipes = new Set(segs.filter((s) => heredoc(s) && programAt(s.words).some((i) => nameOf(s.words[i]!) === 'cat')).map((s) => s.pipe));
   for (const s of segs) {
     for (const i of programAt(s.words)) {
       const prog = nameOf(s.words[i]!);
       const rest = s.words.slice(i + 1);
       if (prog === 'sed' && rest.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith('--in-place'))) return EDIT_WORDS;
       if (prog === 'perl' && rest.some((w) => /^-[a-zA-Z]*i(\.\S*)?$/.test(w))) return EDIT_WORDS;
-      if ((prog === 'echo' || prog === 'printf') && s.out.length && rest.some((w) => w.includes('\n') || w.includes('\\n'))) return WRITE_WORDS;
+      if ((prog === 'echo' || prog === 'printf') && s.out.length && rest.some(breaksInside)) return WRITE_WORDS;
       if (prog === 'cat' && s.out.length && heredoc(s)) return WRITE_WORDS;
-      if (prog === 'tee' && (catHeredoc || heredoc(s)) && rest.some((w) => !w.startsWith('-') && !NOWHERE.test(w))) return WRITE_WORDS;
+      if (prog === 'tee' && (catPipes.has(s.pipe) || heredoc(s)) && rest.some((w) => !w.startsWith('-') && !NOWHERE.test(w))) return WRITE_WORDS;
     }
   }
   return undefined;

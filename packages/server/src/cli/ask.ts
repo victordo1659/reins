@@ -51,11 +51,11 @@ export const command: CliCommand = {
       return 1;
     }
     const named: Record<string, string> = {};
-    for (const k of ['engine', 'model', 'effort'] as const) {
-      const v = c.flags[k];
+    const { engine, model, effort } = c.flags;
+    for (const [k, v] of Object.entries({ engine, model, effort })) {
       if (v === undefined) continue;
       if (typeof v !== 'string' || !v.trim()) {
-        c.err(`--${k} needs a value, like --${k} ${k === 'effort' ? 'medium' : k === 'model' ? 'claude-sonnet-5-5' : 'claude-sub'}.`);
+        c.err(`--${k} needs a value.`);
         return 1;
       }
       named[k] = v.trim();

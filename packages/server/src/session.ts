@@ -58,7 +58,7 @@ export type MakeEngine = (o: {
   onApprove: (r: ToolRequest) => Promise<Decision>;
   onLive: (e: EngineEvent) => void;
   /** The API agent loop's settings, read live (a getter); none = the defaults. */
-  settings?: { maxCallsPerTurn: number; clearResultsAt?: number };
+  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean };
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
@@ -989,13 +989,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const compactCall = (s: EngineSession) => s.compact!();
   const givenPlaybooks = new Set<string>();
   // A playbook's saved files are shown as a copy in the tmp dir (outside every Reins home and the project, so the shell does not refuse the path). One copy per playbook per chat, made when the files are first shown.
-  const workDir = path.join(os.tmpdir(), 'reins-playbooks', id);
+  // The dir is private to this chat and user (mkdtemp makes it 0700 with a name nobody can guess or pre-create), made on the first copy and removed on close.
+  let workDir: string | undefined;
   const workCopies = new Map<string, string[]>();
   const withWork = (list: Array<Playbook & { path: string }>) => list.map((p) => !p.files?.length ? p : {
     ...p,
     get files() {
       let c = workCopies.get(p.id);
-      if (!c) workCopies.set(p.id, c = (() => { try { return copyFilesTo(p.path, path.join(workDir, p.id)); } catch { return []; } })());   // a failed copy shows no files, never a path the shell refuses
+      if (!c) workCopies.set(p.id, c = (() => { try { return copyFilesTo(p.path, path.join(workDir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'reins-playbooks-')), p.id)); } catch { return []; } })());   // a failed copy shows no files, never a path the shell refuses
       return c;
     },
   });
@@ -1982,7 +1983,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         for (const [rel, body] of fc.files) {
           const to = path.join(folder, ...rel.split('/'));
           fs.mkdirSync(path.dirname(to), { recursive: true });
-          fs.writeFileSync(to, body);
+          // A script with a shebang is meant to be run directly (./run.sh): keep it executable. Windows has no such bit.
+          fs.writeFileSync(to, body, body.startsWith('#!') && process.platform !== 'win32' ? { mode: 0o755 } : {});
         }
       } catch {
         fs.rmSync(folder, { recursive: true, force: true });
@@ -2121,7 +2123,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     deps.memory?.release();
     void deps.mcp?.release(cwd);
     workCopies.clear();
-    fs.rmSync(workDir, { recursive: true, force: true });
+    if (workDir) fs.rmSync(workDir, { recursive: true, force: true });
   }
   const close = () => (closingP ??= endSession().finally(() => { closingP = undefined; }));
 

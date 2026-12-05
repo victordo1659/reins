@@ -14,8 +14,8 @@ if (!git && process.env.REINS_REQUIRE_REAL === '1') throw new Error('git is requ
 
 const JOB = 'A\r\nB job\r\n';   // CRLF on purpose: a restore must not touch line ends
 const ORIGINAL = Buffer.from('original\r\nline two\r\n');
-// the job: the model writes two files, one new, one over the original
-const TURN: LoopTurn = { tools: [{ name: 'Write', input: { file_path: 'a.txt', content: JOB } }, { name: 'Write', input: { file_path: 'b.txt', content: 'new file\n' } }], text: 'done' };
+// the job: the model reads the original (W29: Write refuses an unread file), then writes two files, one new, one over the original
+const TURN: LoopTurn = { tools: [{ name: 'Read', input: { file_path: 'a.txt' } }, { name: 'Write', input: { file_path: 'a.txt', content: JOB } }, { name: 'Write', input: { file_path: 'b.txt', content: 'new file\n' } }], text: 'done' };
 const T = 120_000;
 
 describe.skipIf(!git)('W5 real: a job, its restore point, Restore and Undo restore (spec 13.2)', () => {

@@ -2,12 +2,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Policy } from '@reins/core';
 import { confine } from '../src/loop/paths.js';
 import { checkInput, findTool, offered, toolSpecs, type ToolCtx, type ToolOut } from '../src/loop/tools.js';
 import { fileWriteWords } from '../src/loop/shell-guard.js';
 import { systemPrompt } from '../src/loop/system.js';
+import { SETTINGS } from '../src/settings.js';
 import { WIRES, rig, toolResults, type Rig } from './loop-harness.js';
 
 const WRITE_MODE: Policy = { mode: 'write', guards: [], allowShell: true };
@@ -114,6 +115,38 @@ describe('3. Edit loose fallback', () => {
     expect((await edit({ old_string: 'a\nb', new_string: 'c\nd' })).text).toContain('matched loosely');
     expect(fs.readFileSync(path.join(cwd, 'f.ts'), 'utf8')).toBe('  c\r\n  d\r\n');
   });
+
+  const refusedLoose = async (file: string, text: string, input: Record<string, unknown>) => {
+    put(file, text);
+    const out = await run('Edit', { file_path: file, ...input });
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain('was not found');
+    expect(fs.readFileSync(path.join(cwd, file), 'utf8')).toBe(text);
+  };
+
+  it('uneven nesting (YAML): lines that differ by different amounts are refused, not shifted', async () => {
+    await refusedLoose('f.yml', 'a:\n  b: 1\nc: 2\n', { old_string: '  b: 1\n  c: 2', new_string: '  b: 2\n  c: 3' });
+  });
+
+  it('tabs against spaces (Makefile): refused, the tab is never replaced by spaces', async () => {
+    await refusedLoose('Makefile', 'all:\n\tgcc -o a a.c\n', { old_string: '    gcc -o a a.c', new_string: '    gcc -o b a.c' });
+  });
+
+  it('a tab-indented file: the same tab shift on every line is taken and stays tabs; spaces in old_string against tabs are refused', async () => {
+    put('f.py', 'def f():\n\tif x:\n\t\tgo()\n');
+    const ok = await edit({ file_path: 'f.py', old_string: 'if x:\n\tgo()', new_string: 'if y:\n\tstop()' });
+    expect(ok.isError).toBeUndefined();
+    expect(ok.text).toContain('read the changed lines');
+    expect(fs.readFileSync(path.join(cwd, 'f.py'), 'utf8')).toBe('def f():\n\tif y:\n\t\tstop()\n');
+    await refusedLoose('g.py', 'def f():\n\tif x:\n\t\tgo()\n', { old_string: '    if x:\n        go()', new_string: '    if y:\n        stop()' });
+  });
+
+  it('an old_string that ends with a line break adds no blank line', async () => {
+    put('f.ts', '  a();\n  b();\n');
+    const out = await edit({ old_string: '    a();\n', new_string: '    c();\n' });
+    expect(out.text).toContain('matched loosely');
+    expect(fs.readFileSync(path.join(cwd, 'f.ts'), 'utf8')).toBe('  c();\n  b();\n');
+  });
 });
 
 describe('4. Grep paging and path globs', () => {
@@ -146,13 +179,11 @@ describe('5. Glob is newest first', () => {
 });
 
 describe('6. TodoWrite', () => {
-  it('replaces the list, returns it, and keeps it in the context', async () => {
-    const ctx = ctxOf({ todos: { items: [] } });
-    const first = await run('TodoWrite', { todos: [{ content: 'read', status: 'completed' }, { content: 'fix', status: 'in_progress' }] }, ctx);
+  it('echoes the whole list back, and the empty list says so', async () => {
+    const first = await run('TodoWrite', { todos: [{ content: 'read', status: 'completed' }, { content: 'fix', status: 'in_progress' }] });
     expect(first.text).toBe('Task list:\n1. [x] read\n2. [~] fix');
-    await run('TodoWrite', { todos: [{ content: 'ship', status: 'pending' }] }, ctx);
-    expect(ctx.todos!.items).toEqual([{ content: 'ship', status: 'pending' }]);
-    expect((await run('TodoWrite', { todos: [] }, ctx)).text).toBe('Task list is empty.');
+    expect((await run('TodoWrite', { todos: [{ content: 'ship', status: 'pending' }] })).text).toBe('Task list:\n1. [ ] ship');
+    expect((await run('TodoWrite', { todos: [] })).text).toBe('Task list is empty.');
   });
 
   it('rejects a wrong status or a missing field before it runs', () => {
@@ -211,6 +242,34 @@ describe('7. read before write', () => {
     expect(out.text).toContain('changed since you read it. Read it first');
     await run('Read', { file_path: 'old.txt' }, ctx);
     expect((await run('Edit', { file_path: 'old.txt', old_string: 'changed', new_string: 'x' }, ctx)).isError).toBeUndefined();
+  });
+
+  it('a file time that a float stat rounds up to the next millisecond is the same time for Read, Edit and Write', async () => {
+    const ctx = ctxOf(reads());
+    put('odd.txt', 'one\n');
+    // A sub-millisecond part above .9998 (about 1 file in 5,000) comes out one ms high from a float stat and exact from a bigint one. Some file
+    // systems cannot hold such a time, so the float answer is made here: the plain stat reads one ms high, the bigint stat is the real one.
+    const real = fs.lstatSync;
+    const spy = vi.spyOn(fs, 'lstatSync').mockImplementation(((p: fs.PathLike, o?: fs.StatSyncOptions) => {
+      const st = real(p, o as never) as fs.Stats;
+      return o?.bigint ? st : new Proxy(st, { get: (t, k) => (k === 'mtimeMs' ? t.mtimeMs + 1 : Reflect.get(t, k)) });
+    }) as typeof fs.lstatSync);
+    try {
+      await run('Read', { file_path: 'odd.txt' }, ctx);
+      expect((await run('Edit', { file_path: 'odd.txt', old_string: 'one', new_string: 'two' }, ctx)).isError).toBeUndefined();
+      expect((await run('Edit', { file_path: 'odd.txt', old_string: 'two', new_string: 'three' }, ctx)).isError).toBeUndefined();
+      expect((await run('Write', { file_path: 'odd.txt', content: 'four\n' }, ctx)).isError).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a file Read refuses (binary, too big) still counts as read, so Write can replace it', async () => {
+    const ctx = ctxOf(reads());
+    fs.writeFileSync(path.join(cwd, 'u16.txt'), Buffer.from('﻿hi\r\n', 'utf16le'));
+    expect((await run('Write', { file_path: 'u16.txt', content: 'x' }, ctx)).text).toContain('Read it first');
+    expect((await run('Read', { file_path: 'u16.txt' }, ctx)).text).toContain('looks like a binary file');
+    expect((await run('Write', { file_path: 'u16.txt', content: 'x' }, ctx)).isError).toBeUndefined();
   });
 
   it('a host with no map is not held to the rule', async () => {
@@ -291,7 +350,6 @@ describe('8. shell guard', () => {
     'echo "line one\nline two" > f.txt',
     'echo -e "a\\nb" >> f.txt',
     "printf 'a\\nb\\n' > f.txt",
-    "printf '%s\\n' one two > f.txt",
     "@'\ntext\nmore\n'@ | Set-Content f.txt",
     '@"\ntext\n"@ | Out-File f.txt',
     "@'\nx\n'@ > f.txt",
@@ -337,6 +395,13 @@ describe('8. shell guard', () => {
     'Get-ChildItem | Out-File list.txt',
     'Set-Content f.txt "one line"',
     '@\'\ntext\n\'@ | Write-Output',
+    // the review's false positives
+    'cat <<EOF\nhi\nEOF\nnpm test | tee test.log',
+    'echo "C:\\tools\\node\\bin" >> paths.txt',
+    'echo "C:\\npm\\new" >> paths.txt',
+    'printf \'x=%s\\n\' "$v" >> "$GITHUB_OUTPUT"',
+    "printf '%s\\n' dist >> .gitignore",
+    "printf '%s\\n' one two > f.txt",
   ];
   it.each(refused)('refuses %j', (cmd) => {
     expect(fileWriteWords(cmd), cmd).toMatch(/^Blocked by Reins: .*(Write|Edit)/);
@@ -358,6 +423,39 @@ describe('8. shell guard', () => {
       expect(tool.refuse!({ command: "cat > f <<'EOF'\nx\nEOF" }, rc)).toContain('Use Write');
       expect(tool.refuse!({ command: 'make > build.log' }, rc)).toBeUndefined();
       expect(tool.refuse!({ command: `cat ${path.join(rc.home, 'secrets.json')}` }, rc)).not.toContain('Use Write');
+    }
+  });
+
+  it('the cat heredoc counts for its own pipeline only', () => {
+    expect(fileWriteWords('cat <<EOF | tee f.txt\nhi\nEOF')).toContain('Use Write');
+    expect(fileWriteWords('cat <<EOF\nhi\nEOF\nmake | tee f.txt')).toBeUndefined();
+    expect(fileWriteWords('cat <<EOF && ls | tee f.txt\nhi\nEOF')).toBeUndefined();
+  });
+
+  it('shellGuard false turns the check off on both shell tools; the Reins home refusal stays', () => {
+    const rc = { home: path.join(tmp, '.reins'), cwd, platform: process.platform };
+    for (const name of ['Bash', 'PowerShell']) {
+      const tool = findTool(name)!;
+      const sed = { command: "sed -i 's/a/b/' f.txt" };
+      expect(tool.refuse!(sed, { ...rc, shellGuard: true })).toContain('Use Edit');
+      expect(tool.refuse!(sed, rc)).toContain('Use Edit');
+      expect(tool.refuse!(sed, { ...rc, shellGuard: false })).toBeUndefined();
+      expect(tool.refuse!({ command: `cat ${path.join(rc.home, 'secrets.json')}` }, { ...rc, shellGuard: false })).toBeDefined();
+    }
+  });
+
+  it('the setting is shellWriteGuard, on by default, a boolean, and the engine passes it to the tool', async () => {
+    expect(SETTINGS.shellWriteGuard.default).toBe(true);
+    expect(SETTINGS.shellWriteGuard.valid(false)).toBe(true);
+    expect(SETTINGS.shellWriteGuard.valid('no')).toBe(false);
+    const r = await rig('openai-chat', { strictPairs: true, host: { settings: { maxCallsPerTurn: 0, shellWriteGuard: false } } });
+    try {
+      const shellName = process.platform === 'win32' ? 'PowerShell' : 'Bash';
+      r.push({ toolCalls: [{ id: 's1', name: shellName, args: JSON.stringify({ command: "sed -i 's/a/b/' nothing.txt" }) }] }, { text: 'ok' });
+      await (await r.open({ cwd, policy: () => WRITE_MODE })).turn('go');
+      expect(toolResults(r.fake.requests[1]!.body)[0]!.content).not.toContain('Use Edit');
+    } finally {
+      await r.cleanup();
     }
   });
 

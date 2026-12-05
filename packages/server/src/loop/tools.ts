@@ -38,8 +38,6 @@ export interface ToolCtx {
   now?: () => number;
   /** This chat's file reads: real path to the mtime (ms) Read saw. Write and Edit refuse an existing file that is not here or has changed. Undefined: nothing is enforced. */
   reads?: Map<string, number>;
-  /** This chat's todo list (TodoWrite replaces it). */
-  todos?: { items: Todo[] };
 }
 
 export interface Todo {
@@ -79,8 +77,8 @@ export interface Tool {
   path?: { arg: string; optional?: boolean };
   /** The tool pages its own output (offset, limit), so a long result is not sent to a file. */
   pages?: true;
-  /** A refusal that needs only the input (and where the Reins home, the cwd and the platform are). */
-  refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform }): string | undefined;
+  /** A refusal that needs only the input (and where the Reins home, the cwd and the platform are). `shellGuard` false: the shell's write check is off. */
+  refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform; shellGuard?: boolean }): string | undefined;
   /** Absent for a tool that cannot run. */
   run?(input: Record<string, unknown>, ctx: ToolCtx, t: Target): ToolOut | Promise<ToolOut>;
 }
@@ -143,9 +141,9 @@ const ms = (m: number | bigint) => Math.floor(Number(m));
 /** Why Write or Edit must wait: the file exists and this chat has not read it, or it changed since. A new file, or no map, passes. */
 const mustRead = (ctx: ToolCtx, t: Target, shown: string): string | undefined => {
   if (!ctx.reads) return undefined;
-  let st: fs.Stats;
+  let st: fs.BigIntStats;
   try {
-    st = fs.lstatSync(t.abs);
+    st = fs.lstatSync(t.abs, { bigint: true });
   } catch {
     return undefined;
   }
@@ -157,7 +155,7 @@ const mustRead = (ctx: ToolCtx, t: Target, shown: string): string | undefined =>
 /** Reins' own write counts as a read of the new content. */
 const wrote = (ctx: ToolCtx, t: Target) => {
   try {
-    ctx.reads?.set(t.abs, ms(fs.lstatSync(t.abs).mtimeMs));
+    ctx.reads?.set(t.abs, ms(fs.lstatSync(t.abs, { bigint: true }).mtimeMs));
   } catch {
     ctx.reads?.delete(t.abs);
   }
@@ -205,15 +203,16 @@ const read: Tool = {
     const buf = got.buf;
     const type = sniff(buf.subarray(0, BINARY_PEEK));
     const sendable = type.kind === 'image' || type.mime === 'application/pdf';
-    if (got.over) return fail(overWords(shown, sendable ? ', too big for Read to send.' : '. Use Grep to find what you need in it.'));
     const homed = homeGuard(ctx.home)(got.st);
     if (homed !== 'ok') return fail(homed === 'home' ? HOME_WORDS : HOME_UNKNOWN_WORDS);
+    // Recorded before any refusal below: a file Read will not show (binary, too big) must still be replaceable by Write.
+    ctx.reads?.set(t.abs, ms(got.st.mtimeMs));
+    if (got.over) return fail(overWords(shown, sendable ? ', too big for Read to send.' : '. Use Grep to find what you need in it.'));
     if (sendable && ctx.putMedia) {
       const m = await ctx.putMedia(buf, path.basename(t.abs));
       return { text: `Read ${shown}: ${m.mime}, ${sizeWords(m.size)}, not scanned for keys.`, media: [m] };
     }
     if (isBinary(buf)) return fail(`${shown} looks like a binary file, so Read does not open it.`);
-    ctx.reads?.set(t.abs, ms(got.st.mtimeMs));
     const lines = buf.toString('utf8').split('\n');
     if (lines.at(-1) === '') lines.pop();
     if (!lines.length) return ok(`${shown} is empty.`);
@@ -283,9 +282,10 @@ const count = (text: string, find: string) => {
 
 /**
  * The one place `old` matches when each line is compared without its indentation and trailing whitespace, or undefined (no place, or more than one:
- * a guess is never made). The span is whole lines; `now` is shifted by the indentation difference of the first line.
+ * a guess is never made). The span is whole lines. It is taken only when every non-blank line differs in indentation by the same text, made of one
+ * indent character (tabs and spaces never mix); `repl` is then shifted by that difference. Any other difference is refused like no match.
  */
-function looseMatch(text: string, old: string, now: string): { start: number; end: number; now: string } | undefined {
+function looseMatch(text: string, old: string, repl: string): { start: number; upto: number; text: string } | undefined {
   const want = old.split(/\r?\n/);
   if (want.at(-1) === '') want.pop();
   if (!want.some((l) => l.trim() !== '')) return undefined;
@@ -301,24 +301,39 @@ function looseMatch(text: string, old: string, now: string): { start: number; en
   if (found.length !== 1) return undefined;
   const i = found[0]!;
   const last = lines[i + want.length - 1]!;
-  const end = starts[i + want.length - 1]! + last.replace(/\r$/, '').length;
+  const upto = starts[i + want.length - 1]! + last.replace(/\r$/, '').length;
   const indent = (l: string) => /^[ \t]*/.exec(l)![0];
-  const had = indent(want[0]!);
-  const has = indent(lines[i]!);
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  const out = now.split(/\r?\n/).map((l) => {
-    if (l.trim() === '') return l;
-    if (has.length > had.length && has.endsWith(had)) return has.slice(0, has.length - had.length) + l;
-    if (had.length > has.length && had.endsWith(has)) return l.startsWith(had.slice(0, had.length - has.length)) ? l.slice(had.length - has.length) : l;
-    return l;
+  // The shift of each non-blank line: `+` text the file has more, `-` text old_string has more. Zero is `+`.
+  const shifts = new Set<string>();
+  want.forEach((w, k) => {
+    if (w.trim() === '') return;
+    const had = indent(w);
+    const has = indent(lines[i + k]!);
+    if (has.length >= had.length && has.endsWith(had)) shifts.add(`+${has.slice(0, has.length - had.length)}`);
+    else if (had.endsWith(has)) shifts.add(`-${had.slice(0, had.length - has.length)}`);
+    else shifts.add('?');
   });
-  return { start: starts[i]!, end, now: out.join(eol) };
+  const [shift] = shifts;
+  if (shifts.size !== 1 || shift === '?' || !/^[+-]( +|\t+)?$/.test(shift!)) return undefined;
+  const by = shift!.slice(1);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const body = repl.split(/\r?\n/);
+  // old_string ended with a line break, which the span leaves to the file: drop the one new_string ends with.
+  if (/\n$/.test(old) && body.at(-1) === '') body.pop();
+  const out: string[] = [];
+  for (const l of body) {
+    if (l.trim() === '') out.push(l);
+    else if (shift!.startsWith('+')) out.push(by + l);
+    else if (l.startsWith(by)) out.push(l.slice(by.length));
+    else return undefined;
+  }
+  return { start: starts[i]!, upto, text: out.join(eol) };
 }
 
 const edit: Tool = {
   name: 'Edit',
   class: 'write',
-  description: 'Replaces text in an existing file. old_string must appear exactly once unless replace_all is true. Read the file first; Edit refuses one you have not read. Read shows each line as a number, a tab, then the text: old_string is only the text after the tab, never the number. After a successful edit do not read the file again.',
+  description: 'Replaces text in an existing file. old_string must appear exactly once unless replace_all is true. Read the file first; Edit refuses one you have not read. Read shows each line as a number, a tab, then the text: old_string is only the text after the tab, never the number. After a successful edit do not read the file again, unless the result says old_string matched loosely.',
   words: 'Change the file {file_path}',
   schema: {
     type: 'object',
@@ -367,12 +382,12 @@ const edit: Tool = {
       if (n === 0 && !all) {
         const hit = looseMatch(text, old, now);
         if (hit) {
-          const next = text.slice(0, hit.start) + hit.now + text.slice(hit.end);
+          const next = text.slice(0, hit.start) + hit.text + text.slice(hit.upto);
           if (Buffer.byteLength(next) > MAX_FILE) return fail(`The result would be over ${MAX_FILE / 1024 / 1024} MB, too big to edit. Change less at once.`);
           if (ctx.holdsSecret?.(next)) return fail(KEY_IN_FILE_WORDS);
           replaceFile(t.abs, next);
           wrote(ctx, t);
-          return ok(`Edited ${shown}: replaced 1 occurrence. old_string matched loosely (whitespace and indentation differed); check the result.`);
+          return ok(`Edited ${shown}: replaced 1 occurrence. old_string matched loosely (whitespace and indentation differed); read the changed lines to check them.`);
         }
       }
       if (n === 0) return fail(`old_string was not found in ${shown}. Read the file again and copy the text exactly.`);
@@ -697,9 +712,8 @@ const todoWrite: Tool = {
     required: ['todos'],
     additionalProperties: false,
   },
-  run(input, ctx) {
+  run(input) {
     const items = input.todos as Todo[];
-    if (ctx.todos) ctx.todos.items = items.map((i) => ({ content: i.content, status: i.status }));
     const mark = { pending: '[ ]', in_progress: '[~]', completed: '[x]' };
     return ok(items.length ? `Task list:\n${items.map((i, n) => `${n + 1}. ${mark[i.status]} ${i.content}`).join('\n')}` : 'Task list is empty.');
   },
@@ -725,7 +739,7 @@ const shell = (name: string, what: string): Tool => ({
   description: `Runs a ${what} command in the project folder and returns its output. At most 30000 characters come back (the first 10000 and the last 20000). Use it to run programs, builds, tests and git. Do not use it to read, create, change or find files: use Read, Write, Edit, Glob and Grep, not cat, head, tail, sed, awk, echo or heredocs.`,
   words: 'Run a command: {command}',
   schema: shellSchema,
-  refuse: (input, c) => (namesHome(input.command as string, c) ? HOME_NAMED_WORDS : fileWriteWords(input.command as string)),
+  refuse: (input, c) => (namesHome(input.command as string, c) ? HOME_NAMED_WORDS : c.shellGuard === false ? undefined : fileWriteWords(input.command as string)),
   // Belt and braces: the engine only finds the tool this platform offers; a call that gets here for the other one is an unknown tool.
   run: (input, ctx) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number }, ctx) : fail(noTool(name, ctx.platform, true))),
 });
