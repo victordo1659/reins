@@ -20,6 +20,8 @@ Branch feat/w30-lean (on top of feat/w29-shine, MR !36). Not pushed.
 - jq rerun at 799c3b8 (Knowl off, started before 68f30e2): 90 (5850 of 6491), 32 min, $5.95, 0 helper spawns, no playbook suggestion (the big-job note fired at 20 calls, mid-job). Reins jq so far: 96, 91, 89, 90, 92, 90. CC 86 ($2.28), Hermes 96 ($10.81).
 - 68f30e2: ProgramBench runs keep Knowl on; the stores move to the agent logs before the submission is packed.
 
+- jq at 255ead2, Knowl ON: 90 (5846 of 6491), 25 min, $4.53, 0 helpers. The end-of-job playbook note fired; the agent declined ("a single reimplementation job, not a repeatable build, test and review flow"). Knowl started its store (/workspace/.knowl, moved to the logs) but the agent stored and queried nothing: 0 items, 0 knowl calls, no recall card content (empty store).
+
 ## Open
 - Helpers are now in the tool list but still unused on xsv; a task big enough to split (jq-size) is the next test.
 - `reins ask` prints no cost line when a run ends on an error (cli.ts:92 path).
