@@ -98,7 +98,7 @@ describe('a call to an agent tool', () => {
 
   it('a deny says the user\'s words and runs nothing', async () => {
     let ran = 0;
-    const { answer } = await run('reins_save_playbook', { name: 'x', text: 't' }, {
+    const { answer } = await run('reins_skill', { action: 'create', name: 'x', text: 't' }, {
       agentTools: AGENT_TOOL_SPECS,
       onApprove: async () => ({ behavior: 'deny', message: 'The user said no.' }),
       onAgentTool: async () => { ran++; return 'saved'; },

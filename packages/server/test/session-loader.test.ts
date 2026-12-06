@@ -136,12 +136,12 @@ describe('what a chat is offered', () => {
   it('only the loader goes in the tool list, the memory tool with its files, and the counts line is the only listing', async () => {
     const w = await setup({ playbooks: [{ id: 'small', path: 'x', purpose: 'Rename the widget' }] });
     await first(w);
-    expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
-    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server \(Fake\), 3 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
+    expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_skill', 'reins_find', 'reins_load', 'reins_call']);
+    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server \(Fake\), 2 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
     for (const n of ['release-notes', 'small', 'fork', 'reins_parallel', 'echo']) expect(`${w.opens[0]!.skills}${w.opens[0]!.guidance}`, n).not.toContain(n);
     const mem = await setup({ files: true });
     await first(mem);
-    expect(names(mem.opens[0]!)).toEqual(['reins_helpers', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']);
+    expect(names(mem.opens[0]!)).toEqual(['reins_helpers', 'reins_skill', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']);
   });
 
   it('a fenced task gets no loader, no counts line and no callback', async () => {
@@ -582,7 +582,7 @@ describe('the size of the first request', () => {
     const big: World = await setup({ skills: 400, servers, playbooks, turn: async () => { during = big.pool.starting(big.cwd); } });
     await first(big);
     expect(shape(big.opens[0]!) - shape(clean.opens[0]!)).toBeLessThan(2048);
-    expect(big.opens[0]!.skills).toMatch(/^Installed here: 401 skills, 13 playbooks, 8 MCP servers \(Many0, Many1, Many2, Many3, Many4, Many5, Hang, Plain\), 3 Reins tools, 1 block\./);
+    expect(big.opens[0]!.skills).toMatch(/^Installed here: 401 skills, 13 playbooks, 8 MCP servers \(Many0, Many1, Many2, Many3, Many4, Many5, Hang, Plain\), 2 Reins tools, 1 block\./);
     expect(during).toContain('Hang');
     expect(big.sent).toEqual(['go']);
   }, 60_000);

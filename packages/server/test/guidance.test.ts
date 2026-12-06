@@ -162,7 +162,7 @@ describe('the shipped guidance mod', () => {
     expect(text.indexOf('Use `reins_helpers`')).toBeLessThan(text.indexOf('`reins_parallel` is for'));
     expect(text).toContain('A helper without `files` only reads');
     expect(text).toContain('reins_run_playbook');
-    expect(text).toContain('reins_save_playbook');
+    expect(text).toContain('reins_skill');
     expect(text).toContain('reins_memory');
     expect(text).toContain('without asking');
     expect(text).toContain('forget');
@@ -220,8 +220,8 @@ describe('W15 guidance words', () => {
   it('the guidance names every always-loaded tool, the fallback when a tool is deferred', async () => {
     const m = await open();
     const text = guidanceOf(m, PROTOCOL) ?? '';
-    for (const n of ['reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']) expect(text, n).toContain(n);
-    expect(text).not.toMatch(/reins_find_playbook|reins_skill|playbooks line/);
+    for (const n of ['reins_parallel', 'reins_run_playbook', 'reins_skill', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']) expect(text, n).toContain(n);
+    expect(text).not.toMatch(/reins_find_playbook|reins_save_playbook|reins_suggest_playbook|playbooks line/);
     const knowl = read('memory-knowl/guidance.md');
     expect(knowl).toContain('knowl_query');
     expect(knowl).toContain('knowl_store');

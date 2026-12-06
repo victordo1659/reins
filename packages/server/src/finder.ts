@@ -90,7 +90,11 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
       const asPlaybook = new Set(ctx.playbooks().filter((p) => p.skill && !p.broken).map((p) => p.id));
       return ctx.skills().filter((s) => !s.userOnly && !(s.playbook && asPlaybook.has(s.name))).map((s) => ({ name: s.name, line: s.description, words: `${s.name} ${s.description}`, ...(s.triggers && { triggers: s.triggers }) }));
     },
-    load: (ctx, item, file) => ctx.readSkill(item.name, file),
+    load: async (ctx, item, file) => {
+      const text = await ctx.readSkill(item.name, file);
+      // A home skill is the one reins_skill may fix; a project skill is edited with the file tools.
+      return file === undefined && ctx.skills().find((s) => s.name === item.name)?.source === 'home' ? `${text}\n\nIf this skill turns out wrong or misses a step, fix it with reins_skill (action patch).` : text;
+    },
   },
   {
     kind: 'playbook', label: ['playbook', 'playbooks'],

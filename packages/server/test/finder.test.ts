@@ -128,8 +128,11 @@ describe('the table', () => {
 
   it('a skill load reads the skill and a file of it', async () => {
     const c = ctxOf({ skills: [skill('pdf', 'x')] });
-    expect((await loadItem(c, 'skill:pdf')).text).toBe('[skill pdf]');
+    expect((await loadItem(c, 'skill:pdf')).text).toBe('[skill pdf]\n\nIf this skill turns out wrong or misses a step, fix it with reins_skill (action patch).');
     expect((await loadItem(c, 'skill:pdf', 'a/b.md')).text).toBe('[skill pdf] file a/b.md');
+    // a project skill is edited with the file tools: no reins_skill line
+    const p = ctxOf({ skills: [{ ...skill('pdf', 'x'), source: 'project' }] });
+    expect((await loadItem(p, 'skill:pdf')).text).toBe('[skill pdf]');
   });
 
   it('a playbook load gives purpose, needs, budget, steps and the run words', async () => {
@@ -399,7 +402,7 @@ describe('resolve and pin', () => {
     const by = (id: string) => items(c).find((i) => i.id === id)!;
     expect(await pinOf(c, by('mcp:mcp__fake__echo'))).toEqual({ spec: { name: 'mcp__fake__echo', description: 'Echo the text.', schema: { type: 'object', properties: {} } } });
     expect(await pinOf(c, by('tool:reins_parallel'))).toEqual({ spec: spec('reins_parallel', 'Run pieces.') });
-    expect(await pinOf(c, by('skill:pdf'))).toEqual({ text: '[skill pdf]' });
+    expect(await pinOf(c, by('skill:pdf'))).toEqual({ text: expect.stringMatching(/^\[skill pdf\]\n\nIf this skill turns out wrong/) });
     expect(await pinOf(c, by('block:fork'))).toEqual({ text: 'Fork: Run branches.' });
   });
 

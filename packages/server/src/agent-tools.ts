@@ -1,4 +1,4 @@
-// The pure checks and words of the agent's tools (the loader, reins_parallel, reins_run_playbook, reins_save_playbook, reins_suggest_playbook, reins_memory). The calls live in `session.ts`.
+// The pure checks and words of the agent's tools (the loader, reins_parallel, reins_run_playbook, reins_skill, reins_memory). The calls live in `session.ts`.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentToolSpec } from '@reins/core';
@@ -33,7 +33,6 @@ export const SPEND_UNKNOWN_WORDS = no('this chat\'s spending so far is not known
 export const unknownPlaybookWords = (name: string) => `There is no playbook "${name}". Find one with reins_find, kind playbook.`;
 export const NEEDS_CHECK_WORDS = 'This playbook needs a test command, and none was found here.';
 export const notSavedWords = (why: string) => `Not saved: ${why}${why.endsWith('.') ? '' : '.'}`;
-export const NAME_TAKEN_WORDS = 'A playbook with that name already exists.';
 
 /** What a playbook may keep next to it: files, bytes per file, bytes in all. */
 export const FILES_MAX = 30;
@@ -85,14 +84,18 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
     schema: closed({ name: { type: 'string', description: 'The playbook id.' }, task: { type: 'string', description: 'What the playbook should work on.' } }, ['name']),
   },
   {
-    name: 'reins_save_playbook',
-    words: 'Save a playbook named {name}.',
-    description: 'Save a playbook for next time. Call it only after the user said yes. Find the blocks a playbook can use with reins_find, kind block. Save the code you wrote for the job (scripts, templates, data) in `files`, not only the steps: next time the agent runs that code instead of writing it again, which is much faster and cheaper. Say in the text which file to run and how.',
+    name: 'reins_skill',
+    words: 'Save to the skill {name} ({action}).',
+    description: 'Save know-how as a skill so later chats and other agents can use it. create: a new skill (name, description, text is the SKILL.md body). patch: fix a skill in place (old_text is a unique part of the file, text replaces it; file for another file of the skill). file: add or replace a file under references/, templates/, scripts/ or assets/. playbook: save a large job whose steps fit the blocks as a skill Reins can also run (text is the steps in plain Markdown, files the scripts you wrote). Save only what lasts: a method that worked, a pitfall and its fix. When a skill you loaded was wrong or missed a step, patch it. No secrets.',
     schema: closed({
-      name: { type: 'string', description: 'The playbook name.' },
-      text: { type: 'string', description: 'How to do this kind of job next time, in plain Markdown: the steps, files, commands and checks. Its first line says what the playbook is for. Reins turns it into a playbook; a whole .reins.md file is used as it is.' },
-      files: { type: 'object', additionalProperties: { type: 'string' }, description: `Optional. Files the job needs, as relative path (like "scripts/run.py") to the file's text. Saved next to the playbook; the agent is told their full paths on reuse. Up to ${FILES_MAX} files, ${FILE_BYTES / 1000} KB each, ${FILES_BYTES / 1000} KB in all. No secrets.` },
-    }, ['name', 'text']),
+      action: { type: 'string', enum: ['create', 'patch', 'file', 'playbook'] },
+      name: { type: 'string', description: 'Skill name, lower case with dashes.' },
+      description: { type: 'string', description: 'One line: what the skill is for.' },
+      text: { type: 'string', description: 'The new text.' },
+      old_text: { type: 'string', description: 'patch: a unique part of the file.' },
+      file: { type: 'string', description: 'The file in the skill folder.' },
+      files: { type: 'object', additionalProperties: { type: 'string' }, description: 'playbook: path to text, under references/, templates/, scripts/ or assets/.' },
+    }, ['action', 'name']),
   },
   {
     name: 'reins_memory',
@@ -135,17 +138,10 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
     description: 'Call a tool or run a playbook that you loaded with reins_load, by its id, with the input its schema asks for. Load it first.',
     schema: closed({ id: { type: 'string', description: 'The id you loaded.' }, input: { type: 'object', additionalProperties: true, description: 'The input for it.' } }, ['id']),
   },
-  {
-    name: 'reins_suggest_playbook',
-    readOnly: true,
-    words: 'Suggest saving this job as a playbook.',
-    description: 'Offer the user a Save card for this chat\'s job as a playbook. Call it once, as your last step, when the job was large, with several distinct steps that fit the blocks (find them with reins_find, kind block). Never for a question, a small fix, a small edit or a quick one-off change. The user decides on the card: do not ask again in words.',
-    schema: closed({ name: { type: 'string', description: 'A short name in lower case with dashes, like add-resource.' }, why: { type: 'string', description: 'One line: why this job is worth a playbook.' } }, ['name', 'why']),
-  },
 ];
 
 /** The tools a chat is sent in its tool list, whatever is installed (the loader, the memory tool and the sub-agent tool); every other spec is loadable. */
-export const FIXED_TOOLS: ReadonlySet<string> = new Set(['reins_memory', 'reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
+export const FIXED_TOOLS: ReadonlySet<string> = new Set(['reins_memory', 'reins_skill', 'reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
 
 export interface AgentTask { name: string; prompt: string; files: string[] }
 

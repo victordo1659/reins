@@ -1142,7 +1142,7 @@
     }
   },
   "playbook": {
-    "reason": "M8: the field of a parallel run task that holds the path of its playbook file (a data field of the run row and the tasks file), not a lookup of the playbook block kind. W26: the loader's item kind for saved playbooks and templates, not the playbook block",
+    "reason": "M8: the field of a parallel run task that holds the path of its playbook file (a data field of the run row and the tasks file), not a lookup of the playbook block kind. W26: the loader's item kind for saved playbooks and templates, not the playbook block. W31: the playbook action of the reins_skill tool, not the playbook block",
     "files": {
       "packages/app/src/agents.ts": [
         "name: string; project: string; branch?: string; playbook?: string; state: AgentState;",
@@ -1151,6 +1151,9 @@
       ],
       "packages/app/src/parallel.ts": [
         "tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;"
+      ],
+      "packages/server/src/agent-tools.ts": [
+        "action: { type: 'string', enum: ['create', 'patch', 'file', 'playbook'] },"
       ],
       "packages/server/src/finder.ts": [
         "kind: 'playbook', label: ['playbook', 'playbooks'],"

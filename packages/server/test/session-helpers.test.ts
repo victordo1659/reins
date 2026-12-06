@@ -215,7 +215,7 @@ describe('reins_helpers', () => {
     add('message', { role: 'user', text: 'And again.' });
     expect(await w.opens[0]!.hostNotes!(true)).toEqual([]);
     expect(note).not.toMatch(/again|comes back/);
-    expect(AGENT_TOOL_SPECS.find((t) => t.name === 'reins_suggest_playbook')!.description).not.toMatch(/comes? back/);
+    expect(AGENT_TOOL_SPECS.find((t) => t.name === 'reins_skill')!.description).not.toMatch(/comes? back/);
     expect(fs.readFileSync(path.join(__dirname, '../src/mods/guidance-claude-code/40-save.md'), 'utf8')).not.toMatch(/comes? back/);  });
 
   it('the final-answer note also asks for lasting findings in Knowl, only when Knowl is on', async () => {

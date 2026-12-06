@@ -1,4 +1,4 @@
-﻿import { randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,12 +24,13 @@ import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
-  AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesCheck, filesDirOf, filesNote, helperPrompt, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
+  AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
+  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookFor, playbookLookup, usableSkills, type Playbook,
 } from './agent-tools.js';
 import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
-import { readSkill, type Skill } from './skills.js';
+import { homeSkillDir, readSkill, type Skill } from './skills.js';
+import { saveSkill } from './skill-save.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
@@ -117,7 +118,7 @@ export interface SessionDeps {
   toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
   /** W12: whether `provider`'s model (none: its default) has a price Reins can hold a limit with. None: not priced, so the chat limit is held between replies only. */
   priced?: (provider: string, name: string | undefined) => boolean;
-  /** W13: the agent's tools (the loader, and through it reins_parallel, reins_run_playbook, reins_save_playbook): what a chat needs of the server. None: the agent has no tools and no guidance. */
+  /** W13: the agent's tools (the loader, and through it reins_parallel, reins_run_playbook, reins_skill): what a chat needs of the server. None: the agent has no tools and no guidance. */
   agentTools?: {
     /** The git project `cwd` is in, or undefined (not a git project, or one Reins will not run in). */
     repoOf(cwd: string): Promise<string | undefined>;
@@ -739,7 +740,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const block = files?.block(cwd);
     // The chat's tools (W26): the loader and the memory tool go in the tool list; the rest are loadable (`reins_find`). The counts line says what is installed, once, here,
     // in the slot the skills line had, so a memory save does not re-cache it and the tool list never changes.
-    const specs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : t.name === 'reins_suggest_playbook' ? !!tools?.suggest : !!tools));
+    const specs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : !!tools));
     const agentSpecs = specs.filter((t) => FIXED_TOOLS.has(t.name));
     loadable = specs.filter((t) => !FIXED_TOOLS.has(t.name));
     offered = new Set(agentSpecs.map((t) => t.name));
@@ -1738,7 +1739,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return costLine([...p.templates, ...p.workflows].find((x) => x.id === nameOf(input))?.usd ?? chatLeft(), spentSoFar());
   }
 
-  /** The yes for one of the agent's tools: a parallel run's fence says no; the chat's own fence (reins ask --yes) says yes, as auto-approve does (parallel tasks are always fenced, a playbook runs in this fenced chat, a save writes inside the folder); auto-approve says yes at once (no card, no question row); else one tool question. A yes is good for one call. */
+  /** The yes for one of the agent's tools: a parallel run's fence says no; the chat's own fence (reins ask --yes) says yes, as auto-approve does (parallel tasks are always fenced, a playbook runs in this fenced chat; a skill save writes only in <home>/skills, never the project); auto-approve says yes at once (no card, no question row); else one tool question. A yes is good for one call. */
   async function agentApprove(r: ToolRequest): Promise<Decision> {
     // The one unwrap (W26): the card, the cost words, the `--yes` deny and the yes all act on the tool inside reins_call. A refusal of reins_call (not found, a fixed tool) opens no card.
     const inner = unwrap(r.agent!, r.input);
@@ -1764,8 +1765,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     reins_parallel: (a) => callParallel(a),
     reins_helpers: (a) => callHelpers(a),
     reins_run_playbook: (a) => callPlaybook(a),
-    reins_save_playbook: (a) => callSave(a),
-    reins_suggest_playbook: (a) => callSuggest(a),
   };
 
   /** The agent's tool call. It runs only after a yes for that tool, and uses the yes up. Every refusal is plain words the agent reads and falls back on. */
@@ -1775,6 +1774,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const { name, input: args } = un ?? { name: outer, input: outerArgs };
     if (!approved.delete(name)) return NOT_APPROVED_WORDS;
     if (name === 'reins_memory') return callMemory(args);   // before the busy check: a playbook run holding the chat does not refuse it
+    if (name === 'reins_skill' && deps.agentTools) return callSkill(args);   // same: a step's skill that turns out wrong is fixed in the run where it fails
     if (hosted.has(name)) return callBackend(name, args);   // the memory backend's tool: same, it never touches the chat
     const mcp = mcpItem(name);
     if (mcp) {   // an MCP server's tool: same, before the busy check. A call implies the load: it waits for a starting server (a Stop ends it) and marks the item loaded.
@@ -1913,19 +1913,33 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return name === 'reins_find' ? await find(ctx, text('query') ?? '', text('kind')) : (await loadItem(ctx, text('id') ?? '', text('file'))).text;
   }
 
-  /** reins_suggest_playbook: once per chat, a draft of this chat's job through the user's own Save path; its row is the Accept / No card. */
-  async function callSuggest(a: Record<string, unknown>): Promise<string> {
-    const make = deps.agentTools?.suggest;
-    if (!make) return 'Reins cannot suggest a playbook here.';
-    const rows = store.readLog(id);
-    if (rows.some((r) => r.type === 'draft')) return 'A playbook was already suggested in this chat.';
-    // fromChat keeps the messages before `upTo`: one past the last row, so a message that is the newest row is in.
-    const made = await make(cwd, id, (rows.at(-1)?.seq ?? 0) + 1, typeof a.name === 'string' ? a.name : undefined);
-    if ('error' in made) return `Not suggested: ${made.error}`;
-    log('draft', { id: made.id, what: 'workflow', title: made.title, by: 'agent' });
-    return 'Suggested: the user sees a Save card for it. Do not ask again in words.';
+  /**
+   * reins_skill: one save into `<home>/skills` (`skill-save.ts`), then one `note` row. The row carries what the app needs to show and undo it:
+   * `skill`, `action`, `file` (the one changed; SKILL.md for create), `dir` (the skill folder), and for a patch or an overwritten file `backup` (a copy of the old bytes in `<home>/skill-undo`). No `backup` on a created skill or file: undo removes it.
+   */
+  function callSkill(args: unknown): string {
+    const a = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
+    const taken = [...deps.agentTools!.workflows(cwd), ...deps.agentTools!.templates()].map((p) => p.id);
+    const name = typeof a.name === 'string' ? a.name : '';
+    const file = a.action === 'patch' ? (typeof a.file === 'string' ? a.file : 'SKILL.md') : a.action === 'file' && typeof a.file === 'string' ? a.file : 'SKILL.md';
+    const folder = homeSkillDir(dir, name);
+    const target = folder && (a.action === 'patch' || a.action === 'file') ? path.join(folder, ...file.split('/')) : undefined;
+    let before: Buffer | undefined;
+    try { before = target && fs.lstatSync(target).isFile() ? fs.readFileSync(target) : undefined; } catch { /* a new file */ }
+    const r = saveSkill(args, { home: dir, skills: deps.agentTools!.skills?.(cwd) ?? [], playbookNames: taken, has: (s) => !!deps.redactor?.has(s) });
+    if ('refused' in r) return r.refused;
+    const row: Record<string, unknown> = { text: `Saved the skill ${r.name} (${r.action}).`, skill: r.name, action: r.action, file, dir: path.join(dir, 'skills', r.name) };
+    if (before) {
+      try {
+        const backup = path.join(dir, 'skill-undo', r.name, `${Date.now()}-${file.replace(/\//g, '__')}`);
+        fs.mkdirSync(path.dirname(backup), { recursive: true });
+        fs.writeFileSync(backup, before);
+        row.backup = backup;
+      } catch { /* the save is done; the row then has no undo */ }
+    }
+    log('note', row);
+    return r.saved;
   }
-
   /** A backend tool of `hostConfig`: through the memory backend's own client; a Stop aborts the wait like any memory wait. */
   async function callBackend(name: string, args: unknown): Promise<string> {
     const ac = new AbortController();
@@ -2051,36 +2065,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       after = x.work;
     }
     return `The playbook "${label}" starts when you end this turn.${filesNote(found.entry.files)}${found.entry.files?.length ? '\n\n' : ' '}End your turn now with one line for the user.`;
-  }
-
-  function callSave(a: Record<string, unknown>): string {
-    const name = typeof a.name === 'string' ? a.name : '';
-    const text = playbookFile(name, typeof a.text === 'string' ? a.text : '');
-    const refused = saveCheck(name, text, { has: (s) => !!deps.redactor?.has(s) }).refused;
-    if (refused) return refused;
-    const fc = filesCheck(a.files, { has: (s) => !!deps.redactor?.has(s) });
-    if ('refused' in fc) return fc.refused;
-    const file = path.join(dir, 'workflows', `${name}.reins.md`);
-    const w = deps.agentTools!.writeWorkflow(cwd, file, text);
-    if (w.status === 409) return NAME_TAKEN_WORDS;
-    if (w.status !== 200) return notSavedWords((w.body as { error?: string }).error ?? 'Reins could not write the file');
-    if (fc.files.length) {
-      const folder = filesDirOf(file);
-      try {
-        fs.rmSync(folder, { recursive: true, force: true }); // a leftover of a deleted playbook of this name
-        for (const [rel, body] of fc.files) {
-          const to = path.join(folder, ...rel.split('/'));
-          fs.mkdirSync(path.dirname(to), { recursive: true });
-          // A script with a shebang is meant to be run directly (./run.sh): keep it executable. Windows has no such bit.
-          fs.writeFileSync(to, body, body.startsWith('#!') && process.platform !== 'win32' ? { mode: 0o755 } : {});
-        }
-      } catch {
-        fs.rmSync(folder, { recursive: true, force: true });
-        fs.rmSync(file, { force: true });
-        return notSavedWords('Reins could not write the files');
-      }
-    }
-    return `Saved as "${name}"${fc.files.length ? ` with ${fc.files.length} file${fc.files.length === 1 ? '' : 's'} in ${filesDirOf(file)}` : ''}. Run it next time with reins_run_playbook.`;
   }
 
   /** The run the chat's newest note names, while it has not ended (merging and gating count): what Stop reaches. */

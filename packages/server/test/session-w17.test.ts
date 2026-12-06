@@ -76,9 +76,9 @@ const names = (o: OpenOptions) => (o.agentTools ?? []).map((t) => t.name);
 
 describe('which agent tools a chat is offered', () => {
   it('the loader comes with deps.agentTools, reins_memory only with the memory files', async () => {
-    expect(names((await setup({ agentTools: true })).opens[0]!)).toEqual(['reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
+    expect(names((await setup({ agentTools: true })).opens[0]!)).toEqual(['reins_helpers', 'reins_skill', 'reins_find', 'reins_load', 'reins_call']);
     expect(names((await setup({ files: true })).opens[0]!)).toEqual(['reins_memory']);
-    expect(names((await setup({ agentTools: true, files: true })).opens[0]!)).toEqual(['reins_helpers', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']);
+    expect(names((await setup({ agentTools: true, files: true })).opens[0]!)).toEqual(['reins_helpers', 'reins_skill', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']);
     const none = (await setup()).opens[0]!;
     expect(none.agentTools).toBeUndefined();
     expect(none.onAgentTool).toBeUndefined();
