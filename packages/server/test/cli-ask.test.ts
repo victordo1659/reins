@@ -348,4 +348,25 @@ describe('the terminal asker with no terminal', () => {
     expect((await watch(host, c, ['s1'], { since: 0 })).last).toBe('turn_failed');
     expect(said.out).toContain('Stopped at this chat\'s $2.00 limit.');
   });
+
+  it('a run that spent and then failed says "Cost so far"; a clean end says "Cost:"', async () => {
+    const failed = quiet(false);
+    await watch(stub([{ type: 'turn_ended', data: { text: '', cost: 0.0123 } }, { type: 'turn_failed', data: { error: 'boom' } }, idle]).host, failed.c, ['s1'], { since: 0 });
+    expect(failed.said.out).toContain('Cost so far: $0.0123');
+    const clean = quiet(false);
+    await watch(stub([{ type: 'turn_ended', data: { text: 'ok', cost: 0.0123 } }, idle]).host, clean.c, ['s1'], { since: 0 });
+    expect(clean.said.out).toContain('Cost: $0.0123');
+    expect(clean.said.out).not.toContain('so far');
+  });
+
+  it('an end by abort (Ctrl-C, or ask failing with an error) prints the cost so far', async () => {
+    const stop = new AbortController();
+    const { c, said } = quiet(false);
+    const { host } = stub([{ type: 'turn_ended', data: { text: '', cost: 0.5 } }]);
+    const watching = watch(host, c, ['s1'], { since: 0, signal: stop.signal });
+    await new Promise((r) => setTimeout(r, 20));
+    stop.abort();
+    expect((await watching).last).toBe('stopped');
+    expect(said.out).toContain('Cost so far: $0.5000');
+  });
 });

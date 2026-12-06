@@ -128,6 +128,12 @@ describe('clearOldResults', () => {
     expect(clearPoint(0, 100_000)).toBe(0);
     expect(clearPoint(50_000, 100_000)).toBe(50_000);
     expect(clearPoint(150_000, 200_000)).toBe(150_000);
+    // the request's max output also has to fit: window - max output - 2,000 margin
+    expect(clearPoint(150_000, 200_000, 64_000)).toBe(134_000);
+    expect(clearPoint(150_000, 1_000_000, 64_000)).toBe(150_000);
+    expect(clearPoint(150_000, 200_000, undefined)).toBe(150_000);
+    expect(clearPoint(0, 200_000, 64_000)).toBe(0);
+    expect(clearPoint(150_000, 100_000, 100_000)).toBe(75_000);   // a max output as big as the window leaves no room: that rule is skipped
   });
 
   it('W30 2: the protected newest results scale with the trigger: 9.6k tokens at 48k, 30k at 150k', () => {

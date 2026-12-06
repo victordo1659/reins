@@ -35,8 +35,14 @@ export const tailBudget = (windowTokens?: number): number =>
 
 /** The clear trigger never passes this share of the window (a window that is not known leaves the setting). 0 stays off. */
 export const CLEAR_WINDOW_SHARE = 0.75;
-export const clearPoint = (setting: number, windowTokens?: number): number =>
-  setting > 0 && windowTokens !== undefined && Number.isFinite(windowTokens) && windowTokens > 0 ? Math.min(setting, Math.floor(windowTokens * CLEAR_WINDOW_SHARE)) : setting;
+/** Some providers refuse a request when input plus max output passes the window: the trigger also keeps this many tokens of margin beyond the max output. */
+export const CLEAR_OUTPUT_MARGIN = 2_000;
+export function clearPoint(setting: number, windowTokens?: number, maxOutput?: number): number {
+  if (!(setting > 0 && windowTokens !== undefined && Number.isFinite(windowTokens) && windowTokens > 0)) return setting;
+  const room = maxOutput !== undefined && Number.isFinite(maxOutput) && maxOutput > 0 ? Math.floor(windowTokens - maxOutput - CLEAR_OUTPUT_MARGIN) : 0;
+  // a max output that leaves no room (room <= 0) is a bad figure; 0 would also mean "off", so the rule is skipped
+  return Math.min(setting, Math.floor(windowTokens * CLEAR_WINDOW_SHARE), room > 0 ? room : Infinity);
+}
 
 /** A user message that no tool call is answered in: where a tail may start. */
 const plain = (m: Msg): boolean => m.role === 'user' && !m.blocks.some((b) => b.type === 'tool_result');

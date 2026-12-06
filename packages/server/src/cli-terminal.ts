@@ -74,13 +74,15 @@ export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: n
       finished = true;
       over.abort();
       stopRows();
-      if (last) { resolve({ last, runs }); return; }
       const lasts = sessionIds.map((id) => outcome.get(id) ?? 'stopped');
+      const ok = !last && lasts.every((l) => l === 'turn_ended');
+      // Every end says what was spent: a run that failed or was stopped keeps its spend in view ("so far").
       for (const id of sessionIds) {
         const spent = spentOf(seen.get(id) ?? []);
-        if (spent.usd > 0 || spent.unknown) say(id, `Cost: ${spent.unknown ? 'at least ' : ''}$${spent.usd.toFixed(4)}`);
+        if (spent.usd > 0 || spent.unknown) say(id, `Cost${ok ? '' : ' so far'}: ${spent.unknown ? 'at least ' : ''}$${spent.usd.toFixed(4)}`);
       }
-      resolve({ last: lasts.every((l) => l === 'turn_ended') ? 'turn_ended' : lasts.includes('turn_failed') ? 'turn_failed' : 'stopped', runs });
+      if (last) { resolve({ last, runs }); return; }
+      resolve({ last: ok ? 'turn_ended' : lasts.includes('turn_failed') ? 'turn_failed' : 'stopped', runs });
     };
 
     const handle = async (sid: string, q: Question) => {

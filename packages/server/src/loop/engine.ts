@@ -754,7 +754,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         }
         // Kept in memory for the rest of the session (the file still has the whole results), so later calls send the same cleared prefix and stay cached.
         const paired = pairUp(history).msgs;
-        history = clearOldResults(paired, clearPoint(h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, info?.context), seen, p.dropOldThinking === true, itemsOfHistory(paired));
+        history = clearOldResults(paired, clearPoint(h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, info?.context, info?.maxOutput), seen, p.dropOldThinking === true, itemsOfHistory(paired));
         if (opts.onUnload && history !== paired) tellUnloaded(paired, history);
         const sentEst = tokensOf(history);
         const req: ModelRequest = {
