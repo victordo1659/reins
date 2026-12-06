@@ -31,6 +31,7 @@ import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resol
 import { TOOLS } from './loop/tools.js';
 import { homeSkillDir, readSkill, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
+import { shaOf } from './skill-undo.js';
 import { KNOWL_TOOLS, NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, transcript } from './review.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
@@ -1866,7 +1867,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         call: async (name, args) => {
           if (!allowed(name)) return no(name);
           if (name === 'reins_find' || name === 'reins_load') return callLoader(name, args, ac.signal, ctx());
-          if (name === 'reins_skill') return canSave ? callSkill(args) : NO_SAVE_WORDS;
+          if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;
           if (name !== 'knowl_query') stored++;
           return callBackend(name, args);
         },
@@ -1987,7 +1988,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    * reins_skill: one save into `<home>/skills` (`skill-save.ts`), then one `note` row. The row carries what the app needs to show and undo it:
    * `skill`, `action`, `file` (the one changed; SKILL.md for create), `dir` (the skill folder), and for a patch or an overwritten file `backup` (a copy of the old bytes in `<home>/skill-undo`). No `backup` on a created skill or file: undo removes it.
    */
-  function callSkill(args: unknown): string {
+  function callSkill(args: unknown, by?: 'review'): string {
     const a = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
     const taken = [...deps.agentTools!.workflows(cwd), ...deps.agentTools!.templates()].map((p) => p.id);
     const name = typeof a.name === 'string' ? a.name : '';
@@ -1998,7 +1999,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     try { before = target && fs.lstatSync(target).isFile() ? fs.readFileSync(target) : undefined; } catch { /* a new file */ }
     const r = saveSkill(args, { home: dir, skills: deps.agentTools!.skills?.(cwd) ?? [], playbookNames: taken, has: (s) => !!deps.redactor?.has(s) });
     if ('refused' in r) return r.refused;
-    const row: Record<string, unknown> = { text: `Saved the skill ${r.name} (${r.action}).`, skill: r.name, action: r.action, file, dir: path.join(dir, 'skills', r.name) };
+    const row: Record<string, unknown> = { text: `Saved the skill ${r.name} (${r.action}).`, skill: r.name, action: r.action, file, dir: path.join(dir, 'skills', r.name), ...(by ? { by } : {}) };   // `by: 'review'`: the chat shows it inside the review's line
+    try { row.sha = shaOf(fs.readFileSync(path.join(homeSkillDir(dir, r.name)!, ...file.split('/')))); } catch { /* no hash: the line shows no Undo */ }
     if (before) {
       try {
         const backup = path.join(dir, 'skill-undo', r.name, `${Date.now()}-${file.replace(/\//g, '__')}`);

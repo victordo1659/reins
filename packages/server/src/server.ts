@@ -13,6 +13,7 @@ import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, li
 import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills, type Skill } from './skills.js';
+import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
 import { readSecrets, type Redactor } from './secrets.js';
 import type { Hook } from './hooks.js';
 import { createMcpPool, type McpServer } from './mcp/pool.js';
@@ -1597,6 +1598,30 @@ export async function startServer(o: ServerOptions): Promise<Server> {
           }
         }
         return ok(f.untracked ? await newFileOf(cwd, children(), file) : await diffOf(cwd, list.base, children(), file));
+      }
+      // The "Saved skill" line of the chat: GET the file now and before (`seq` of its note row), POST `{ seq }` to undo that save.
+      if (m[2] === 'skill' && (req.method === 'GET' || req.method === 'POST')) {
+        const r = req.method === 'POST' ? await parse(req) : undefined;
+        if (r && 'fail' in r) return r.fail;
+        const seq = Number(r ? (r.b as { seq?: unknown }).seq : url.searchParams.get('seq'));
+        const log = o.store.readLog(s.id);
+        const row = log.find((x) => x.seq === seq && x.type === 'note');
+        const d = row?.data as Partial<SkillRow> | null | undefined;
+        if (!row || !d || typeof d.skill !== 'string' || typeof d.file !== 'string') return fail(404, 'No such saved skill line in this chat.');
+        const pointer: SkillRow = { skill: d.skill, action: String(d.action), file: d.file, ...(typeof d.backup === 'string' ? { backup: d.backup } : {}), ...(typeof d.sha === 'string' ? { sha: d.sha } : {}) };
+        if (req.method === 'GET') {
+          const c = skillChange(o.dir, pointer);
+          return 'refused' in c ? fail(409, c.refused) : ok(c);
+        }
+        if (log.some((x) => x.type === 'note' && (x.data as { undid?: unknown } | null)?.undid === seq)) return fail(409, 'This save is undone already.');
+        // a newer save of the same skill that was not undone: undoing this one would take that along or clash with it
+        const newer = log.some((x) => x.seq > seq && x.type === 'note' && (x.data as { skill?: unknown } | null)?.skill === d.skill && !log.some((y) => y.type === 'note' && (y.data as { undid?: unknown } | null)?.undid === x.seq));
+        if (newer) return fail(409, 'The skill was saved again after this. Undo the newest save first.');
+        const u = undoSkill(o.dir, pointer);
+        if ('refused' in u) return fail(409, u.refused);
+        const made = o.store.appendLog(s.id, { type: 'note', data: { text: u.undone, undid: seq } });
+        deps.onRow?.(made);
+        return ok({ undone: u.undone });
       }
       if (req.method === 'GET' && m[2] === 'workflow') {
         const p = url.searchParams.get('path');

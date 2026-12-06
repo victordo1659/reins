@@ -229,6 +229,8 @@ describe('the background review: what it gets and what it writes', () => {
     expect(fs.existsSync(path.join(w.home, 'skills', 'csv-report', 'SKILL.md'))).toBe(true);
     const rows = w.store.readLog('s1');
     expect(rows.some((r) => r.type === 'note' && (r.data as { text?: string }).text === 'Saved the skill csv-report (create).')).toBe(true);
+    // the chat draws a review's save inside the review line: its row says so
+    expect(rows.find((r) => r.type === 'note' && (r.data as { skill?: string }).skill === 'csv-report')?.data).toMatchObject({ by: 'review', sha: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(w.result()?.text).toBe('Reins reviewed this chat: saved the skill csv-report (create).');
     expect(w.result()?.saved).toEqual(['the skill csv-report (create)']);
     const costs = rows.filter((r) => r.type === 'turn_ended').map((r) => (r.data as { cost?: number }).cost);

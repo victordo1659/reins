@@ -32,7 +32,7 @@ const wrote = (to: string, text: string) => fs.writeFileSync(to, text, text.star
 const tmpName = (base: string) => `.${base}.${process.pid}.${Date.now().toString(36)}.tmp`;
 
 /** The words that refuse a relative path (with `/`), or undefined. */
-function pathProblem(rel: string): string | undefined {
+export function pathProblem(rel: string): string | undefined {
   if (!rel || rel.includes('\0') || rel.includes('\\') || rel.includes(':') || rel.startsWith('/') || path.posix.normalize(rel) !== rel) return 'must be a relative path inside the skill, with no .. and no colon';
   const parts = rel.split('/');
   if (parts.some((s) => s === '..' || s === '.' || !s)) return 'must be a relative path inside the skill, with no .. and no colon';

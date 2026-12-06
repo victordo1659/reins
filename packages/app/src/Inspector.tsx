@@ -168,7 +168,7 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
       )}
 
       {k.fields.map((f) => (
-        <PanelField key={`${id}/${f.key}`} f={f} step={step} ids={others} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} rev={rev}
+        <PanelField key={`${id}/${f.key}`} f={f} step={step} ids={others} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} rev={rev} {...(sess?.cwd ? { cwd: sess.cwd } : {})}
           onCommit={(v) => change((s) => applyField(s, f.key, v))} />
       ))}
 

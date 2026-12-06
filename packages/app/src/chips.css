@@ -6,3 +6,18 @@
 .mchip { display: inline-flex; align-items: center; gap: 4px; }
 .mthumb { height: 40px; max-width: 80px; border-radius: 4px; object-fit: cover; }
 .mname { font-weight: 400; letter-spacing: 0; }
+
+/* The / and # popup (W31): a group head folds on click; "N more" opens the rest of its group. */
+.pal .dd-group { cursor: pointer; user-select: none; }
+.pal .dd-group::after { content: ' \25BE'; }
+.pal .dd-group.folded::after { content: ' \25B8  (' attr(data-n) ')'; }
+.pal .dd-opt.more { font-size: 12px; }
+
+/* The chat's "Saved skill" line (W31): the words, then small buttons; the diff and the file open under it. */
+.skline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.skline > .hint, .skline > .diff, .skline > .cv-viewer, .skline > .bad { flex-basis: 100%; }
+.sk-btns { display: inline-flex; gap: 6px; }
+.sk-btns button { font-size: 12px; padding: 0 6px; }
+.sx-review { opacity: .75; }
+.skchips .chips { margin: 4px 0; }
+.skpick { position: static; max-height: 180px; overflow: auto; }

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
 import { BUSY_CHAT_WORDS, DIRTY_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, copyFilesTo, countWords, filesDirOf, noFilesWords, overlapWords, savedFiles } from '../src/agent-tools.js';
 import { DENY_AGENT } from '../src/approve-fence.js';
+import { shaOf } from '../src/skill-undo.js';
 import { Redactor, KEY_IN_SKILL, setKey } from '../src/secrets.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { startServer } from '../src/server.js';
@@ -402,6 +403,8 @@ describe('the agent tools', () => {
     expect(row).toHaveLength(1);
     expect(row[0]).toMatchObject({ skill: 'csv', action: 'patch', file: 'SKILL.md' });
     expect(fs.readFileSync(row[0]!.backup!, 'utf8')).toBe(CSV);
+    expect((row[0] as { sha?: string; by?: string }).sha).toBe(shaOf(fs.readFileSync(path.join(w.dir, 'skills', 'csv', 'SKILL.md'))));   // what Undo checks the file against
+    expect((row[0] as { by?: string }).by).toBeUndefined();   // a chat save, not the review's
     expect(fs.readFileSync(path.join(w.repo, '.agents/skills/proj/SKILL.md'), 'utf8')).toContain('body');
   });
 

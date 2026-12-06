@@ -113,13 +113,20 @@
   "diff": {
     "reason": "`git diff` argument. Not the diff condition.",
     "files": {
-      "packages/app/src/api.ts": [
-        "export const readDiff = (id: string, file: string) => get<{ diff: string; truncated?: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}`);"
-      ],
       "packages/app/src/ChangesView.tsx": [
         "const [diff, setDiff] = useState<{ diff: string; truncated?: true }>();",
         "readDiff(sess.id, cur.path).then((r) => on && setDiff(r)).catch(() => on && setDiff({ diff: '' }));",
         "<pre className=\"diff\">{diffLines(diff.diff).map((l, i) => <div key={i} className={`dl ${l.cls}`}>{l.text || ' '}</div>)}{diff.truncated && <div className=\"dl hunk\">Diff cut short.</div>}</pre>"
+      ],
+      "packages/app/src/SkillLine.tsx": [
+        "const [show, setShow] = useState<'open' | 'diff'>();",
+        "const view = async (to: 'open' | 'diff') => {",
+        "<button onClick={() => void view('diff')} aria-pressed={show === 'diff'}>See changes</button>",
+        "{show === 'diff' && c && (() => {",
+        "return text ? <pre className=\"diff\">{diffLines(text).map((l, i) => <div key={i} className={`dl ${l.cls}`}>{l.text || ' '}</div>)}</pre> : <p className=\"hint\">No changes.</p>;"
+      ],
+      "packages/app/src/api.ts": [
+        "export const readDiff = (id: string, file: string) => get<{ diff: string; truncated?: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}`);"
       ],
       "packages/server/src/approve-fence.ts": [
         "{ words: ['git', 'diff'], paths: true, flags: ['--stat'] },"
@@ -135,12 +142,12 @@
         "const r = await run(cwd, ['diff', '--no-index', '--no-ext-diff', '--no-textconv', '--', '/dev/null', file], env, o.maxBuffer ?? MAX);",
         "return { diff: r.out, ...(r.cut ? { truncated: true as const } : {}) };"
       ],
+      "packages/server/src/parallel-fix.ts": [
+        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number }): string {"
+      ],
       "packages/server/src/parallel-run.ts": [
         "const files = lines(await git(task.dir, ['diff', '--cached', '--name-only'], d));",
         "const files = lines(await git(repo, ['diff', '--name-only', '--diff-filter=U'], d, { noSignal: true }));"
-      ],
-      "packages/server/src/parallel-fix.ts": [
-        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number }): string {"
       ],
       "packages/server/src/parallel-wave.ts": [
         "const diff = await git(t.dir, ['diff', `${job.runBranch!.branch}...${t.branch}`], d, { maxBuffer: 16 * 1024 * 1024 });",
@@ -819,6 +826,9 @@
         "playbook: ['name', 'description', 'text', 'files'],",
         "if (action === 'playbook') {"
       ],
+      "packages/server/src/skill-undo.ts": [
+        "const whole = row.action === 'create' || row.action === 'playbook';"
+      ],
       "packages/server/src/skills.ts": [
         "playbook?: string;"
       ],
@@ -838,6 +848,15 @@
   "review": {
     "reason": "the background review of a chat for skills and memory (review.ts, the session's review run, the review route and setting, reins ask's review phase). Not the review block.",
     "files": {
+      "packages/app/src/rows/note.tsx": [
+        "const d = row.data as { text: string; review?: boolean };",
+        "if (s?.by === 'review') return null;   // the review's own line shows it"
+      ],
+      "packages/app/src/skillSaves.ts": [
+        "export function coveredBy(rows: LogRow[], review: LogRow): LogRow[] {",
+        "const isReview = (r: LogRow) => r.type === 'note' && (r.data as { review?: unknown } | null)?.review === true;",
+        "return rows.filter((r) => r.seq > from && r.seq < review.seq && skillNote(r)?.by === 'review');"
+      ],
       "packages/server/src/cli/ask.ts": [
         "let phase: 'job' | 'review' | 'release' = 'job';",
         "if (phase === 'review') { leave(code); return; }   // the review is skipped: the answer is already given",
@@ -850,7 +869,9 @@
         "if (reviewOff || reviewing || run || closed || stopping || !deps.agentTools || deps.parallel?.fenced(id) || !readSetting(store, 'review')) return undefined;",
         "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {",
         "if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }",
-        "log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, knowl: stored });"
+        "log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, knowl: stored });",
+        "if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;",
+        "function callSkill(args: unknown, by?: 'review'): string {"
       ],
       "packages/server/src/settings.ts": [
         "review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },"
