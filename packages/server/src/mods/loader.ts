@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { questionRefusal } from '../questions/index.js';
-import { ABSENT_KINDS, NODES, RETIRED_KINDS, checkMode, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, relPath, turnInstr } from '@reins/core';
+import { ABSENT_KINDS, NODES, RETIRED_KINDS, checkMode, checkSkills, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, relPath, turnInstr } from '@reins/core';
 import type { NodeType } from '@reins/core';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, show } from './kinds.js';
 import { Registry } from './registry.js';
@@ -501,7 +501,7 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
       return registry.register('memory-impl', String(raw.id), f);
     }),
     ...doors,
-    core: Object.freeze({ checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr }),
+    core: Object.freeze({ checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr }),
   });
   return { api, close: () => { open = false; } };
 }

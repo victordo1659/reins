@@ -1,4 +1,4 @@
-import type { Accepts, CardType, CondType, Decision, EngineEvent, NodeType, ToolRequest, checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
+import type { Accepts, CardType, CondType, Decision, EngineEvent, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
 import type { ModelRequest, WireEvent } from '../loop/types.js';
 import type { KeyStatus } from '../secrets.js';
 import type { Registry } from './registry.js';
@@ -243,7 +243,7 @@ export interface ModApi {
   /** Memory mods: the backend factory. Kept under the mod's id. */
   registerMemory(f: MemoryFactory): () => void;
   /** Exactly these three, frozen. It grows only by a reviewed edit; never `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. */
-  core: { checkMode: typeof checkMode; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
+  core: { checkMode: typeof checkMode; checkSkills: typeof checkSkills; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
 }
 
 /** What a mod says it brings. The api refuses anything not listed here. Each list is names. */

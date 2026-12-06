@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register, registerCard, registerCondition, relPath, turnInstr } from '../src/index.js';
+import { checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register, registerCard, registerCondition, relPath, turnInstr } from '../src/index.js';
 
 /** Where the pack mods are. */
 export const PACK_DIR = fileURLToPath(new URL('../../server/src/mods/', import.meta.url));
@@ -69,7 +69,7 @@ export async function registerPack(dir: string): Promise<() => void> {
         registerBlock: (n: Parameters<typeof register>[0]) => { const d = register({ ...n, mod: { id: mod.id, events: mod.manifest.provides?.events ?? [], ...(process.env.REINS_PACK_MARK === 'copy' ? {} : { pack: true }), builtin: true } }, order); undo.push(d); return d; },
         registerCondition: (c: Parameters<typeof registerCondition>[0]) => { const d = registerCondition(c, order, { pack: true }); undo.push(d); return d; },
         registerCard: (c: Parameters<typeof registerCard>[0]) => { const d = registerCard(c, order); undo.push(d); return d; },
-        core: Object.freeze({ checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr }),
+        core: Object.freeze({ checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr }),
       };
       const m = (await import(/* @vite-ignore */ pathToFileURL(codeOf(mod.dir, main)).href)) as { default?: (a: typeof api) => unknown };
       if (typeof m.default !== 'function') throw new Error(`pack mod ${mod.id}: does not default-export a function`);

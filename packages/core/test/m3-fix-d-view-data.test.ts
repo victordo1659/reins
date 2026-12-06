@@ -69,7 +69,7 @@ describe('coreRows: a pack block draws the row of an event core logs only for th
   it('the subagent mod lists its own two events in its view', () => {
     const sub = JSON.parse(fs.readFileSync(`${modsDir}subagent/mod.json`, 'utf8')) as { view: { coreRows?: string[]; rows: Record<string, unknown> } };
     expect(sub.view.coreRows).toEqual(['subagent_started', 'subagent_result']);
-    const own = { attrs: ['model', 'reasoning', 'usd', 'mode'], events: [] };
+    const own = { attrs: ['model', 'reasoning', 'usd', 'mode', 'skills'], events: [] };
     expect(viewShapeProblem(sub.view, { mod: { ...own, pack: true } })).toBeUndefined();
     expect(viewShapeProblem(sub.view, { mod: own })).toMatch(/view\.coreRows/);
   });

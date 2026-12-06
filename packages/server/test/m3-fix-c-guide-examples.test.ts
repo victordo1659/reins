@@ -605,7 +605,7 @@ describe('README.md and the guides name what the code has', () => {
   it('the api.core table of the mod README names exactly the functions the loader hands out', () => {
     const loader = read('../src/mods/loader.ts');
     const given = /core: Object\.freeze\(\{ ([^}]+) \}\)/.exec(loader)![1]!.split(', ').sort();
-    expect(given).toHaveLength(9);
+    expect(given).toHaveLength(10);
     const readme = read('../src/mods/README.md');
     for (const fn of given) expect(readme, fn).toMatch(new RegExp(`\\| \`${fn}\\(`));
     expect(readme).toContain(TRACKS_LINE);   // the manifest words `tracks` and `reads` and the extra trust line are in the mod README

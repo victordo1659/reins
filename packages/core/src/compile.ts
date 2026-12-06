@@ -43,6 +43,8 @@ export interface CompileTurnContext {
   recallContext?: string[];
   /** Texts the run hands this turn (queued cards, a subagent's result): listed after the step's own cards, as they are. */
   extras?: string[];
+  /** The text of each skill the step names (know-how); listed after "Always". */
+  skills?: string[];
 }
 
 export function compileTurn(step: Step, ctx: CompileTurnContext): string {
@@ -60,6 +62,10 @@ export function compileTurn(step: Step, ctx: CompileTurnContext): string {
   // 2. Always
   if (ctx.always && ctx.always.length > 0) {
     sections.push('Always:\n' + ctx.always.map((r) => `- ${r}`).join('\n'));
+  }
+
+  if (ctx.skills && ctx.skills.length > 0) {
+    sections.push('Skills for this step (know-how; follow them where they fit):\n\n' + ctx.skills.join('\n\n'));
   }
 
   // 3. Recall
