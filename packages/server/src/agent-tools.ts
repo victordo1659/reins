@@ -44,7 +44,7 @@ const closed = (properties: Record<string, unknown>, required: string[]) => ({ t
 
 /**
  * The Reins agent tools with their input schemas and the plain words of their approval card: the one source for the loop's request and the feed.
- * A chat is sent only `FIXED_TOOLS` (the loader and the memory tool); the rest are found with `reins_find` and called with `reins_call`.
+ * A chat is sent only `FIXED_TOOLS` (the loader, the memory tool and the sub-agent tool); the rest are found with `reins_find` and called with `reins_call`.
  * The loader's descriptions are static: no count and no name that changes with what is installed (the counts line says that, once, at open).
  */
 export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
@@ -66,7 +66,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_helpers',
     words: 'Give these parts to helpers: {tasks}.',
-    description: 'Split the work of one job: run 2 to 6 separate parts of it at the same time, each by a helper in this project, and get their answers back in this turn. Give a helper `files` when it must write: it can write only those, and its sibling\'s files are closed to it. A helper without `files` only reads (Read, Grep, Glob) and runs no commands. Shared files (build files, module lists) are yours: change them after the helpers return. Do not ask a helper to run the whole build. If it says no, do the job in this chat.',
+    description: 'Run 2 to 6 separate parts of this job at once, each by a helper in this folder; the answers come back here. `files` is the only files a helper may write; without it a helper only reads (Read, Grep, Glob) and runs no commands. Shared files are yours: change them after. If it says no, do the job here.',
     schema: closed({
       tasks: {
         type: 'array',
@@ -144,8 +144,8 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   },
 ];
 
-/** The tools a chat is sent in its tool list, whatever is installed (the loader and the memory tool); every other spec is loadable. */
-export const FIXED_TOOLS: ReadonlySet<string> = new Set(['reins_memory', 'reins_find', 'reins_load', 'reins_call']);
+/** The tools a chat is sent in its tool list, whatever is installed (the loader, the memory tool and the sub-agent tool); every other spec is loadable. */
+export const FIXED_TOOLS: ReadonlySet<string> = new Set(['reins_memory', 'reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
 
 export interface AgentTask { name: string; prompt: string; files: string[] }
 

@@ -83,8 +83,8 @@ describe('skills in a chat: the counts line and the loader', () => {
   it('the counts line holds how many skills there are and names none; the loader is offered whatever is installed', async () => {
     const w = await setup();
     await first(w);
-    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
-    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 4 Reins tools, 1 block\. None is loaded\./);
+    expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
+    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 3 Reins tools, 1 block\. None is loaded\./);
     expect(w.opens[0]!.skills).not.toContain('release-notes');
     expect(w.opens[0]!.skills).not.toContain('hidden-one');
     const none = await setup({ skills: false });

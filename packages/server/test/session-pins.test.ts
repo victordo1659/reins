@@ -82,7 +82,7 @@ describe('pinned items', () => {
   it('a pinned mcp tool is in the first request tools, byte-identical over 3 turns, and a call by its name works', async () => {
     const w = await setup(['mcp:mcp__fake__echo']);
     await w.turn();
-    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call', 'mcp__fake__echo']);
+    expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_find', 'reins_load', 'reins_call', 'mcp__fake__echo']);
     const before = JSON.stringify(w.opens[0]!.agentTools);
     await w.turn(); await w.turn();
     expect(w.opens).toHaveLength(1);
@@ -97,14 +97,14 @@ describe('pinned items', () => {
     const w = await setup(['mcp:mcp__fake__echo'], 2);
     await w.turn();
     expect(w.notes().join(' ')).not.toContain('is not available now');
-    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call', 'mcp__fake__echo']);
+    expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_find', 'reins_load', 'reins_call', 'mcp__fake__echo']);
   });
 
   it('a pinned skill: its text is in the start text, after the counts line', async () => {
     const w = await setup(['skill:release-notes']);
     await w.turn();
     expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 1 MCP server \(Fake\).*\s\[skill release-notes begins\]\nPIN-BODY-4417/s);
-    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
+    expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
   });
 
   it('a pin changed mid-chat changes nothing until a reopen', async () => {
@@ -113,7 +113,7 @@ describe('pinned items', () => {
     w.store.putSetting('loader.pinned', ['mcp:mcp__fake__echo']);
     await w.turn(); await w.turn();
     expect(w.opens).toHaveLength(1);
-    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
+    expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
   });
 
   it('an unknown pin gives the note and is left out', async () => {
@@ -121,6 +121,6 @@ describe('pinned items', () => {
     await w.turn();
     expect(w.notes()).toContain('Pinned skill:nope is not available now; find it with reins_find.');
     expect(w.notes()).toContain('Pinned mcp:mcp__fake__missing is not available now; find it with reins_find.');
-    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
+    expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
   });
 });

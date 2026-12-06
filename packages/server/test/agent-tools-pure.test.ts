@@ -253,8 +253,8 @@ describe('the agent tool specs', () => {
     expect(names).toEqual(expect.arrayContaining(['reins_find', 'reins_load', 'reins_call']));
   });
   it('a chat is sent the loader and the memory tool; the rest are loadable', () => {
-    expect([...FIXED_TOOLS].sort()).toEqual(['reins_call', 'reins_find', 'reins_load', 'reins_memory']);
-    expect(AGENT_TOOL_SPECS.filter((t) => !FIXED_TOOLS.has(t.name)).map((t) => t.name)).toEqual(['reins_parallel', 'reins_helpers', 'reins_run_playbook', 'reins_save_playbook', 'reins_suggest_playbook']);
+    expect([...FIXED_TOOLS].sort()).toEqual(['reins_call', 'reins_find', 'reins_helpers', 'reins_load', 'reins_memory']);
+    expect(AGENT_TOOL_SPECS.filter((t) => !FIXED_TOOLS.has(t.name)).map((t) => t.name)).toEqual(['reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_suggest_playbook']);
   });
   it('readOnly is data on the four tools that only read or only write memory', () => {
     expect(AGENT_TOOL_SPECS.filter((t) => t.readOnly).map((t) => t.name).sort()).toEqual(['reins_find', 'reins_load', 'reins_memory', 'reins_suggest_playbook']);

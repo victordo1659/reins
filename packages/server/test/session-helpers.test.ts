@@ -76,9 +76,9 @@ async function setup(o: Opts = {}) {
   /** A message whose parent turn runs `f` first, as the engine does a tool call. */
   const message = async (f: () => Promise<void>) => { inTurn.push(f); expect(s.message('go')).toEqual({ ok: true }); await s.idle(); };
   const helpers = async (input: unknown): Promise<string> => {
-    const d = await made[0]!.onApprove({ tool: 'reins_call', input: { id: 'tool:reins_helpers', input }, agent: 'reins_call' });
+    const d = await made[0]!.onApprove({ tool: 'reins_helpers', input, agent: 'reins_helpers' });
     expect(d.behavior).toBe('allow');
-    return textOf(await opens[0]!.onAgentTool!('reins_call', { id: 'tool:reins_helpers', input }));
+    return textOf(await opens[0]!.onAgentTool!('reins_helpers', input));
   };
   const turnEnded = () => store.readLog('s1').filter((r) => r.type === 'turn_ended').map((r) => r.data as { cost?: number; unknown?: boolean });
   return { s, store, cwd, made, opens, startedBeforeAnswer, message, helpers, turnEnded };
@@ -98,6 +98,17 @@ describe('reins_helpers', () => {
     expect(text).toContain('done 3');
     expect(endedInside).toBe(0);   // the answer came inside the parent's turn
     expect(w.turnEnded()).toHaveLength(1);   // and the turn went on and ended once
+  });
+
+  it('the old wrapped call, reins_call { id: tool:reins_helpers }, still runs the same', async () => {
+    const w = await setup();
+    let text = '';
+    await w.message(async () => {
+      const input = { id: 'tool:reins_helpers', input: { tasks: TASKS } };
+      expect((await w.made[0]!.onApprove({ tool: 'reins_call', input, agent: 'reins_call' })).behavior).toBe('allow');
+      text = textOf(await w.opens[0]!.onAgentTool!('reins_call', input));
+    });
+    expect(text).toContain('Result of subagent "cat"');
   });
 
   it('logs each child\'s tool calls under its helper step, and a child\'s write request goes through subagentApprovals', async () => {

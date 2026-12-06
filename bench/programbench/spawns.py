@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Helper spawns and possible rule breaks from a Harbor job's own agent logs.
 Usage: spawns.py <job dir> <claude-code|hermes|reins>
-Spawn = a tool call named: Task / Agent (Claude Code), delegate_task (Hermes), reins_parallel (Reins: reins_call with id tool:reins_parallel).
+Spawn = a tool call named: Task / Agent (Claude Code), delegate_task (Hermes), reins_parallel (Reins: reins_call with id tool:reins_parallel) or reins_helpers (a direct call in the tool list; the wrapped form counts too).
 Reins counts calls, not tasks: one call starts 3 to 8 tasks, and each task's own chat is also in dot-reins (not counted here).
 Rule scan = every distinct shell command (any JSON "command" value in the agent logs) that
   A names a disassembler or tracer,

@@ -136,12 +136,12 @@ describe('what a chat is offered', () => {
   it('only the loader goes in the tool list, the memory tool with its files, and the counts line is the only listing', async () => {
     const w = await setup({ playbooks: [{ id: 'small', path: 'x', purpose: 'Rename the widget' }] });
     await first(w);
-    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
-    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server \(Fake\), 4 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
+    expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
+    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server \(Fake\), 3 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
     for (const n of ['release-notes', 'small', 'fork', 'reins_parallel', 'echo']) expect(`${w.opens[0]!.skills}${w.opens[0]!.guidance}`, n).not.toContain(n);
     const mem = await setup({ files: true });
     await first(mem);
-    expect(names(mem.opens[0]!)).toEqual(['reins_memory', 'reins_find', 'reins_load', 'reins_call']);
+    expect(names(mem.opens[0]!)).toEqual(['reins_helpers', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']);
   });
 
   it('a fenced task gets no loader, no counts line and no callback', async () => {
@@ -186,12 +186,14 @@ describe('find and load', () => {
     expect((await call(w, 'reins_load', { id: 'block:fork' })).text).toBe('Fork: Run branches side by side.');
   });
 
-  it('reins_helpers is found and loadable and not in the tool list', async () => {
+  it('reins_helpers is in the tool list of a fresh chat, so a find does not list it and it is no item', async () => {
     const w = await setup();
     await first(w);
-    expect((await call(w, 'reins_find', { query: 'split work' })).text).toContain('tool:reins_helpers');
-    expect((await call(w, 'reins_load', { id: 'tool:reins_helpers' })).text).toContain('Input schema:');
-    expect(names(w.opens[0]!)).toEqual(['reins_find', 'reins_load', 'reins_call']);
+    expect(names(w.opens[0]!)).toContain('reins_helpers');
+    expect((await call(w, 'reins_find', { query: 'split work helpers' })).text).not.toContain('tool:reins_helpers');
+    expect((await call(w, 'reins_load', { id: 'tool:reins_helpers' })).text).toMatch(/There is no item/);
+    expect(w.opens[0]!.itemOf!('reins_helpers', { tasks: [] })).toBeUndefined();
+    expect(w.opens[0]!.itemOf!('reins_call', { id: 'tool:reins_helpers' })).toBeUndefined();
   });
 
   it('W30 3: itemOf gives one id for a load, a reins_call and a call by real name; only MCP and Reins tool items are unloadable', async () => {
@@ -350,6 +352,21 @@ describe('an MCP tool through the loader', () => {
     await w.s.idle();
     expect(out).toContain('echo {"text":"hi"}');
     expect(w.questions()).toHaveLength(1);   // the find and the load asked nothing
+  });
+
+  it('a direct reins_helpers call asks its own card, runs, and the card never shows reins_call', async () => {
+    let out: string | undefined;
+    const w: World = await setup({
+      turn: async () => { out = (await call(w, 'reins_helpers', { tasks: [{ name: 'a', prompt: 'x' }] })).text; },
+    });
+    expect(w.s.message('go')).toEqual({ ok: true });
+    await until(() => w.questions().length === 1);
+    const q = w.questions()[0]!;
+    expect(q.plain).toBe('Run reins_helpers');
+    expect(JSON.stringify(q)).not.toContain('reins_call');
+    w.s.answer(q.id, 'y');
+    await w.s.idle();
+    expect(out).toMatch(/^Not started: helpers take 2 to 6 tasks, this has 1/);   // it reached callHelpers
   });
 
   it('a PreToolUse hook with matcher mcp__fake__.* blocks reins_call of the echo tool, and a PostToolUse sees the inner name', async () => {
@@ -565,7 +582,7 @@ describe('the size of the first request', () => {
     const big: World = await setup({ skills: 400, servers, playbooks, turn: async () => { during = big.pool.starting(big.cwd); } });
     await first(big);
     expect(shape(big.opens[0]!) - shape(clean.opens[0]!)).toBeLessThan(2048);
-    expect(big.opens[0]!.skills).toMatch(/^Installed here: 401 skills, 13 playbooks, 8 MCP servers \(Many0, Many1, Many2, Many3, Many4, Many5, Hang, Plain\), 4 Reins tools, 1 block\./);
+    expect(big.opens[0]!.skills).toMatch(/^Installed here: 401 skills, 13 playbooks, 8 MCP servers \(Many0, Many1, Many2, Many3, Many4, Many5, Hang, Plain\), 3 Reins tools, 1 block\./);
     expect(during).toContain('Hang');
     expect(big.sent).toEqual(['go']);
   }, 60_000);
