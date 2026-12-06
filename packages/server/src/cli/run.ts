@@ -5,7 +5,9 @@ import { parseModel } from '../models.js';
 import { missingProviderWords, resolveSubagent, runChecks } from '../run-checks.js';
 import { startRunCli } from '../run-cli.js';
 import { kindVersions } from '../drive.js';
+import { skillSourcesOf } from '../mods/actions.js';
 import { readSetting } from '../settings.js';
+import { findSkills } from '../skills.js';
 import { openStore, redactingStore } from '../store.js';
 
 export const command: CliCommand = {
@@ -61,6 +63,7 @@ export const command: CliCommand = {
     const settings = { get maxCallsPerTurn() { return readSetting(store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(store, 'shellWriteGuard'); } };
     const h = startRunCli({
       kinds: kindVersions(mods),
+      skills: () => findSkills({ home: dir, cwd: c.cwd, sources: skillSourcesOf(mods), env: io.env }),
       ...(pos[0] ? { file: pos[0] } : {}),
       ...(typeof flags.resume === 'string' ? { resumeId: flags.resume } : {}),
       cwd: c.cwd,

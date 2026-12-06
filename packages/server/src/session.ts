@@ -1308,6 +1308,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       workflow: wf, engine: getEngine(), cwd, resolveBlock, session: lent, switchModel: runSwitch, setReasoning: runReasoning, openSubagent,
       ...(deps.env ? { env: deps.env } : {}),
       ...(deps.kinds ? { kinds: deps.kinds() } : {}),
+      skills: { find: () => deps.agentTools?.skills?.(cwd) ?? [], redact: redactSkill },
       onEvent: (ev) => {
         store.appendEvent(rid, ev);
         if (run) store.saveSnapshot(rid, withChose(run.snapshot()));
@@ -1822,8 +1823,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */
-  const skillText = (skill: Skill, file?: string) =>
-    readSkill(skill, file, { redact: (t, max) => { const r = redactText(t); return max === undefined ? r : r.slice(0, max); } });
+  const redactSkill = (t: string, max?: number) => { const r = redactText(t); return max === undefined ? r : r.slice(0, max); };
+  const skillText = (skill: Skill, file?: string) => readSkill(skill, file, { redact: redactSkill });
 
   // The loader (W26): what a chat can find, read from the registry data through `FindCtx`, built on each call. `loadable`: the Reins tools this chat may load (set at open).
   let loadable: AgentToolSpec[] = [];

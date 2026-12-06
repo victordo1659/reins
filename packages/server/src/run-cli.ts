@@ -11,6 +11,7 @@ import {
 import { askTool, driveRun, indent, runOptions, type DriveIo } from './drive.js';
 import { shownStep } from './trackKey.js';
 import { StreamRedactor, type Redactor } from './secrets.js';
+import type { Skill } from './skills.js';
 import type { Store } from './store.js';
 
 export interface RunCliOptions {
@@ -40,6 +41,8 @@ export interface RunCliOptions {
   env?: () => NodeJS.ProcessEnv;
   /** `kindVersions(mods)`: saved with the run and compared on `--resume`. None = no check. */
   kinds?: Record<string, string>;
+  /** The skills a step's `skills:` may name, listed when a step needs them. None: every name is "not installed". Their text is redacted like the rest of the output. */
+  skills?: () => Skill[];
 }
 
 // A partial line that has not seen its newline is written once it is this long. It is already redacted by then, so the cut is safe.
@@ -213,6 +216,7 @@ export function startRunCli(o: RunCliOptions): { done: Promise<RunCliResult>; si
       ...(openSubagent ? { openSubagent } : {}),
       ...(o.env ? { env: o.env } : {}),
       ...(o.kinds ? { kinds: o.kinds } : {}),
+      ...(o.skills ? { skills: { find: o.skills, ...(o.redactor ? { redact: (t: string, max?: number) => { const r = o.redactor!.redact(t); return max === undefined ? r : r.slice(0, max); } } : {}) } } : {}),
       onEvent: (ev) => {
         o.store.appendEvent(runId, ev);
         if (run) o.store.saveSnapshot(runId, run.snapshot());
