@@ -123,7 +123,7 @@ type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -209,6 +209,13 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
     if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, "kind must be 'steer', 'now' or 'stop'.");
     if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');
     return fromAck(s.card(b.text, b.kind));
+  },
+  // `reins ask`: `off` skips the background review of this chat; `hold` keeps it from starting by itself; `wait` holds until it ends; else: is one running (started now when due)?
+  review: async (s, b) => {
+    if (b.off === true) { s.reviewOff(); return ok(); }
+    if (b.hold === true) { s.reviewHold(); return ok(); }
+    if (b.wait === true) { await s.reviewDone(); return ok(); }
+    return ok({ running: s.reviewNow() });
   },
   answer: (s, b) => (str(b.questionId) && str(b.answer) ? fromAck(s.answer(b.questionId, b.answer)) : fail(400, 'questionId and answer must be strings.')),
   settings: (s, b, { store, describe, describeEffort, installed }) => {
@@ -615,10 +622,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return [...mine, ...skilled];
     },
     writeWorkflow: (cwd, file, text) => writeWorkflow(cwd, o.dir, file, text, true, o.redactor?.has),
-    suggest: async (cwd, sessionId, upTo, name) => {
-      const r = await drafts.fromChat({ cwd, sessionId, upTo, ...(name !== undefined ? { name } : {}) });
-      return !r ? { error: 'This chat is not open here.' } : 'error' in r ? { error: r.error } : { id: r.draft.id, title: r.draft.title };
-    },
   };
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {

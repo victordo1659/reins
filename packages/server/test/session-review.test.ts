@@ -1,0 +1,302 @@
+// W31 T6: the background review of a chat. A scripted engine stands in for the loop: made[0] is the chat's own engine, made[1] the review agent (opened through openSubagent).
+import { afterEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { EngineSession, OpenOptions } from '@reins/core';
+import { AGENT_TOOL_SPECS } from '../src/agent-tools.js';
+import { dueOf, reviewPrompt, transcript } from '../src/review.js';
+import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
+import type { Skill } from '../src/skills.js';
+import { openStore, type LogRow } from '../src/store.js';
+import { usePack } from './pack-helper.js';
+
+usePack();
+
+const tmps: string[] = [];
+const tmp = () => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-rv-'))); tmps.push(d); return d; };
+afterEach(() => { for (const d of tmps.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
+const until = async (f: () => boolean) => { for (let i = 0; i < 600 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); expect(f(), 'the condition was not met in time').toBe(true); };
+
+const X: Skill = { name: 'x', description: 'a skill', dir: '/nowhere/x', source: 'home', read: true };
+
+interface Opts { knowl?: boolean; auto?: boolean; skills?: Skill[]; fenced?: boolean; settings?: Record<string, unknown> }
+
+function setup(o: Opts = {}) {
+  const store = openStore(':memory:');
+  const cwd = tmp();
+  const home = tmp();
+  for (const [k, v] of Object.entries(o.settings ?? {})) store.putSetting(k, v);
+  const made: Array<Parameters<MakeEngine>[0]> = [];
+  const opens: OpenOptions[] = [];
+  const before: Array<() => Promise<void> | void> = [];
+  const review = { answer: 'Nothing to save.', prompts: [] as string[], run: undefined as undefined | ((k: number) => Promise<void>) };
+  const makeEngine: MakeEngine = (e) => {
+    const k = made.push(e) - 1;
+    return {
+      id: 'fake',
+      probe: async () => ({ installed: true, loggedIn: true, capabilities: { midTurnSteer: 'hook', preToolDeny: true, resume: true }, problems: [] }),
+      open: async (opts) => {
+        opens.push(opts);
+        const s: EngineSession = {
+          sessionId: `e${k}`, compact: async () => ({ text: '', events: [] }), interrupt: async () => {}, events: { async *[Symbol.asyncIterator]() {} }, close: async () => {},
+          turn: async (text) => {
+            if (k === 0) { await before.shift()?.(); return { text: 'ok', events: [], cost: 0.01 }; }
+            review.prompts.push(typeof text === 'string' ? text : '');
+            await review.run?.(k);
+            return { text: review.answer, events: [], cost: 0.02 };
+          },
+        };
+        return s;
+      },
+    };
+  };
+  const deps: SessionDeps = {
+    store, makeEngine, dir: home, env: () => ({ ...process.env }), priced: () => true,
+    agentTools: {
+      repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
+      stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined,
+      templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
+      skills: () => o.skills ?? [], mcpLabels: () => [], blocks: () => [],
+    },
+    ...(o.fenced ? { parallel: { fenced: () => true, capWords: () => undefined } as unknown as SessionDeps['parallel'] } : {}),
+    ...(o.knowl ? { memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_query' }, { name: 'knowl_store' }, { name: 'knowl_update' }, { name: 'knowl_delete' }] }), noteTool: () => {}, beforeTurn: async (m: { text: string }) => m.text, callTool: async () => 'stored', release: () => {} } as unknown as SessionDeps['memory'] } : {}),
+  };
+  const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
+  if (o.auto !== false) store.updateSession('s1', { autoApprove: true });
+  const s = openSession(deps, row, true);
+  const add = (type: string, data: unknown) => store.appendLog('s1', { type, data });
+  const calls = (n: number) => { for (let i = 0; i < n; i++) add('engine', { type: 'tool_call', tool: 'Read', input: {} }); };
+  /** A message whose parent turn first runs `f` (it adds rows as the engine would). Waits for the turn, not for the review. */
+  const say = async (f: () => Promise<void> | void = () => {}, text = 'go') => { before.push(f); expect(s.message(text)).toEqual({ ok: true }); await s.idle(); };
+  const reviewed = async () => { await s.reviewDone(); };
+  const result = () => store.readLog('s1').find((r) => r.type === 'note' && (r.data as { review?: boolean }).review)?.data as { text: string; saved: string[]; knowl: number } | undefined;
+  return { s, store, cwd, home, made, opens, before, review, add, calls, say, reviewed, result };
+}
+
+describe('the background review: when it is due', () => {
+  it('10 tool calls make it due; 9 do not', async () => {
+    const a = setup();
+    await a.say(() => a.calls(10)); await a.reviewed();
+    expect(a.made).toHaveLength(2);
+    expect(a.result()?.text).toBe('Reins reviewed this chat: nothing to save.');
+    const b = setup();
+    await b.say(() => b.calls(9)); await b.reviewed();
+    expect(b.made).toHaveLength(1);
+    expect(b.result()).toBeUndefined();
+  });
+
+  it('the reviewEvery setting moves the bar', async () => {
+    const a = setup({ settings: { reviewEvery: 3 } });
+    await a.say(() => a.calls(3)); await a.reviewed();
+    expect(a.made).toHaveLength(2);
+  });
+
+  it('a loaded skill and then an error is hard: due with 3 calls. An error before the load, or no skill, is not', async () => {
+    const hard = async (rows: (w: ReturnType<typeof setup>) => void, skills = [X]) => {
+      const w = setup({ skills });
+      await w.say(() => rows(w)); await w.reviewed();
+      return w.made.length === 2;
+    };
+    const load = (w: ReturnType<typeof setup>, id: string) => w.add('engine', { type: 'tool_call', tool: 'reins_load', input: { id } });
+    const err = (w: ReturnType<typeof setup>) => w.add('engine', { type: 'tool_result', tool: 'Bash', output: 'boom', error: true });
+    expect(await hard((w) => { load(w, 'skill:x'); w.calls(2); err(w); })).toBe(true);
+    expect(await hard((w) => { load(w, 'x'); w.calls(2); err(w); })).toBe(true);   // a bare name counts
+    expect(await hard((w) => { err(w); load(w, 'skill:x'); w.calls(2); })).toBe(false);   // the error came first
+    expect(await hard((w) => { load(w, 'skill:x'); w.calls(2); })).toBe(false);   // no error
+    expect(await hard((w) => { w.calls(3); err(w); })).toBe(false);   // an error with no skill loaded
+    expect(await hard((w) => { load(w, 'skill:nope'); w.calls(2); err(w); })).toBe(false);   // not a skill here
+  });
+
+  it('a memory review needs Knowl on and 10 user turns', async () => {
+    const memory = async (knowl: boolean, turns: number) => {
+      const w = setup({ knowl });
+      await w.say();   // opens the engine
+      if (knowl) await w.made[0]!.hostConfig!('claude-sub');
+      for (let i = 0; i < turns - 2; i++) w.add('message', { role: 'user', text: `q${i}` });
+      await w.say(); await w.reviewed();
+      return w.made.length === 2;
+    };
+    expect(await memory(true, 10)).toBe(true);
+    expect(await memory(true, 9)).toBe(false);
+    expect(await memory(false, 10)).toBe(false);
+  });
+
+  it('none while a playbook runs', async () => {
+    const w = setup();
+    const file = path.join(w.cwd, 'w.reins.md');
+    fs.writeFileSync(file, '---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## phase one\n> Go.\n');
+    let during: boolean | undefined;
+    const open = () => w.store.readLog('s1').filter((r) => r.type === 'question').map((r) => r.data as { id: string; kind: string });
+    // the step's turn is a turn of the borrowed chat session: the due check is asked from inside it, with 12 calls in the log
+    w.before.push(() => { w.calls(12); during = w.s.reviewNow(); });
+    expect(w.s.runFile(file)).toEqual({ ok: true });
+    await until(() => open().some((q) => q.kind === 'trust'));
+    w.s.answer(open().find((q) => q.kind === 'trust')!.id, 'y');
+    await until(() => w.store.readLog('s1').some((r) => r.type === 'turn_ended'));
+    expect(during).toBe(false);
+    expect(w.made).toHaveLength(1);
+  });
+
+  it('none in a chat that is a parallel task', async () => {
+    const w = setup({ fenced: true });
+    await w.say(() => w.calls(12)); await w.reviewed();
+    expect(w.made).toHaveLength(1);
+  });
+
+  it('the setting off means never', async () => {
+    const w = setup({ settings: { review: false } });
+    await w.say(() => w.calls(12)); await w.reviewed();
+    expect(w.made).toHaveLength(1);
+  });
+
+  it('counts start again after a review: 9 more calls do not make a second one', async () => {
+    const w = setup();
+    await w.say(() => w.calls(10)); await w.reviewed();
+    await w.say(() => w.calls(9)); await w.reviewed();
+    expect(w.made).toHaveLength(2);
+    await w.say(() => w.calls(1)); await w.reviewed();
+    expect(w.made).toHaveLength(3);
+  });
+
+  it('only one at a time, and a new message does not wait for it', async () => {
+    const w = setup();
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    w.review.run = async () => { await held; };
+    await w.say(() => w.calls(10));
+    await until(() => w.made.length === 2);
+    await w.say(() => w.calls(10));   // the turn ends while the review still runs
+    expect(w.s.reviewNow()).toBe(true);
+    expect(w.made).toHaveLength(2);   // still one review
+    release();
+    await w.reviewed();
+    expect(w.made).toHaveLength(2);
+  });
+});
+
+describe('the background review: what it gets and what it writes', () => {
+  it('offers exactly reins_find, reins_load and reins_skill, and refuses every other tool', async () => {
+    const w = setup();
+    await w.say(() => w.calls(10)); await w.reviewed();
+    expect(w.opens[1]!.agentTools!.map((t) => t.name).sort()).toEqual(['reins_find', 'reins_load', 'reins_skill']);
+    expect(w.opens[1]!.agentTools!.every((t) => AGENT_TOOL_SPECS.some((x) => x.name === t.name))).toBe(true);
+    const ok = (tool: string) => w.made[1]!.preTool!(tool, {}, undefined, new AbortController().signal);
+    for (const t of ['reins_find', 'reins_load', 'reins_skill']) expect(await ok(t)).toBeUndefined();
+    for (const t of ['Read', 'Bash', 'Write', 'reins_call', 'reins_memory', 'reins_helpers', 'knowl_store']) expect(await ok(t)).toMatch(/not allowed in a review/);
+    expect((await w.made[1]!.onApprove({ tool: 'Bash', input: {} })).behavior).toBe('deny');
+    expect((await w.made[1]!.onApprove({ tool: 'reins_skill', input: {}, agent: 'reins_skill' })).behavior).toBe('allow');
+  });
+
+  it('with Knowl on and a memory review due it also gets knowl_query, knowl_store and knowl_update, and nothing else of the backend', async () => {
+    const w = setup({ knowl: true });
+    await w.say();
+    await w.made[0]!.hostConfig!('claude-sub');
+    for (let i = 0; i < 9; i++) w.add('message', { role: 'user', text: `q${i}` });
+    await w.say(); await w.reviewed();
+    expect(w.made).toHaveLength(2);
+    const cfg = await w.made[1]!.hostConfig!('claude-sub');
+    expect(cfg?.tools?.map((t) => t.name)).toEqual(['knowl_query', 'knowl_store', 'knowl_update']);
+    const ok = (tool: string) => w.made[1]!.preTool!(tool, {}, undefined, new AbortController().signal);
+    expect(await ok('knowl_store')).toBeUndefined();
+    expect(await ok('knowl_delete')).toMatch(/not allowed/);
+    expect(await w.opens[1]!.onAgentTool!('knowl_store', {})).toBe('stored');
+    expect(w.review.prompts[0]).toContain('knowl_query');
+  });
+
+  it('the prompt has no em dash, allows "Nothing to save.", and carries the chat as plain text', async () => {
+    const w = setup();
+    await w.say(() => w.calls(10), 'Make the report'); await w.reviewed();
+    const p = w.review.prompts[0]!;
+    expect(p).not.toContain('—');
+    expect(p).toContain('Nothing to save.');
+    expect(p).toContain('User: Make the report');
+    expect(p).toContain('Tool call: Read');
+    expect(p).toContain('Reins home skills');
+    expect(reviewPrompt({ skill: true, memory: true, canSave: false, chat: 'c' })).not.toContain('—');
+    expect(reviewPrompt({ skill: true, memory: true, canSave: false, chat: 'c' })).toMatch(/Saving is off/);
+  });
+
+  it('a save by the review writes a skill, logs the skill note and one review row naming it, and the cost joins the chat', async () => {
+    const w = setup();
+    w.review.answer = 'Saved csv-report.';
+    w.review.run = async (k) => {
+      const input = { action: 'create', name: 'csv-report', description: 'Make a CSV report.', text: 'Step 1. Read the file.' };
+      expect((await w.made[k]!.onApprove({ tool: 'reins_skill', input, agent: 'reins_skill' })).behavior).toBe('allow');
+      expect(await w.opens[k]!.onAgentTool!('reins_skill', input)).toMatch(/csv-report/);
+    };
+    await w.say(() => w.calls(10)); await w.reviewed();
+    expect(fs.existsSync(path.join(w.home, 'skills', 'csv-report', 'SKILL.md'))).toBe(true);
+    const rows = w.store.readLog('s1');
+    expect(rows.some((r) => r.type === 'note' && (r.data as { text?: string }).text === 'Saved the skill csv-report (create).')).toBe(true);
+    expect(w.result()?.text).toBe('Reins reviewed this chat: saved the skill csv-report (create).');
+    expect(w.result()?.saved).toEqual(['the skill csv-report (create)']);
+    const costs = rows.filter((r) => r.type === 'turn_ended').map((r) => (r.data as { cost?: number }).cost);
+    expect(costs).toContain(0.02);   // the review's own cost, on the chat
+  });
+
+  it('a Knowl save is counted in the row', async () => {
+    const w = setup({ knowl: true });
+    await w.say();
+    await w.made[0]!.hostConfig!('claude-sub');
+    for (let i = 0; i < 9; i++) w.add('message', { role: 'user', text: `q${i}` });
+    w.review.run = async (k) => { await w.made[k]!.hostConfig!('claude-sub'); await w.opens[k]!.onAgentTool!('knowl_store', { text: 'a finding' }); };
+    await w.say(); await w.reviewed();
+    expect(w.result()?.text).toBe('Reins reviewed this chat: stored 1 Knowl finding.');
+  });
+
+  it('with auto-approve off it saves nothing and writes its proposal as text in the row; no card', async () => {
+    const w = setup({ auto: false });
+    w.review.answer = 'Proposed: create csv-report with the text Step 1.';
+    let said = '';
+    w.review.run = async (k) => { said = String(await w.opens[k]!.onAgentTool!('reins_skill', { action: 'create', name: 'csv-report', description: 'd', text: 't' })); };
+    await w.say(() => w.calls(10)); await w.reviewed();
+    expect(said).toMatch(/^Not saved/);
+    expect(fs.existsSync(path.join(w.home, 'skills'))).toBe(false);
+    expect(w.result()?.text).toContain('not saved');
+    expect(w.result()?.text).toContain('Proposed: create csv-report');
+    expect(w.store.readLog('s1').some((r) => r.type === 'question')).toBe(false);
+    expect(w.review.prompts[0]).toMatch(/Saving is off/);
+  });
+
+  it('a review that cannot finish says so in one note and does not break the chat', async () => {
+    const w = setup();
+    w.review.run = async () => { throw new Error('the model is gone'); };
+    await w.say(() => w.calls(10)); await w.reviewed();
+    expect(w.result()?.text).toBe('Reins could not review this chat: the model is gone');
+    expect(w.s.status()).toBe('idle');
+  });
+
+  it('the review does not mark skills loaded in the chat', async () => {
+    const w = setup({ skills: [X] });
+    w.review.run = async (k) => { await w.opens[k]!.onAgentTool!('reins_find', { query: 'a skill' }); };
+    await w.say(() => w.calls(10)); await w.reviewed();
+    expect(w.result()?.text).toBe('Reins reviewed this chat: nothing to save.');
+  });
+});
+
+describe('the review helpers', () => {
+  const row = (type: string, data: unknown): LogRow => ({ sessionId: 's', seq: 1, ts: 0, type, data });
+  it('dueOf: calls, turns and the hard flag', () => {
+    const calls = (n: number) => Array.from({ length: n }, () => row('engine', { type: 'tool_call', tool: 'Read' }));
+    expect(dueOf(calls(10), { every: 10, knowl: false, hard: false })).toEqual({ skill: true, memory: false });
+    expect(dueOf(calls(9), { every: 10, knowl: false, hard: false })).toBeUndefined();
+    expect(dueOf(calls(3), { every: 10, knowl: false, hard: true })).toEqual({ skill: true, memory: false });
+    // a subagent's or helper's calls (a row with a step) are not the chat's own
+    expect(dueOf(Array.from({ length: 12 }, () => row('engine', { type: 'tool_call', tool: 'Read', step: 'helper-1' })), { every: 10, knowl: false, hard: false })).toBeUndefined();
+    const turns = Array.from({ length: 10 }, () => row('message', { role: 'user', text: 'q' }));
+    expect(dueOf(turns, { every: 10, knowl: true, hard: false })).toEqual({ skill: false, memory: true });
+    expect(dueOf(turns, { every: 10, knowl: false, hard: false })).toBeUndefined();
+    expect(dueOf([...turns.slice(1), row('message', { role: 'user', text: 'q', fromCards: true })], { every: 10, knowl: true, hard: false })).toBeUndefined();
+  });
+
+  it('transcript: redacted, newest kept, bounded', () => {
+    const rows = [row('message', { role: 'user', text: 'old words sk-SECRET1' }), ...Array.from({ length: 50 }, (_, i) => row('turn_ended', { text: `answer ${i} ${'x'.repeat(200)}` }))];
+    const t = transcript(rows, (s) => s.replace(/sk-\w+/g, '[key]'), 2000);
+    expect(t.length).toBeLessThan(2100);
+    expect(t).toContain('answer 49');
+    expect(t).not.toContain('old words');
+    expect(t).toMatch(/^\[The earlier part is left out\.\]/);
+    expect(transcript(rows.slice(0, 1), (s) => s.replace(/sk-\w+/g, '[key]'))).toBe('User: old words [key]');
+  });
+});

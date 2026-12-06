@@ -31,6 +31,7 @@ import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resol
 import { TOOLS } from './loop/tools.js';
 import { homeSkillDir, readSkill, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
+import { KNOWL_TOOLS, NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, transcript } from './review.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
@@ -67,6 +68,14 @@ export type MakeEngine = (o: {
   preTool?: NonNullable<EngineHost['preTool']>;
   postTool?: NonNullable<EngineHost['postTool']>;
 }) => Engine;
+/** What a background review's engine is given instead of a subagent's usual setup: only these tools, answered by `call`, and its own allow list. */
+interface ReviewKit {
+  specs: AgentToolSpec[];
+  call: (name: string, args: unknown) => Promise<string>;
+  approve: (r: ToolRequest) => Promise<Decision>;
+  preTool: NonNullable<EngineHost['preTool']>;
+  hostConfig?: (host: string) => Promise<HostConfig | undefined>;
+}
 /** The provider's view of a model, for a switch: whether its list has it, its label, and the cost estimate of switching to it at `used` tokens. */
 export type DescribeModel = (engine: string, model: string, used: number | undefined) =>
   { listed: boolean; label: string; estimate?: number | undefined; source?: 'table' | 'catalog' };
@@ -133,8 +142,6 @@ export interface SessionDeps {
     templateText(id: string): { text: string; label: string; bundled: boolean } | { error: string };
     workflows(cwd: string): Array<Playbook & { path: string }>;
     writeWorkflow(cwd: string, file: string, text: string): { status: number; body: unknown };
-    /** W20: a draft of this chat's job as a playbook (the user's own Save path), for reins_suggest_playbook. None: the tool says it cannot. */
-    suggest?(cwd: string, sessionId: string, upTo: number, name?: string): Promise<{ id: string; title: string } | { error: string }>;
     /** W23: every skill found for this folder (`findSkills`), read on each call. None: the chat has no skills for the loader to find. */
     skills?: AgentSkills;
     /** W26: the labels of the MCP servers that are on. The counts line names servers, not tools: the tools are known only when the servers are up. */
@@ -787,7 +794,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         await t.finally(() => clearTimeout(slow));
       },
       pendingCards: () => (run ? run.takeCards() : takeQueue()),
-      ...(tools?.suggest ? { hostNotes: bigJobNote } : {}),
       // The run borrows this session, so its USD room is read here live; the chat limit's room joins it (the less of the two) while the chat holds the job.
       usdRoom: () => {
         const own = run?.usdRoom();
@@ -896,7 +902,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   // ponytail: the subagent runs on its block's model, else the session's; its guard refusals count in the receipt but not on its chip (run `refusal` rows are not in the session log, :43).
   /** A subagent's own engine (D): its model, its own hook server, and its text, reasoning and tools kept as engine rows with its `step` (never usage or cost: they measure the parent's context). */
-  async function openSubagent(o: SubagentOpen): Promise<SubagentOpened> {
+  async function openSubagent(o: SubagentOpen, kit?: ReviewKit): Promise<SubagentOpened> {
     await capCheck();
     const cur = store.getSession(id)!;
     // The step's `provider:model`, on its own provider; a provider that is gone, has no key or cannot take the step pauses the step with the words.
@@ -912,22 +918,26 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}),
       // A track's own requests are asked like the main run's.
       // Every question of this session belongs to its step (a track's key): it closes when this session's turn ends, not when another line's does.
-      onApprove: (x) => (o.asks ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(title, x, o.step)),
+      onApprove: (x) => (kit ? kit.approve(x) : o.asks ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(title, x, o.step)),
       // usage, cost, compacted and hook measure or note the parent's context, so they stay out; the rest is kept under the step
       onLive: (ev) => {
         if (KEPT.has(ev.type)) { const plain = plainOf(provider, ev); log('engine', { ...ev, step: o.step, ...plain }, runId); }
         if (ev.type === 'tool_call') deps.memory?.noteTool({ tool: ev.tool, ...(started !== undefined ? { agent: started } : {}), step: o.step, log: memLog });
       },
       beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
-      ...hookMembers(),
-      // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them.
-      ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
+      // A review has its own allow list instead of the user's hooks.
+      ...(kit ? { preTool: kit.preTool } : hookMembers()),
+      // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them (a review with Knowl on gets the Knowl tools).
+      ...(kit?.hostConfig ? { hostConfig: kit.hostConfig } : deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process.
     const live = o.usdRoom !== undefined;
     const { maxUsd: _c, ...noCap } = rest;
-    const s = await e.open({ ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()) });
+    const s = await e.open({
+      ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()),
+      ...(kit ? { onAgentTool: kit.call, agentTools: kit.specs } : {}),
+    });
     try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
     let memFirst = true;
     const session: EngineSession = {
@@ -935,7 +945,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       async turn(text) {
         await capCheck(); // a track keeps this session across turns
         let sent = text;
-        if (deps.memory) {
+        if (deps.memory && !kit) {
           const m = await withMemory({ sessionId: id, cwd, owner: o.step, ...(started !== undefined ? { agent: started } : {}), ...(runId !== undefined ? { runId } : {}), step: o.step, ...(o.asks !== undefined ? { track: o.step } : {}), text, fresh: memFirst });
           memFirst = false;
           if (m === undefined) throw new Error('The session was stopped before the reply was sent.');
@@ -1255,6 +1265,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       void hookRun('Stop', {}, bgHooks.signal)?.catch(() => {});   // not awaited, and it cannot block (the owner's O1); a failure is a note row
     }
     turnOk = true;
+    if (!compact && !notSent && !reviewHold) reviewSoon();   // in the background: the answer is not held up and the next message does not wait
     return true;
   }
 
@@ -1793,33 +1804,92 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
   }
 
-  // ponytail: a fixed bar for "this job is big", from the W20 real runs (small jobs: 4 tool calls in 1 file; large: 11 to 14 calls in 3 files).
-  // Only when Reins tells the agent the facts; the agent still decides. A setting if users want another bar.
-  const BIG_CALLS = 10;
-  const BIG_FILES = 3;
-  // ponytail: a fix (a few calls, one changed file) is enough to have learned something; the agent still decides if it lasts.
-  const FINDING_CALLS = 5;
-  let bigNoted = false;
-  let findNoted = false;
-  /** One note per chat, when the agent gives its final answer and the job was big: the facts and the choice, for the agent. None after a suggestion in this chat. */
-  function bigJobNote(final?: boolean): string[] {
-    if (!final || (bigNoted && findNoted)) return [];
-    const rows = store.readLog(id);
-    if (rows.some((r) => r.type === 'draft')) return [];
-    let start = -1;
-    for (let i = rows.length - 1; i >= 0; i--) if (rows[i]!.type === 'message' && (rows[i]!.data as { role?: unknown }).role === 'user') { start = i; break; }
-    if (start < 0) return [];
-    const job = rows.slice(start);
-    const calls = job.filter((r) => r.type === 'engine' && (r.data as { type?: unknown }).type === 'tool_call').length;
-    const files = new Set(job.filter((r) => r.type === 'agent_edit').map((r) => (r.data as { file?: unknown }).file)).size;
-    const big = !bigNoted && calls >= BIG_CALLS && files >= BIG_FILES;
-    const find = !findNoted && hosted.has('knowl_store') && calls >= FINDING_CALLS && files >= 1;
-    if (!big && !find) return [];
-    bigNoted ||= big;
-    findNoted ||= find;
-    const knowl = find ? 'store 1 to 3 lasting findings of this job (a quirk, a trap, a diagnosis a fresh session could not guess) with knowl_store, or knowl_update when memory already holds that subject. Only real ones; none if nothing lasting.' : '';
-    if (!big) return [`[Reins note, not from the user] Before you finish: ${knowl}`];
-    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files. If this was a large job and its steps fit the blocks (find them with reins_find, kind block), load tool:reins_suggest_playbook with reins_load, then call it with reins_call as your last step. If not, carry on and ignore this note.${knowl ? ` Also ${knowl}` : ''}`];
+  // W31 T6: the background review (after Hermes's background_review). When a plain turn ends and enough tool calls (`reviewEvery`) or user turns have passed since the last review,
+  // or a loaded skill met an error, a separate agent reads the chat and saves what lasts (reins_skill, Knowl). The chat is never held up.
+  // ponytail: the mark is in memory only, so a restart counts from the reopen; one review at a time per chat.
+  let reviewMark = store.readLog(id).at(-1)?.seq ?? 0;
+  let reviewFailNoted = false;
+  let reviewing: Promise<void> | undefined;
+  let reviewOff = false;
+  let reviewHold = false;   // `reins ask`: the review starts when ask says so, not by itself, so ask can print its line and wait
+  let reviewStop: (() => Promise<void>) | undefined;
+  /** An id (or bare name) of a skill, or of a playbook that is a skill folder. */
+  const skillItem = (itemId: string): boolean => {
+    const r = resolve(findCtx(), itemId);
+    if (!('item' in r)) return false;
+    const { kind, name } = r.item;
+    return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));
+  };
+  function reviewDue(): { skill: boolean; memory: boolean } | undefined {
+    if (reviewOff || reviewing || run || closed || stopping || !deps.agentTools || deps.parallel?.fenced(id) || !readSetting(store, 'review')) return undefined;
+    const rows = store.readLog(id, reviewMark);
+    let job = rows.length - 1;   // the job: from the newest user message
+    while (job > 0 && !(rows[job]!.type === 'message' && (rows[job]!.data as { role?: unknown }).role === 'user')) job--;
+    return dueOf(rows, { every: readSetting(store, 'reviewEvery'), knowl: hosted.has('knowl_store'), hard: hardIn(rows.slice(Math.max(job, 0)), skillItem) });
+  }
+  /** Starts a review when one is due; true while one runs. */
+  function reviewSoon(): boolean {
+    const due = reviewDue();
+    if (due) {
+      reviewMark = store.readLog(id, reviewMark).at(-1)?.seq ?? reviewMark;
+      reviewing = runReview(due).finally(() => { reviewing = undefined; reviewStop = undefined; });
+    }
+    return !!reviewing;
+  }
+  async function runReview(due: { skill: boolean; memory: boolean }): Promise<void> {
+    const from = store.readLog(id).at(-1)?.seq ?? 0;
+    const canSave = ownFence || !!store.getSession(id)!.autoApprove;   // as the agent's own saves: no card, because nobody is waiting
+    const ac = new AbortController();
+    const knowl = new Set<string>();
+    let stored = 0;
+    const allowed = (n: string) => REVIEW_TOOLS.has(n) || knowl.has(n);
+    const no = (n: string) => `${n} is not allowed in a review. Use only reins_find, reins_load, reins_skill${knowl.size ? ' and the Knowl tools' : ''}, and call them by name.`;
+    // The review reads skills with its own "loaded" set: it must not mark anything loaded in the chat.
+    const ctx = (): FindCtx => ({ ...findCtx(ac.signal), loaded: new Set(), specs: () => [], mcp: { tools: () => NO_MCP, one: async () => NO_MCP }, note: () => {} });
+    const model = readSetting(store, 'reviewModel');
+    let child: SubagentOpened | undefined;
+    let answer = '';
+    let failed: string | undefined;
+    let paid: { cost?: number; unknownCost?: boolean } = {};
+    reviewStop = async () => { ac.abort(); await child?.session.interrupt().catch(() => {}); };   // a close or a server stop ends it at once
+    try {
+      child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {
+        specs: AGENT_TOOL_SPECS.filter((t) => REVIEW_TOOLS.has(t.name)),
+        approve: async (r) => (allowed(r.agent ?? r.tool) ? { behavior: 'allow' } : { behavior: 'deny', message: no(r.agent ?? r.tool) }),
+        preTool: async (tool) => (allowed(tool) ? undefined : no(tool)),
+        ...(due.memory && deps.memory ? { hostConfig: async (host: string) => {
+          const cfg = await deps.memory!.hostConfig(host, cwd).catch(() => undefined);
+          const tools = (cfg?.tools ?? []).filter((t) => KNOWL_TOOLS.has(t.name));
+          for (const t of tools) knowl.add(t.name);
+          return cfg && { ...cfg, tools };
+        } } : {}),
+        call: async (name, args) => {
+          if (!allowed(name)) return no(name);
+          if (name === 'reins_find' || name === 'reins_load') return callLoader(name, args, ac.signal, ctx());
+          if (name === 'reins_skill') return canSave ? callSkill(args) : NO_SAVE_WORDS;
+          if (name !== 'knowl_query') stored++;
+          return callBackend(name, args);
+        },
+      });
+      if (ac.signal.aborted) return;
+      const r = await child.session.turn(reviewPrompt({ skill: due.skill, memory: due.memory, canSave, chat: transcript(store.readLog(id), redactText) }));
+      answer = r.text.trim();
+      paid = r;
+    } catch (e) {
+      failed = redactText(msg(e));
+      paid = (e as { paid?: typeof paid } | null)?.paid ?? { unknownCost: true };
+    } finally {
+      await child?.session.close().catch(() => {});
+    }
+    if (closed || stopping || ac.signal.aborted) return;
+    // Its cost joins the chat's, as a helper's does; an unknown one stays unknown.
+    if (child) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost || paid.cost === undefined ? { unknown: true } : {}) });
+    // One failure note per chat: a chat at its limit would otherwise repeat it every review.
+    if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }
+    const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });
+    const parts = [...(saved.length ? [`saved ${saved.join(', ')}`] : []), ...(stored ? [`stored ${stored} Knowl finding${stored === 1 ? '' : 's'}`] : [])];
+    const nothing = !answer || /^nothing to save\.?$/i.test(answer);
+    log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, knowl: stored });
   }
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */
@@ -1907,10 +1977,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
 
   /** reins_find and reins_load: the table of kinds answers both (`finder.ts`); a find waits only for a starting server its words name, a load of an MCP tool waits for its own server only (a Stop ends both). */
-  async function callLoader(name: string, args: unknown, signal: AbortSignal): Promise<string> {
+  async function callLoader(name: string, args: unknown, signal: AbortSignal, ctx = findCtx(signal)): Promise<string> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     const text = (k: string) => (typeof a[k] === 'string' ? a[k] as string : undefined);
-    const ctx = findCtx(signal);
     return name === 'reins_find' ? await find(ctx, text('query') ?? '', text('kind')) : (await loadItem(ctx, text('id') ?? '', text('file'))).text;
   }
 
@@ -2174,6 +2243,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // While it runs, message, card, /run and /resume are 409, so no turn can start between the stop and the engine closing.
   async function endSession() {
     bgHooks.abort();
+    await reviewStop?.();
+    await reviewing;
     closeQuestions('the session was closed', 'switch');
     if (!busy) closeQuestions('the session was closed'); // an idle session's open gate must not outlive Clean
     if (busy) {
@@ -2206,6 +2277,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // ponytail: a RUN command in flight is waited for, as in /close; there is no cancel.
   async function shutdown() {
     bgHooks.abort();
+    await reviewStop?.();
+    await reviewing;
     if (busy) {
       stopping = true;
       memAbort();
@@ -2239,5 +2312,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     /** Why the session cannot move to `provider` now (spec 9.3), or undefined when it can; the session is not touched. */
     providerRefusal: (provider: string) => (providerStatus(store.getSession(id)!.engine, checkEnv().installed).status === 'ok' ? providerRefusal(provider) : missingProviderWords(store.getSession(id)!.engine)),
     idle: () => worker,
+    /** `reins ask`: no review for this chat (`--no-review`). */
+    reviewOff: () => { reviewOff = true; },
+    reviewHold: () => { reviewHold = true; },
+    /** True while a review runs (one is started first when due). */
+    reviewNow: reviewSoon,
+    /** Resolves when the review that runs now has ended. */
+    reviewDone: () => reviewing ?? Promise.resolve(),
   };
 }

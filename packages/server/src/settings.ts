@@ -42,6 +42,10 @@ export const SETTINGS = {
   maxCallsPerTurn: { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },   // 0: no limit unless the user sets one
   // W15: names of CLI tools a protocol turns off by default (its mod's cli.json) that the user turns back on.
   subagentApprovals: { default: 'ask' as 'ask' | 'deny', valid: (v: unknown) => v === 'ask' || v === 'deny' },
+  // W31 T6: after a turn, a background agent reviews the chat for skills (every `reviewEvery` tool calls) and memory (every 10 user turns). `reviewModel`: '' is the chat's model, else `provider:model`.
+  review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  reviewEvery: { default: 10, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
+  reviewModel: { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 },
   // Job queue limits (spec 4.2): each is clamp(pct of the machine, min, max). Cores for the CPU and slot limits, GB for ramFree.
   'jobs.ceiling': { default: { pct: 50, min: 2, max: 16 }, valid: isSlots },
   'jobs.cpuFree': { default: { pct: 10, min: 1, max: 4 }, valid: isLimit },

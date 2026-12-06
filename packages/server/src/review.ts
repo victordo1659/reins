@@ -1,0 +1,83 @@
+// W31 T6: the background review of a chat (after Hermes's background_review): what is due, the chat as text, and the words the review agent gets. No session code here.
+import type { LogRow } from './store.js';
+
+/** The only Reins tools a review may call; the Knowl ones join when Knowl is on and a memory review is due. Anything else is refused. */
+export const REVIEW_TOOLS: ReadonlySet<string> = new Set(['reins_find', 'reins_load', 'reins_skill']);
+export const KNOWL_TOOLS: ReadonlySet<string> = new Set(['knowl_query', 'knowl_store', 'knowl_update']);
+/** User turns since the last review that make a memory review due (Hermes: memory.nudge_interval). The tool-call bar is the `reviewEvery` setting. */
+export const REVIEW_TURNS = 10;
+/** The newest part of the chat the review reads (about 6k tokens). */
+export const REVIEW_CHARS = 24_000;
+export const NO_SAVE_WORDS = 'Not saved: the user has not allowed saves without asking, and nobody is waiting. Write the change you would make as plain text in your answer: the skill name, the action and the text.';
+
+const data = (r: LogRow) => (r.data && typeof r.data === 'object' ? r.data as Record<string, unknown> : {});
+/** A row of the chat's own line: a subagent, helper or review row has a `step`. */
+const mine = (r: LogRow) => data(r).step === undefined;
+const engineRow = (r: LogRow, type: string) => r.type === 'engine' && mine(r) && data(r).type === type;
+
+/** The skill part is due by calls (or by the hard signal); the memory part by user turns, only when Knowl is on. Rows: the chat's log since the last review. */
+export function dueOf(rows: LogRow[], o: { every: number; knowl: boolean; hard: boolean }): { skill: boolean; memory: boolean } | undefined {
+  const calls = rows.filter((r) => engineRow(r, 'tool_call')).length;
+  const turns = rows.filter((r) => r.type === 'message' && data(r).role === 'user' && !data(r).fromCards && !data(r).by).length;
+  const skill = calls >= o.every || o.hard;
+  const memory = o.knowl && turns >= REVIEW_TURNS;
+  return skill || memory ? { skill, memory } : undefined;
+}
+
+/** Hard: in this job a skill was loaded (`isSkill` says an id is a skill or a skill-folder playbook) and an error result came after it. */
+export function hardIn(job: LogRow[], isSkill: (id: string) => boolean): boolean {
+  let loaded = false;
+  for (const r of job) {
+    if (engineRow(r, 'tool_call') && (data(r).tool === 'reins_load' || data(r).tool === 'reins_call')) {
+      const id = (data(r).input as { id?: unknown } | null)?.id;
+      if (typeof id === 'string' && isSkill(id.trim())) loaded = true;
+    } else if (loaded && engineRow(r, 'tool_result') && data(r).error === true) return true;
+  }
+  return false;
+}
+
+const cut = (t: unknown, n: number) => { const s = typeof t === 'string' ? t : JSON.stringify(t) ?? ''; return s.length > n ? `${s.slice(0, n)} ...` : s; };
+
+/** The chat as plain text: the user's words, the agent's answers, each tool call and its result in one short line. Redacted whole, then the newest `max` chars kept. */
+export function transcript(rows: LogRow[], redact: (s: string) => string, max = REVIEW_CHARS): string {
+  const lines: string[] = [];
+  for (const r of rows) {
+    const d = data(r);
+    if (r.type === 'message' && d.role === 'user' && mine(r)) lines.push(`User: ${cut(d.text, 1500)}`);
+    else if (r.type === 'turn_ended' && typeof d.text === 'string' && d.text) lines.push(`Agent: ${cut(d.text, 1500)}`);
+    else if (engineRow(r, 'tool_call')) lines.push(`Tool call: ${String(d.tool)} ${cut(d.input, 200)}`);
+    else if (engineRow(r, 'tool_result')) lines.push(`${d.error === true ? 'Tool error' : 'Tool result'}: ${cut(d.output, 300)}`);
+  }
+  const all = redact(lines.join('\n'));
+  return all.length > max ? `[The earlier part is left out.]\n${all.slice(-max)}` : all;
+}
+
+const SKILLS = `SKILLS
+Most chats teach something; nothing saved should be the exception, not the habit. Signals: the user corrected your style, format or way of working (save it into the skill for that kind of job, not only memory); a method or fix took trial and error; a skill used in this chat was wrong, out of date or missing a step (patch it now).
+A skill is how to do one kind of job well for this user: the steps in order with the commands that work, the user's wishes for the result, and the pitfalls. A pitfall is one rule plus why, said as an order, not the story of this chat. No dates, ticket numbers or quotes. The same rule twice is one rule: make the old one clearer instead of adding a copy. Fix a wrong sentence in place; never add "update: actually" under it. Do not repeat what AGENTS.md or tool descriptions already say.
+Pick the first that fits:
+1. A skill that was loaded in this chat covers it: patch that one (reins_skill, action patch).
+2. A wider skill already covers it: find it with reins_find, read it with reins_load, then patch it.
+3. It needs depth only some jobs use: add or extend one file by topic under references/, templates/, scripts/ or assets/ (action file), and add a one-line pointer to it in SKILL.md.
+4. Only when none fits: create a new skill named for the kind of job (csv-report), never for this one task (action create).
+Load a skill with reins_load before you patch it. old_text must be one exact part of the file.
+You may change only Reins home skills. reins_skill refuses any other. A skill from a project or another app you may only describe in your answer.`;
+
+const MEMORY = `MEMORY (Knowl)
+Check with knowl_query first. Then store 1 to 3 lasting findings with knowl_store, or knowl_update when memory already holds that subject: a user preference, a quirk or trap of this project and how it was diagnosed. Only facts a fresh session could not guess.`;
+
+const NOT_THESE = `Do not save: a one-off fact or step of this task, what a command printed, finished work, a guess the chat never proved, thanks or filler, or any secret or key. Not a setup failure the user can fix (a missing program, an unset key); save the fix instead, if one was found. Not a claim that a tool does not work. Not an error that went away on a retry; the retry is the lesson. Not attempts that never worked: if no working way was found, save nothing. Facts about one project go to memory, not to a skill.`;
+
+/** The review agent's prompt. `canSave` false: no save is allowed, so changes are written as text. */
+export function reviewPrompt(o: { skill: boolean; memory: boolean; canSave: boolean; chat: string }): string {
+  const parts = [
+    'You are a background reviewer. The chat below just ended a turn. Nobody is waiting for you and you cannot ask the user anything, so never ask. Your tools are only reins_find, reins_load, reins_skill' + (o.memory ? ' and the Knowl tools' : '') + '. You have no file or shell tools.',
+    o.skill ? SKILLS : '',
+    o.memory ? MEMORY : '',
+    NOT_THESE,
+    o.canSave ? '' : 'Saving is off here. Do not call reins_skill. Write each change you would make as plain text in your answer: the skill name, the action and the text.',
+    'If nothing is worth saving, answer exactly: Nothing to save. Otherwise end with one or two short lines: what you saved and why.',
+    `The chat, newest part last (secrets are hidden):\n${o.chat}`,
+  ];
+  return parts.filter(Boolean).join('\n\n');
+}

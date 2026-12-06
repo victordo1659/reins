@@ -76,7 +76,6 @@ async function setup(o: Opts = {}) {
       stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined,
       templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
       skills: () => [], mcpLabels: () => [], blocks: () => [],
-      suggest: async () => ({ error: 'none' }),
     },
     // a stand-in memory backend whose only tool is knowl_store, as the engine's hostConfig asks for it
     ...(o.knowl ? { memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_store' }] }), noteTool: () => {} } as unknown as SessionDeps['memory'] } : {}),
@@ -201,61 +200,9 @@ describe('reins_helpers', () => {
     expect(out).not.toMatch(/Read/);
   });
 
-  it('a large job (10 calls, 3 files) gets the note that offers reins_suggest_playbook, with no "comes back" condition; the tool and its guidance carry none either', async () => {
-    const w = await setup();
-    await w.message(async () => {});
-    const add = (type: string, data: unknown) => w.store.appendLog('s1', { type, data });
-    add('message', { role: 'user', text: 'Build the whole thing.' });
-    for (let i = 0; i < 10; i++) add('engine', { type: 'tool_call', tool: 'Read' });
-    for (const f of ['a', 'b', 'c']) add('agent_edit', { file: f });
-    expect(await w.opens[0]!.hostNotes!()).toEqual([]);   // not in the middle of the job
-    const [note] = await w.opens[0]!.hostNotes!(true);
-    expect(note).toContain('tool:reins_suggest_playbook');
-    expect(await w.opens[0]!.hostNotes!(true)).toEqual([]);   // once per chat
-    add('message', { role: 'user', text: 'And again.' });
-    expect(await w.opens[0]!.hostNotes!(true)).toEqual([]);
-    expect(note).not.toMatch(/again|comes back/);
+  it('the reins_skill description and the save guidance carry no "comes back" condition (the end-of-job note is gone: the background review replaced it)', () => {
     expect(AGENT_TOOL_SPECS.find((t) => t.name === 'reins_skill')!.description).not.toMatch(/comes? back/);
-    expect(fs.readFileSync(path.join(__dirname, '../src/mods/guidance-claude-code/40-save.md'), 'utf8')).not.toMatch(/comes? back/);  });
-
-  it('the final-answer note also asks for lasting findings in Knowl, only when Knowl is on', async () => {
-    const note = async (knowl: boolean) => {
-      const w = await setup({ knowl });
-      await w.message(async () => {});
-      if (knowl) await w.made[0]!.hostConfig!('claude-sub');
-      const add = (type: string, data: unknown) => w.store.appendLog('s1', { type, data });
-      add('message', { role: 'user', text: 'Build the whole thing.' });
-      for (let i = 0; i < 10; i++) add('engine', { type: 'tool_call', tool: 'Read' });
-      for (const f of ['a', 'b', 'c']) add('agent_edit', { file: f });
-      return (await w.opens[0]!.hostNotes!(true))[0]!;
-    };
-    const on = await note(true);
-    expect(on).toContain('knowl_store');
-    expect(on).toContain('knowl_update');
-    expect(on).toContain('1 to 3 lasting findings');
-    expect(on).toContain('tool:reins_suggest_playbook');
-    expect(await note(false)).not.toMatch(/knowl/);
-  });
-
-  it('a small fix (5 calls, 1 file) gets only the Knowl findings note, once, and none without Knowl', async () => {
-    const note = async (knowl: boolean, calls: number, files: number) => {
-      const w = await setup({ knowl });
-      await w.message(async () => {});
-      if (knowl) await w.made[0]!.hostConfig!('claude-sub');
-      const add = (type: string, data: unknown) => w.store.appendLog('s1', { type, data });
-      add('message', { role: 'user', text: 'npm test fails, fix it.' });
-      for (let i = 0; i < calls; i++) add('engine', { type: 'tool_call', tool: 'Read' });
-      for (let i = 0; i < files; i++) add('agent_edit', { file: `f${i}` });
-      return [await w.opens[0]!.hostNotes!(true), await w.opens[0]!.hostNotes!(true)];
-    };
-    const [first, again] = await note(true, 5, 1);
-    expect(first).toHaveLength(1);
-    expect(first![0]).toContain('knowl_store');
-    expect(first![0]).not.toContain('reins_suggest_playbook');
-    expect(again).toEqual([]);
-    expect((await note(true, 4, 1))[0]).toEqual([]);
-    expect((await note(true, 5, 0))[0]).toEqual([]);
-    expect((await note(false, 5, 1))[0]).toEqual([]);
+    expect(fs.readFileSync(path.join(__dirname, '../src/mods/guidance-claude-code/40-save.md'), 'utf8')).not.toMatch(/comes? back/);
   });
 
   it('refuses a bad task list in words, with no helper opened', async () => {
