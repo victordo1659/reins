@@ -85,7 +85,11 @@ const capped = (p: Promise<unknown>, signal: AbortSignal) => new Promise<void>((
 const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx: FindCtx): Array<Omit<Item, 'id' | 'kind'>> }> = [
   {
     kind: 'skill', label: ['skill', 'skills'],
-    list: (ctx) => ctx.skills().filter((s) => !s.userOnly).map((s) => ({ name: s.name, line: s.description, words: `${s.name} ${s.description}`, ...(s.triggers && { triggers: s.triggers }) })),
+    // A skill folder with a good playbook.reins.md is the one `playbook:` item (below); with a broken file, or a name a workflow or template holds, it stays a skill.
+    list: (ctx) => {
+      const asPlaybook = new Set(ctx.playbooks().filter((p) => p.skill && !p.broken).map((p) => p.id));
+      return ctx.skills().filter((s) => !s.userOnly && !(s.playbook && asPlaybook.has(s.name))).map((s) => ({ name: s.name, line: s.description, words: `${s.name} ${s.description}`, ...(s.triggers && { triggers: s.triggers }) }));
+    },
     load: (ctx, item, file) => ctx.readSkill(item.name, file),
   },
   {
@@ -95,9 +99,12 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
       const looked = playbookLookup(item.name, { templates: [], workflows: ctx.playbooks(), chatLeft: ctx.check?.chatLeft, hasCheck: ctx.check?.hasCheck ?? true });
       if ('refused' in looked) throw new Refuse(looked.refused);
       const p = looked.entry;
+      // A skill folder's know-how is its SKILL.md body (the 20,000 cap), without the file list: those paths are in the folder the shell refuses, and the temp copies come below.
+      let know = p.skill ? await ctx.readSkill(p.id) : undefined;
+      if (know !== undefined && know.includes('\n\nFiles in ')) know = know.slice(0, know.lastIndexOf('\n\nFiles in '));
       return [
         `${p.id}: ${(p.purpose ?? p.label ?? p.id).replace(/\.$/, '')}. Needs: ${p.needs === 'check' ? 'a test command' : 'nothing'}. Budget: ${p.usd === undefined ? 'none' : money(p.usd)}.`,
-        ...(p.steps ? ['', `Steps of ${p.id} (follow them in this chat, or run it as a run):`, p.steps] : []),
+        ...(know !== undefined ? ['', `Know-how of ${p.id} (follow it in this chat, or run it as a run):`, know] : p.steps ? ['', `Steps of ${p.id} (follow them in this chat, or run it as a run):`, p.steps] : []),
         ...(p.files?.length ? [filesNote(p.files).trimStart()] : []),
         '', `Run it with reins_call { id: "${item.id}", input: {} }.`,
       ].join('\n');

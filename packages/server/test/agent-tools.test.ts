@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
-import { BUSY_CHAT_WORDS, DIRTY_WORDS, FILE_BYTES, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, countWords, noFilesWords, overlapWords, savedFiles } from '../src/agent-tools.js';
+import { BUSY_CHAT_WORDS, DIRTY_WORDS, FILE_BYTES, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, copyFilesTo, countWords, filesDirOf, noFilesWords, overlapWords, savedFiles } from '../src/agent-tools.js';
 import { DENY_AGENT } from '../src/approve-fence.js';
 import { Redactor, KEY_IN_WORKFLOW, setKey } from '../src/secrets.js';
 import { openSession, type SessionDeps } from '../src/session.js';
@@ -49,8 +49,9 @@ afterEach(async () => {
 });
 
 /** A server whose chats run the fake engine. The first engine made is the chat's, the next ones are task sessions' (`scripts` in order). */
-async function world(scripts: ScriptedTurn[][], o: RepoOpts & { redactor?: Redactor; auto?: boolean; cap?: number } = {}) {
+async function world(scripts: ScriptedTurn[][], o: RepoOpts & { redactor?: Redactor; auto?: boolean; cap?: number; home?: Record<string, string> } = {}) {
   const dir = tmpDir();
+  for (const [f, text] of Object.entries(o.home ?? {})) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); }   // files of the Reins home
   setKey(dir, 'claude-sub', 'sk-test-0123456789abcdef'); // a login the server finds: the chat's engine is the fake, but the send checks the provider
   const repo = repoWith(o);
   const store = openStore(':memory:');
@@ -307,6 +308,51 @@ describe('the agent tools', () => {
     await on.api('POST', `/api/sessions/${on.id}/message`, { text: 'go' });
     await until(() => on.rows('run_started').length === 1, 30_000);
     expect(on.rows('question').filter((r) => (r.data as { kind: string }).kind === 'tool')).toEqual([]);
+  });
+
+  it('8c: a skill folder with playbook.reins.md runs with reins_run_playbook; its scripts come as temp paths and SKILL.md does not', async () => {
+    const skill = (extra = '') => `---\nname: csv\ndescription: Make the sales report from a CSV file\n${extra}---\nRun scripts/run.py.\n`;
+    const home = { 'skills/csv/SKILL.md': skill(), 'skills/csv/playbook.reins.md': PLAY(1), 'skills/csv/scripts/run.py': 'print(1)\n' };
+    const w = await world([[turn(step('reins_run_playbook', { name: 'csv' }))]], { auto: true, home });
+    await w.say('make the sales report');
+    const out = w.words()[0]!;
+    expect(out).toMatch(/^The playbook "csv" starts when you end this turn\./);
+    expect(out).toMatch(/reins-playbooks-[^\n]*run\.py/);
+    expect(out).not.toMatch(/SKILL\.md|playbook\.reins\.md/);
+    await until(() => w.rows('run_started').length === 1, 30_000);
+    // one item for the agent: the counts line has one more playbook than a home with no such skill, and no skill
+    const plain = await world([[{ text: 'ok' }]], { auto: true });
+    await plain.say('hello');
+    const n = (s: string | undefined) => Number(/(\d+) playbooks?/.exec(s ?? '')?.[1]);
+    expect(n(w.engines[0]!.opens[0]!.skills)).toBe(n(plain.engines[0]!.opens[0]!.skills) + 1);
+    expect(w.engines[0]!.opens[0]!.skills).not.toMatch(/\d+ skills?/);
+    // a skill with disable-model-invocation is no playbook for the agent
+    const hidden = await world([[turn(step('reins_run_playbook', { name: 'csv' }))]], { auto: true, home: { ...home, 'skills/csv/SKILL.md': skill('disable-model-invocation: true\n') } });
+    await hidden.say('make the sales report');
+    expect(hidden.words()).toEqual([expect.stringMatching(/^There is no playbook "csv"\./)]);
+    expect(n(hidden.engines[0]!.opens[0]!.skills)).toBe(n(plain.engines[0]!.opens[0]!.skills));
+  });
+
+  it('8d: the files of a skill folder leave out its top SKILL.md and playbook.reins.md; a plain .files folder is unchanged', () => {
+    const root = tmpDir();
+    const skill = path.join(root, 'csv');
+    for (const [f, text] of Object.entries({ 'SKILL.md': 's', 'playbook.reins.md': 'p', 'scripts/run.py': 'r', 'references/SKILL.md': 'deep' })) {
+      fs.mkdirSync(path.dirname(path.join(skill, f)), { recursive: true });
+      fs.writeFileSync(path.join(skill, f), text);
+    }
+    const play = path.join(skill, 'playbook.reins.md');
+    const rel = (list: string[], base: string) => list.map((f) => path.relative(base, f).split(path.sep).join('/'));
+    expect(filesDirOf(play)).toBe(skill);
+    expect(rel(savedFiles(play), skill)).toEqual(['references/SKILL.md', 'scripts/run.py']);
+    const dest = path.join(root, 'copy');
+    expect(rel(copyFilesTo(play, dest), dest)).toEqual(['references/SKILL.md', 'scripts/run.py']);
+    // the old form: <name>.files next to <name>.reins.md
+    const old = path.join(root, 'old.reins.md');
+    fs.mkdirSync(path.join(root, 'old.files'));
+    fs.writeFileSync(path.join(root, 'old.files', 'SKILL.md'), 'kept');
+    fs.writeFileSync(path.join(root, 'old.files', 'a.py'), 'a');
+    expect(filesDirOf(old)).toBe(path.join(root, 'old.files'));
+    expect(rel(savedFiles(old), path.join(root, 'old.files'))).toEqual(['a.py', 'SKILL.md']);
   });
 
   it('9: save refuses bad text, a taken name and a key; the file lands in <dir>/workflows', async () => {

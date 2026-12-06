@@ -235,13 +235,14 @@ export function costLine(capUsd: number | undefined, spent: number | undefined):
 }
 
 /** A template or a saved playbook as the lookups see it; `usd` is its own budget. */
-export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string; triggers?: string[]; files?: string[] }
+export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string; triggers?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true }
 
-/** The folder of a playbook's files: `<name>.files` next to `<name>.reins.md` (the workflow list reads only `*.reins.md`, so the folder never shows as a playbook). */
-export const filesDirOf = (playbookPath: string) => playbookPath.replace(/\.reins\.md$/, '.files');
+const SKILL_PLAYBOOK = 'playbook.reins.md';
+/** The folder of a playbook's files: `<name>.files` next to `<name>.reins.md` (the workflow list reads only `*.reins.md`, so the folder never shows as a playbook); a skill folder's `playbook.reins.md` is its own folder. */
+export const filesDirOf = (playbookPath: string) => path.basename(playbookPath) === SKILL_PLAYBOOK ? path.dirname(playbookPath) : playbookPath.replace(/\.reins\.md$/, '.files');
 
 /** The absolute paths of a playbook's saved files (none for an old single-file playbook). Links are skipped. */
-export const savedFiles = (playbookPath: string): string[] => filesIn(filesDirOf(playbookPath));
+export const savedFiles = (playbookPath: string): string[] => filesIn(filesDirOf(playbookPath), path.basename(playbookPath) === SKILL_PLAYBOOK);
 
 /**
  * Copies a playbook's `.files` folder to `dest` (cleared first) and returns the copied paths. The shell refuses any command that names a `.reins` path,
@@ -250,16 +251,18 @@ export const savedFiles = (playbookPath: string): string[] => filesIn(filesDirOf
 export function copyFilesTo(playbookPath: string, dest: string): string[] {
   fs.rmSync(dest, { recursive: true, force: true });
   fs.cpSync(filesDirOf(playbookPath), dest, { recursive: true });
-  return filesIn(dest);
+  return filesIn(dest, path.basename(playbookPath) === SKILL_PLAYBOOK);
 }
 
-function filesIn(root: string): string[] {
+/** `skill`: the root is a skill folder, so its top-level SKILL.md and playbook.reins.md are not the job's files (copying them is harmless). */
+function filesIn(root: string, skill = false): string[] {
   const out: string[] = [];
   const walk = (d: string) => {
     let ents: fs.Dirent[];
     try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
       const p = path.join(d, e.name);
+      if (skill && d === root && (e.name === 'SKILL.md' || e.name === SKILL_PLAYBOOK)) continue;
       if (e.isDirectory()) walk(p); else if (e.isFile() && out.length < FILES_MAX) out.push(p);
     }
   };

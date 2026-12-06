@@ -37,6 +37,8 @@ export interface Skill {
   shadowedBy?: string;
   /** Set when the skill cannot be used; the words say why. */
   problem?: string;
+  /** The absolute path of `playbook.reins.md` when the folder holds that plain file: the skill is also a playbook Reins runs. */
+  playbook?: string;
 }
 
 const isFile = (p: string) => { try { return fs.lstatSync(p).isFile(); } catch { return false; } };
@@ -83,24 +85,47 @@ function triggersOf(v: unknown): string[] | undefined {
   return out.length ? out : undefined;
 }
 
-function skillAt(dir: string, source: string, read: boolean): Skill {
-  const folder = path.basename(dir);
-  const text = load(path.join(dir, 'SKILL.md'), keep);
+/** What a SKILL.md says: the name (the folder's when the front matter has none), the description, the front matter, and the words that say why it cannot be used (undefined when it can). */
+function readText(text: string | undefined, folder: string) {
   const { fm, body, error } = split(text ?? '');
   const given = typeof fm.name === 'string' ? fm.name.trim() : '';
   const name = SKILL_NAME.test(given) ? given : folder;
   const raw = typeof fm.description === 'string' ? fm.description : '';
   const first = body.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== '' && !l.startsWith('#')) ?? '';
   const description = cut(collapse(raw) || collapse(first));
+  let problem: string | undefined;
+  if (error !== undefined) problem = `front matter could not be read: ${error}`;
+  else if (text === undefined) problem = 'SKILL.md could not be read';
+  else if (!SKILL_NAME.test(name)) problem = 'the name must be lowercase letters, digits and hyphens';
+  else if (description === '') problem = 'has no description, so the agent cannot tell when to use it';
+  return { fm, name, description, problem };
+}
+
+/** The words that say why this SKILL.md text would not be a usable skill in a folder named `folder`; undefined when it is fine. Pure: no disk. */
+export const skillTextProblem = (text: string, folder: string): string | undefined => readText(text, folder).problem;
+
+function skillAt(dir: string, source: string, read: boolean): Skill {
+  const { fm, name, description, problem } = readText(load(path.join(dir, 'SKILL.md'), keep), path.basename(dir));
   const s: Skill = { name, description, dir, source, read };
   if (fm['disable-model-invocation'] === true) s.userOnly = true;
   const triggers = triggersOf(fm.triggers);
   if (triggers) s.triggers = triggers;
-  if (error !== undefined) s.problem = `front matter could not be read: ${error}`;
-  else if (text === undefined) s.problem = 'SKILL.md could not be read';
-  else if (!SKILL_NAME.test(name)) s.problem = 'the name must be lowercase letters, digits and hyphens';
-  else if (description === '') s.problem = 'has no description, so the agent cannot tell when to use it';
+  if (problem !== undefined) s.problem = problem;
+  const playbook = path.join(dir, 'playbook.reins.md');
+  if (isFile(playbook)) s.playbook = playbook;
   return s;
+}
+
+/** The real folder of the home skill `<home>/skills/<name>` when it is a real folder (not a link) whose realpath stays under the real `<home>/skills`; else undefined. The only folders Reins writes in. */
+export function homeSkillDir(home: string, name: string): string | undefined {
+  if (!name || name.startsWith('.') || /[\\/\0]/.test(name)) return undefined;
+  const root = path.join(home, 'skills');
+  const dir = path.join(root, name);
+  try {
+    if (!fs.lstatSync(dir).isDirectory()) return undefined;
+    const r = fs.realpathSync(dir);
+    return isUnder(r, real(root)) ? r : undefined;
+  } catch { return undefined; }
 }
 
 /** The skill folders below `root` to DEPTH: a folder with SKILL.md is a skill and is not entered. Dot entries are skipped; only a top-level entry may be a link, and only when `links` (the user's own folder). */

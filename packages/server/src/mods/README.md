@@ -231,11 +231,12 @@ The default export of `main` is `activate(api)`. Reins calls it once. The `api` 
 - `registerBlock(node)`: one argument, a `NodeType` (see `packages/core/src/nodes/README.md`). The block's view is the manifest's `view`. Code cannot give a view.
 - `registerCondition(c)`: a `CondType`.
 - `registerCard(c)`: a `CardType`.
-- `core`: exactly nine functions (`buildApi` in `loader.ts`; the object is frozen). Nothing else: not `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. They are plain functions of core; none of them registers anything or reads a registry for you to change.
+- `core`: exactly ten functions (`buildApi` in `loader.ts`; the object is frozen). Nothing else: not `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. They are plain functions of core; none of them registers anything or reads a registry for you to change.
 
   | Function | What it does | Safety |
   |---|---|---|
   | `checkMode(step, ctx)` | A `validate` hook: pushes an error when the step's `mode:` is not `read-only` or `write`. | Pure. |
+  | `checkSkills(step, ctx)` | A `validate` hook: pushes an error when the step's `skills:` has more than 5 names or a name that is not a skill name. | Pure. |
   | `turnInstr(step)` | The `TURN` instruction for a step: a turn under the step's own mode and cards. A block pushes it from `compile`. | Builds data; calls `policyOf`. |
   | `policyOf(step)` | What the step's turn may do (`mode`, `guards`, `allowShell`), from its `mode:` and its cards. | Runs the `policy` hook of each card on the step, which is other mods' code. |
   | `parseCond(src, pos?)` | Reads condition text into `{ cond }` or `{ diag }`, for a block that takes a condition in its heading (like `if`). | Runs the `parse` of the registered condition atoms. |
@@ -428,7 +429,7 @@ Both kinds are data only (no `main`).
 
 A `command` mod lists the `/` commands of the chat box. Each is one of two things: a `call`, the session action it runs with a body (`{ "action": "compress" }`, or `{ "action": "settings", "body": { "model": "{arg}" } }`), or an `open`, the name of a view the app opens. Give `arg` (and `argRequired`) when the command takes text; `{arg}` in a body string is filled with it, and no other `{...}` is allowed. At most one command per mod may be marked `"playbook": true`: the saved playbooks copy its call. `commands-core` is the shipped list; add another mod to add commands. Which actions and views exist is checked when the list is built, so a command that names a missing one is left out and shown as a problem by `/help`.
 
-A `skill-source` mod says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). No other forms. Remove a source mod to stop looking there.
+A `skill-source` mod says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). No other forms. Remove a source mod to stop looking there. A skill folder that also holds a plain file playbook.reins.md is a playbook as well: Reins runs those steps, the agent sees it as one playbook: item, and other agents read SKILL.md as usual.
 
 The agent finds skills, playbooks, MCP tools and blocks with `reins_find`, and Reins suggests the ones that fit each message you send. `triggers` helps it: a list of 1 to 20 short words or phrases, each one line of at most 40 characters. When a trigger stands in your message as whole words, in order, that item is suggested. A `SKILL.md` lists them in its front matter (`triggers: [pdf, acrobat]`). A `template` mod and an `mcp-server` mod list them in the manifest (`"triggers": ["pdf"]`); a server's triggers go to each of its tools. A bad list is dropped from a skill (the skill still loads) and refused in a mod manifest. With none, only the name and description words count.
 

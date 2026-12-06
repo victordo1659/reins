@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEMPLATE_NAME } from '../src/agent-tools.js';
-import { findSkills, readSkill, SKILL_NAME, type Skill } from '../src/skills.js';
+import { findSkills, homeSkillDir, readSkill, SKILL_NAME, skillTextProblem, type Skill } from '../src/skills.js';
 
 let tmp: string;
 let home: string;
@@ -239,5 +239,37 @@ describe('readSkill', () => {
     own('rn', fm('rn', 'Notes.'), files);
     const r = await readSkill(get('rn'));
     expect(r.text).toContain('(and 6 more)');
+  });
+});
+
+describe('a skill folder that is also a playbook (W31)', () => {
+  it('sets playbook to the absolute path when playbook.reins.md is a plain file, and not for a folder of that name', () => {
+    own('with', fm('with', 'Has steps.'), { 'playbook.reins.md': '---\nreins: 1\n---\n' });
+    own('without', fm('without', 'Plain.'));
+    own('dirnamed', fm('dirnamed', 'A folder is not a file.'));
+    fs.mkdirSync(path.join(home, 'skills', 'dirnamed', 'playbook.reins.md'));
+    const list = find();
+    expect(byName(list, 'with')!.playbook).toBe(path.join(home, 'skills', 'with', 'playbook.reins.md'));
+    expect(byName(list, 'without')!.playbook).toBeUndefined();
+    expect(byName(list, 'dirnamed')!.playbook).toBeUndefined();
+  });
+
+  it('skillTextProblem is the pure front matter check: the same words findSkills gives', () => {
+    expect(skillTextProblem(fm('ok-one', 'Fine.'), 'ok-one')).toBeUndefined();
+    expect(skillTextProblem('---\nname: x\ndescription: [\n---\nB\n', 'x')).toMatch(/^front matter could not be read: /);
+    expect(skillTextProblem('---\nname: x\n---\n# H\n', 'x')).toBe('has no description, so the agent cannot tell when to use it');
+    expect(skillTextProblem(fm('Bad_Name', 'D.'), 'Bad_Folder')).toBe('the name must be lowercase letters, digits and hyphens');
+    own('bad', '---\nname: bad\n---\n');
+    expect(byName(find(), 'bad')!.problem).toBe(skillTextProblem('---\nname: bad\n---\n', 'bad'));
+  });
+
+  it('homeSkillDir gives the real folder of a real home skill, and nothing for a link, a dot name, a path or a miss', () => {
+    own('real-one', fm('real-one', 'Mine.'));
+    expect(homeSkillDir(home, 'real-one')).toBe(fs.realpathSync(path.join(home, 'skills', 'real-one')));
+    const target = path.join(tmp, 'elsewhere', 'linked-one');
+    put(target, fm('linked-one', 'Behind a link.'));
+    fs.symlinkSync(target, path.join(home, 'skills', 'linked-one'), 'junction');
+    expect(homeSkillDir(home, 'linked-one')).toBeUndefined();
+    for (const n of ['', '.trash', '../elsewhere', 'a/b', 'a\\b', 'missing']) expect(homeSkillDir(home, n)).toBeUndefined();
   });
 });

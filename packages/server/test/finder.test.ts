@@ -436,3 +436,47 @@ describe('countsLine names the MCP servers (2.4)', () => {
     expect(list.endsWith(`and ${100 - shown} more`)).toBe(true);
   });
 });
+
+describe('a skill folder that is also a playbook (W31)', () => {
+  const folder = (name: string, description = 'Make the sales report from a CSV file.'): Skill => ({ ...skill(name, description), playbook: `/s/${name}/playbook.reins.md` });
+  const asPlaybook = (id: string, over: Partial<Playbook> = {}): Playbook => ({ id, purpose: 'Make the sales report from a CSV file.', skill: true, ...over });
+  const big = `${'Know how to read the CSV. '.repeat(120)}END-OF-BODY`;
+
+  it('is one playbook item, not also a skill item, and the counts line counts it once', async () => {
+    const c = ctxOf({ skills: [folder('csv-report')], playbooks: [asPlaybook('csv-report')] });
+    expect(idsOf(await find(c, 'csv report'))).toEqual(['playbook:csv-report']);
+    expect(await find(c, '', 'skill')).toBe('0 skills in all.');
+    expect(countsLine(c)).toMatch(/^Installed here: 1 playbook\. /);
+  });
+
+  it('its load gives the skill text past 2,000 chars, no file list of the folder, the temp files and the run line', async () => {
+    const c = { ...ctxOf({ skills: [folder('csv-report')], playbooks: [asPlaybook('csv-report', { files: ['/tmp/p/csv-report/scripts/run.py'] })] }), readSkill: async () => `[skill csv-report begins]\n${big}\n[skill csv-report ends]\n\nFiles in /home/.reins/skills/csv-report:\n- SKILL.md` };
+    const r = await loadItem(c, 'playbook:csv-report');
+    expect(r.error).toBeUndefined();
+    expect(r.text).toContain('END-OF-BODY');
+    expect(r.text.length).toBeGreaterThan(3000);
+    expect(r.text).not.toContain('Files in /home');
+    expect(r.text).toContain('/tmp/p/csv-report/scripts/run.py');
+    expect(r.text).toContain('Run it with reins_call { id: "playbook:csv-report", input: {} }.');
+  });
+
+  it('a plain playbook still shows its steps, cut as before', async () => {
+    const c = ctxOf({ playbooks: [{ id: 'plain', purpose: 'Do it.', steps: 'Step one.' }] });
+    expect((await loadItem(c, 'playbook:plain')).text).toContain('Steps of plain (follow them in this chat, or run it as a run):\nStep one.');
+  });
+
+  it('a broken playbook.reins.md keeps the skill item', async () => {
+    const c = ctxOf({ skills: [folder('csv-report')], playbooks: [asPlaybook('csv-report', { broken: 'Unknown block kind.' })] });
+    expect(idsOf(await find(c, 'csv report'))).toEqual(['skill:csv-report']);
+  });
+
+  it('a name a workflow or template holds (no skill playbook of that name) keeps the skill item', async () => {
+    const c = ctxOf({ skills: [folder('csv-report')], playbooks: [{ id: 'csv-report', purpose: 'The workflow of that name.' }] });
+    expect(idsOf(await find(c, 'csv report')).sort()).toEqual(['playbook:csv-report', 'skill:csv-report']);
+  });
+
+  it('a skill with disable-model-invocation is neither item for the agent', async () => {
+    const c = ctxOf({ skills: [{ ...folder('csv-report'), userOnly: true }], playbooks: [] });
+    expect(countsLine(c)).toBe('');
+  });
+});

@@ -1155,13 +1155,13 @@
       "packages/server/src/finder.ts": [
         "kind: 'playbook', label: ['playbook', 'playbooks'],"
       ],
+      "packages/server/src/parallel-fix.ts": [
+        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number }): string {"
+      ],
       "packages/server/src/parallel-run.ts": [
         "export const RUN_BRANCH = { name: 'run branch', slug: '.run', playbook: '' };",
         "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
         "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.prompt === undefined ? {} : { prompt: t.prompt }), ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });"
-      ],
-      "packages/server/src/parallel-fix.ts": [
-        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number }): string {"
       ],
       "packages/server/src/parallel-wave.ts": [
         "const p = fx.plan(run, t, fx.redact(plannerWords({ task: t.name, playbook: tail(playbook), diff: tail(diff), output: cur.failures?.[t.name] ?? '', redirect, of: lim.redirects })), f?.planner);"
@@ -1169,6 +1169,9 @@
       "packages/server/src/parallel.ts": [
         "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }",
         "tasks.push({ name, slug: s, playbook: byPrompt ? '' : playbook as string, ...(byPrompt ? { prompt: prompt as string } : {}), ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });"
+      ],
+      "packages/server/src/skills.ts": [
+        "playbook?: string;"
       ],
       "packages/server/src/store.ts": [
         "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }"

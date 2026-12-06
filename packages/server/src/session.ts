@@ -1395,8 +1395,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function fileWork(p: string): { ack: Ack } | { work: () => Promise<void> } {
     const file = real(path.resolve(cwd, p)); // a relative path is relative to the session folder
     if (!file) return { ack: bad(`Cannot read ${p}.`) };
-    const roots = [cwd, path.join(dir, 'workflows')].map(real);
-    if (!roots.some((r) => r && under(file, r))) return { ack: bad('The playbook must be under the session folder or ~/.reins/workflows.') };
+    const roots = [cwd, path.join(dir, 'workflows'), path.join(dir, 'skills')].map(real);
+    if (!roots.some((r) => r && under(file, r))) return { ack: bad('The playbook must be under the session folder, ~/.reins/workflows or ~/.reins/skills.') };
     const runs = real(path.join(dir, 'runs'));
     if (runs && under(file, runs)) return { ack: bad('~/.reins/runs holds generated files; run a playbook from your folder or ~/.reins/workflows.') }; // /resume skips trust for these
     // The run row will name this file and this folder: a known key in either is answered now, in plain words, not after OK in the worker.

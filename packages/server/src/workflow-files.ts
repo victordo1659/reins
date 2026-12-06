@@ -3,6 +3,7 @@ import path from 'node:path';
 import { compileProgram, compileTurn, NODES, parseWorkflow, printCond, printWorkflow, type Step } from '@reins/core';
 import { loadWorkflowText } from './run-cli.js';
 import { KEY_IN_WORKFLOW } from './secrets.js';
+import { homeSkillDir } from './skills.js';
 import { under } from './session.js';
 
 export type Scope = 'project' | 'user';
@@ -18,12 +19,25 @@ const there = (p: string) => {
 };
 const reply = (d: Denied): Reply => ({ status: d.status, body: { error: d.error } });
 
+const SKILL_WRITE_WORDS = 'This playbook is in a skill folder Reins does not write; edit the file itself.';
+
+/** `skills`: the playbook paths of the skill folders (`playbook.reins.md`), which the page lists too. One of them is read as it is; a write needs a home skill that is a real folder. */
 export function resolveWorkflowPath(
-  cwd: string, dir: string, p: string, o: { forWrite: boolean; missingOk?: boolean },
+  cwd: string, dir: string, p: string, o: { forWrite: boolean; missingOk?: boolean; create?: boolean; skills?: string[] },
 ): { abs: string; scope: Scope } | Denied {
   if (p.includes('\0')) return denied(400, 'The path has a NUL byte.');
   const abs = path.resolve(cwd, p);
   const name = path.basename(abs);
+  if (o.skills?.some((s) => path.relative(s, abs) === '')) {
+    if (o.create) return denied(400, SKILL_WRITE_WORDS);
+    const r = real(abs);
+    if (!r) return denied(404, 'No such playbook.');
+    if (o.forWrite) {
+      const home = homeSkillDir(dir, path.basename(path.dirname(abs)));
+      if (!home || r !== path.join(home, 'playbook.reins.md')) return denied(400, SKILL_WRITE_WORDS);
+    }
+    return { abs, scope: path.relative(cwd, abs).startsWith('..') ? 'user' : 'project' };
+  }
   if (!name.endsWith('.reins.md') || name.includes(':')) return denied(400, 'The file name must end in .reins.md and have no colon.');
   const roots: Record<Scope, string> = { project: path.join(cwd, '.reins', 'workflows'), user: path.join(dir, 'workflows') };
   const scope = (['project', 'user'] as const).find((s) => path.relative(roots[s], path.dirname(abs)) === '');
@@ -54,8 +68,8 @@ export function resolveWorkflowPath(
   return { abs, scope };
 }
 
-export function readWorkflow(cwd: string, dir: string, p: string): Reply {
-  const r = resolveWorkflowPath(cwd, dir, p, { forWrite: false });
+export function readWorkflow(cwd: string, dir: string, p: string, skills?: string[]): Reply {
+  const r = resolveWorkflowPath(cwd, dir, p, { forWrite: false, skills });
   if ('error' in r) return reply(r);
   let text: string;
   try { text = fs.readFileSync(r.abs, 'utf8'); } catch { return reply(denied(400, 'Cannot read the file.')); }
@@ -63,8 +77,8 @@ export function readWorkflow(cwd: string, dir: string, p: string): Reply {
 }
 
 /** `hasKey`: true when the text holds a known key (the redactor's `has`); such text is refused, not written. */
-export function writeWorkflow(cwd: string, dir: string, p: string, text: string, create: boolean, hasKey?: (text: string) => boolean): Reply {
-  const r = resolveWorkflowPath(cwd, dir, p, { forWrite: true });
+export function writeWorkflow(cwd: string, dir: string, p: string, text: string, create: boolean, hasKey?: (text: string) => boolean, skills?: string[]): Reply {
+  const r = resolveWorkflowPath(cwd, dir, p, { forWrite: true, create, skills });
   if ('error' in r) return reply(r);
   if (hasKey?.(text)) return reply(denied(400, KEY_IN_WORKFLOW));
   // ponytail: a link swapped in between the check and this write is followed; local attackers only. O_NOFOLLOW if it matters.
@@ -76,8 +90,8 @@ export function writeWorkflow(cwd: string, dir: string, p: string, text: string,
   return { status: 200, body: { diagnostics: loadWorkflowText(text, r.abs).diagnostics } };
 }
 
-export function previewWorkflow(cwd: string, dir: string, p: string, text: string, stepId?: string): Reply {
-  const r = resolveWorkflowPath(cwd, dir, p, { forWrite: false, missingOk: true });
+export function previewWorkflow(cwd: string, dir: string, p: string, text: string, stepId?: string, skills?: string[]): Reply {
+  const r = resolveWorkflowPath(cwd, dir, p, { forWrite: false, missingOk: true, skills });
   if ('error' in r) return reply(r);
   const loaded = loadWorkflowText(text, r.abs);
   const flat: Array<{ step: Step; depth: number }> = [];

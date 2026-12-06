@@ -12,7 +12,7 @@ import type { Catalog, CatalogModel } from './catalog.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
 import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
-import { findSkills } from './skills.js';
+import { findSkills, type Skill } from './skills.js';
 import { readSecrets, type Redactor } from './secrets.js';
 import type { Hook } from './hooks.js';
 import { createMcpPool, type McpServer } from './mcp/pool.js';
@@ -594,8 +594,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     templateText: (tid) => templateText(mods, tid),
     skills: (cwd) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }),
     workflows: (cwd) => {
-      const list = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string; diagnostics: Array<{ severity: string; message: string }> }> }).workflows ?? [];
-      return list.map((w) => {
+      const list = plainWorkflows(cwd);
+      const mine = list.map((w) => {
         let usd: number | undefined;
         let purpose: string | undefined;
         let steps: string | undefined;
@@ -604,6 +604,15 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const files = savedFiles(w.path);
         return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), ...(steps ? { steps } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
       });
+      // A skill folder's playbook is one item for the agent: its id is the skill name, its know-how is read through `readSkill` (the `skill` mark). `disable-model-invocation` keeps it from the agent.
+      const skilled = skillPlaybooks(cwd, list).filter((s) => !s.userOnly).map((s) => {
+        let usd: number | undefined;
+        try { usd = usdIn(fs.readFileSync(s.playbook!, 'utf8')); } catch { /* unreadable: no budget known */ }
+        const bad = loadWorkflow(s.playbook!).diagnostics.find((d) => d.severity === 'error')?.message;
+        const files = savedFiles(s.playbook!);
+        return { id: s.name, path: s.playbook!, skill: true as const, ...(s.description ? { purpose: s.description } : {}), ...(s.triggers ? { triggers: s.triggers } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+      });
+      return [...mine, ...skilled];
     },
     writeWorkflow: (cwd, file, text) => writeWorkflow(cwd, o.dir, file, text, true, o.redactor?.has),
     suggest: async (cwd, sessionId, upTo, name) => {
@@ -1041,22 +1050,40 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
   }
 
-  function workflows(cwd: string | null): Reply {
-    if (!cwd || !path.isAbsolute(cwd)) return fail(400, 'cwd must be an absolute path.');
+  /** The saved `*.reins.md` files of both folders (no skill folders). */
+  const plainWorkflows = (cwd: string) => {
     const list = (folder: string, scope: 'project' | 'user') =>
       !fs.existsSync(folder) ? [] : fs.readdirSync(folder).filter((f) => f.endsWith('.reins.md')).sort().map((f) => {
         const file = path.join(folder, f);
         return { path: file, name: f.slice(0, -'.reins.md'.length), scope, diagnostics: loadWorkflow(file).diagnostics };
       });
-    return ok({ workflows: [...list(path.join(cwd, '.reins', 'workflows'), 'project'), ...list(path.join(o.dir, 'workflows'), 'user')] });
-  }
+    return [...list(path.join(cwd, '.reins', 'workflows'), 'project'), ...list(path.join(o.dir, 'workflows'), 'user')];
+  };
 
   /** The skills the agent reads in this folder, as the chat's counts line and `reins_find` see them (a Browse one and a shadowed one are not). */
   const skillsFor = (cwd: string) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }).filter((s) => s.read && !s.shadowedBy && !s.problem);
   const skillNames = (cwd: string) => new Set(skillsFor(cwd).map((s) => s.name));
+  /**
+   * The skills whose folder holds a `playbook.reins.md`, as playbooks. A name a workflow of either folder or a template already has is left out (the chat merges both lists, and a
+   * duplicate id breaks `resolve`); that skill stays a plain skill. The workflows and template ids are the names a new skill or playbook may not take.
+   */
+  const skillPlaybooks = (cwd: string, plain: Array<{ name: string }> = plainWorkflows(cwd)): Skill[] => {
+    const taken = new Set([...plain.map((w) => w.name), ...listTemplates(mods).map((t) => t.id)]);
+    return skillsFor(cwd).filter((s) => s.playbook !== undefined && !taken.has(s.name));
+  };
+
+  function workflows(cwd: string | null): Reply {
+    if (!cwd || !path.isAbsolute(cwd)) return fail(400, 'cwd must be an absolute path.');
+    const plain = plainWorkflows(cwd);
+    const skilled = skillPlaybooks(cwd, plain).map((s) => ({
+      path: s.playbook!, name: s.name, scope: s.source === 'home' ? 'user' : 'project', skill: true, diagnostics: loadWorkflow(s.playbook!).diagnostics,
+    }));
+    return ok({ workflows: [...plain, ...skilled] });
+  }
   /** The / and # items of a folder (W23 3.2): command mods, its saved playbooks, the templates, its skills, the tags. */
   function palette(cwd: string): Palette {
     const wf = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string }> }).workflows ?? [];
+    const asPlaybook = new Set(skillPlaybooks(cwd).map((s) => s.name));
     const order = (m: LoadedMod) => { const n = (m.manifest as { order?: unknown }).order; return typeof n === 'number' ? n : 100; };
     const commands = mods.mods.filter((m) => m.kind === 'command' && m.enabled).sort((a, b) => order(a) - order(b)).flatMap((m) => {
       const list = (m.manifest as { commands?: unknown }).commands;
@@ -1066,7 +1093,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       commands,
       playbooks: wf.map((w) => ({ name: w.name, path: w.path })),
       templates: listTemplates(mods).filter((t) => !t.broken).map((t) => { const line = t.description.replace(/\s+/g, ' ').trim().slice(0, 120); return { id: t.id, ...(line ? { line } : {}) }; }),
-      skills: skillsFor(cwd).map((s) => ({ name: s.name, description: s.description })),
+      skills: skillsFor(cwd).filter((s) => !asPlaybook.has(s.name)).map((s) => ({ name: s.name, description: s.description })),
       tags: tagCatalogue(),
       actions: Object.keys(actions),
     });
@@ -1570,7 +1597,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       }
       if (req.method === 'GET' && m[2] === 'workflow') {
         const p = url.searchParams.get('path');
-        return p ? readWorkflow(cwd, o.dir, p) : fail(400, 'path must be a non-empty string.');
+        return p ? readWorkflow(cwd, o.dir, p, skillPlaybooks(cwd).map((s) => s.playbook!)) : fail(400, 'path must be a non-empty string.');
       }
       if (req.method === 'PUT' && m[2] === 'workflow') {
         const r = await parse(req);
@@ -1578,7 +1605,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const { path: p, text, create } = r.b;
         if (!str(p) || !p || !str(text)) return fail(400, 'path and text must be strings.');
         if (create !== undefined && typeof create !== 'boolean') return fail(400, 'create must be a boolean.');
-        return writeWorkflow(cwd, o.dir, p, text, create === true, o.redactor?.has);
+        return writeWorkflow(cwd, o.dir, p, text, create === true, o.redactor?.has, skillPlaybooks(cwd).map((s) => s.playbook!));
       }
       if (req.method === 'POST' && m[2] === 'preview') {
         const r = await parse(req);
@@ -1587,13 +1614,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (stepId !== undefined && !str(stepId)) return fail(400, 'stepId must be a string.');
         if (workflow === undefined) {
           if (!str(p) || !p || !str(text)) return fail(400, 'path and text must be strings.');
-          return previewWorkflow(cwd, o.dir, p, text, stepId);
+          return previewWorkflow(cwd, o.dir, p, text, stepId, skillPlaybooks(cwd).map((s) => s.playbook!));
         }
         if (!str(p) || !p || text !== undefined) return fail(400, 'Send a path and either text or workflow.');
         if (!isObject(workflow) || !Array.isArray(workflow.steps) || !Array.isArray(workflow.autos) || !Array.isArray(workflow.always) || !isObject(workflow.budget)) return fail(400, 'The playbook model is malformed.');
         let printed: string;
         try { printed = printWorkflow(workflow as unknown as Workflow); } catch { return fail(400, 'The playbook model is malformed.'); }
-        const out = previewWorkflow(cwd, o.dir, p, printed, stepId);
+        const out = previewWorkflow(cwd, o.dir, p, printed, stepId, skillPlaybooks(cwd).map((s) => s.playbook!));
         return out.status === 200 ? { ...out, body: { ...(out.body as object), text: printed } } : out;
       }
       if (m[2] === 'restore' && req.method === 'GET') {
