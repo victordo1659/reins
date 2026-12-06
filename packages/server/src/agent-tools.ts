@@ -66,7 +66,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_helpers',
     words: 'Give these parts to helpers: {tasks}.',
-    description: 'Run 2 to 6 separate parts of this job at once, each by a helper in this folder; the answers come back here. `files` is the only files a helper may write; without it a helper only reads (Read, Grep, Glob) and runs no commands. Shared files are yours: change them after. If it says no, do the job here.',
+    description: 'Hand 2 to 6 separate parts of this job to helpers that run at once in this folder; their short answers come back here. Use it when the parts need nothing from each other and each takes many tool calls, or for a wide search across many files or areas, and always when the user asks for subagents or parallel work. Do small or linked work yourself. `files` is the only files a helper may write; without it a helper only reads (Read, Grep, Glob) and runs no commands. Shared files are yours: change them after.',
     schema: closed({
       tasks: {
         type: 'array',
@@ -139,7 +139,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
     name: 'reins_suggest_playbook',
     readOnly: true,
     words: 'Suggest saving this job as a playbook.',
-    description: 'Offer the user a Save card for this chat\'s job as a playbook. Call it once, as your last step, when the job was large, with several distinct steps that fit the blocks (find them with reins_find, kind block), and the user said or showed that this kind of job comes back. Never for a question, a small fix, a small edit or a one-off job. The user decides on the card: do not ask again in words.',
+    description: 'Offer the user a Save card for this chat\'s job as a playbook. Call it once, as your last step, when the job was large, with several distinct steps that fit the blocks (find them with reins_find, kind block). Never for a question, a small fix, a small edit or a quick one-off change. The user decides on the card: do not ask again in words.',
     schema: closed({ name: { type: 'string', description: 'A short name in lower case with dashes, like add-resource.' }, why: { type: 'string', description: 'One line: why this job is worth a playbook.' } }, ['name', 'why']),
   },
 ];
@@ -209,6 +209,12 @@ export function checkTasks(raw: unknown, at: { repo: string; cwd: string }, limi
     }
   }
   return { tasks };
+}
+
+/** What a helper is told: its own part, the files it may write, and that it is one of `n`. Nothing of the chat's request, so it cannot take the whole job for its own. */
+export function helperPrompt(t: AgentTask, i: number, n: number): string {
+  const files = t.files.length ? `You may write only these files: ${t.files.join(', ')}. ` : 'You only read: you cannot write files or run commands. ';
+  return `You are helper ${i + 1} of ${n}. The others do the other parts at the same time; do only your part below, not theirs, and do not start helpers of your own. ${files}When done, reply in a few lines: what you did, the key results (what you wrote or found), and anything the lead must know.\n\nYour part (${t.name}):\n${t.prompt}`;
 }
 
 const CONTEXT_CHARS = 4000;

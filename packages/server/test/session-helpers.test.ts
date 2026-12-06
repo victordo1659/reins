@@ -5,7 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkTool, type EngineSession, type OpenOptions } from '@reins/core';
-import { SPEND_UNKNOWN_WORDS } from '../src/agent-tools.js';
+import { PassThrough } from 'node:stream';
+import { AGENT_TOOL_SPECS, SPEND_UNKNOWN_WORDS } from '../src/agent-tools.js';
+import type { CliCtx } from '../src/cli-command.js';
+import type { Host } from '../src/cli-host.js';
+import { watch } from '../src/cli-terminal.js';
+import type { LogRow } from '../src/store.js';
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
 import { openStore } from '../src/store.js';
 import { usePack } from './pack-helper.js';
@@ -38,6 +43,7 @@ async function setup(o: Opts = {}) {
   const everyone = new Promise<void>((r) => { barrier = r; });
   const startedBeforeAnswer: number[] = [];
   const inTurn: Array<() => Promise<void>> = [];
+  const childPrompts: string[] = [];
   const costs = [...(o.parentCosts ?? [])];
   const makeEngine: MakeEngine = (e) => {
     const k = made.push(e) - 1;
@@ -48,12 +54,14 @@ async function setup(o: Opts = {}) {
         opens.push(opts);
         const s: EngineSession = {
           sessionId: `e${k}`, compact: async () => ({ text: '', events: [] }), interrupt: async () => {}, events: { async *[Symbol.asyncIterator]() {} }, close: async () => {},
-          turn: async () => {
+          turn: async (text) => {
+            if (k > 0) childPrompts.push(textOf(text));
             if (k === 0) { await inTurn.shift()?.(); const c = costs.shift(); return c === null ? { text: 'ok', events: [] } : { text: 'ok', events: [], cost: c ?? 0.01 }; }
             if (++started === 3) barrier();
             await everyone;
             startedBeforeAnswer.push(started);
             e.onLive({ type: 'tool_call', tool: 'Read', input: { file_path: 'a' } });
+            e.onLive({ type: 'text', text: `CHILD WORDS ${k}` });
             return o.childCost === null ? { text: `done ${k}`, events: [] } : { text: `done ${k}`, events: [], cost: o.childCost ?? 0.02 };
           },
         };
@@ -68,20 +76,21 @@ async function setup(o: Opts = {}) {
       stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined,
       templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
       skills: () => [], mcpLabels: () => [], blocks: () => [],
+      suggest: async () => ({ error: 'none' }),
     },
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   store.updateSession('s1', { autoApprove: true });
   const s = openSession(deps, row, true);
   /** A message whose parent turn runs `f` first, as the engine does a tool call. */
-  const message = async (f: () => Promise<void>) => { inTurn.push(f); expect(s.message('go')).toEqual({ ok: true }); await s.idle(); };
+  const message = async (f: () => Promise<void>, text = 'go') => { inTurn.push(f); expect(s.message(text)).toEqual({ ok: true }); await s.idle(); };
   const helpers = async (input: unknown): Promise<string> => {
     const d = await made[0]!.onApprove({ tool: 'reins_helpers', input, agent: 'reins_helpers' });
     expect(d.behavior).toBe('allow');
     return textOf(await opens[0]!.onAgentTool!('reins_helpers', input));
   };
   const turnEnded = () => store.readLog('s1').filter((r) => r.type === 'turn_ended').map((r) => r.data as { cost?: number; unknown?: boolean });
-  return { s, store, cwd, made, opens, startedBeforeAnswer, message, helpers, turnEnded };
+  return { s, store, cwd, made, opens, startedBeforeAnswer, message, helpers, turnEnded, childPrompts };
 }
 
 describe('reins_helpers', () => {
@@ -160,6 +169,48 @@ describe('reins_helpers', () => {
     expect(text).toBe(SPEND_UNKNOWN_WORDS);
     expect(w.opens).toHaveLength(1);
   });
+
+  it('a helper\'s opening prompt holds its own part, its files and "one of N", not the user\'s message', async () => {
+    const w = await setup();
+    await w.message(async () => { await w.helpers({ tasks: TASKS }); }, 'Use subagents for this: write cat, sort and scan.');
+    expect(w.childPrompts).toHaveLength(3);
+    const first = w.childPrompts.find((p) => p.includes('Write cat.'))!;
+    expect(first).toMatch(/helper 1 of 3/);
+    expect(first).toContain('src/cat.rs');
+    expect(first).not.toContain('Write sort.');
+    for (const p of w.childPrompts) expect(p).not.toMatch(/Use subagents|whole job/);
+    expect(w.childPrompts.find((p) => p.includes('Look around.'))).toMatch(/only read/);
+  });
+
+  it('the terminal shows a started and a done line per helper, not what a helper said or did', async () => {
+    const w = await setup();
+    await w.message(async () => { await w.helpers({ tasks: TASKS }); });
+    const all = w.store.readLog('s1');
+    expect(all.some((r) => r.type === 'engine' && String((r.data as { text?: string }).text).startsWith('CHILD WORDS'))).toBe(true);   // kept in the step rows
+    const host = { own: true, url: '', call: async () => ({ status: 200, json: {} }), release: async () => {}, close: async () => {}, rows: (_o: string[], onRow: (r: LogRow) => void) => { setTimeout(() => all.forEach(onRow), 0); return () => {}; } } as unknown as Host;
+    let out = '';
+    const c = { dir: 'home', io: { tty: false, stdin: new PassThrough(), env: {} }, out: (s: string) => { out += `${s}\n`; }, err: () => {} } as unknown as CliCtx;
+    await watch(host, c, ['s1'], { since: 0 });
+    for (const [n, name] of [[1, 'cat'], [2, 'sort'], [3, 'scan']] as const) {
+      expect(out).toContain(`Helper ${n} (${name}) started.`);
+      expect(out).toContain(`Helper ${n} (${name}) done, $0.02.`);
+    }
+    expect(out).not.toContain('CHILD WORDS');
+    expect(out).not.toMatch(/Read/);
+  });
+
+  it('a large job (10 calls, 3 files) gets the note that offers reins_suggest_playbook, with no "comes back" condition; the tool and its guidance carry none either', async () => {
+    const w = await setup();
+    await w.message(async () => {});
+    const add = (type: string, data: unknown) => w.store.appendLog('s1', { type, data });
+    add('message', { role: 'user', text: 'Build the whole thing.' });
+    for (let i = 0; i < 10; i++) add('engine', { type: 'tool_call', tool: 'Read' });
+    for (const f of ['a', 'b', 'c']) add('agent_edit', { file: f });
+    const [note] = await w.opens[0]!.hostNotes!();
+    expect(note).toContain('tool:reins_suggest_playbook');
+    expect(note).not.toMatch(/again|comes back/);
+    expect(AGENT_TOOL_SPECS.find((t) => t.name === 'reins_suggest_playbook')!.description).not.toMatch(/comes? back/);
+    expect(fs.readFileSync(path.join(__dirname, '../src/mods/guidance-claude-code/40-save.md'), 'utf8')).not.toMatch(/comes? back/);  });
 
   it('refuses a bad task list in words, with no helper opened', async () => {
     const w = await setup();

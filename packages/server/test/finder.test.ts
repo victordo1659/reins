@@ -191,6 +191,11 @@ describe('suggest', () => {
   const one = (id: string, words: string, triggers?: string[], server?: string): Item => ({ id, kind: 'skill', name: id.split(':')[1]!, line: words, words: `${id.split(':')[1]} ${words}`, ...(triggers ? { triggers } : {}), ...(server ? { server } : {}) });
   const ids = (xs: Item[]) => xs.map((i) => i.id);
 
+  it('a message that sounds parallel never gets tool:reins_parallel offered, even when it names it', () => {
+    const par: Item = { id: 'tool:reins_parallel', kind: 'tool', name: 'reins_parallel', line: 'Run big pieces of the job at the same time.', words: 'reins_parallel Run big pieces of the job at the same time in parallel' };
+    expect(suggest('Use subagents for this: in parallel, run big pieces of the job at the same time with reins_parallel', [...filler(20), par], new Set())).toEqual([]);
+  });
+
   it('a trigger item comes first even when another item has a higher BM25 score', () => {
     const list = [...filler(50), one('skill:chart', 'draw a chart from a table of numbers quickly'), one('skill:zq', 'unrelated words only', ['zorblax'])];
     expect(ids(suggest('draw a chart table numbers with zorblax', list, new Set()))).toEqual(['skill:zq', 'skill:chart']);

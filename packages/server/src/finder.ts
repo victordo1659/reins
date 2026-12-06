@@ -309,6 +309,9 @@ export const unloadable = (item: Item): boolean => rowOf(item).unload === true;
 /** An item as it goes in the chat's start (a pin): a tool spec, or text. Throws `Refuse` when it is not available now. */
 export const pinOf = (ctx: FindCtx, item: Item) => rowOf(item).pin(ctx, item);
 
+/** Found with reins_find, never offered by a message's words: a parallel-sounding message fits reins_helpers (always in the tool list), and this one ends the turn and needs a clean tree. */
+const NEVER_SUGGESTED = 'tool:reins_parallel';
+
 /**
  * The items that fit a user's message: triggers first, then exact names, then the rest by the score `find` uses. An item passes the floor
  * when a trigger matches, the message holds its exact id, name or server, or its name and one line share 2 telling words with the message
@@ -319,7 +322,7 @@ export function suggest(text: string, list: Item[], skip: ReadonlySet<string>): 
   // Split on spaces, not one regex over the text: a pasted 60k-character blob made a backtracking regex hang the server.
   const words = text.split(/\s+/).filter((t) => !/[\\/]|\w\.[a-z0-9]{1,5}\W*$/i.test(t)).join(' ');
   return scan(list, words, false, true)
-    .filter((h) => (h.trigger || h.named || h.strong) && !skip.has(h.item.id))
+    .filter((h) => (h.trigger || h.named || h.strong) && !skip.has(h.item.id) && h.item.id !== NEVER_SUGGESTED)
     .sort(byRank).slice(0, SUGGEST_MAX).map((h) => h.item);
 }
 

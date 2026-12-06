@@ -110,7 +110,8 @@ export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: n
         for (const m of d.media as Array<{ kind: string; name: string; sha: string }>) say(sid, `  ${m.kind} ${m.name}: ${path.join(c.dir, 'media', m.sha)}`);
       }
       if (r.type === 'engine') {
-        if (d.type === 'text' && typeof d.text === 'string' && d.text.trim()) say(sid, d.text.trimEnd());
+        if (typeof d.step === 'string' && d.step.startsWith('helper-')) { /* a helper's words stay in its step rows; its note lines say started and done */ }
+        else if (d.type === 'text' && typeof d.text === 'string' && d.text.trim()) say(sid, d.text.trimEnd());
         else if (d.type === 'tool_call') say(sid, `  ${d.plain ?? d.tool}`);
       } else if (r.type === 'say' || r.type === 'note') {
         if (typeof d.text === 'string') say(sid, d.text);

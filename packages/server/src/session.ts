@@ -25,7 +25,7 @@ import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesCheck, filesDirOf, filesNote, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
+  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesCheck, filesDirOf, filesNote, helperPrompt, notSavedWords, playbookFile, playbookFor, playbookLookup, saveCheck, usableSkills, type Playbook,
 } from './agent-tools.js';
 import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
@@ -1809,7 +1809,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const files = new Set(job.filter((r) => r.type === 'agent_edit').map((r) => (r.data as { file?: unknown }).file)).size;
     if (calls < BIG_CALLS || files < BIG_FILES) return [];
     bigNotedAt = rows[start]!.seq;
-    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files so far. If the user does this kind of job again and its steps fit the blocks (find them with reins_find, kind block), load tool:reins_suggest_playbook with reins_load, then call it with reins_call as your last step. If not, carry on and ignore this note.`];
+    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files so far. If this was a large job and its steps fit the blocks (find them with reins_find, kind block), load tool:reins_suggest_playbook with reins_load, then call it with reins_call as your last step. If not, carry on and ignore this note.`];
   }
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */
@@ -1989,7 +1989,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const checked = checkTasks(a.tasks, { repo: cwd, cwd }, HELPERS_LIMITS);
     if ('refused' in checked) return checked.refused;
     const { tasks } = checked;
-    const context = contextOf(store.readLog(id), redactText);
     const share = left === undefined ? undefined : left / tasks.length;
     const first = helperSeq;
     helperSeq += tasks.length;
@@ -2003,7 +2002,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       let paid: { cost?: number; unknownCost?: boolean } = {};
       try {
         child = await openSubagent({ step, title: t.name, policy: () => policy, ...(share !== undefined ? { usdRoom: () => share } : {}) });
-        const r = await child.session.turn(`${t.prompt}\n\nThe whole job, for context:\n${context}`);
+        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started.` }, runId);
+        const r = await child.session.turn(helperPrompt(t, i, tasks.length));
         text = r.text;
         paid = r;
       } catch (e) {
@@ -2013,6 +2013,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         await child?.session.close().catch(() => {});
       }
       // As each lands, the parent's next call is judged with the room that is really left.
+      log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) done${paid.cost === undefined ? '' : `, $${+paid.cost.toFixed(4)}`}.` }, runId);
       if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
       if (paid.unknownCost || paid.cost === undefined) helpersUnknown = true;
       return { t, text, cost: paid.cost };
