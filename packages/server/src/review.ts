@@ -60,6 +60,7 @@ Pick the first that fits:
 2. A wider skill already covers it: find it with reins_find, read it with reins_load, then patch it.
 3. It needs depth only some jobs use: add or extend one file by topic under references/, templates/, scripts/ or assets/ (action file), and add a one-line pointer to it in SKILL.md.
 4. Only when none fits: create a new skill named for the kind of job (csv-report), never for this one task (action create).
+A large job with several distinct steps that will be done again the same way, and that fits the blocks (find them with reins_find, kind block), may also be saved as a playbook (action playbook). Never a one-off job, a question or a small fix.
 Load a skill with reins_load before you patch it. old_text must be one exact part of the file.
 You may change only Reins home skills. reins_skill refuses any other. A skill from a project or another app you may only describe in your answer.`;
 
