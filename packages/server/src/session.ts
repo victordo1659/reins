@@ -1796,10 +1796,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // Only when Reins tells the agent the facts; the agent still decides. A setting if users want another bar.
   const BIG_CALLS = 10;
   const BIG_FILES = 3;
+  // ponytail: a fix (a few calls, one changed file) is enough to have learned something; the agent still decides if it lasts.
+  const FINDING_CALLS = 5;
   let bigNoted = false;
+  let findNoted = false;
   /** One note per chat, when the agent gives its final answer and the job was big: the facts and the choice, for the agent. None after a suggestion in this chat. */
   function bigJobNote(final?: boolean): string[] {
-    if (!final || bigNoted) return [];
+    if (!final || (bigNoted && findNoted)) return [];
     const rows = store.readLog(id);
     if (rows.some((r) => r.type === 'draft')) return [];
     let start = -1;
@@ -1808,9 +1811,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const job = rows.slice(start);
     const calls = job.filter((r) => r.type === 'engine' && (r.data as { type?: unknown }).type === 'tool_call').length;
     const files = new Set(job.filter((r) => r.type === 'agent_edit').map((r) => (r.data as { file?: unknown }).file)).size;
-    if (calls < BIG_CALLS || files < BIG_FILES) return [];
-    bigNoted = true;
-    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files. If this was a large job and its steps fit the blocks (find them with reins_find, kind block), load tool:reins_suggest_playbook with reins_load, then call it with reins_call as your last step. If not, carry on and ignore this note.`];
+    const big = !bigNoted && calls >= BIG_CALLS && files >= BIG_FILES;
+    const find = !findNoted && hosted.has('knowl_store') && calls >= FINDING_CALLS && files >= 1;
+    if (!big && !find) return [];
+    bigNoted ||= big;
+    findNoted ||= find;
+    const knowl = find ? 'store 1 to 3 lasting findings of this job (a quirk, a trap, a diagnosis a fresh session could not guess) with knowl_store, or knowl_update when memory already holds that subject. Only real ones; none if nothing lasting.' : '';
+    if (!big) return [`[Reins note, not from the user] Before you finish: ${knowl}`];
+    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files. If this was a large job and its steps fit the blocks (find them with reins_find, kind block), load tool:reins_suggest_playbook with reins_load, then call it with reins_call as your last step. If not, carry on and ignore this note.${knowl ? ` Also ${knowl}` : ''}`];
   }
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */

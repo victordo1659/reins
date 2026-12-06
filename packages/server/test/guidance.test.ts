@@ -203,6 +203,14 @@ describe('W15 guidance words', () => {
     expect(t).toContain('knowl_update (id, and the new title and content) instead of storing a new one');
   });
 
+  it('the Knowl guidance asks to query first and to store verified findings during the work', () => {
+    const t = read('memory-knowl/guidance.md');
+    expect(t).toContain('before you choose how to build something, call knowl_query');
+    expect(t).toContain('store what you verified yourself too');
+    expect(t).toContain('could a fresh session get this back from memory alone');
+    expect(t).toContain('Never store transcripts, secrets or noise');
+  });
+
   it('20-playbook.md points at the loader', () => {
     const t = read('guidance-claude-code/20-playbook.md');
     for (const n of ['reins_find', 'reins_load', 'reins_call']) expect(t, n).toContain(n);
