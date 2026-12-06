@@ -97,6 +97,7 @@ const NOT_OPEN = 'cwd must be the folder of an open session.';
 const OFF = 'Memory is off. Turn it on in Settings.';
 const ROUTE_MS = 10_000;
 const START_MS = 30_000;
+const FIRST_MS = 8_000;
 const MAX_ITEMS = 25;
 const MAX_TEXT = 8_000;
 // The text an edit's undo puts back: the most an edit of a note may hold (PUT takes 20,000).
@@ -394,7 +395,10 @@ export function createMemory(o: {
       if (!c.on || t.signal.aborted) return t.text;
       if (!backend || c.turnTokens === 0) return t.text;
       const began = clock();
-      const left = () => Math.max(1, c.timeoutMs - (clock() - began));
+      // The first message of a chat may wait longer for a memory that is still starting (`reins ask` has one message and starts cold); recall itself keeps the short limit, counted from when memory is ready.
+      let mark = began;
+      const left = () => Math.max(1, c.timeoutMs - (clock() - mark));
+      const startLeft = () => Math.max(1, (t.fresh && t.owner === '' ? Math.max(c.timeoutMs, FIRST_MS) : c.timeoutMs) - (clock() - began));
       const scope = { cwd: t.cwd };
       let starting = true;
       let query = '';
@@ -408,8 +412,9 @@ export function createMemory(o: {
         t.log('memory', row);
       };
       try {
-        const h = await within(() => ensure(t.cwd), left(), t.signal);
+        const h = await within(() => ensure(t.cwd), startLeft(), t.signal);
         starting = false;
+        mark = clock();
         const notice = h.notice ?? held.get(t.cwd);
         if (notice && !noticed.has(t.cwd)) { noticed.add(t.cwd); held.delete(t.cwd); if (!t.signal.aborted) t.log('note', { text: red(notice) }); }
         if (h.state === 'unsupported') {

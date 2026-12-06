@@ -166,12 +166,40 @@ describe('turns', () => {
     expect((recall.args[1] as { text: string }).text).toContain(MARK);
   });
 
-  it('9b: a cold start of 5 s does not hold the first reply past the usual deadline: it goes out unchanged and calls late', async () => {
+  it('9a: the first message of a chat waits for a cold start of 3 s and still gets its card', async () => {
+    vi.useFakeTimers();
+    const a = make();
+    a.fake.items = [item('k_1', 'cold note')];
+    a.fake.slow.set('start', 3000);
+    const late = vi.fn();
+    const p = a.mem.beforeTurn(turn({ late }));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await p).toContain('cold note');
+    expect(late).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('9a2: a memory that never starts holds the first message for 8 s at most, then it goes out unchanged', async () => {
+    vi.useFakeTimers();
+    const a = make();
+    a.fake.hang.add('start');
+    const late = vi.fn();
+    let done = false;
+    const p = a.mem.beforeTurn(turn({ late })).then((r) => { done = true; return r; });
+    await vi.advanceTimersByTimeAsync(7900);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await p).toBe(TEXT);
+    expect(late).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it('9b: a cold start of 5 s does not hold a later message past the usual deadline: it goes out unchanged and calls late', async () => {
     vi.useFakeTimers();
     const a = make();
     a.fake.slow.set('start', 5000);
     const late = vi.fn();
-    const p = a.mem.beforeTurn(turn({ late }));
+    const p = a.mem.beforeTurn(turn({ late, fresh: false }));
     await vi.advanceTimersByTimeAsync(1500);
     expect(await p).toBe(TEXT);
     expect(late).toHaveBeenCalledTimes(1);
@@ -208,9 +236,9 @@ describe('turns', () => {
     logged.length = 0;
     const b = make();
     b.fake.hang.add('start');
-    p = b.mem.beforeTurn(turn());
+    p = b.mem.beforeTurn(turn({ fresh: false }));
     await vi.advanceTimersByTimeAsync(1500);
-    // no cold allowance: a hung start is gone at the usual deadline
+    // no cold allowance after the first message: a hung start is gone at the usual deadline
     expect(await p).toBe(TEXT);
     expect(memRows()).toEqual([expect.objectContaining({ skipped: 'Memory is starting.' })]);
 
