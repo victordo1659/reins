@@ -212,6 +212,15 @@ describe('suggest', () => {
     expect(suggest('thanks, looks good', filler(400), new Set())).toEqual([]);
   });
 
+  it('a long task message needs more telling words than a short one: the explain template is not offered for a recreate-from-scratch task', () => {
+    const explain: Item = { id: 'playbook:template-explain', kind: 'playbook', name: 'template-explain', line: 'Reads the project and explains how it is built, how to run it and how to test it. Changes nothing.', words: 'template-explain Explain this project Reads the project and explains how it is built, how to run it and how to test it. Changes nothing.' };
+    const list = [...filler(40), explain];
+    const task = 'Recreate a program from scratch. You get a reference executable and its documentation, and nothing else to look at. Write the source so that the project builds and every test of the reference passes. The tests compare output byte by byte on many inputs, including odd flags, empty files, long lines and bad arguments, so check each case against the executable before you finish, and keep the code tidy.';
+    expect(suggest(task, list, new Set())).toEqual([]);
+    expect(ids(suggest('Please explain this project and how to test it', list, new Set()))).toEqual(['playbook:template-explain']);
+    expect(ids(suggest(`${task} Then explain how the project is built and how to test it.`, list, new Set()))).toEqual(['playbook:template-explain']);
+  });
+
   it('one shared word only gives no suggestion; two do', () => {
     const list = [...filler(40), one('skill:chart', 'draw a chart from a table of numbers')];
     expect(suggest('please draw something', list, new Set())).toEqual([]);

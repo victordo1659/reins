@@ -206,8 +206,12 @@ describe('reins_helpers', () => {
     add('message', { role: 'user', text: 'Build the whole thing.' });
     for (let i = 0; i < 10; i++) add('engine', { type: 'tool_call', tool: 'Read' });
     for (const f of ['a', 'b', 'c']) add('agent_edit', { file: f });
-    const [note] = await w.opens[0]!.hostNotes!();
+    expect(await w.opens[0]!.hostNotes!()).toEqual([]);   // not in the middle of the job
+    const [note] = await w.opens[0]!.hostNotes!(true);
     expect(note).toContain('tool:reins_suggest_playbook');
+    expect(await w.opens[0]!.hostNotes!(true)).toEqual([]);   // once per chat
+    add('message', { role: 'user', text: 'And again.' });
+    expect(await w.opens[0]!.hostNotes!(true)).toEqual([]);
     expect(note).not.toMatch(/again|comes back/);
     expect(AGENT_TOOL_SPECS.find((t) => t.name === 'reins_suggest_playbook')!.description).not.toMatch(/comes? back/);
     expect(fs.readFileSync(path.join(__dirname, '../src/mods/guidance-claude-code/40-save.md'), 'utf8')).not.toMatch(/comes? back/);  });

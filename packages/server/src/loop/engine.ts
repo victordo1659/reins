@@ -737,6 +737,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       return finish(words, undefined, true);
     };
 
+    let closingAsked = false;
     try {
       for (;;) {
         if (signal.aborted) {
@@ -829,7 +830,24 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         const said = redAll(textOf(blocks));
         if (said !== '') emit({ type: 'text', text: said });
         const asked = callsOf(blocks);
-        if (!asked.length) return finish(said);
+        if (!asked.length) {
+          // The model is done: the host may add its closing notes (the big-job playbook note) and give it one more round, once per turn.
+          let closing: string[] = [];
+          if (!closingAsked) {
+            closingAsked = true;
+            try {
+              const got: unknown = opts.hostNotes?.(true);
+              if (Array.isArray(got)) closing = got.filter((x): x is string => typeof x === 'string' && x !== '');
+            } catch {
+              closing = [];
+            }
+          }
+          if (!closing.length || signal.aborted) return finish(said);
+          const more: Msg = { role: 'user', blocks: closing.map((t): Block => ({ type: 'text', text: t })) };
+          history.push(more);
+          save(() => convo.appendMsg(more, p.protocol));
+          continue;
+        }
 
         // The event shows a redacted copy of the input; the tool is given the arguments as they came.
         for (const c of asked) emit({ type: 'tool_call', tool: c.name, input: publicInput(parsed.get(c)!.input), id: c.id });

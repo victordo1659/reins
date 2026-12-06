@@ -223,6 +223,8 @@ function scan(list: Item[], text: string, whole: boolean, triggers: boolean): Hi
   // A word counts toward the floor only when it says something: not a common function word, and in at most 1 item of 10 (or 2 items, for a small catalog).
   // Measured on the owner's home (336 skills, ~250 MCP tools): "what does" in a plain question brought up five long MCP tool texts under the old half-of-items bar.
   const rare = new Set(q.filter((w) => w.length >= 4 && !STOP.has(w) && ((df.get(w) ?? n) * 10 < n || (df.get(w) ?? n) <= 2)));
+  // A long message shares 2 words with some item by chance (a task text of 60 words met a template's "project" and "test"): one more word for every 20 distinct words in the message.
+  const need = 2 + Math.floor(q.length / 20);
   return list.map((item, i) => {
     const tf = new Map<string, number>();
     for (const w of docs[i]!) tf.set(w, (tf.get(w) ?? 0) + 1);
@@ -241,7 +243,7 @@ function scan(list: Item[], text: string, whole: boolean, triggers: boolean): Hi
       // A block's name is a playbook word (if, run, ask): in a message it is plain English, not a pick (bench: "you can run" suggested block:if and block:run).
       named: whole ? names.some((x) => x.toLowerCase() === whole1) : item.kind !== 'block' && names.some((x) => stands(msg, wordsOf(x))),
       trigger: triggers && (item.triggers ?? []).some((t) => stands(msg, wordsOf(t))),
-      strong: [...rare].filter((w) => short.has(w)).length >= 2,
+      strong: [...rare].filter((w) => short.has(w)).length >= need,
     };
   });
 }
@@ -314,7 +316,7 @@ const NEVER_SUGGESTED = 'tool:reins_parallel';
 
 /**
  * The items that fit a user's message: triggers first, then exact names, then the rest by the score `find` uses. An item passes the floor
- * when a trigger matches, the message holds its exact id, name or server, or its name and one line share 2 telling words with the message
+ * when a trigger matches, the message holds its exact id, name or server, or its name and one line share 2 telling words with the message (one more for every 20 distinct words in the message)
  * (4+ letters, not a function word, in few items; a raw BM25 number means nothing across catalogs of other sizes). At most 5; none when nothing passes. `skip`: ids not to suggest again.
  */
 export function suggest(text: string, list: Item[], skip: ReadonlySet<string>): Item[] {

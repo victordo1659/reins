@@ -1796,20 +1796,21 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // Only when Reins tells the agent the facts; the agent still decides. A setting if users want another bar.
   const BIG_CALLS = 10;
   const BIG_FILES = 3;
-  let bigNotedAt = -1;
-  /** One note per user message, once its job is big: the facts and the choice, for the agent. None after a suggestion in this chat. */
-  function bigJobNote(): string[] {
+  let bigNoted = false;
+  /** One note per chat, when the agent gives its final answer and the job was big: the facts and the choice, for the agent. None after a suggestion in this chat. */
+  function bigJobNote(final?: boolean): string[] {
+    if (!final || bigNoted) return [];
     const rows = store.readLog(id);
     if (rows.some((r) => r.type === 'draft')) return [];
     let start = -1;
     for (let i = rows.length - 1; i >= 0; i--) if (rows[i]!.type === 'message' && (rows[i]!.data as { role?: unknown }).role === 'user') { start = i; break; }
-    if (start < 0 || rows[start]!.seq === bigNotedAt) return [];
+    if (start < 0) return [];
     const job = rows.slice(start);
     const calls = job.filter((r) => r.type === 'engine' && (r.data as { type?: unknown }).type === 'tool_call').length;
     const files = new Set(job.filter((r) => r.type === 'agent_edit').map((r) => (r.data as { file?: unknown }).file)).size;
     if (calls < BIG_CALLS || files < BIG_FILES) return [];
-    bigNotedAt = rows[start]!.seq;
-    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files so far. If this was a large job and its steps fit the blocks (find them with reins_find, kind block), load tool:reins_suggest_playbook with reins_load, then call it with reins_call as your last step. If not, carry on and ignore this note.`];
+    bigNoted = true;
+    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files. If this was a large job and its steps fit the blocks (find them with reins_find, kind block), load tool:reins_suggest_playbook with reins_load, then call it with reins_call as your last step. If not, carry on and ignore this note.`];
   }
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */

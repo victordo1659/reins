@@ -56,8 +56,8 @@ export interface OpenOptions {
   onApprove?: (req: ToolRequest) => Promise<Decision>;
   /** A card is its text, or its text and the media that ride with it (a steer with attachments). */
   pendingCards?: () => Array<string | { text: string; media: Media[] }>;
-  /** W20: Reins' own notes for the agent after a tool round (plain text, not a user card); none: no notes. */
-  hostNotes?: () => string[];
+  /** W20: Reins' own notes for the agent after a tool round (plain text, not a user card); none: no notes. Asked with `true` once when the model gives its final answer: notes then earn one more round. */
+  hostNotes?: (final?: boolean) => string[];
   /** The provider's own cap on this process's spend (a subagent's room); undefined = none. */
   maxUsd?: number;
   /** Live: the USD the run still allows now (the workflow's and the open slice's, the smaller), or undefined for no limit. */
