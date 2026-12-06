@@ -45,7 +45,7 @@ const ACTIONS: MemoryAction[] = [
   { id: 'license', label: 'Show the license' },
 ];
 
-interface Mod { knowl: { range: string; need: string[]; agent: string[]; use: { feedback?: string; history?: string }; write: string[] } }
+interface Mod { knowl: { range: string; need: string[]; agent: string[]; agentNote?: Record<string, string>; use: { feedback?: string; history?: string }; write: string[] } }
 type Found = { root: string; key: string } | { words: string };
 interface Slot {
   root: string; key: string; scaffold: boolean;
@@ -578,7 +578,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
         // An engine with no MCP client gets the agent tools through Reins' own client (no second process); `callTool` runs them.
         if ((o?.tools ?? values.tools) === 'off') return undefined;
         const { c } = await ready(scope);
-        const tools = modJson().knowl.agent.flatMap((n) => c.tools.filter((t) => t.name === n).map((t) => ({ name: n, description: t.description ?? '', schema: t.inputSchema })));
+        const note = modJson().knowl.agentNote ?? {};
+        const tools = modJson().knowl.agent.flatMap((n) => c.tools.filter((t) => t.name === n).map((t) => ({ name: n, description: [t.description ?? '', note[n]].filter(Boolean).join('\n\n'), schema: t.inputSchema })));
         return { tools, guidance: dataFile('guidance.md').trim() };
       }
       return undefined;

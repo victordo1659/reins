@@ -259,6 +259,10 @@ describe('the agent tool specs', () => {
   it('readOnly is data on the four tools that only read or only write memory', () => {
     expect(AGENT_TOOL_SPECS.filter((t) => t.readOnly).map((t) => t.name).sort()).toEqual(['reins_find', 'reins_load', 'reins_memory', 'reins_suggest_playbook']);
   });
+  it('reins_memory says short always-on rules only; facts go to knowl_store, never both', () => {
+    expect(spec('reins_memory').description).toContain('Only short always-on rules and preferences');
+    expect(spec('reins_memory').description).toContain('knowl_store');
+  });
   it('the descriptions of the loader are static: no number, no kind list that changes with what is installed', () => {
     for (const n of ['reins_find', 'reins_load', 'reins_call']) expect(spec(n).description, n).not.toMatch(/\d/);
     expect(spec('reins_call').words).toBe('Use {id}.');

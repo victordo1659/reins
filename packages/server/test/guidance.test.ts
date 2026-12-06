@@ -186,12 +186,21 @@ describe('W15 guidance words', () => {
   const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'mods');
   const read = (p: string) => fs.readFileSync(path.join(dir, p), 'utf8');
 
-  it('50-memory.md says one save per turn, near the end, and keeps the passing fact', () => {
+  it('50-memory.md says one save per turn, near the end, and keeps facts out of the files when Knowl is there', () => {
     const t = read('guidance-claude-code/50-memory.md');
     expect(t).toContain('ONE reins_memory call');
     expect(t).toContain('near the end of the turn');
-    expect(t).toContain('That includes a fact said in passing, even with "not that it matters now"');
+    expect(t).toContain('SHORT ALWAYS-ON RULES only');
+    expect(t).toContain('when this chat has a long-term memory tool (it says so in its own instructions), save them there, once, and do not also write them here');
+    expect(t).not.toContain('That includes a fact said in passing');
     expect(t).not.toContain('and at once');
+  });
+
+  it('the Knowl guidance says one place, and update instead of a second item', () => {
+    const t = read('memory-knowl/guidance.md');
+    expect(t).toContain('Save each thing in ONE place');
+    expect(t).toContain('do NOT write them with reins_memory');
+    expect(t).toContain('knowl_update (id, and the new title and content) instead of storing a new one');
   });
 
   it('20-playbook.md points at the loader', () => {

@@ -102,10 +102,13 @@ describe('the tools of an engine with no MCP client (host reins)', () => {
     const w = world();
     await started(w, cwd);
     const c = (await w.backend.hostConfig!('reins', { cwd }))!;
+    const note = JSON.parse(fs.readFileSync(path.join(DIR, 'mod.json'), 'utf8')).knowl.agentNote as Record<string, string>;
+    expect(note.knowl_store).toMatch(/knowl_update.*supersedes.*reins_memory|reins_memory.*knowl_update/s);
     expect(c.tools!.map((t) => t.name)).toEqual(AGENT);
     for (const t of c.tools!) {
       const live = TOOLS.find((x) => x.name === t.name) as unknown as { description: string; inputSchema: unknown };
-      expect(t.description).toBe(live.description);
+      // knowl_store alone gets Reins' note (mod.json agentNote): one place, and update an item that exists instead of storing a second.
+      expect(t.description).toBe(t.name === 'knowl_store' ? `${live.description}\n\n${note.knowl_store}` : live.description);
       expect(t.schema).toEqual(live.inputSchema);
     }
     expect(c.guidance).toBe(fs.readFileSync(path.join(DIR, 'guidance.md'), 'utf8').trim());
@@ -195,7 +198,7 @@ describe('the settings line', () => {
 describe('guidance.md', () => {
   it('is the exact words of the spec, names the three tools, and has no em dash', () => {
     const t = fs.readFileSync(path.join(DIR, 'guidance.md'), 'utf8').trim();
-    expect(t).toBe("This chat also has the project's long memory: knowl_store, knowl_query, knowl_update. Store with knowl_store what is worth finding later but does not belong in the memory files: decisions and their reasons, facts said in passing, what a task found. Call knowl_query only when the notes recalled in the message do not answer the question. When the user says to forget something, also set it archived with knowl_update. Never ask before you store.");
+    expect(t).toBe("This chat also has the project's long memory: knowl_store, knowl_query, knowl_update. Save each thing in ONE place. Facts about the project (where it deploys, versions, servers, names), decisions and their reasons (\"we decided X because Y\"), findings and history go to knowl_store, also when the user says \"note\" or \"remember\" and also when it is said in passing; do NOT write them with reins_memory. reins_memory is only for a few short always-on rules about how you should work (style, commands to run, do and don't). The notes recalled in the message (with their ids) show what memory already holds; call knowl_query only when they do not answer the question. If memory already has an item on the subject you are saving, or the user changes something it holds, change that item with knowl_update (id, and the new title and content) instead of storing a new one; the old one must not stay active. When the user says to forget something, also set it archived with knowl_update. Never ask before you store.");
     expect(t).not.toContain('—');
   });
 });
