@@ -313,7 +313,7 @@ export function loadWorkflowText(text: string, file: string): Loaded {
 /** The longest block file Reins reads (bytes), and what a block's name may be: one plain file name, no path. */
 const BLOCK_MAX = 100_000;
 const BLOCK_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-const DEVICE_NAME = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;   // Windows opens these as devices, whatever the extension
+export const DEVICE_NAME =/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;   // Windows opens these as devices, whatever the extension
 
 /**
  * The file `<name>.reins.md` in the `blocks/` folder next to the workflow. Undefined: no such file. Throws, with the reason in plain words, for a name that is not a plain
