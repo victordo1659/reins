@@ -16,6 +16,10 @@ Branch feat/w30-lean (on top of feat/w29-shine, MR !36). Not pushed.
 
 - 4f741fc (owner decision): reins_helpers in every chat's tool list, about 223 tokens per request. xsv rerun with it: 1258 of 1317 (about 95), $1.92, 0 helper spawns again (the bundle holds it in FIXED_TOOLS). Seeing the tool is not enough on a job one agent finishes in about 10 minutes; Claude Code made 0 Agent calls there too.
 
+- 06dcfbd, 799c3b8, 5c3c9c2, ca735bd: helpers fixed (own part only, one CLI line each, real probe 3 helpers $0.066), playbook suggestion = large + fits, cost line on every `reins ask` end, clear point leaves room for max output, Knowl used fully (update instead of duplicate, one store per kind of fact, no 'Job finished' notes, recall card in `reins ask`; real 3-chat probe: knowl_store, knowl_query + knowl_update, answered nrt).
+- jq rerun at 799c3b8 (Knowl off, started before 68f30e2): 90 (5850 of 6491), 32 min, $5.95, 0 helper spawns, no playbook suggestion (the big-job note fired at 20 calls, mid-job). Reins jq so far: 96, 91, 89, 90, 92, 90. CC 86 ($2.28), Hermes 96 ($10.81).
+- 68f30e2: ProgramBench runs keep Knowl on; the stores move to the agent logs before the submission is packed.
+
 ## Open
 - Helpers are now in the tool list but still unused on xsv; a task big enough to split (jq-size) is the next test.
 - `reins ask` prints no cost line when a run ends on an error (cli.ts:92 path).
