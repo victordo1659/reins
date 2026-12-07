@@ -33,6 +33,44 @@ The **Agents** board lists every chat and task with its state. **Notifications**
 
 **Run several tasks at once**: in the Agents board, press Run in parallel, type one task per line, press Start. Each task works on its own copy of your project and the results are merged. This needs a git project. If your folder has changes that are not saved, Reins can save them in git for you with one click, after it shows the list; it cannot make the git project, and for that or a missing git name it says what to ask the AI for. Give the run a dollar limit before you start (the form fills in $5 for all tasks together).
 
+## Schedule a job
+
+A scheduled job is a prompt (or a playbook) that Reins runs for you on a timetable, in a folder you pick. Each run is a normal chat, titled `Scheduled: <name>`, so you can open it and read it. Open the **Schedule** view in the activity bar to add, run now, pause and remove jobs, or use `reins cron` in the terminal. You can also ask the agent in a chat ("every morning check the build"): it uses the `reins_cron` tool and asks you once before it saves the job.
+
+A schedule is one of four forms, in this computer's local time:
+
+- `30m`, `2h`, `1d`: once, that long from now.
+- `every 30m`, `every 2h`, `every 1d`: again and again (at least every minute).
+- `0 9 * * *`: a cron line of five fields.
+- `2026-12-08T09:00`: once, at that date and time. A time that has passed is refused.
+
+- **Missed runs.** If Reins was closed or the computer slept, a repeating job runs once when Reins is back, never a burst. A one-shot that was missed is not run; the page shows `missed x3` with the count.
+- **One run at a time.** A job whose last run is still going is skipped, and the page says so.
+- **Asking.** A scheduled run follows the one Auto-approve setting (below). With it off, the run stops at its first question, shows as `needs you`, and the app notifies you; answer it in the chat. With it on, the run has full permission and nobody is asked.
+- **Deliveries.** When a run ends, Reins tells you: a note in the run's chat (the app notifies you), and a file `~/.reins/cron/output/<job>/<time>.md` with the answer. Each is sent at most once, and a skip or a miss is sent once per streak. Files older than 14 days are deleted. A job can add more places as `"<id>"` or `"<id>:<target>"` (`--deliver` or the form); a mod can add one (see `packages/server/src/mods/README.md`).
+- **Model and effort** are yours: you set them in the form or with `--model` and `--effort`. The agent cannot choose them, and a job it makes is checked for prompt-injection words before it is saved.
+- **Keep Reins running.** Jobs run only while a Reins server runs. In the desktop app, Settings > Safety > "Keep Reins running in the tray" (on by default) hides the window when you close it, keeps a tray icon (Open and Quit), and starts Reins at login with no window. It starts at login on Windows and macOS only; on Linux the window still hides to the tray. With it off, closing the window stops Reins and jobs stop with it. If you use only the terminal, keep `reins serve` running (or start it at login yourself). A `reins ask` or `reins run` command also runs due jobs while it is up.
+
+```
+reins cron list
+reins cron add "every 1d" "check the build and say what broke" --name build --folder . --cap 0.5
+reins cron pause|resume|remove|run <id>
+```
+
+`add` also takes `--playbook <id or file>` (instead of the prompt), `--model`, `--engine`, `--effort` and `--deliver`.
+
+## Web search and pages
+
+The agent has two tools in every new chat:
+
+- **web_search** looks a question up and gives titles, addresses and a line each. It needs no key: it uses DuckDuckGo, then Bing. Add a Brave, Tavily or Exa key (as the variable `BRAVE_API_KEY`, `TAVILY_API_KEY` or `EXA_API_KEY`, or saved with the mod's key route) or your own SearXNG to use that first. It never asks; it sends only the query, and not if it holds one of your saved keys.
+- **web_fetch** reads one page or PDF and gives the text as Markdown. A page that needs JavaScript is read with Edge, Chrome or Chromium on your computer, when one is installed (`fetch.browser` sets which). A long page is saved to a file, and the agent reads the parts it needs. It asks once for each site in a chat. It does not open local or private addresses (`localhost`, `192.168.x.x`, `169.254.x.x`) unless you list the host in `fetch.allowHosts`, and it refuses an address that holds a saved key.
+
+The two tools add about 200 tokens to each request. Take them out of Settings > Safety > More > "Always loaded in a new chat" to make them loadable only on request. `reins doctor` shows the search backend and the browser it found.
+
+## Auto-approve
+
+Auto-approve is one setting for all of Reins. Turn it on in any chat and it is on in every chat, every parallel task and every scheduled run, and in new chats, until you turn it off. `reins ask --auto` turns it on too, for every chat, and says so. Chats that had it on before this release start with it off. It is separate from `reins ask --yes`, which is for one job only.
 ## A playbook
 
 A playbook is a `.reins.md` file. It is plain text, so it diffs, merges and lives in git. Prompt files (`CLAUDE.md`, rules, skills) have no control flow; in a playbook "repeat until the tests pass" is a `repeat`, and "don't start coding until I approve" is a `gate`.
@@ -95,6 +133,7 @@ reins history                  jobs with changes in this folder
 reins undo [<id>]              put the files of a job back (the newest by default)
 reins parallel <tasks.txt>     one task per line, each on its own copy, merged after its check
 reins status                   what is running and what needs you
+reins cron <list|add|pause|resume|remove|run>   scheduled jobs
 reins run <file>               run a playbook file
   --provider <id>  --model <m>  --effort <e>  --yes
 reins run --resume <runId>     pick a playbook run back up
@@ -108,6 +147,7 @@ reins serve [--port <n>]       the local server, without opening a browser
 - Without a terminal (a pipe, CI) Reins never waits: it says no to what it would ask and prints what it answered.
 - With the app open, jobs started here show on its Agents board.
 - A chat stops at its dollar limit and asks before it spends more.
+- Jobs you schedule need a running Reins server (see Schedule a job).
 
 ## Safety
 
@@ -117,6 +157,7 @@ reins serve [--port <n>]       the local server, without opening a browser
 
 ## Limits
 
+- A scheduled job has no dollar, time or count limit unless you set one. A cap on the job itself (the form, `--cap`, or `cap_usd` from the agent) applies to that job. Four settings are read by the scheduler and are 0, meaning none: `cron.capUsd` (a default cap for each run, and the most an agent may set), `cron.dayUsd` (all scheduled runs in a day), `cron.maxMinutes` (one run's time, not counting time spent waiting for you) and `cron.maxRunning` (runs at once). There is no page or route for these four yet; they are saved settings in the Reins database.
 - A task started from "run several tasks" runs under a budget of 20 turns and 30 minutes. A longer task stops and waits for Resume all.
 - Run several tasks at once needs a git project and a git name set up.
 - The Windows app is unsigned. There is no macOS or Linux download in this release.
