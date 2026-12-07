@@ -9,7 +9,9 @@ const FENCED = 'The computer needs auto-approve or a person to say yes; this cha
 const CHANGED = 'The screen changed since the card; take a new screenshot.';
 const ADMIN = "That window runs as admin, so Windows blocks Reins' input. Run it normally, or run Reins as admin.";
 const SELF_ADMIN = 'Reins runs as admin, so it can drive admin windows too.';
+const ESC = 'The user pressed Esc to take the computer back. Ask before you use it again.';
 const HOLD_MS = 60_000;
+const ESC_POLL_MS = 250;
 const ACTIONS = ['screenshot', 'windows', 'focus', 'elements', 'click', 'drag', 'move', 'scroll', 'type', 'key', 'wait'];
 const ACTING = new Set(['click', 'drag', 'move', 'scroll', 'type', 'key', 'focus']);
 const QUIET = new Set(['screenshot', 'windows', 'elements', 'wait']);
@@ -19,7 +21,7 @@ interface El { index: number; name: string; type: string; invoke: boolean; value
 interface Pt { x: number; y: number }
 interface Target { hwnd: number; title: string; pid: number; pt?: Pt }
 /** Per chat: the last screenshot's map, the last elements (screen pixels), the window the card showed, and the hold. */
-interface Chat { map: ShotMap; els?: { hwnd: number; list: El[] }; shown?: { hwnd: number; title: string }; release?: () => void; timer?: ReturnType<typeof setTimeout> }
+interface Chat { map: ShotMap; els?: { hwnd: number; list: El[] }; shown?: { hwnd: number; title: string }; release?: () => void; timer?: ReturnType<typeof setTimeout>; poll?: ReturnType<typeof setInterval>; lock?: number }
 type Out = string | { text: string; media: Media[] };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -49,12 +51,35 @@ export default function activate(api: ModApi): void {
     }
     return c;
   };
-  function freeHold(c: Chat) { clearTimeout(c.timer); c.release?.(); c.release = undefined; }
-  /** Takes the computer for the chat (a second chat is refused with the words) and keeps it until 60 s after the last acting action. */
-  function holdFor(ctx: ToolRunCtx, c: Chat) {
+  function freeHold(c: Chat) {
     clearTimeout(c.timer);
-    c.release ??= ctx.hold('computer', 'controlling the computer', () => { freeHold(c); helper?.stop(); ctx.stopChat(); });
+    clearInterval(c.poll);
+    if (!c.release) return;
+    c.release();
+    c.release = undefined;
+    helper?.call('overlay', { on: false }).catch(() => {}); // the border goes and the Esc watch stops
   }
+  /** Takes the computer for the chat (a second chat is refused with the words) and keeps it until 60 s after the last acting action. */
+  async function holdFor(h: Helper, ctx: ToolRunCtx, c: Chat) {
+    clearTimeout(c.timer);
+    if (c.release) return;
+    c.release = ctx.hold('computer', 'controlling the computer', () => { freeHold(c); helper?.stop(); ctx.stopChat(); });
+    await h.call('overlay', { on: true, show: ctx.setting('computer.overlay') !== false }, ctx.signal);
+    // ponytail: a poll (the helper's reply lines carry ids only), so Esc between two actions waits up to this long; an Esc inside an action stops it at once
+    c.poll = setInterval(() => void escCheck(h, ctx, c), ESC_POLL_MS);
+    c.poll.unref?.();
+  }
+  /** Asks the helper if the user pressed Esc. If so: the action stops (the helper did it), the chat gets a Stop, and the lock holds until a new user message. */
+  async function escCheck(h: Helper, ctx: ToolRunCtx, c: Chat): Promise<boolean> {
+    const pressed = (await h.call('esc').catch((): Record<string, unknown> => ({}))).pressed === true;
+    if (pressed) { c.lock = ctx.lastUserSeq(); freeHold(c); ctx.stopChat(); }
+    return pressed;
+  }
+  const locked = (ctx: ToolRunCtx, c: Chat) => {
+    if (c.lock === undefined) return;
+    if (ctx.lastUserSeq() <= c.lock) throw new Error(ESC);
+    c.lock = undefined;
+  };
   const arm = (c: Chat) => { c.timer = setTimeout(() => freeHold(c), HOLD_MS); c.timer.unref?.(); };
 
   const H = (ctx: ToolRunCtx): Helper => {
@@ -140,6 +165,8 @@ export default function activate(api: ModApi): void {
     if (action === 'type' && ctx.has(str(input.text))) throw new Error('That text holds a saved key, so it is not typed.');
     const h = H(ctx);
     const c = chatOf(ctx);
+    locked(ctx, c);
+    if (c.release && (await escCheck(h, ctx, c))) throw new Error(ESC);
     let note = '';
     if (!said) { said = true; if ((await h.call('ping', {}, ctx.signal)).selfAdmin === true) note = `${SELF_ADMIN}\n`; }
 
@@ -162,7 +189,7 @@ export default function activate(api: ModApi): void {
     if (action === 'wait') { await sleep((Number(input.seconds) || 1) * 1000, ctx.signal); return `${note}Waited.`; }
 
     // an acting action
-    holdFor(ctx, c);
+    await holdFor(h, ctx, c);
     try {
       const t = await targetOf(h, ctx, c, input);
       const shown = c.shown;
@@ -190,8 +217,11 @@ export default function activate(api: ModApi): void {
       if (input.capture_after !== true) return done;
       const r = await shot(h, ctx, c, undefined, false);
       return typeof r === 'string' ? `${done}\n${r}` : { ...r, text: `${done}\n${r.text}` };
+    } catch (e) {
+      if ((await escCheck(h, ctx, c)) || c.lock !== undefined) throw new Error(ESC);
+      throw e;
     } finally {
-      arm(c);
+      if (c.release) arm(c);
     }
   }
 
@@ -230,6 +260,7 @@ export default function activate(api: ModApi): void {
       if (process.platform !== 'win32' || !ACTING.has(action)) return undefined;
       const h = H(ctx);
       const c = chatOf(ctx);
+      locked(ctx, c);
       const t = await targetOf(h, ctx, c, input);
       const w = (await windows(h, ctx)).find((x) => x.hwnd === t.hwnd);
       const r = await h.call('screenshot', { maxWidth: Number(ctx.setting('computer.maxWidth')) || 1366 }, ctx.signal);

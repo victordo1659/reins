@@ -273,6 +273,8 @@ export interface BgChat {
   start(o: { kind: 'shell' | 'helpers'; name: string; command?: string; cwd: string; outDir: string; held?: unknown }): { id: string; log: string };
   list(): Array<{ id: string; kind: string; name: string; state: 'running' | 'ended'; startedAt: number; endedAt?: number; exit?: number; why?: string; lastLine: string; log: string }>;
   stop(id: string, by: 'agent' | 'person' | 'close'): boolean;
+  /** Sets the last line of a running item that has no output of its own (a helpers set). */
+  note(id: string, line: string): void;
 }
 /** One agent tool a `tool` mod brings (`api.registerTool`). Loadable by `reins_find`; in the tool list only when pinned. */
 export interface ToolDef {

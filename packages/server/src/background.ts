@@ -144,6 +144,12 @@ export function createBackground(o: BackgroundOptions) {
     return true;
   };
 
+  /** A helpers item has no output to take a last line from: its owner sets it. */
+  const note = (id: string, line: string, sessionId?: string) => {
+    const live = items.get(id);
+    if (live && live.item.endedAt === undefined && (sessionId === undefined || live.item.sessionId === sessionId)) live.item.lastLine = line.replace(/\s+/g, ' ').trim().slice(0, 200);
+  };
+
   const view = (l: Live): ReturnType<BgChat['list']>[number] => {
     const i = l.item;
     return { id: i.id, kind: i.kind, name: i.name, state: i.endedAt === undefined ? 'running' : 'ended', startedAt: i.startedAt, ...(i.endedAt !== undefined ? { endedAt: i.endedAt } : {}), ...(i.exit !== undefined ? { exit: i.exit } : {}), ...(i.why ? { why: i.why } : {}), lastLine: i.lastLine, log: i.log };
@@ -155,6 +161,7 @@ export function createBackground(o: BackgroundOptions) {
         start: (a) => start(sessionId, a),
         list: () => [...items.values()].filter((l) => l.item.sessionId === sessionId).map(view),
         stop: (id, by) => stop(id, by, undefined, sessionId),
+        note: (id, line) => note(id, line, sessionId),
       };
     },
     /** Every item, or one chat's. */

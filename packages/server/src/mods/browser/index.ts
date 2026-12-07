@@ -6,6 +6,7 @@ import type { Media } from '@reins/core';
 import type { ModApi, ToolRunCtx } from '../types.js';
 import { checkedAddress } from '../fetch/net.js';
 import { parse } from '../fetch/parse-worker.js';
+import { readLong, wantsReader } from '../fetch/reader.js';
 import * as A from './actions.js';
 import type { Cdp } from './cdp.js';
 import { getBrowser, type Running } from './launch.js';
@@ -150,7 +151,7 @@ async function exec(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<st
   const prefix = lost.delete(ctx.sessionId) ? 'The browser was restarted; your tabs are gone.\n' : '';
   const cur = (): Tab => {
     const t = chat!.cur === undefined ? undefined : chat!.tabs.get(chat!.cur);
-    if (!t) throw new Error('No tab is open. Use open or new_tab first.');
+    if (!t) throw new Error(`${prefix}No tab is open. Use open or new_tab first.`);
     return t;
   };
   const tabNo = (): number => {
@@ -222,9 +223,15 @@ async function exec(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<st
       const tab = cur();
       const r = await b.cdp.send<{ result: { value?: string } }>('Runtime.evaluate', { expression: 'document.documentElement.outerHTML', returnByValue: true }, tab.session);
       const here = await where(b, tab);
-      const page = await parse('html', Buffer.from(r.result.value ?? ''), here.split('\nURL: ')[1] ?? 'about:blank', { timeoutMs: 30_000 });
+      const url = here.split('\nURL: ')[1] ?? 'about:blank';
+      const page = await parse('html', Buffer.from(r.result.value ?? ''), url, { timeoutMs: 30_000 });
       if ('error' in page) return `${prefix}${page.error}`;
-      return `${prefix}${here}\n\n${page.markdown}`;
+      // A long page, or one with a question, goes through the same reader as web_fetch.
+      const question = str(input.question).trim() || undefined;
+      const digest = ctx.setting('fetch.digest') !== false;
+      if (!wantsReader({ text: page.markdown, question, digest, ctx })) return `${prefix}${here}\n\n${page.markdown}`;
+      const o = await readLong({ text: page.markdown, title: here.split('\n')[0]!.replace(/^Page: /, ''), url, ...(question ? { question } : {}), digest, ctx });
+      return `${prefix}${here}\n${[`${o.chars} chars`, ...o.extra].join('\n')}\n\n${o.body}`;
     }
     default: { // snapshot, click, type, key, scroll, select, wait, dialog
       const tab = cur();
@@ -260,6 +267,7 @@ export default function activate(api: ModApi): void {
           url: { type: 'string', description: 'The http or https address, for open and new_tab.' },
           id: { type: 'integer', description: 'A tab number from tabs.' },
           full: { type: 'boolean', description: 'For screenshot: the whole page, not only what shows.' },
+          question: { type: 'string', description: 'For read: a question to answer from the page; a long page is then read for you.' },
           ref: { type: 'integer', description: 'An element number from snapshot.' },
           x: { type: 'number', description: 'For click: pixels from the left of the page view.' },
           y: { type: 'number', description: 'For click: pixels from the top of the page view.' },

@@ -83,13 +83,17 @@ describe('the wake', () => {
   });
 
   it('two items pending together make one message with the batch line', async () => {
-    const { w, id } = await boot([{ tools: [bg(1), bg(2)], text: 'started' }, { text: 'SECOND', hangMs: 1500 }, { text: 'WOKE' }]);
+    // The two items end on their own clocks (a poll, a drain), so the busy turn is held until both rows are in, then stopped: no fixed time can fall between them.
+    const { w, id } = await boot([{ tools: [bg(1), bg(2)], text: 'started' }, { text: 'SECOND', hangMs: 60_000 }, { text: 'WOKE' }]);
     await w.say(id, 'go');
     await w.settled(id, 1);
     await w.say(id, 'again');
     await sleep(300);
     end(1);
     end(2);
+    await until(() => w.rows(id, 'bg_ended').length === 2);
+    expect(wakes(w, id)).toHaveLength(0);
+    await w.card(id, '', 'stop');
     await until(() => wakes(w, id).length >= 1);
     await w.settled(id, 3);
     expect(wakes(w, id)).toHaveLength(1);
@@ -110,15 +114,17 @@ describe('the wake', () => {
     expect(w.rows(id, 'turn_ended')).toHaveLength(1);
   });
 
-  it('a closed chat gets a note and stays closed', async () => {
+  it('closing the chat stops its shell item, with no wake, and the chat stays closed', async () => {
     const { w, id } = await boot([START(), { text: 'WOKE' }]);
     await w.say(id, 'go');
     await w.settled(id, 1);
     expect((await w.post(id, 'close')).status).toBe(200);
+    await until(() => w.rows(id, 'bg_ended').length === 1);   // stopped by the close, not by its own exit
     end(1);
-    await until(() => w.rows(id, 'note').some((r) => text(r).includes('closed')));
     await sleep(500);
     expect(wakes(w, id)).toHaveLength(0);
+    expect(w.rows(id, 'bg_ended')).toHaveLength(1);
+    expect(w.rows(id, 'note').some((r) => text(r).includes('was stopped'))).toBe(false);
     expect(w.rows(id, 'status').at(-1)!.data).toMatchObject({ status: 'closed' });
   });
 

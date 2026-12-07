@@ -79,6 +79,8 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
       return `Blocked by Reins: this helper may write only its own files (${policy.writeOnly.join(', ')}). Leave ${typeof p === 'string' ? relPath(p, cwd) : 'that path'} to the main agent.`;
     }
     const g = typeof p === 'string' ? guardHit(policy, p, cwd) : undefined;
+    const who = g === undefined ? undefined : policy.owners?.[g];
+    if (who) return `Helper ${who} owns ${relPath(p, cwd)} until it ends.`;
     return g ? `Blocked by Reins: ${relPath(p, cwd)} is guarded (${g}). Do not touch it.` : null;
   }
 

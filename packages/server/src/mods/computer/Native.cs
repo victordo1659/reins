@@ -100,6 +100,10 @@ public static class Native
             case "elevated": { uint pid = (uint)Num(a, "pid"); bool s = SelfElevated(); bool e = Elevated(pid); return D("admin", e, "blocked", e && !s, "selfAdmin", s); }
             case "windowAt": return WindowAt((int)Num(a, "x"), (int)Num(a, "y"));
             case "mark": return Mark(a);
+            case "overlay": return Overlay(Has(a, "on") && (bool)a["on"], Has(a, "show") && (bool)a["show"]);
+            case "esc": { bool p = EscHit; EscHit = false; return D("pressed", p); }
+            case "fakeEsc": if (Environment.GetEnvironmentVariable("REINS_TEST") != "1") throw new Exception("Unknown op: fakeEsc"); if (Armed) EscHit = true; return D();
+            case "sample": return Sample((int)Num(a, "x"), (int)Num(a, "y"));
             default: throw new Exception("Unknown op: " + op);
         }
     }
@@ -294,6 +298,7 @@ public static class Native
         uint down = 0x2, up = 0x4; // left
         if (button == "right") { down = 0x8; up = 0x10; }
         else if (button == "middle") { down = 0x20; up = 0x40; }
+        CheckEsc();
         SetCursorPos(x, y);
         Thread.Sleep(30);
         for (int n = 0; n < (dbl ? 2 : 1); n++) { Send(Mouse(down, 0), Mouse(up, 0)); if (dbl && n == 0) Thread.Sleep(40); }
@@ -303,7 +308,7 @@ public static class Native
     {
         SetCursorPos(x1, y1); Thread.Sleep(40);
         Send(Mouse(0x2, 0));
-        for (int s = 1; s <= 12; s++) { SetCursorPos(x1 + (x2 - x1) * s / 12, y1 + (y2 - y1) * s / 12); Thread.Sleep(15); }
+        for (int s = 1; s <= 12; s++) { if (EscHit) { Send(Mouse(0x4, 0)); CheckEsc(); } SetCursorPos(x1 + (x2 - x1) * s / 12, y1 + (y2 - y1) * s / 12); Thread.Sleep(15); }
         Thread.Sleep(40);
         Send(Mouse(0x4, 0));
     }
@@ -321,6 +326,7 @@ public static class Native
     {
         foreach (char c in text)
         {
+            CheckEsc();
             if (c == '\r') continue;
             if (c == '\n') { Send(Key(0x0D, 0, 0)); Send(Key(0x0D, 0, 2)); }
             else if (c == '\t') { Send(Key(0x09, 0, 0)); Send(Key(0x09, 0, 2)); }
@@ -358,8 +364,98 @@ public static class Native
         foreach (var v in list) down.Add(Key(v, 0, Extended(v) ? 1u : 0u));
         var up = new List<INPUT>();
         for (int i = list.Count - 1; i >= 0; i--) up.Add(Key(list[i], 0, (Extended(list[i]) ? 1u : 0u) | 2u));
+        CheckEsc();
         foreach (var d in down) { Send(d); Thread.Sleep(40); }
         foreach (var u in up) { Send(u); Thread.Sleep(20); }
+    }
+
+    // ---- overlay and Esc (W33 C3, spec D5) ----
+    // One STA thread owns the overlay windows and the low-level keyboard hook (the hook needs its message loop). It starts on the first "overlay" op and
+    // dies with the process (background thread: the helper exits on stdin EOF, and the windows and the hook go with it).
+    // Armed: while the computer is held. An Esc the user pressed (not the injected flag, so not Reins' own sends) sets EscHit; the "esc" op reads and clears it,
+    // and the input loops above stop at CheckEsc.
+    delegate IntPtr HookProc(int code, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc p, IntPtr mod, uint thread);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
+    [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+
+    static volatile bool EscHit;
+    static volatile bool Armed;
+    static Thread Ui;
+    static System.Windows.Forms.Control Ctl;
+    static HookProc Hook; // kept alive: the hook calls it for as long as the process lives
+    static readonly List<OverlayForm> Forms = new List<OverlayForm>();
+    public const string BannerText = "Reins is controlling your computer. Press Esc to stop.";
+
+    static void CheckEsc() { if (Armed && EscHit) throw new Exception("The user pressed Esc."); }
+
+    static IntPtr OnKey(int code, IntPtr w, IntPtr l)
+    {
+        if (code >= 0 && (w.ToInt32() == 0x100 || w.ToInt32() == 0x104) && Marshal.ReadInt32(l, 0) == 0x1B && (Marshal.ReadInt32(l, 8) & 0x10) == 0 && Armed) EscHit = true;
+        return CallNextHookEx(IntPtr.Zero, code, w, l);
+    }
+
+    static void StartUi()
+    {
+        if (Ui != null) return;
+        var ready = new ManualResetEvent(false);
+        string fail = null;
+        Ui = new Thread(delegate ()
+        {
+            try
+            {
+                Hook = OnKey;
+                if (SetWindowsHookEx(13, Hook, GetModuleHandle(Process.GetCurrentProcess().MainModule.ModuleName), 0) == IntPtr.Zero) fail = "The Esc hook was refused (error " + Marshal.GetLastWin32Error() + ").";
+                Ctl = new System.Windows.Forms.Control();
+                var unused = Ctl.Handle;
+            }
+            catch (Exception e) { fail = e.Message; }
+            ready.Set();
+            if (fail == null) System.Windows.Forms.Application.Run();
+        });
+        Ui.SetApartmentState(ApartmentState.STA);
+        Ui.IsBackground = true;
+        Ui.Start();
+        ready.WaitOne();
+        if (fail != null) { Ui = null; throw new Exception(fail); }
+    }
+
+    // on: arm the Esc watch (and clear an old press); show: also the amber border and the banner on every screen. off: the windows go and the watch stops.
+    static Dictionary<string, object> Overlay(bool on, bool show)
+    {
+        if (!on && Ui == null) { Armed = false; return D("windows", 0); }
+        StartUi();
+        object banner = null;
+        Ctl.Invoke(new Action(delegate ()
+        {
+            foreach (var f in Forms) { f.Close(); f.Dispose(); }
+            Forms.Clear();
+            Armed = on;
+            if (on) EscHit = false;
+            if (!on || !show) return;
+            foreach (var s in System.Windows.Forms.Screen.AllScreens)
+            {
+                var f = new OverlayForm(s.Bounds);
+                Forms.Add(f);
+                f.Show();
+                SetLayeredWindowAttributes(f.Handle, 0, 255, 2);
+                SetWindowDisplayAffinity(f.Handle, 0x11); // WDA_EXCLUDEFROMCAPTURE: not in screenshots
+                if (banner == null) { var b = f.Banner; banner = D("x", b.X, "y", b.Y, "w", b.Width, "h", b.Height); }
+            }
+        }));
+        return D("windows", Forms.Count, "banner", banner);
+    }
+
+    // The colour of one screen pixel, as the screenshot sees it (the test reads the banner area with it).
+    static Dictionary<string, object> Sample(int x, int y)
+    {
+        using (var b = new Bitmap(1, 1, PixelFormat.Format32bppRgb))
+        {
+            using (var g = Graphics.FromImage(b)) g.CopyFromScreen(x, y, 0, 0, new Size(1, 1));
+            return D("rgb", (b.GetPixel(0, 0).ToArgb() & 0xFFFFFF).ToString("x6"));
+        }
     }
 
     // ---- UI Automation ----
@@ -443,5 +539,47 @@ public static class Native
         var t = Task.Run(delegate () { ((InvokePattern)el.GetCurrentPattern(InvokePattern.Pattern)).Invoke(); });
         try { t.Wait(2000); } catch (AggregateException e) { throw e.InnerException; }
         return true;
+    }
+}
+
+// One overlay window per screen: click-through, top-most, never takes focus. Its shape (the Region) is a thin amber frame plus a banner at the top middle.
+public class OverlayForm : System.Windows.Forms.Form
+{
+    public Rectangle Banner;
+    static readonly Color Amber = Color.FromArgb(255, 255, 160, 0);
+
+    public OverlayForm(Rectangle screen)
+    {
+        FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+        Bounds = screen;
+        BackColor = Amber;
+        int bw = 560, bh = 34, t = 4;
+        Banner = new Rectangle(screen.Left + (screen.Width - bw) / 2, screen.Top, bw, bh);
+        var r = new Region(new Rectangle(0, 0, screen.Width, screen.Height));
+        r.Exclude(new Rectangle(t, t, screen.Width - 2 * t, screen.Height - 2 * t));
+        r.Union(new Rectangle((screen.Width - bw) / 2, 0, bw, bh));
+        Region = r;
+    }
+
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    // WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+    protected override System.Windows.Forms.CreateParams CreateParams
+    {
+        get { var p = base.CreateParams; p.ExStyle |= 0x80000 | 0x20 | 0x8 | 0x08000000 | 0x80; return p; }
+    }
+
+    protected override void OnPaint(System.Windows.Forms.PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using (var f = new Font("Segoe UI", 11, FontStyle.Bold))
+        {
+            var rc = new Rectangle((Width - 560) / 2, 0, 560, 34);
+            var fmt = new StringFormat(); fmt.Alignment = StringAlignment.Center; fmt.LineAlignment = StringAlignment.Center;
+            e.Graphics.DrawString(Native.BannerText, f, Brushes.Black, rc, fmt);
+        }
     }
 }

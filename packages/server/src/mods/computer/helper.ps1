@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $WarningPreference = 'SilentlyContinue'
 $ProgressPreference = 'SilentlyContinue'
 $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Native.cs'), [Text.UTF8Encoding]::new($false))
-Add-Type -TypeDefinition $src -ReferencedAssemblies System.Drawing, System.Web.Extensions, UIAutomationClient, UIAutomationTypes, WindowsBase | Out-Null
+Add-Type -TypeDefinition $src -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Web.Extensions, UIAutomationClient, UIAutomationTypes, WindowsBase | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
 $in = [IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8)
 $out = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), $utf8)

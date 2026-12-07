@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { findBrowser } from '../src/mods/fetch/browser.js';
 import activate from '../src/mods/browser/index.js';
-import { closeBrowser } from '../src/mods/browser/launch.js';
+import { closeBrowser, getBrowser } from '../src/mods/browser/launch.js';
 import type { ToolDef, ToolRunCtx } from '../src/mods/types.js';
 
 const exe = findBrowser('', process.platform, fs.existsSync);
@@ -43,8 +43,9 @@ const site = () => new Promise<number>((ok) => {
   server.listen(0, '127.0.0.1', () => ok((server.address() as { port: number }).port));
 });
 
-interface CtxOpts { home: string; session?: string; settings?: Record<string, unknown>; fenced?: boolean; saved?: string }
+interface CtxOpts { home: string; session?: string; settings?: Record<string, unknown>; fenced?: boolean; saved?: string; ask?: (o: { prompt: string }) => Promise<{ text: string; model: string }> }
 const ctxOf = (o: CtxOpts): ToolRunCtx => ({
+  ...(o.ask ? { ask: o.ask, outDir: path.join(o.home, 'out') } : {}),
   cwd: o.home, sessionId: o.session ?? 'c1', home: o.home, fenced: o.fenced, signal: new AbortController().signal,
   redact: (s: string) => s, has: (s: string) => !!o.saved && s.includes(o.saved), accepts: (m: string) => m === 'image/jpeg',
   putMedia: async (buf: Buffer, name: string) => ({ name, buf }) as never,
@@ -178,6 +179,44 @@ suite('browser actions (a real browser)', () => {
     const port2 = await site();
     await call(c, { action: 'open', url: `http://127.0.0.1:${port2}/pointer.html` });
     expect(tool.askKey?.({ action: 'click', ref: 1 }, { sessionId: 'asker' })).toBe(`127.0.0.1:${port2}`);
+    closeBrowser();
+  }, 90_000);
+
+  it('read with a question, or on a long page, goes through the reader (W33 B3)', async () => {
+    const server = http.createServer((_q, r) => {
+      r.setHeader('content-type', 'text/html');
+      r.end(`<title>Long</title><h1>Big page</h1>${'<p>The quick brown fox jumps over the lazy dog again and again.</p>'.repeat(500)}`);
+    });
+    servers.push(server);
+    const port = await new Promise<number>((ok) => server.listen(0, '127.0.0.1', () => ok((server.address() as { port: number }).port)));
+    const prompts: string[] = [];
+    const home = tmp('reins-b3-home-');
+    const c = ctxOf({ home, settings: { 'fetch.allowHosts': ['127.0.0.1'] }, ask: async (o) => { prompts.push(o.prompt); return { text: 'FAKE-ANSWER', model: 'fake-model' }; } });
+    await call(c, { action: 'open', url: `http://127.0.0.1:${port}/` });
+    const q = (await call(c, { action: 'read', question: 'What does the fox do?' })).text;
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('What does the fox do?');
+    expect(q).toContain('FAKE-ANSWER');
+    expect(q).toContain('Answered by fake-model.');
+    expect(q).toContain(path.join(home, 'out', 'fetch-1.md'));
+    const d = (await call(c, { action: 'read' })).text; // long, no question: the digest
+    expect(prompts).toHaveLength(2);
+    expect(d).toContain('FAKE-ANSWER');
+    closeBrowser();
+  }, 90_000);
+
+  it('a browser that died is relaunched and the answer says so (W33 B3)', async () => {
+    const port = await site();
+    const c = ctxOf({ home: tmp('reins-b3-home-'), settings: { 'fetch.allowHosts': ['127.0.0.1'] } });
+    await call(c, { action: 'open', url: `http://127.0.0.1:${port}/form.html` });
+    const b = await getBrowser(c);
+    const gone = new Promise<void>((ok) => b.onDown(ok));
+    await b.cdp.send('Browser.close').catch(() => {}); // the browser ends itself, as if the user closed it
+    await gone;
+    await expect(call(c, { action: 'snapshot' })).rejects.toThrow(/^The browser was restarted; your tabs are gone\.\nNo tab is open/);
+    const again = await call(c, { action: 'open', url: `http://127.0.0.1:${port}/form.html` });
+    expect(again.text).not.toContain('restarted'); // said once
+    expect((await call(c, { action: 'snapshot' })).text).toContain('textbox "Email"');
     closeBrowser();
   }, 90_000);
 });

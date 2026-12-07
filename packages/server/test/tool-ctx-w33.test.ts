@@ -270,7 +270,7 @@ describe('the session hooks', () => {
   });
 
   it('the main engine gets the chat\'s background view; a helper\'s engine and the ask engine do not', async () => {
-    const bg = { start: () => ({ id: 'b1', log: 'x' }), list: () => [], stop: () => true } as BgChat;
+    const bg = { start: () => ({ id: 'b1', log: 'x' }), list: () => [], stop: () => true, note: () => {} } as BgChat;
     const asked: string[] = [];
     const w = setup({ deps: { background: { forChat: (id) => { asked.push(id); return bg; } } }, main: async (n) => { if (n === 1) { out = await w.call('reins_helpers', { tasks: [{ name: 'a', prompt: 'x' }, { name: 'b', prompt: 'y' }] }); await w.call('t_ctx'); } } });
     let out = '';

@@ -844,12 +844,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if ((deps.origin && deps.origin(provider) !== openedFor) || (deps.generation && deps.generation(provider) !== openedGen)) dropEngine();
   }
   // W33: the files of background helpers that run now, by item id. The chat's own policy guards them (the forms siblings get).
-  const bgFiles = new Map<string, string[]>();
-  const bgSets = new Set<string>();
-  /** Closing the chat stops its background helpers (a Stop of the chat does not). */
-  const stopBg = () => { const bg = deps.background?.forChat(id); for (const b of [...bgSets]) bg?.stop(b, 'close'); };
+  const bgFiles = new Map<string, Array<[glob: string, name: string]>>();
+  /** Closing the chat stops its background items, shell and helpers (a Stop of the chat does not). A `close` stop gives no wake. */
+  const stopBg = () => { const bg = deps.background?.forChat(id); for (const b of bg?.list() ?? []) if (b.state === 'running') bg!.stop(b.id, 'close'); };
   const outDirOf = () => path.join(dir, 'conversations', `${lent.sessionId}.out`);
-  const withBgGuards = (p: Policy): Policy => (bgFiles.size ? { ...p, guards: [...p.guards, ...[...bgFiles.values()].flat()] } : p);
+  const withBgGuards = (p: Policy): Policy => {
+    if (!bgFiles.size) return p;
+    const owned = [...bgFiles.values()].flat();
+    return { ...p, guards: [...p.guards, ...owned.map(([g]) => g)], owners: { ...p.owners, ...Object.fromEntries(owned) } };
+  };
   /** A parallel run's session writes only inside its folder; any other session keeps its policy object as it is. */
   const fence = (p: Policy): Policy => {
     const q = deps.parallel?.fenced(id) ? { ...p, inside: true as const } : p;
@@ -1803,7 +1806,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // A tool mod's tool (W32): `readOnly` or `quiet(input)` asks nothing; with `askKey`, a yes for one key (a site) is kept for the rest of the chat.
     const reg = refused ? undefined : registered(agent);
     const input = (req.input && typeof req.input === 'object' ? req.input : {}) as Record<string, unknown>;
-    const key = reg ? ((): string | undefined => { try { const k = reg.askKey?.(input); return k === undefined ? undefined : `${agent}:${k}`; } catch { return undefined; } })() : undefined;
+    const key = reg ? ((): string | undefined => { try { const k = reg.askKey?.(input, { sessionId: id }); return k === undefined ? undefined : `${agent}:${k}`; } catch { return undefined; } })() : undefined;
     const quiet = reg ? ((): boolean => { try { return reg.quiet?.(input) === true; } catch { return false; } })() : false;
     const readOnly = reg ? reg.spec.readOnly === true : !!AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly;
     if (!refused && !readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !autoOn()) {
@@ -2272,8 +2275,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         bgSteps.delete(step);
       }
       // As each lands, the parent's next call is judged with the room that is really left.
-      log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) done${paid.cost === undefined ? '' : `, $${+paid.cost.toFixed(4)}`}.` }, rid);
+      const doneWords = `Helper ${first + i + 1} (${redactText(t.name)}) done${paid.cost === undefined ? '' : `, $${+paid.cost.toFixed(4)}`}.`;
+      log('note', { text: doneWords }, rid);
       if (background) {
+        bgChat.note(item.id, doneWords);   // the item's last line in the helpers list
         spent += paid.cost ?? 0;
         if (paid.unknownCost || paid.cost === undefined) spentUnknown = true;
       } else {
@@ -2293,14 +2298,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       for (const k of [...kids]) void k.session.close().catch(() => {});
       for (const s of steps) closeQuestions('the helpers were stopped', 'tool', s);
     } } });
-    bgFiles.set(item.id, tasks.flatMap((t) => t.files.flatMap(forms)));
-    bgSets.add(item.id);
+    bgFiles.set(item.id, tasks.flatMap((t) => t.files.flatMap(forms).map((g): [string, string] => [g, redactText(t.name)])));
     for (const t of tasks) if (t.files.length) log('note', { text: `Helper ${redactText(t.name)} owns ${redactText(t.files.join(', '))} until it ends.` });
+    bgChat.note(item.id, `${tasks.length} helper${tasks.length === 1 ? '' : 's'} started.`);
     void Promise.all(tasks.map(one)).then((results) => {
       try { fs.appendFileSync(item.log, handback(results)); } catch { /* the wake reads this file: a full disk leaves it empty */ }
     }).finally(() => {
       bgFiles.delete(item.id);
-      bgSets.delete(item.id);
       deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : {}) });
     });
     return `Started ${tasks.length} helpers in the background as ${item.id}.`;

@@ -96,6 +96,10 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
       if (x.unknown === true || typeof x.cost !== 'number') n.costUnknown = true;
       n.queue = [];
       break;
+    case 'bg_ended':   // a background helper set's own spend: no turn_ended carries it (server `spentOf` counts it too)
+      if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
+      if (x.unknown === true) n.costUnknown = true;
+      break;
     case 'engine_cost': if (x.unknown === true) n.costUnknown = true; break;   // a call that failed with a spend nobody knows
     case 'turn_failed': n.queue = []; break;
     case 'cards_unsent':

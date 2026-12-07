@@ -55,6 +55,18 @@ describe('GET /api/kinds: the built-in views', () => {
     const w = await bootLoop();
     expect((await w.api('GET', '/api/kinds', { auth: false })).status).toBe(401);
   });
+
+  it('serves the vibe pack the `vibe.pack` setting names, over another user pack', async () => {
+    const h = tempHome();
+    homes.push(h);
+    for (const id of ['vibe-a', 'vibe-b']) h.writeMod(id, { reins: 1, id, kind: 'vibe', version: '1.0.0', label: id, order: 1, phrases: { working: [id] } });
+    const store = openStore(':memory:');
+    const w = await bootLoop([], { dir: h.home, store });
+    const vibeOf = async () => (await w.api('GET', '/api/kinds')).json.vibe?.id;
+    expect(await vibeOf()).toBe('vibe-a');
+    store.putSetting('vibe.pack', 'vibe-b');
+    expect(await vibeOf()).toBe('vibe-b');
+  });
 });
 
 describe('the test setup is the app project\'s only', () => {

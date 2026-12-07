@@ -29,6 +29,8 @@ export function launchArgs(profile: string, proxyPort: number, show: boolean): s
 let cur: Promise<Running> | undefined;
 let stop: (() => void) | undefined;
 let idle: NodeJS.Timeout | undefined;
+/** Settles when the last browser we launched has ended. */
+let lastExit: Promise<void> = Promise.resolve();
 
 /** Ends the browser we hold (or lets go of the attached one). The next `getBrowser` starts again. */
 export function closeBrowser(): void { stop?.(); }
@@ -63,12 +65,12 @@ async function start(ctx: ToolRunCtx): Promise<Running> {
   fs.rmSync(portFile, { force: true }); // a stale one from a dead browser would send us to a dead port
   const allow = ctx.setting('fetch.allowHosts');
   const proxy = await checkProxy({ allowHosts: Array.isArray(allow) ? allow.map(String) : [], allowPrivate: ctx.setting('fetch.allowPrivate') === true });
+  await Promise.race([lastExit, wait(5000)]); // a browser that just died still holds the profile; a new one started now would hand off to it and quit
   const held = spawnHeld({ file: exe, args: launchArgs(profile, proxy.port, ctx.setting('browser.show') === true) }, { cwd: profile, env: ctx.env() });
   held.child.stdout.resume();
   held.child.stderr.resume();
   let exited = false;
-  held.child.on('close', () => { exited = true; });
-  held.child.on('error', () => { exited = true; });
+  lastExit = new Promise((r) => { held.child.on('close', () => { exited = true; r(); }); held.child.on('error', () => { exited = true; r(); }); });
   const cleanup = () => {
     const cancel = stopHeld(held, ctx.env);
     proxy.close();
@@ -82,7 +84,10 @@ async function start(ctx: ToolRunCtx): Promise<Running> {
       try { const [port, p] = fs.readFileSync(portFile, 'utf8').split(/\r?\n/); if (port && p) ws = `ws://127.0.0.1:${port}${p}`; } catch { /* not written yet */ }
       if (!ws) await wait(100);
     }
-    return await make(ws, false, cleanup);
+    const running = await make(ws, false, cleanup);
+    const forget = stop; // the process ending (not only its socket) forgets the browser, so the next call relaunches
+    if (exited) forget?.(); else held.child.once('close', () => forget?.());
+    return running;
   } catch (e) { cleanup(); throw e; }
 }
 

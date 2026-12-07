@@ -99,8 +99,8 @@ describe('reins_helpers in the background', () => {
     const w = await setup();
     await w.message(async () => { await w.helpers({ tasks: TASKS, background: true }); });
     const edit = (f: string) => checkTool(w.opens[0]!.policy(), 'Edit', { file_path: path.join(w.cwd, f) }, w.cwd);
-    expect(edit('src/cat.rs')).toContain('guarded');
-    expect(edit('src/sort.rs')).toContain('guarded');
+    expect(edit('src/cat.rs')).toBe('Helper cat owns src/cat.rs until it ends.');
+    expect(edit('src/sort.rs')).toBe('Helper sort owns src/sort.rs until it ends.');
     expect(edit('src/other.rs')).toBeNull();
     w.gates.forEach((g) => g());
     await w.ended();
@@ -146,5 +146,28 @@ describe('reins_helpers in the background', () => {
     await w.ended();
     expect([...new Set(w.closed)].sort()).toEqual([1, 2]);
     expect(w.background.list('s1')[0]!.stoppedBy).toBe('close');
+  });
+
+  it('closing the chat also stops its shell items, and leaves another chat\'s alone', async () => {
+    const w = await setup();
+    await w.message();
+    const mine = w.background.forChat('s1').start({ kind: 'shell', name: 'dev', cwd: w.cwd, outDir: path.join(w.cwd, 'out') });
+    const other = w.background.forChat('s2').start({ kind: 'shell', name: 'dev', cwd: w.cwd, outDir: path.join(w.cwd, 'out') });
+    await w.s.close();
+    const by = (id: string) => w.background.list().find((i) => i.id === id)!;
+    expect(by(mine.id).stoppedBy).toBe('close');
+    expect(by(mine.id).endedAt).toBeDefined();
+    expect(by(other.id).endedAt).toBeUndefined();
+  });
+
+  it('the item\'s last line shows its helpers as they finish', async () => {
+    const w = await setup();
+    const lastLine = () => w.background.forChat('s1').list()[0]!.lastLine;
+    await w.message(async () => { await w.helpers({ tasks: TASKS, background: true }); });
+    expect(lastLine()).toBe('2 helpers started.');
+    w.gates[0]!();
+    await vi.waitFor(() => expect(lastLine()).toMatch(/^Helper \d \((cat|sort)\) done, \$0\.02\.$/));
+    w.gates.forEach((g) => g());
+    await w.ended();
   });
 });
