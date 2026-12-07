@@ -50,9 +50,9 @@ describe('the chat turn is the block marked chatTurn', () => {
     expect(NODES.get('say')?.chatTurn).toBeFalsy();
     expect(NODES.get('end')?.chatTurn).toBeFalsy();
     // the attributes each pack block lists (the loader checks them against its provides.attrs)
-    expect([NODES.get('say')?.attrs, NODES.get('phase')?.attrs, NODES.get('end')?.attrs]).toEqual([['mode'], ['mode'], []]);
+    expect([NODES.get('say')?.attrs, NODES.get('phase')?.attrs, NODES.get('end')?.attrs]).toEqual([['mode'], ['mode', 'skills'], []]);
     expect(buildTagged('hi', [{ tag: 'read-only' }])).toEqual({ ok: true, text: '---\nreins: 1\nname: chat\nalways: []\nbudget: { turns: 20, minutes: 30 }\n---\n\n## phase prompt\nmode: read-only\n> hi\n' });
-    expect(tagCatalogue().filter((t) => t.place === 'attr').map((t) => t.name)).toEqual(['mode', 'read-only']);
+    expect(tagCatalogue().filter((t) => t.place === 'attr').map((t) => t.name)).toEqual(['mode', 'skills', 'read-only']);
   });
 
   it('a user mod that claims chatTurn, even at a lower order, does not become the chat turn: the flag is dropped', async () => {

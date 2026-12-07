@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Job, Run } from '@reins/server/mods/scheduler/jobs.js';
 import { ApiError, del, get, post, put } from './api.js';
 import { isDesktop } from './notify.js';
+import { Dropdown } from './Dropdown.js';
 import { OptionPicker } from './OptionPicker.js';
 import type { Provider } from './Chat.js';
 import { modelGroups } from './usage.js';
@@ -117,11 +118,8 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
         <span className="hint">One of: 30m (once, after that long), every 2h (repeats), 0 9 * * 1-5 (cron line, local time), 2026-12-08T09:00 (once, local time).</span></label>
       <label>Folder<input list="schp-folders" value={cwd} onChange={(e) => { setCwd(e.target.value); onFolder(e.target.value); }} placeholder="/home/me/project" /></label>
       <datalist id="schp-folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
-      <label>Playbook
-        <select value={playbook} onChange={(e) => setPlaybook(e.target.value)}>
-          <option value="">None, use the prompt</option>
-          {workflows.map((w) => <option key={w.path} value={w.path}>{w.name}</option>)}
-        </select></label>
+      <div className="schp-field">Playbook
+        <Dropdown label="Playbook" value={playbook} onChange={setPlaybook} options={[{ value: '', label: 'None, use the prompt' }, ...workflows.map((w) => ({ value: w.path, label: w.name }))]} /></div>
       {!playbook && <label>Prompt<textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} /></label>}
       <div className="schp-pick">
         <OptionPicker label="Model" options={models} value={model} blank="Chat default" onChange={(v) => { setModel(v); setEffort(''); }} />

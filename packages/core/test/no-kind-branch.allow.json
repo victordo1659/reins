@@ -53,6 +53,9 @@
         "export interface ParallelRow { id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: ParallelTask[]; phase?: ParallelPhase; job?: ParallelJob }",
         "id: r.id, title: r.title, ...(r.cap_usd != null ? { capUsd: r.cap_usd } : {}), ...(r.approve === 'fence' ? { approve: 'fence' as const } : {}), createdAt: r.created_at, tasks,",
         "if (!(db.prepare('pragma table_info(parallel_runs)').all() as Array<{ name: string }>).some((c) => c.name === 'approve')) {"
+      ],
+      "packages/server/src/mods/scheduler/jobs.ts": [
+        "if (k === 'approve') return no('a job has no approve field. Runs follow Auto-approve.');"
       ]
     }
   },
@@ -284,6 +287,15 @@
       ],
       "packages/server/src/mods/openai-responses/index.ts": [
         "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}) };"
+      ],
+      "packages/server/src/mods/scheduler/deliver.ts": [
+        "const why = run.status === 'done' || !text ? '' : ` (${text.split('\\n')[0]!.slice(0, 120)})`;"
+      ],
+      "packages/server/src/mods/scheduler/jobs.ts": [
+        "export type RunStatus = 'running' | 'done' | 'failed' | 'stopped' | 'needs-you' | 'skipped' | 'missed';"
+      ],
+      "packages/server/src/mods/scheduler/run.ts": [
+        "end(job, run, st.failed ? { status: 'failed', why: 'The model stopped with an error.', costUsd: st.costUsd } : { status: 'done', costUsd: st.costUsd });"
       ]
     }
   },
@@ -338,6 +350,9 @@
       ],
       "packages/server/src/media.ts": [
         "stream.on('end', () => { ended = true; });"
+      ],
+      "packages/server/src/mods/fetch/net.ts": [
+        "src.on('end', () => end(() => resolve({ bytes: Buffer.concat(parts), cut: false })));"
       ]
     }
   },
@@ -447,8 +462,8 @@
       ],
       "packages/app/src/state.ts": [
         "explicitTitle?: string; firstMessage?: string; engine?: string; model?: string; effort?: string;",
-        "export interface SessionView { id: string; cwd: string; title?: string; autoApprove: boolean; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string;",
-        "...(v.engine ? { engine: v.engine } : {}), ...(v.model ? { model: v.model } : {}), ...(v.effort ? { effort: v.effort } : {}), ...providerFacts(v) };"
+        "...(v.engine ? { engine: v.engine } : {}), ...(v.model ? { model: v.model } : {}), ...(v.effort ? { effort: v.effort } : {}), ...providerFacts(v) };",
+        "export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string;"
       ],
       "packages/app/src/StatusBar.tsx": [
         "{right.filter((i) => i.key !== 'model').map(item)}",
@@ -529,7 +544,8 @@
         "const base: Obj = { model: req.model, messages: toMessages(req, p) };"
       ],
       "packages/server/src/mods/types.ts": [
-        "model?: string;"
+        "model?: string;",
+        "checkModel?(job: { provider?: string; model?: string; effort?: string }, needPrice: boolean): string | undefined;"
       ],
       "packages/server/src/parallel.ts": [
         "function modelWords(name: string, model: unknown, effort: unknown): string | undefined {",
@@ -568,7 +584,9 @@
         "const r = create({ cwd: fs.realpathSync.native(t.dir), title: `parallel: ${t.name}`, ...(p ? { engine: p.provider, model: p.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });",
         "async function setupRun(id: string, repo: string, folder: string, spec: RunSpec, picked: Map<string, { provider: string; model: string }>) {",
         "function planOf(run: ReturnType<Store['listParallel']>[number], t: { name: string; dir: string; model?: string; effort?: string }, text: string, planner: string | undefined): { sessionId: string } | { error: string } {",
-        "const refused = refuseModels([...spec.tasks, ...(spec.plannerModel || spec.plannerEffort ? [{ name: 'planner', model: spec.plannerModel, effort: spec.plannerEffort }] : [])]);"
+        "const refused = refuseModels([...spec.tasks, ...(spec.plannerModel || spec.plannerEffort ? [{ name: 'planner', model: spec.plannerModel, effort: spec.plannerEffort }] : [])]);",
+        "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number };",
+        "const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : {}), ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}) });"
       ],
       "packages/server/src/session.ts": [
         "interface Chose { model: string; label?: string }",
@@ -586,7 +604,8 @@
         "const r = resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: cur.effort ?? undefined }, o);",
         "const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;",
         "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {",
-        "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(own.effort ? { effort: own.effort } : {}) }));"
+        "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(own.effort ? { effort: own.effort } : {}) }));",
+        "resultAccepts?(provider: string, model: string | undefined): string[];"
       ],
       "packages/server/src/settings.ts": [
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
@@ -597,12 +616,12 @@
       "packages/server/src/store.ts": [
         "id: string; cwd: string; engine: string; model?: string; effort?: string; title?: string;",
         "...(r.model != null ? { model: r.model } : {}),",
-        "const sessionColumns = { autoApprove: 'auto_approve', title: 'title', engine: 'engine', engineSessionId: 'engine_session_id', model: 'model', effort: 'effort' } as const;",
         "...(s.model !== undefined ? { model: r(s.model) } : {}),",
         "...(typeof patch.model === 'string' ? { model: r(patch.model) } : {}),",
         "createSession(s: { id: string; cwd: string; engine: string; model?: string; effort?: string; title?: string }): SessionRow {",
-        "updateSession(id: string, patch: { autoApprove?: boolean; title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {",
-        "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }"
+        "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }",
+        "const sessionColumns = { title: 'title', engine: 'engine', engineSessionId: 'engine_session_id', model: 'model', effort: 'effort' } as const;",
+        "updateSession(id: string, patch: { title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {"
       ],
       "packages/server/src/trust.ts": [
         "export interface ModelStep { step: string; switches: boolean; model?: string; reasoning?: string; usd?: string }",
@@ -623,6 +642,23 @@
       ],
       "packages/server/src/mods/openai-responses/index.ts": [
         "const base: Obj = { model: req.model, instructions: [req.system, req.systemTail].filter(Boolean).join('\\n\\n'), input: toInput(req) };"
+      ],
+      "packages/app/src/SchedulePage.tsx": [
+        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number; deliver?: string[] };",
+        "...(model ? { provider, model: model.slice(cut + 1) } : {}),"
+      ],
+      "packages/server/src/cli/cron.ts": [
+        "for (const [flag, key] of [['name', 'name'], ['model', 'model'], ['engine', 'provider'], ['effort', 'effort']] as const) {"
+      ],
+      "packages/server/src/mods/scheduler/api.ts": [
+        "checkModel?(job: { provider?: string; model?: string; effort?: string }, needPrice: boolean): string | undefined;",
+        "const MODEL_KEYS = ['provider', 'model', 'effort'] as const;"
+      ],
+      "packages/server/src/mods/scheduler/jobs.ts": [
+        "provider?: string; model?: string; effort?: string; capUsd?: number; deliver: string[];",
+        "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);",
+        "if (by === 'agent') for (const k of ['model', 'effort', 'provider']) if (raw[k] !== undefined) return no(`a job made by the agent cannot set ${k}.`);",
+        "const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;"
       ]
     }
   },
@@ -709,7 +745,8 @@
         "else if (line.startsWith('/now ')) run.queueCard(line.slice(5).trim(), 'now');"
       ],
       "packages/server/src/server.ts": [
-        "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");"
+        "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
+        "now: o.schedulerClock?.now ?? Date.now,"
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",
@@ -721,6 +758,18 @@
       "packages/server/src/login.ts": [
         "now?: () => number;",
         "export async function endLogin(login: LoginSpec, home: string, pasted: string, pending: PendingLogin, o: { fetch?: typeof fetch; now?: () => number } = {}): Promise<void> {"
+      ],
+      "packages/server/src/mods/scheduler/api.ts": [
+        "function firstAt(text: string, now: number): { at: number } | { error: string } {"
+      ],
+      "packages/server/src/mods/scheduler/jobs.ts": [
+        "export function decide(job: Job, now: number): Decision {"
+      ],
+      "packages/server/src/mods/scheduler/run.ts": [
+        "export function pruneOutput(dir: string, now: number, days = 14): void {"
+      ],
+      "packages/server/src/mods/scheduler/schedule.ts": [
+        "export function parseSchedule(text: string, now: number, allowPast = false): Schedule {"
       ]
     }
   },
@@ -834,6 +883,26 @@
       ],
       "packages/server/src/store.ts": [
         "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }"
+      ],
+      "packages/app/src/SchedulePage.tsx": [
+        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number; deliver?: string[] };"
+      ],
+      "packages/server/src/mods/scheduler/api.ts": [
+        "const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};"
+      ],
+      "packages/server/src/mods/scheduler/jobs.ts": [
+        "id: string; name: string; schedule: string; prompt?: string; playbook?: string; cwd: string;",
+        "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);",
+        "const { name, schedule, prompt, playbook, cwd } = { name: text('name'), schedule: text('schedule'), prompt: text('prompt'), playbook: text('playbook'), cwd: text('cwd') };",
+        "for (const [k, v] of [['name', name], ['prompt', prompt], ['playbook', playbook], ['folder', cwd], ...(deliver ?? []).map((d) => ['delivery', d])]) {",
+        "const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;"
+      ],
+      "packages/server/src/mods/scheduler/tool.ts": [
+        "playbook: { type: 'string', description: 'A playbook id or path to run instead of a prompt.' },",
+        "for (const k of ['name', 'schedule', 'prompt', 'playbook', 'deliver'] as const) if (input[k] !== undefined) body[k] = input[k];"
+      ],
+      "packages/server/src/server.ts": [
+        "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number };"
       ]
     }
   },
@@ -842,6 +911,18 @@
     "files": {
       "packages/core/src/model.ts": [
         "drift?: { repeat?: number; stagnation?: number };"
+      ],
+      "packages/server/src/mods/scheduler/api.ts": [
+        "const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};"
+      ],
+      "packages/server/src/mods/scheduler/jobs.ts": [
+        "catchUp?: boolean; graceMinutes?: number; repeat?: number; paused: boolean; ended?: boolean;",
+        "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);",
+        "const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;",
+        "repeat?: number; // what is left, when the job has a repeat count"
+      ],
+      "packages/server/src/mods/scheduler/run.ts": [
+        "const move: Partial<Job> = { nextAt: d.nextAt, ...(d.ended ? { ended: true } : {}), ...(d.lastFire !== undefined ? { lastFire: d.lastFire } : {}), ...(d.repeat !== undefined ? { repeat: d.repeat } : {}) };"
       ]
     }
   },
@@ -869,9 +950,9 @@
         "if (reviewOff || reviewing || run || closed || stopping || !deps.agentTools || deps.parallel?.fenced(id) || !readSetting(store, 'review')) return undefined;",
         "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {",
         "if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }",
-        "log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, knowl: stored });",
         "if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;",
-        "function callSkill(args: unknown, by?: 'review'): string {"
+        "function callSkill(args: unknown, by?: 'review'): string {",
+        "log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });"
       ],
       "packages/server/src/settings.ts": [
         "review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },"
@@ -991,6 +1072,42 @@
       ],
       "packages/server/src/hooks.ts": [
         "export async function runHooks(hooks: Hook[], o: HookCall, run: typeof runCommand = runCommand): Promise<HookAnswer> {"
+      ],
+      "packages/app/src/SchedulePage.tsx": [
+        "export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);",
+        "function JobRow({ j, onOpen, onAct, onEdit, onRemove }: { j: CronJob; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {",
+        "<button type=\"button\" onClick={() => onAct('run')}>Run now</button>"
+      ],
+      "packages/server/src/cli/cron.ts": [
+        "const ACTS = ['pause', 'resume', 'remove', 'run'];"
+      ],
+      "packages/server/src/mods/fetch/html.ts": [
+        "return { run: (n: El) => ({ markdown: walk(n).replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim(), chars }) };"
+      ],
+      "packages/server/src/mods/fetch/index.ts": [
+        "run: (input, ctx) => runFetch(input, ctx),",
+        "run: (input, ctx) => runSearch(input, ctx, api.env),"
+      ],
+      "packages/server/src/mods/loader.ts": [
+        "if (typeof t !== 'object' || t === null || typeof t.run !== 'function' || typeof t.spec !== 'object' || t.spec === null) throw new Error('a tool needs a `spec` and a `run` function.');"
+      ],
+      "packages/server/src/mods/scheduler/api.ts": [
+        "if (act === 'run') {"
+      ],
+      "packages/server/src/mods/scheduler/deliver.ts": [
+        "const header = (job: Job, run: Run) => [",
+        "export async function deliver(job: Job, run: Run, host: SchedulerHost, env: DeliverEnv = {}): Promise<void> {"
+      ],
+      "packages/server/src/mods/scheduler/run.ts": [
+        "const send = (job: Job, run: Run) => { void deliver(job, run, host, { mods: host.mods, redact: host.redact }).catch(() => undefined); }; // a delivery costs only itself",
+        "const end = (job: Job, run: Run, change: Partial<Run>) => {"
+      ],
+      "packages/server/src/mods/scheduler/tool.ts": [
+        "const ACTIONS = ['create', 'list', 'update', 'pause', 'resume', 'remove', 'run'];",
+        "const NEEDS_ID = new Set(['update', 'pause', 'resume', 'remove', 'run']);"
+      ],
+      "packages/server/src/mods/types.ts": [
+        "export type DeliveryFn = (job: DeliveryJob, run: DeliveryRun, target: string | undefined, signal: AbortSignal) => Promise<void> | void;"
       ]
     }
   },
@@ -1161,7 +1278,8 @@
         "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
         "if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');",
         "if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);",
-        "if (pm[2] === 'stop') return ok(stopRun(run));"
+        "if (pm[2] === 'stop') return ok(stopRun(run));",
+        "stop: (id) => { sessions.get(id)?.card('', 'stop'); },"
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",

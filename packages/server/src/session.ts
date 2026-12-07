@@ -34,7 +34,7 @@ import { TOOLS } from './loop/tools.js';
 import { homeSkillDir, readSkill, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
 import { shaOf } from './skill-undo.js';
-import { KNOWL_TOOLS, NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, transcript } from './review.js';
+import { NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, transcript } from './review.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
@@ -941,7 +941,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
       // A review has its own allow list instead of the user's hooks.
       ...(kit ? { preTool: kit.preTool } : hookMembers()),
-      // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them (a review with Knowl on gets the Knowl tools).
+      // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them (a review with memory on gets the memory tools).
       ...(kit?.hostConfig ? { hostConfig: kit.hostConfig } : deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
@@ -1849,7 +1849,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   // W31 T6: the background review (after Hermes's background_review). When a plain turn ends and enough tool calls (`reviewEvery`) or user turns have passed since the last review,
-  // or a loaded skill met an error, a separate agent reads the chat and saves what lasts (reins_skill, Knowl). The chat is never held up.
+  // or a loaded skill met an error, a separate agent reads the chat and saves what lasts (reins_skill, memory). The chat is never held up.
   // ponytail: the mark is in memory only, so a restart counts from the reopen; one review at a time per chat.
   let reviewMark = store.readLog(id).at(-1)?.seq ?? 0;
   let reviewFailNoted = false;
@@ -1869,7 +1869,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const rows = store.readLog(id, reviewMark);
     let job = rows.length - 1;   // the job: from the newest user message
     while (job > 0 && !(rows[job]!.type === 'message' && (rows[job]!.data as { role?: unknown }).role === 'user')) job--;
-    return dueOf(rows, { every: readSetting(store, 'reviewEvery'), knowl: hosted.has('knowl_store'), hard: hardIn(rows.slice(Math.max(job, 0)), skillItem) });
+    return dueOf(rows, { every: readSetting(store, 'reviewEvery'), memoryOn: hosted.size > 0, hard: hardIn(rows.slice(Math.max(job, 0)), skillItem) });
   }
   /** Starts a review when one is due; true while one runs. */
   function reviewSoon(): boolean {
@@ -1884,10 +1884,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const from = store.readLog(id).at(-1)?.seq ?? 0;
     const canSave = ownFence || autoOn();   // as the agent's own saves: no card, because nobody is waiting
     const ac = new AbortController();
-    const knowl = new Set<string>();
+    const memTools = new Set<string>();
     let stored = 0;
-    const allowed = (n: string) => REVIEW_TOOLS.has(n) || knowl.has(n);
-    const no = (n: string) => `${n} is not allowed in a review. Use only reins_find, reins_load, reins_skill${knowl.size ? ' and the Knowl tools' : ''}, and call them by name.`;
+    const allowed = (n: string) => REVIEW_TOOLS.has(n) || memTools.has(n);
+    const no = (n: string) => `${n} is not allowed in a review. Use only reins_find, reins_load, reins_skill${memTools.size ? ' and the memory tools' : ''}, and call them by name.`;
     // The review reads skills with its own "loaded" set: it must not mark anything loaded in the chat.
     const ctx = (): FindCtx => ({ ...findCtx(ac.signal), loaded: new Set(), specs: () => [], mcp: { tools: () => NO_MCP, one: async () => NO_MCP }, note: () => {} });
     const model = readSetting(store, 'reviewModel');
@@ -1903,20 +1903,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         preTool: async (tool) => (allowed(tool) ? undefined : no(tool)),
         ...(due.memory && deps.memory ? { hostConfig: async (host: string) => {
           const cfg = await deps.memory!.hostConfig(host, cwd).catch(() => undefined);
-          const tools = (cfg?.tools ?? []).filter((t) => KNOWL_TOOLS.has(t.name));
-          for (const t of tools) knowl.add(t.name);
+          const tools = cfg?.tools ?? [];
+          for (const t of tools) memTools.add(t.name);
           return cfg && { ...cfg, tools };
         } } : {}),
         call: async (name, args) => {
           if (!allowed(name)) return no(name);
           if (name === 'reins_find' || name === 'reins_load') return callLoader(name, args, ac.signal, ctx());
           if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;
-          if (name !== 'knowl_query') stored++;
+          if (deps.memory?.writes(name)) stored++;
           return callBackend(name, args);
         },
       });
       if (ac.signal.aborted) return;
-      const r = await child.session.turn(reviewPrompt({ skill: due.skill, memory: due.memory, canSave, chat: transcript(store.readLog(id), redactText) }));
+      const r = await child.session.turn(reviewPrompt({ skill: due.skill, memory: due.memory, memTools: [...memTools], canSave, chat: transcript(store.readLog(id), redactText) }));
       answer = r.text.trim();
       paid = r;
     } catch (e) {
@@ -1931,9 +1931,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // One failure note per chat: a chat at its limit would otherwise repeat it every review.
     if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }
     const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });
-    const parts = [...(saved.length ? [`saved ${saved.join(', ')}`] : []), ...(stored ? [`stored ${stored} Knowl finding${stored === 1 ? '' : 's'}`] : [])];
+    const parts = [...(saved.length ? [`saved ${saved.join(', ')}`] : []), ...(stored ? [`stored ${stored} memory finding${stored === 1 ? '' : 's'}`] : [])];
     const nothing = !answer || /^nothing to save\.?$/i.test(answer);
-    log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, knowl: stored });
+    log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });
   }
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */

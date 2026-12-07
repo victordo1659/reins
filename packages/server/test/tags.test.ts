@@ -145,6 +145,7 @@ describe('tagCatalogue (3b.5, GET /api/tags)', () => {
       { name: 'verify', place: 'after', enforced: true },
       { name: 'guard', place: 'card', arg: 'guard', argRequired: true, enforced: true },
       { name: 'mode', place: 'attr', arg: 'mode', argRequired: true, enforced: true },
+      { name: 'skills', place: 'attr', arg: 'skills', argRequired: true, enforced: true },
       { name: 'read-only', place: 'attr', argRequired: false, enforced: true },
     ]);
   });

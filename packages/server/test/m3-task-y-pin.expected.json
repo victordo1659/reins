@@ -8031,6 +8031,13 @@
    "enforced": true
   },
   {
+   "name": "skills",
+   "place": "attr",
+   "arg": "skills",
+   "argRequired": true,
+   "enforced": true
+  },
+  {
    "name": "read-only",
    "place": "attr",
    "argRequired": false,

@@ -60,7 +60,7 @@ function setup(o: Opts = {}) {
       skills: () => o.skills ?? [], mcpLabels: () => [], blocks: () => [],
     },
     ...(o.fenced ? { parallel: { fenced: () => true, capWords: () => undefined } as unknown as SessionDeps['parallel'] } : {}),
-    ...(o.knowl ? { memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_query' }, { name: 'knowl_store' }, { name: 'knowl_update' }, { name: 'knowl_delete' }] }), noteTool: () => {}, beforeTurn: async (m: { text: string }) => m.text, callTool: async () => 'stored', release: () => {} } as unknown as SessionDeps['memory'] } : {}),
+    ...(o.knowl ? { memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_query' }, { name: 'knowl_store' }, { name: 'knowl_update' }] }), writes: (n: string) => n !== 'knowl_query', noteTool: () => {}, beforeTurn: async (m: { text: string }) => m.text, callTool: async () => 'stored', release: () => {} } as unknown as SessionDeps['memory'] } : {}),
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   if (o.auto !== false) store.putSetting('autoApprove', true);
@@ -70,7 +70,7 @@ function setup(o: Opts = {}) {
   /** A message whose parent turn first runs `f` (it adds rows as the engine would). Waits for the turn, not for the review. */
   const say = async (f: () => Promise<void> | void = () => {}, text = 'go') => { before.push(f); expect(s.message(text)).toEqual({ ok: true }); await s.idle(); };
   const reviewed = async () => { await s.reviewDone(); };
-  const result = () => store.readLog('s1').find((r) => r.type === 'note' && (r.data as { review?: boolean }).review)?.data as { text: string; saved: string[]; knowl: number } | undefined;
+  const result = () => store.readLog('s1').find((r) => r.type === 'note' && (r.data as { review?: boolean }).review)?.data as { text: string; saved: string[]; memory: number } | undefined;
   return { s, store, cwd, home, made, opens, before, review, add, calls, say, reviewed, result };
 }
 
@@ -188,7 +188,7 @@ describe('the background review: what it gets and what it writes', () => {
     expect((await w.made[1]!.onApprove({ tool: 'reins_skill', input: {}, agent: 'reins_skill' })).behavior).toBe('allow');
   });
 
-  it('with Knowl on and a memory review due it also gets knowl_query, knowl_store and knowl_update, and nothing else of the backend', async () => {
+  it('with Knowl on and a memory review due it also gets knowl_query, knowl_store and knowl_update, and nothing else', async () => {
     const w = setup({ knowl: true });
     await w.say();
     await w.made[0]!.hostConfig!('claude-sub');
@@ -201,7 +201,7 @@ describe('the background review: what it gets and what it writes', () => {
     expect(await ok('knowl_store')).toBeUndefined();
     expect(await ok('knowl_delete')).toMatch(/not allowed/);
     expect(await w.opens[1]!.onAgentTool!('knowl_store', {})).toBe('stored');
-    expect(w.review.prompts[0]).toContain('knowl_query');
+    expect(w.review.prompts[0]).toContain('its search tool');
   });
 
   it('the prompt has no em dash, allows "Nothing to save.", and carries the chat as plain text', async () => {
@@ -244,7 +244,7 @@ describe('the background review: what it gets and what it writes', () => {
     for (let i = 0; i < 9; i++) w.add('message', { role: 'user', text: `q${i}` });
     w.review.run = async (k) => { await w.made[k]!.hostConfig!('claude-sub'); await w.opens[k]!.onAgentTool!('knowl_store', { text: 'a finding' }); };
     await w.say(); await w.reviewed();
-    expect(w.result()?.text).toBe('Reins reviewed this chat: stored 1 Knowl finding.');
+    expect(w.result()?.text).toBe('Reins reviewed this chat: stored 1 memory finding.');
   });
 
   it('with auto-approve off it saves nothing and writes its proposal as text in the row; no card', async () => {
@@ -281,15 +281,15 @@ describe('the review helpers', () => {
   const row = (type: string, data: unknown): LogRow => ({ sessionId: 's', seq: 1, ts: 0, type, data });
   it('dueOf: calls, turns and the hard flag', () => {
     const calls = (n: number) => Array.from({ length: n }, () => row('engine', { type: 'tool_call', tool: 'Read' }));
-    expect(dueOf(calls(10), { every: 10, knowl: false, hard: false })).toEqual({ skill: true, memory: false });
-    expect(dueOf(calls(9), { every: 10, knowl: false, hard: false })).toBeUndefined();
-    expect(dueOf(calls(3), { every: 10, knowl: false, hard: true })).toEqual({ skill: true, memory: false });
+    expect(dueOf(calls(10), { every: 10, memoryOn: false, hard: false })).toEqual({ skill: true, memory: false });
+    expect(dueOf(calls(9), { every: 10, memoryOn: false, hard: false })).toBeUndefined();
+    expect(dueOf(calls(3), { every: 10, memoryOn: false, hard: true })).toEqual({ skill: true, memory: false });
     // a subagent's or helper's calls (a row with a step) are not the chat's own
-    expect(dueOf(Array.from({ length: 12 }, () => row('engine', { type: 'tool_call', tool: 'Read', step: 'helper-1' })), { every: 10, knowl: false, hard: false })).toBeUndefined();
+    expect(dueOf(Array.from({ length: 12 }, () => row('engine', { type: 'tool_call', tool: 'Read', step: 'helper-1' })), { every: 10, memoryOn: false, hard: false })).toBeUndefined();
     const turns = Array.from({ length: 10 }, () => row('message', { role: 'user', text: 'q' }));
-    expect(dueOf(turns, { every: 10, knowl: true, hard: false })).toEqual({ skill: false, memory: true });
-    expect(dueOf(turns, { every: 10, knowl: false, hard: false })).toBeUndefined();
-    expect(dueOf([...turns.slice(1), row('message', { role: 'user', text: 'q', fromCards: true })], { every: 10, knowl: true, hard: false })).toBeUndefined();
+    expect(dueOf(turns, { every: 10, memoryOn: true, hard: false })).toEqual({ skill: false, memory: true });
+    expect(dueOf(turns, { every: 10, memoryOn: false, hard: false })).toBeUndefined();
+    expect(dueOf([...turns.slice(1), row('message', { role: 'user', text: 'q', fromCards: true })], { every: 10, memoryOn: true, hard: false })).toBeUndefined();
   });
 
   it('transcript: redacted, newest kept, bounded', () => {

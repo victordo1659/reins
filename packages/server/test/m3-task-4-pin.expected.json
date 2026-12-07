@@ -1413,6 +1413,10 @@
   },
   {
    "ok": true,
+   "text": "---\nreins: 1\nname: chat\nalways: []\nbudget: { turns: 20, minutes: 30 }\n---\n\n## phase prompt\nskills: write\n> hello\n> world\n"
+  },
+  {
+   "ok": true,
    "text": "---\nreins: 1\nname: chat\nalways: []\nbudget: { turns: 20, minutes: 30 }\n---\n\n## phase prompt\nmode: read-only\n> hello\n> world\n"
   },
   {
@@ -1453,6 +1457,13 @@
    "name": "mode",
    "place": "attr",
    "arg": "mode",
+   "argRequired": true,
+   "enforced": true
+  },
+  {
+   "name": "skills",
+   "place": "attr",
+   "arg": "skills",
    "argRequired": true,
    "enforced": true
   },
