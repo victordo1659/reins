@@ -1,5 +1,5 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
-import { answerQuestion, sendCard } from './api.js';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { answerQuestion, backgroundItems, sendCard, stopBackground } from './api.js';
 import { AgentPanel } from './AgentPanel.js';
 import { ChangesView } from './ChangesView.js';
 import { agentCounts, filterRows, summary, whereOf, type AgentFilter, type AgentRow, type AgentState } from './agents.js';
@@ -59,7 +59,7 @@ function Row({ r, st, busy, open, onOpen, onAnswer, onStop, onChanges }: { r: Ag
     <div className={`ag ${r.state}`} data-state={r.state} aria-current={open ? 'true' : undefined} onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) onOpen(); }}>
       <span className={`st ${DOT[r.state]}`} role="img" aria-label={WORDS[r.state]} />
       <div className="who">
-        <button className="agname" aria-expanded={open} onClick={onOpen}>{r.name}</button>{r.role === 'sub' && <span className="agtag">subagent</span>}{r.word && <span className={`agtag${r.word === 'needs you' ? ' need' : ''}`}>{r.word}</span>}
+        <button className="agname" aria-expanded={open} onClick={onOpen}>{r.name}</button>{r.role === 'sub' && !r.bg && <span className="agtag">subagent</span>}{r.word && <span className={`agtag${r.word === 'needs you' ? ' need' : ''}`}>{r.word}</span>}
         <span>{whereOf(r)}</span>
       </div>
       <div className="now">
@@ -95,7 +95,17 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
   const diff = onChanges ? (changes ? { key: changes } : undefined) : own;
   const setDiff = (v: { key: string; file?: string } | undefined) => (onChanges ? onChanges(v?.key ?? null) : setOwn(v));
   const sum = summary(st, Date.now());
-  const shown = filterRows(rows, filter);
+  // the last output line of each live background item, polled while the board shows one
+  const [bgLines, setBgLines] = useState<Record<string, string>>({});
+  const anyBg = rows.some((r) => r.bg);
+  useEffect(() => {
+    if (!anyBg) return;
+    const look = () => backgroundItems().then((items) => setBgLines(Object.fromEntries(items.map((i) => [i.id, i.lastLine])))).catch(() => {});
+    look();
+    const t = setInterval(look, 2000);
+    return () => clearInterval(t);
+  }, [anyBg]);
+  const shown = filterRows(rows, filter).map((r) => (r.bg && bgLines[r.bg] ? { ...r, line: bgLines[r.bg]! } : r));
   const open = rows.find((r) => r.key === panel);
   const sess = open ? st.sessions[open.sessionId] : undefined;
   const changed = diff && rows.find((r) => r.key === diff.key);
@@ -128,7 +138,7 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
                 {head !== undefined && <div className="aggroup"><span>{head}</span><span className="t3">parallel</span></div>}
                 <Row r={r} st={st} busy={busy === r.key} open={r.key === panel} onOpen={() => onPanel(r.key === panel ? null : r.key)} onChanges={() => (onChatChanges ? onChatChanges(r.sessionId) : setDiff({ key: r.key }))}
                   onAnswer={(q, a) => { setBusy(r.key); answerQuestion(r.sessionId, q, a).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }}
-                  onStop={() => { setBusy(r.key); sendCard(r.sessionId, 'stop').catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />
+                  onStop={() => { setBusy(r.key); (r.bg ? stopBackground(r.bg) : sendCard(r.sessionId, 'stop')).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />
               </div>
             );
           })}

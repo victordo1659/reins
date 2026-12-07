@@ -28,6 +28,7 @@ function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming }: 
           <span className={`dot ${s.status}`} title={s.status} role="img" aria-label={s.status} />
           <span className="ititle">{title(s)}</span>
           {badge && <span className="badge">{s.open.length || 1}</span>}
+          {Object.keys(s.bg ?? {}).length > 0 && <span className="bgmark" title="Background work running">{Object.keys(s.bg!).length} bg</span>}
           <span className="ago">{ago(s.lastTs)}</span>
         </button>
       )}

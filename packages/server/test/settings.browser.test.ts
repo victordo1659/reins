@@ -202,6 +202,18 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       await box.setChecked(!was);
       await vi.waitFor(async () => expect((await restore())[key]).toBe(!was));
     }
+    // W33: the wake, the shown browser and the overlay switches, and the attach address
+    for (const [label, key] of [['Wake the chat when a background job ends', 'bg.wake'], ['Show the browser Reins drives', 'browser.show'], ['Show an orange border while Reins controls the computer', 'computer.overlay']] as const) {
+      const box = safety.getByRole('checkbox', { name: label });
+      const was = (await restore())[key] === true;
+      await box.setChecked(!was);
+      await vi.waitFor(async () => expect((await restore())[key]).toBe(!was));
+    }
+    const cdp = safety.getByRole('textbox', { name: 'Attach to a browser you started (address)' });
+    await cdp.fill('http://127.0.0.1:9222');
+    await cdp.blur();
+    await vi.waitFor(async () => expect((await restore())['browser.cdpUrl']).toBe('http://127.0.0.1:9222'));
+    await expect.poll(async () => cdp.inputValue()).toBe('http://127.0.0.1:9222');   // the reload after the save shows the server's value
     expect(await safety.getByRole('spinbutton').first().isVisible()).toBe(false);
     await unfold(safety, 'smore');
     const NUM: Array<[string, string, string, unknown]> = [

@@ -11,6 +11,46 @@ export async function readTray(url, fetchFn) {
   } catch { return true; }
 }
 
+// The live background items and holds from /api/background/count. Any failure reads as nothing running.
+export async function readBackground(url, fetchFn) {
+  try {
+    const u = new globalThis.URL(url);
+    const token = new globalThis.URLSearchParams(u.hash.replace(/^#/, '')).get('token') ?? '';
+    const r = await fetchFn(`${u.origin}/api/background/count`, { headers: { authorization: `Bearer ${token}` }, signal: globalThis.AbortSignal.timeout(5000) });
+    if (!r.ok) return { count: 0, holds: [] };
+    const j = await r.json();
+    return { count: Number.isFinite(j.bg) ? j.bg : 0, holds: Array.isArray(j.holds) ? j.holds.map((h) => String(h.name)) : [] };
+  } catch { return { count: 0, holds: [] }; }
+}
+
+// Stop the hold `name` (the tray's backup when Esc cannot reach the helper). A failure is quiet: the next poll shows the truth.
+export async function stopHold(url, name, fetchFn) {
+  try {
+    const u = new globalThis.URL(url);
+    const token = new globalThis.URLSearchParams(u.hash.replace(/^#/, '')).get('token') ?? '';
+    await fetchFn(`${u.origin}/api/holds/${name}/stop`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, signal: globalThis.AbortSignal.timeout(5000) });
+  } catch { /* ignored */ }
+}
+
+// The tray menu template: Open, how many run in the background, a stop for computer control, Quit.
+export function trayMenu(count, holds, on) {
+  const item = [{ label: 'Open', click: on.open }];
+  if (count > 0) item.push({ label: `${count} in background`, enabled: false });
+  if (holds.includes('computer')) item.push({ label: 'Stop computer control', click: on.stopComputer });
+  item.push({ label: 'Quit', click: on.quit });
+  return item;
+}
+
+export function trayTip(count, holds) {
+  if (holds.includes('computer')) return 'Reins is controlling your computer';
+  return count > 0 ? `Reins · ${count} in background` : 'Reins';
+}
+
+// The words of the box shown on Quit while jobs run; empty when none.
+export function quitWords(count) {
+  return count > 0 ? `${count} background ${count === 1 ? 'job is' : 'jobs are'} running. Quit stops them.` : '';
+}
+
 // The argument for app.setLoginItemSettings; Electron has no login item on Linux, so nothing there.
 export function loginItem(tray, platform) {
   return platform === 'win32' || platform === 'darwin' ? { openAtLogin: tray, args: ['--hidden'] } : undefined;

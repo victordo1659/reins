@@ -17,6 +17,7 @@ export interface AgentRow {
   steps: Array<{ colour: string; at: 'todo' | 'past' | 'live' }>; line: string;
   turns?: number; cost: number; costUnknown?: true; budgetUsd?: number; actions: AgentAction[];
   word?: string;   // a parallel task's state in a word: queued, running, needs you, done
+  bg?: string;     // a live background item's id: its Stop is the background stop
 }
 
 const branchWords = (b: string | undefined) => (b ? `branch ${b}` : '');
@@ -92,8 +93,14 @@ function rowOf(s: Sess, f: { role: 'session' | 'task'; name: string; runGroup?: 
     // Changes only where a branch is known: a folder with no git has nothing to show
     actions: [...(state === 'need' ? ['answer' as const] : state === 'running' && showStop(v, s) ? ['halt' as const] : []), ...(branch === undefined ? [] : ['changes' as const])],
   };
-  return [self, ...subsOf(s, v, tail)];
+  return [self, ...subsOf(s, v, tail), ...bgOf(s, tail)];
 }
+
+// One row per live background item (spec D7). The last line is not in the log (a busy build would flood it): the board polls it and puts it in.
+const bgOf = (s: Sess, tail: Pick<AgentRow, 'runGroup'>): AgentRow[] => Object.entries(s.bg ?? {}).map(([id, b]) => ({
+  key: `${s.id}/bg/${id}`, role: 'sub', sessionId: s.id, parent: s.id, ...tail, name: `background · ${b.name}`, project: s.cwd, state: 'running',
+  steps: [], line: b.command ?? '', cost: 0, actions: ['halt'], bg: id,
+}));
 
 /** One row per session, its subagents under it; a parallel run's tasks after the sessions, under their group. Needs you first, then running, then over; newest first. */
 export function agentRows(st: State, runs: ParallelView[], branches: Record<string, string>): AgentRow[] {
@@ -132,7 +139,8 @@ export function summary(st: State, now: number): { need: number; running: number
       if (r.ts < midnight) continue;
       if (r.type === 'run_finished') t.doneToday++;
       else if (r.type === 'turn_ended' && typeof data(r).cost === 'number') t.spentToday += data(r).cost;
-      else if (r.type === 'auto_spent' && typeof data(r).usd === 'number') t.spentToday += data(r).usd;
+      else if (r.type === 'bg_ended' && typeof data(r).cost === 'number') t.spentToday += data(r).cost;
+      else if (r.type === 'auto_spent'&& typeof data(r).usd === 'number') t.spentToday += data(r).usd;
     }
   }
   return t;

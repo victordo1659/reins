@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { afterMain, loginItem, onBeforeQuit, onClose, readTray } from '../desktop/tray.mjs';
+import { afterMain, loginItem, onBeforeQuit, onClose, quitWords, readBackground, readTray, stopHold, trayMenu, trayTip } from '../desktop/tray.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../desktop/package.json', import.meta.url), 'utf8'));
 const url = 'http://127.0.0.1:4310/#token=abc123';
@@ -24,6 +24,48 @@ describe('readTray', () => {
     expect(asked).toBe('http://127.0.0.1:4310/api/restore/settings');
     expect(asked).not.toContain('abc123');
     expect(init.headers.authorization).toBe('Bearer abc123');
+  });
+});
+
+describe('background in the tray', () => {
+  const on = { open: () => undefined, quit: () => undefined, stopComputer: () => undefined };
+  const labels = (count: number, holds: string[]) => trayMenu(count, holds, on).map((i) => i.label);
+  it('shows Open and Quit alone when nothing runs', () => {
+    expect(labels(0, [])).toEqual(['Open', 'Quit']);
+    expect(trayTip(0, [])).toBe('Reins');
+    expect(quitWords(0)).toBe('');
+  });
+  it('shows a disabled count and a tooltip for 2 jobs', () => {
+    expect(labels(2, [])).toEqual(['Open', '2 in background', 'Quit']);
+    expect(trayMenu(2, [], on)[1]!.enabled).toBe(false);
+    expect(trayTip(2, [])).toBe('Reins · 2 in background');
+    expect(quitWords(2)).toBe('2 background jobs are running. Quit stops them.');
+  });
+  it('shows the stop item and tooltip while the computer is held, and the item calls stop', () => {
+    const stopComputer = vi.fn();
+    const menu = trayMenu(0, ['computer'], { ...on, stopComputer });
+    expect(menu.map((i) => i.label)).toEqual(['Open', 'Stop computer control', 'Quit']);
+    menu[1]!.click!();
+    expect(stopComputer).toHaveBeenCalled();
+    expect(trayTip(0, ['computer'])).toBe('Reins is controlling your computer');
+  });
+  it('reads the count and the holds, and a failure as nothing', async () => {
+    const f = answer({ bg: 2, holds: [{ name: 'computer' }] });
+    expect(await readBackground(url, f)).toEqual({ count: 2, holds: ['computer'] });
+    const [asked, init] = f.mock.calls[0] as unknown as [string, { headers: Record<string, string> }];
+    expect(asked).toBe('http://127.0.0.1:4310/api/background/count');
+    expect(init.headers.authorization).toBe('Bearer abc123');
+    const none = { count: 0, holds: [] };
+    expect(await readBackground(url, vi.fn(async () => { throw new Error('down'); }))).toEqual(none);
+    expect(await readBackground(url, answer({}, false))).toEqual(none);
+    expect(await readBackground('not a url', answer({ bg: 3 }))).toEqual(none);
+  });
+  it('stopHold posts to the hold stop route', async () => {
+    const f = vi.fn(async () => ({ ok: true }));
+    await stopHold(url, 'computer', f);
+    const [asked, init] = f.mock.calls[0] as unknown as [string, { method: string }];
+    expect(asked).toBe('http://127.0.0.1:4310/api/holds/computer/stop');
+    expect(init.method).toBe('POST');
   });
 });
 

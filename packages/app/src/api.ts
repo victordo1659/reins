@@ -77,6 +77,11 @@ export const readDiff = (id: string, file: string) => get<{ diff: string; trunca
 export const readFileText = (id: string, file: string) => get<{ text: string } | { over: true; size: number } | { binary: true } | { gone: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}&text=1`);
 export const parallelRuns =() => get<{ runs: ParallelView[] }>('/api/parallel').then((r) => r.runs);
 export const jobState = () => get<JobState>('/api/jobs');
+export interface BgView { id: string; sessionId: string; name: string; state: 'running' | 'ended'; startedAt: number; lastLine: string; log: string }
+/** The background items now (one chat's when `session` is given); `holds` are who holds the computer. */
+export const backgroundItems = (session?: string) => get<{ items: BgView[] }>(`/api/background${session ? `?session=${encodeURIComponent(session)}` : ''}`).then((r) => r.items.filter((i) => i.state === 'running'));
+export const backgroundHolds = () => get<{ holds: Array<{ name: string; sessionId: string; words: string }> }>('/api/background/count').then((r) => r.holds);
+export const stopBackground = (id: string) => post(`/api/background/${id}/stop`);
 export const choosePoint = (id: string, point: string, to: 'kept' | 'revised') => post(`/api/sessions/${id}/choose`, { point, to });
 export const previewRestore = (id: string, point: string, to: 'before' | 'undo') => get<RestorePreview>(`/api/sessions/${id}/restore?point=${encodeURIComponent(point)}&to=${to}`);
 /** One file of a preview, as it changed since the target (Restore reverses it). */
