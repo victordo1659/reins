@@ -36,7 +36,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
     return out;
   };
   const patchRun = (id: string, at: number, change: Partial<Run>) => patch(id, (j) => ({ ...j, runs: j.runs.map((r) => (r.at === at ? { ...r, ...change } : r)) }));
-  const send = (job: Job, run: Run) => { void deliver(job, run, host).catch(() => undefined); }; // a delivery costs only itself
+  const send = (job: Job, run: Run) => { void deliver(job, run, host, { mods: host.mods, redact: host.redact }).catch(() => undefined); }; // a delivery costs only itself
   const end = (job: Job, run: Run, change: Partial<Run>) => {
     const row = { ...run, ...change, endedAt: host.now() };
     const j = patchRun(job.id, run.at, { ...change, endedAt: row.endedAt });

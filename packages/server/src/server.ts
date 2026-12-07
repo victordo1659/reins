@@ -1801,6 +1801,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     now: o.schedulerClock?.now ?? Date.now,
     every: o.schedulerClock?.every ?? ((ms, fn) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); }),
     setting: (key) => (key in SETTINGS ? readSetting(o.store, key as keyof typeof SETTINGS) : o.store.getSetting(key)),
+    mods,
+    redact,
+    has: (s) => !!o.redactor?.has(s),
+    // The strict checks of `create`, and the price test of a chat limit (a job with no model: the provider's default).
+    checkModel: (j, needPrice) => {
+      const provider = j.provider === undefined ? defaultProvider() : providers.find((p) => p.id === j.provider);
+      if (!provider) return j.provider === undefined ? 'No provider is installed. Add one in Settings > Mods.' : 'That provider is not installed.';
+      if (j.model && !describeModel(provider.id, j.model.trim(), undefined).listed) return "Unknown model for this session's provider.";
+      if (j.effort && !describeEffort(provider.id, j.effort).listed) return 'Unknown reasoning level.';
+      if (needPrice && !deps.priced!(provider.id, j.model || undefined)) return 'This model has no price, so it cannot have a cap.';
+      return undefined;
+    },
     startChat: async (j) => {
       const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number };
       let file: string | undefined;

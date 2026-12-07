@@ -1,0 +1,14 @@
+.schp { overflow: auto; padding: 16px 24px; display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
+.schp h2, .schp h3 { margin: 4px 0; }
+.schp-jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.schp-job { border: 1px solid var(--line, #8884); border-radius: 6px; padding: 8px 10px; }
+.schp-main { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.schp-when, .schp-next { opacity: .75; }
+.schp-last.failed, .schp-last.stopped, .schp-last.needs-you, .schp-last.missed { color: var(--warn, #c60); }
+.schp-why { margin: 4px 0 0; opacity: .75; }
+.schp-btns { display: flex; gap: 6px; margin-top: 6px; }
+.schp-form { display: flex; flex-direction: column; gap: 8px; }
+.schp-form label { display: flex; flex-direction: column; gap: 2px; }
+.schp-form .schp-check { flex-direction: row; align-items: center; gap: 6px; }
+.schp-pick { display: flex; gap: 8px; }
+.schp-error { color: var(--bad, #c33); margin: 0; }

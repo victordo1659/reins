@@ -277,6 +277,14 @@ export interface SchedulerHost {
   /** Calls `fn` every `ms` (unref'd); returns what stops it. A test injects its own. */
   every(ms: number, fn: () => void): () => void;
   setting(key: string): unknown;
+  /** The loaded mods, for code deliveries. */
+  mods?: Mods;
+  /** The chat log's redactor. */
+  redact?(s: string): string;
+  /** The saved-key test (for the save checks of `/api/cron`). */
+  has?(s: string): boolean;
+  /** Words when the provider, model or effort is unknown, or when `needPrice` and the model has no price. */
+  checkModel?(job: { provider?: string; model?: string; effort?: string }, needPrice: boolean): string | undefined;
 }
 /** What a scheduler factory returns: its tools join the registry like a tool mod's. `api` is what the server routes `/api/cron` to. */
 export interface Scheduler {
