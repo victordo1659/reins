@@ -27,6 +27,8 @@ There are two kinds you need here:
 - `keyEnv` names must end in `_API_KEY`, `_KEY` or `_TOKEN`. The key itself never goes in a mod.
 - `modelsUrl` is optional and must be on the same address as `baseUrl`.
 - Run a session as `acme:acme-1`: the provider, a colon, the model.
+- `small` (optional) is the id of a cheap model of this provider. Reins uses it for small jobs it does for the agent, such as reading a long page (`ctx.ask`, see Tool mods).
+- `nativeSearch` (optional) says the provider can search the web by itself: `{ "tool": { ... }, "usdPerCall": 0.01, "model": "..." }`. `tool` is the tool object Reins adds to the request (the `anthropic-messages` and `openai-responses` wires know how). `usdPerCall` is the price of one search, added to the cost of the call (0 on a login). `model` is optional: the model that does the search, when `small` is not the one to use. A provider with no `nativeSearch` answers a native search with `This provider has no native search.`
 
 ## Add a custom endpoint from Settings
 
@@ -494,6 +496,22 @@ export default function activate(api) {
 - Approval: `spec.readOnly` never asks. `quiet(input)` true skips the card for that call (a list, say). With `askKey(input)`, one yes is kept for that key for the rest of the chat: `web_fetch` uses the site, so it asks once per site. Auto-approve (Settings > Safety) and a chat's `--yes` skip the card, as for every agent tool.
 - A registered tool is not in the tool list at open. The agent finds it with `reins_find` and loads it, and `triggers` (the def's, or the manifest's `"triggers": { "<tool>": ["word"] }`) let Reins suggest it from the words of a message. Only the user's pins put a tool in every request (see Pinned items), and each pinned tool costs its description and schema in every request, read from the prompt cache after the first. `web_search` and `web_fetch` together are about 200 tokens.
 - `fetch` is a bundled `tool` mod. It brings `web_search` and `web_fetch`, and `loader.pinned` has both by default. A list you saved before W32 gets the two added once; if you take them out later they stay out.
+- `browser`, `computer` and `reins_background` are bundled `tool` mods too. They are loadable, not pinned. See the main README.
+- `askKey(input, chat?)` gets the chat (`{ sessionId }`) as a second argument. A tool that keys on the host of the page a chat is on (the browser does) gives no key when there is no chat, so the card asks each time and never answers for a wrong site.
+- `preview` (optional, `async (input, ctx) => { text?, media? }`) builds what the approval card shows before the call runs: the computer tool shows a screenshot with the click ringed. It runs when a card is about to open. A throw, or no answer in 5 seconds, gives a card with no preview.
+
+### What a tool run gets (`ToolRunCtx`)
+
+Besides `signal`, `putMedia`, `setting` and `has` the ctx now has:
+
+- `outDir`: a folder for this chat's files (long pages, background logs). Write there, not in the project.
+- `ask({ prompt, model?, native? })`: one question to a cheap model for the tool, on a quiet one-off engine of the chat's provider (read only, no question rows). It answers `{ text, costUsd?, model, raw? }`. It uses the caller's model, else `nativeSearch.model` for a native search, else the setting `fetch.askModel`, else the provider's `small`, else the chat's own. Its cost counts in the chat and the parallel run. It throws the usual words when the chat's dollar cap is spent. `native: 'search'` adds the provider's own search tool and gives `raw`, the result blocks, back.
+- `background`: where a shell or helper item is started (`start`, `list`, `stop`, `note`). Only the main agent of a chat has it. The shell tool uses it to move a long command to the background.
+- `hold(name, words, stop)`: take a machine-wide thing for this chat (`computer` is one), shown by the chip and the tray. It answers a function that releases it. A second chat that asks gets `Another chat (<title>) is using the <name> now.` `stop` is called by the tray's Stop and by `POST /api/holds/<name>/stop`. The hold is released when the chat closes.
+- `stopChat()`: stop this chat's turn, as the Stop button does.
+- `lastUserSeq()`: the sequence number of the last message a person wrote (not a wake). A tool that locked itself (the computer after Esc) stays locked until this number grows.
+- `onClose(fn)`: run `fn` once when the chat closes or the server shuts down. The browser closes the chat's tabs this way.
+- `env()`: the environment without keys, as a shell gets, for a process the tool starts. Start long processes with `spawnHeld` so they end when Reins is killed.
 
 ## Search mods
 
@@ -507,9 +525,12 @@ A `search` mod is data only: one backend for `web_search`. The agent never picks
 ```
 
 - `url` is `https`, or `http` to `localhost` or `127.0.0.1` (your own SearXNG). Only `{query}` and `{count}` are filled in it. `method` is `GET` (default) or `POST`; `body` goes with `POST`. `{key}` goes in a header or body only, and needs `keys`: the value is the key store's `<id>:<NAME>`, else the variable `NAME`. A header or body that looks like a key is refused.
-- `format` is `json` (then `results` gives the dotted paths), `ddg-html` or `rss`.
-- Order of use: backends that have a key, by `order`, then the keyless ones: `search-ddg`, then `search-bing`. The setting `fetch.search` names one mod id to try first. A backend that fails, is limited or gives nothing passes the query to the next. After a DuckDuckGo bot check it is skipped for 10 minutes.
-- Bundled: `search-ddg`, `search-bing`, `search-searxng` (needs your own instance, tried last), `search-brave`, `search-tavily`, `search-exa`. Save a key with `PUT /api/mods/<id>/key` and `{ "key": "...", "env": "BRAVE_API_KEY" }`.
+- `format` is `json` (then `results` gives the dotted paths), `ddg-html` or `rss`, `native` or `mcp`.
+- `native` has no `url`. It needs `provider` (a provider id, such as `claude-sub`): the row is ready only in a chat on that provider, and the search is one call of that model with its own search tool (`nativeSearch`). Reins keeps only the results whose address is in the real result blocks of the reply. It uses plan quota (or the price in `usdPerCall`) and takes 5 to 15 seconds. A `400` that refuses the tool backs the row off for 10 minutes.
+- `mcp` calls a tool of a remote MCP server with no key: `url`, `tool`, `args` (a `{query}` hole, and `{count}` allowed) and `inner` (`exa-text` for the Exa `Title:/URL:/Highlights:` text, or `json` with `results` as above). The server may answer in JSON or as an event stream.
+- `extract` (optional, on any search row) says how the same service reads one page: `{ "tool": ..., "args": ... }` for an MCP row or `{ "url": "...{url}...", "text": "dot.path" }` for a plain one, with `{url}` the only hole, and `inner` as above. `web_fetch` tries these rows, in rank order, when a page answers 401, 403, 429 or 5xx, times out, or is still short after the browser. The address has passed the private-address check first. The text is shown as `Read with: <row label>` and goes through the reader like any other page. A page address goes to that third party, so a mod author should say so in `description`.
+- Order of use: the ready rows by `order` alone, a key or not. The setting `fetch.searchOrder` (a list of ids) goes first, then `fetch.search` (one id). A row that fails, is limited or gives nothing passes the query to the next. After a bot check, a rate-limit answer or a native `400` the row is skipped for 10 minutes.
+- Bundled, in order: `search-native-claude` (10), `search-native-chatgpt` (11), `search-brave` (20), `search-tavily` (21), `search-exa` (22), `search-firecrawl` (23), `search-perplexity` (24), `search-parallel` (25), `search-searxng` (26, needs your own instance), the keyless MCP rows `search-exa-free` (40), `search-parallel-free` (41) and `search-keenable` (42), then `search-ddg` (80) and `search-bing` (90). A row with a key needs the key to be ready. Save a key with `PUT /api/mods/<id>/key` and `{ "key": "...", "env": "BRAVE_API_KEY" }`.
 - A query that holds a saved key is refused before it is sent.
 
 ### What `web_fetch` will not open
@@ -519,6 +540,19 @@ A `search` mod is data only: one backend for `web_search`. The agent never picks
 - To allow a dev server, add `host` or `host:port` to `fetch.allowHosts`. `fetch.allowPrivate` allows all of them.
 - An address that holds a saved key, plain or percent-encoded, is refused before any request. Query values named like `key`, `token`, `secret`, `password`, `sig`, `auth` or `code` are shown as `***`.
 - Not checked: what the scripts of a page opened in the browser fallback load from other hosts.
+
+## Vibe mods
+
+A `vibe` mod is data only: the words on the working line while Reins is busy ("Reading", "Waiting on a command"). Several packs can be installed; `vibe.pack` (a setting) names the one to use. With none named, an enabled user pack wins over the bundled `vibe-default`.
+
+```json
+{ "reins": 1, "id": "vibe-calm", "kind": "vibe", "version": "1.0.0", "label": "Calm", "pack": "calm", "order": 100,
+  "everyMs": 4000, "phrases": { "thinking": ["Thinking", "Mulling it over"], "reading": ["Reading"] } }
+```
+
+- `phrases` maps a state to 1 to 30 lines of at most 80 characters. The states are `thinking`, `reading`, `editing`, `running`, `searching`, `fetching`, `browsing`, `computer`, `helpers`, `background`, `scheduled` and `waiting` (the keys of `vibe-default`).
+- `everyMs` is how often the line changes, 1,000 to 60,000. No change happens when the system asks for reduced motion.
+- A pack with a hidden character in a line is left out and named in the mod's problems. The app shows the live detail (file name, command, host, elapsed) next to the phrase; a pack cannot change that part.
 
 ## Scheduler and delivery mods
 

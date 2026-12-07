@@ -63,10 +63,50 @@ reins cron pause|resume|remove|run <id>
 
 The agent has two tools in every new chat:
 
-- **web_search** looks a question up and gives titles, addresses and a line each. It needs no key: it uses DuckDuckGo, then Bing. Add a Brave, Tavily or Exa key (as the variable `BRAVE_API_KEY`, `TAVILY_API_KEY` or `EXA_API_KEY`, or saved with the mod's key route) or your own SearXNG to use that first. It never asks; it sends only the query, and not if it holds one of your saved keys.
-- **web_fetch** reads one page or PDF and gives the text as Markdown. A page that needs JavaScript is read with Edge, Chrome or Chromium on your computer, when one is installed (`fetch.browser` sets which). A long page is saved to a file, and the agent reads the parts it needs. It asks once for each site in a chat. It does not open local or private addresses (`localhost`, `192.168.x.x`, `169.254.x.x`) unless you list the host in `fetch.allowHosts`, and it refuses an address that holds a saved key.
+- **web_search** looks a question up and gives titles, addresses and a line each. It never asks; it sends only the query, and not if it holds one of your saved keys. It tries its backends in a fixed order and moves on when one fails or is limited:
+  1. The model's own search, when your chat is on a Claude or ChatGPT login. It uses your plan quota and takes 5 to 15 seconds. The addresses are checked against the real search results.
+  2. Brave, Tavily, Exa, Firecrawl, Perplexity or Parallel, for each one you gave a key (as `BRAVE_API_KEY` and so on, or saved with the mod's key route).
+  3. Your own SearXNG, if you set one up.
+  4. Free services with no key: Exa, Parallel and Keenable. They can be rate limited. The query goes to that service.
+  5. DuckDuckGo, then Bing.
+
+  `fetch.searchOrder` (a list of backend ids) puts your own order first. The backends are mods, so you can add or reorder them: see `packages/server/src/mods/README.md`.
+- **web_fetch** reads one page or PDF and gives the text as Markdown. A page that needs JavaScript is read with Edge, Chrome or Chromium on your computer, when one is installed (`fetch.browser` sets which). A long page is saved to a file in full. With a `question`, or when a page is over 20,000 characters, a cheap model of your provider reads it and the agent gets the answer, the file path and the headings (`fetch.askModel` picks the model, `fetch.digest` false turns the long-page digest off). When a site refuses (401, 403, 429, a server error, a time-out) or the page is still empty after the browser, it tries the free reader of a search backend that has one, and says so (`Read with: ...`); that sends the page address to that service. It asks once for each site in a chat. It does not open local or private addresses (`localhost`, `192.168.x.x`, `169.254.x.x`) unless you list the host in `fetch.allowHosts`, and it refuses an address that holds a saved key.
 
 The two tools add about 200 tokens to each request. Take them out of Settings > Safety > More > "Always loaded in a new chat" to make them loadable only on request. `reins doctor` shows the search backend and the browser it found.
+
+## Background work
+
+A command that takes a long time no longer blocks the chat.
+
+- The shell tool takes `background: true` (start it and go on) and `workdir` (a folder in the project). A foreground command that passes its time limit (120 seconds, up to 600) is moved to the background instead of killed. The agent gets an id such as `b3` and a log file, and reads the log with Read.
+- `reins_helpers` takes `background: true` too: the helpers run while the agent goes on. While they run, the agent cannot edit the files they own. Their questions to you stay open after the turn ends.
+- Background work has no time limit unless you set one: `bg.maxMinutes` (0 means none).
+- The wake: when an item ends and the chat is idle, Reins posts the result (exit, time, the end of the output, the log path) into the chat as a new turn, and the agent carries on by itself. If the chat is busy it waits for the turn to end. Several items that end together give one turn. A wake is never a steer. Stop the item yourself (or ask the agent to) and there is no wake. A chain of wakes, each starting more work, is bounded only by the chat's dollar cap. `bg.wake` false turns the wake off: the end is a note in the chat.
+- You can see it: a chip in the chat header and the sidebar (`2 in background · 4m 12s`) opens a list with name, time, last output line and Stop. Each item is a row on the Agents board. In tray mode the tray icon shows the count, and Quit asks before it stops them.
+- Closing a chat or Reins stops its items. After a crash, an item that was running is marked `Reins stopped`. Their cost is in the chat's spend.
+- `reins ask` waits for background items and their wakes before it exits and prints each wake turn. With a dev server that never ends it waits until Ctrl-C, which stops the items and exits with 130.
+- The agent can list and stop items with `reins_background`.
+
+## The browser
+
+The `browser` tool (loadable on request) drives a real browser: open a page, read it, take a screenshot the model sees, click, type, press keys, scroll, pick an option, wait, answer a dialog, and switch tabs.
+
+- It starts its own Edge or Chrome, hidden, with one saved Reins profile in `<home>/browser/profile`, so a login you make there stays. Set `browser.show` to see the window. It closes after `browser.idleMinutes` (10) unused; a new call starts it again, and the answer says the tabs are gone if it crashed. Downloads go to `browser.downloads` (default a temp folder) and the chat is told.
+- Attach mode: set `browser.cdpUrl` (for example `http://127.0.0.1:9222`) to drive a browser you started with a remote debugging port. Reins does not start or close it. Chrome 136 and later refuse the debugging port on your default profile, so start it with its own `--user-data-dir`. In this mode your own pages are open to the agent: it is for you to choose.
+- Only `http` and `https` (and `about:blank`) open. In the browser Reins starts, private addresses are refused like `web_fetch` does (`fetch.allowHosts` allows one), and a saved key never goes into an address or typed text. A page's own scripts can still call other hosts.
+- Open, click, type and the other acting calls ask once for each site in a chat. In a fenced chat with auto-approve off the browser cannot act.
+- A long `read` goes through the same reader as `web_fetch` (`question`).
+
+## The computer (Windows)
+
+The `computer` tool lets the agent see and use your screen: a screenshot of a window or the whole screen, the list of windows and controls, click, drag, move, scroll, type and keys. Windows only for now; elsewhere it says so.
+
+- Every acting call asks, and the card shows a screenshot with the click ringed. If the window changed after the card, the call is refused and the agent takes a new screenshot.
+- Only one chat uses it at a time. While it does, a frame and a banner show on every screen (`computer.overlay` false turns them off; they are not in the model's screenshots).
+- Esc stops it. Esc ends the running action and the chat's turn, and the agent cannot act again until you write a new message (a wake does not count). If Esc does not reach Reins, the tray icon has a Stop item while the computer is held. Use it when an administrator window or the UAC prompt has focus: Windows does not let a normal program send input to those windows (UIPI), so Reins refuses the call and says so. Run Reins as administrator to act on them.
+- Typing is one character at a time (about 40 seconds for 1,000 characters). `computer.maxWidth` (1366) is the widest screenshot sent.
+- The first call takes about 3 seconds while the helper starts.
 
 ## Auto-approve
 
@@ -157,6 +197,7 @@ reins serve [--port <n>]       the local server, without opening a browser
 
 ## Limits
 
+- Background work has no time or count limit unless you set one (`bg.maxMinutes`). A wake loop is bounded only by the chat's dollar cap.
 - A scheduled job has no dollar, time or count limit unless you set one. A cap on the job itself (the form, `--cap`, or `cap_usd` from the agent) applies to that job. Four settings are read by the scheduler and are 0, meaning none: `cron.capUsd` (a default cap for each run, and the most an agent may set), `cron.dayUsd` (all scheduled runs in a day), `cron.maxMinutes` (one run's time, not counting time spent waiting for you) and `cron.maxRunning` (runs at once). There is no page or route for these four yet; they are saved settings in the Reins database.
 - A task started from "run several tasks" runs under a budget of 20 turns and 30 minutes. A longer task stops and waits for Resume all.
 - Run several tasks at once needs a git project and a git name set up.
