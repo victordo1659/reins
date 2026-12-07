@@ -463,24 +463,36 @@ registerKind({
   label: 'Agent tools', glyph: 'M14.5 6.5a4 4 0 0 0-5 5L4 17l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z',
   activate: record,
   trustLines: (m) => [`It adds the agent tools: ${((isObj(m.provides) && Array.isArray(m.provides.tools) ? m.provides.tools : []) as unknown[]).map(String).join(', ')}.`],
-  validate(raw, { id }) {
-    const out = [...codeProblems(raw, id), ...providesProblems(raw, id, ['tools'], 'tools')];
-    if (out.length) return out;
-    const names = (raw.provides as Provides).tools!;
-    const taken = new Set([...TOOLS.map((t) => t.name), ...AGENT_TOOL_SPECS.map((t) => t.name)]);
-    for (const n of names) {
-      if (taken.has(n) || n.startsWith('mcp__')) out.push(`\`${id}\`: \`provides.tools\` lists \`${n}\`, a name ${n.startsWith('mcp__') ? 'only an MCP server may use' : 'Reins already has'}. Choose another.`);
+  validate: (raw, { id }) => [...codeProblems(raw, id), ...toolProblems(raw, id)],
+});
+
+/** The `provides.tools` names and `triggers` of a tool or scheduler mod. */
+function toolProblems(raw: Record<string, unknown>, id: string): Problem[] {
+  const out = providesProblems(raw, id, ['tools'], 'tools');
+  if (out.length) return out;
+  const names = (raw.provides as Provides).tools!;
+  const taken = new Set([...TOOLS.map((t) => t.name), ...AGENT_TOOL_SPECS.map((t) => t.name)]);
+  for (const n of names) {
+    if (taken.has(n) || n.startsWith('mcp__')) out.push(`\`${id}\`: \`provides.tools\` lists \`${n}\`, a name ${n.startsWith('mcp__') ? 'only an MCP server may use' : 'Reins already has'}. Choose another.`);
+  }
+  const t = raw.triggers;
+  if (t !== undefined) {
+    if (!isObj(t)) out.push(`\`${id}\`: \`triggers\` must be { "<tool>": [words] }.`);
+    else for (const [name, list] of Object.entries(t)) {
+      const why = !names.includes(name) ? `\`triggers.${plain(name)}\` is not in \`provides.tools\`.` : triggersProblem(list);
+      if (why) out.push(`\`${id}\`: ${why}`);
     }
-    const t = raw.triggers;
-    if (t !== undefined) {
-      if (!isObj(t)) out.push(`\`${id}\`: \`triggers\` must be { "<tool>": [words] }.`);
-      else for (const [name, list] of Object.entries(t)) {
-        const why = !names.includes(name) ? `\`triggers.${plain(name)}\` is not in \`provides.tools\`.` : triggersProblem(list);
-        if (why) out.push(`\`${id}\`: ${why}`);
-      }
-    }
-    return out.slice(0, MAX_PROBLEMS);
-  },
+  }
+  return out.slice(0, MAX_PROBLEMS);
+}
+
+// W32: the one scheduler in force (`activeScheduler`). Code. It may bring tools (`provides.tools`, as a tool mod does).
+registerKind({
+  id: 'scheduler',
+  label: 'Schedulers', glyph: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
+  activate: record,
+  trustLines: () => ['It starts chats on its own and sees what they answer.'],
+  validate: (raw, { id }) => [...codeProblems(raw, id), ...(raw.provides === undefined ? [] : toolProblems(raw, id))],
 });
 
 const BLOCK_KEYS = ['kinds', 'ops', 'attrs', 'events'];
@@ -809,6 +821,91 @@ registerKind({
       if (!oneLine(h.command, MAX_COMMAND)) bad(`${at} \`command\` must be one line of 1 to ${MAX_COMMAND} characters.`);
       if (secondsProblem(h.timeout)) bad(`${at} \`timeout\` must be a number of seconds above 0.`);
     });
+    return out;
+  },
+});
+
+// W32: where web_search looks. Data only: one backend per mod, tried in `order` (spec D7). `{query}` and `{count}` are the only holes in the
+// address; `{key}` may be in a header or the body and is the key store's `<id>:<NAME>` value, else that env var.
+const HOLE = /\{([A-Za-z][\w-]*)\}/g;
+const SEARCH_FORMATS = ['json', 'ddg-html', 'rss'];
+/** The first `{name}` in `s` that is not in `allowed`, or undefined. */
+const badHole = (s: string, allowed: string[]): string | undefined => [...s.matchAll(HOLE)].map((m) => m[1]!).find((n) => !allowed.includes(n));
+
+registerKind({
+  id: 'search',
+  label: 'Web search', glyph: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20',
+  activate: record,
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a search');
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    const keys: string[] = [];
+    if (raw.keys !== undefined) {
+      if (!Array.isArray(raw.keys)) bad('`keys` must be a list.');
+      else raw.keys.forEach((k, i) => {
+        if (!isObj(k) || typeof k.env !== 'string' || !ENV_NAME.test(k.env)) bad(`key ${i + 1}: \`env\` must be a variable name.`);
+        else if (keys.includes(k.env)) bad(`key ${i + 1}: \`env\` ${k.env} is listed twice.`);
+        else keys.push(k.env);
+      });
+    }
+    const url = raw.url;
+    let u: URL | undefined;
+    try { u = typeof url === 'string' && url.length <= 500 && !hasHiddenChars(url) ? new URL(url.replace(HOLE, 'x')) : undefined; } catch { /* bad address */ }
+    if (!u || u.username || u.password) bad('`url` must be an https address (or http to localhost), with no user name or password.');
+    else if (u.protocol !== 'https:' && !(u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) bad('`url` must be an https address (or http to localhost).');
+    else if (badHole(url as string, ['query', 'count'])) bad(`\`url\` holds {${badHole(url as string, ['query', 'count'])}}; only {query} and {count} can be in the address.`);
+    if (raw.method !== undefined && raw.method !== 'GET' && raw.method !== 'POST') bad('`method` must be "GET" or "POST".');
+    if (raw.body !== undefined) {
+      if (raw.method !== 'POST') bad('`body` goes with `method` "POST".');
+      else if (typeof raw.body !== 'string' || raw.body.length > 2000 || hasHiddenChars(raw.body.replaceAll('\n', ''))) bad('`body` must be text of at most 2000 characters.');
+      else if (badHole(raw.body, ['query', 'count', 'key'])) bad(`\`body\` holds {${badHole(raw.body, ['query', 'count', 'key'])}}; only {query}, {count} and {key} are filled.`);
+      else if (LOOKS_LIKE_KEY.test(raw.body.trim())) bad('`body` holds what looks like a key. Keys go in the key field of the mod, never in the file.');
+    }
+    if (raw.headers !== undefined) {
+      if (!isObj(raw.headers)) bad('`headers` must be an object of text values.');
+      else for (const [name, v] of Object.entries(raw.headers)) {
+        if (!HEADER_TOKEN.test(name)) bad(`\`headers\` has the name "${plain(name)}", which is not a valid header name.`);
+        else if (typeof v !== 'string' || v.length > 500 || /[\r\n\0]/.test(v)) bad(`\`headers.${cap(name)}\` must be one line of text.`);
+        else if (badHole(v, ['key'])) bad(`\`headers.${cap(name)}\` holds {${badHole(v, ['key'])}}; only {key} is filled.`);
+        else if (LOOKS_LIKE_KEY.test(v.replaceAll('{key}', '').trim())) bad(`\`headers.${cap(name)}\` holds what looks like a key. Keys go in the key field of the mod, never in the file.`);
+      }
+    }
+    const usesKey = [raw.body, ...(isObj(raw.headers) ? Object.values(raw.headers) : [])].some((s) => typeof s === 'string' && s.includes('{key}'));
+    if (usesKey && keys.length === 0) bad('`{key}` is used but `keys` lists no variable.');
+    if (!SEARCH_FORMATS.includes(raw.format as string)) bad(`\`format\` must be one of ${SEARCH_FORMATS.join(', ')}.`);
+    const r = raw.results;
+    if (raw.format === 'json') {
+      if (!isObj(r) || entryKeys(r, ['list', 'title', 'url', 'text']) !== undefined || !['list', 'title', 'url', 'text'].every((k) => typeof r[k] === 'string' && DOT_PATH.test(r[k] as string))) {
+        bad('`results` must be { "list", "title", "url", "text" }, each a dot path such as results.items.');
+      }
+    } else if (r !== undefined) bad('`results` is for the "json" format only.');
+    return out;
+  },
+});
+
+// W32: where a finished scheduled run goes (spec D5). Data (`via` "app" or "file", with its fields) or code (`main`, which calls `api.registerDelivery`;
+// its `via` is the mod's own id, so `deliver: ["<id>:<target>"]` reaches it).
+const VIA = ['app', 'file'];
+const FILE_HOLES = ['home', 'job', 'time'];
+
+registerKind({
+  id: 'delivery',
+  label: 'Deliveries', glyph: 'M4 6h16v12H4zM4 7l8 6 8-6',
+  activate: record,
+  trustLines: () => ['It receives the answer of each scheduled run, which may hold anything the run read.'],
+  validate(raw, { id }) {
+    const bad = (msg: string): Problem[] => [`\`${id}\`: ${msg}`];
+    if (raw.main !== undefined) {
+      return raw.via !== undefined ? bad('a delivery is data (`via`) or code (`main`), not both.') : [];
+    }
+    const out = dataOnly(raw, id, 'a data delivery');
+    if (!VIA.includes(raw.via as string)) return [...out, ...bad(`\`via\` must be one of ${VIA.join(', ')}, or the mod needs code (\`main\`).`)];
+    if (raw.via === 'app') return out;
+    const p = raw.path;
+    if (!oneLine(p, 300)) return [...out, ...bad('`path` must be one line of 1 to 300 characters, such as "{home}/cron/output/{job}/{time}.md".')];
+    const hole = badHole(p, FILE_HOLES);
+    if (hole !== undefined) return [...out, ...bad(`\`path\` holds {${hole}}; only {home}, {job} and {time} are filled.`)];
+    if (p.split(/[\\/]/).includes('..')) return [...out, ...bad('`path` must not hold `..`.')];
     return out;
   },
 });

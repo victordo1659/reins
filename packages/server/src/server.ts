@@ -48,7 +48,7 @@ import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
 import { AGENT_TOOL_SPECS, TEMPLATE_NAME, savedFiles, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, mergeWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -118,7 +118,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
@@ -318,6 +318,7 @@ function sendJson(res: http.ServerResponse, r: Reply) {
 export async function startServer(o: ServerOptions): Promise<Server> {
   const ownMods = o.mods ? undefined : await startMods({ dir: o.dir, env: {} });
   const mods = (o.mods ?? ownMods)!;
+  mergeWebPins(o.store);
   // Read again after every change in Settings > Providers (`afterModChange`); everything below reads the variable when it runs.
   let providers = providerViews(mods);
   const catalog = o.catalog;
@@ -1511,6 +1512,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         'restore.on': readSetting(o.store, 'restore.on'), 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip,
         'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
         chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'loader.pinned': readSetting(o.store, 'loader.pinned'),
+        'desktop.tray': readSetting(o.store, 'desktop.tray'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {

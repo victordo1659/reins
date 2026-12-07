@@ -1,0 +1,15 @@
+{
+  "reins": 1,
+  "id": "toy-search",
+  "kind": "search",
+  "version": "1.0.0",
+  "label": "Toy search",
+  "description": "A keyed JSON search for tests.",
+  "order": 20,
+  "url": "https://search.example.test/v1/search?q={query}&count={count}",
+  "method": "GET",
+  "headers": { "X-Token": "{key}", "Accept": "application/json" },
+  "keys": [{ "env": "TOY_SEARCH_API_KEY" }],
+  "format": "json",
+  "results": { "list": "web.results", "title": "title", "url": "url", "text": "description" }
+}

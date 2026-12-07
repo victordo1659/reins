@@ -8,7 +8,7 @@ import type { NodeType } from '@reins/core';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, show } from './kinds.js';
 import { Registry } from './registry.js';
 import { retiredKinds } from './retired.js';
-import type { Carried, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredTool, Runner, ToolDef } from './types.js';
+import type { Carried, DeliveryFn, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredTool, Runner, SchedulerFactory, ToolDef } from './types.js';
 
 for (const [k, w] of Object.entries(retiredKinds)) RETIRED_KINDS.set(k, w);
 
@@ -363,7 +363,7 @@ function mayShadow(was: LoadedMod | undefined, id: string): May {
   return (what, name) => {
     const list = OWN_LIST.get(what);
     if (list) return own?.[list]?.includes(name) === true;
-    return what === 'protocol-impl' || what === 'runner-impl' || what === 'memory-impl' ? name === id : true;
+    return what === 'protocol-impl' || what === 'runner-impl' || what === 'memory-impl' || what === 'delivery-impl' || what === 'scheduler-impl' ? name === id : true;
   };
 }
 
@@ -500,9 +500,19 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
       if (typeof f !== 'function') throw new Error('registerMemory needs a function.');
       return registry.register('memory-impl', String(raw.id), f);
     }),
+    registerDelivery: live((f: DeliveryFn) => {
+      if (kindId !== 'delivery' || raw.via !== undefined) throw new Error(`\`registerDelivery\` is for delivery mods with code; this is ${kindId === 'delivery' ? 'a data delivery' : `a ${kindId} mod`}.`);
+      if (typeof f !== 'function') throw new Error('registerDelivery needs a function.');
+      return registry.register('delivery-impl', String(raw.id), f);
+    }),
+    registerScheduler: live((f: SchedulerFactory) => {
+      if (kindId !== 'scheduler') throw new Error(`\`registerScheduler\` is for scheduler mods; this is a ${kindId} mod.`);
+      if (typeof f !== 'function') throw new Error('registerScheduler needs a function.');
+      return registry.register('scheduler-impl', String(raw.id), f);
+    }),
     // A tool name need not be the mod's id (one mod may bring several), so the own-name rule of `mayShadow` is the mod's `provides.tools` here.
     registerTool: live((t: ToolDef) => {
-      if (kindId !== 'tool') throw new Error(`\`registerTool\` is for tool mods; this is a ${kindId} mod.`);
+      if (kindId !== 'tool' && kindId !== 'scheduler') throw new Error(`\`registerTool\` is for tool and scheduler mods; this is a ${kindId} mod.`);
       if (typeof t !== 'object' || t === null || typeof t.run !== 'function' || typeof t.spec !== 'object' || t.spec === null) throw new Error('a tool needs a `spec` and a `run` function.');
       const { name, description, schema } = t.spec;
       has('tools', name, 'the tool');

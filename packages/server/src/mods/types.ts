@@ -257,6 +257,36 @@ export interface ToolDef {
 /** A registered tool as the registry holds it: the def, frozen, and the id of the mod that brought it. */
 export type RegisteredTool = Readonly<ToolDef> & { readonly mod: string };
 
+/** What a delivery is told about a run (spec D5). `target` is the part after the colon of a `deliver` entry, as written. */
+export interface DeliveryJob { id: string; name: string; schedule: string; cwd: string }
+export interface DeliveryRun { status: string; text: string; costUsd?: number; sessionId?: string; at: number; endedAt?: number; why?: string; count?: number }
+/** A code delivery mod's function (`api.registerDelivery`); its `via` is the mod's own id. A throw or an ended `signal` costs only this delivery. */
+export type DeliveryFn = (job: DeliveryJob, run: DeliveryRun, target: string | undefined, signal: AbortSignal) => Promise<void> | void;
+
+/** What the server gives a scheduler: a chat it can start, read, stop and write a note in, and the clock. */
+export interface SchedulerHost {
+  /** Starts a chat for a job; answers its session id, or the words why not. */
+  startChat(job: Record<string, unknown>): Promise<{ sessionId: string } | { error: string }>;
+  /** The chat's state now: undefined when it is gone. `question` is the open question's kind and first line. */
+  chatState(id: string): { status: 'running' | 'idle' | 'waiting'; question?: { kind: string; line: string }; text?: string; costUsd?: number; failed?: boolean } | undefined;
+  stop(id: string): void;
+  note(id: string, text: string): void;
+  /** The Reins home (`<REINS_HOME>/.reins`). */
+  dir: string;
+  now(): number;
+  /** Calls `fn` every `ms` (unref'd); returns what stops it. A test injects its own. */
+  every(ms: number, fn: () => void): () => void;
+  setting(key: string): unknown;
+}
+/** What a scheduler factory returns: its tools join the registry like a tool mod's. `api` is what the server routes `/api/cron` to. */
+export interface Scheduler {
+  tools?: ToolDef[];
+  start(): void;
+  stop(): void;
+  api?: unknown;
+}
+export type SchedulerFactory = (host: SchedulerHost) => Scheduler;
+
 /**
  * What a code mod's default export (`activate(api)`) is given. It is built for one mod and limited to that mod's `provides`; every function
  * member throws once `activate` has settled. `core` is the curated helpers a block's own code needs later, so it stays callable.
@@ -276,6 +306,10 @@ export interface ModApi {
   registerMemory(f: MemoryFactory): () => void;
   /** Tool mods: one agent tool, named in `provides.tools`. Kept under its name. */
   registerTool(t: ToolDef): () => void;
+  /** Delivery mods with code: where a finished scheduled run goes. Kept under the mod's id, which is its `via`. */
+  registerDelivery(f: DeliveryFn): () => void;
+  /** Scheduler mods: the factory the server calls once. Kept under the mod's id. */
+  registerScheduler(f: SchedulerFactory): () => void;
   /** Exactly these three, frozen. It grows only by a reviewed edit; never `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. */
   core: { checkMode: typeof checkMode; checkSkills: typeof checkSkills; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
 }

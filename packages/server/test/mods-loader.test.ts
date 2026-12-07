@@ -592,7 +592,7 @@ describe('fix round', () => {
     it('an unknown kind is listed with its words', async () => {
       h.writeMod('acme', provider('acme', { kind: 'gadget' }));
       const { mods } = await load();
-      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, check, command, condition, guidance, hook, mcp-server, mcp-source, memory, protocol, provider, runner, skill-source, template.']);
+      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, check, command, condition, delivery, guidance, hook, mcp-server, mcp-source, memory, protocol, provider, runner, scheduler, search, skill-source, template, tool.']);
     });
   });
 
