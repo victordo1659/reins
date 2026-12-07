@@ -23,11 +23,13 @@ import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
 import type { LoadedMod, MemoryFactory, Mods, Protocol, ProtocolManifest, ProviderManifest, RegisteredTool, Runner, SendWithKey } from './mods/types.js';
 import { activeMemory, createMemory, memoryHost } from './memory.js';
+import { activeScheduler, type Scheduler, type SchedulerHost } from './scheduler-host.js';
+import { pruneOutput } from './mods/scheduler/run.js';
 import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath } from './memory-files.js';
 import { createDrafts } from './drafts.js';
 import type { DraftFail, DraftPatch, MemoryCost } from './growth-types.js';
 import type { ProviderStatus } from './run-checks.js';
-import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, usdOf, type RunSpec } from './parallel.js';
+import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, spentOf, usdOf, type RunSpec } from './parallel.js';
 import { lastEnd } from './parallel-fix.js';
 import { activeStyle } from './agents.js';
 import { chatMarkdown } from './chat-export.js';
@@ -46,7 +48,7 @@ import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { AGENT_TOOL_SPECS, TEMPLATE_NAME, savedFiles, stepsIn, type Playbook } from './agent-tools.js';
+import { AGENT_TOOL_SPECS, TEMPLATE_NAME, playbookLookup, savedFiles, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, mergeWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
@@ -97,6 +99,8 @@ export interface ServerOptions {
   memory?: 'mods' | MemoryFactory;
   /** W6: the automatic memory lane (job notes). Absent: none (tests). Needs `memory`. */
   autoMemory?: boolean;
+  /** The scheduler's clock and timer. None: the real ones (a test passes its own). */
+  schedulerClock?: { now(): number; every(ms: number, fn: () => void): () => void };
 }
 /** What holds a server open: chats at work (`running`, or `waiting` on a question) and the streams the app or a client has open. */
 export interface Active { busy: Array<{ id: string; title: string; status: 'running' | 'waiting' }>; watchers: number }
@@ -1412,6 +1416,19 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const r = await modsApi(req, modsRoute[1], modsRoute[2]);
       return { status: r.status, body: hide(r.body), ...(r.headers ? { headers: r.headers } : {}) };
     }
+    const cronRoute = /^\/api\/cron(?:\/(.*))?$/.exec(p);
+    if (cronRoute) {
+      const handler = scheduler?.api as ((r: { method: string; sub: string; body: Record<string, unknown> }) => Promise<Reply> | Reply) | undefined;
+      if (!handler) return fail(404, 'Not found.');
+      let body: Record<string, unknown> = {};
+      if (req.method !== 'GET' && req.method !== 'DELETE') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        body = r.b as Record<string, unknown>;
+      }
+      const r = await handler({ method: req.method ?? 'GET', sub: cronRoute[1] ?? '', body });
+      return { status: r.status, body: hide(r.body) };
+    }
     if (req.method === 'GET' && p === '/api/state') {
       void catalog?.refresh(); // never rejects; a no-op inside 4 hours
       // The live lists are asked for here (a keyed provider only with consent); the answer shows in the next state. Never rejects.
@@ -1777,6 +1794,60 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
   }
 
+  // W32: the scheduler's host. A scheduled chat is made as `reins ask` makes one (cli/ask.ts), inside this server. No fence and no autoApprove of its own: it follows the global setting.
+  let scheduler: Scheduler | undefined;
+  const schedulerHost: SchedulerHost = {
+    dir: o.dir,
+    now: o.schedulerClock?.now ?? Date.now,
+    every: o.schedulerClock?.every ?? ((ms, fn) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); }),
+    setting: (key) => (key in SETTINGS ? readSetting(o.store, key as keyof typeof SETTINGS) : o.store.getSetting(key)),
+    startChat: async (j) => {
+      const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number };
+      let file: string | undefined;
+      if (job.prompt === undefined) {
+        const named = job.playbook ?? '';
+        if (path.isAbsolute(named)) file = named;
+        else {
+          const all = deps.agentTools!.workflows(job.cwd);
+          const found = playbookLookup(named, { templates: [], workflows: all, chatLeft: undefined, hasCheck: true });
+          if ('refused' in found) return { error: found.refused };
+          file = all.find((w) => w.id === found.entry.id)?.path;
+        }
+        if (!file) return { error: 'The playbook has no file.' };
+      }
+      const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : {}), ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}) });
+      if (made.status !== 200) return { error: (made.body as { error?: string }).error ?? 'Reins could not start a chat here.' };
+      const id = (made.body as { id: string }).id;
+      const s = sessions.get(id)!;
+      s.reviewOff();
+      const cap = job.capUsd ?? (readSetting(o.store, 'cron.capUsd') || undefined);
+      if (cap) {
+        const set = s.settings({ capUsd: cap });
+        if (!set.ok) return { error: set.error };
+      }
+      const sent = file !== undefined ? s.runFile(file) : s.message(job.prompt!);
+      return sent.ok ? { sessionId: id } : { error: sent.error };
+    },
+    chatState: (id) => {
+      const s = sessions.get(id);
+      if (!s) return undefined;
+      const rows = o.store.readLog(id);
+      const q = s.open()[0];
+      const text = rows.filter((r) => r.type === 'turn_ended').map((r) => (r.data as { text?: unknown } | null)?.text).reverse().find((t): t is string => typeof t === 'string' && t.trim() !== '');
+      const last = rows.filter((r) => r.type === 'turn_ended' || r.type === 'turn_failed').at(-1);
+      const st = s.status();
+      return {
+        status: st === 'running' || st === 'waiting' ? st : 'idle',
+        ...(q ? { question: { kind: q.kind, line: redact(q.prompt.split('\n')[0]!.slice(0, 200)) } } : {}),
+        ...(text ? { text: redact(text) } : {}),
+        costUsd: spentOf(rows).usd,
+        ...(last?.type === 'turn_failed' ? { failed: true } : {}),
+      };
+    },
+    stop: (id) => { sessions.get(id)?.card('', 'stop'); },
+    note: (id, text) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type: 'note', data: { text: redact(text) } })); },
+  };
+
   // Before listen: with a fixed --port the second instance would die on EADDRINUSE instead of naming the first.
   const already = o.lockFile ? runningLock(o.lockFile) : undefined;
   if (already) throw Object.assign(new Error(`Reins is already serving on port ${already.port}.`), { running: already });
@@ -1798,6 +1869,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const d = path.join(conv, n);
       try { if (n.endsWith('.out') && Date.now() - fs.statSync(d).mtimeMs > 14 * 24 * 60 * 60 * 1000) fs.rmSync(d, { recursive: true, force: true }); } catch { /* a folder in use stays */ }
     }
+    // W32: the files a scheduled job's delivery wrote, <home>/cron/output/<job>/*, go after 14 days too.
+    pruneOutput(o.dir, Date.now());
   };
   const bootPrune = setTimeout(sweep, 10 * 60 * 1000);
   bootPrune.unref();
@@ -1808,6 +1881,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const close = () => (closing ??= (async () => {
     clearInterval(pruneTimer);
     clearTimeout(bootPrune);
+    scheduler?.stop();
     subs.clear();
     catalog?.close();
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
@@ -1844,6 +1918,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     throw e;
   }
   void catalog?.refresh(); // once at start; the disk copy is served meanwhile
+  // W32: one scheduler per server, the mod in force. It starts after boot, so the sessions it reads are open.
+  const sched = activeScheduler(mods);
+  if ('factory' in sched) {
+    scheduler = sched.factory(schedulerHost);
+    scheduler.start();
+  }
   const active = (): Active => ({
     busy: [
       ...[...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : []; }),

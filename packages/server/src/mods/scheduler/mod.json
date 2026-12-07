@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "scheduler",
+  "kind": "scheduler",
+  "version": "1.0.0",
+  "label": "Scheduler",
+  "description": "Runs saved jobs on a schedule, in the server: cron lines, every 30m, one-shots",
+  "main": "index.js",
+  "order": 100,
+  "provides": { "tools": ["reins_cron"] },
+  "triggers": { "reins_cron": ["schedule", "every day", "every hour", "every morning", "every week", "cron", "remind me", "later today"] }
+}

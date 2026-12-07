@@ -1,6 +1,6 @@
 // Reins desktop: one window around the reins-ai server. The server's own `main` already takes `open` and `stop`,
 // so this file only decides what "open the app" means (load it in a window) and when to stop (window closed).
-import { app, BrowserWindow, net, Notification, shell } from 'electron';
+import { app, BrowserWindow, Menu, nativeImage, net, Notification, shell, Tray } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { URL } from 'node:url';
@@ -9,6 +9,7 @@ import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
+import { loginItem, onClose, readTray } from './tray.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
@@ -20,6 +21,33 @@ let win;
 let stop = () => {};
 const stopped = new Promise((resolve) => { stop = resolve; });
 let toast; // held until clicked or closed: a collected toast loses its click handler on Windows
+let tray; // the tray icon, which stays for the whole run so a hidden window can always be opened again
+let address; // the server's address with its token, from the first open
+let quitting = false;
+
+const show = () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } };
+
+// Read desktop.tray from the server and set the login item to match; returns the value.
+async function applyTray() {
+  const on = await readTray(address, globalThis.fetch);
+  const item = loginItem(on, process.platform);
+  if (item) app.setLoginItemSettings(item);
+  return on;
+}
+
+function quit() {
+  quitting = true;
+  tray?.destroy();
+  if (win) win.close(); else stop();
+}
+
+async function setupTray() {
+  await applyTray();
+  tray = new Tray(nativeImage.createFromPath(path.join(here, 'build', 'icon.png')).resize({ width: 16, height: 16 }));
+  tray.setToolTip('Reins');
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open', click: show }, { label: 'Quit', click: quit }]));
+  tray.on('click', show);
+}
 
 // One look at the newest release; a new version is told once. No download, nothing run: a click opens the page.
 async function check() {
@@ -49,7 +77,7 @@ async function start() {
     icon: path.join(here, 'build', 'icon.png'),
   });
   win.once('ready-to-show', () => {
-    win.show();
+    if (smoke || !process.argv.includes('--hidden')) win.show();
     if (!smoke && process.env.REINS_NO_UPDATE_CHECK !== '1') setTimeout(check, 10_000);
   });
   // Links to other sites go to the user's browser; the window only ever shows the local server.
@@ -82,16 +110,25 @@ async function start() {
     console.log(!ok ? 'SMOKE FAIL: the UI did not render' : !memory ? 'SMOKE FAIL: memory' : web ? 'SMOKE OK' : 'SMOKE FAIL: web deps');
     app.exit(ok && memory && web ? 0 : 1);
   });
+  // Not the smoke run: it exits by itself. The close button hides the window to the tray when the setting says so.
+  if (!smoke) win.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    void applyTray().then((on) => {
+      if (onClose(on, quitting) === 'hide') win?.hide();
+      else { quitting = true; tray?.destroy(); win?.close(); }
+    });
+  });
   win.on('closed', () => { win = undefined; stop(); });
   const code = await main([], {
     stdout: sink(false), stderr: sink(true), stdin: Readable.from([]), env: process.env, fetch: globalThis.fetch,
-    open: (url) => win?.loadURL(url), stop: stopped,
+    open: (url) => { address = url; if (!smoke) void setupTray(); return win?.loadURL(url); }, stop: stopped,
   });
   // 0 with the window still open = a Reins server was already running and we opened its address: stay until the window closes.
   if (code !== 0) app.exit(code);
   else if (!win) app.quit();
 }
 
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('second-instance', show);
 app.on('window-all-closed', () => stop());
 app.whenReady().then(start).catch((e) => { console.error(e); app.exit(1); });
