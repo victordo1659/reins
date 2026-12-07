@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parseSse } from '../../loop/sse.js';
-import type { Msg, ModelRequest, WireEvent, WireMedia } from '../../loop/types.js';
+import { nativeSearchOf, type Msg, type ModelRequest, type WireEvent, type WireMedia } from '../../loop/types.js';
 import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, accumulate, count, failures, given, isObj, listModelIds, merge, mergeBodies, setOwn, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
 
@@ -111,7 +111,13 @@ function requestBody(req: ModelRequest, p: ProviderManifest): Obj {
   const base: Obj = { model: req.model, max_tokens: size(req.maxOutput) ?? size(p.models.find((x) => x.id === req.model)?.maxOutput) ?? DEFAULT_MAX_TOKENS, messages: toMessages(req) };
   const joined = [req.system, req.systemTail].filter(Boolean).join('\n\n');
   if (joined) base.system = joined;
-  if (req.tools?.length) base.tools = req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema }));
+  const tools: Obj[] = (req.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.schema }));
+  if (req.native === 'search') {
+    const ns = nativeSearchOf(p);
+    if (!ns) throw new Error('This provider has no native search.');
+    tools.push(ns.tool);
+  }
+  if (tools.length) base.tools = tools;
   const body = mergeBodies(base, p, req.model, req.effort);
   // `systemFirst`: a line the provider needs as its own first system block (a subscription login is refused without its app's line).
   // A top-level `cache_control` in the merged body also puts a breakpoint on the `system` block, so the stable part is cached on its own and the tail (the nonce) follows it.
@@ -159,6 +165,10 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
   const tooLong = () => fail((who) => `${who} sent a tool call with more arguments than Reins accepts.`);
   let stop: string | undefined;
   let stopped = false;
+  let searches = 0; // `usage.server_tool_use.web_search_requests`, cumulative: the largest count seen
+  const searched = (usage: Obj) => {
+    if (isObj(usage.server_tool_use)) searches = Math.max(searches, count(usage.server_tool_use.web_search_requests));
+  };
 
   // The end of a block: a thinking block hands over its whole signature, an unknown block is kept for the message.
   const close = (at: number): WireEvent | undefined => {
@@ -186,6 +196,7 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
           sawInput = given(m.input_tokens);
           sawOutput = false; // only the final count (message_delta) settles the output
           Object.assign(u, { input: count(m.input_tokens), output: count(m.output_tokens), cacheRead: count(m.cache_read_input_tokens), cacheWrite: count(m.cache_creation_input_tokens) });
+          searched(m);
           break;
         }
         case 'content_block_start': {
@@ -272,6 +283,7 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
             u.input ||= count(j.usage.input_tokens); // only when the start gave none
             u.cacheRead ||= count(j.usage.cache_read_input_tokens);
             u.cacheWrite ||= count(j.usage.cache_creation_input_tokens);
+            searched(j.usage);
           }
           break;
         }
@@ -292,6 +304,8 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
   }
   if (signal.aborted) return; // the caller stopped it: no half calls, no done
   if (!stopped) throw fail((who) => `${who}'s reply ended before it was complete.`);
+  // A search that was paused is not an answer: the caller fails over (status 422 so the loop does not pay for a second try).
+  if (req.native && stop === 'pause_turn') throw fail(() => '', 'The search did not finish.', 422);
 
   for (const at of [...open.keys()].sort((a, b) => a - b)) {
     const e = close(at);
@@ -301,9 +315,11 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
     yield { type: 'tool_call', id: c.id ?? `toolu_${randomUUID().slice(0, 8)}`, name: c.name, args: c.args !== '' ? c.args : c.input ?? '{}', ...(Object.keys(c.extra).length ? { extra: c.extra } : {}) };
   }
   // A stream that carried no usable input and output counters has an unknown cost, not 0.
-  yield { type: 'usage', usage: { ...u, reasoning: 0 }, ...(sawInput && sawOutput ? {} : { unknown: true as const }) };
+  const perCall = req.native ? nativeSearchOf(p)?.usdPerCall ?? 0 : 0;
+  yield { type: 'usage', usage: { ...u, reasoning: 0 }, ...(sawInput && sawOutput ? {} : { unknown: true as const }), ...(searches * perCall > 0 ? { extraUsd: searches * perCall } : {}) };
   const unknownBlocks = [...unknown].sort((a, b) => a[0] - b[0]).map(([, b]) => b);
-  yield { type: 'done', ...(stop ? { stop } : {}), ...(unknownBlocks.length ? { extra: { [UNKNOWN]: unknownBlocks } } : {}) };
+  const sources = req.native ? unknownBlocks.filter((b) => b.type === 'web_search_tool_result') : [];
+  yield { type: 'done', ...(stop ? { stop } : {}), ...(unknownBlocks.length ? { extra: { [UNKNOWN]: unknownBlocks } } : {}), ...(sources.length ? { sources } : {}) };
 }
 
 /** `modelsUrl`, or `{baseUrl}/v1/models`; the provider's own page size is raised so one request lists them all. */

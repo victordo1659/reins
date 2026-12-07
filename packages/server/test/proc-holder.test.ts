@@ -21,7 +21,7 @@ vi.mock('node:child_process', async (orig) => {
 });
 
 const { runCommand } = await import('../src/commands.js');
-const { HOLDER, spawnHeld } = await import('../src/proc.js');
+const { HOLDER, spawnHeld, stopHeld } = await import('../src/proc.js');
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -140,6 +140,41 @@ describe('the holder', () => {
     h.link.destroy();
     await until(() => !alive(gpid) && !alive(h.child.pid!), 10_000);
   }, 40_000);
+
+  // W33 K1a: the { file, args } form runs with no shell, stdin passed through, and the same hard-kill rule.
+  it('spawnHeld { file, args }: no shell, the args arrive whole, and stdin is the command\'s', async () => {
+    const dir = loopTmp('held-file-');
+    dirs.push(dir);
+    const echo = path.join(dir, 'echo.mjs');
+    fs.writeFileSync(echo, 'process.stdin.setEncoding("utf8"); let s = ""; process.stdin.on("data", (d) => (s += d)); process.stdin.on("end", () => console.log(JSON.stringify([process.argv[2], s])));');
+    const tricky = 'a b & echo "x" %PATH%';   // a shell would split or expand this
+    const h = spawnHeld({ file: process.execPath, args: [echo, tricky] }, { cwd: dir, env: process.env });
+    let out = '';
+    h.child.stdout.on('data', (d) => (out += d));
+    h.child.stdin.end('hello');
+    await new Promise((r) => h.child.on('close', r));
+    expect(JSON.parse(out.trim())).toEqual([tricky, 'hello']);
+  }, 30_000);
+
+  it('spawnHeld { file, args }: a hard kill of the parent ends the grandchild', async () => {
+    const f = fixture();
+    const spec = JSON.stringify({ file: process.execPath, args: [path.join(f.dir, 'child.mjs'), path.join(f.dir, 'pid.txt')] });
+    const script = `const { spawn } = require('child_process'); const c = spawn(process.execPath, ['-e', ${JSON.stringify(HOLDER)}, '--', '', ${JSON.stringify(spec)}], { detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }); c.stdin.on('error', () => {}); setInterval(() => {}, 1000);`;
+    const fake = spawn(process.execPath, ['-e', script], { stdio: 'ignore', windowsHide: true });
+    const pid = await f.waitPid();
+    expect(alive(pid)).toBe(true);
+    fake.kill('SIGKILL');
+    await until(() => !alive(pid), 10_000);
+  }, 30_000);
+
+  it('stopHeld ends the command and its tree, and its cancel stops the late kill', async () => {
+    const f = fixture();
+    const h = spawnHeld(f.cmd, { cwd: f.dir, env: process.env });
+    const pid = await f.waitPid();
+    const cancel = stopHeld(h);
+    await until(() => !alive(pid), 10_000);
+    cancel();
+  }, 30_000);
 
   it('a command path holding a space runs', async () => {
     const dir = loopTmp('held space ');

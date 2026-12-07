@@ -138,6 +138,23 @@ export const SETTINGS = {
     valid: (v: unknown) => Array.isArray(v) && v.length <= 50 && v.every((s) => typeof s === 'string' && /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/.test(s)),
   },
   'fetch.allowPrivate': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
+  // W33 fetch: the order of the search rows (ids first), the cheap reader's model (`provider:model` or a bare id; '' = the provider's small one), the digest of a long page.
+  'fetch.searchOrder': { default: [] as string[], valid: (v: unknown) => Array.isArray(v) && v.length <= 40 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 80 && noControl(s)) },
+  'fetch.askModel': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 200 && noControl(v) },
+  'fetch.digest': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  // W33 background work: a finished item wakes its chat; 0 minutes = no limit on a background command.
+  'bg.wake': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'bg.maxMinutes': { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
+  // W33 browser: '' = Reins starts its own; show = a visible window; idleMinutes: the browser closes after that long unused.
+  'browser.cdpUrl': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 && noControl(v) },
+  'browser.show': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
+  'browser.downloads': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 && noControl(v) },
+  'browser.idleMinutes': { default: 10, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 1440 },
+  // W33 computer: the widest screenshot sent, the overlay while the agent has the mouse.
+  'computer.maxWidth': { default: 1366, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 320 && (v as number) <= 7680 },
+  'computer.overlay': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  // W33 vibe: the id of the phrase pack for the working line ('' = the default one).
+  'vibe.pack': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 80 && noControl(v) },
   'check.afterJob': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'check.timeoutMs': { default: 600_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 10_000 && (v as number) <= 3_600_000 },
 };

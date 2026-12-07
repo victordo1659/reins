@@ -43,5 +43,7 @@
     { "id": "max", "label": "Max", "hint": "Thinks the most: slowest and dearest", "body": { "reasoning": { "effort": "max" } } }
   ],
   "defaultModel": "gpt-6.2-sol",
+  "small": "gpt-6-luna",
+  "nativeSearch": { "tool": { "type": "web_search" }, "usdPerCall": 0 },
   "defaultEffort": "medium"
 }

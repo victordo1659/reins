@@ -76,9 +76,9 @@ async function serve(): Promise<string> {
 const SETTINGS: Record<string, unknown> = { 'fetch.timeoutMs': 30_000, 'fetch.maxBytes': 10_485_760, 'fetch.minChars': 500, 'fetch.browser': '', 'fetch.allowHosts': ['127.0.0.1'], 'fetch.allowPrivate': false };
 const media = { id: 'm1' } as unknown as Media;
 const ctxOf = (o: { accepts?: boolean; settings?: Record<string, unknown> } = {}): ToolRunCtx => ({
-  cwd: '/', sessionId: 's', home: '/', signal: new AbortController().signal, redact: (s) => s, has: () => false,
-  putMedia: async () => media, accepts: () => o.accepts === true, setting: (k) => ({ ...SETTINGS, ...o.settings })[k], loaded: () => [],
-});
+  cwd: '/', sessionId: 's', home: '/', signal: new AbortController().signal, redact: (s: string) => s, has: () => false,
+  putMedia: async () => media, accepts: () => o.accepts === true, setting: (k: string) =>({ ...SETTINGS, ...o.settings })[k], loaded: () => [],
+}) as unknown as ToolRunCtx;   // K1a: the ctx gained members this test does not use
 const text = (r: string | { text: string }) => (typeof r === 'string' ? r : r.text);
 
 describe('web_fetch by body type', () => {

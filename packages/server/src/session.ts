@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import {
   Run, handbackText, parseWorkflow, receipt, showText, validate,
-  type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type Policy,
+  type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type OpenOptions, type Policy,
   type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
@@ -38,7 +38,8 @@ import { NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, transcript } 
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
-import type { EngineHost, HostConfig, LoadedMod, RegisteredTool } from './mods/types.js';
+import type { BgChat, EngineHost, HostConfig, LoadedMod, RegisteredTool, ToolRunCtx } from './mods/types.js';
+import type { Holds } from './holds.js';
 import type { AutoLane } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
@@ -70,6 +71,8 @@ export type MakeEngine = (o: {
   /** W24 hooks (the engine's `EngineHost.preTool` and `postTool`). None: no hook mod is installed. */
   preTool?: NonNullable<EngineHost['preTool']>;
   postTool?: NonNullable<EngineHost['postTool']>;
+  /** The background registry bound to this chat (`EngineHost.background`): the main engine only. */
+  background?: BgChat;
 }) => Engine;
 /** What a background review's engine is given instead of a subagent's usual setup: only these tools, answered by `call`, and its own allow list. */
 interface ReviewKit {
@@ -126,6 +129,12 @@ export interface SessionDeps {
     afterJob(): boolean;
     on(): boolean;
   };
+  /** W33: the background registry; `forChat(id)` is that chat's view, given to its main engine only (never a subagent's). None: no background work. */
+  background?: { forChat(id: string): BgChat };
+  /** W33: what chats hold now by name (`computer`). None: `ctx.hold` only checks nothing and keeps nothing. */
+  holds?: Holds;
+  /** W33: told when a chat's work ends, right after `auto.idle` (the server's wake queue listens). Never throws into the session. */
+  onIdle?(id: string): void;
   /** W5 plain words of a tool (G12): `provider` is the session's engine id. None: no plain words. */
   toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
   /** W12: whether `provider`'s model (none: its default) has a price Reins can hold a limit with. None: not priced, so the chat limit is held between replies only. */
@@ -497,6 +506,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.model ? { model: cur.model } : {}),
       ...(cur.effort ? { effort: cur.effort } : {}),
       onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
+      ...(deps.background ? { background: deps.background.forChat(id) } : {}),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
@@ -1596,6 +1606,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         closeQuestions('the work ended');
         refresh();
         try { deps.auto?.idle({ sessionId: id, cwd, provider: store.getSession(id)!.engine, fenced: !!deps.parallel?.fenced(id), log: (t, d) => log(t, d) }); } catch { /* automatic memory never breaks a session */ }
+        try { deps.onIdle?.(id); } catch { /* the wake queue never breaks a session */ }
       });
     if (held && !granted) { waited = true; log('note', { text: 'Waiting for a free slot.', queued: true }); }
   }
@@ -1796,6 +1807,69 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** `<tool>:<key>` of the tool-mod calls that got a yes in this chat (`askKey`). In memory only: a reopened chat asks again. */
   const askedKeys = new Set<string>();
 
+  /** What runs when the chat closes or the server stops (`ctx.onClose`): freed tabs, holds, processes. Each runs once. */
+  const closers: Array<() => void> = [];
+  const runClosers = () => { for (const f of closers.splice(0)) { try { f(); } catch { /* one that fails must not keep the rest from running */ } } };
+
+  /**
+   * `ctx.ask`: one question to a cheap model on a quiet one-off engine of the chat's provider: no tools, read-only, none of a subagent's rows and no cap question.
+   * The model: the caller's, else for `native` the provider's `nativeSearch.model`, else `fetch.askModel`, else the provider's `small`, else the chat's own.
+   * It runs inside a tool call, so its cost is a debit of the open turn, like a helper's.
+   */
+  async function askQuiet(o: { prompt: string; model?: string; native?: 'search' }, signal: AbortSignal) {
+    const cap = chatCap();
+    const left = chatLeft();
+    if (cap > 0) {
+      if (spentOf(store.readLog(id)).unknown) throw new Error(SPEND_UNKNOWN_WORDS);
+      if (left !== undefined && left <= USD_EPSILON) throw new Error(moneyWords(Math.max(left, 0), cap));
+    }
+    const parallelCap = deps.parallel?.capWords(id);
+    if (parallelCap) throw new Error(parallelCap);
+    const cur = store.getSession(id)!;
+    const man = deps.agentTools?.loaded?.('provider').find((m) => m.id === cur.engine)?.manifest as { small?: string; nativeSearch?: { model?: string } } | undefined;
+    const want = o.model ?? (o.native ? man?.nativeSearch?.model : undefined) ?? (readSetting(store, 'fetch.askModel') || undefined) ?? man?.small;
+    const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}) };
+    if ('error' in r) throw new Error(r.error);
+    await allowProvider(r.provider);
+    const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });
+    const opts: OpenOptions & { native?: 'search' } = { cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), ...(o.native ? { native: o.native } : {}) };
+    const s = await e.open(opts);
+    const stop = () => { void s.interrupt().catch(() => {}); };
+    signal.addEventListener('abort', stop, { once: true });
+    let paid: { cost?: number; unknownCost?: boolean } = {};
+    try {
+      const res = await s.turn(o.prompt);
+      paid = res;
+      if (res.isError) throw new Error(res.text || 'The question failed.');
+      return { text: res.text, ...(res.cost !== undefined ? { costUsd: res.cost } : {}), model: r.model ?? e.id, ...((res as { sources?: unknown[] }).sources ? { raw: (res as { sources?: unknown[] }).sources } : {}) };
+    } catch (err) {
+      paid = (err as { paid?: typeof paid } | null)?.paid ?? paid;
+      throw err;
+    } finally {
+      signal.removeEventListener('abort', stop);
+      if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
+      if (paid.unknownCost) helpersUnknown = true;
+      await s.close().catch(() => {});
+    }
+  }
+
+  /** The members of a tool's ctx that need the session (`mods/types.ts` `ToolRunCtx`). */
+  const toolHooks = (signal: AbortSignal): Pick<ToolRunCtx, 'outDir' | 'ask' | 'background' | 'stopChat' | 'lastUserSeq' | 'onClose' | 'hold' | 'env'> => ({
+    outDir: path.join(dir, 'conversations', `${lent.sessionId}.out`),
+    ask: (o) => askQuiet(o, signal),
+    ...(deps.background ? { background: deps.background.forChat(id) } : {}),
+    stopChat: () => { card('', 'stop'); },
+    lastUserSeq: () => store.readLog(id).reduce((n, r) => (r.type === 'message' && (r.data as { role?: unknown; by?: unknown } | null)?.role === 'user' && (r.data as { by?: unknown }).by !== 'reins' ? r.seq : n), 0),
+    onClose: (fn) => { closers.push(fn); },
+    hold: (name, words, stop) => {
+      if (!deps.holds) return () => {};
+      const release = deps.holds.hold(id, store.getSession(id)?.title ?? id, name, words, stop);
+      closers.push(release);
+      return release;
+    },
+    env: deps.env ?? (() => process.env),
+  });
+
   /** A tool mod's tool: runs at once (like the backend's tools it never touches the chat, so a playbook run does not refuse it). A throw is words the agent reads. */
   function callTool(t: RegisteredTool, args: unknown): Promise<string | { text: string; media: Media[] }> {
     const input = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
@@ -1807,6 +1881,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           cwd, sessionId: id, home: dir, signal, fenced: ownFence, redact: redactText, has: (s) => !!deps.redactor?.has(s),
           putMedia: (buf, name) => putMedia(dir, Readable.from([buf]), name, redactText), accepts: (mime) => takes.includes(mime), loaded: (kind) => deps.agentTools?.loaded?.(kind) ?? [],
           setting: (key) => (key in SETTINGS ? readSetting(store, key as keyof typeof SETTINGS) : store.getSetting(key)),
+          ...toolHooks(signal),
         });
       } catch (e) {
         return `Not done: ${t.spec.name} failed (${redactText(msg(e))}).`;
@@ -2289,6 +2364,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // While it runs, message, card, /run and /resume are 409, so no turn can start between the stop and the engine closing.
   async function endSession() {
     bgHooks.abort();
+    runClosers();
     await reviewStop?.();
     await reviewing;
     closeQuestions('the session was closed', 'switch');
@@ -2323,6 +2399,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // ponytail: a RUN command in flight is waited for, as in /close; there is no cancel.
   async function shutdown() {
     bgHooks.abort();
+    runClosers();
     await reviewStop?.();
     await reviewing;
     if (busy) {
