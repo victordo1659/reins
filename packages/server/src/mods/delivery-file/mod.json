@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "delivery-file",
+  "kind": "delivery",
+  "version": "1.0.0",
+  "label": "To a file",
+  "description": "Writes each scheduled run's answer to a file under the Reins home, in cron/output.",
+  "order": 110,
+  "via": "file",
+  "path": "{home}/cron/output/{job}/{time}.md"
+}

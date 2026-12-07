@@ -1,0 +1,10 @@
+{
+  "reins": 1,
+  "id": "toy-delivery",
+  "kind": "delivery",
+  "version": "1.0.0",
+  "label": "Toy delivery",
+  "description": "A delivery with code, for tests. Target `hang` never answers, `throw` throws.",
+  "main": "index.js",
+  "order": 120
+}

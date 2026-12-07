@@ -1,0 +1,10 @@
+{
+  "reins": 1,
+  "id": "delivery-app",
+  "kind": "delivery",
+  "version": "1.0.0",
+  "label": "In the app",
+  "description": "Adds a note to the run's chat, so the app tells you when a scheduled run is done.",
+  "order": 100,
+  "via": "app"
+}
