@@ -57,7 +57,10 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};
     if (req.body.prompt !== undefined) delete base.playbook;
     if (req.body.playbook !== undefined) delete base.prompt;
-    const checked = checkJob({ ...base, ...req.body, by }, { has, capMax: num('cron.capUsd') });
+    const merged: Record<string, unknown> = { ...base, ...req.body, by };
+    // A user clears a field by sending it null or empty. An agent's null stays and is refused, so it cannot clear its cap.
+    if (by !== 'agent') for (const k of ['capUsd', ...MODEL_KEYS]) if (merged[k] === null || merged[k] === '') delete merged[k];
+    const checked = checkJob(merged, { has, capMax: num('cron.capUsd') });
     if ('error' in checked) return bad(checked.error);
     const job = checked.job;
     const now = host.now();

@@ -126,6 +126,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
 
   return {
     tick,
+    watch,
     /** At start: a run still going whose chat is idle or gone was cut by a close. */
     recover(): void {
       for (const job of book.read()) for (const run of job.runs) {

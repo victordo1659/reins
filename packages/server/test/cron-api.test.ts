@@ -52,6 +52,23 @@ describe('cron api', () => {
     expect((await t.call('PUT', 'nope', {})).status).toBe(404);
   });
 
+  it('a PUT that sends cap, model or effort as null or empty clears it; an agent cannot clear its cap', async () => {
+    const t = setup({ 'cron.capUsd': 1 });
+    const id = (await t.call('POST', '', good(t.cwd, { capUsd: 0.5, model: 'm1', provider: 'p1', effort: 'high' }))).body.job.id as string;
+    const cleared = await t.call('PUT', id, { capUsd: null, model: null, provider: null, effort: '' });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.job.capUsd).toBeUndefined();
+    expect(cleared.body.job.model).toBeUndefined();
+    expect(cleared.body.job.provider).toBeUndefined();
+    expect(cleared.body.job.effort).toBeUndefined();
+    expect(readJobs(t.dir).jobs[0]).not.toHaveProperty('capUsd');
+    const mine = (await t.call('POST', '', good(t.cwd, { capUsd: 9 }), 'agent')).body.job;
+    expect(mine.capUsd).toBe(1);
+    const tried = await t.call('PUT', mine.id, { capUsd: null }, 'agent');
+    expect(tried.status).toBe(400);
+    expect(readJobs(t.dir).jobs.find((j) => j.id === mine.id)!.capUsd).toBe(1);
+  });
+
   it('GET has the two lines the page needs, off by default', async () => {
     const t = setup();
     expect((await t.call('GET', '')).body).toMatchObject({ jobs: [], tray: true, autoApprove: false });

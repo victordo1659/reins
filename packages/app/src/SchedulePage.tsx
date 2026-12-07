@@ -51,7 +51,7 @@ export function lastWords(j: CronJob): string {
 export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);
 export const remove = (id: string) => del(`/api/cron/${encodeURIComponent(id)}`);
 
-export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number; deliver?: string[] };
+export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; deliver?: string[] };
 /** Saves a new job; the words of a refusal come back (the server's, as they are), nothing when it saved. */
 export async function createJob(body: FormBody): Promise<string | undefined> {
   try { await post('/api/cron', body); return undefined; } catch (e) { return say(e); }
@@ -83,6 +83,16 @@ function JobRow({ j, onOpen, onAct, onEdit, onRemove }: { j: CronJob; onOpen: (i
   );
 }
 
+/** Model, reasoning and cap for a save. An edit sends null for a cleared field, so the server clears it; a new job leaves it out. */
+export function optionFields(editing: boolean, f: { provider: string; model: string; effort: string; cap: string }): Partial<FormBody> {
+  const clear = editing ? null : undefined;
+  return {
+    ...(f.model ? { provider: f.provider, model: f.model } : { provider: clear, model: clear }),
+    effort: f.effort || clear,
+    capUsd: f.cap.trim() ? Number(f.cap) : clear,
+  };
+}
+
 /** The form. `error` is the server's words for the last save; the page clears it on the next try. */
 export function ScheduleForm({ job, folders, providers, deliveries, workflows, error, onFolder, onSave, onCancel }: {
   job?: CronJob; onCancel?: () => void;
@@ -106,9 +116,7 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
   const submit = () => onSave({
     name: name.trim(), schedule: schedule.trim(), cwd: cwd.trim(),
     ...(playbook ? { playbook } : { prompt }),
-    ...(model ? { provider, model: model.slice(cut + 1) } : {}),
-    ...(effort ? { effort } : {}),
-    ...(cap.trim() ? { capUsd: Number(cap) } : {}),
+    ...optionFields(!!job, { provider, model: model ? model.slice(cut + 1) : '', effort, cap }),
     ...(deliver ? { deliver } : {}),
   });
   return (

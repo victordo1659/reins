@@ -7,6 +7,7 @@ import { cronTools } from './tool.js';
 
 const TICK_MS = 30_000;
 const FIRST_MS = 5_000;
+const WATCH_MS = 1_000;
 
 export default function activate(api: ModApi): void {
   let handler: CronHandler | undefined;
@@ -22,7 +23,9 @@ export default function activate(api: ModApi): void {
       start() {
         runner.recover();
         const first = host.every(FIRST_MS, () => { first(); return runner.tick(); });
-        stops.push(first, host.every(TICK_MS, runner.tick));
+        // The tick fires; a short watch ends a run when its chat goes idle, so a run is not held to the next tick.
+        // ponytail: reads jobs.json each second; an idle event from the session would save that.
+        stops.push(first, host.every(TICK_MS, runner.tick), host.every(WATCH_MS, runner.watch));
       },
       stop() { for (const s of stops.splice(0)) s(); },
     };

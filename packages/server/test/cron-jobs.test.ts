@@ -24,6 +24,18 @@ describe('decide', () => {
     expect(d.fire).toBe(true);
     expect(d.nextAt).toBe(T + 4 * 60 * MIN);
   });
+  it('after a catch-up on every 1m the next fire is a period after the fire, not seconds later on the old anchor', () => {
+    const now = T + 4.5 * MIN + 8000;
+    const d = decide(job({ schedule: 'every 1m' }), now);
+    expect(d.fire).toBe(true);
+    expect(d.nextAt).toBe(now + MIN);
+  });
+  it('after a cron catch-up a slot within half a period is skipped', () => {
+    const now = T + 28 * MIN; // 12:30 is 2 min away, under half of 10 min, so it is skipped
+    const d = decide(job({ schedule: '*/10 * * * *' }), now);
+    expect(d).toMatchObject({ fire: true, nextAt: T + 40 * MIN });
+    expect(decide(job({ schedule: '*/10 * * * *' }), T + 21 * MIN).nextAt).toBe(T + 30 * MIN); // 9 min away stays
+  });
   it('without catch-up books one missed row with the count', () => {
     const d = decide(job({ catchUp: false }), T + 150 * MIN);
     expect(d).toMatchObject({ fire: false, row: { status: 'missed', count: 3 }, nextAt: T + 180 * MIN });

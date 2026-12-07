@@ -96,7 +96,7 @@ export async function runFetch(input: Record<string, unknown>, ctx: ToolRunCtx, 
     }
   }
   const t = cap(page.markdown);
-  return `${head(page.title, how, page.chars, note ? [note] : [])}\n\n${t}`;
+  return `${head(page.title, how, t.length, note ? [note] : [])}\n\n${t}`;
 }
 
 export default function activate(api: ModApi): void {

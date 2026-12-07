@@ -10,7 +10,7 @@ vi.mock('../src/api.js', () => {
   return { ApiError, get: go('GET'), post: go('POST'), put: go('PUT'), del: go('DELETE') };
 });
 
-import { act, autoLine, createJob, lastWords, modeLine, ScheduleForm, scheduleWords, updateJob, type CronJob } from '../src/SchedulePage.js';
+import { act, autoLine, createJob, lastWords, modeLine, optionFields, ScheduleForm, scheduleWords, updateJob, type CronJob } from '../src/SchedulePage.js';
 import { isScheduled, Rail } from '../src/Rail.js';
 import type { Sess, State } from '../src/state.js';
 
@@ -18,6 +18,17 @@ beforeEach(() => { calls.length = 0; reply = () => ({}); });
 
 const job = (o: Partial<CronJob> = {}): CronJob => ({ id: 'j1', name: 'Build check', schedule: 'every 30m', cwd: '/w', deliver: [], paused: false, by: 'user', nextAt: 0, runs: [], ...o });
 const form = (o: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(ScheduleForm, { folders: ['/w'], providers: [], deliveries: [], workflows: [], error: '', onFolder: () => {}, onSave: () => {}, ...o }));
+
+describe('the edit form clears a field', () => {
+  const empty = { provider: '', model: '', effort: '', cap: ' ' };
+  it('an edit with cleared fields sends null for each; a new job sends none', () => {
+    expect(optionFields(true, empty)).toEqual({ provider: null, model: null, effort: null, capUsd: null });
+    expect(JSON.parse(JSON.stringify(optionFields(false, empty)))).toEqual({});
+  });
+  it('a set field is sent as it is', () => {
+    expect(optionFields(true, { provider: 'p', model: 'm', effort: 'high', cap: '0.5' })).toEqual({ provider: 'p', model: 'm', effort: 'high', capUsd: 0.5 });
+  });
+});
 
 describe('the schedule page words', () => {
   it('says the schedule in words', () => {

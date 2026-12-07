@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { graceOf, nextAfter, parseSchedule, wallText } from './schedule.js';
+import { graceOf, nextAfter, parseSchedule, periodOf, wallText } from './schedule.js';
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'stopped' | 'needs-you' | 'skipped' | 'missed';
 export interface Run { at: number; endedAt?: number; sessionId?: string; status: RunStatus; costUsd?: number; why?: string; count?: number; delivered?: string[] }
@@ -98,7 +98,10 @@ export function decide(job: Job, now: number): Decision {
   const late = now - job.nextAt;
   const fire = late <= graceOf(job, now) || (job.catchUp ?? !one);
   const slot = wallText(job.nextAt);
-  const next = one ? undefined : 'every' in s ? job.nextAt + Math.ceil((late + 1) / s.every) * s.every : nextAfter(s, now, fire ? slot : job.lastFire);
+  // A catch-up (a whole period late) must not be followed seconds later by the old rhythm: every-jobs count from the fire, cron lines skip a slot within half a period.
+  const catchUp = fire && !one && late >= periodOf(s, now);
+  let next = one ? undefined : 'every' in s ? (catchUp ? now + s.every : job.nextAt + Math.ceil((late + 1) / s.every) * s.every) : nextAfter(s, now, fire ? slot : job.lastFire);
+  if (catchUp && next !== undefined && 'cron' in s && next - now < periodOf(s, now) / 2) next = nextAfter(s, next);
   const out: Decision = { fire, nextAt: next ?? job.nextAt, ended: next === undefined };
   if (fire) {
     out.lastFire = slot;

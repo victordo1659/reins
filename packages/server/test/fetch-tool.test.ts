@@ -59,6 +59,7 @@ const routes: Record<string, { type: string; body: Buffer | string }> = {
   '/pic.png': { type: 'image/png', body: PNG },
   '/liar': { type: 'text/html', body: TEXT_PDF }, // a PDF sent as html: the first bytes win
   '/big': { type: 'text/html', body: BIG },
+  '/links': { type: 'text/html', body: page('Links', Array.from({ length: 12 }, (_, i) => `<p>Paragraph ${i + 1}: see <a href="https://example.org/some/long/address/${i}">this link text</a> for more words so the page counts as text.</p>`).join('\n')) },
   '/thin': { type: 'text/html', body: THIN },
 };
 async function serve(): Promise<string> {
@@ -88,6 +89,15 @@ describe('web_fetch by body type', () => {
     expect(out).toContain('## First part');
     expect(out).toContain('Paragraph 12 of the page');
     expect(out).not.toContain('Menu item');
+  });
+
+  it('the header count is the length of the text that follows, links written out', async () => {
+    const base = await serve();
+    for (const p of ['links', 'article', 'doc.pdf']) {
+      const out = text(await runFetch({ url: `${base}/${p}` }, ctxOf()));
+      const [head, ...rest] = out.split('\n\n');
+      expect(Number(/(\d+) chars/.exec(head!)![1])).toBe(rest.join('\n\n').length);
+    }
   });
 
   it('a PDF: the pages with markers, and the page count in the header', async () => {

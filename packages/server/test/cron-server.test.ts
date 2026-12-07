@@ -61,6 +61,25 @@ function scripted(dir: string) {
   return { h, host, book, runner: createRunner(host, book), jobs: () => readJobs(dir).jobs };
 }
 
+describe('the scheduler mod', () => {
+  it('ends a run within seconds of its chat going idle, not at the next 30 s tick', async () => {
+    const { default: activate } = await import('../src/mods/scheduler/index.js');
+    let factory: ((h: SchedulerHost) => { start(): void; stop(): void }) | undefined;
+    activate({ registerTool: () => undefined, registerScheduler: (f: never) => { factory = f; } } as never);
+    const x = scripted(tmpDir());
+    const timers: Array<{ ms: number; fn: () => unknown }> = [];
+    x.host.every = (ms, fn) => { timers.push({ ms, fn }); return () => undefined; };
+    writeJobs(x.host.dir, [job(tmpDir())]);
+    factory!(x.host).start();
+    await x.runner.tick();
+    x.h.chats.set('c1', { status: 'idle', costUsd: 0.01 });
+    const quick = timers.filter((t) => t.ms <= 2000 && t.ms !== 5000);
+    expect(quick.length).toBeGreaterThan(0);
+    for (const t of quick) await t.fn();
+    expect(x.jobs()[0]!.runs[0]).toMatchObject({ status: 'done' });
+  });
+});
+
 describe('the tick, against a scripted host', () => {
   it('a second tick while the run goes gives skipped, and the next run starts only after it ended', async () => {
     const x = scripted(tmpDir());
@@ -77,6 +96,17 @@ describe('the tick, against a scripted host', () => {
     await x.runner.tick();
     expect(x.jobs()[0]!.runs.map((r) => r.status)).toEqual(['done', 'skipped', 'running']);
     expect(x.jobs()[0]!.runs[0]!.costUsd).toBe(0.02);
+  });
+
+  it('every 1m, server off 4.5 min: exactly one run in the first 50 s after the start', async () => {
+    const x = scripted(tmpDir());
+    writeJobs(x.host.dir, [job(tmpDir(), { schedule: 'every 1m' })]);
+    x.h.t = T0 + 4.5 * MIN;
+    await x.runner.tick();
+    x.h.chats.set('c1', { status: 'idle' });
+    for (const s of [1, 5, 10, 20, 30, 40, 50]) { x.h.t = T0 + 4.5 * MIN + s * 1000; await x.runner.tick(); }
+    expect(x.h.started).toHaveLength(1);
+    expect(x.jobs()[0]!.runs.map((r) => r.status)).toEqual(['done']);
   });
 
   it('a third tick with the first run still going starts nothing: a skipped row does not hide a live run', async () => {
@@ -375,7 +405,7 @@ describe('scheduled chats in a real server', () => {
 
   it('closing the server stops the timers', async () => {
     const w = await boot([]);
-    expect(w.clock.timers.map((t) => t.ms).sort((a, b) => a - b)).toEqual([5000, 30_000]);   // the 5 s first tick is there until it runs
+    expect(w.clock.timers.map((t) => t.ms).sort((a, b) => a - b)).toEqual([1000, 5000, 30_000]);   // the 1 s watch, and the 5 s first tick until it runs
     await w.srv.close();
     expect(w.clock.timers).toEqual([]);
   });

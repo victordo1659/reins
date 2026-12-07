@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { main } from '../src/cli.js';
+import { ignoreEpipe, main } from '../src/cli.js';
 import { readJobs } from '../src/mods/scheduler/jobs.js';
 import { until } from './helpers.js';
 import { cleanupAll } from './cli-fake.js';
@@ -30,6 +30,15 @@ async function served(fn: (o: { home: string; cwd: string }) => Promise<void>) {
   await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')));
   try { await fn({ home, cwd }); } finally { stop(); await serving.done; }
 }
+
+describe('a closed pipe', () => {
+  it('EPIPE on stdout is ignored (reins cron list | head -1); another error still surfaces', () => {
+    const out = new PassThrough();
+    ignoreEpipe(out);
+    expect(() => out.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
+    expect(() => out.emit('error', Object.assign(new Error('disk'), { code: 'EIO' }))).toThrow('disk');
+  });
+});
 
 describe('reins cron', () => {
   it('add then list shows the job; add --cap sets the cap; a bad schedule gives words', async () => {
