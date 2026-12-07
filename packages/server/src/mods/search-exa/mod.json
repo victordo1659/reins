@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "label": "Exa",
   "description": "Web search by Exa. Needs a key.",
-  "order": 30,
+  "order": 22,
   "url": "https://api.exa.ai/search",
   "method": "POST",
   "body": "{\"query\": \"{query}\", \"numResults\": {count}, \"contents\": {\"text\": {\"maxCharacters\": 300}}}",

@@ -2,11 +2,11 @@
 // Windows: a fixed bootstrap reads the command from stdin and runs it as ONE script. POSIX: `bash -c`, else `sh -c`, in its own process group.
 // The shell is always started by an absolute path. The env comes from the host, worked out once per command; the only `process.env` read here is
 // SystemRoot, to find the Windows folder.
-import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { killTree } from '../proc.js';
+import type { BgChat } from '../mods/types.js';
+import { spawnHeld, stopHeld } from '../proc.js';
 import type { ToolOut } from './tools.js';
 
 export interface ShellCtx {
@@ -21,6 +21,10 @@ export interface ShellCtx {
   redactAll: (text: string) => string;
   /** Whether a file exists (tests pass a fake to say that no shell is installed). */
   exists?: ((p: string) => boolean) | undefined;
+  /** This chat's background registry. Undefined: a command that passes its limit is killed, and `background: true` runs in the foreground. */
+  background?: BgChat | undefined;
+  /** The chat's spill folder: where a background command's log goes. */
+  outDir?: string | undefined;
 }
 
 export const DEFAULT_S = 120;
@@ -142,11 +146,13 @@ export function chooseShell(platform: NodeJS.Platform, exists: (p: string) => bo
 }
 
 /**
- * Runs one command and gives its output (interleaved, head and tail kept) with `exit N` at the end. Never throws. A timeout or an abort kills the
- * whole tree. ponytail: a background child that outlives the shell is not killed after a normal exit (the pipes are let go after 200 ms); a
- * persistent shell or job tools would be the way to own such children.
+ * Runs one command and gives its output (interleaved, head and tail kept) with `exit N` at the end. Never throws. The command runs under a holder
+ * (`proc.ts`), so a hard kill of the server ends its tree too. An abort kills the whole tree. A timeout kills it too, unless the chat has a background
+ * registry: then the command moves there (`detach`) and keeps running; `background: true` moves it at once. A command that ends in time never does.
+ * ponytail: a background child that outlives the shell is not killed after a normal exit (the pipes are let go after 200 ms); a
+ * persistent shell or job tools would be the way to own such children. The log of a command that moves at the limit starts with the 30,000 characters kept so far.
  */
-export function runShell(input: { command: string; timeout?: number }, ctx: ShellCtx): Promise<ToolOut> {
+export function runShell(input: { command: string; timeout?: number; background?: boolean }, ctx: ShellCtx): Promise<ToolOut> {
   if (!ctx.env) return Promise.resolve(fail(NO_ENV_WORDS));
   if (!ctx.redactStream) return Promise.resolve(fail(NO_REDACT_WORDS));
   if (typeof input.command !== 'string' || input.command.trim() === '') return Promise.resolve(fail('The command is empty.'));
@@ -164,8 +170,12 @@ export function runShell(input: { command: string; timeout?: number }, ctx: Shel
 
   return new Promise<ToolOut>((resolve) => {
     const out = new Collector();
-    let child: ChildProcess;
+    let held: ReturnType<typeof spawnHeld>;
+    let child: ReturnType<typeof spawnHeld>['child'];
     let finished = false;
+    const canDetach = !!ctx.background && !!ctx.outDir;
+    // Said at the end of a foreground run that asked for the background and could not have it.
+    const noBg = input.background === true && !canDetach ? '(background is not available here)' : '';
     let timedOut = false;
     let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
     const timers: ReturnType<typeof setTimeout>[] = [];
@@ -187,27 +197,34 @@ export function runShell(input: { command: string; timeout?: number }, ctx: Shel
         out.add(p.red.end());
       }
       const body = out.shape();
-      if (timedOut) return resolve(fail(withLine(body, `[timed out after ${secs} s]`)));
+      const more = (t: string) => (noBg ? withLine(t, noBg) : t);
+      if (timedOut) return resolve(fail(more(withLine(body, `[timed out after ${secs} s]`))));
       const n = exit?.code ?? exit?.signal ?? 'unknown';
-      resolve({ text: withLine(body, `exit ${n}`), ...(exit?.code === 0 ? {} : { isError: true }) });
+      resolve({ text: more(withLine(body, `exit ${n}`)), ...(exit?.code === 0 ? {} : { isError: true }) });
+    };
+    // Hands the running command to the registry: the output so far goes to its log, the pipes stay open and keep feeding it, and this call lets go
+    // (no abort listener, no timers, no later result). Everything below that checks `finished` is then quiet.
+    const detach = (): { id: string; log: string; name: string } | undefined => {
+      if (finished || !ctx.background || !ctx.outDir) return undefined;
+      const name = input.command.trim().split(/\r?\n/)[0]!.slice(0, 80);
+      const started = ctx.background.start({ kind: 'shell', name: ctx.redactAll(name), command: ctx.redactAll(input.command), cwd: ctx.cwd, outDir: ctx.outDir, held: { child, link: held.link, pipes, initial: out.shape(), env: helperEnv } });
+      finished = true;
+      for (const t of timers) clearTimeout(t);
+      ctx.signal.removeEventListener('abort', onAbort);
+      return { ...started, name };
     };
     // A kill helper is a new process: its env is worked out when it starts (a provider installed since the command began is seen), never reused.
     const helperEnv = (): NodeJS.ProcessEnv => {
       try { return ctx.env!(); } catch { return env; }
     };
     const onAbort = () => {
-      killTree(child?.pid, helperEnv());
+      if (held) stopHeld(held, helperEnv);
       done(fail('Interrupted.'));
     };
 
     try {
-      child = spawn(sh.file, sh.bootstrap ? ['-NoProfile', '-NonInteractive', '-Command', BOOTSTRAP] : ['-c', input.command], {
-        cwd: ctx.cwd,
-        env,
-        stdio: [sh.bootstrap ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-        detached: ctx.platform !== 'win32',
-      });
+      held = spawnHeld({ file: sh.file, args: sh.bootstrap ? ['-NoProfile', '-NonInteractive', '-Command', BOOTSTRAP] : ['-c', input.command] }, { cwd: ctx.cwd, env });
+      child = held.child;
     } catch (e) {
       return resolve(fail(`Cannot start the shell: ${ctx.redactAll(e instanceof Error ? e.message : String(e))}`));
     }
@@ -221,14 +238,12 @@ export function runShell(input: { command: string; timeout?: number }, ctx: Shel
       // A pipe that breaks ends the call with a plain result; what the command is still doing cannot be seen any more, so its tree is stopped.
       stream?.on('error', (e) => {
         if (finished) return;
-        killTree(child.pid, helperEnv());
+        stopHeld(held, helperEnv);
         done(fail(`The output of the command could not be read: ${ctx.redactAll(e.message)}`));
       });
     }
-    if (sh.bootstrap) {
-      child.stdin?.on('error', () => {});
-      child.stdin?.end(input.command);
-    }
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(sh.bootstrap ? input.command : undefined);
     child.on('exit', (code, signal) => {
       if (finished) return;
       exit = { code, signal };
@@ -237,13 +252,22 @@ export function runShell(input: { command: string; timeout?: number }, ctx: Shel
     child.on('close', () => done());
     timers.push(
       setTimeout(() => {
+        const moved = detach();
+        if (moved) {
+          const last = out.tail.slice(-2000);
+          return resolve({ text: `Still running after ${secs} s, so it moved to the background as ${moved.id}. Output so far (last lines):\n${last}${last === '' || last.endsWith('\n') ? '' : '\n'}Output goes to ${moved.log}. You get a message when it ends.` });
+        }
         timedOut = true;
-        killTree(child.pid, helperEnv());
+        stopHeld(held, helperEnv);
         // The tree is gone; if the exit event still does not come, do not wait for it for ever.
         timers.push(setTimeout(() => done(), KILL_WAIT_MS));
       }, secs * 1000),
     );
-    if (ctx.signal.aborted) onAbort();
-    else ctx.signal.addEventListener('abort', onAbort, { once: true });
+    if (ctx.signal.aborted) return onAbort();
+    ctx.signal.addEventListener('abort', onAbort, { once: true });
+    if (input.background === true) {
+      const moved = detach();
+      if (moved) resolve({ text: `Started in the background as ${moved.id}: ${ctx.redactAll(input.command)}. Output goes to ${moved.log}. You get a message when it ends; meanwhile do other work or end your turn. To list or stop it, use reins_background (reins_call works without a load).` });
+    }
   });
 }

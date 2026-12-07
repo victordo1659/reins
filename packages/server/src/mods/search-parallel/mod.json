@@ -1,0 +1,16 @@
+{
+  "reins": 1,
+  "id": "search-parallel",
+  "kind": "search",
+  "version": "1.0.0",
+  "label": "Parallel",
+  "description": "Web search by the Parallel Search API. Needs a key.",
+  "order": 25,
+  "url": "https://api.parallel.ai/v1beta/search",
+  "method": "POST",
+  "body": "{\"objective\": \"{query}\", \"search_queries\": [\"{query}\"], \"max_results\": {count}}",
+  "headers": { "x-api-key": "{key}", "Content-Type": "application/json", "parallel-beta": "search-extract-2025-10-02" },
+  "keys": [{ "env": "PARALLEL_API_KEY" }],
+  "format": "json",
+  "results": { "list": "results", "title": "title", "url": "url", "text": "excerpts" }
+}

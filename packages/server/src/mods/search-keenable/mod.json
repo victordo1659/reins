@@ -1,0 +1,16 @@
+{
+  "reins": 1,
+  "id": "search-keenable",
+  "kind": "search",
+  "version": "1.0.0",
+  "label": "Keenable (free)",
+  "description": "Web search by Keenable's public endpoint. No key needed; it can be rate limited.",
+  "order": 42,
+  "url": "https://api.keenable.ai/v1/search/public",
+  "method": "POST",
+  "body": "{\"query\": \"{query}\", \"max_results\": {count}}",
+  "headers": { "X-Keenable-Title": "reins", "Content-Type": "application/json" },
+  "format": "json",
+  "results": { "list": "results", "title": "title", "url": "url", "text": "snippet" },
+  "extract": { "url": "https://api.keenable.ai/v1/fetch/public?url={url}", "text": "content" }
+}

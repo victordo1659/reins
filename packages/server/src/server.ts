@@ -29,6 +29,7 @@ import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath 
 import { createDrafts } from './drafts.js';
 import type { DraftFail, DraftPatch, MemoryCost } from './growth-types.js';
 import type { ProviderStatus } from './run-checks.js';
+import { createBackground } from './background.js';
 import { createHolds } from './holds.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, spentOf, usdOf, type RunSpec } from './parallel.js';
 import { lastEnd } from './parallel-fix.js';
@@ -529,7 +530,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
   const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
   const holds = createHolds();
-  const deps: SessionDeps = { holds, onIdle: () => undefined /* J2: the wake queue */, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  // W33 D3: the background registry. Its rows go in the chat like a note; J2 adds the wake to `onEnd`.
+  const background = createBackground({ log: (id, type, data) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type, data })); }, onEnd: () => undefined, maxMinutes: () => readSetting(o.store, 'bg.maxMinutes') as number });
+  const deps: SessionDeps = { holds, background, onIdle: () => undefined /* J2: the wake queue */, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
   deps.mcp = mcp;
   deps.hooks = hookList;
@@ -1899,6 +1902,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     clearTimeout(bootPrune);
     scheduler?.stop();
     subs.clear();
+    background.stopAll('Reins closed');
     catalog?.close();
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
     server.closeAllConnections();

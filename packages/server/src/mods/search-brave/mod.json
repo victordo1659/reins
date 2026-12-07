@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "label": "Brave",
   "description": "Web search by the Brave Search API. Needs a key.",
-  "order": 10,
+  "order": 20,
   "url": "https://api.search.brave.com/res/v1/web/search?q={query}&count={count}",
   "headers": { "X-Subscription-Token": "{key}", "Accept": "application/json" },
   "keys": [{ "env": "BRAVE_API_KEY" }],

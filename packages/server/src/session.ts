@@ -195,6 +195,8 @@ const PLAIN: Policy = { mode: 'write', guards: [], allowShell: true };
 const OK: Ack = { ok: true };
 /** How long /close and a server stop wait for the work after the stop: past the 10 minutes a run gives a command and the 11 it gives an op of a copy of a built-in block. */
 const WORKER_WAIT_MS = 12 * 60_000;
+/** A tool's `preview` that takes longer is skipped (a technical guard: the card must not wait on a page). */
+const PREVIEW_MS = 5_000;
 const conflict = (error: string): Ack => ({ ok: false, code: 409, error });
 const notFound = (error: string): Ack => ({ ok: false, code: 404, error });
 const bad = (error: string, diagnostics?: Diagnostic[]): Ack => ({ ok: false, code: 400, error, ...(diagnostics ? { diagnostics } : {}) });
@@ -1795,8 +1797,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const readOnly = reg ? reg.spec.readOnly === true : !!AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly;
     if (!refused && !readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !autoOn()) {
       const cost = costWords(agent, req.input);
-      const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
-      const d = await askTool({ ...io, words }, req);
+      const shown = reg?.preview ? await previewOf(reg, input) : undefined;
+      const extra = cost + (shown?.text ? ` ${redactText(shown.text)}` : '');
+      const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + extra }; };
+      const media = shown?.media?.length ? shown.media : undefined;
+      const d = await askTool({ ...io, words, ask: (q) => io.ask(media ? { ...q, media } as Question : q) }, req);
       if (d.behavior !== 'allow') return d;
       if (key) askedKeys.add(key);
     }
@@ -1870,19 +1875,36 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     env: deps.env ?? (() => process.env),
   });
 
+  /** The whole ctx of a tool mod's call or preview. */
+  function runCtx(signal: AbortSignal): ToolRunCtx {
+    const cur = store.getSession(id)!;
+    const takes = deps.agentTools?.resultAccepts?.(cur.engine, cur.model ?? undefined) ?? [];
+    return {
+      cwd, sessionId: id, home: dir, signal, fenced: ownFence, redact: redactText, has: (s) => !!deps.redactor?.has(s),
+      putMedia: (buf, name) => putMedia(dir, Readable.from([buf]), name, redactText), accepts: (mime) => takes.includes(mime), loaded: (kind) => deps.agentTools?.loaded?.(kind) ?? [],
+      setting: (key) => (key in SETTINGS ? readSetting(store, key as keyof typeof SETTINGS) : store.getSetting(key)),
+      ...toolHooks(signal),
+    };
+  }
+
+  /** What a tool shows under its card (`ToolDef.preview`): an image and words. A throw, or no answer in 5 s, is no preview; the card still asks. */
+  async function previewOf(t: RegisteredTool, input: Record<string, unknown>): Promise<{ text?: string; media?: Media[] } | undefined> {
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        t.preview!(input, runCtx(ac.signal)),
+        new Promise<undefined>((r) => { timer = setTimeout(() => { ac.abort(); r(undefined); }, PREVIEW_MS); }),
+      ]);
+    } catch { return undefined; } finally { clearTimeout(timer); }
+  }
+
   /** A tool mod's tool: runs at once (like the backend's tools it never touches the chat, so a playbook run does not refuse it). A throw is words the agent reads. */
   function callTool(t: RegisteredTool, args: unknown): Promise<string | { text: string; media: Media[] }> {
     const input = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
-    const cur = store.getSession(id)!;
-    const takes = deps.agentTools?.resultAccepts?.(cur.engine, cur.model ?? undefined) ?? [];
     return stoppable(async (signal) => {
       try {
-        return await t.run(input, {
-          cwd, sessionId: id, home: dir, signal, fenced: ownFence, redact: redactText, has: (s) => !!deps.redactor?.has(s),
-          putMedia: (buf, name) => putMedia(dir, Readable.from([buf]), name, redactText), accepts: (mime) => takes.includes(mime), loaded: (kind) => deps.agentTools?.loaded?.(kind) ?? [],
-          setting: (key) => (key in SETTINGS ? readSetting(store, key as keyof typeof SETTINGS) : store.getSetting(key)),
-          ...toolHooks(signal),
-        });
+        return await t.run(input, runCtx(signal));
       } catch (e) {
         return `Not done: ${t.spec.name} failed (${redactText(msg(e))}).`;
       }

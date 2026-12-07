@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject, type UIEvent } from 'react';
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
+import { Horse } from './Horse.js';
 import { isOpen, KNOT, knotName, knotParts, toolGroupWords, toolRuns, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
 import { PHASE, thinkingWords, type RunView } from './runState.js';
@@ -17,7 +18,8 @@ type BeadCtx = Ctx & { animated: Set<number> };
 function Bead({ row, ctx }: { row: Knot['beads'][number]; ctx: BeadCtx }) {
   const [fresh] = useState(() => isFresh(ctx.sess, row.seq, ctx.seenSeq) && !ctx.animated.has(row.seq));
   useEffect(() => { ctx.animated.add(row.seq); }, [row.seq, ctx.animated]);
-  return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{renderRow(row, ctx)}</li>;
+  const waiting = row.type === 'question' && ctx.sess.open.includes((row.data as { id: string }).id);
+  return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{waiting && <Horse state="wait" />}{renderRow(row, ctx)}</li>;
 }
 export function Elapsed({ since }: { since: number }): ReactNode {
   const [now, setNow] = useState(Date.now);
@@ -32,7 +34,7 @@ function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadC
   return <>{toolRuns(rows).map((g) => 'row' in g ? <Bead row={g.row} ctx={ctx} key={g.row.seq} />
     : <li className="sx-bead" key={g.tools[0]!.seq}><details className="toolrun"><summary>{toolGroupWords(g.tools)}</summary>
       <ol className="sx-toolrun">{g.tools.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}</ol></details></li>)}
-    {working && !text && !thinking && <li className="sx-bead sx-working"><span className="sx-wave" aria-hidden="true">⌁</span> {workingWords(ctx.sess.rows) ?? 'working…'}</li>}
+    {working && !text && !thinking && <li className="sx-bead sx-working"><Horse state="gallop" /> {workingWords(ctx.sess.rows) ?? 'working…'}</li>}
   </>;
 }
 

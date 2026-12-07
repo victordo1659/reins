@@ -9,6 +9,7 @@ import { HOME_UNKNOWN_WORDS, homeGuard, readBounded, readBoundedSync, replaceFil
 import { confine, HOME_WORDS, isUnder, toRel, walkFiles, type FsLike } from './paths.js';
 import { HOME_NAMED_WORDS, namesHome, runShell } from './shell.js';
 import { fileWriteWords } from './shell-guard.js';
+import type { BgChat } from '../mods/types.js';
 import type { ToolSpec } from './types.js';
 
 export type ToolClass = 'read' | 'write' | 'shell';
@@ -38,6 +39,10 @@ export interface ToolCtx {
   now?: () => number;
   /** This chat's file reads: real path to the mtime (ms) Read saw. Write and Edit refuse an existing file that is not here or has changed. Undefined: nothing is enforced. */
   reads?: Map<string, number>;
+  /** This chat's background registry (the host's `background`): the shell moves a command there. Undefined: no registry. */
+  background?: BgChat | undefined;
+  /** The chat's spill folder, where a background command's log goes. */
+  outDir?: string | undefined;
 }
 
 export interface Todo {
@@ -726,6 +731,8 @@ const shellSchema: Tool['schema'] = {
   properties: {
     command: { type: 'string', description: 'The command to run.' },
     timeout: { type: 'number', description: 'Seconds to wait (default 120, at most 600). The call returns as soon as the command ends, so set it high.', minimum: 1, maximum: 600 },
+    background: { type: 'boolean', description: 'Run it in the background: you get a job id now and a message when it ends. For dev servers, watchers and builds over a few minutes.' },
+    workdir: { type: 'string', description: 'The folder to run in, inside the project. Default: the project folder.' },
   },
   required: ['command'],
   additionalProperties: false,
@@ -739,9 +746,10 @@ const shell = (name: string, what: string): Tool => ({
   description: `Runs a ${what} command in the project folder and returns its output. At most 30000 characters come back (the first 10000 and the last 20000). Use it to run programs, builds, tests and git. Do not use it to read, create, change or find files: use Read, Write, Edit, Glob and Grep, not cat, head, tail, sed, awk, echo or heredocs.`,
   words: 'Run a command: {command}',
   schema: shellSchema,
+  path: { arg: 'workdir', optional: true },
   refuse: (input, c) => (namesHome(input.command as string, c) ? HOME_NAMED_WORDS : c.shellGuard === false ? undefined : fileWriteWords(input.command as string)),
   // Belt and braces: the engine only finds the tool this platform offers; a call that gets here for the other one is an unknown tool.
-  run: (input, ctx) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number }, ctx) : fail(noTool(name, ctx.platform, true))),
+  run: (input, ctx, t) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number; background?: boolean }, { ...ctx, cwd: t.abs }) : fail(noTool(name, ctx.platform, true))),
 });
 
 export const TOOLS: readonly Tool[] = [read, write, edit, glob, grep, todoWrite, shell('Bash', 'bash'), shell('PowerShell', 'PowerShell')];

@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "label": "Tavily",
   "description": "Web search by Tavily. Needs a key.",
-  "order": 20,
+  "order": 21,
   "url": "https://api.tavily.com/search",
   "method": "POST",
   "body": "{\"query\": \"{query}\", \"max_results\": {count}}",

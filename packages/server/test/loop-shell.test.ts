@@ -151,22 +151,23 @@ describe('the command runs as one script (spec 4.2)', () => {
     const env = ENV({ ORDINARY_T12: 'fine' });
     await runShell({ command: win ? 'Write-Output hi' : 'echo hi' }, ctxOf({ env: () => env }));
     expect(spawned).toHaveLength(1);
-    const { file, args, opts } = spawned[0]!;
+    // W33: the shell is started by a holder (`proc.ts`); the shell's own file and args are the JSON the holder is given, run with no shell.
+    const { file: holder, args: hargs, opts } = spawned[0]!;
     expect(opts.shell).toBeFalsy();
     expect(opts.env).toBe(env);
     expect(opts.cwd).toBe(cwd);
     expect(opts.windowsHide).toBe(true);
-    expect(opts.detached).toBe(!win);
+    expect(opts.detached).toBe(true);
+    expect(holder).toBe(process.execPath);
+    const { file, args } = JSON.parse(hargs.at(-1)!) as { file: string; args: string[] };
     expect(path.isAbsolute(file)).toBe(true);
     if (win) {
       expect(file).toBe(path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
       // The user's command is not on the command line: only the fixed bootstrap is.
       expect(args).toEqual(['-NoProfile', '-NonInteractive', '-Command', BOOTSTRAP]);
-      expect(opts.stdio).toEqual(['pipe', 'pipe', 'pipe']);
     } else {
       expect(file).toMatch(/\/(bash|sh)$/);
       expect(args).toEqual(['-c', 'echo hi']);
-      expect(opts.stdio[0]).toBe('ignore');
     }
   }, 60_000);
 
@@ -179,13 +180,14 @@ describe('the command runs as one script (spec 4.2)', () => {
     for (const name of ['powershell.exe', 'bash', 'sh', 'taskkill.exe']) fs.writeFileSync(path.join(cwd, name), 'not a program');
     const res = await runShell({ command: win ? 'Write-Output ok' : 'echo ok' }, ctxOf());
     expect(res.text).toMatch(/^ok\r?\nexit 0$/);
-    expect(path.dirname(spawned[0]!.file)).not.toBe(cwd);
+    expect(path.dirname(JSON.parse(spawned[0]!.args.at(-1)!).file)).not.toBe(cwd);
   }, 60_000);
 
   it('a shell that cannot start (spawn error) is a plain error result, not a throw', async () => {
     const res = await runShell({ command: 'echo hi' }, ctxOf({ exists: () => true, platform: win ? 'linux' : 'win32' }));
     expect(res.isError).toBe(true);
-    expect(res.text).toMatch(/^Cannot start the shell: /);
+    // The holder reports a file it cannot start and exits 127.
+    expect(res.text).toMatch(/ENOENT[\s\S]*exit 127$/);
   }, 60_000);
 
   it('no shell in the trusted places is a plain error and nothing is spawned (no fall back to a bare name)', async () => {
@@ -331,9 +333,9 @@ describe('timeout and abort kill the whole tree', () => {
 
   it('a command that runs too long is killed with everything it started, and the words say so', async () => {
     const file = path.join(tmp, 'pids.txt');
-    const res = await runShell({ command: node('tree.js', `'${file}'`), timeout: 2 }, ctxOf());
+    const res = await runShell({ command: node('tree.js', `'${file}'`), timeout: 6 }, ctxOf());
     expect(res.isError).toBe(true);
-    expect(res.text).toContain('[timed out after 2 s]');
+    expect(res.text).toContain('[timed out after 6 s]');
     expect(res.text).not.toContain('exit 0');
     const pids = await pidsFrom(file);
     expect(pids).toHaveLength(2);
@@ -377,7 +379,8 @@ describe('timeout and abort kill the whole tree', () => {
     const res = await runShell({ command: win ? 'Start-Sleep -Seconds 60' : 'sleep 60' }, ctxOf({ signal: ac.signal }));
     expect(res).toEqual({ text: 'Interrupted.', isError: true });
     const pid = spawned[0]!.child.pid as number;
-    expect(await until(() => !alive(pid), 1000), 'the shell is still running').toBe(true);
+    // The holder is a Node start away from seeing its link closed.
+    expect(await until(() => !alive(pid), 8000), 'the shell is still running').toBe(true);
   }, 60_000);
 
   it('a synchronous spawn failure is a plain result with the key hidden', async () => {

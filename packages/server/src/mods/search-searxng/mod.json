@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "label": "SearXNG",
   "description": "Web search by your own SearXNG at localhost:8888 (its settings must allow the json format). Set fetch.search to search-searxng to ask it first.",
-  "order": 140,
+  "order": 26,
   "url": "http://localhost:8888/search?q={query}&format=json",
   "format": "json",
   "results": { "list": "results", "title": "title", "url": "url", "text": "content" }
