@@ -26,8 +26,8 @@ export function pickedWords(m: Provider['models'][number] | undefined, used?: nu
   return used === undefined ? `${tokens(m.window)} context` : `${tokens(used)} / ${tokens(m.window)} context`;
 }
 
-export function Chat({ sess, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges }: {
-  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
+export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges }: {
+  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; autoApprove?: boolean; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
   onOpenDraft?: (id: string) => void; onOpenPlaybook?: (file: string) => void;
@@ -213,7 +213,7 @@ export function Chat({ sess, providers, takeRefill, tab, onTab, onRename, restor
                 <Icon name="down" />
               </span>
               <label className="cchip sw" title="Edits inside this folder are always allowed: you can put them back with Restore. Auto-approve answers the other questions.">
-                <input type="checkbox" role="switch" checked={sess.autoApprove} onChange={(e) => post(`${base}/settings`, { autoApprove: e.target.checked }).catch((e) => onError(e.message))} />
+                <input type="checkbox" role="switch" checked={autoApprove} onChange={(e) => post(`${base}/settings`, { autoApprove: e.target.checked }).catch((e) => onError(e.message))} />
                 <span className="knob" aria-hidden="true" />
                 Auto-approve
               </label>

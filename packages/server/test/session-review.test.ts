@@ -63,7 +63,7 @@ function setup(o: Opts = {}) {
     ...(o.knowl ? { memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_query' }, { name: 'knowl_store' }, { name: 'knowl_update' }, { name: 'knowl_delete' }] }), noteTool: () => {}, beforeTurn: async (m: { text: string }) => m.text, callTool: async () => 'stored', release: () => {} } as unknown as SessionDeps['memory'] } : {}),
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-  if (o.auto !== false) store.updateSession('s1', { autoApprove: true });
+  if (o.auto !== false) store.putSetting('autoApprove', true);
   const s = openSession(deps, row, true);
   const add = (type: string, data: unknown) => store.appendLog('s1', { type, data });
   const calls = (n: number) => { for (let i = 0; i < n; i++) add('engine', { type: 'tool_call', tool: 'Read', input: {} }); };

@@ -86,7 +86,7 @@ async function begin(w: World, R: R, o: Opts = {}) {
   expect(r.status).toBe(200);
   const id = r.json.id as string;
   await until(phaseIs(w, id, 'running', 'failed'), 60_000);
-  if (o.sessionAuto) for (const t of row(w, id).tasks) w.store.updateSession(t.sessionId, { autoApprove: true });
+  if (o.sessionAuto) w.store.putSetting('autoApprove', true);
   return id;
 }
 /** The task writes its edit, its trust is answered when asked, and its run ends. */
@@ -190,7 +190,7 @@ describe('the planner redirect', () => {
     const p = plannerOf(w, id);
     expect(row(w, id).tasks.map((t) => t.name)).toContain('A planner');
     expect(row(w, id).job!.tasks.map((t) => t.name)).not.toContain('A planner');
-    expect(w.store.getSession(p)!.autoApprove).toBe(true);
+    expect(w.store.getSetting('autoApprove')).toBeUndefined();   // the fence covers the planner, not the global switch
     await until(() => hasText(w, a, 'Your earlier approach'), 30_000);
     expect(texts(w, a).find((t) => t.includes('Your earlier approach'))).toContain('write ok into bad.txt');
     await until(() => row(w, id).job!.merged.includes('A'), 30_000);
@@ -208,7 +208,7 @@ describe('the planner redirect', () => {
     await work(w, id, 'A', 'bad');
     const q = await askedQuestion(w.store, a, 'gate', 30_000);
     expect(q.detail).toContain('write ok into bad.txt');
-    expect(w.store.getSession(plannerOf(w, id))!.autoApprove).toBeFalsy();
+    expect(w.store.getSetting('autoApprove')).toBeUndefined();
     await w.answer(a, q.id, 'changes Your earlier approach is wrong, write ok');
     await until(() => hasText(w, a, 'write ok'), 30_000);
     await until(() => row(w, id).job!.merged.includes('A'), 30_000);

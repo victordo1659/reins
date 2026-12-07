@@ -72,8 +72,15 @@ async function start() {
       memory = ran.status === 0 && /\d+\.\d+\.\d+/.test(ran.stdout);
       if (!memory) console.log(`the bundled Knowl did not run: ${((ran.stderr || ran.stdout || String(ran.error)).split(String.fromCharCode(10)).find((l) => /Error/.test(l)) ?? 'no answer').trim()}`);
     }
-    console.log(!ok ? 'SMOKE FAIL: the UI did not render' : memory ? 'SMOKE OK' : 'SMOKE FAIL: memory');
-    app.exit(ok && memory ? 0 : 1);
+    // The page and PDF readers are loaded by the server only when a page is read, so load them here, from the stage folder, the way the server will.
+    let web = memory;
+    if (memory) {
+      const ran = spawnSync(process.execPath, ['--input-type=module', '-e', `for (const d of ['@mozilla/readability', 'linkedom', 'unpdf']) await import(d);`], { cwd: path.join(here, 'stage', 'server'), env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 60_000 });
+      web = ran.status === 0;
+      if (!web) console.log(`the web deps did not load: ${((ran.stderr || String(ran.error)).split(String.fromCharCode(10)).find((l) => /Error/.test(l)) ?? 'no answer').trim()}`);
+    }
+    console.log(!ok ? 'SMOKE FAIL: the UI did not render' : !memory ? 'SMOKE FAIL: memory' : web ? 'SMOKE OK' : 'SMOKE FAIL: web deps');
+    app.exit(ok && memory && web ? 0 : 1);
   });
   win.on('closed', () => { win = undefined; stop(); });
   const code = await main([], {

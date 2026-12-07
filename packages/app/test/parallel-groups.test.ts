@@ -3,7 +3,7 @@ import { groupedIds, parallelGroups, taskState, type ParallelView } from '../src
 import { railGroups, type Sess, type State } from '../src/state.js';
 
 const sess = (id: string, o: Partial<Sess> = {}): Sess => ({
-  id, cwd: `/w/${id}`, autoApprove: false, status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0,
+  id, cwd: `/w/${id}`, status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0,
   open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [], ...o,
 });
 const stateOf = (...list: Sess[]): State => ({ sessions: Object.fromEntries(list.map((s) => [s.id, s])) });

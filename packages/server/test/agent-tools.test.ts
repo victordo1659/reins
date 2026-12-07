@@ -231,7 +231,7 @@ describe('the agent tools', () => {
     const out: string[] = [];
     const cwd = repoWith();
     const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-    store.updateSession('s1', { autoApprove: true });
+    store.putSetting('autoApprove', true);
     const agentTools: NonNullable<SessionDeps['agentTools']> = {
       repoOf: async (c) => c, preview: async () => ({ status: 200, body: { dirty: [] } }),
       start: async () => ({ status: 409, body: { error: 'The working tree is not clean; commit or stash first:\n M a.txt' } }),

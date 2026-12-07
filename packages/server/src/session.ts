@@ -419,12 +419,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     for (const [qid, p] of [...pending]) if ((!kind || p.q.kind === kind) && (owner === undefined || (p.q.owner ?? '') === owner)) settle(qid, null, why);
   };
 
+  /** Auto-approve is one setting for all of Reins (W32), not a field of the chat. */
+  const autoOn = () => readSetting(store, 'autoApprove');
   const fenceOn = () => deps.parallel?.approve?.(id) === 'fence' || ownFence;
   /** The owner's rule: what auto-approve or a fence answers. Tool is not here: its fence table and session rule stand. Budget, usd, gate and judge are never answered. Consent is answered (W17): auto-approve means no card and no prompt; the question row still names the host, the yes is logged `by: 'auto'`, and the grant shows in Settings. */
   const autoAnswer = (q: Question): string | undefined => {
-    if (q.human || !(store.getSession(id)!.autoApprove || fenceOn())) return undefined;
+    if (q.human || !(autoOn() || fenceOn())) return undefined;
     // The chat's own fence leaves a trust question (folder hooks) to the user.
-    if (q.kind === 'trust') return store.getSession(id)!.autoApprove || deps.parallel?.approve?.(id) === 'fence' ? 'y' : undefined;
+    if (q.kind === 'trust') return autoOn() || deps.parallel?.approve?.(id) === 'fence' ? 'y' : undefined;
     if (q.kind === 'switch') return 'switch';
     if (q.kind !== 'resume') return undefined;
     const used = store.readLog(id).filter((r) => r.type === 'answer' && r.runId === runId && (r.data as { by?: string; answer?: string }).by === 'auto' && (r.data as { answer?: string }).answer === 'resume').length;
@@ -444,7 +446,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       log('answer', { questionId: q.id, answer: auto, by: 'fence' }, runId);
       return Promise.resolve(auto);
     }
-    if (q.kind === 'tool' && store.getSession(id)!.autoApprove) {
+    if (q.kind === 'tool' && autoOn()) {
       log('answer', { questionId: q.id, answer: 'y' }, runId);
       return Promise.resolve('y');
     }
@@ -1778,7 +1780,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const key = reg ? ((): string | undefined => { try { const k = reg.askKey?.(input); return k === undefined ? undefined : `${agent}:${k}`; } catch { return undefined; } })() : undefined;
     const quiet = reg ? ((): boolean => { try { return reg.quiet?.(input) === true; } catch { return false; } })() : false;
     const readOnly = reg ? reg.spec.readOnly === true : !!AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly;
-    if (!refused && !readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
+    if (!refused && !readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !autoOn()) {
       const cost = costWords(agent, req.input);
       const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
       const d = await askTool({ ...io, words }, req);
@@ -1878,7 +1880,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
   async function runReview(due: { skill: boolean; memory: boolean }): Promise<void> {
     const from = store.readLog(id).at(-1)?.seq ?? 0;
-    const canSave = ownFence || !!store.getSession(id)!.autoApprove;   // as the agent's own saves: no card, because nobody is waiting
+    const canSave = ownFence || autoOn();   // as the agent's own saves: no card, because nobody is waiting
     const ac = new AbortController();
     const knowl = new Set<string>();
     let stored = 0;
@@ -2252,7 +2254,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (check && 'refuse' in check) return conflict(check.refuse);
     }
     const patch = { ...(p.autoApprove !== undefined ? { autoApprove: p.autoApprove } : {}), ...(p.title !== undefined ? { title: p.title } : {}) };
-    if (Object.keys(patch).length) store.updateSession(id, patch);
+    if (p.autoApprove !== undefined) store.putSetting('autoApprove', p.autoApprove);
+    if (p.title !== undefined) store.updateSession(id, { title: p.title });
     // The chat's own limit has no column: the row is the record (the newest one wins, `chatCap`).
     const logged = { ...patch, ...(p.capUsd !== undefined ? { capUsd: p.capUsd } : {}) };
     if (Object.keys(logged).length) log('settings', logged);

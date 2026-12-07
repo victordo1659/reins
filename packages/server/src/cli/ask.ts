@@ -24,7 +24,7 @@ export const command: CliCommand = {
     '    --engine <id>  the provider for this chat (default: the one in Settings)',
     '    --model <id>   the model for this chat (default: the last one used here)',
     '    --effort <level>  the reasoning level for this chat',
-    '    --auto       every tool runs without asking, in this folder and outside it (not with --yes)',
+    '    --auto       turns auto-approve on for every chat until you turn it off (not with --yes)',
     '    --no-review  skip the review for skills and memory after the answer',
     '    --            ends the flags: reins ask -- "-y hello" sends "-y hello"',
   ],
@@ -62,7 +62,7 @@ export const command: CliCommand = {
       }
       named[k] = v.trim();
     }
-    if (c.flags.auto === true) c.err('--auto: every tool runs without asking, in this folder and outside it.');
+    if (c.flags.auto === true) c.err('--auto: auto-approve is now on for every chat until you turn it off.');
     c.out(`Reins: working in ${c.cwd}`);
     const host = await connect(c, { start: true });
     if (host === 'none' || host === 'dead') return 1;
@@ -146,8 +146,8 @@ export const command: CliCommand = {
       const run = result.runs.at(-1);
       if (run && !stopAsked) {
         off();
-        const state = await host.call<{ sessions?: Array<{ id: string; autoApprove?: boolean }> }>('GET', '/api/state');
-        const merging = state.json.sessions?.find((s) => s.id === sid)?.autoApprove === true;   // no question under auto-approve
+        const state = await host.call<{ autoApprove?: boolean }>('GET', '/api/state');
+        const merging = state.json.autoApprove === true;   // no question under auto-approve
         code = (await followRun(host, c, run, { merging, since, interrupts: interrupts(c) })) || code;
         off = interrupts(c)(onKey);
       }

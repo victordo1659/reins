@@ -476,10 +476,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // One job per repo (start, merge, clean). The key is claimed in the same tick as the busy check, so nothing awaits between the two.
   const jobs = new Map<string, Promise<void>>();
   const stopJobs = new AbortController();
-  // A fence run, or a run with any session on auto-approve, answers Start / Wait itself: its installs and gates do not ask (a lane job has no single owner session).
+  // A fence run, or auto-approve on, answers Start / Wait itself: its installs and gates do not ask (a lane job has no single owner session).
   const runDeps = (id: string): RunDeps => ({
     env: children, signal: stopJobs.signal, save: (p) => o.store.patchParallel(id, p),
-    job: (j) => queue.add({ ...j, signal: stopJobs.signal, auto: () => { const r = o.store.listParallel().find((x) => x.id === id); return r?.approve === 'fence' || !!r?.tasks.some((t) => o.store.getSession(t.sessionId)?.autoApprove); } }),
+    job: (j) => queue.add({ ...j, signal: stopJobs.signal, auto: () => { const r = o.store.listParallel().find((x) => x.id === id); return r?.approve === 'fence' || readSetting(o.store, 'autoApprove'); } }),
     runner: (rid) => mods.registry.get<Runner>('runner-impl', rid),
   });
   /** Claims the repo in this tick, or undefined when it is taken. The returned function releases it; `close()` waits for the promise. */
@@ -502,7 +502,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));
   const fix: FixDeps = {
     limits: () => ({ fixTries: readSetting(o.store, 'jobs.fixTries'), redirects: readSetting(o.store, 'jobs.redirects') }),
-    auto: (run, sessionId) => run.approve === 'fence' || !!o.store.getSession(sessionId)?.autoApprove,
+    auto: (run) => run.approve === 'fence' || readSetting(o.store, 'autoApprove'),
     capWords: (sessionId) => capWords(o.store, sessionId),
     redact: (s) => (o.redactor ? o.redactor.redact(s) : s),
     send: (sessionId, text) => {
@@ -664,7 +664,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const r = s.info();
     return {
       id: r.id, cwd: r.cwd, engine: r.engine, model: r.model, effort: r.effort, title: r.title,
-      autoApprove: r.autoApprove, createdAt: r.createdAt, updatedAt: r.updatedAt, status: s.status(), open: s.open(),
+      createdAt: r.createdAt, updatedAt: r.updatedAt, status: s.status(), open: s.open(),
     };
   };
   // The picker's view of one session (spec 9.1, 9.3, 9.4): its provider's status, `provider:model`, and where it may switch.
@@ -719,7 +719,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       model: str(b.model) ? b.model : provider.defaultModel,
       effort: str(b.effort) ? b.effort : provider.defaultEffort, ...(str(b.title) ? { title: b.title } : {}),
     });
-    if (b.autoApprove === true) o.store.updateSession(row.id, { autoApprove: true });
+    if (b.autoApprove === true) o.store.putSetting('autoApprove', true);
     const s = openSession(deps, o.store.getSession(row.id)!, true);
     sessions.set(row.id, s);
     memory?.warm(row.cwd);
@@ -794,7 +794,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   /** The run's planner for one task: made on the first call, a read-only turn on every call. A refusal comes back as words. */
   function planOf(run: ReturnType<Store['listParallel']>[number], t: { name: string; dir: string; model?: string; effort?: string }, text: string, planner: string | undefined): { sessionId: string } | { error: string } {
     const fresh = o.store.listParallel().find((x) => x.id === run.id) ?? run;
-    const task = fresh.tasks.find((x) => x.name === t.name);
     let sessionId = planner;
     if (!sessionId) {
       const taken = (n: string) => fresh.tasks.some((x) => x.name === n) || !!fresh.job?.tasks.some((x) => x.name === n);
@@ -812,7 +811,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         return { error: e instanceof Error ? e.message : String(e) };
       }
     }
-    o.store.updateSession(sessionId, { autoApprove: fresh.approve === 'fence' || !!(task && o.store.getSession(task.sessionId)?.autoApprove) });
     const s = sessions.get(sessionId);
     const a = s?.message(text, [{ tag: 'read-only' }], 'reins');
     return a?.ok ? { sessionId } : { error: a?.error ?? 'The planner session is gone.' };
@@ -1421,7 +1419,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const used = new Set([defaultProvider()?.id, ...[...sessions.values()].map((s) => s.info().engine)]);
       for (const pr of providers) if (deps.providers!.installed(pr.id) && (!deps.providers!.facts(pr.id)?.login || used.has(pr.id))) void live.refresh(pr.id);
       // Provider and model names come from manifests and the catalog: text a mod or a provider wrote.
-      return ok(hide({ sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
+      return ok(hide({ autoApprove: readSetting(o.store, 'autoApprove'), sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
     }
     if (req.method === 'POST' && p === '/api/state/probe') { engines = await probeNow(); return ok({ engines }); }
     if (req.method === 'GET' && p === '/api/kinds') return ok(hide(servedKinds(mods))); // the faces of the blocks: core's and the mods' manifests, never code

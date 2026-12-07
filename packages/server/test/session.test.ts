@@ -98,7 +98,8 @@ describe('plain turns (3b.4)', () => {
     expect(x.t.decisions).toEqual([{ behavior: 'allow' }]);
     expect(x.data('status').map((d) => d.status)).toEqual(['running', 'idle']);
     expect(x.data('settings')).toEqual([{ autoApprove: true }, { title: 'named' }]);
-    expect(x.store.getSession('s1')).toMatchObject({ autoApprove: true, title: 'named' });
+    expect(x.store.getSession('s1')).toMatchObject({ title: 'named' });
+    expect(x.store.getSetting('autoApprove')).toBe(true);
   });
 
   it('an approval request that arrives after its turn ended is denied at once and never left open', async () => {
@@ -1948,7 +1949,7 @@ describe('subagent (D)', () => {
   /** Writes `text`, runs it and answers the file's trust question. */
   const go = async (x: X, text = WF) => {
     expect(x.s.runFile(put(x.cwd, 'w.reins.md', text))).toEqual({ ok: true });
-    if (x.store.getSession('s1')!.autoApprove) return; // auto-approve answers the trust question itself (S3 T13)
+    if (x.store.getSetting('autoApprove')) return; // auto-approve answers the trust question itself (S3 T13)
     const q = await x.question('trust');
     x.s.answer(q.id, 'y');
   };

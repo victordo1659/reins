@@ -81,7 +81,7 @@ async function setup(o: Opts = {}) {
     ...(o.knowl ? { memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_store' }] }), noteTool: () => {} } as unknown as SessionDeps['memory'] } : {}),
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-  store.updateSession('s1', { autoApprove: true });
+  store.putSetting('autoApprove', true);
   const s = openSession(deps, row, true);
   /** A message whose parent turn runs `f` first, as the engine does a tool call. */
   const message = async (f: () => Promise<void>, text = 'go') => { inTurn.push(f); expect(s.message(text)).toEqual({ ok: true }); await s.idle(); };

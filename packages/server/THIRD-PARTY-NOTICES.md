@@ -209,3 +209,23 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
+
+--------------------------------------------------------------------------------
+
+## Web page and PDF readers
+
+Reins reads web pages and PDFs with the three packages below (and the small packages linkedom needs: css-select, htmlparser2, dom-serializer, domhandler, domutils, domelementtype, entities, nth-check, css-what, boolbase, uhyphen, html-escaper, cssom-nom; each is MIT, BSD-2-Clause, ISC or Apache-2.0 and keeps its own license file in its folder).
+
+### @mozilla/readability 0.6.0
+
+Picks the main text of a page. License: Apache-2.0. Copyright (c) 2010 Arc90 Inc. The license text is the Apache License 2.0 printed above.
+
+### linkedom 0.18.15
+
+The page tree Readability works on. License: ISC. Copyright (c) 2021, Andrea Giammarchi, @WebReflection.
+
+### unpdf 2.2.3
+
+Reads the text of PDF files. License: MIT. Copyright (c) 2023-PRESENT Johann Schopplich.
+
+unpdf ships Mozilla's pdf.js. License: Apache-2.0. Copyright Mozilla Foundation and the pdf.js contributors. The license text is the Apache License 2.0 printed above; the notices of pdf.js's own parts (JBIG2, OpenJPEG) are in the package's `dist/licenses` folder.

@@ -38,7 +38,7 @@ async function chatRun(step: string, body: string) {
   const t = testEngine([{ text: 'REINS: done' }]);
   const cwd = tmp();
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-  store.updateSession('s1', { autoApprove: true });
+  store.putSetting('autoApprove', true);
   const s = openSession({ store, makeEngine: t.makeEngine, dir: tmp(), agentTools: STUB(home), redactor } as SessionDeps, row, true);
   fs.writeFileSync(path.join(cwd, 'w.reins.md'), `${FRONT}## phase one\nskills: ${step}\n> Go.\n`);
   expect(s.runFile(path.join(cwd, 'w.reins.md'))).toEqual({ ok: true });

@@ -161,7 +161,7 @@ async function setup(o: Opts = {}) {
     toolWords: (_p, t) => ({ text: `Run ${t}`, more: 0 }),
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-  if (o.auto) store.updateSession('s1', { autoApprove: true });
+  if (o.auto) store.putSetting('autoApprove', true);
   if (o.pinned) store.putSetting('loader.pinned', o.pinned);
   const s = openSession(deps, row, true);
   const rows = () => store.readLog('s1');

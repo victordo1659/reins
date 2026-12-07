@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "search-bing",
+  "kind": "search",
+  "version": "1.0.0",
+  "label": "Bing",
+  "description": "Web search by Bing (RSS). No key needed. Bing's terms allow personal, non-commercial use.",
+  "order": 110,
+  "url": "https://www.bing.com/search?q={query}&format=rss&setlang=en&count={count}",
+  "format": "rss"
+}

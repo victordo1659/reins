@@ -24,7 +24,7 @@ function setup(script: TestTurn[] = [], o: { approve?: 'fence'; autoApprove?: bo
   const parallel: NonNullable<SessionDeps['parallel']> = { fenced: () => true, capWords: () => undefined, approve: () => o.approve };
   const deps = { store, makeEngine: t.makeEngine, dir, parallel };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-  if (o.autoApprove) store.updateSession('s1', { autoApprove: true });
+  if (o.autoApprove) store.putSetting('autoApprove', true);
   const s = openSession(deps, row, true);
   const log = () => store.readLog('s1');
   const data = (type: string) => log().filter((r) => r.type === type).map((r) => r.data as any);

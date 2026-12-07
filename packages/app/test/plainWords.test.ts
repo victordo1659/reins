@@ -85,7 +85,7 @@ describe('tool words in the feed', () => {
 });
 
 describe('chat words in the rails', () => {
-  const sessOf = (id: string): Sess => ({ id, cwd: '/shop', autoApprove: false, status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [], explicitTitle: 't' });
+  const sessOf = (id: string): Sess => ({ id, cwd: '/shop', status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [], explicitTitle: 't' });
   const props = { state: { sessions: {} } as State, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, pathBox: null };
   it('the activity bar shows a word under each icon, and keeps its other labels', () => {
     const html = renderToStaticMarkup(createElement(Activity, { side: 'sessions', settings: false, needs: false, theme: 'dark', onSide: () => {}, onSettings: () => {}, onMarketplace: () => {}, onTheme: () => {} }));

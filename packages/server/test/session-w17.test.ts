@@ -64,7 +64,7 @@ async function setup(o: Opts = {}) {
     ...(o.fenced || o.fence ? { parallel: { fenced: () => !!o.fenced, capWords: () => undefined, approve: () => (o.fence ? 'fence' as const : undefined) } } : {}),
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-  if (o.auto) store.updateSession('s1', { autoApprove: true });
+  if (o.auto) store.putSetting('autoApprove', true);
   const s = openSession(deps, row, true);
   expect(s.message('go')).toEqual({ ok: true });
   await s.idle();

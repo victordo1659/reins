@@ -4,7 +4,7 @@ import type { SessionStatus } from '@reins/server/session.js';
 
 export interface Call { result?: unknown; media?: Media[]; refused?: string; ms?: number }
 export interface Sess {
-  id: string; cwd: string; autoApprove: boolean; status: SessionStatus; rows: LogRow[]; lastSeq: number; lastTs: number; cost: number;
+  id: string; cwd: string; status: SessionStatus; rows: LogRow[]; lastSeq: number; lastTs: number; cost: number;
   /** A reply cost something nobody knows (no cost on its row, or marked unknown): `cost` is at least this much, never the exact figure. */
   costUnknown?: true;
   explicitTitle?: string; firstMessage?: string; engine?: string; model?: string; effort?: string;
@@ -16,8 +16,9 @@ export interface Sess {
   open: string[]; answers: Record<string, string>; closed: Record<string, string>;
   detached: string[]; calls: Record<number, Call>; queue: Array<{ seq: number; tool: string; ts: number }>; refill?: string;
 }
-export interface State { sessions: Record<string, Sess>; replayed?: boolean }
-export interface SessionView { id: string; cwd: string; title?: string; autoApprove: boolean; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string;
+/** `autoApprove`: the one switch for all of Reins, from /api/state and then from live `settings` rows (never from replayed ones: their order across chats is not the user's last choice). */
+export interface State { sessions: Record<string, Sess>; replayed?: boolean; autoApprove?: boolean }
+export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string;
   provider?: { status: 'ok' } | { status: 'missing' | 'gone'; words: string }; switchTo?: Array<{ provider: string }> }
 
 export const initial = (): State => ({ sessions: {} });
@@ -28,12 +29,12 @@ const providerFacts = (v: SessionView): Pick<Sess, 'missing' | 'installed'> => (
 });
 
 const blank = (id: string): Sess => ({
-  id, cwd: '', autoApprove: false, status: 'idle', rows: [], lastSeq: 0, lastTs: 0, cost: 0,
+  id, cwd: '', status: 'idle', rows: [], lastSeq: 0, lastTs: 0, cost: 0,
   open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [],
 });
 const d = (r: LogRow) => (r.data ?? {}) as Record<string, any>;
 
-export function loadSessions(state: State, views: SessionView[]): State {
+export function loadSessions(state: State, views: SessionView[], autoApprove?: boolean): State {
   const sessions = { ...state.sessions };
   for (const v of views) {
     const known = sessions[v.id];
@@ -42,10 +43,10 @@ export function loadSessions(state: State, views: SessionView[]): State {
       if (v.provider || v.switchTo) sessions[v.id] = { ...rest, ...providerFacts(v) };
       continue;
     }
-    sessions[v.id] = { ...blank(v.id), ...(state.replayed ? { replaySeq: 0 } : {}), cwd: v.cwd, autoApprove: v.autoApprove, status: v.status, ...(v.title ? { explicitTitle: v.title } : {}),
+    sessions[v.id] = { ...blank(v.id), ...(state.replayed ? { replaySeq: 0 } : {}), cwd: v.cwd, status: v.status, ...(v.title ? { explicitTitle: v.title } : {}),
       ...(v.engine ? { engine: v.engine } : {}), ...(v.model ? { model: v.model } : {}), ...(v.effort ? { effort: v.effort } : {}), ...providerFacts(v) };
   }
-  return { ...state, sessions };
+  return { ...state, sessions, ...(autoApprove !== undefined ? { autoApprove } : {}) };
 }
 
 /** Freeze history only after the SSE replay marker, not its first 16ms batch. */
@@ -66,7 +67,6 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
   switch (row.type) {
     case 'session_created':
       n.cwd = x.cwd ?? n.cwd;
-      n.autoApprove = x.autoApprove ?? n.autoApprove;
       if (x.title) n.explicitTitle = x.title;
       if (typeof x.engine === 'string') n.engine = x.engine;
       if (typeof x.model === 'string' && x.model) n.model = x.model;
@@ -75,7 +75,6 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
     case 'status': n.status = x.status; break;
     case 'settings':
       if (typeof x.title === 'string') n.explicitTitle = x.title;
-      if (typeof x.autoApprove === 'boolean') n.autoApprove = x.autoApprove;
       if (typeof x.model === 'string') { if (x.model) n.model = x.model; else delete n.model; } // '' is the default
       if (typeof x.engine === 'string' && x.engine) n.engine = x.engine; // a switch to another provider
       if (typeof x.effort === 'string') { if (x.effort) n.effort = x.effort; else delete n.effort; } // '' drops a level the new provider lacks
@@ -123,13 +122,15 @@ export const reduce = (state: State, row: LogRow, loadedAt: number): State => re
 export function reduceAll(state: State, rows: LogRow[], loadedAt: number): State {
   const sessions = { ...state.sessions };
   const copied = new Set<string>();
+  let autoApprove = state.autoApprove;
   for (const row of rows) {
     let s = sessions[row.sessionId] ?? { ...blank(row.sessionId), ...(state.replayed ? { replaySeq: 0 } : {}) };
     if (row.seq <= s.lastSeq) continue;
     if (!copied.has(s.id)) { s = { ...s, rows: [...s.rows] }; copied.add(s.id); }
     sessions[s.id] = apply(s, row, loadedAt);
+    if (state.replayed && row.type === 'settings' && typeof d(row).autoApprove === 'boolean') autoApprove = d(row).autoApprove;
   }
-  return copied.size ? { ...state, sessions } : state;
+  return copied.size ? { ...state, sessions, ...(autoApprove !== undefined ? { autoApprove } : {}) } : state;
 }
 
 export const dropSessions = (st: State, ids: string[]): State => ({ ...st, sessions: Object.fromEntries(Object.entries(st.sessions).filter(([id]) => !ids.includes(id))) });

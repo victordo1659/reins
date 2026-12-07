@@ -28,7 +28,7 @@ describe('initial replay boundary', () => {
   it('marks rows after replay fresh, preserves the boundary through state changes, and respects mount seq', () => {
     seq = 0;
     let loaded = finishReplay(reduceAll(initial(), [created()], 0));
-    loaded = loadSessions(loaded, [{ id: 's2', cwd: 'c', autoApprove: false, status: 'idle' }]);
+    loaded = loadSessions(loaded, [{ id: 's2', cwd: 'c', status: 'idle' }]);
     const live = eng({ type: 'text', text: 'live' }, { ts: 0 });
     const fresh = reduceAll(loaded, [live, row('cards_unsent', { cards: ['x'] })], 0);
     const consumed = takeRefill(fresh, S, '').state;
@@ -51,7 +51,7 @@ describe('model and engine', () => {
     expect(st.sessions[S]!.model).toBe('y');
     st = fold([row('settings', { model: '' })], 0, st);
     expect('model' in st.sessions[S]!).toBe(false);
-    const loaded = loadSessions(initial(), [{ id: 's9', cwd: 'c', autoApprove: false, status: 'idle', engine: 'claude', model: 'm' }]);
+    const loaded = loadSessions(initial(), [{ id: 's9', cwd: 'c', status: 'idle', engine: 'claude', model: 'm' }]);
     expect(loaded.sessions.s9).toMatchObject({ engine: 'claude', model: 'm' });
   });
   it('a switch to another provider moves the session there and drops a level that provider lacks', () => {
@@ -63,7 +63,7 @@ describe('model and engine', () => {
   });
   it('the provider words and the usable providers come from /api/state, are replaced each time, and clear when the provider is back', () => {
     const words = 'This session uses zeta, which is not installed. Add it in Settings > Mods, or start a new session.';
-    const view = { id: 's9', cwd: 'c', autoApprove: false, status: 'idle' as const, engine: 'zeta' };
+    const view = { id: 's9', cwd: 'c', status: 'idle' as const, engine: 'zeta' };
     let st = loadSessions(initial(), [{ ...view, provider: { status: 'missing', words }, switchTo: [{ provider: 'alpha' }] }]);
     expect(st.sessions.s9).toMatchObject({ missing: words, installed: ['alpha'] });
     st = loadSessions(st, [{ ...view, provider: { status: 'ok' }, switchTo: [{ provider: 'alpha' }, { provider: 'zeta' }] }]);
@@ -107,7 +107,7 @@ describe('reduce', () => {
 
   it('takes the status from the last status row, else from /api/state', () => {
     seq = 0;
-    const st = loadSessions(initial(), [{ id: S, cwd: 'c', autoApprove: false, status: 'running' }]);
+    const st = loadSessions(initial(), [{ id: S, cwd: 'c', status: 'running' }]);
     expect(st.sessions[S]!.status).toBe('running');
     const s = fold([row('status', { status: 'waiting' }), row('status', { status: 'idle' })], 0, st).sessions[S]!;
     expect(s.status).toBe('idle');
@@ -142,9 +142,17 @@ describe('reduce', () => {
     expect(title(reduce({ sessions: { [S]: withMsg } }, row('settings', { title: 'renamed' }), 0).sessions[S]!)).toBe('renamed');
   });
 
-  it('settings rows update autoApprove', () => {
+  it('auto-approve is one switch: a live settings row in one chat moves it for all, a replayed one does not', () => {
     seq = 0;
-    expect(fold([created(), row('settings', { autoApprove: true })]).sessions[S]!.autoApprove).toBe(true);
+    const two = (id: string) => row('session_created', { id, cwd: '/w' }, { sessionId: id, seq: 1 });
+    const replaying = reduceAll(initial(), [two('a'), two('b'), row('settings', { autoApprove: true }, { sessionId: 'a', seq: 2 })], 0);
+    expect(replaying.autoApprove).toBeUndefined();
+    const live = finishReplay(loadSessions(replaying, [], false));
+    expect(live.autoApprove).toBe(false);
+    const on = reduceAll(live, [row('settings', { autoApprove: true }, { sessionId: 'b', seq: 2 })], 0);
+    expect(on.autoApprove).toBe(true);
+    expect(reduceAll(on, [row('settings', { autoApprove: false }, { sessionId: 'a', seq: 3 })], 0).autoApprove).toBe(false);
+    expect(on.sessions['a']).not.toHaveProperty('autoApprove');
   });
 
   it('keeps lastTs and sums the cost of turn_ended rows, plain and run', () => {
