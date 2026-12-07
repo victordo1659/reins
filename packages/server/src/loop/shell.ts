@@ -218,7 +218,7 @@ export function runShell(input: { command: string; timeout?: number; background?
       try { return ctx.env!(); } catch { return env; }
     };
     const onAbort = () => {
-      if (held) stopHeld(held, helperEnv);
+      if (held) child.once('close', stopHeld(held, helperEnv));
       done(fail('Interrupted.'));
     };
 
@@ -238,7 +238,7 @@ export function runShell(input: { command: string; timeout?: number; background?
       // A pipe that breaks ends the call with a plain result; what the command is still doing cannot be seen any more, so its tree is stopped.
       stream?.on('error', (e) => {
         if (finished) return;
-        stopHeld(held, helperEnv);
+        child.once('close', stopHeld(held, helperEnv));
         done(fail(`The output of the command could not be read: ${ctx.redactAll(e.message)}`));
       });
     }
@@ -258,7 +258,7 @@ export function runShell(input: { command: string; timeout?: number; background?
           return resolve({ text: `Still running after ${secs} s, so it moved to the background as ${moved.id}. Output so far (last lines):\n${last}${last === '' || last.endsWith('\n') ? '' : '\n'}Output goes to ${moved.log}. You get a message when it ends.` });
         }
         timedOut = true;
-        stopHeld(held, helperEnv);
+        child.once('close', stopHeld(held, helperEnv));
         // The tree is gone; if the exit event still does not come, do not wait for it for ever.
         timers.push(setTimeout(() => done(), KILL_WAIT_MS));
       }, secs * 1000),

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { findBrowser } from '../src/mods/fetch/browser.js';
+import * as A from '../src/mods/browser/actions.js';
 import activate from '../src/mods/browser/index.js';
 import { closeBrowser, getBrowser } from '../src/mods/browser/launch.js';
 import type { ToolDef, ToolRunCtx } from '../src/mods/types.js';
@@ -148,6 +149,16 @@ suite('browser actions (a real browser)', () => {
     expect((await call(c, { action: 'snapshot' })).text).toMatch(/textbox "Email" value=""/);
     closeBrowser();
   }, 90_000);
+
+  it('dialog refuses an answer that holds a saved key, and the dialog stays open', async () => {
+    const c = ctxOf({ home: tmp('reins-b2-home-'), saved: 'sk-saved-key' });
+    const sent: unknown[] = [];
+    const t = { dialog: 'name?', cdp: { send: async (...a: unknown[]) => { sent.push(a); } }, session: 's' } as never;
+    await expect(A.dialog(t, { text: 'sk-saved-key' }, c)).rejects.toThrow(/saved key/);
+    expect(sent).toHaveLength(0);
+    await A.dialog(t, { text: 'Ada' }, c);
+    expect(sent).toHaveLength(1);
+  });
 
   it('a fenced chat with auto-approve off cannot act; with auto-approve on it can', async () => {
     const home = tmp('reins-b2-home-');

@@ -1984,7 +1984,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     locked = true;
   }
   try {
-    recover(o.store);
+    background.seed(recover(o.store));
     for (const row of o.store.listSessions()) sessions.set(row.id, openSession(deps, row));
     dropGone();
     for (const r of o.store.listParallel()) if (r.job?.runBranch) wave.kick(r.id); // a task that ended before the kill has no other trigger

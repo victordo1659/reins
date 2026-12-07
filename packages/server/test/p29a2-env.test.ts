@@ -8,6 +8,7 @@ vi.mock('../src/proc.js', async (orig) => {
   return { ...m, killTree: (pid: number | undefined, env?: NodeJS.ProcessEnv) => { killed.push(env); m.killTree(pid, env); } };
 });
 
+const { STOP_GRACE_MS } = await import('../src/proc.js');
 const { runCommand } = await import('../src/commands.js');
 const { runShell } = await import('../src/loop/shell.js');
 
@@ -26,7 +27,9 @@ describe('fix 5: helper processes ask for their env when they start', () => {
     expect(n).toBe(1); // only the command's own start asked for an env
   });
 
-  it('the kill after an abort of the shell tool gets a fresh env', async () => {
+  // W33 K1a: the shell runs under the holder too. An abort ends the tree through the holder; the server's own kill (with a fresh env) is the fallback after
+  // STOP_GRACE_MS and is cancelled when the command closes, so a pid that is gone is never killed.
+  it('an abort of the shell tool is ended by its holder: the server starts no kill helper, even after the grace time', async () => {
     let n = 0;
     const ac = new AbortController();
     const ctx = {
@@ -37,7 +40,8 @@ describe('fix 5: helper processes ask for their env when they start', () => {
     await new Promise((r) => setTimeout(r, 1500));
     ac.abort();
     await running;
-    expect(killed.length).toBeGreaterThanOrEqual(1);
-    expect(killed[0]!.STARTED).toBe('2');
+    await new Promise((r) => setTimeout(r, STOP_GRACE_MS + 1000));
+    expect(killed).toEqual([]);
+    expect(n).toBe(1);
   }, 30_000);
 });

@@ -6,7 +6,7 @@ import type { Media } from '@reins/core';
 import type { LoadedMod, ModApi, ToolRunCtx } from '../types.js';
 import { dumpDom, findBrowser } from './browser.js';
 import { mcpCall } from './mcp.js';
-import { maskUrl, safeGet, type GetOpts, type GetResult } from './net.js';
+import { checkedAddress, maskUrl, safeGet, type GetOpts, type GetResult } from './net.js';
 import { parse } from './parse-worker.js';
 import { readLong, wantsReader } from './reader.js';
 import { webSearch, searchModOf, type SearchMod } from './search.js';
@@ -24,9 +24,6 @@ export function searchMods(loaded: LoadedMod[]): SearchMod[] {
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : d);
 
-/** The chat's provider id: the session puts it on the ctx (`provider`). */
-const providerOf = (ctx: ToolRunCtx): string | undefined => (ctx as ToolRunCtx & { provider?: string }).provider;
-
 export function runSearch(input: Record<string, unknown>, ctx: ToolRunCtx, env: NodeJS.ProcessEnv): Promise<string> {
   const query = typeof input.query === 'string' ? input.query.trim() : '';
   if (!query) return Promise.reject(new Error('Say what to search for.'));
@@ -34,7 +31,7 @@ export function runSearch(input: Record<string, unknown>, ctx: ToolRunCtx, env: 
   const secrets = readSecrets(ctx.home);
   const timeoutMs = num(ctx.setting('fetch.timeoutMs'), 30_000), maxBytes = num(ctx.setting('fetch.maxBytes'), 10_485_760);
   const first = ctx.setting('fetch.search'), order = ctx.setting('fetch.searchOrder');
-  const provider = providerOf(ctx);
+  const provider = ctx.provider;
   const protocolOf = (id: string) => (ctx.loaded('provider').find((l) => l.id === id)?.manifest as { protocol?: string } | undefined)?.protocol;
   return webSearch(query, count, {
     mods: searchMods(ctx.loaded('search')),
@@ -83,6 +80,8 @@ const fillUrl = (v: unknown, url: string): unknown => {
 /** The page through the keyless backends that read pages, in rank order; the first that gives text wins. Only called for an address that passed `safeGet`'s check and holds no saved key. */
 async function extractVia(url: string, ctx: ToolRunCtx, o: { timeoutMs: number; maxBytes: number }): Promise<{ label: string; title: string; text: string } | undefined> {
   if (ctx.has(url)) return undefined;
+  // The user's allow list and `allowPrivate` let the first read reach an intranet host; a third party must never be sent that address.
+  try { const u = new URL(url); await checkedAddress(u.hostname, u.port || (u.protocol === 'https:' ? '443' : '80'), { allowHosts: [], allowPrivate: false }); } catch { return undefined; }
   const get = (u: string, g: Pick<GetOpts, 'method' | 'body' | 'headers'>) => safeGet(u, { ...g, ...o, allowHosts: [new URL(u).host], allowPrivate: false, has: ctx.has });
   for (const m of searchMods(ctx.loaded('search')).filter((s) => s.extract).sort((a, b) => a.order - b.order)) {
     const ex = m.extract!;

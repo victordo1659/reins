@@ -21,6 +21,8 @@ import { tempHome } from './mods-harness.js';
 
 const MODS_DIR = fileURLToPath(new URL('../src/mods/', import.meta.url));
 const packs = packMods(PACK_DIR);
+/** The pack mods that bring code. The vibe pack is data only (phrases): no code to build, no kinds to register. */
+const codeMods = packs.filter((p) => (p.manifest as { kind?: string }).kind !== 'vibe');
 const REQUIRED = ['end', 'phase'];
 const MAX_FILES = 50;
 const MAX_BYTES = 1024 * 1024;
@@ -71,7 +73,7 @@ describe('the default pack: what every pack mod must be', () => {
     expect(packs.filter((p) => 'required' in p.manifest && (p.manifest as { required?: unknown }).required !== true)).toEqual([]);
   });
 
-  for (const p of packs) {
+  for (const p of codeMods) {
     describe(`pack mod ${p.id}`, () => {
       const m = p.manifest as Record<string, any>;
 
@@ -121,7 +123,7 @@ describe('the default pack, started by the real loader in a temp home', () => {
     const mods = await startMods({ dir: h.home, env: {} });
     cleanups.push(() => mods.dispose());
     expect(mods.problems).toEqual([]);
-    for (const p of packs) {
+    for (const p of codeMods) {
       const row = mods.mods.find((x) => x.id === p.id && x.source === 'bundled');
       expect(row, p.id).toBeDefined();
       expect(row).toMatchObject({ id: p.id, source: 'bundled', trusted: true, enabled: true, problems: [], pack: 'default' });
@@ -137,7 +139,7 @@ describe('the default pack, started by the real loader in a temp home', () => {
   });
 
   it('a pack mod that is not required can be removed: its kinds are gone from core after a restart; a required one cannot', async () => {
-    for (const p of packs) {
+    for (const p of codeMods) {
       const h = tempHome();
       let mods = await startMods({ dir: h.home, env: {} });
       try {
@@ -186,7 +188,7 @@ function envOf(home: string, mods: () => Mods): ModEnv {
 }
 
 describe('Customize works from the BUILT folder of every pack mod', () => {
-  for (const p of packs) {
+  for (const p of codeMods) {
     it(`${p.id}: the copy is made through the import path, the restart runs it from the code cache, and it replaces the built-in`, async () => {
       const root = scratch();
       const bundled = path.join(root, 'bundled');

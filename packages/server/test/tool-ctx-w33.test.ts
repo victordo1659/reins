@@ -116,6 +116,11 @@ describe('the ctx of a tool mod', () => {
     expect(out).toBe(path.join(w.home, 'conversations', 'e1.out'));
   });
 
+  it('provider is the chat\'s engine, so native search rows can be ready', async () => {
+    const { out } = await inTool({}, async (ctx) => ctx.provider);
+    expect(out).toBe('claude-sub');
+  });
+
   it('env is the session\'s key-free env', async () => {
     const { out } = await inTool({}, async (ctx) => JSON.stringify(ctx.env()));
     expect(JSON.parse(out!)).toEqual({ MARK: '1' });

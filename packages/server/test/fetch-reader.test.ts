@@ -9,12 +9,12 @@ import type { ToolRunCtx } from '../src/mods/types.js';
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 
-function ctxOf(o: { ask?: (p: string) => Promise<{ text: string; model: string }>; settings?: Record<string, unknown> } = {}) {
+function ctxOf(o: { ask?: (p: string) => Promise<{ text: string; model: string }>; settings?: Record<string, unknown>; redact?: (s: string) => string } = {}) {
   const outDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-rd-')), 'out');
   dirs.push(path.dirname(outDir));
   const prompts: string[] = [];
   const ctx = {
-    outDir, signal: new AbortController().signal, setting: (k: string) => o.settings?.[k],
+    outDir, signal: new AbortController().signal, redact: o.redact ?? ((s: string) => s), setting: (k: string) => o.settings?.[k],
     ask: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return (o.ask ?? (async () => ({ text: 'THE ANSWER', model: 'small-1' })))(prompt); },
   } as unknown as ToolRunCtx;
   return { ctx, prompts, outDir };
@@ -40,6 +40,15 @@ describe('readLong', () => {
     const lines = fs.readFileSync(file, 'utf8').split('\n');
     for (const m of r.body.matchAll(/(\d+): (Part \d+)/g)) expect(lines[Number(m[1]) - 1]).toBe(`## ${m[2]}`);
     expect(r.body).toContain('1: Part 0, 101: Part 1');
+  });
+
+  it('a saved key on the page reaches neither the cheap model nor the file', async () => {
+    const { ctx, prompts, outDir } = ctxOf({ redact: (s) => s.replaceAll('sk-saved-key', '[key]') });
+    const r = await readLong({ text: `${page()}\nthe key is sk-saved-key`, title: '', url: 'u', digest: true, ctx });
+    expect(prompts[0]).not.toContain('sk-saved-key');
+    expect(prompts[0]).toContain('[key]');
+    expect(fs.readFileSync(path.join(outDir, 'fetch-1.md'), 'utf8')).not.toContain('sk-saved-key');
+    expect(r.body).not.toContain('sk-saved-key');
   });
 
   it('no question gives a digest prompt; a second page gets the next file name', async () => {

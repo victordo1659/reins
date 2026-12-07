@@ -108,8 +108,11 @@
         "let plan: Array<{ file: string; weight?: number; group?: string; cmd: string }> | undefined;",
         "plan = rest.map((file) => { const p = planned.find((x) => x.file === file); return { file, weight: p?.weight, group: p?.group, cmd: r.one(file) }; });"
       ],
+      "packages/server/src/mods/browser/actions.ts": [
+        "const MODS: Record<string, number> = { alt: 1, ctrl: 2, control: 2, meta: 4, cmd: 4, win: 4, shift: 8 };"
+      ],
       "packages/server/src/proc.ts": [
-        "export function spawnHeld(cmd: string, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
+        "export function spawnHeld(cmd: string | { file: string; args: string[] }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
       ]
     }
   },
@@ -246,12 +249,6 @@
       "packages/server/src/loop/engine.ts": [
         "let done: Extract<WireEvent, { type: 'done' }> | undefined;"
       ],
-      "packages/server/src/loop/types.ts": [
-        "| { type: 'done'; stop?: string; extra?: Extra };"
-      ],
-      "packages/server/src/mods/anthropic-messages/index.ts": [
-        "yield { type: 'done', ...(stop ? { stop } : {}), ...(unknownBlocks.length ? { extra: { [UNKNOWN]: unknownBlocks } } : {}) };"
-      ],
       "packages/server/src/mods/openai-chat/index.ts": [
         "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}) };"
       ],
@@ -285,9 +282,6 @@
       "packages/server/src/cli/parallel.ts": [
         "if (run.phase === 'done') {"
       ],
-      "packages/server/src/mods/openai-responses/index.ts": [
-        "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}) };"
-      ],
       "packages/server/src/mods/scheduler/deliver.ts": [
         "const why = run.status === 'done' || !text ? '' : ` (${text.split('\\n')[0]!.slice(0, 120)})`;"
       ],
@@ -296,6 +290,15 @@
       ],
       "packages/server/src/mods/scheduler/run.ts": [
         "end(job, run, st.failed ? { status: 'failed', why: 'The model stopped with an error.', costUsd: st.costUsd } : { status: 'done', costUsd: st.costUsd });"
+      ],
+      "packages/server/src/loop/types.ts": [
+        "| { type: 'done'; stop?: string; extra?: Extra; sources?: unknown[] };"
+      ],
+      "packages/server/src/mods/anthropic-messages/index.ts": [
+        "yield { type: 'done', ...(stop ? { stop } : {}), ...(unknownBlocks.length ? { extra: { [UNKNOWN]: unknownBlocks } } : {}), ...(sources.length ? { sources } : {}) };"
+      ],
+      "packages/server/src/mods/openai-responses/index.ts": [
+        "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}), ...(req.native && searchCalls.length ? { sources: searchCalls } : {}) };"
       ]
     }
   },
@@ -353,6 +356,13 @@
       ],
       "packages/server/src/mods/fetch/net.ts": [
         "src.on('end', () => end(() => resolve({ bytes: Buffer.concat(parts), cut: false })));"
+      ],
+      "packages/server/src/mods/browser/actions.ts": [
+        "arrowright: ['ArrowRight', 39], right: ['ArrowRight', 39], home: ['Home', 36], end: ['End', 35], pageup: ['PageUp', 33], pagedown: ['PageDown', 34],"
+      ],
+      "packages/server/src/mods/computer/helper.ts": [
+        "let live: { send: (line: string) => void; end: () => void } | undefined;",
+        "const me: { send: (line: string) => unknown; end: () => void } = { send: (line: string) => h.child.stdin.write(line + '\\n'), end: () => h.child.stdin.end() };"
       ]
     }
   },
@@ -523,7 +533,8 @@
         "model: u.model, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite,"
       ],
       "packages/server/src/loop/types.ts": [
-        "model: string;"
+        "model: string;",
+        "export interface NativeSearch { tool: Record<string, unknown>; model?: string; usdPerCall?: number }"
       ],
       "packages/server/src/loop/wire-util.ts": [
         "export function mergeBodies(base: Obj, p: ProviderManifest, model: string, effort: string | undefined): Obj {",
@@ -545,7 +556,8 @@
       ],
       "packages/server/src/mods/types.ts": [
         "model?: string;",
-        "checkModel?(job: { provider?: string; model?: string; effort?: string }, needPrice: boolean): string | undefined;"
+        "checkModel?(job: { provider?: string; model?: string; effort?: string }, needPrice: boolean): string | undefined;",
+        "ask(o: { prompt: string; model?: string; native?: 'search' }): Promise<{ text: string; costUsd?: number; model: string; raw?: unknown }>;"
       ],
       "packages/server/src/parallel.ts": [
         "function modelWords(name: string, model: unknown, effort: unknown): string | undefined {",
@@ -605,7 +617,12 @@
         "const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;",
         "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {",
         "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(own.effort ? { effort: own.effort } : {}) }));",
-        "resultAccepts?(provider: string, model: string | undefined): string[];"
+        "resultAccepts?(provider: string, model: string | undefined): string[];",
+        "async function askQuiet(o: { prompt: string; model?: string; native?: 'search' }, signal: AbortSignal) {",
+        "const man = deps.agentTools?.loaded?.('provider').find((m) => m.id === cur.engine)?.manifest as { small?: string; nativeSearch?: { model?: string } } | undefined;",
+        "const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}) };",
+        "const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });",
+        "return { text: res.text, ...(res.cost !== undefined ? { costUsd: res.cost } : {}), model: r.model ?? e.id, ...((res as { sources?: unknown[] }).sources ? { raw: (res as { sources?: unknown[] }).sources } : {}) };"
       ],
       "packages/server/src/settings.ts": [
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
@@ -643,10 +660,6 @@
       "packages/server/src/mods/openai-responses/index.ts": [
         "const base: Obj = { model: req.model, instructions: [req.system, req.systemTail].filter(Boolean).join('\\n\\n'), input: toInput(req) };"
       ],
-      "packages/app/src/SchedulePage.tsx": [
-        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number; deliver?: string[] };",
-        "...(model ? { provider, model: model.slice(cut + 1) } : {}),"
-      ],
       "packages/server/src/cli/cron.ts": [
         "for (const [flag, key] of [['name', 'name'], ['model', 'model'], ['engine', 'provider'], ['effort', 'effort']] as const) {"
       ],
@@ -659,6 +672,19 @@
         "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);",
         "if (by === 'agent') for (const k of ['model', 'effort', 'provider']) if (raw[k] !== undefined) return no(`a job made by the agent cannot set ${k}.`);",
         "const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;"
+      ],
+      "packages/app/src/SchedulePage.tsx": [
+        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; deliver?: string[] };",
+        "export function optionFields(editing: boolean, f: { provider: string; model: string; effort: string; cap: string }): Partial<FormBody> {",
+        "...(f.model ? { provider: f.provider, model: f.model } : { provider: clear, model: clear }),",
+        "...optionFields(!!job, { provider, model: model ? model.slice(cut + 1) : '', effort, cap }),"
+      ],
+      "packages/server/src/mods/fetch/reader.ts": [
+        "let got: { text: string; model: string };"
+      ],
+      "packages/server/src/mods/kinds.ts": [
+        "if (!isObj(n) || !isObj(n.tool)) bad('`nativeSearch` must be { \"tool\": the provider\\'s search tool object, \"model\" (optional), \"usdPerCall\" (optional) }.');",
+        "const named = Object.keys(n).find((k) => !['tool', 'model', 'usdPerCall'].includes(k));"
       ]
     }
   },
@@ -770,6 +796,9 @@
       ],
       "packages/server/src/mods/scheduler/schedule.ts": [
         "export function parseSchedule(text: string, now: number, allowPast = false): Schedule {"
+      ],
+      "packages/server/src/background.ts": [
+        "now?: () => number;"
       ]
     }
   },
@@ -884,9 +913,6 @@
       "packages/server/src/store.ts": [
         "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }"
       ],
-      "packages/app/src/SchedulePage.tsx": [
-        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number; deliver?: string[] };"
-      ],
       "packages/server/src/mods/scheduler/api.ts": [
         "const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};"
       ],
@@ -903,6 +929,9 @@
       ],
       "packages/server/src/server.ts": [
         "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number };"
+      ],
+      "packages/app/src/SchedulePage.tsx": [
+        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; deliver?: string[] };"
       ]
     }
   },
@@ -939,9 +968,9 @@
         "return rows.filter((r) => r.seq > from && r.seq < review.seq && skillNote(r)?.by === 'review');"
       ],
       "packages/server/src/cli/ask.ts": [
-        "let phase: 'job' | 'review' | 'release' = 'job';",
         "if (phase === 'review') { leave(code); return; }   // the review is skipped: the answer is already given",
-        "phase = 'review';"
+        "phase = 'review';",
+        "let phase: 'job' | 'bg' | 'review' | 'release' = 'job';"
       ],
       "packages/server/src/server.ts": [
         "review: async (s, b) => {"
@@ -1033,9 +1062,6 @@
         "if (!('run' in fresh)) {",
         "const outs = await Promise.all(ready.map((r, i) => (why[i] === undefined ? runIt(r as { run: () => Promise<ToolOut> }) : undefined)));"
       ],
-      "packages/server/src/loop/tools.ts": [
-        "run: (input, ctx) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number }, ctx) : fail(noTool(name, ctx.platform, true))),"
-      ],
       "packages/server/src/server.ts": [
         "run: (s, b) => (str(b.path) && b.path ? fromAck(s.runFile(b.path)) : fail(400, 'path must be a non-empty string.')),",
         "function resumeParallel(run: ReturnType<Store['listParallel']>[number]): Reply {",
@@ -1108,6 +1134,12 @@
       ],
       "packages/server/src/mods/types.ts": [
         "export type DeliveryFn = (job: DeliveryJob, run: DeliveryRun, target: string | undefined, signal: AbortSignal) => Promise<void> | void;"
+      ],
+      "packages/server/src/loop/tools.ts": [
+        "run: (input, ctx, t) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number; background?: boolean }, { ...ctx, cwd: t.abs }) : fail(noTool(name, ctx.platform, true))),"
+      ],
+      "packages/server/src/mods/computer/index.ts": [
+        "run: exec,"
       ]
     }
   },
@@ -1174,7 +1206,7 @@
     "files": {
       "packages/app/src/AgentBoard.tsx": [
         "{r.actions.includes('halt') &&<button className=\"rlbtn stop\" aria-label=\"Stop\" title=\"Stop\" disabled={busy} onClick={onStop}><Icon name=\"stop\" /></button>}",
-        "onStop={() => { setBusy(r.key); sendCard(r.sessionId, 'stop').catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />"
+        "onStop={() => { setBusy(r.key); (r.bg ? stopBackground(r.bg) : sendCard(r.sessionId, 'stop')).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />"
       ],
       "packages/app/src/api.ts": [
         "export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
@@ -1249,9 +1281,6 @@
       "packages/server/src/loop/fileio.ts": [
         "export function readBoundedSync(abs: string, max: number, stop?: () => boolean): Bounded | 'notfile' | 'stopped' {"
       ],
-      "packages/server/src/loop/types.ts": [
-        "| { type: 'done'; stop?: string; extra?: Extra };"
-      ],
       "packages/server/src/questions/budget.ts": [
         "{ label: 'Stop', answer: 'stop' },"
       ],
@@ -1301,7 +1330,9 @@
         "settle(oldest.q.id, 'stop');",
         "return used < readSetting(store, 'autoResumes') ? 'resume' : 'stop';",
         "settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card",
-        "const attached = kind === 'stop' ? attachedRun() : undefined;"
+        "const attached = kind === 'stop' ? attachedRun() : undefined;",
+        "stopChat: () => { card('', 'stop'); },",
+        "const item = bgChat.start({ kind: 'helpers', name: redactText(tasks.map((t) => t.name).join(', ')), cwd, outDir: outDirOf(), held: { stop: () => {"
       ],
       "packages/server/src/parallel-fix.ts": [
         "+ 'Find the cause, fix it in this folder and run the failed tests again. Do not change the check or the tests to get a pass unless the test is what is wrong. When they pass, stop: Reins merges your work and runs the check again.\\n'",
@@ -1323,6 +1354,25 @@
       ],
       "packages/server/src/cli-terminal.ts": [
         "return 'stop';"
+      ],
+      "packages/server/src/background.ts": [
+        "export interface HeldHelpers { stop?: () => void }",
+        "stop: (id, by) => stop(id, by, undefined, sessionId),",
+        "stop: (id: string, by: 'agent' | 'person' | 'close') => stop(id, by),"
+      ],
+      "packages/server/src/holds.ts": [
+        "export interface Held { sessionId: string; title: string; words: string; stop: () => void }",
+        "hold(sessionId: string, title: string, name: string, words: string, stop: () => void): () => void {"
+      ],
+      "packages/server/src/loop/types.ts": [
+        "| { type: 'done'; stop?: string; extra?: Extra; sources?: unknown[] };"
+      ],
+      "packages/server/src/mods/background/index.ts": [
+        "if (input.action === 'stop') {",
+        "action: { type: 'string', enum: ['list', 'stop'], description: 'list: the jobs with state and last line. stop: end the job with this id.' },"
+      ],
+      "packages/server/src/mods/types.ts": [
+        "hold(name: string, words: string, stop: () => void): () => void;"
       ]
     }
   },

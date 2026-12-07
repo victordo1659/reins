@@ -92,6 +92,17 @@ describe('the shell and the registry', () => {
     expect(fs.readFileSync(path.join(outDir, 'bg-b1.log'), 'utf8')).toContain('hello-bg');
   }, 90_000);
 
+  it('memory keeps 4,000 characters of an item; the log file keeps all of it', () => {
+    const bg = make();
+    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: null });
+    const pipes = [{ dec: { write: (b: Buffer) => b.toString(), end: () => '' }, red: { push: (t: string) => t, end: () => '' } }];
+    const { id, log } = bg.forChat('s1').start({ kind: 'shell', name: 'big', cwd, outDir, held: { child, link: { destroy: () => {} }, pipes, initial: '' } } as never);
+    (child.stdout as EventEmitter).emit('data', Buffer.from('x'.repeat(10_000)));
+    expect(bg.tail(id, 1_000_000)).toHaveLength(4_000);
+    expect(fs.readFileSync(log, 'utf8')).toHaveLength(10_000);
+    bg.end(id, {});
+  });
+
   it('a foreground command that ends in time makes no row and no log file', async () => {
     const bg = make();
     const res = await runShell({ command: win ? 'Write-Output hi' : 'echo hi' }, ctxOf({ background: bg.forChat('s1'), outDir }));

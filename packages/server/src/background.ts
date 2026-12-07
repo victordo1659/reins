@@ -6,8 +6,8 @@ import path from 'node:path';
 import { stopHeld } from './proc.js';
 import type { BgChat } from './mods/types.js';
 
-/** Characters of output kept in memory per item (Hermes `bg/process_registry.py:59`). The log file keeps all. */
-export const BUFFER = 200_000;
+/** Characters of output kept in memory per item: only the last 2,000 are ever read (the last line, the wake). The log file keeps all. */
+export const BUFFER = 4_000;
 /** After the command exits, how long its pipes get to drain before the item ends anyway (a grandchild may hold them open). */
 const DRAIN_MS = 200;
 
@@ -172,6 +172,8 @@ export function createBackground(o: BackgroundOptions) {
     count: (sessionId?: string) => [...items.values()].filter((l) => l.item.endedAt === undefined && (sessionId === undefined || l.item.sessionId === sessionId)).length,
     /** Ends an item that has no process of its own (a helpers set). */
     end(id: string, by: { exit?: number; why?: string; cost?: number; unknown?: boolean }) { items.get(id)?.finish(by); },
+    /** Ids go on from `last` (the highest `bg` number the log already holds), so a restart never reuses an id or its log file. */
+    seed(last: number) { n = Math.max(n, last); },
     /** The last `max` characters of an item's output (the wake message). */
     tail(id: string, max: number): string { return items.get(id)?.buf.slice(-max) ?? ''; },
   };

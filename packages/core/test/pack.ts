@@ -9,7 +9,7 @@ import { checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond
 /** Where the pack mods are. */
 export const PACK_DIR = fileURLToPath(new URL('../../server/src/mods/', import.meta.url));
 
-interface PackManifest { id?: unknown; pack?: unknown; main?: unknown; order?: unknown; provides?: { events?: string[] } }
+interface PackManifest { id?: unknown; kind?: unknown; pack?: unknown; main?: unknown; order?: unknown; provides?: { events?: string[] } }
 
 /** The pack mods under `dir` as the loader would find them: a folder with a mod.json that says `"pack": "default"`, by folder name. */
 export function packMods(dir: string): Array<{ id: string; dir: string; manifest: PackManifest }> {
@@ -61,6 +61,7 @@ export async function registerPack(dir: string): Promise<() => void> {
   try {
     for (const mod of packMods(dir)) {
       const { main, order } = mod.manifest;
+      if (mod.manifest.kind === 'vibe') continue; // data only (the working words): no code to activate
       if (typeof main !== 'string' || typeof order !== 'number') throw new Error(`pack mod ${mod.id}: needs "main" and a numeric "order"`);
       const api = {
         env: process.env,

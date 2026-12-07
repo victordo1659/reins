@@ -56,7 +56,8 @@ function partsOf(text: string, size: number): string[] {
 
 /** Reads a long page (or answers a question about one) through `ctx.ask`. A failed ask gives the full text and the reason. */
 export async function readLong(r: ReadIn): Promise<ReadOut> {
-  const { text, ctx } = r;
+  const { ctx } = r;
+  const text = ctx.redact(r.text);   // a logged-in page may show a saved key: neither the file nor the cheap model gets it
   let file: string;
   try { file = saveText(ctx.outDir, text); } catch (e) { return { chars: text.length, extra: [`The reader could not save the page (${why(e)}).`], body: text }; }
   const lines = text.split('\n').length;

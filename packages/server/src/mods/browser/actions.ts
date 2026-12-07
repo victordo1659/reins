@@ -173,8 +173,9 @@ export async function wait(t: ActTab, input: Record<string, unknown>, ctx: ToolR
   }
 }
 
-export async function dialog(t: ActTab, input: Record<string, unknown>): Promise<string> {
+export async function dialog(t: ActTab, input: Record<string, unknown>, ctx: ToolRunCtx): Promise<string> {
   if (t.dialog === undefined) throw new Error('No dialog is open.');
+  if (str(input.text) && ctx.has(str(input.text))) throw new Error('That text holds a saved key, so it is not typed.');
   const accept = input.accept !== false;
   const was = t.dialog;
   await t.cdp.send('Page.handleJavaScriptDialog', { accept, ...(str(input.text) ? { promptText: str(input.text) } : {}) }, t.session);

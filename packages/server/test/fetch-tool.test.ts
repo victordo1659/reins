@@ -14,6 +14,13 @@ import { findSkills } from '../src/skills.js';
 import { openStore } from '../src/store.js';
 import { loopTmp, rig, toolResults, type Rig } from './loop-harness.js';
 
+// The extract fallback only takes a public host; the local test site is private, so one test turns the check off.
+const gate = vi.hoisted(() => ({ public: false }));
+vi.mock('../src/mods/fetch/net.js', async (orig) => {
+  const m = await orig<typeof import('../src/mods/fetch/net.js')>();
+  return { ...m, checkedAddress: (...a: Parameters<typeof m.checkedAddress>) => (gate.public ? Promise.resolve('1.2.3.4') : m.checkedAddress(...a)) };
+});
+
 const servers: http.Server[] = [];
 const dirs: string[] = [];
 const rigs: Rig[] = [];
@@ -259,14 +266,27 @@ describe('the extract fallback', () => {
     return { hits, site: `http://${at(site)}`, mcpHost: at(mcp), siteHost: at(site), row };
   }
 
-  it('a 403 page is read through the free Exa row', async () => {
+  it('a 403 page on a public host is read through the free Exa row', async () => {
     const w = await walled();
     const { ctx } = readerCtx({ search: [w.row], settings: { 'fetch.allowHosts': [w.siteHost] } });
-    const out = text(await runFetch({ url: `${w.site}/p` }, ctx));
-    expect(out).toContain('Read with: Exa (free)');
-    expect(out).toContain('Title: Walled');
-    expect(out).toContain('The page text from the free reader');
-    expect(w.hits).toHaveLength(1);
+    gate.public = true;
+    try {
+      const out = text(await runFetch({ url: `${w.site}/p` }, ctx));
+      expect(out).toContain('Read with: Exa (free)');
+      expect(out).toContain('Title: Walled');
+      expect(out).toContain('The page text from the free reader');
+      expect(w.hits).toHaveLength(1);
+    } finally { gate.public = false; }
+  });
+
+  it('a 403 page on an allowed private host never reaches the free Exa row', async () => {
+    const w = await walled();
+    const { ctx } = readerCtx({ search: [w.row], settings: { 'fetch.allowHosts': [w.siteHost] } });
+    expect(text(await runFetch({ url: `${w.site}/p` }, ctx))).toContain('answered 403');
+    expect(w.hits).toHaveLength(0);
+    const { ctx: all } = readerCtx({ search: [w.row], settings: { 'fetch.allowPrivate': true } });
+    expect(text(await runFetch({ url: `${w.site}/p` }, all))).toContain('answered 403');
+    expect(w.hits).toHaveLength(0);
   });
 
   it('a private address never reaches the fake', async () => {

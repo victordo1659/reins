@@ -231,6 +231,8 @@ export interface MemoryBackend {
 export interface ToolRunCtx {
   cwd: string;
   sessionId: string;
+  /** The chat's provider id (its engine). */
+  provider: string;
   /** This chat runs under its own fence (`reins ask --yes`): its tools skip the card, so a tool that makes lasting work must refuse. */
   fenced?: boolean;
   /** The Reins home (`<REINS_HOME>/.reins`). */
