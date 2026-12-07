@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "background",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Background jobs",
+  "description": "List and stop this chat's background jobs: the agent tool reins_background",
+  "main": "index.js",
+  "order": 120,
+  "provides": { "tools": ["reins_background"] },
+  "triggers": { "reins_background": ["background", "job", "dev server", "still running"] }
+}

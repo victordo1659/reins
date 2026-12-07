@@ -8,6 +8,7 @@ export type ServedKind = KindView & { trusted?: false };
 export type ServedCond = CondView & { t: string };
 /** A card the block panel offers: its kind and the words from its view. */
 export type ServedCard = CardView & { kind: string };
+export interface ServedVibe { id: string; phrases: Record<string, string[]>; everyMs?: number }
 export interface KindsReply {
   kinds: ServedKind[];
   /** The conditions the editor offers, in core's order (the order the parser tries them). */
@@ -16,6 +17,8 @@ export interface KindsReply {
   cards: ServedCard[];
   /** Core's question cards. Always these eight; no mod adds to them. */
   questions: QuestionCard[];
+  /** The phrase pack of the working line (spec D8); absent when no pack is served. */
+  vibe?: ServedVibe;
   /** Why a view was left out, in plain words; a name with a hidden character is written in \u form. */
   problems: string[];
 }
@@ -36,7 +39,7 @@ const plain = (s: string) => s.slice(0, 40).replace(/[^ -~]/g, (c) => `\\u${c.ch
  * A view with a hidden character anywhere in it, or one that names a built-in kind, is left out and said in `problems`. Both the route and the app's
  * test setup call this, so they cannot differ.
  */
-export function servedKinds(mods?: Pick<Mods, 'mods' | 'registry'>): KindsReply {
+export function servedKinds(mods?: Pick<Mods, 'mods' | 'registry'>, vibePack = ''): KindsReply {
   const problems: string[] = [];
   const kinds: ServedKind[] = [];
   const taken = new Set(BUILTIN_VIEWS.map((v) => v.kind));
@@ -91,5 +94,15 @@ export function servedKinds(mods?: Pick<Mods, 'mods' | 'registry'>): KindsReply 
   }
   const questions = QUESTIONS.flatMap((q) => clean<QuestionCard>(q, `question ${q.kind}`) ?? []);
 
-  return { kinds: kinds.sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9)), conds, cards, questions, problems };
+  // The working-line words: the pack `vibe.pack` names, else an enabled user pack, else the bundled one. A pack with a hidden character is left out and the next is tried.
+  let vibe: ServedVibe | undefined;
+  const packs = (mods?.registry.ids('vibe') ?? []).flatMap((id) => mods!.registry.get<LoadedMod>('vibe', id) ?? []);
+  const rank = (m: LoadedMod) => (m.id === vibePack ? 0 : m.source === 'user' ? 1 : 2);
+  for (const m of packs.sort((a, b) => rank(a) - rank(b))) {
+    const { phrases, everyMs } = (m.manifest ?? {}) as Omit<ServedVibe, 'id'>;
+    const copy = clean<Omit<ServedVibe, 'id'>>({ phrases, everyMs }, `vibe ${m.id}`);
+    if (copy) { vibe = { id: m.id, ...copy }; break; }
+  }
+
+  return { kinds: kinds.sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9)), conds, cards, questions, ...(vibe ? { vibe } : {}), problems };
 }

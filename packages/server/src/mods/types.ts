@@ -283,7 +283,7 @@ export interface ToolDef {
   /** What the card shows with the call (a screenshot): called when a card is about to be asked. A throw or over 5 s is skipped. */
   preview?(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<{ text?: string; media?: Media[] } | undefined>;
   /** One card per key for the rest of the chat: a yes for `<tool>:<key>` is kept. None: every call asks (unless `spec.readOnly`). */
-  askKey?(input: Record<string, unknown>): string | undefined;
+  askKey?(input: Record<string, unknown>, chat?: { sessionId: string }): string | undefined;
   /** True: this call needs no card (a list). */
   quiet?(input: Record<string, unknown>): boolean;
 }

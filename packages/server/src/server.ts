@@ -29,7 +29,8 @@ import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath 
 import { createDrafts } from './drafts.js';
 import type { DraftFail, DraftPatch, MemoryCost } from './growth-types.js';
 import type { ProviderStatus } from './run-checks.js';
-import { createBackground } from './background.js';
+import { createBackground, type BgItem } from './background.js';
+import { closeBrowser } from './mods/browser/launch.js';
 import { createHolds } from './holds.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, spentOf, usdOf, type RunSpec } from './parallel.js';
 import { lastEnd } from './parallel-fix.js';
@@ -126,6 +127,22 @@ const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open 
 const POINT_ID = /^r_[0-9a-f]{8}$/;
 const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.overlay'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
+const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
+/**
+ * The message a chat gets when background items end (spec D3). One item: its line, the last 2,000 characters of a shell item's output (a helpers item: what its set handed back,
+ * kept in its log file), and the log path. Several: a batch line first, so the chat gives one answer. `tail` and `whole` read an item's output.
+ */
+export function wakeText(items: BgItem[], tail: (i: BgItem) => string, whole: (i: BgItem) => string): string {
+  const one = (i: BgItem, batch: boolean) => {
+    const secs = Math.round(((i.endedAt ?? i.startedAt) - i.startedAt) / 1000);
+    const how = i.exit !== undefined ? `exit ${i.exit}` : i.why ?? 'ended';
+    const head = i.kind === 'helpers' ? `[Reins: background helpers ${i.id} ended after ${spanOf(secs)}.${batch ? '' : ` ${i.name}`}]` : `[Reins: background job ${i.id} ended: ${how} after ${spanOf(secs)}. ${i.command ?? i.name}]`;
+    const body = i.kind === 'helpers' ? whole(i) : tail(i);
+    return `${head}${body ? `\n${body}` : ''}${i.kind === 'helpers' ? '' : `\nFull output: ${i.log}`}`;
+  };
+  if (items.length === 1) return one(items[0]!, false);
+  return `[Reins: ${items.length} background jobs ended. Give one answer that covers ${items.length === 2 ? 'both' : 'all'}.]\n\n${items.map((i) => one(i, true)).join('\n\n')}`;
+}
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
@@ -530,9 +547,33 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
   const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
   const holds = createHolds();
-  // W33 D3: the background registry. Its rows go in the chat like a note; J2 adds the wake to `onEnd`.
-  const background = createBackground({ log: (id, type, data) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type, data })); }, onEnd: () => undefined, maxMinutes: () => readSetting(o.store, 'bg.maxMinutes') as number });
-  const deps: SessionDeps = { holds, background, onIdle: () => undefined /* J2: the wake queue */, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  // W33 D3: the background registry. Its rows go in the chat like a note; an item that ends wakes its chat (below).
+  const chatRow = (id: string, type: string, data: Record<string, unknown>) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type, data })); };
+  const pendingWakes = new Map<string, BgItem[]>();
+  let closingNow = false;
+  /** Sends what ended in this chat, as one message the chat answers. Only when the chat is idle with no open question, never as a steer; else it waits for `onIdle`. */
+  const flushWakes = (id: string) => {
+    const list = pendingWakes.get(id);
+    if (!list?.length || closingNow) return;
+    const s = sessions.get(id);
+    if (!s || s.status() === 'closed') { pendingWakes.delete(id); if (s) chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended. This chat is closed, so it was not woken.` }); return; }
+    if (s.status() !== 'idle' || s.open().length) return;
+    pendingWakes.delete(id);
+    const ack = s.message(redact(wakeText(list, (i) => background.tail(i.id, 2000), (i) => { try { return fs.readFileSync(i.log, 'utf8'); } catch { return ''; } })), [], 'reins');
+    if (!ack.ok) chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended, but the chat could not take the message: ${ack.error}` });
+  };
+  const background = createBackground({
+    log: chatRow,
+    onEnd: (item) => {
+      if (closingNow || item.stoppedBy === 'close' || !sessions.has(item.sessionId)) return;
+      if (item.stoppedBy) { chatRow(item.sessionId, 'note', { text: `Background ${item.id} was stopped.` }); return; }
+      if (readSetting(o.store, 'bg.wake') === false) { chatRow(item.sessionId, 'note', { text: `Background ${item.id} ended. Waking the chat is off (bg.wake), so nothing was sent.` }); return; }
+      pendingWakes.set(item.sessionId, [...(pendingWakes.get(item.sessionId) ?? []), item]);
+      flushWakes(item.sessionId);
+    },
+    maxMinutes: () => readSetting(o.store, 'bg.maxMinutes') as number,
+  });
+  const deps: SessionDeps = { holds, background, onIdle: flushWakes, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
   deps.mcp = mcp;
   deps.hooks = hookList;
@@ -1481,6 +1522,19 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if ('fail' in r) return r.fail;
       return p.endsWith('preview') ? previewRun(r.b) : p.endsWith('save') ? saveRun(r.b) : startRun(r.b);
     }
+    // W33 D3, D7: the background items, the chip's and tray's count, and the holds (`computer`) a person may stop.
+    if (req.method === 'GET' && p === '/api/background') {
+      const sid = url.searchParams.get('session') ?? undefined;
+      const s = sid === undefined ? undefined : sessions.get(sid);
+      const items = background.list(sid).map((i) => ({ id: i.id, sessionId: i.sessionId, kind: i.kind, name: i.name, ...(i.command !== undefined ? { command: i.command } : {}), state: i.endedAt === undefined ? 'running' : 'ended', startedAt: i.startedAt, ...(i.endedAt !== undefined ? { endedAt: i.endedAt } : {}), ...(i.exit !== undefined ? { exit: i.exit } : {}), ...(i.why ? { why: i.why } : {}), lastLine: i.lastLine, log: i.log }));
+      // `waking`: a wake is waiting to be sent, or the chat is busy (a wake turn may be running). `reins ask` ends when nothing is live and this is false.
+      return ok(hide({ items, waking: sid !== undefined && ((pendingWakes.get(sid)?.length ?? 0) > 0 || (!!s && s.status() !== 'idle' && s.status() !== 'closed')) }));
+    }
+    if (req.method === 'GET' && p === '/api/background/count') return ok(hide({ bg: background.count(), holds: holds.list().map((h) => ({ name: h.name, sessionId: h.sessionId, words: h.words })) }));
+    const bgStop = req.method === 'POST' ? /^\/api\/background\/(b\d+)\/stop$/.exec(p) : null;
+    if (bgStop) return background.stop(bgStop[1]!, 'person') ? ok() : fail(404, 'No such background job running.');
+    const holdStop = req.method === 'POST' ? /^\/api\/holds\/([a-z]+)\/stop$/.exec(p) : null;
+    if (holdStop) return holds.stop(holdStop[1]!) ? ok() : fail(404, 'Nothing holds that now.');
     if (req.method === 'GET' && p === '/api/jobs') return ok(queue.state());
     if (req.method === 'POST' && p === '/api/jobs/answer') {
       const r = await parse(req);
@@ -1902,7 +1956,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     clearTimeout(bootPrune);
     scheduler?.stop();
     subs.clear();
+    closingNow = true;   // before `stopAll`: an item stopped here wakes nobody
     background.stopAll('Reins closed');
+    closeBrowser();
     catalog?.close();
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
     server.closeAllConnections();
@@ -1946,7 +2002,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   }
   const active = (): Active => ({
     busy: [
-      ...[...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : []; }),
+      // A chat with a live background item counts as running: the server stays open for it (W33 D3).
+      ...[...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : st !== 'closed' && background.count(s.id) > 0 ? [{ id: s.id, title: s.info().title ?? '', status: 'running' as const }] : []; }),
       // A run in setup has no session yet: it counts, so release waits for it and stopJobs does not cut it.
       ...o.store.listParallel().filter((r) => r.phase === 'setup').map((r) => ({ id: r.id, title: r.title, status: 'running' as const })),
     ],

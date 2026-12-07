@@ -129,8 +129,8 @@ export interface SessionDeps {
     afterJob(): boolean;
     on(): boolean;
   };
-  /** W33: the background registry; `forChat(id)` is that chat's view, given to its main engine only (never a subagent's). None: no background work. */
-  background?: { forChat(id: string): BgChat };
+  /** W33: the background registry; `forChat(id)` is that chat's view, given to its main engine only (never a subagent's); `end` closes a helpers item (the server's registry has it). None: no background work. */
+  background?: { forChat(id: string): BgChat; end?(id: string, by: { exit?: number; why?: string; cost?: number; unknown?: boolean }): void };
   /** W33: what chats hold now by name (`computer`). None: `ctx.hold` only checks nothing and keeps nothing. */
   holds?: Holds;
   /** W33: told when a chat's work ends, right after `auto.idle` (the server's wake queue listens). Never throws into the session. */
@@ -427,9 +427,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     p.resolve(a);
     refresh();
   };
+  // W33: the steps of background helpers that run now. Their cards belong to the item, not to a turn or a run: a turn's end leaves them open; stopping the item closes them by owner.
+  const bgSteps = new Set<string>();
+  const bgCard = (q: Question) => q.owner !== undefined && bgSteps.has(q.owner);
   /** `owner`: only the questions of that line of work (the run's own is ''); none: every one of that kind. */
   const closeQuestions = (why: string, kind?: Question['kind'], owner?: string) => {
-    for (const [qid, p] of [...pending]) if ((!kind || p.q.kind === kind) && (owner === undefined || (p.q.owner ?? '') === owner)) settle(qid, null, why);
+    for (const [qid, p] of [...pending]) if ((!kind || p.q.kind === kind) && (owner === undefined ? !bgCard(p.q) : (p.q.owner ?? '') === owner)) settle(qid, null, why);
   };
 
   /** Auto-approve is one setting for all of Reins (W32), not a field of the chat. */
@@ -454,22 +457,23 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // The detail of an approval is the whole input, never cut.
     // Keys are hidden FIRST, on the original text; a hidden character inside a key would stop the redactor from finding it once escaped.
     const show = (s: string) => showText(deps.redactor ? deps.redactor.redact(s) : s, { lines: true });
-    log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, runId);
+    const rid = bgCard(q) ? undefined : runId;   // a background helper's card is no run's: a run's end must not cancel it
+    log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
     if (auto !== undefined) {
-      log('answer', { questionId: q.id, answer: auto, by: 'fence' }, runId);
+      log('answer', { questionId: q.id, answer: auto, by: 'fence' }, rid);
       return Promise.resolve(auto);
     }
     if (q.kind === 'tool' && autoOn()) {
-      log('answer', { questionId: q.id, answer: 'y' }, runId);
+      log('answer', { questionId: q.id, answer: 'y' }, rid);
       return Promise.resolve('y');
     }
     const a = autoAnswer(q);
     if (a !== undefined) {
-      log('answer', { questionId: q.id, answer: a, by: 'auto' }, runId);
+      log('answer', { questionId: q.id, answer: a, by: 'auto' }, rid);
       return Promise.resolve(a);
     }
     return new Promise((resolve) => {
-      pending.set(q.id, { q, rid: runId, resolve });
+      pending.set(q.id, { q, rid, resolve });
       refresh();
     });
   };
@@ -811,7 +815,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(agentSpecs.length || pinSpecs.length ? { agentTools: [...agentSpecs, ...pinSpecs] } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
-      policy: () => fence(run?.policy() ?? PLAIN),
+      policy: () => fence(withBgGuards(run?.policy() ?? PLAIN)),
       // The first tool batch of a plain message waits for its restore point (none on a run or when the point is done); the note comes only when that wait passes 1 s.
       beforeTools: async () => {
         const t = pointTake;
@@ -839,6 +843,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const provider = store.getSession(id)!.engine;
     if ((deps.origin && deps.origin(provider) !== openedFor) || (deps.generation && deps.generation(provider) !== openedGen)) dropEngine();
   }
+  // W33: the files of background helpers that run now, by item id. The chat's own policy guards them (the forms siblings get).
+  const bgFiles = new Map<string, string[]>();
+  const bgSets = new Set<string>();
+  /** Closing the chat stops its background helpers (a Stop of the chat does not). */
+  const stopBg = () => { const bg = deps.background?.forChat(id); for (const b of [...bgSets]) bg?.stop(b, 'close'); };
+  const outDirOf = () => path.join(dir, 'conversations', `${lent.sessionId}.out`);
+  const withBgGuards = (p: Policy): Policy => (bgFiles.size ? { ...p, guards: [...p.guards, ...[...bgFiles.values()].flat()] } : p);
   /** A parallel run's session writes only inside its folder; any other session keeps its policy object as it is. */
   const fence = (p: Policy): Policy => {
     const q = deps.parallel?.fenced(id) ? { ...p, inside: true as const } : p;
@@ -1860,7 +1871,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** The members of a tool's ctx that need the session (`mods/types.ts` `ToolRunCtx`). */
   const toolHooks = (signal: AbortSignal): Pick<ToolRunCtx, 'outDir' | 'ask' | 'background' | 'stopChat' | 'lastUserSeq' | 'onClose' | 'hold' | 'env'> => ({
-    outDir: path.join(dir, 'conversations', `${lent.sessionId}.out`),
+    outDir: outDirOf(),
     ask: (o) => askQuiet(o, signal),
     ...(deps.background ? { background: deps.background.forChat(id) } : {}),
     stopChat: () => { card('', 'stop'); },
@@ -2225,10 +2236,19 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if ('refused' in checked) return checked.refused;
     const { tasks } = checked;
     const share = left === undefined ? undefined : left / tasks.length;
+    const background = a.background === true;
+    if (background && !deps.background) return 'Not started: background work is not available here. Call again without background, or do the job in this chat.';
     const first = helperSeq;
     helperSeq += tasks.length;
-    const results = await Promise.all(tasks.map(async (t, i) => {
+    // Background: no debit, no helpersCost, no run id on the notes; the set's cost goes on its item and `bg_ended`.
+    const kids = new Set<SubagentOpened>();
+    let stopped = false;
+    let spent = 0;
+    let spentUnknown = false;
+    const rid = background ? undefined : runId;
+    const one = async (t: (typeof tasks)[number], i: number) => {
       const step = `helper-${first + i + 1}`;
+      if (background) bgSteps.add(step);
       const policy: Policy = t.files.length
         ? { ...PLAIN, guards: tasks.filter((_, j) => j !== i).flatMap((x) => x.files.flatMap(forms)), writeOnly: t.files.flatMap(forms) }
         : { mode: 'read-only', guards: [], allowShell: false };
@@ -2237,7 +2257,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       let paid: { cost?: number; unknownCost?: boolean } = {};
       try {
         child = await openSubagent({ step, title: t.name, policy: () => policy, ...(share !== undefined ? { usdRoom: () => share } : {}) });
-        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started.` }, runId);
+        kids.add(child);
+        if (stopped) throw new Error('The helpers were stopped before this one started.');
+        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started.` }, rid);
         const r = await child.session.turn(helperPrompt(t, i, tasks.length));
         text = r.text;
         paid = r;
@@ -2245,15 +2267,43 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         text = `Not finished: ${redactText(msg(e))}`;
         paid = (e as { paid?: typeof paid } | null)?.paid ?? { unknownCost: true };
       } finally {
+        if (child) kids.delete(child);
         await child?.session.close().catch(() => {});
+        bgSteps.delete(step);
       }
       // As each lands, the parent's next call is judged with the room that is really left.
-      log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) done${paid.cost === undefined ? '' : `, $${+paid.cost.toFixed(4)}`}.` }, runId);
-      if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
-      if (paid.unknownCost || paid.cost === undefined) helpersUnknown = true;
+      log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) done${paid.cost === undefined ? '' : `, $${+paid.cost.toFixed(4)}`}.` }, rid);
+      if (background) {
+        spent += paid.cost ?? 0;
+        if (paid.unknownCost || paid.cost === undefined) spentUnknown = true;
+      } else {
+        if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
+        if (paid.unknownCost || paid.cost === undefined) helpersUnknown = true;
+      }
       return { t, text, cost: paid.cost };
-    }));
-    return results.map(({ t, text, cost }) => `${handbackText(t.name, 'helper', text)}\n(cost ${cost === undefined ? 'not known' : `$${+cost.toFixed(4)}`})`).join('\n\n');
+    };
+    const handback = (results: Array<{ t: { name: string }; text: string; cost: number | undefined }>) =>
+      results.map(({ t, text, cost }) => `${handbackText(t.name, 'helper', text)}\n(cost ${cost === undefined ? 'not known' : `$${+cost.toFixed(4)}`})`).join('\n\n');
+    if (!background) return handback(await Promise.all(tasks.map(one)));
+
+    const bgChat = deps.background!.forChat(id);
+    const steps = tasks.map((_, i) => `helper-${first + i + 1}`);
+    const item = bgChat.start({ kind: 'helpers', name: redactText(tasks.map((t) => t.name).join(', ')), cwd, outDir: outDirOf(), held: { stop: () => {
+      stopped = true;
+      for (const k of [...kids]) void k.session.close().catch(() => {});
+      for (const s of steps) closeQuestions('the helpers were stopped', 'tool', s);
+    } } });
+    bgFiles.set(item.id, tasks.flatMap((t) => t.files.flatMap(forms)));
+    bgSets.add(item.id);
+    for (const t of tasks) if (t.files.length) log('note', { text: `Helper ${redactText(t.name)} owns ${redactText(t.files.join(', '))} until it ends.` });
+    void Promise.all(tasks.map(one)).then((results) => {
+      try { fs.appendFileSync(item.log, handback(results)); } catch { /* the wake reads this file: a full disk leaves it empty */ }
+    }).finally(() => {
+      bgFiles.delete(item.id);
+      bgSets.delete(item.id);
+      deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : {}) });
+    });
+    return `Started ${tasks.length} helpers in the background as ${item.id}.`;
   }
 
   /** Checks everything now and sets the one `after` slot; the playbook starts when the turn ends well (see startPlain). */
@@ -2387,6 +2437,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function endSession() {
     bgHooks.abort();
     runClosers();
+    stopBg();
     await reviewStop?.();
     await reviewing;
     closeQuestions('the session was closed', 'switch');
@@ -2422,6 +2473,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function shutdown() {
     bgHooks.abort();
     runClosers();
+    stopBg();
     await reviewStop?.();
     await reviewing;
     if (busy) {

@@ -17,6 +17,10 @@ export function spentOf(rows: LogRow[]): { usd: number; unknown: boolean } {
     if (row.type === 'turn_ended') {
       if (typeof x.cost === 'number') usd += x.cost;
       if (x.unknown === true || typeof x.cost !== 'number') unknown = true;
+    } else if (row.type === 'bg_ended') {
+      // A background helper set's own spend (never a turn_ended row outside a turn).
+      if (typeof x.cost === 'number') usd += x.cost;
+      if (x.unknown === true) unknown = true;
     } else if (row.type === 'engine_cost' && x.unknown === true) unknown = true;
   }
   return { usd, unknown };

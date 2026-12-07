@@ -1,0 +1,17 @@
+{ "reins": 1, "id": "vibe-default", "kind": "vibe", "version": "1.0.0", "label": "Working words", "pack": "default", "order": 100,
+  "description": "The words on the working line while Reins is busy",
+  "everyMs": 4000,
+  "phrases": {
+    "thinking": ["Thinking", "Working it out", "Mulling it over", "Weighing it up", "Putting it together", "Figuring it out"],
+    "reading": ["Reading", "Looking through", "Taking a look", "Going through", "Studying", "Checking the files"],
+    "editing": ["Editing", "Making changes", "Writing", "Changing the code", "Tidying up", "Putting it down"],
+    "running": ["Running", "Trying it", "Waiting on a command", "Letting it run", "Seeing what it says", "Checking the result"],
+    "searching": ["Searching", "Looking it up", "Asking the web", "Hunting for it", "Scanning results", "Finding sources"],
+    "fetching": ["Fetching", "Opening a page", "Pulling it in", "Getting the page", "Reading the page", "Loading it up"],
+    "browsing": ["Browsing", "Clicking around", "Looking at the page", "Following links", "Using the browser", "Finding the button"],
+    "computer": ["Using the computer", "Looking at the screen", "Moving the mouse", "Typing away", "Working an app", "Checking the window"],
+    "helpers": ["Helpers at work", "Waiting on helpers", "Passing out jobs", "Helpers are busy", "Collecting answers", "Sharing the work"],
+    "background": ["Working in the background", "Something runs on", "Keeping an eye on it", "Waiting on a job", "Letting a job finish", "Watching a job"],
+    "scheduled": ["Doing the scheduled job", "On a schedule", "Running on time", "Doing the usual round", "Doing the planned job", "On the timer"],
+    "waiting": ["Waiting for you", "Needs your answer", "Over to you", "Asking you", "Your call", "Holding for you"]
+  } }

@@ -1,0 +1,245 @@
+// The computer mod (W33 D5): one tool, `computer`, on the helper process (helper.ts). Windows only; elsewhere it answers with the words.
+import type { Media } from '@reins/core';
+import type { ModApi, ToolRunCtx } from '../types.js';
+import { toScreen, type ShotMap } from './coords.js';
+import { createHelper, type Helper } from './helper.js';
+
+const OFF = 'The computer tool works on Windows for now.';
+const FENCED = 'The computer needs auto-approve or a person to say yes; this chat runs fenced.';
+const CHANGED = 'The screen changed since the card; take a new screenshot.';
+const ADMIN = "That window runs as admin, so Windows blocks Reins' input. Run it normally, or run Reins as admin.";
+const SELF_ADMIN = 'Reins runs as admin, so it can drive admin windows too.';
+const HOLD_MS = 60_000;
+const ACTIONS = ['screenshot', 'windows', 'focus', 'elements', 'click', 'drag', 'move', 'scroll', 'type', 'key', 'wait'];
+const ACTING = new Set(['click', 'drag', 'move', 'scroll', 'type', 'key', 'focus']);
+const QUIET = new Set(['screenshot', 'windows', 'elements', 'wait']);
+
+interface Win { hwnd: number; title: string; pid: number; process: string; x: number; y: number; w: number; h: number; admin: boolean }
+interface El { index: number; name: string; type: string; invoke: boolean; value: string | null; x: number; y: number; w: number; h: number }
+interface Pt { x: number; y: number }
+interface Target { hwnd: number; title: string; pid: number; pt?: Pt }
+/** Per chat: the last screenshot's map, the last elements (screen pixels), the window the card showed, and the hold. */
+interface Chat { map: ShotMap; els?: { hwnd: number; list: El[] }; shown?: { hwnd: number; title: string }; release?: () => void; timer?: ReturnType<typeof setTimeout> }
+type Out = string | { text: string; media: Media[] };
+
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+const pt = (v: unknown): Pt | undefined => {
+  const o = v as { x?: unknown; y?: unknown } | null;
+  return o && typeof o.x === 'number' && typeof o.y === 'number' ? { x: o.x, y: o.y } : undefined;
+};
+const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((ok) => {
+  const t = setTimeout(done, ms);
+  signal.addEventListener('abort', done, { once: true });
+  function done() { clearTimeout(t); signal.removeEventListener('abort', done); ok(); }
+});
+
+export default function activate(api: ModApi): void {
+  let helper: Helper | undefined;
+  let env: () => NodeJS.ProcessEnv = () => process.env;
+  let said = false;
+  const chats = new Map<string, Chat>();
+  const cut = new WeakSet<Chat>();
+
+  const chatOf = (ctx: ToolRunCtx): Chat => {
+    let c = chats.get(ctx.sessionId);
+    if (!c) {
+      const mine: Chat = { map: { origin: { x: 0, y: 0 }, scale: 1 } };
+      chats.set(ctx.sessionId, (c = mine));
+      ctx.onClose(() => { freeHold(mine); if (chats.get(ctx.sessionId) === mine) chats.delete(ctx.sessionId); });
+    }
+    return c;
+  };
+  function freeHold(c: Chat) { clearTimeout(c.timer); c.release?.(); c.release = undefined; }
+  /** Takes the computer for the chat (a second chat is refused with the words) and keeps it until 60 s after the last acting action. */
+  function holdFor(ctx: ToolRunCtx, c: Chat) {
+    clearTimeout(c.timer);
+    c.release ??= ctx.hold('computer', 'controlling the computer', () => { freeHold(c); helper?.stop(); ctx.stopChat(); });
+  }
+  const arm = (c: Chat) => { c.timer = setTimeout(() => freeHold(c), HOLD_MS); c.timer.unref?.(); };
+
+  const H = (ctx: ToolRunCtx): Helper => {
+    env = ctx.env;
+    return (helper ??= createHelper({ env: () => env() }));
+  };
+  const windows = async (h: Helper, ctx: ToolRunCtx) => (await h.call('windows', {}, ctx.signal)).windows as Win[];
+  /** A window by handle or by a part of its title. */
+  async function find(h: Helper, ctx: ToolRunCtx, which: unknown): Promise<Win> {
+    const list = await windows(h, ctx);
+    const w = typeof which === 'number' || /^\d+$/.test(str(which)) ? list.find((x) => x.hwnd === Number(which)) : list.find((x) => x.title.toLowerCase().includes(str(which).toLowerCase()));
+    if (!w) throw new Error(`No window matches "${String(which)}". Use windows to list them.`);
+    return w;
+  }
+  const front = async (h: Helper, ctx: ToolRunCtx): Promise<Win> => {
+    const w = (await windows(h, ctx))[0];
+    if (!w) throw new Error('No window is open.');
+    return w;
+  };
+
+  /** The window an acting action lands on now, and the screen point when it has one. */
+  async function targetOf(h: Helper, ctx: ToolRunCtx, c: Chat, input: Record<string, unknown>): Promise<Target> {
+    const action = str(input.action);
+    if (action === 'focus') { const w = await find(h, ctx, input.window); return { hwnd: w.hwnd, title: w.title, pid: w.pid }; }
+    let p: Pt | undefined;
+    if (input.element !== undefined) {
+      const el = c.els?.list.find((e) => e.index === Number(input.element));
+      if (!c.els || !el) throw new Error('No such element. Ask for the elements again.');
+      p = { x: el.x + Math.round(el.w / 2), y: el.y + Math.round(el.h / 2) };
+    } else {
+      const a = action === 'drag' ? pt(input.from) : pt(input);
+      if (a) p = toScreen(c.map, a.x, a.y);
+    }
+    if (!p) { const w = await front(h, ctx); return { hwnd: w.hwnd, title: w.title, pid: w.pid }; }
+    const at = await h.call('windowAt', { ...p }, ctx.signal);
+    if (!at.hwnd) throw new Error('There is no window at that point.');
+    return { hwnd: at.hwnd as number, title: str(at.title), pid: at.pid as number, pt: p };
+  }
+
+  const verb = (i: Record<string, unknown>): string => {
+    const at = pt(i);
+    switch (i.action) {
+      case 'click': return `${i.double === true ? 'Double click' : 'Click'} ${i.element !== undefined ? `element ${String(i.element)}` : at ? `at ${at.x},${at.y}` : ''}`.trim();
+      case 'drag': return `Drag from ${pt(i.from)?.x},${pt(i.from)?.y} to ${pt(i.to)?.x},${pt(i.to)?.y}`;
+      case 'move': return `Move the pointer to ${at?.x},${at?.y}`;
+      case 'scroll': return `Scroll by ${String(i.dy)} at ${at?.x},${at?.y}`;
+      case 'type': return `Type "${str(i.text)}"`;
+      case 'key': return `Press ${str(i.keys)}`;
+      default: return 'Bring to the front';
+    }
+  };
+
+  /** A screenshot of the window (or the whole screen), as media. `marks` draws the numbered controls. Keeps the map of it for the next coordinates. */
+  async function shot(h: Helper, ctx: ToolRunCtx, c: Chat, win: Win | undefined, marks: boolean): Promise<Out> {
+    const r = await h.call('screenshot', { ...(win ? { hwnd: win.hwnd } : {}), maxWidth: Number(ctx.setting('computer.maxWidth')) || 1366 }, ctx.signal);
+    const map: ShotMap = { origin: { x: r.originX as number, y: r.originY as number }, scale: r.scale as number };
+    let jpeg = r.jpeg as string;
+    if (marks) {
+      const list = await elementsOf(h, ctx, c, win ?? (await front(h, ctx)));
+      const boxes = list.map((e) => ({ n: e.index, x: (e.x - map.origin.x) * map.scale, y: (e.y - map.origin.y) * map.scale, w: e.w * map.scale, h: e.h * map.scale }));
+      jpeg = (await h.call('mark', { jpeg, boxes }, ctx.signal)).jpeg as string;
+    }
+    c.map = map;
+    const text = `Screenshot ${r.width}x${r.height}. Its top-left is screen pixel ${map.origin.x},${map.origin.y} and it is scaled by ${map.scale.toFixed(3)}. Give x and y in this image's pixels.`;
+    if (!ctx.accepts('image/jpeg')) return `${text}\nThis model cannot look at images.`;
+    return { text, media: [await ctx.putMedia(Buffer.from(jpeg, 'base64'), 'screenshot.jpg')] };
+  }
+
+  async function elementsOf(h: Helper, ctx: ToolRunCtx, c: Chat, w: Win): Promise<El[]> {
+    const r = await h.call('elements', { hwnd: w.hwnd, max: 300, ms: 3000 }, ctx.signal);
+    const list = r.elements as El[];
+    c.els = { hwnd: w.hwnd, list };
+    if (r.cut === true) cut.add(c); else cut.delete(c);
+    return list;
+  }
+
+  async function exec(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<Out> {
+    const action = str(input.action);
+    if (!ACTIONS.includes(action)) throw new Error(`Say what to do: ${ACTIONS.join(', ')}.`);
+    if (process.platform !== 'win32') return OFF;
+    const acting = ACTING.has(action);
+    if (acting && ctx.fenced && ctx.setting('autoApprove') !== true) throw new Error(FENCED);
+    if (action === 'type' && ctx.has(str(input.text))) throw new Error('That text holds a saved key, so it is not typed.');
+    const h = H(ctx);
+    const c = chatOf(ctx);
+    let note = '';
+    if (!said) { said = true; if ((await h.call('ping', {}, ctx.signal)).selfAdmin === true) note = `${SELF_ADMIN}\n`; }
+
+    if (action === 'windows') {
+      const list = await windows(h, ctx);
+      return note + list.map((w) => `${w.hwnd}  "${w.title}"  ${w.process}  (${w.x},${w.y},${w.w},${w.h})${w.admin ? '  admin' : ''}`).join('\n');
+    }
+    if (action === 'screenshot') {
+      const win = input.window === undefined ? undefined : await find(h, ctx, input.window);
+      const r = await shot(h, ctx, c, win, input.marks === true);
+      return typeof r === 'string' ? note + r : { ...r, text: note + r.text };
+    }
+    if (action === 'elements') {
+      const w = input.window === undefined ? await front(h, ctx) : await find(h, ctx, input.window);
+      const list = await elementsOf(h, ctx, c, w);
+      const m = c.map;
+      const lines = list.map((e) => `[${e.index}] ${e.type} "${e.name}" (${Math.round((e.x - m.origin.x) * m.scale)},${Math.round((e.y - m.origin.y) * m.scale)},${Math.round(e.w * m.scale)},${Math.round(e.h * m.scale)})${e.value ? ` value="${e.value}"` : ''}`);
+      return `${note}${w.title}\n${lines.join('\n')}${cut.has(c) ? '\nThe list was cut.' : ''}`;
+    }
+    if (action === 'wait') { await sleep((Number(input.seconds) || 1) * 1000, ctx.signal); return `${note}Waited.`; }
+
+    // an acting action
+    holdFor(ctx, c);
+    try {
+      const t = await targetOf(h, ctx, c, input);
+      const shown = c.shown;
+      c.shown = undefined;
+      if (shown && shown.hwnd !== t.hwnd) throw new Error(CHANGED);
+      if ((await h.call('elevated', { pid: t.pid }, ctx.signal)).blocked === true) throw new Error(ADMIN);
+      const el = input.element === undefined ? undefined : c.els?.list.find((e) => e.index === Number(input.element));
+      switch (action) {
+        case 'focus': if ((await h.call('focus', { hwnd: t.hwnd }, ctx.signal)).focused !== true) return `${note}Windows did not bring "${t.title}" to the front.`; break;
+        case 'click':
+          if (el?.invoke) await h.call('invoke', { hwnd: c.els!.hwnd, index: el.index }, ctx.signal);
+          else await h.call('click', { ...t.pt!, button: str(input.button) || 'left', double: input.double === true }, ctx.signal);
+          break;
+        case 'drag': {
+          const to = toScreen(c.map, pt(input.to)?.x ?? NaN, pt(input.to)?.y ?? NaN);
+          await h.call('drag', { x: t.pt!.x, y: t.pt!.y, x2: to.x, y2: to.y }, ctx.signal);
+          break;
+        }
+        case 'move': await h.call('move', { ...t.pt! }, ctx.signal); break;
+        case 'scroll': await h.call('scroll', { ...t.pt!, dy: Number(input.dy) || 0 }, ctx.signal); break;
+        case 'type': await h.call('type', { text: str(input.text) }, ctx.signal); break;
+        default: for (const k of str(input.keys).split(/\s+/).filter(Boolean)) await h.call('keys', { keys: k }, ctx.signal);
+      }
+      const done = `${note}${verb(input)} in "${t.title}".`;
+      if (input.capture_after !== true) return done;
+      const r = await shot(h, ctx, c, undefined, false);
+      return typeof r === 'string' ? `${done}\n${r}` : { ...r, text: `${done}\n${r.text}` };
+    } finally {
+      arm(c);
+    }
+  }
+
+  api.registerTool({
+    spec: {
+      name: 'computer',
+      description: 'Look at and use the computer: screenshots, the open windows and their controls, mouse clicks, typing and keys. Windows only. Take a screenshot first; give x and y in the screenshot\'s pixels.',
+      schema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ACTIONS, description: 'screenshot: the screen, or one window. windows: list them. focus: bring a window to the front. elements: the controls of a window, numbered. click, drag, move, scroll, type, key: act. wait: seconds.' },
+          window: { type: 'string', description: 'A window handle or part of its title (screenshot, focus, elements). The front window if not given.' },
+          marks: { type: 'boolean', description: 'For screenshot: draw the control numbers on it.' },
+          x: { type: 'number', description: 'Pixels from the left of the last screenshot.' },
+          y: { type: 'number', description: 'Pixels from the top of the last screenshot.' },
+          element: { type: 'integer', description: 'For click: a control number from elements.' },
+          button: { type: 'string', enum: ['left', 'right', 'middle'] },
+          double: { type: 'boolean', description: 'For click: a double click.' },
+          from: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, description: 'For drag: where it starts.' },
+          to: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, description: 'For drag: where it ends.' },
+          dy: { type: 'number', description: 'For scroll: notches, positive is down.' },
+          text: { type: 'string', description: 'For type.' },
+          keys: { type: 'string', description: 'For key: for example enter, ctrl+s, alt+tab, win+r. Several keys in turn are separated by a space.' },
+          seconds: { type: 'number', description: 'For wait.' },
+          capture_after: { type: 'boolean', description: 'Add a screenshot to the answer of an acting action.' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      words: 'Computer {action}',
+    },
+    quiet: (input) => QUIET.has(str(input.action)),
+    // The card shows the screen with the target ringed and its window outlined, and records the window; the run refuses if another one is there by then.
+    async preview(input, ctx) {
+      const action = str(input.action);
+      if (process.platform !== 'win32' || !ACTING.has(action)) return undefined;
+      const h = H(ctx);
+      const c = chatOf(ctx);
+      const t = await targetOf(h, ctx, c, input);
+      const w = (await windows(h, ctx)).find((x) => x.hwnd === t.hwnd);
+      const r = await h.call('screenshot', { maxWidth: Number(ctx.setting('computer.maxWidth')) || 1366 }, ctx.signal);
+      const ox = r.originX as number, oy = r.originY as number, s = r.scale as number;
+      const at = t.pt ? { px: (t.pt.x - ox) * s, py: (t.pt.y - oy) * s } : {};
+      const box = w ? { rx: (w.x - ox) * s, ry: (w.y - oy) * s, rw: w.w * s, rh: w.h * s } : {};
+      const marked = await h.call('mark', { jpeg: r.jpeg, ...at, ...box }, ctx.signal);
+      c.shown = { hwnd: t.hwnd, title: t.title };
+      return { text: `${verb(input)} in "${t.title}".`, media: [await ctx.putMedia(Buffer.from(marked.jpeg as string, 'base64'), 'card.jpg')] };
+    },
+    run: exec,
+  });
+}

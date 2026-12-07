@@ -94,6 +94,34 @@ export function workingWords(rows: LogRow[]): string | undefined {
   const c = last?.type === 'check_started' ? (last.data as { command?: unknown } | undefined)?.command : undefined;
   return typeof c === 'string' ? `Checking: ${c}` : undefined;
 }
+/** The working line's state (a key of the phrase pack) by the tool the agent is using; a tool not here has no state. */
+export const STATE_OF: Record<string, string> = {
+  Read: 'reading', Glob: 'reading', Grep: 'reading', Write: 'editing', Edit: 'editing', Bash: 'running', PowerShell: 'running',
+  web_search: 'searching', web_fetch: 'fetching', browser: 'browsing', computer: 'computer', reins_helpers: 'helpers',
+};
+/** What the working line is about: the state (a key of the phrase pack) and the one thing it is on (file, command, host, query), from the last open tool call or a running check. */
+export function workingNow(rows: LogRow[]): { state: string; specific?: string; since: number } | undefined {
+  const last = rows.at(-1);
+  const cmd = last?.type === 'check_started' ? (last.data as { command?: unknown } | undefined)?.command : undefined;
+  if (typeof cmd === 'string') return { state: 'running', specific: cmd.slice(0, 40), since: last!.ts };
+  const closed = new Set<unknown>();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    const d = data(r);
+    if (r.type !== 'engine') continue;
+    if (d.type === 'tool_result' || d.type === 'refusal') closed.add(d.id ?? d.tool);
+    else if (d.type === 'tool_call' && !closed.has(d.id ?? d.tool)) {
+      const state = STATE_OF[d.tool as string];
+      if (!state) return undefined;
+      const inp = (d.input ?? {}) as Record<string, unknown>;
+      const one = [inp.command, inp.path, inp.file_path, inp.url, inp.query, inp.pattern, inp.question, inp.window].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+      const specific = one === undefined ? undefined : state === 'browsing' || state === 'fetching' ? hostOf(one) : state === 'reading' || state === 'editing' ? one.split(/[\\/]/).pop() : one;
+      return { state, ...(specific ? { specific: specific.slice(0, 40) } : {}), since: r.ts };
+    }
+  }
+  return undefined;
+}
+const hostOf = (u: string) => { try { return new URL(u).host; } catch { return u; } };
 /** Two or more tool beads in a row become one group (a fold in the feed); a lone one stays bare. Order and rows are kept. */
 export function toolRuns(beads: LogRow[]): Array<{ row: LogRow } | { tools: LogRow[] }> {
   const out: Array<{ row: LogRow } | { tools: LogRow[] }> = [];

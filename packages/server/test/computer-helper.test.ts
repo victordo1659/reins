@@ -46,9 +46,14 @@ describe.skipIf(!win)('the computer helper', () => {
       await sleep(800);
       expect((await helper.call('focus', { hwnd })).focused).toBe(true);
       // the page may hold a restored session: clear it first, then type
-      await helper.call('keys', { keys: 'ctrl+a' });
-      await helper.call('type', { text: 'x' });
-      expect(await valueOf(hwnd, 'x')).toBe('x');
+      // Notepad loads the restored session after its window shows and drops keys until then, so the clear is tried again until it holds.
+      let got = '';
+      for (let i = 0; i < 5 && got !== 'x'; i++) {
+        await helper.call('keys', { keys: 'ctrl+a' });
+        await helper.call('type', { text: 'x' });
+        got = await valueOf(hwnd, 'x');
+      }
+      expect(got).toBe('x');
       // The é word comes last: Notepad's autocorrect turns "héllo " into "hello " at the space (the helper sends the é right).
       await helper.call('keys', { keys: 'ctrl+a' });
       await helper.call('type', { text: 'W33 héllo' });

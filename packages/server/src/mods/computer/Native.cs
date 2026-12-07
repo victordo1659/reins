@@ -353,10 +353,13 @@ public static class Native
             if (!Vk.TryGetValue(part.Trim(), out v)) throw new Exception("Unknown key: " + part);
             list.Add(v);
         }
-        var seq = new List<INPUT>();
-        foreach (var v in list) seq.Add(Key(v, 0, Extended(v) ? 1u : 0u));
-        for (int i = list.Count - 1; i >= 0; i--) seq.Add(Key(list[i], 0, (Extended(list[i]) ? 1u : 0u) | 2u));
-        Send(seq.ToArray());
+        // Down and up apart with a pause, as Type does: Notepad reads the modifier state late, so a whole chord in one SendInput can reach it as a plain "a".
+        var down = new List<INPUT>();
+        foreach (var v in list) down.Add(Key(v, 0, Extended(v) ? 1u : 0u));
+        var up = new List<INPUT>();
+        for (int i = list.Count - 1; i >= 0; i--) up.Add(Key(list[i], 0, (Extended(list[i]) ? 1u : 0u) | 2u));
+        foreach (var d in down) { Send(d); Thread.Sleep(40); }
+        foreach (var u in up) { Send(u); Thread.Sleep(20); }
     }
 
     // ---- UI Automation ----

@@ -68,7 +68,8 @@ export const command: CliCommand = {
     if (host === 'none' || host === 'dead') return 1;
 
     // Ctrl-C, counted per phase: while the job runs (and while it asks), then while an own host waits to close.
-    let phase: 'job' | 'review' | 'release' = 'job';
+    let phase: 'job' | 'bg' | 'review' | 'release' = 'job';
+    let bgLive = async () => {};   // stops the chat's live background items
     let presses = 0;
     let stopAsked = false;
     let sid = '';
@@ -77,6 +78,7 @@ export const command: CliCommand = {
     let code = 0;
     const onKey = () => {
       presses++;
+      if (phase === 'bg') { stopAsked = true; void bgLive().catch(() => undefined).then(() => leave(130)); return; }   // the items stop first, so none of them wakes the chat
       if (phase === 'review') { leave(code); return; }   // the review is skipped: the answer is already given
       if (phase === 'release') {
         if (presses === 1) { c.out(SAVING); void host.close().then(() => leave(code)); } else { c.out(NO_POINT); process.exit(130); }
@@ -150,6 +152,34 @@ export const command: CliCommand = {
         const merging = state.json.autoApprove === true;   // no question under auto-approve
         code = (await followRun(host, c, run, { merging, since, interrupts: interrupts(c) })) || code;
         off = interrupts(c)(onKey);
+      }
+      // W33 D3: background items that live (or a wake that is on its way) keep the chat going: print each wake turn's answer until none is left. A dev server never ends: Ctrl-C.
+      if (!stopAsked) {
+        type Bg = { items: Array<{ id: string; state: string }>; waking?: boolean };
+        const look = async () => {
+          const r = await host.call<Bg>('GET', `/api/background?session=${sid}`);
+          const live = r.status === 200 ? r.json.items.filter((i) => i.state === 'running') : [];
+          return { live, more: live.length > 0 || (r.status === 200 && r.json.waking === true) };
+        };
+        let told = false;
+        for (;;) {
+          // The next watch starts before the look, so a wake turn that begins in between is not missed.
+          const stop = new AbortController();
+          const turn = watch(host, c, [sid], { since: Date.now(), signal: stop.signal });
+          const now = await look();
+          if (!now.more) { stop.abort(); await turn; break; }
+          if (!told) { told = true; c.out(`Waiting for ${now.live.length} background job(s). Press Ctrl-C to stop them and exit.`); }
+          phase = 'bg';
+          bgLive = async () => { for (const i of (await look()).live) await host.call('POST', `/api/background/${i.id}/stop`, {}); };
+          let done: Awaited<typeof turn> | number | undefined;
+          while (done === undefined) {
+            done = await Promise.race([turn, gone, new Promise<undefined>((r) => setTimeout(() => r(undefined), 1000))]);
+            if (done === undefined && !(await look()).more) { stop.abort(); await turn; break; }
+          }
+          if (typeof done === 'number') return done;
+          if (done === undefined) break;
+        }
+        phase = 'job';
       }
       // The review of the chat for skills and memory (started by the server when due): the answer is printed, so wait for it here before the exit.
       if (!stopAsked && c.flags['no-review'] !== true) {

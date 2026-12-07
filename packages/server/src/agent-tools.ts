@@ -75,6 +75,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
           files: { type: 'array', items: { type: 'string' }, description: 'The files or folders this helper may write, like src/cmd/sort.rs or lib/**. Leave out for a helper that only reads.' },
         }, ['name', 'prompt']),
       },
+      background: { type: 'boolean', description: 'Return at once; their answers come as a message when all end.' },
     }, ['tasks']),
   },
   {

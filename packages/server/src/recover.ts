@@ -31,6 +31,10 @@ export function recover(store: Store): void {
       add('run_detached', {}, rid);
     }
 
+    // W33 D3: a background item does not outlive the server; an open one is ended, so no chip stays stuck.
+    const bgEnded = new Set(rows.filter((r) => r.type === 'bg_ended').map((r) => data(r).bg));
+    for (const r of rows) if (r.type === 'bg_started' && !bgEnded.has(data(r).bg)) add('bg_ended', { bg: data(r).bg, why: 'Reins stopped' });
+
     const m = lastIndex((r) => r.type === 'message' && !data(r).tags?.length);
     if (m >= 0 && !rows.slice(m + 1).some((r) => r.type === 'turn_ended' || r.type === 'turn_failed')) {
       add('turn_failed', { error: 'server restarted' });
