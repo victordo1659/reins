@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "toy-tool-extra",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "More toy tools",
+  "description": "Agent tools for tests: a read-only one, a quiet list, one that throws, one that returns a file.",
+  "main": "index.js",
+  "order": 110,
+  "provides": { "tools": ["echo_ro", "echo_quiet", "echo_boom", "echo_media", "echo_ctx"] },
+  "triggers": { "echo_quiet": ["quietword"] }
+}

@@ -8,7 +8,7 @@ import type { NodeType } from '@reins/core';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, show } from './kinds.js';
 import { Registry } from './registry.js';
 import { retiredKinds } from './retired.js';
-import type { Carried, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, Runner } from './types.js';
+import type { Carried, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredTool, Runner, ToolDef } from './types.js';
 
 for (const [k, w] of Object.entries(retiredKinds)) RETIRED_KINDS.set(k, w);
 
@@ -351,7 +351,7 @@ type May = (what: string, name: string) => boolean;
 const NEVER: May = () => false;
 
 /** The registry entries that hold a name from the built-in's `provides`, and the list that name must be in. */
-const OWN_LIST = new Map<string, keyof Provides>([['block-view', 'kinds'], ['cond-view', 'conditions'], ['card-view', 'cards']]);
+const OWN_LIST = new Map<string, keyof Provides>([['block-view', 'kinds'], ['cond-view', 'conditions'], ['card-view', 'cards'], ['tool-impl', 'tools']]);
 
 /**
  * A mod that replaces a built-in covers only what the built-in itself brought: the names its `provides` lists (kinds, conditions, cards), its
@@ -499,6 +499,20 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
       if (kindId !== 'memory') throw new Error(`\`registerMemory\` is for memory mods; this is a ${kindId} mod.`);
       if (typeof f !== 'function') throw new Error('registerMemory needs a function.');
       return registry.register('memory-impl', String(raw.id), f);
+    }),
+    // A tool name need not be the mod's id (one mod may bring several), so the own-name rule of `mayShadow` is the mod's `provides.tools` here.
+    registerTool: live((t: ToolDef) => {
+      if (kindId !== 'tool') throw new Error(`\`registerTool\` is for tool mods; this is a ${kindId} mod.`);
+      if (typeof t !== 'object' || t === null || typeof t.run !== 'function' || typeof t.spec !== 'object' || t.spec === null) throw new Error('a tool needs a `spec` and a `run` function.');
+      const { name, description, schema } = t.spec;
+      has('tools', name, 'the tool');
+      if (typeof description !== 'string' || typeof schema !== 'object' || schema === null) throw new Error(`the tool \`${name}\` needs a \`description\` and a \`schema\`.`);
+      const id = String(raw.id);
+      const held = registry.get<RegisteredTool>('tool-impl', name);
+      if (held && !may('tool-impl', name)) throw new Error(`\`${id}\` cannot add the tool \`${name}\`: the mod \`${held.mod}\` already has it.`);
+      const manifestTriggers = (raw.triggers as Record<string, string[]> | undefined)?.[name];
+      const triggers = t.triggers ?? manifestTriggers;
+      return registry.register('tool-impl', name, Object.freeze({ ...t, spec: Object.freeze({ ...t.spec }), ...(triggers ? { triggers: Object.freeze([...triggers]) as string[] } : {}), mod: id }));
     }),
     ...doors,
     core: Object.freeze({ checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr }),

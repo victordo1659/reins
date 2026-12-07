@@ -1,4 +1,4 @@
-import type { Accepts, CardType, CondType, Decision, EngineEvent, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
+import type { Accepts, AgentToolSpec, CardType, CondType, Decision, EngineEvent, Media, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
 import type { ModelRequest, WireEvent } from '../loop/types.js';
 import type { KeyStatus } from '../secrets.js';
 import type { Registry } from './registry.js';
@@ -225,6 +225,38 @@ export interface MemoryBackend {
   /** One line for the tool `name` (a bare name, no prefix) of the MCP server `server`. Answers only for a server name this backend's own `hostConfig` registers. */
   toolText?(server: string, name: string): string | undefined;
 }
+/** What a tool mod's `run` is given: the chat it runs in, and the few things it may use of Reins. */
+export interface ToolRunCtx {
+  cwd: string;
+  sessionId: string;
+  /** The Reins home (`<REINS_HOME>/.reins`). */
+  home: string;
+  /** Ends on Stop. */
+  signal: AbortSignal;
+  redact(s: string): string;
+  /** Whether a text holds a saved key. */
+  has(s: string): boolean;
+  /** Keeps bytes as a file the chat can carry (a result's media). */
+  putMedia(buf: Buffer, name: string): Promise<Media>;
+  /** Whether this chat's model takes a file of this mime in a tool result. */
+  accepts(mime: string): boolean;
+  /** One setting's value now, or its default. */
+  setting(key: string): unknown;
+}
+/** One agent tool a `tool` mod brings (`api.registerTool`). Loadable by `reins_find`; in the tool list only when pinned. */
+export interface ToolDef {
+  spec: AgentToolSpec;
+  /** Words that bring the tool up when a message holds one. */
+  triggers?: string[];
+  run(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<string | { text: string; media: Media[] }>;
+  /** One card per key for the rest of the chat: a yes for `<tool>:<key>` is kept. None: every call asks (unless `spec.readOnly`). */
+  askKey?(input: Record<string, unknown>): string | undefined;
+  /** True: this call needs no card (a list). */
+  quiet?(input: Record<string, unknown>): boolean;
+}
+/** A registered tool as the registry holds it: the def, frozen, and the id of the mod that brought it. */
+export type RegisteredTool = Readonly<ToolDef> & { readonly mod: string };
+
 /**
  * What a code mod's default export (`activate(api)`) is given. It is built for one mod and limited to that mod's `provides`; every function
  * member throws once `activate` has settled. `core` is the curated helpers a block's own code needs later, so it stays callable.
@@ -242,6 +274,8 @@ export interface ModApi {
   registerRunner(r: Runner): () => void;
   /** Memory mods: the backend factory. Kept under the mod's id. */
   registerMemory(f: MemoryFactory): () => void;
+  /** Tool mods: one agent tool, named in `provides.tools`. Kept under its name. */
+  registerTool(t: ToolDef): () => void;
   /** Exactly these three, frozen. It grows only by a reviewed edit; never `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. */
   core: { checkMode: typeof checkMode; checkSkills: typeof checkSkills; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
 }
@@ -260,6 +294,8 @@ export interface Provides {
   conditions?: string[];
   /** Card mods: the card kinds. */
   cards?: string[];
+  /** Tool mods: the agent tool names. */
+  tools?: string[];
 }
 
 /** What a kind's `activate` is given. */

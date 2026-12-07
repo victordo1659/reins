@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import {
   Run, handbackText, parseWorkflow, receipt, showText, validate,
   type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type Policy,
@@ -11,7 +12,8 @@ import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, t
 import { WORDS, type Change } from './memory-files.js';
 import { USD_EPSILON } from './loop/cost.js';
 import { spentOf } from './parallel.js';
-import { contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
+import { put as putMedia } from './media.js';
+import { SETTINGS, contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
 import { lookOf, slugOf, type AgentStyleData } from './agents.js';
 import { editOf } from './edits.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type SessionRow, type Store } from './store.js';
@@ -36,7 +38,7 @@ import { KNOWL_TOOLS, NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, 
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
-import type { EngineHost, HostConfig } from './mods/types.js';
+import type { EngineHost, HostConfig, RegisteredTool } from './mods/types.js';
 import type { AutoLane } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
@@ -149,6 +151,10 @@ export interface SessionDeps {
     mcpLabels(): string[];
     /** W26: the enabled block mods, for the loader (what a playbook can use). */
     blocks(): Array<{ id: string; label: string; description: string }>;
+    /** W32: the agent tools the tool mods registered, read on each call (a chat open and every call). None: no tool mods. */
+    tools?(): RegisteredTool[];
+    /** W32: the mimes `provider`'s model (none: its default) takes in a tool result. */
+    resultAccepts?(provider: string, model: string | undefined): string[];
   };
   /** W17: the data-driven work rules for `provider`'s engine, or none. Passed to every open (chat, parallel task, subagent). */
   workRules?: (provider: string) => string | undefined;
@@ -297,7 +303,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // that something which may change the folder (a tool that is not a plain read, a hook, a playbook) ran in this job, so its after-point is taken.
   let pointTake: Promise<unknown> | undefined;
   let jobDirty = false;
-  const readOnlyTool = (n: string) => TOOLS.find((t) => t.name === n)?.class === 'read' || !!AGENT_TOOL_SPECS.find((t) => t.name === n)?.readOnly;
+  /** The agent tool a tool mod registered under this name, or undefined. */
+  const registered = (n: string): RegisteredTool | undefined => deps.agentTools?.tools?.().find((t) => t.spec.name === n);
+  const readOnlyTool = (n: string) => TOOLS.find((t) => t.name === n)?.class === 'read' || !!AGENT_TOOL_SPECS.find((t) => t.name === n)?.readOnly || !!registered(n)?.spec.readOnly;
   // The first engine open of this chat said `startup` to the SessionStart hooks; every later one says `resume`.
   let engineStarted = false;
   const memTurns = new Set<AbortController>();
@@ -750,7 +758,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // in the slot the skills line had, so a memory save does not re-cache it and the tool list never changes.
     const specs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : !!tools));
     const agentSpecs = specs.filter((t) => FIXED_TOOLS.has(t.name));
-    loadable = specs.filter((t) => !FIXED_TOOLS.has(t.name));
+    // W32: the tool mods' tools are loadable too, with their trigger words for the finder; a pin puts one in the tool list.
+    loadable = [...specs.filter((t) => !FIXED_TOOLS.has(t.name)), ...(tools ? (deps.agentTools?.tools?.() ?? []).map((t) => ({ ...t.spec, ...(t.triggers ? { triggers: [...t.triggers] } : {}) })) : [])];
     offered = new Set(agentSpecs.map((t) => t.name));
     const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpLabels() }) : '';
     // Pins (W27): read here only, so the tool list and the start text are the same all chat. A spec joins the tool list, a text joins the counts slot; a pin that is not there now gets a note.
@@ -1763,14 +1772,42 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // An MCP tool can do what a shell can, and `--yes` allows only a short list: it is refused there. Otherwise it asks like any tool that acts (the code below).
     if (ownFence && mcpItem(agent)) return { behavior: 'deny', message: DENY_CHAT.slice(2) };
     // A tool that only reads (`readOnly` on its spec: the loader, a memory save, a playbook suggestion) never asks: a memory save changes only the two memory files, the guards run in code, and the row it logs shows what it did.
-    if (!refused && !AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
+    // A tool mod's tool (W32): `readOnly` or `quiet(input)` asks nothing; with `askKey`, a yes for one key (a site) is kept for the rest of the chat.
+    const reg = refused ? undefined : registered(agent);
+    const input = (req.input && typeof req.input === 'object' ? req.input : {}) as Record<string, unknown>;
+    const key = reg ? ((): string | undefined => { try { const k = reg.askKey?.(input); return k === undefined ? undefined : `${agent}:${k}`; } catch { return undefined; } })() : undefined;
+    const quiet = reg ? ((): boolean => { try { return reg.quiet?.(input) === true; } catch { return false; } })() : false;
+    const readOnly = reg ? reg.spec.readOnly === true : !!AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly;
+    if (!refused && !readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
       const cost = costWords(agent, req.input);
       const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
       const d = await askTool({ ...io, words }, req);
       if (d.behavior !== 'allow') return d;
+      if (key) askedKeys.add(key);
     }
     approved.add(refused ? r.agent! : agent);
     return { behavior: 'allow' };
+  }
+
+  /** `<tool>:<key>` of the tool-mod calls that got a yes in this chat (`askKey`). In memory only: a reopened chat asks again. */
+  const askedKeys = new Set<string>();
+
+  /** A tool mod's tool: runs at once (like the backend's tools it never touches the chat, so a playbook run does not refuse it). A throw is words the agent reads. */
+  function callTool(t: RegisteredTool, args: unknown): Promise<string | { text: string; media: Media[] }> {
+    const input = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
+    const cur = store.getSession(id)!;
+    const takes = deps.agentTools?.resultAccepts?.(cur.engine, cur.model ?? undefined) ?? [];
+    return stoppable(async (signal) => {
+      try {
+        return await t.run(input, {
+          cwd, sessionId: id, home: dir, signal, redact: redactText, has: (s) => !!deps.redactor?.has(s),
+          putMedia: (buf, name) => putMedia(dir, Readable.from([buf]), name, redactText), accepts: (mime) => takes.includes(mime),
+          setting: (key) => (key in SETTINGS ? readSetting(store, key as keyof typeof SETTINGS) : store.getSetting(key)),
+        });
+      } catch (e) {
+        return `Not done: ${t.spec.name} failed (${redactText(msg(e))}).`;
+      }
+    });
   }
 
   /** The agent tools that need the chat idle, by name (the loader, the memory tool and MCP tools answer before the busy check). */
@@ -1789,6 +1826,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (name === 'reins_memory') return callMemory(args);   // before the busy check: a playbook run holding the chat does not refuse it
     if (name === 'reins_skill' && deps.agentTools) return callSkill(args);   // same: a step's skill that turns out wrong is fixed in the run where it fails
     if (hosted.has(name)) return callBackend(name, args);   // the memory backend's tool: same, it never touches the chat
+    const mod = registered(name);
+    if (mod) return callTool(mod, args);   // a tool mod's tool (W32): same
     const mcp = mcpItem(name);
     if (mcp) {   // an MCP server's tool: same, before the busy check. A call implies the load: it waits for a starting server (a Stop ends it) and marks the item loaded.
       if (!loaded.has(mcp.id)) { const l = await stoppable((signal) => loadItem(findCtx(signal), mcp.id)); if (l.error) return l.text; }
@@ -1898,7 +1937,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const skillText = (skill: Skill, file?: string) => readSkill(skill, file, { redact: redactSkill });
 
   // The loader (W26): what a chat can find, read from the registry data through `FindCtx`, built on each call. `loadable`: the Reins tools this chat may load (set at open).
-  let loadable: AgentToolSpec[] = [];
+  let loadable: Array<AgentToolSpec & { triggers?: string[] }> = [];
   /** The names of the tools in the tool list of this chat (set at open): the loader and the memory tool. */
   let offered = new Set<string>();
   const NO_MCP: Seen = { tools: [], notes: [], starting: [] };

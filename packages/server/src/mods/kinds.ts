@@ -1,5 +1,7 @@
 import { CARDS, COND_PARAM_KEYS, COND_PARAM_LOOKS, CONDS, dataBlock, hasHiddenChars, menuProblem, ROW_CLASSES, SNIFF, turnNames, viewShapeProblem } from '@reins/core';
 import { styleProblems } from '../agents.js';
+import { AGENT_TOOL_SPECS } from '../agent-tools.js';
+import { TOOLS } from '../loop/tools.js';
 import { FAR_PATH } from '../login.js';
 import { RESERVED_BODY } from '../loop/wire-util.js';
 import { questionRefusal } from '../questions/index.js';
@@ -454,6 +456,32 @@ registerKind({
 });
 
 registerKind({ id: 'memory', label: 'Memory programs', glyph: 'M12 4a5 5 0 0 0-5 5c0 2 1 3 1 5h8c0-2 1-3 1-5a5 5 0 0 0-5-5zM9 18h6M10 21h4', validate: (raw, { id }) => codeProblems(raw, id), activate: record, trustLines: () => ['It will see the text of every reply Reins sends.'] });
+
+// W32: a tool mod adds agent tools. Each name is in `provides.tools`; the code registers it with `api.registerTool`. A name never covers a tool the loop or Reins already has.
+registerKind({
+  id: 'tool',
+  label: 'Agent tools', glyph: 'M14.5 6.5a4 4 0 0 0-5 5L4 17l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z',
+  activate: record,
+  trustLines: (m) => [`It adds the agent tools: ${((isObj(m.provides) && Array.isArray(m.provides.tools) ? m.provides.tools : []) as unknown[]).map(String).join(', ')}.`],
+  validate(raw, { id }) {
+    const out = [...codeProblems(raw, id), ...providesProblems(raw, id, ['tools'], 'tools')];
+    if (out.length) return out;
+    const names = (raw.provides as Provides).tools!;
+    const taken = new Set([...TOOLS.map((t) => t.name), ...AGENT_TOOL_SPECS.map((t) => t.name)]);
+    for (const n of names) {
+      if (taken.has(n) || n.startsWith('mcp__')) out.push(`\`${id}\`: \`provides.tools\` lists \`${n}\`, a name ${n.startsWith('mcp__') ? 'only an MCP server may use' : 'Reins already has'}. Choose another.`);
+    }
+    const t = raw.triggers;
+    if (t !== undefined) {
+      if (!isObj(t)) out.push(`\`${id}\`: \`triggers\` must be { "<tool>": [words] }.`);
+      else for (const [name, list] of Object.entries(t)) {
+        const why = !names.includes(name) ? `\`triggers.${plain(name)}\` is not in \`provides.tools\`.` : triggersProblem(list);
+        if (why) out.push(`\`${id}\`: ${why}`);
+      }
+    }
+    return out.slice(0, MAX_PROBLEMS);
+  },
+});
 
 const BLOCK_KEYS = ['kinds', 'ops', 'attrs', 'events'];
 const MAX_TURN = 4 * 1024; // bytes

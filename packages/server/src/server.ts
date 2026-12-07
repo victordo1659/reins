@@ -21,7 +21,7 @@ import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
 import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
-import type { LoadedMod, MemoryFactory, Mods, Protocol, ProviderManifest, Runner, SendWithKey } from './mods/types.js';
+import type { LoadedMod, MemoryFactory, Mods, Protocol, ProtocolManifest, ProviderManifest, RegisteredTool, Runner, SendWithKey } from './mods/types.js';
 import { activeMemory, createMemory, memoryHost } from './memory.js';
 import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath } from './memory-files.js';
 import { createDrafts } from './drafts.js';
@@ -590,6 +590,16 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return man ? guidanceOf(mods, man.protocol) : undefined;
     },
     mcpLabels: () => mcpServers().map((s) => s.label),
+    // W32: the tools of the tool mods, read from the registry on each call (a reload swaps it in place).
+    tools: () => mods.registry.list<RegisteredTool>('tool-impl'),
+    // What the chat's model takes in a tool result: the model's own list, else the provider's, else the protocol's (as the loop engine reads it).
+    resultAccepts: (provider, model) => {
+      const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
+      if (!man) return [];
+      const proto = mods.registry.get<LoadedMod>('protocol', man.protocol)?.manifest as ProtocolManifest | undefined;
+      const info = man.models.find((m) => m.id === (model ?? man.defaultModel));
+      return (info?.accepts ?? man.accepts ?? proto?.accepts ?? {}).result ?? [];
+    },
     // The enabled block mods (data, so a custom block mod appears); the loader's block items and the counts line read them. Condition mods are not listed.
     blocks: () => mods.registry.list<LoadedMod>('block').map((m) => { const mf = m.manifest as { label?: string; description?: string; view?: { kind?: string } }; return { id: mf.view?.kind ?? m.id, label: mf.label ?? m.id, description: mf.description ?? '' }; }),
     templates: () => listTemplates(mods).map((t): Playbook => {
