@@ -15,7 +15,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 
 const BLOCKED = new net.BlockList();
 for (const [a, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4]] as const) BLOCKED.addSubnet(a, bits, 'ipv4');
-for (const [a, bits] of [['::', 128], ['::1', 128], ['64:ff9b::', 96], ['2001:db8::', 32], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) BLOCKED.addSubnet(a, bits, 'ipv6');
+for (const [a, bits] of [['::', 128], ['::1', 128], ['::', 96], ['64:ff9b::', 96], ['2001:db8::', 32], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) BLOCKED.addSubnet(a, bits, 'ipv6');
 
 /** `::ffff:a.b.c.d` and `::ffff:aabb:ccdd` as the plain IPv4 address; anything else as it is. */
 function unmap(ip: string): string {
@@ -66,6 +66,25 @@ function allowed(u: URL, o: GetOpts): boolean {
   if (o.allowPrivate) return true;
   const h = hostOf(u), port = u.port || (u.protocol === 'https:' ? '443' : '80');
   return o.allowHosts.some((e) => { const x = e.toLowerCase().replace(/^\[([^\]]*)\]/, '$1'); return x === h || x === `${h}:${port}` || x === `[${h}]:${port}`; });
+}
+
+/**
+ * The address to connect to for `host:port`, checked as `safeGet` checks a request (the same lookup, `isBlocked` and allow list); throws the words.
+ * The browser's proxy asks this for every host the page touches.
+ */
+export async function checkedAddress(host: string, port: string, o: Pick<GetOpts, 'allowHosts' | 'allowPrivate' | 'lookup'>): Promise<string> {
+  const h = host.replace(/^\[|\]$/g, '').toLowerCase();
+  let u: URL;
+  try { u = new URL(`http://${h.includes(':') ? `[${h}]` : h}:${port}`); } catch { throw new Error('That is not a web address.'); }
+  const skip = allowed(u, o as GetOpts);
+  if (net.isIP(h)) {
+    if (isBlocked(h) && !skip) throw new Error(PRIVATE_WORDS);
+    return h;
+  }
+  const list = await (o.lookup ?? defaultLookup)(h);
+  if (list.length === 0) throw new Error(`The address ${h} was not found.`);
+  if (!skip && list.some((a) => isBlocked(a.address))) throw new Error(PRIVATE_WORDS);
+  return list[0]!.address;
 }
 
 function check(raw: string, o: GetOpts): URL {

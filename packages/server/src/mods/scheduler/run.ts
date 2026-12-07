@@ -21,7 +21,6 @@ export function pruneOutput(dir: string, now: number, days = 14): void {
 /** What one tick does (spec D3): watch the runs that go, then fire what is due. One tick at a time. */
 export function createRunner(host: SchedulerHost, book: JobBook) {
   const clock = new Map<string, { at: number; waited: number }>(); // per chat, for cron.maxMinutes: time waiting on the user is not counted
-  const told = new Set<string>(); // chats whose needs-you went out already
   let busy: Promise<void> | undefined;
 
   const limit = (key: string): number => { const v = host.setting(key); return typeof v === 'number' && v > 0 ? v : 0; }; // 0 = none
@@ -77,7 +76,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       }
       if (st.status === 'waiting' && run.status !== 'needs-you') {
         const j = patchRun(job.id, run.at, { status: 'needs-you', why: st.question?.line });
-        if (j && !told.has(sid)) { told.add(sid); send(j, { ...run, status: 'needs-you', why: st.question?.line }); }
+        if (j) send(j, { ...run, status: 'needs-you', why: st.question?.line });
       } else if (st.status === 'running' && run.status === 'needs-you') patchRun(job.id, run.at, { status: 'running', why: undefined });
     }
   }
@@ -111,7 +110,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       const move: Partial<Job> = { nextAt: d.nextAt, ...(d.ended ? { ended: true } : {}), ...(d.lastFire !== undefined ? { lastFire: d.lastFire } : {}), ...(d.repeat !== undefined ? { repeat: d.repeat } : {}) };
       if (d.row) { book1(job, move, { at: now, endedAt: now, status: 'missed', count: d.row.count }); continue; }
       const skip = (why: string) => book1(job, move, { at: now, endedAt: now, status: 'skipped', why });
-      if (live(job.runs.at(-1))) { skip('the last run is still going'); continue; }
+      if (job.runs.some(live)) { skip('the last run is still going'); continue; }
       const dayMax = limit('cron.dayUsd');
       if (dayMax > 0) {
         const spent = book.read().flatMap((j) => j.runs).filter((r) => day(r.at) === day(now)).reduce((n, r) => n + (r.costUsd ?? 0), 0);
@@ -139,7 +138,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
     async runNow(id: string): Promise<string | undefined> {
       const job = book.read().find((j) => j.id === id);
       if (!job) return 'No such job.';
-      if (live(job.runs.at(-1))) return 'The last run is still going.';
+      if (job.runs.some(live)) return 'The last run is still going.';
       return launch(job, {});
     },
   };

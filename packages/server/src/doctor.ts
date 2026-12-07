@@ -4,7 +4,7 @@ import { activeMemory, memoryHost, openBackend } from './memory.js';
 import { findBrowser } from './mods/fetch/browser.js';
 import { searchMods } from './mods/fetch/index.js';
 import { backendsOf } from './mods/fetch/search.js';
-import type { EngineHost, Mods } from './mods/types.js';
+import type { EngineHost, LoadedMod, Mods } from './mods/types.js';
 import { readSecrets, type Redactor } from './secrets.js';
 
 /** `reins doctor` (plan 15b 2.7). Prints one line per check; returns false if Reins cannot run. */
@@ -54,7 +54,7 @@ export async function doctor(say: (s: string) => void, mods: Mods, host: Pick<En
     say(`memory     ${b.words}`);
   }
   const key = (m: { id: string }, name: string) => readSecrets(host.home).get(`${m.id}:${name}`) || host.env[name] || undefined;
-  const search = backendsOf(searchMods(host.home), { key })[0];
+  const search = backendsOf(searchMods(mods.registry.list<LoadedMod>('search')), { key })[0];
   const exe = findBrowser('', process.platform, fs.existsSync);
   say(`Web: search by ${search ? search.label : 'none found'}; browser for JavaScript pages: ${exe ?? 'none found, set fetch.browser'}.`);
   return ok;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Job, Run } from '@reins/server/mods/scheduler/jobs.js';
-import { ApiError, del, get, post } from './api.js';
+import { ApiError, del, get, post, put } from './api.js';
 import { isDesktop } from './notify.js';
 import { OptionPicker } from './OptionPicker.js';
 import type { Provider } from './Chat.js';
@@ -55,8 +55,12 @@ export type FormBody = { name: string; schedule: string; cwd: string; prompt?: s
 export async function createJob(body: FormBody): Promise<string | undefined> {
   try { await post('/api/cron', body); return undefined; } catch (e) { return say(e); }
 }
+/** Saves the changed fields of a job; the words of a refusal, nothing when it saved. */
+export async function updateJob(id: string, body: FormBody): Promise<string | undefined> {
+  try { await put(`/api/cron/${encodeURIComponent(id)}`, body); return undefined; } catch (e) { return say(e); }
+}
 
-function JobRow({ j, onOpen, onAct, onRemove }: { j: CronJob; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onRemove: () => void }) {
+function JobRow({ j, onOpen, onAct, onEdit, onRemove }: { j: CronJob; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {
   const state = j.ended ? 'ended' : j.paused ? 'paused' : undefined;
   return (
     <li className="schp-job">
@@ -71,6 +75,7 @@ function JobRow({ j, onOpen, onAct, onRemove }: { j: CronJob; onOpen: (id: strin
       <div className="schp-btns">
         <button type="button" onClick={() => onAct('run')}>Run now</button>
         {!j.ended && <button type="button" onClick={() => onAct(j.paused ? 'resume' : 'pause')}>{j.paused ? 'Resume' : 'Pause'}</button>}
+        <button type="button" onClick={onEdit}>Edit</button>
         <button type="button" onClick={onRemove}>Remove</button>
       </div>
     </li>
@@ -78,19 +83,20 @@ function JobRow({ j, onOpen, onAct, onRemove }: { j: CronJob; onOpen: (id: strin
 }
 
 /** The form. `error` is the server's words for the last save; the page clears it on the next try. */
-export function ScheduleForm({ folders, providers, deliveries, workflows, error, onFolder, onSave }: {
+export function ScheduleForm({ job, folders, providers, deliveries, workflows, error, onFolder, onSave, onCancel }: {
+  job?: CronJob; onCancel?: () => void;
   folders: string[]; providers: Provider[]; deliveries: Delivery[]; workflows: Array<{ path: string; name: string }>; error: string;
   onFolder: (cwd: string) => void; onSave: (b: FormBody) => void;
 }) {
-  const [name, setName] = useState('');
-  const [schedule, setSchedule] = useState('');
-  const [prompt, setPrompt] = useState('');
-  const [playbook, setPlaybook] = useState('');
-  const [cwd, setCwd] = useState(folders[0] ?? '');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState('');
-  const [cap, setCap] = useState('');
-  const [deliver, setDeliver] = useState<string[] | undefined>(undefined);
+  const [name, setName] = useState(job?.name ?? '');
+  const [schedule, setSchedule] = useState(job?.schedule ?? '');
+  const [prompt, setPrompt] = useState(job?.prompt ?? '');
+  const [playbook, setPlaybook] = useState(job?.playbook ?? '');
+  const [cwd, setCwd] = useState(job?.cwd ?? folders[0] ?? '');
+  const [model, setModel] = useState(job?.model ? `${job.provider ?? ''}:${job.model}` : '');
+  const [effort, setEffort] = useState(job?.effort ?? '');
+  const [cap, setCap] = useState(job?.capUsd !== undefined ? String(job.capUsd) : '');
+  const [deliver, setDeliver] = useState<string[] | undefined>(job?.deliver);
   const cut = model.indexOf(':');
   const provider = cut > 0 ? model.slice(0, cut) : '';
   const efforts = providers.find((p) => p.id === provider)?.efforts ?? [];
@@ -128,7 +134,8 @@ export function ScheduleForm({ folders, providers, deliveries, workflows, error,
         </fieldset>
       )}
       {error && <p className="schp-error" role="alert">{error}</p>}
-      <button type="submit">Add job</button>
+      <button type="submit">{job ? 'Save job' : 'Add job'}</button>
+      {onCancel && <button type="button" onClick={onCancel}>Cancel</button>}
     </form>
   );
 }
@@ -140,6 +147,7 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
   const [workflows, setWorkflows] = useState<Array<{ path: string; name: string }>>([]);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [editing, setEditing] = useState<CronJob | undefined>();
   const reload = () => get<CronList>('/api/cron').then(setList).catch((e) => setNote(say(e)));
   const folder = (cwd: string) => { if (cwd) get<{ workflows: Array<{ path: string; name: string }> }>(`/api/workflows?cwd=${encodeURIComponent(cwd)}`).then((r) => setWorkflows(r.workflows)).catch(() => setWorkflows([])); };
   useEffect(() => {
@@ -159,12 +167,13 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
       {note && <p className="schp-error" role="alert">{note}</p>}
       {list.jobs.length === 0 ? <p className="hint">No scheduled jobs yet.</p> : (
         <ul className="schp-jobs">
-          {list.jobs.map((j) => <JobRow key={j.id} j={j} onOpen={onOpen} onAct={(w) => void run(act(j.id, w))} onRemove={() => { if (confirm(`Remove ${j.name}? Its past chats stay.`)) void run(remove(j.id)); }} />)}
+          {list.jobs.map((j) => <JobRow key={j.id} j={j} onOpen={onOpen} onAct={(w) => void run(act(j.id, w))} onEdit={() => { setError(''); setEditing(j); folder(j.cwd); }} onRemove={() => { if (confirm(`Remove ${j.name}? Its past chats stay.`)) void run(remove(j.id)); }} />)}
         </ul>
       )}
-      <h3>New job</h3>
-      <ScheduleForm folders={folders} providers={providers} deliveries={deliveries} workflows={workflows} error={error} onFolder={folder}
-        onSave={(b) => { setError(''); void createJob(b).then((words) => { if (words) setError(words); else void reload(); }); }} />
+      <h3>{editing ? `Edit ${editing.name}` : 'New job'}</h3>
+      <ScheduleForm key={editing?.id ?? 'new'} job={editing} folders={folders} providers={providers} deliveries={deliveries} workflows={workflows} error={error} onFolder={folder}
+        onCancel={editing ? () => { setError(''); setEditing(undefined); } : undefined}
+        onSave={(b) => { setError(''); void (editing ? updateJob(editing.id, b) : createJob(b)).then((words) => { if (words) setError(words); else { setEditing(undefined); void reload(); } }); }} />
     </main>
   );
 }

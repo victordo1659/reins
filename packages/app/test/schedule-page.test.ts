@@ -10,7 +10,7 @@ vi.mock('../src/api.js', () => {
   return { ApiError, get: go('GET'), post: go('POST'), put: go('PUT'), del: go('DELETE') };
 });
 
-import { act, autoLine, createJob, lastWords, modeLine, ScheduleForm, scheduleWords, type CronJob } from '../src/SchedulePage.js';
+import { act, autoLine, createJob, lastWords, modeLine, ScheduleForm, scheduleWords, updateJob, type CronJob } from '../src/SchedulePage.js';
 import { isScheduled, Rail } from '../src/Rail.js';
 import type { Sess, State } from '../src/state.js';
 
@@ -65,6 +65,30 @@ describe('the form and its calls', () => {
   it('Run now posts the route', async () => {
     await act('j1', 'run');
     expect(calls).toEqual([['POST', '/api/cron/j1/run']]);
+  });
+});
+
+describe('editing a job', () => {
+  const mine = job({ name: 'Nightly', schedule: '0 9 * * 1-5', prompt: 'check the build', capUsd: 0.5, deliver: ['delivery-file'] });
+  it('fills the form from the job', () => {
+    const h = form({ job: mine, deliveries: [{ id: 'delivery-file', label: 'In a file' }] });
+    expect(h).toContain('value="Nightly"');
+    expect(h).toContain('value="0 9 * * 1-5"');
+    expect(h).toContain('check the build');
+    expect(h).toContain('value="0.5"');
+    expect(h).toMatch(/type="checkbox"[^>]*checked/);
+    expect(h).toContain('Save job');
+    expect(form()).toContain('Add job');
+  });
+  it('saves with PUT on the job route', async () => {
+    reply = () => ({ job: {} });
+    expect(await updateJob('j1', { name: 'Nightly', schedule: 'every 1h', cwd: '/w', prompt: 'check the build' })).toBeUndefined();
+    expect(calls).toEqual([['PUT', '/api/cron/j1']]);
+  });
+  it('shows the server words when the save is refused', async () => {
+    const { ApiError } = await import('../src/api.js');
+    reply = () => new ApiError(400, 'Not saved: no', {});
+    expect(await updateJob('j1', { name: 'x', schedule: 'soon', cwd: '/w' })).toBe('Not saved: no');
   });
 });
 

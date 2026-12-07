@@ -97,8 +97,13 @@ describe('cron api', () => {
     const ok = await t.call('POST', '', good(t.cwd, { capUsd: 9 }), 'agent');
     expect(ok.body.job).toMatchObject({ by: 'agent', capUsd: 1 });
     const mine = (await t.call('POST', '', good(t.cwd, { model: 'x' }))).body.job;
-    const edited = await t.call('PUT', mine.id, { prompt: 'new words' }, 'agent');
-    expect(edited.body.job).toMatchObject({ prompt: 'new words', model: 'x', by: 'user' });
+    // the agent cannot change a job the user made (review R1, B3): not its prompt, not its cap
+    const edited = await t.call('PUT', mine.id, { prompt: 'new words', capUsd: 100 }, 'agent');
+    expect(edited.status).toBe(400);
+    expect(edited.body.error).toBe('Not saved: the agent can change only jobs it made.');
+    // its own job it can change
+    const own = await t.call('PUT', ok.body.job.id, { prompt: 'new words' }, 'agent');
+    expect(own.body.job).toMatchObject({ prompt: 'new words', by: 'agent' });
   });
 
   it('a past one-shot is refused on update too, and the old job stays', async () => {

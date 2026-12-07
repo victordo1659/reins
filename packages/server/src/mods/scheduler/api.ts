@@ -52,6 +52,7 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
   /** Create (no `old`) or update: the merged fields through every save check. */
   function save(req: CronReq, old?: Job): CronReply {
     const by = req.by ?? 'user';
+    if (by === 'agent' && old && old.by !== 'agent') return bad('Not saved: the agent can change only jobs it made.');
     // An update starts from what the job has; a new prompt drops the playbook and the other way round. An agent never sees or sets the model fields.
     const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};
     if (req.body.prompt !== undefined) delete base.playbook;
@@ -64,8 +65,8 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     if ('error' in when) return bad(`Not saved: ${when.error}`);
     const folder = folderWords(job.cwd, host.dir);
     if (folder) return bad(folder);
-    if (by === 'agent' && job.prompt) {
-      const hit = scanPrompt(job.prompt);
+    if (by === 'agent' && (job.prompt || job.playbook)) {
+      const hit = scanPrompt(job.prompt ?? job.playbook!);
       if (hit) return bad(hit);
     }
     const kept = old && by === 'agent' ? Object.fromEntries(MODEL_KEYS.flatMap((k) => (old[k] === undefined ? [] : [[k, old[k]]]))) : {};

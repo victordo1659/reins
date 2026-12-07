@@ -11,7 +11,7 @@ import { runSearch, searchMods } from '../src/mods/fetch/index.js';
 import { backendsOf, KEY_QUERY_WORDS, parseDdg, parseJson, parseRss, webSearch, type SearchEnv, type SearchMod } from '../src/mods/fetch/search.js';
 import { kindOf } from '../src/mods/kinds.js';
 import { Registry } from '../src/mods/registry.js';
-import type { RegisteredTool, ToolRunCtx } from '../src/mods/types.js';
+import type { LoadedMod, Mods, RegisteredTool, ToolRunCtx } from '../src/mods/types.js';
 import { cleanup, tmpDir } from './http-helpers.js';
 
 afterEach(cleanup);
@@ -19,7 +19,13 @@ afterEach(cleanup);
 const MODS = fileURLToPath(new URL('../src/mods/', import.meta.url));
 const WEB = fileURLToPath(new URL('./fixtures/web/', import.meta.url));
 const raw = (id: string) => JSON.parse(fs.readFileSync(path.join(MODS, id, 'mod.json'), 'utf8')) as Record<string, unknown>;
-const mod = (id: string) => searchMods(tmpDir()).find((m) => m.id === id)!; // an empty home: only the bundled ones
+/** The search mods as the loader keeps them, for a home (an empty one gives only the bundled ones). */
+async function loadSearch(home: string): Promise<SearchMod[]> {
+  const loaded = await startMods({ dir: home, env: {} });
+  try { return searchMods(loaded.registry.list<LoadedMod>('search')); } finally { loaded.dispose(); }
+}
+const bundled = await loadSearch(tmpDir());
+const mod = (id: string) => bundled.find((m) => m.id === id)!;
 const DDG = fs.readFileSync(path.join(WEB, 'ddg-node-fetch.html'), 'utf8');
 const BING = fs.readFileSync(path.join(WEB, 'bing-node-fetch.xml'), 'utf8');
 const ids = ['search-ddg', 'search-bing', 'search-brave', 'search-tavily', 'search-exa', 'search-searxng'];
@@ -47,17 +53,22 @@ describe('the bundled search mods', () => {
     expect(all().map((m) => m.id)).toEqual(ids);
   });
 
-  it('a user mod replaces the bundled one of its id, a disabled one is left out, a bad one is dropped', () => {
+  it('a user mod replaces the bundled one of its id, a disabled one is left out, a bad one is dropped', async () => {
     const home = tmpDir();
-    {
-      const put = (id: string, o: Record<string, unknown>) => { fs.mkdirSync(path.join(home, 'mods', id), { recursive: true }); fs.writeFileSync(path.join(home, 'mods', id, 'mod.json'), JSON.stringify({ ...raw('search-ddg'), id, ...o })); };
-      put('search-ddg', { label: 'Mine', url: 'https://mine.test/s' });
-      put('bad-one', { format: 'html' });
-      expect(searchMods(home).find((m) => m.id === 'search-ddg')!.label).toBe('Mine');
-      expect(searchMods(home).some((m) => m.id === 'bad-one')).toBe(false);
-      fs.writeFileSync(path.join(home, 'disabled-mods.json'), JSON.stringify(['search-bing']));
-      expect(searchMods(home).some((m) => m.id === 'search-bing')).toBe(false);
-    }
+    const put = (id: string, o: Record<string, unknown>) => { fs.mkdirSync(path.join(home, 'mods', id), { recursive: true }); fs.writeFileSync(path.join(home, 'mods', id, 'mod.json'), JSON.stringify({ ...raw('search-ddg'), id, ...o })); };
+    put('search-ddg', { label: 'Mine', url: 'https://mine.test/s' });
+    put('bad-one', { format: 'html' });
+    fs.writeFileSync(path.join(home, 'disabled-mods.json'), JSON.stringify(['search-bing']));
+    const found = await loadSearch(home);
+    expect(found.find((m) => m.id === 'search-ddg')!.label).toBe('Mine');
+    expect(found.some((m) => m.id === 'bad-one')).toBe(false);
+    expect(found.some((m) => m.id === 'search-bing')).toBe(false);
+  });
+
+  it('a manifest the loader flagged is not used, whatever its fields say', () => {
+    const l = (problems: string[]): LoadedMod => ({ id: 'x', kind: 'search', source: 'user', dir: '/', enabled: true, hasCode: false, trusted: true, problems, manifest: { ...raw('search-ddg'), id: 'x' } });
+    expect(searchMods([l([])]).map((m) => m.id)).toEqual(['x']);
+    expect(searchMods([l(['`x`: no good'])])).toEqual([]);
   });
 });
 
@@ -200,6 +211,7 @@ describe('the tool', () => {
 
   it('it searches a user search mod over real HTTP, with the key from the key store, and gives the answer in the tool words', async () => {
     const home = tmpDir();
+    let loaded: Mods | undefined;
     let seen = '';
     const s = http.createServer((req, res) => { seen = `${req.url} ${req.headers['x-token']}`; res.end(JSON.stringify({ r: [{ t: 'Local hit', u: 'https://hit.test/', d: 'about it' }] })); });
     await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
@@ -209,10 +221,11 @@ describe('the tool', () => {
       fs.mkdirSync(path.join(home, 'mods', 'my-search'), { recursive: true });
       fs.writeFileSync(path.join(home, 'mods', 'my-search', 'mod.json'), JSON.stringify({ reins: 1, id: 'my-search', kind: 'search', version: '1.0.0', label: 'Mine', description: 'x', order: 5, url: `http://127.0.0.1:${port}/s?q={query}`, headers: { 'X-Token': '{key}' }, keys: [{ env: 'MY_SEARCH_KEY' }], format: 'json', results: { list: 'r', title: 't', url: 'u', text: 'd' } }));
       fs.writeFileSync(path.join(home, 'secrets.json'), JSON.stringify({ providers: { 'my-search:MY_SEARCH_KEY': { key: 'tok-123' } } }));
-      const ctx = { home, has: () => false, setting: () => undefined } as unknown as ToolRunCtx;
+      loaded = await startMods({ dir: home, env: {} });
+      const ctx = { home, has: () => false, setting: () => undefined, loaded: (k: string) => loaded!.registry.list<LoadedMod>(k) } as unknown as ToolRunCtx;
       expect(await runSearch({ query: 'local things' }, ctx, {})).toBe('1. Local hit\n   https://hit.test/\n   about it\nSearch by Mine.');
       expect(seen).toBe('/s?q=local%20things tok-123');
       await expect(runSearch({ query: '  ' }, ctx, {})).rejects.toThrow('Say what to search for.');
-    } finally { s.closeAllConnections(); s.close(); }
+    } finally { s.closeAllConnections(); s.close(); loaded?.dispose(); }
   });
 });

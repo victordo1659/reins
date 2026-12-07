@@ -1,39 +1,23 @@
 // The fetch mod (W32): web_search and web_fetch.
 import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { readSecrets } from '../../secrets.js';
-import { readDisabled } from '../actions.js';
 import type { Media } from '@reins/core';
-import type { ModApi, ToolRunCtx } from '../types.js';
+import type { LoadedMod, ModApi, ToolRunCtx } from '../types.js';
 import { dumpDom, findBrowser } from './browser.js';
 import { maskUrl, safeGet } from './net.js';
 import { parse } from './parse-worker.js';
 import { sniffBody } from './sniff.js';
 import { webSearch, type SearchMod } from './search.js';
 
-const BUNDLED = fileURLToPath(new URL('../', import.meta.url));
 const FORMATS = ['json', 'ddg-html', 'rss'];
 
-/**
- * The enabled `search` mods, a user mod over the bundled one of the same id. The loader has checked each manifest already; this only keeps what it can use.
- * ponytail: read from the folders on each search (a few small files); the tool context has no registry yet, so this is the one door.
- */
-export function searchMods(home: string): SearchMod[] {
-  const off = readDisabled(home);
-  const found = new Map<string, SearchMod>();
-  for (const dir of [BUNDLED, path.join(home, 'mods')]) {
-    let names: string[] = [];
-    try { names = fs.readdirSync(dir); } catch { continue; }
-    for (const name of names) {
-      try {
-        const m = JSON.parse(fs.readFileSync(path.join(dir, name, 'mod.json'), 'utf8')) as Record<string, unknown>;
-        if (m.kind !== 'search' || typeof m.id !== 'string' || off.has(m.id) || typeof m.url !== 'string' || !FORMATS.includes(m.format as string)) { if (m.kind === 'search' && typeof m.id === 'string') found.delete(m.id); continue; }
-        found.set(m.id, { id: m.id, label: typeof m.label === 'string' ? m.label : m.id, order: typeof m.order === 'number' ? m.order : 100, url: m.url, ...(m.method === 'POST' ? { method: 'POST' as const } : {}), ...(typeof m.body === 'string' ? { body: m.body } : {}), ...(m.headers ? { headers: m.headers as Record<string, string> } : {}), ...(Array.isArray(m.keys) ? { keys: m.keys as Array<{ env: string }> } : {}), format: m.format as SearchMod['format'], ...(m.results ? { results: m.results as SearchMod['results'] } : {}) });
-      } catch { /* not a mod folder */ }
-    }
-  }
-  return [...found.values()];
+/** The enabled `search` mods, as the loader loaded them (its manifest checks and its `problems` already applied). */
+export function searchMods(loaded: LoadedMod[]): SearchMod[] {
+  return loaded.flatMap((l) => {
+    const m = l.manifest as Record<string, unknown> | undefined;
+    if (!m || !l.enabled || l.problems.length || l.kind !== 'search' || typeof m.url !== 'string' || !FORMATS.includes(m.format as string)) return [];
+    return [{ id: l.id, label: typeof m.label === 'string' ? m.label : l.id, order: typeof m.order === 'number' ? m.order : 100, url: m.url, ...(m.method === 'POST' ? { method: 'POST' as const } : {}), ...(typeof m.body === 'string' ? { body: m.body } : {}), ...(m.headers ? { headers: m.headers as Record<string, string> } : {}), ...(Array.isArray(m.keys) ? { keys: m.keys as Array<{ env: string }> } : {}), format: m.format as SearchMod['format'], ...(m.results ? { results: m.results as SearchMod['results'] } : {}) }];
+  });
 }
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : d);
@@ -46,7 +30,7 @@ export function runSearch(input: Record<string, unknown>, ctx: ToolRunCtx, env: 
   const timeoutMs = num(ctx.setting('fetch.timeoutMs'), 30_000), maxBytes = num(ctx.setting('fetch.maxBytes'), 10_485_760);
   const first = ctx.setting('fetch.search');
   return webSearch(query, count, {
-    mods: searchMods(ctx.home),
+    mods: searchMods(ctx.loaded('search')),
     key: (m, name) => secrets.get(`${m.id}:${name}`) || env[name] || undefined,
     // A search mod's own address is the one place a private host (the user's SearXNG) may be asked: its host is allowed, nothing else.
     get: (url, o) => safeGet(url, { ...o, timeoutMs, maxBytes, allowHosts: [new URL(url).host], allowPrivate: false, has: ctx.has }),
@@ -76,7 +60,8 @@ export async function runFetch(input: Record<string, unknown>, ctx: ToolRunCtx, 
   const timeoutMs = num(ctx.setting('fetch.timeoutMs'), 30_000), maxBytes = num(ctx.setting('fetch.maxBytes'), 10_485_760);
   const minChars = Number(ctx.setting('fetch.minChars') ?? 500);
   const allow = ctx.setting('fetch.allowHosts');
-  const r = await safeGet(url, { timeoutMs, maxBytes, allowHosts: Array.isArray(allow) ? allow.map(String) : [], allowPrivate: ctx.setting('fetch.allowPrivate') === true, has: ctx.has });
+  const allowHosts = Array.isArray(allow) ? allow.map(String) : [], allowPrivate = ctx.setting('fetch.allowPrivate') === true;
+  const r = await safeGet(url, { timeoutMs, maxBytes, allowHosts, allowPrivate, has: ctx.has });
   const head = (title: string, how: string, chars: number, extra: string[] = []) =>
     [`URL: ${maskUrl(r.finalUrl)}`, ...(title ? [`Title: ${title}`] : []), `Read with: ${how}`, `${chars} chars`, ...(r.cut ? [`The page was cut at ${Math.round(maxBytes / 1_048_576)} MB.`] : []), ...extra].join('\n');
   const cap = (s: string) => (s.length > TEXT_CAP ? `${s.slice(0, TEXT_CAP)}\n\n[The text was cut at ${TEXT_CAP} chars.]` : s);
@@ -104,7 +89,7 @@ export async function runFetch(input: Record<string, unknown>, ctx: ToolRunCtx, 
     if (!exe) note = NO_BROWSER;
     else {
       try {
-        const dom = await deps.dumpDom(exe, r.finalUrl, r.ip, ctx.signal, { maxBytes });
+        const dom = await deps.dumpDom(exe, r.finalUrl, { allowHosts, allowPrivate }, ctx.signal, { maxBytes });
         const again = await deps.parse('html', Buffer.from(dom), r.finalUrl, { timeoutMs });
         if (!('error' in again) && again.chars > page.chars) { page = again; how = 'browser'; }
       } catch (e) { note = `The browser could not read this page (${e instanceof Error ? e.message : String(e)}).`; }

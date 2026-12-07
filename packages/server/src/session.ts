@@ -38,7 +38,7 @@ import { KNOWL_TOOLS, NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, 
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
-import type { EngineHost, HostConfig, RegisteredTool } from './mods/types.js';
+import type { EngineHost, HostConfig, LoadedMod, RegisteredTool } from './mods/types.js';
 import type { AutoLane } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
@@ -155,6 +155,8 @@ export interface SessionDeps {
     tools?(): RegisteredTool[];
     /** W32: the mimes `provider`'s model (none: its default) takes in a tool result. */
     resultAccepts?(provider: string, model: string | undefined): string[];
+    /** W32: the enabled mods of one data kind, as the loader kept them (web_search reads its backends here). */
+    loaded?(kind: string): LoadedMod[];
   };
   /** W17: the data-driven work rules for `provider`'s engine, or none. Passed to every open (chat, parallel task, subagent). */
   workRules?: (provider: string) => string | undefined;
@@ -1802,8 +1804,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return stoppable(async (signal) => {
       try {
         return await t.run(input, {
-          cwd, sessionId: id, home: dir, signal, redact: redactText, has: (s) => !!deps.redactor?.has(s),
-          putMedia: (buf, name) => putMedia(dir, Readable.from([buf]), name, redactText), accepts: (mime) => takes.includes(mime),
+          cwd, sessionId: id, home: dir, signal, fenced: ownFence, redact: redactText, has: (s) => !!deps.redactor?.has(s),
+          putMedia: (buf, name) => putMedia(dir, Readable.from([buf]), name, redactText), accepts: (mime) => takes.includes(mime), loaded: (kind) => deps.agentTools?.loaded?.(kind) ?? [],
           setting: (key) => (key in SETTINGS ? readSetting(store, key as keyof typeof SETTINGS) : store.getSetting(key)),
         });
       } catch (e) {

@@ -56,7 +56,7 @@ describe('private addresses', () => {
 
   it('a public answer is not blocked, and the connection goes to the address the lookup gave', async () => {
     for (const a of ['93.184.216.34', '8.8.8.8', '2606:2800:220:1:248:1893:25c8:1946']) expect(isBlocked(a), a).toBe(false);
-    for (const a of ['100.64.0.1', '172.16.5.5', '192.168.0.1', '0.0.0.0', '224.0.0.1', 'fe80::1', '::ffff:7f00:1', 'not an address']) expect(isBlocked(a), a).toBe(true);
+    for (const a of ['100.64.0.1', '172.16.5.5', '192.168.0.1', '0.0.0.0', '224.0.0.1', 'fe80::1', '::ffff:7f00:1', '::7f00:1', '::127.0.0.1', '::a00:1', 'not an address']) expect(isBlocked(a), a).toBe(true);
     const s = await serve(ok); // the lookup sends the name to this server; allowHosts lets it through
     const r = await safeGet(`http://docs.test:${s.port}/`, opts({ allowHosts: ['docs.test'], lookup: async () => [{ address: '127.0.0.1', family: 4 }] }));
     expect(r.bytes.toString()).toBe('hello');

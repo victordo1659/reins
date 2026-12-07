@@ -79,6 +79,20 @@ describe('the tick, against a scripted host', () => {
     expect(x.jobs()[0]!.runs[0]!.costUsd).toBe(0.02);
   });
 
+  it('a third tick with the first run still going starts nothing: a skipped row does not hide a live run', async () => {
+    const x = scripted(tmpDir());
+    writeJobs(x.host.dir, [job(tmpDir())]);
+    await x.runner.tick();
+    x.h.t += 10 * MIN;
+    await x.runner.tick();
+    x.h.t += 10 * MIN;
+    await x.runner.tick();
+    expect(x.h.started).toHaveLength(1);
+    expect(x.jobs()[0]!.runs.map((r) => r.status)).toEqual(['running', 'skipped', 'skipped']);
+    expect(await x.runner.runNow('j1')).toBe('The last run is still going.');
+    expect(x.h.started).toHaveLength(1);
+  });
+
   it('writes the run row before the chat starts, so a crash during a fire never fires it twice', async () => {
     const x = scripted(tmpDir());
     writeJobs(x.host.dir, [job(tmpDir())]);
@@ -89,14 +103,17 @@ describe('the tick, against a scripted host', () => {
     expect(seen!.nextAt).toBe(T0 + 10 * MIN);
   });
 
-  it('a throw in startChat fails the run, and the next tick does not fire it again', async () => {
+  it('a throw in startChat fails the run; a tick that is not due does not fire it again, one that is due fires the next', async () => {
     const x = scripted(tmpDir());
     writeJobs(x.host.dir, [job(tmpDir())]);
     x.h.throws = true;
     await x.runner.tick();
-    await x.runner.tick();
+    await x.runner.tick();                   // not due
     expect(x.h.started).toHaveLength(1);
-    expect(x.jobs()[0]!.runs).toMatchObject([{ status: 'failed', why: 'boom' }]);
+    x.h.t += 10 * MIN;                       // the next time is due now
+    await x.runner.tick();
+    expect(x.h.started).toHaveLength(2);
+    expect(x.jobs()[0]!.runs).toMatchObject([{ status: 'failed', why: 'boom' }, { status: 'failed', why: 'boom' }]);
   });
 
   it('a usd or budget question stops the run with a stop card; a gate question makes it needs-you, told once', async () => {

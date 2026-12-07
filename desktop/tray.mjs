@@ -20,3 +20,13 @@ export function loginItem(tray, platform) {
 export function onClose(tray, quitting) {
   return tray && !quitting ? 'hide' : 'close';
 }
+
+// What main does once the server's main returns: a failure exits with its code; 0 means the window was opened on a server that was already running, so wait for Quit or the window, then quit the app.
+export function afterMain(code) {
+  return code !== 0 ? 'exit' : 'wait-then-quit';
+}
+
+// Cmd+Q and the dock menu's Quit go through efore-quit, not the tray's Quit, so they must also let the close button's hide step aside.
+export function onBeforeQuit(app, setQuitting) {
+  app.on('before-quit', () => setQuitting());
+}

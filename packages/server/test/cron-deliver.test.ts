@@ -96,6 +96,15 @@ describe('deliveries', () => {
     expect(calls()[0]).toMatchObject({ target: '#general', job: { id: 'j1' }, run: { status: 'done', text: 'Found 3 md files.' } });
   });
 
+  it('a code delivery gets the text and the why with saved keys redacted', async () => {
+    chat = { status: 'idle', text: 'key sk-secret-123' };
+    const bad: Run = { ...done, status: 'failed', why: 'the model said sk-secret-123' };
+    const j = job(['toy-delivery:#general'], [bad]);
+    save(j);
+    await deliver(j, bad, host(), { mods, redact: (s) => s.replaceAll('sk-secret-123', '***') });
+    expect(calls()[0]!.run).toMatchObject({ text: 'key ***', why: 'the model said ***' });
+  });
+
   it('a restart after `delivered` was written does not call it again', async () => {
     const j = job(['toy-delivery:#general'], [done]);
     save(j);

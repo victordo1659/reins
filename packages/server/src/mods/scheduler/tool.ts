@@ -40,13 +40,12 @@ export function cronTools(call: CronHandler): ToolDef[] {
     async run(input, ctx) {
       const action = String(input.action);
       if (!ACTIONS.includes(action)) return `Not done: action must be one of ${ACTIONS.join(', ')}.`;
-      if (action === 'list') {
-        const all = await jobs();
-        return all.length ? all.map(lineOf).join('\n') : 'There are no scheduled jobs.';
-      }
+      const all = await jobs();
+      if (action === 'list') return all.length ? all.map(lineOf).join('\n') : 'There are no scheduled jobs.';
+      if (ctx.fenced) return 'Not done: a chat under its own fence can only list jobs.';
+      if (all.some((j) => j.runs.some((r) => r.sessionId === ctx.sessionId))) return 'Not done: A scheduled run can only list jobs.';
       const id = typeof input.id === 'string' ? input.id : '';
       if (NEEDS_ID.has(action) && !id) return `Not done: ${action} needs the job id. Use list to see them.`;
-      if (action === 'create' && (await jobs()).some((j) => j.runs.some((r) => r.sessionId === ctx.sessionId))) return 'Not done: A scheduled run cannot make more jobs.';
       const body: Record<string, unknown> = {};
       for (const k of ['name', 'schedule', 'prompt', 'playbook', 'deliver'] as const) if (input[k] !== undefined) body[k] = input[k];
       if (typeof input.folder === 'string') body.cwd = path.resolve(ctx.cwd, input.folder);

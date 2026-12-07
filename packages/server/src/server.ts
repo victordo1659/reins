@@ -597,6 +597,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     mcpLabels: () => mcpServers().map((s) => s.label),
     // W32: the tools of the tool mods, read from the registry on each call (a reload swaps it in place).
     tools: () => mods.registry.list<RegisteredTool>('tool-impl'),
+    loaded: (kind) => mods.registry.list<LoadedMod>(kind),
     // What the chat's model takes in a tool result: the model's own list, else the provider's, else the protocol's (as the loop engine reads it).
     resultAccepts: (provider, model) => {
       const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
@@ -723,8 +724,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       model: str(b.model) ? b.model : provider.defaultModel,
       effort: str(b.effort) ? b.effort : provider.defaultEffort, ...(str(b.title) ? { title: b.title } : {}),
     });
-    if (b.autoApprove === true) o.store.putSetting('autoApprove', true);
     const s = openSession(deps, o.store.getSession(row.id)!, true);
+    if (b.autoApprove === true) s.settings({ autoApprove: true }); // writes the setting and logs the row the app listens for
     sessions.set(row.id, s);
     memory?.warm(row.cwd);
     mcp.open(row.cwd);

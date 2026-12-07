@@ -66,6 +66,13 @@ describe('one auto-approve for every chat', () => {
     expect((await w.api('GET', '/api/state')).json.autoApprove).toBe(true);
   });
 
+  it('a chat made with autoApprove (reins ask --auto) logs the settings row the app listens for', async () => {
+    const w = await bootLoop([]);
+    const id = await w.session({ autoApprove: true });
+    expect(readSetting(w.store, 'autoApprove')).toBe(true);
+    expect(w.rows(id, 'settings').some((r) => (r.data as { autoApprove?: boolean }).autoApprove === true)).toBe(true);
+  });
+
   it('a parallel run\'s busy-machine question answers itself', () => {
     const store = openStore(':memory:');
     store.createParallel({ id: 'r1', title: 'run', tasks: [{ name: 'a', sessionId: 's1' }] });

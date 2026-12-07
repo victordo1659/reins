@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { loginItem, onClose, readTray } from '../desktop/tray.mjs';
+import { afterMain, loginItem, onBeforeQuit, onClose, readTray } from '../desktop/tray.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../desktop/package.json', import.meta.url), 'utf8'));
 const url = 'http://127.0.0.1:4310/#token=abc123';
@@ -43,6 +43,22 @@ describe('onClose', () => {
   it('closes when quitting, tray or not', () => {
     expect(onClose(true, true)).toBe('close');
     expect(onClose(false, true)).toBe('close');
+  });
+});
+
+describe('quitting', () => {
+  it('exits with the code when the server failed, waits then quits when it ran or was already running', () => {
+    expect(afterMain(1)).toBe('exit');
+    expect(afterMain(0)).toBe('wait-then-quit');
+  });
+  it('Cmd+Q sets quitting so the close button does not hide the window', () => {
+    let quitting = false;
+    const handlers: Record<string, () => void> = {};
+    onBeforeQuit({ on: (e: string, f: () => void) => { handlers[e] = f; } }, () => { quitting = true; });
+    expect(quitting).toBe(false);
+    handlers['before-quit']!();
+    expect(quitting).toBe(true);
+    expect(onClose(true, quitting)).toBe('close');
   });
 });
 

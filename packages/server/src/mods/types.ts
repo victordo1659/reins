@@ -229,6 +229,8 @@ export interface MemoryBackend {
 export interface ToolRunCtx {
   cwd: string;
   sessionId: string;
+  /** This chat runs under its own fence (`reins ask --yes`): its tools skip the card, so a tool that makes lasting work must refuse. */
+  fenced?: boolean;
   /** The Reins home (`<REINS_HOME>/.reins`). */
   home: string;
   /** Ends on Stop. */
@@ -242,6 +244,8 @@ export interface ToolRunCtx {
   accepts(mime: string): boolean;
   /** One setting's value now, or its default. */
   setting(key: string): unknown;
+  /** The enabled mods of one data kind (`search`), as the loader checked and kept them. */
+  loaded(kind: string): LoadedMod[];
 }
 /** One agent tool a `tool` mod brings (`api.registerTool`). Loadable by `reins_find`; in the tool list only when pinned. */
 export interface ToolDef {

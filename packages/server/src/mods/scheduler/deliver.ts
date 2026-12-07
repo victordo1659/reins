@@ -86,7 +86,7 @@ export async function deliver(job: Job, run: Run, host: SchedulerHost, env: Deli
           fs.mkdirSync(path.dirname(file), { recursive: true });
           fs.writeFileSync(file, redact(`${header(job, run)}\n${text}\n`));
         } else {
-          await how.fn({ id: job.id, name: job.name, schedule: job.schedule, cwd: job.cwd }, { status: run.status, text, costUsd: run.costUsd, sessionId: run.sessionId, at: run.at, endedAt: run.endedAt, why: run.why, count: run.count }, target, ac.signal);
+          await how.fn({ id: job.id, name: job.name, schedule: job.schedule, cwd: job.cwd }, { status: run.status, text, costUsd: run.costUsd, sessionId: run.sessionId, at: run.at, endedAt: run.endedAt, why: run.why === undefined ? undefined : redact(run.why), count: run.count }, target, ac.signal);
         }
       };
       await Promise.race([

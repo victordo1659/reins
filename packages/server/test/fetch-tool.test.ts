@@ -76,7 +76,7 @@ const SETTINGS: Record<string, unknown> = { 'fetch.timeoutMs': 30_000, 'fetch.ma
 const media = { id: 'm1' } as unknown as Media;
 const ctxOf = (o: { accepts?: boolean; settings?: Record<string, unknown> } = {}): ToolRunCtx => ({
   cwd: '/', sessionId: 's', home: '/', signal: new AbortController().signal, redact: (s) => s, has: () => false,
-  putMedia: async () => media, accepts: () => o.accepts === true, setting: (k) => ({ ...SETTINGS, ...o.settings })[k],
+  putMedia: async () => media, accepts: () => o.accepts === true, setting: (k) => ({ ...SETTINGS, ...o.settings })[k], loaded: () => [],
 });
 const text = (r: string | { text: string }) => (typeof r === 'string' ? r : r.text);
 
@@ -132,11 +132,11 @@ describe('the browser fallback', () => {
   const deps = (dom: () => Promise<string>, exe: string | null = '/fake/browser') => ({ browser: vi.fn(() => exe ?? undefined), dumpDom: vi.fn(dom) });
   const real = async () => (await import('../src/mods/fetch/parse-worker.js')).parse;
 
-  it('a thin page opens in the browser at the final url and the checked ip; the longer text wins', async () => {
+  it('a thin page opens in the browser at the final url with the same allow list; the longer text wins', async () => {
     const base = await serve();
     const d = deps(async () => LONG);
     const out = text(await runFetch({ url: `${base}/thin` }, ctxOf(), { parse: await real(), ...d }));
-    expect(d.dumpDom).toHaveBeenCalledWith('/fake/browser', `${base}/thin`, '127.0.0.1', expect.anything(), expect.objectContaining({ maxBytes: expect.any(Number) }));
+    expect(d.dumpDom).toHaveBeenCalledWith('/fake/browser', `${base}/thin`, { allowHosts: ['127.0.0.1'], allowPrivate: false }, expect.anything(), expect.objectContaining({ maxBytes: expect.any(Number) }));
     expect(out).toContain('Read with: browser');
     expect(out).toContain('Title: Rendered');
   });

@@ -9,7 +9,7 @@ import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
-import { loginItem, onClose, readTray } from './tray.mjs';
+import { afterMain, loginItem, onBeforeQuit, onClose, readTray } from './tray.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
@@ -125,10 +125,12 @@ async function start() {
     open: (url) => { address = url; if (!smoke) void setupTray(); return win?.loadURL(url); }, stop: stopped,
   });
   // 0 with the window still open = a Reins server was already running and we opened its address: stay until the window closes.
-  if (code !== 0) app.exit(code);
-  else if (!win) app.quit();
+  if (afterMain(code) === 'exit') app.exit(code);
+  else { await stopped; app.quit(); }
 }
 
 app.on('second-instance', show);
+app.on('activate', show); // macOS: a click on the dock icon brings a hidden window back
+onBeforeQuit(app, () => { quitting = true; });
 app.on('window-all-closed', () => stop());
 app.whenReady().then(start).catch((e) => { console.error(e); app.exit(1); });
