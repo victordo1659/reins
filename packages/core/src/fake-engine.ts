@@ -37,6 +37,8 @@ export interface AgentToolSpec {
   schema: Record<string, unknown>;
   /** Plain words for the approval card, with `{field}` holes filled from the input (like a loop tool's `words`). */
   words?: string;
+  /** The tool only reads: the host runs it without asking. */
+  readOnly?: true;
 }
 
 export interface OpenOptions {
@@ -54,8 +56,8 @@ export interface OpenOptions {
   onApprove?: (req: ToolRequest) => Promise<Decision>;
   /** A card is its text, or its text and the media that ride with it (a steer with attachments). */
   pendingCards?: () => Array<string | { text: string; media: Media[] }>;
-  /** W20: Reins' own notes for the agent after a tool round (plain text, not a user card); none: no notes. */
-  hostNotes?: () => string[];
+  /** W20: Reins' own notes for the agent after a tool round (plain text, not a user card); none: no notes. Asked with `true` once when the model gives its final answer: notes then earn one more round. */
+  hostNotes?: (final?: boolean) => string[];
   /** The provider's own cap on this process's spend (a subagent's room); undefined = none. */
   maxUsd?: number;
   /** Live: the USD the run still allows now (the workflow's and the open slice's, the smaller), or undefined for no limit. */
@@ -66,9 +68,20 @@ export interface OpenOptions {
   onAgentTool?: (name: string, args: unknown) => Promise<string | { text: string; media?: Media[] }>;
   /** The Reins agent tools the host answers through `onAgentTool`, with their input schemas. */
   agentTools?: AgentToolSpec[];
+  /** True for a name the host can answer through `onAgentTool` though it is not in `agentTools` (a found tool called by its real name). Only honoured with `onAgentTool`. */
+  known?: (name: string) => boolean;
+  /**
+   * The loadable item a tool call concerns, for the engine's clearing of old results: its id, whether the call loads it, and whether a load of it may be
+   * unloaded when no call uses it any more (a tool that is called, not a skill that is read). undefined: not an item. Asked once per call, by call content only.
+   */
+  itemOf?: (tool: string, args: unknown) => { id: string; load: boolean; unloadable: boolean } | undefined;
+  /** Called with the ids of the items whose load the clearing just unloaded, so the host's "loaded" state follows the history. */
+  onUnload?: (ids: string[]) => void;
+  /** Awaited once per tool batch, after the tool_call events and before any hook or tool runs; a Stop does not wait for it. A throw is the same as done. */
+  beforeTools?: () => Promise<void>;
   /** The work rules for an engine that brings none of its own. */
   workRules?: string;
-  /** The skills line, placed after the project files and before the memory; taken once at open. */
+  /** The counts line (what is installed, and how to find it), placed after the project files and before the memory; taken once at open. */
   skills?: string;
   /** The memory block, placed after the guidance; taken once at open. */
   memory?: string;

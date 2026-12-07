@@ -166,15 +166,61 @@ describe('turns', () => {
     expect((recall.args[1] as { text: string }).text).toContain(MARK);
   });
 
-  it('9b: a cold start slower than the deadline still gets the first reply its recall', async () => {
+  it('9a: the first message of a chat waits for a cold start of 3 s and still gets its card', async () => {
+    vi.useFakeTimers();
+    const a = make();
+    a.fake.items = [item('k_1', 'cold note')];
+    a.fake.slow.set('start', 3000);
+    const late = vi.fn();
+    const p = a.mem.beforeTurn(turn({ late }));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await p).toContain('cold note');
+    expect(late).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('9a2: a memory that never starts holds the first message for 8 s at most, then it goes out unchanged', async () => {
+    vi.useFakeTimers();
+    const a = make();
+    a.fake.hang.add('start');
+    const late = vi.fn();
+    let done = false;
+    const p = a.mem.beforeTurn(turn({ late })).then((r) => { done = true; return r; });
+    await vi.advanceTimersByTimeAsync(7900);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await p).toBe(TEXT);
+    expect(late).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it('9b: a cold start of 5 s does not hold a later message past the usual deadline: it goes out unchanged and calls late', async () => {
     vi.useFakeTimers();
     const a = make();
     a.fake.slow.set('start', 5000);
-    const p = a.mem.beforeTurn(turn());
-    await vi.advanceTimersByTimeAsync(5200);
-    await p;
-    expect(memRows().some((r) => r.skipped)).toBe(false);
-    expect(a.fake.calls.some((c) => c.fn === 'recall')).toBe(true);
+    const late = vi.fn();
+    const p = a.mem.beforeTurn(turn({ late, fresh: false }));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await p).toBe(TEXT);
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory is starting.' })]);
+    expect(a.fake.calls.some((c) => c.fn === 'recall')).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it('9c: a warm folder is unchanged: recall lands in the block and late is not called; a late recall after that calls late', async () => {
+    vi.useFakeTimers();
+    const a = make();
+    a.fake.items = [item('k_1', 'warm note')];
+    const late = vi.fn();
+    const out = await a.mem.beforeTurn(turn({ late }));
+    expect(out).toContain('warm note');
+    expect(late).not.toHaveBeenCalled();
+    a.fake.hang.add('recall');
+    const p = a.mem.beforeTurn(turn({ late, fresh: false, text: 'again' }));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await p).toBe('again');
+    expect(late).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 
@@ -190,14 +236,9 @@ describe('turns', () => {
     logged.length = 0;
     const b = make();
     b.fake.hang.add('start');
-    p = b.mem.beforeTurn(turn());
+    p = b.mem.beforeTurn(turn({ fresh: false }));
     await vi.advanceTimersByTimeAsync(1500);
-    // a cold start gets the longer first-reply wait: still waiting at the usual deadline, gone at the cold one
-    let early = false;
-    void p.then(() => { early = true; });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(early).toBe(false);
-    await vi.advanceTimersByTimeAsync(15_000);
+    // no cold allowance after the first message: a hung start is gone at the usual deadline
     expect(await p).toBe(TEXT);
     expect(memRows()).toEqual([expect.objectContaining({ skipped: 'Memory is starting.' })]);
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Item } from '@reins/server/palette.js';
-import { chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, takeTag, type Chip } from '../src/palette.js';
+import { chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, pushRecent, rowsOf, takeTag, walkable, type Chip, type Row } from '../src/palette.js';
 
 const items: Item[] = [
   { name: 'stop', line: 'Stop the agent now', category: 'Chat', call: { action: 'card' } },
@@ -22,11 +22,18 @@ describe('paletteFor', () => {
     expect(names(paletteFor('fix #ga', 7, items))).toEqual(['gate']);
   });
 
-  it('matches the name prefix only: a word of the line does not match', () => {
-    expect(names(paletteFor('/re', 3, items))).toEqual(['release-notes', 'read-only']);
-    expect(paletteFor('/tmp', 4, items)).toBeNull();
-    expect(paletteFor('fix /tmp', 8, items)).toBeNull();
-    expect(paletteFor('/Marketplace', 12, items)).toBeNull();
+  it('matches any part of the name or the description, any case: name prefix, then name contains, then description contains', () => {
+    expect(names(paletteFor('/re', 3, items))).toEqual(['release-notes', 'read-only', 'compress']);   // two prefixes, then "compress" has re inside
+    expect(names(paletteFor('/tmp', 4, items))).toEqual(['compress']);   // only the description has it
+    expect(paletteFor('fix /tmp', 8, items)).toBeNull();               // a command needs the trigger first
+    expect(names(paletteFor('/MARKETPLACE', 12, items))).toEqual(['mods']);
+    // name contains ("notes") ranks over description contains ("release notes" in the line of another item)
+    const rk: Item[] = [
+      { name: 'zeta', line: 'About the cart', category: 'Skills', chip: 'skills' },
+      { name: 'my-cart', line: 'x', category: 'Skills', chip: 'skills' },
+      { name: 'cart-fix', line: 'x', category: 'Skills', chip: 'skills' },
+    ];
+    expect(names(paletteFor('/cart', 5, rk))).toEqual(['cart-fix', 'my-cart', 'zeta']);
   });
 
   it('shows commands and playbooks only when the trigger is first in the box', () => {
@@ -46,6 +53,51 @@ describe('paletteFor', () => {
   it('lists the matches grouped by category, in the order the list first shows each', () => {
     const mixed: Item[] = [items[0]!, items[2]!, items[1]!];
     expect(grouped(mixed).map((i) => i.name)).toEqual(['stop', 'compress', 'mods']);
+  });
+});
+
+describe('recent picks', () => {
+  it('keeps the newest 20, each once, newest first', () => {
+    expect(pushRecent(['a', 'b', 'c'], 'b')).toEqual(['b', 'a', 'c']);
+    const many = Array.from({ length: 25 }, (_, n) => `k${n}`).reduce<string[]>((l, k) => pushRecent(l, k), []);
+    expect(many).toHaveLength(20);
+    expect(many[0]).toBe('k24');
+  });
+
+  it('a bare trigger lists them first under Recent, newest first, and not again in their own group', () => {
+    const m = paletteFor('/', 1, items, ['Tags:gate', 'Chat:stop'])!.matches;
+    expect(m.slice(0, 2).map((i) => [i.category, i.name])).toEqual([['Recent', 'gate'], ['Recent', 'stop']]);
+    expect(m.filter((i) => i.name === 'gate')).toHaveLength(1);
+    expect(m).toHaveLength(8);
+  });
+
+  it('a recent item that the trigger position hides stays hidden', () => {
+    expect(names(paletteFor('do it /', 7, items, ['Chat:stop']))).not.toContain('stop');
+  });
+
+  it('with a query a recent item ranks first among equals, never over a better match', () => {
+    expect(names(paletteFor('/re', 3, items, ['Tags:read-only']))).toEqual(['read-only', 'release-notes', 'compress']);
+    expect(names(paletteFor('/re', 3, items, ['Chat:compress']))).toEqual(['release-notes', 'read-only', 'compress']);
+  });
+});
+
+describe('collapse', () => {
+  const many: Item[] = Array.from({ length: 8 }, (_, n) => ({ name: `s${n}`, line: 'x', category: 'Skills', chip: 'skills' as const }));
+  const all = [...many, ...items.filter((i) => i.category === 'Chat')];
+  const kinds = (rows: Row[]) => rows.map((r) => ('head' in r ? `# ${r.head}${r.folded ? ' folded' : ''}` : 'more' in r ? `+${r.n}` : r.item.name));
+
+  it('shows 5 rows of a group and "N more"', () => {
+    expect(kinds(rowsOf(grouped(all), new Set(), new Set()))).toEqual(['# Skills', 's0', 's1', 's2', 's3', 's4', '+3', '# Chat', 'stop', 'compress']);
+  });
+
+  it('opening a group shows all of it; folding shows its head only', () => {
+    expect(kinds(rowsOf(grouped(all), new Set(['Skills']), new Set()))).toContain('s7');
+    expect(kinds(rowsOf(grouped(all), new Set(), new Set(['Skills'])))).toEqual(['# Skills folded', '# Chat', 'stop', 'compress']);
+  });
+
+  it('the arrow keys walk items and "more" lines, not heads', () => {
+    expect(walkable(rowsOf(grouped(all), new Set(), new Set()))).toHaveLength(5 + 1 + 2);
+    expect(walkable(rowsOf(grouped(all), new Set(), new Set(['Skills', 'Chat'])))).toHaveLength(0);
   });
 });
 

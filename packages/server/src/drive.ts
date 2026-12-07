@@ -7,6 +7,7 @@ import {
 } from '@reins/core';
 import { runCommand } from './commands.js';
 import type { Mods } from './mods/types.js';
+import { readSkill, type Skill } from './skills.js';
 import { shownStep } from './trackKey.js';
 
 export interface Question { id: string; kind: 'gate' | 'budget' | 'resume' | 'tool' | 'judge' | 'trust' | 'switch' | 'usd'; prompt: string; detail?: string;
@@ -245,8 +246,11 @@ export function runOptions(io: DriveIo, o: {
   env?: () => NodeJS.ProcessEnv;
   /** `kindVersions(mods)` at this start. Passed on save and on restore alike: core compares only when both sides have it. */
   kinds?: Record<string, string>;
+  /** The skills a step's `skills:` may name: `find` lists them at each use (so a skill saved mid-chat counts); `redact` is the caller's secrets redactor. None: every name is "not installed". */
+  skills?: { find: () => Skill[]; redact?: (text: string, max?: number) => string };
 }): RunOptions {
   const { cwd } = o;
+  const skills = o.skills;
   const startCommit = git(cwd, ['rev-parse', 'HEAD'], o.env).trim();
   return {
     workflow: o.workflow,
@@ -258,6 +262,13 @@ export function runOptions(io: DriveIo, o: {
     ...(o.setReasoning ? { setReasoning: o.setReasoning } : {}),
     ...(o.openSubagent ? { openSubagent: o.openSubagent } : {}),
     ...(o.kinds ? { kinds: o.kinds } : {}),
+    skillText: async (name) => {
+      // The same skills the chat lists: readable by the agent, no problem, not shadowed.
+      const s = skills?.find().find((k) => k.name === name && k.read && !k.problem && !k.shadowedBy);
+      if (!s) return undefined;
+      const r = await readSkill(s, undefined, skills?.redact ? { redact: skills.redact } : {});
+      return r.error ? undefined : r.text;
+    },
     commandRunner: async (cmd) => {
       io.say(`$ ${cmd}`);
       let r: Awaited<ReturnType<typeof runCommand>>;

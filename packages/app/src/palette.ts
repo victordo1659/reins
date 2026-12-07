@@ -13,16 +13,66 @@ export const grouped = (items: Item[]): Item[] => {
   return cats.flatMap((c) => items.filter((i) => i.category === c));
 };
 
-/** `/` or `#` at a word start opens the popup; the name is matched by prefix only. Commands and playbooks need the trigger first in the box. */
-export function paletteFor(text: string, caret: number, items: Item[]): Picker | null {
+export const RECENT_MAX = 20;
+export const GROUP_MAX = 5;
+const RECENT_KEY = 'reins.recent';
+
+/** What the popup remembers an item by. */
+export const recentKey = (i: Item) => `${i.category}:${i.name}`;
+
+/** The picked keys, newest first, each once, at most RECENT_MAX. */
+export const pushRecent = (list: string[], key: string): string[] => [key, ...list.filter((k) => k !== key)].slice(0, RECENT_MAX);
+
+export const readRecent = (): string[] => {
+  try { const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]') as unknown; return Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string').slice(0, RECENT_MAX) : []; } catch { return []; }
+};
+export const writeRecent = (list: string[]) => { try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch { /* storage is off: no memory of picks */ } };
+
+/** 0 name prefix, 1 name contains, 2 description contains, else no match. */
+const rank = (i: Item, q: string) => (i.name.startsWith(q) ? 0 : i.name.includes(q) ? 1 : i.line.toLowerCase().includes(q) ? 2 : 3);
+
+/**
+ * `/` or `#` at a word start opens the popup. The name and the description are matched anywhere, case-insensitive; the order is name prefix, name contains,
+ * description contains, a recent pick first among equals. A bare trigger shows the recent picks first under "Recent". Commands and playbooks need the trigger first in the box.
+ */
+export function paletteFor(text: string, caret: number, items: Item[], recent: string[] = []): Picker | null {
   const before = text.slice(0, caret);
   const m = /(?:^|\s)[/#]([a-z0-9-]*)$/i.exec(before);
   if (!m) return null;
   const first = before.slice(0, before.length - m[1]!.length - 1).trim() === '';
   const q = m[1]!.toLowerCase();
-  const matches = grouped(items.filter((i) => i.name.startsWith(q) && (first || i.chip !== undefined)));
+  const seen = (i: Item) => { const n = recent.indexOf(recentKey(i)); return n < 0 ? Infinity : n; };
+  const pool = items.filter((i) => first || i.chip !== undefined);
+  let list: Item[];
+  if (q === '') {
+    const mine = pool.filter((i) => seen(i) < Infinity).sort((a, b) => seen(a) - seen(b));
+    list = [...mine.map((i) => ({ ...i, category: 'Recent' })), ...pool.filter((i) => seen(i) === Infinity)];
+  } else {
+    list = pool.map((i, n) => ({ i, n, r: rank(i, q) })).filter((x) => x.r < 3).sort((a, b) => a.r - b.r || seen(a.i) - seen(b.i) || a.n - b.n).map((x) => x.i);
+  }
+  const matches = grouped(list);
   return matches.length ? { start: caret - m[1]!.length - 1, end: caret, matches } : null;
 }
+
+/** One line of the popup: a group head, an item, or the "N more" of a group cut at GROUP_MAX. */
+export type Row = { head: string; n: number; folded: boolean } | { item: Item } | { more: string; n: number };
+
+/** The popup's lines: each group shows at most `max` items and a "more" line; a folded group shows its head only. */
+export function rowsOf(matches: Item[], open: ReadonlySet<string>, folded: ReadonlySet<string>, max = GROUP_MAX): Row[] {
+  const rows: Row[] = [];
+  for (const cat of new Set(matches.map((i) => i.category))) {
+    const all = matches.filter((i) => i.category === cat);
+    rows.push({ head: cat, n: all.length, folded: folded.has(cat) });
+    if (folded.has(cat)) continue;
+    const shown = open.has(cat) ? all : all.slice(0, max);
+    rows.push(...shown.map((item) => ({ item })));
+    if (shown.length < all.length) rows.push({ more: cat, n: all.length - shown.length });
+  }
+  return rows;
+}
+
+/** The lines the arrow keys walk: items and "more" lines, not heads. */
+export const walkable = (rows: Row[]) => rows.filter((r): r is Exclude<Row, { head: string }> => !('head' in r));
 
 export function takeTag(text: string, at: { start: number; end: number }): { text: string; caret: number } {
   const from = text[at.start - 1] === ' ' ? at.start - 1 : at.start;

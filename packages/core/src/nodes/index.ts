@@ -238,4 +238,4 @@ export function defaultId(step: { kind: string; title?: string }, counters: Reco
 export function nodeAttrs(): Set<string> { return new Set([...NODES.values()].flatMap((n) => n.attrs)); }
 export function headingOwns(): Set<string> { return new Set([...NODES.values()].flatMap((n) => n.heading?.owns ?? [])); }
 
-export { checkMode, turnInstr, policyOf } from './turn.js';
+export { checkMode, checkSkills, skillNames, turnInstr, policyOf } from './turn.js';

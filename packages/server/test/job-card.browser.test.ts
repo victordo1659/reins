@@ -33,7 +33,7 @@ describe.skipIf(skip)('job card and restore (W5 5.5, 5.6)', () => {
     fs.mkdirSync(SHOTS, { recursive: true });
     // the job rewrites cart.js, adds cart.test.js and empties .gitignore, which un-hides ignored.log (it was there before the job)
     const w = await browserLoop([
-      { on: 'fix the discount', tools: [{ name: 'Write', input: { file_path: 'cart.js', content: 'export const total = (a) => a * 0.9;\n' } }, { name: 'Write', input: { file_path: 'cart.test.js', content: 'test\n' } }, { name: 'Write', input: { file_path: '.gitignore', content: '' } }] },
+      { on: 'fix the discount', tools: [{ name: 'Read', input: { file_path: 'cart.js' } }, { name: 'Read', input: { file_path: '.gitignore' } }, { name: 'Write', input: { file_path: 'cart.js', content: 'export const total = (a) => a * 0.9;\n' } }, { name: 'Write', input: { file_path: 'cart.test.js', content: 'test\n' } }, { name: 'Write', input: { file_path: '.gitignore', content: '' } }] },
       { on: 'tweak it', tools: [{ name: 'Write', input: { file_path: 'tweak.txt', content: 'x\n' } }] },
     ], { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog') } });
     close = w.close;

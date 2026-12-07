@@ -6,7 +6,7 @@ import { Icon } from './icons.js';
 import { Thumb } from './Media.js';
 import { openMarketplace } from './ModStore.js';
 import './chips.css';
-import { NEW_CHAT, chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, type Chip } from './palette.js';
+import { NEW_CHAT, chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, pushRecent, readRecent, recentKey, rowsOf, walkable, writeRecent, type Chip, type Row } from './palette.js';
 
 /** Where Send goes: the template route while a template chip is set, else the message route. */
 export const sendTarget = (template?: { id: string }): 'template' | 'message' => (template ? 'template' : 'message');
@@ -16,21 +16,26 @@ export const warmChat = (id: string): Promise<unknown> => post(`/api/sessions/${
 
 const sigil = (i: Item) => (i.chip === 'tags' ? '#' : '/');
 
-/** The rows of the popup, grouped under their category. `cur` is the highlighted one; `pick` is left out for the read-only /help list. */
-function Rows({ items, cur, pick, busy }: { items: Item[]; cur?: number; pick?: (i: Item) => void; busy?: boolean }) {
-  let last = '';
+/** The lines of the popup: group heads (a click folds the group), items, and the "N more" of a cut group. `cur` is the highlighted one among the walkable lines; `pick` is left out for the read-only /help list. */
+function Rows({ rows, cur, pick, busy, more, fold }: { rows: Row[]; cur?: number; pick?: (i: Item) => void; busy?: boolean; more?: (cat: string) => void; fold?: (cat: string) => void }) {
+  let at = -1;
   return <>
-    {items.map((i, n) => {
-      const head = i.category !== last;
-      last = i.category;
+    {rows.map((r) => {
+      if ('head' in r) {
+        return <div key={`h:${r.head}`} className={`dd-group${r.folded ? ' folded' : ''}`} role="presentation" data-n={r.n} aria-expanded={fold ? !r.folded : undefined} title={fold ? `${r.folded ? 'Show' : 'Hide'} ${r.n}` : undefined}
+          onMouseDown={(e) => { e.preventDefault(); fold?.(r.head); }}>{r.head}</div>;
+      }
+      const n = ++at;
+      if ('more' in r) {
+        return <div key={`m:${r.more}`} role="option" aria-selected={n === cur} ref={n === cur ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} className={`dd-opt more${n === cur ? ' cur' : ''}`}
+          onMouseDown={(e) => { e.preventDefault(); more?.(r.more); }}><span className="faint">{r.n} more</span></div>;
+      }
+      const i = r.item;
       const off = busy && i.chip === 'tags';
       return (
-        <div key={`${i.category}:${i.name}`} role="presentation">
-          {head && <div className="dd-group" role="presentation">{i.category}</div>}
-          <div role="option" ref={n === cur ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} aria-selected={n === cur} aria-disabled={off || undefined} className={`dd-opt${n === cur ? ' cur' : ''}${off ? ' off' : ''}`}
-            onMouseDown={(e) => { e.preventDefault(); if (!off) pick?.(i); }}>
-            <span>{sigil(i)}{i.name} <span className="faint">{i.line}</span></span>
-          </div>
+        <div key={`${i.category}:${i.name}`} role="option" ref={n === cur ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} aria-selected={n === cur} aria-disabled={off || undefined} className={`dd-opt${n === cur ? ' cur' : ''}${off ? ' off' : ''}`}
+          onMouseDown={(e) => { e.preventDefault(); if (!off) pick?.(i); }}>
+          <span>{sigil(i)}{i.name} <span className="faint">{i.line}</span></span>
         </div>
       );
     })}
@@ -49,6 +54,9 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   const [notice, setNotice] = useState<{ error: string; diagnostics?: Diagnostic[] } | null>(null);
   const [pal, setPal] = useState<Palette | null>(null);   // this folder's / and # items, read when the popup first opens and when the box gets focus
   const [help, setHelp] = useState(false);
+  const [recent, setRecent] = useState(readRecent);   // the last picks, newest first
+  const [open, setOpen] = useState<Set<string>>(new Set());   // groups shown whole, not cut at 5
+  const [folded, setFolded] = useState<Set<string>>(new Set());   // groups folded to their head
   const [sending, setSending] = useState(false); // one request at a time: Enter twice is one card
   const [media, setMedia] = useState<Media[]>([]);   // stored at once when picked; Send names them by sha
   const [uploading, setUploading] = useState(0);
@@ -87,11 +95,21 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   const fail = (e: unknown) => (e instanceof ApiError ? flash(e.message, e.body?.diagnostics) : flash(String(e)));
 
   const items = pal?.items ?? [];
-  const picker = dismissed || help ? null : paletteFor(text, caret, items);
+  const picker = dismissed || help ? null : paletteFor(text, caret, items, recent);
+  const rows = picker ? rowsOf(picker.matches, open, folded) : [];
+  const nav = walkable(rows);
   const wanted = !pal && !dismissed && /(?:^|\s)[/#][a-z0-9-]*$/i.test(text.slice(0, caret));
   useEffect(() => { if (wanted) void load(); }, [wanted]);
+  const toggle = (set: Set<string>, put: (s: Set<string>) => void) => (cat: string) => { const s = new Set(set); if (!s.delete(cat)) s.add(cat); put(s); };
+  const expand = toggle(open, setOpen);
+  const fold = toggle(folded, setFolded);
 
   const pick = (i: Item) => {
+    // a "Recent" line is a copy: remember the item it stands for
+    const orig = items.find((x) => x.name === i.name && x.chip === i.chip && x.line === i.line && x.category !== 'Recent') ?? i;
+    const next = pushRecent(recent, recentKey(orig));
+    setRecent(next);
+    writeRecent(next);
     const r = pickText(text, picker!, i);
     if (r.chip) setChips([...chips, { name: i.name, kind: i.chip!, ...(i.arg ? { arg: '' } : {}) }]);
     setText(r.text);
@@ -153,12 +171,14 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (picker) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setIdx((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + picker.matches.length) % picker.matches.length); return; }
-      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+      const cur = nav.length ? nav[idx % nav.length] : undefined;
+      if (nav.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setIdx((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + nav.length) % nav.length); return; }
+      if (e.key === 'ArrowRight' && cur && 'more' in cur) { e.preventDefault(); expand(cur.more); return; }
+      if (cur && ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab')) {
         e.preventDefault();
-        const cur = picker.matches[idx % picker.matches.length]!;
-        if (busy && cur.chip === 'tags') { void send(); return; }
-        pick(cur);
+        if ('more' in cur) { expand(cur.more); return; }
+        if (busy && cur.item.chip === 'tags') { void send(); return; }
+        pick(cur.item);
         return;
       }
       if (e.key === 'Escape') { e.preventDefault(); setDismissed(true); return; }
@@ -174,7 +194,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     <div className="composer" onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); attach(e.dataTransfer.files); } }}>
       {help && (
         <div className="dd-menu pal" role="region" aria-label="Commands, skills and playbooks">
-          <Rows items={grouped(items)} />
+          <Rows rows={rowsOf(grouped(items), new Set(), new Set(), Infinity)} />
           {pal?.shadowed.map((s) => <div key={`${s.category}:${s.name}`} className="dd-opt off"><span>/{s.name} is hidden by the {s.by} of the same name</span></div>)}
           {pal?.problems.map((p, n) => <div key={n} className="dd-opt off"><span>{p.mod ? `${p.mod}: ` : ''}/{p.name}: {p.problem}</span></div>)}
         </div>
@@ -182,7 +202,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
       {picker && (
         <div className="dd-menu pal" role="listbox" aria-label="Commands and skills">
           {busy && picker.matches.some((i) => i.chip === 'tags') && <div className="dd-opt off hint" role="presentation">Tags start a new run; wait until the session is idle.</div>}
-          <Rows items={picker.matches} cur={idx % picker.matches.length} pick={pick} busy={busy} />
+          <Rows rows={rows} cur={nav.length ? idx % nav.length : -1} pick={pick} busy={busy} more={expand} fold={fold} />
         </div>
       )}
       {template && (

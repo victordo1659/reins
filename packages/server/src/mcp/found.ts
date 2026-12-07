@@ -1,5 +1,6 @@
 // MCP servers that another app lists (W24 2.6): read its file, and turn an entry into the manifest Add writes. No registry and no Reins home in here.
 import fs from 'node:fs';
+import { parse as parseYaml } from 'yaml';
 import { isModId } from '../mods/loader.js';
 import { LOOKS_LIKE_KEY } from '../mods/kinds.js';
 
@@ -28,18 +29,23 @@ const SAFE = /^[\w@%+=:,./\\-]+$/;
 /** One word of a command line, quoted the way the shell that runs it (`cmd` on Windows, `sh` elsewhere) reads it. */
 const quote = (s: string) => (SAFE.test(s) ? s : process.platform === 'win32' ? `"${s.replaceAll('"', '\\"')}"` : `'${s.replaceAll("'", "'\\''")}'`);
 
-/** The servers a file lists under `mcpServers` (top level only). A missing, large or damaged file lists none; an entry with nothing to run is left out. */
-export function readFound(file: string): Found[] {
+/**
+ * The servers a file lists under `key` (top level only; `mcpServers` unless the source names another). A `.yaml` or `.yml` file is read as YAML,
+ * any other as JSON. A missing, large or damaged file lists none; an entry with nothing to run, or with `enabled: false`, is left out.
+ */
+export function readFound(file: string, key = 'mcpServers'): Found[] {
   let servers: unknown;
   try {
     if (fs.statSync(file).size > MAX_FILE) return [];
-    servers = (JSON.parse(fs.readFileSync(file, 'utf8')) as { mcpServers?: unknown }).mcpServers;
+    const text = fs.readFileSync(file, 'utf8');
+    const doc: unknown = /\.ya?ml$/i.test(file) ? parseYaml(text) : JSON.parse(text);
+    servers = isObj(doc) ? doc[key] : undefined;
   } catch {
     return [];
   }
   if (!isObj(servers)) return [];
   return Object.entries(servers).flatMap(([name, e]): Found[] => {
-    if (!isObj(e)) return [];
+    if (!isObj(e) || e.enabled === false) return [];
     const type = typeof e.type === 'string' ? e.type.toLowerCase() : '';
     const command = typeof e.command === 'string' && e.command.trim() !== '' ? e.command : undefined;
     const web = type === 'sse' ? SSE : type === 'http' || type === 'streamable-http' || (command === undefined && typeof e.url === 'string') ? HTTP : undefined;

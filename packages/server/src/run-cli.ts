@@ -11,6 +11,7 @@ import {
 import { askTool, driveRun, indent, runOptions, type DriveIo } from './drive.js';
 import { shownStep } from './trackKey.js';
 import { StreamRedactor, type Redactor } from './secrets.js';
+import type { Skill } from './skills.js';
 import type { Store } from './store.js';
 
 export interface RunCliOptions {
@@ -40,6 +41,8 @@ export interface RunCliOptions {
   env?: () => NodeJS.ProcessEnv;
   /** `kindVersions(mods)`: saved with the run and compared on `--resume`. None = no check. */
   kinds?: Record<string, string>;
+  /** The skills a step's `skills:` may name, listed when a step needs them. None: every name is "not installed". Their text is redacted like the rest of the output. */
+  skills?: () => Skill[];
 }
 
 // A partial line that has not seen its newline is written once it is this long. It is already redacted by then, so the cut is safe.
@@ -213,6 +216,7 @@ export function startRunCli(o: RunCliOptions): { done: Promise<RunCliResult>; si
       ...(openSubagent ? { openSubagent } : {}),
       ...(o.env ? { env: o.env } : {}),
       ...(o.kinds ? { kinds: o.kinds } : {}),
+      ...(o.skills ? { skills: { find: o.skills, ...(o.redactor ? { redact: (t: string, max?: number) => { const r = o.redactor!.redact(t); return max === undefined ? r : r.slice(0, max); } } : {}) } } : {}),
       onEvent: (ev) => {
         o.store.appendEvent(runId, ev);
         if (run) o.store.saveSnapshot(runId, run.snapshot());
@@ -313,7 +317,7 @@ export function loadWorkflowText(text: string, file: string): Loaded {
 /** The longest block file Reins reads (bytes), and what a block's name may be: one plain file name, no path. */
 const BLOCK_MAX = 100_000;
 const BLOCK_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-const DEVICE_NAME = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;   // Windows opens these as devices, whatever the extension
+export const DEVICE_NAME =/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;   // Windows opens these as devices, whatever the extension
 
 /**
  * The file `<name>.reins.md` in the `blocks/` folder next to the workflow. Undefined: no such file. Throws, with the reason in plain words, for a name that is not a plain

@@ -4,13 +4,15 @@
 // and the USD limits (`usdRoom`, `maxUsd`), held before every model call; and part 6 (compact.ts): compaction by hand, and once when an answer
 // says the conversation is too long.
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import { checkTool, USD_UNKNOWN, type Accepts, type Decision, type Media, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
 import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards.js';
 import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/types.js';
 import { canLogIn, noKeyWords } from '../run-checks.js';
 import { SETTINGS } from '../settings.js';
-import { chooseCut, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
+import { chooseCut, clearOldResults, clearPoint, type LoadInfo, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
 import { read as readMedia, put as putMedia } from '../media.js';
 import { callCost, priceOf, USD_EPSILON } from './cost.js';
 import { forWire } from './media.js';
@@ -19,7 +21,8 @@ import { confine, type FsLike } from './paths.js';
 import { bodyOf, classify, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
 import { openConversation, type StoreFs } from './store.js';
 import { readInstructions, systemPrompt } from './system.js';
-import { checkInput, cutText, noTool, offered, toolSpecs, type Target, type ToolCtx, type ToolOut } from './tools.js';
+import { loneFile } from './shell-guard.js';
+import { checkInput, cutText, noTool, offered, shellToolName, toolSpecs, type Target, type ToolCtx, type ToolOut } from './tools.js';
 import type { Block, Extra, ModelRequest, Msg, ToolSpec, Usage, WireEvent } from './types.js';
 import { MAX_CALL_MS, MAX_REPLY } from './wire-util.js';
 
@@ -33,6 +36,10 @@ const DENIED = 'Denied by the user in Reins.';
 const CARD_CUT = ' […cut]';
 const PATH_CHANGED = 'Blocked by Reins: the path changed while the question was open.';
 const USD_USED_UP = 'The USD budget is used up.';
+/** A result over SPILL_AT characters goes to a file; the agent gets the first SPILL_HEAD and the last SPILL_TAIL (above the p99 of real results, 13.6k). */
+const SPILL_AT = 20_000;
+const SPILL_HEAD = 8000;
+const SPILL_TAIL = 4000;
 
 /** The clock and the dice of the retry back-off, and the platform and fs the tools see, for tests. */
 export interface LoopDeps {
@@ -141,6 +148,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   // Shas that went out in a call that worked, and shas a provider refused (notes from then on). In memory only: a reopened chat tries the refused media once more.
   const took = new Set<string>();
   const refused = new Set<string>();
+  // What this chat has read (Write and Edit refuse an unread existing file). In memory only: a resumed chat starts empty, so its first Write or Edit of an old file needs one Read.
+  const reads = new Map<string, number>();
   // The Reins agent tools the host answers (onAgentTool); a loop tool of the same name wins. None when tools are off or the host cannot answer.
   const hostTools = toolsOn && opts.onAgentTool ? (opts.agentTools ?? []).filter((a) => !offered(platform).some((t) => t.name === a.name)) : [];
   // The memory backend's tools and guidance (`hostConfig('reins')`), asked at each turn. Same rule: a loop name wins, then a Reins agent tool.
@@ -150,6 +159,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const noKey = () => noKeyWords({ label: p.label, keyEnv: p.auth?.keyEnv ?? [], login });
   // The card marker of this session: in its system prompt (trust note) and on every card it is sent.
   const nonce = nonceOf(h.home, sessionId);
+  /** This chat's spilled tool output, beside its conversation file. */
+  const outDir = path.join(h.home, 'conversations', `${sessionId}.out`);
   const onApprove = opts.onApprove ?? h.onApprove;
   const red = (t: string, max?: number) => (h.redact ? h.redact(t, max) : max === undefined ? t : t.slice(0, max));
   /** A whole text redacted, with no trim of an ending that could be the start of a key. */
@@ -180,6 +191,34 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     }
   }
   let history: Msg[] = loaded?.msgs ?? [];
+  /** What the host says each tool call concerns (`itemOf`), by call id: asked once per call, on first need. Plain data for `clearOldResults`. */
+  const itemsByCall = new Map<string, LoadInfo>();
+  const askedCalls = new Set<string>();
+  const itemsOfHistory = (msgs: Msg[]): ReadonlyMap<string, LoadInfo> | undefined => {
+    if (!opts.itemOf) return undefined;
+    for (const m of msgs) for (const b of m.blocks) {
+      if (b.type !== 'tool_call' || askedCalls.has(b.id)) continue;
+      askedCalls.add(b.id);
+      try {
+        const x = opts.itemOf(b.name, b.args);
+        if (x) itemsByCall.set(b.id, x);
+      } catch {
+        // The host could not say: the call is no load, and today's age rule applies to its result.
+      }
+    }
+    return itemsByCall;
+  };
+  /** Tells the host which items a clear just unloaded: the loads whose result changed (a load of an unloadable item only ever changes into the unload note). */
+  const tellUnloaded = (before: Msg[], after: Msg[]) => {
+    const old = new Map<string, string>();
+    for (const m of before) for (const b of m.blocks) if (b.type === 'tool_result') old.set(b.id, b.content);
+    const ids = new Set<string>();
+    for (const m of after) for (const b of m.blocks) {
+      const x = b.type === 'tool_result' && old.get(b.id) !== b.content ? itemsByCall.get(b.id) : undefined;
+      if (x?.load && x.unloadable) ids.add(x.id);
+    }
+    if (ids.size) opts.onUnload!([...ids]);
+  };
   // The running total of USD; undefined = unknown (an unpriced call, or a resumed session whose total was not kept), and it stays so.
   // What Reins counted (`costBase`) is the baseline a turn's cost is measured from. What was paid is the file's sum: when it is larger, a call
   // was paid that the Run never counted (a turn that threw), and the next turn is charged for it. The larger of the two is the running total.
@@ -519,19 +558,21 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       if (entry.bad !== undefined) return plain(entry.bad);
       // Only what this platform offers: a model that calls the other platform's shell gets "no such tool", as for any invented name.
       const tool = toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined;
-      if (!tool) return listed().some((a) => a.name === c.name) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn), true);
+      // `known`: a found tool called by its real name is answered by the host too (only with onAgentTool, which hostPrep needs).
+      if (!tool) return listed().some((a) => a.name === c.name) || (toolsOn && opts.onAgentTool && opts.known?.(c.name)) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn, listed().map((t) => t.name)), true);
       const wrong = checkInput(tool, entry.input);
       if (wrong) return plain(wrong);
       const args = entry.input as Record<string, unknown>;
-      const refused = tool.refuse?.(args, { home: ctx.home, cwd: ctx.cwd, platform });
+      const refused = tool.refuse?.(args, { home: ctx.home, cwd: ctx.cwd, platform, shellGuard: h.settings?.shellWriteGuard ?? SETTINGS.shellWriteGuard.default });
       if (refused) return plain(refused, true);
       let target: Target | undefined;
       let inside = true;
       if (tool.path) {
-        const at = confine((args[tool.path.arg] as string | undefined) ?? '.', { cwd: ctx.cwd, home: ctx.home, platform, ...(ctx.fs ? { fs: ctx.fs } : {}) });
+        // A read may open this chat's spilled output (4.1); a write may not.
+        const at = confine((args[tool.path.arg] as string | undefined) ?? '.', { cwd: ctx.cwd, home: ctx.home, platform, ...(ctx.fs ? { fs: ctx.fs } : {}), ...(tool.class === 'read' ? { open: outDir } : {}) });
         if (!at.ok) return plain(at.reason, true);
         inside = at.inside;
-        target = { abs: at.abs, root: at.root, ...(inside ? {} : { scope: at.abs }) };
+        target = { abs: at.abs, root: at.root, ...(inside ? {} : { scope: at.abs }), ...(tool.class === 'read' ? { open: outDir } : {}) };
       }
       if (tool.class !== 'read') {
         // The path as the model wrote it, then the real path the tool would open: a guard holds for both.
@@ -640,6 +681,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     let calls = 0;
     let finished = 0;
     let lastUsage: Usage | undefined;
+    /** The prompt size the provider reported for the last call, and the estimate of the history that call was sent (see clearOldResults). */
+    let seen: { real: number; est: number } | undefined;
     let lastUnknown = false;
     const unknownAtStart = unknownCalls;
     // Each turn, not once: a tool added while the chat is open is offered at the next turn (the host answers from its cache when warm).
@@ -694,6 +737,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       return finish(words, undefined, true);
     };
 
+    let closingAsked = false;
     try {
       for (;;) {
         if (signal.aborted) {
@@ -709,7 +753,11 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           // An error result carries its words as its text: that is what a Run shows ("the subagent's reply was an error (...)").
           return finish(words, words);
         }
-        history = pairUp(history).msgs;
+        // Kept in memory for the rest of the session (the file still has the whole results), so later calls send the same cleared prefix and stay cached.
+        const paired = pairUp(history).msgs;
+        history = clearOldResults(paired, clearPoint(h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, info?.context, info?.maxOutput), seen, p.dropOldThinking === true, itemsOfHistory(paired));
+        if (opts.onUnload && history !== paired) tellUnloaded(paired, history);
+        const sentEst = tokensOf(history);
         const req: ModelRequest = {
           model,
           system,
@@ -725,6 +773,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           again: async () => {
             if (shrunk) return undefined;
             shrunk = true;
+            seen = undefined;
             const done = await compactNow(signal, 'overflow');
             if (done === 'cancelled' || done === 'none' || 'stop' in done) return done === 'none' ? undefined : done;
             // The tail, which holds this turn's user message, was written to the file with the boundary.
@@ -743,6 +792,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         finished++;
         lastUsage = reply.usage;
         lastUnknown = reply.unknownUsage === true;
+        seen = lastUnknown ? undefined : { real: reply.usage.input + reply.usage.cacheRead + reply.usage.cacheWrite, est: sentEst };
         const spent = charge(reply.usage, reply.unknownUsage);
 
         // Tool-call arguments arrive as JSON text; a block keeps them parsed when they are, as the text when they are not.
@@ -780,7 +830,24 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         const said = redAll(textOf(blocks));
         if (said !== '') emit({ type: 'text', text: said });
         const asked = callsOf(blocks);
-        if (!asked.length) return finish(said);
+        if (!asked.length) {
+          // The model is done: the host may add its closing notes (the big-job playbook note) and give it one more round, once per turn.
+          let closing: string[] = [];
+          if (!closingAsked) {
+            closingAsked = true;
+            try {
+              const got: unknown = opts.hostNotes?.(true);
+              if (Array.isArray(got)) closing = got.filter((x): x is string => typeof x === 'string' && x !== '');
+            } catch {
+              closing = [];
+            }
+          }
+          if (!closing.length || signal.aborted) return finish(said);
+          const more: Msg = { role: 'user', blocks: closing.map((t): Block => ({ type: 'text', text: t })) };
+          history.push(more);
+          save(() => convo.appendMsg(more, p.protocol));
+          continue;
+        }
 
         // The event shows a redacted copy of the input; the tool is given the arguments as they came.
         for (const c of asked) emit({ type: 'tool_call', tool: c.name, input: publicInput(parsed.get(c)!.input), id: c.id });
@@ -788,7 +855,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           stubUnanswered();
           return finish('');
         }
-        const ctx: ToolCtx = { cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
+        const ctx: ToolCtx = { reads, cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
         // Settles when the turn is aborted: a tool that does not look at the signal (a stuck read) is no longer waited for, and its late answer is dropped.
         const aborted = new Promise<'aborted'>((ok) => {
           if (signal.aborted) ok('aborted');
@@ -801,9 +868,34 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           return out === 'aborted' || signal.aborted ? undefined : out;
         };
         const results: Block[] = [];
+        /**
+         * A result over SPILL_AT (redacted) goes whole to `<outDir>/<call id>.txt`; the agent gets its head, its tail and the path. A tool that pages
+         * itself is left as it is. undefined: not spilled (small, pages, or the file could not be written), so the usual cut applies.
+         */
+        const spill = (c: Call, text: string): string | undefined => {
+          const full = redAll(text);
+          if (full.length <= SPILL_AT || (toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined)?.pages) return undefined;
+          try {
+            const file = path.join(outDir, `${c.id.replace(/[^\w.-]/g, '_')}.txt`);
+            fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
+            fs.writeFileSync(file, full, { mode: 0o600 });
+            // The note sits at the cut: the first hidden line is the one the head ends in, the last is the one the tail starts in (both partly shown, so Read gets them whole).
+            const head = full.slice(0, SPILL_HEAD);
+            const tail = full.slice(-SPILL_TAIL);
+            const lines = (s: string) => s.split('\n').length;
+            const a = lines(head);
+            const b = lines(full) - lines(tail) + 1;
+            const command = c.name === shellToolName(platform) ? (c.args as { command?: unknown } | null)?.command : undefined;
+            const lone = typeof command === 'string' ? loneFile(command) : undefined;
+            const isFile = lone ? ` This is a file: Read ${path.resolve(cwd, ...lone)} shows it in pages without a cut.` : '';
+            return `${head}\n[Reins: ${full.length - SPILL_HEAD - SPILL_TAIL} characters (lines ${a} to ${b} of ${lines(full)}) are not shown here. The whole output is in ${file}; Read it with offset ${a} and limit ${b - a + 1}, or Grep it, before you rely on what is missing.${isFile}]\n${tail}`;
+          } catch {
+            return undefined;
+          }
+        };
         /** The result enters the conversation and the events once, redacted and capped (spec 8.3 choke point 3). A refusal also says so as events. */
         const settle = (c: Call, text: string, isError: boolean, denied = false, media?: Media[]) => {
-          const shown = cutText(red, redAll, text);
+          const shown = spill(c, text) ?? cutText(red, redAll, text);
           if (denied) {
             emit({ type: 'refusal', reason: shown });
             emit({ type: 'hook', event: 'pre-tool', tool: c.name, decision: 'deny', reason: shown });
@@ -855,6 +947,14 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           emit({ type: 'hook', event: 'post-tool', tool: c.name, decision: 'block', reason: cutText(red, redAll, more) });
           return `${out.text}\n\n${more}`;
         };
+        // The host's gate (the restore point on a plain chat): nothing above ran a hook or a tool yet. A Stop does not wait for it; a throw is the same as done.
+        if (opts.beforeTools) {
+          const gate = Promise.resolve().then(opts.beforeTools).then(() => undefined, () => undefined);
+          if ((await Promise.race([gate, aborted])) === 'aborted' || signal.aborted) {
+            stubUnanswered();
+            return finish('');
+          }
+        }
         const ready = asked.map((c) => prepare(c, parsed.get(c)!, ctx));
         if (ready.every((r) => 'run' in r && r.parallel)) {
           // Only reads inside the folder: all at once, the results in the model's order. A call that was cut short by an interrupt does not count.

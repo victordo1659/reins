@@ -4,9 +4,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
-import { BUSY_CHAT_WORDS, DIRTY_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, countWords, noFilesWords, overlapWords } from '../src/agent-tools.js';
+import { BUSY_CHAT_WORDS, DIRTY_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, copyFilesTo, countWords, filesDirOf, noFilesWords, overlapWords, savedFiles } from '../src/agent-tools.js';
 import { DENY_AGENT } from '../src/approve-fence.js';
-import { Redactor, KEY_IN_WORKFLOW, setKey } from '../src/secrets.js';
+import { shaOf } from '../src/skill-undo.js';
+import { Redactor, KEY_IN_SKILL, setKey } from '../src/secrets.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { startServer } from '../src/server.js';
 import { KEY_IN_IDENTITY, openStore } from '../src/store.js';
@@ -49,8 +50,9 @@ afterEach(async () => {
 });
 
 /** A server whose chats run the fake engine. The first engine made is the chat's, the next ones are task sessions' (`scripts` in order). */
-async function world(scripts: ScriptedTurn[][], o: RepoOpts & { redactor?: Redactor; auto?: boolean; cap?: number } = {}) {
+async function world(scripts: ScriptedTurn[][], o: RepoOpts & { redactor?: Redactor; auto?: boolean; cap?: number; home?: Record<string, string> } = {}) {
   const dir = tmpDir();
+  for (const [f, text] of Object.entries(o.home ?? {})) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); }   // files of the Reins home
   setKey(dir, 'claude-sub', 'sk-test-0123456789abcdef'); // a login the server finds: the chat's engine is the fake, but the send checks the provider
   const repo = repoWith(o);
   const store = openStore(':memory:');
@@ -169,7 +171,7 @@ describe('the agent tools', () => {
     expect(w.store.listParallel()).toEqual([]);
   });
 
-  it('5: a cap with no room or an unknown spend refuses; a playbook over the money left is not listed and is refused', async () => {
+  it('5: a cap with no room or an unknown spend refuses; a playbook over the money left is refused', async () => {
     let release = () => {};
     const gate = new Promise<void>((r) => { release = r; });
     let reached = false;
@@ -189,11 +191,10 @@ describe('the agent tools', () => {
     const files = { '.reins/workflows/big.reins.md': PLAY(6), '.reins/workflows/small.reins.md': PLAY(1) };
     const pb = await world([[turn(step('reins_run_playbook', { name: 'big' }))]], { auto: true, cap: 2, files });
     await pb.say('go');
-    const text = pb.engines[0]!.opens[0]!.guidance!;
-    const line = text.slice(text.indexOf('Playbooks you can run here:'));
-    expect(line).toContain('Playbooks you can run here:');
-    expect(line).toContain('small');
-    expect(line).not.toContain('big');
+    const opened = pb.engines[0]!.opens[0]!;
+    expect(opened.skills).toMatch(/^Installed here: .*\d+ playbooks/);   // the prompt holds a count, never a playbook name
+    expect(opened.skills).not.toContain('small');
+    expect(opened.guidance ?? '').not.toContain('Playbooks you can run here');
     expect(pb.words()).toEqual([expect.stringMatching(/spending limit has \$2 left, and this needs up to \$6/)]);
     expect(pb.rows('message').filter((r) => (r.data as { template?: string }).template !== undefined)).toEqual([]);
   });
@@ -235,6 +236,7 @@ describe('the agent tools', () => {
       repoOf: async (c) => c, preview: async () => ({ status: 200, body: { dirty: [] } }),
       start: async () => ({ status: 409, body: { error: 'The working tree is not clean; commit or stash first:\n M a.txt' } }),
       stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
+      mcpLabels: () => [], blocks: () => [],
     };
     const s = openSession({
       store, dir: tmpDir(), agentTools,
@@ -282,7 +284,7 @@ describe('the agent tools', () => {
     await until(() => w.rows('turn_ended').length >= 1 && w.rows().at(-1)?.type === 'status' && (w.rows().at(-1)!.data as { status: string }).status === 'idle', 60_000);
     const u = await world([[turn(step('reins_run_playbook', { name: 'nope' }))]], { auto: true, files });
     await u.say('go');
-    expect(u.words()).toEqual([expect.stringMatching(/^There is no playbook "nope"\. Call reins_find_playbook to find one\.$/)]);
+    expect(u.words()).toEqual([expect.stringMatching(/^There is no playbook "nope"\. Find one with reins_find, kind playbook\.$/)]);
     let release = () => {};
     const gate = new Promise<void>((r) => { release = r; });
     const s = await world([[{ ...turn(step('reins_run_playbook', { name: 'small' })), hold: () => gate }]], { auto: true, files });
@@ -309,28 +311,110 @@ describe('the agent tools', () => {
     expect(on.rows('question').filter((r) => (r.data as { kind: string }).kind === 'tool')).toEqual([]);
   });
 
-  it('9: save refuses bad text, a taken name and a key; the file lands in <dir>/workflows', async () => {
-    const redactor = new Redactor({ home: tmpDir(), env: { MY_KEY: KEY }, keyEnvNames: () => ['MY_KEY'] });
-    const save = (name: string, text: string) => turn(step('reins_save_playbook', { name, text }));
-    const good = PLAY();
-    const w = await world([[save('my-flow', '---\nreins: 1\nname: x\nalways: []\n---\n\n## frobnicate\n> x\n'), save('my-flow', good), save('my-flow', good), save('other', `${good}\n> ${KEY}\n`), save(KEY, good)]], { auto: true, redactor });
-    for (const m of ['a', 'b', 'c', 'd', 'e']) await w.say(m);
-    const out = w.words();
-    expect(out[0]).toMatch(/^Not saved: /);
-    expect(out[1]).toBe('Saved as "my-flow". Run it next time with reins_run_playbook.');
-    expect(out[2]).toBe('A playbook with that name already exists.');
-    expect(out[3]).toBe(KEY_IN_WORKFLOW);
-    expect(out[4]).toBe(KEY_IN_WORKFLOW);
-    expect(fs.readdirSync(path.join(w.dir, 'workflows'))).toEqual(['my-flow.reins.md']);
-    expect(fs.readFileSync(path.join(w.dir, 'workflows', 'my-flow.reins.md'), 'utf8')).toBe(good);
-    expect(JSON.stringify(w.rows())).not.toContain(KEY);
-    const card = await world([[save(KEY, good)]], { redactor });
-    await card.api('POST', `/api/sessions/${card.id}/message`, { text: 'go' });
-    const q = await askedQuestion(card.store, card.id, 'tool');
-    expect(JSON.stringify(q)).not.toContain(KEY);
-    expect(q.plain).toContain('Save a playbook named');
+  it('8c: a skill folder with playbook.reins.md runs with reins_run_playbook; its scripts come as temp paths and SKILL.md does not', async () => {
+    const skill = (extra = '') => `---\nname: csv\ndescription: Make the sales report from a CSV file\n${extra}---\nRun scripts/run.py.\n`;
+    const home = { 'skills/csv/SKILL.md': skill(), 'skills/csv/playbook.reins.md': PLAY(1), 'skills/csv/scripts/run.py': 'print(1)\n' };
+    const w = await world([[turn(step('reins_run_playbook', { name: 'csv' }))]], { auto: true, home });
+    await w.say('make the sales report');
+    const out = w.words()[0]!;
+    expect(out).toMatch(/^The playbook "csv" starts when you end this turn\./);
+    expect(out).toMatch(/reins-playbooks-[^\n]*run\.py/);
+    expect(out).not.toMatch(/SKILL\.md|playbook\.reins\.md/);
+    await until(() => w.rows('run_started').length === 1, 30_000);
+    // one item for the agent: the counts line has one more playbook than a home with no such skill, and no skill
+    const plain = await world([[{ text: 'ok' }]], { auto: true });
+    await plain.say('hello');
+    const n = (s: string | undefined) => Number(/(\d+) playbooks?/.exec(s ?? '')?.[1]);
+    expect(n(w.engines[0]!.opens[0]!.skills)).toBe(n(plain.engines[0]!.opens[0]!.skills) + 1);
+    expect(w.engines[0]!.opens[0]!.skills).not.toMatch(/\d+ skills?/);
+    // a skill with disable-model-invocation is no playbook for the agent
+    const hidden = await world([[turn(step('reins_run_playbook', { name: 'csv' }))]], { auto: true, home: { ...home, 'skills/csv/SKILL.md': skill('disable-model-invocation: true\n') } });
+    await hidden.say('make the sales report');
+    expect(hidden.words()).toEqual([expect.stringMatching(/^There is no playbook "csv"\./)]);
+    expect(n(hidden.engines[0]!.opens[0]!.skills)).toBe(n(plain.engines[0]!.opens[0]!.skills));
   });
 
+  it('8d: the files of a skill folder leave out its top SKILL.md and playbook.reins.md; a plain .files folder is unchanged', () => {
+    const root = tmpDir();
+    const skill = path.join(root, 'csv');
+    for (const [f, text] of Object.entries({ 'SKILL.md': 's', 'playbook.reins.md': 'p', 'scripts/run.py': 'r', 'references/SKILL.md': 'deep' })) {
+      fs.mkdirSync(path.dirname(path.join(skill, f)), { recursive: true });
+      fs.writeFileSync(path.join(skill, f), text);
+    }
+    const play = path.join(skill, 'playbook.reins.md');
+    const rel = (list: string[], base: string) => list.map((f) => path.relative(base, f).split(path.sep).join('/'));
+    expect(filesDirOf(play)).toBe(skill);
+    expect(rel(savedFiles(play), skill)).toEqual(['references/SKILL.md', 'scripts/run.py']);
+    const dest = path.join(root, 'copy');
+    expect(rel(copyFilesTo(play, dest), dest)).toEqual(['references/SKILL.md', 'scripts/run.py']);
+    // the old form: <name>.files next to <name>.reins.md
+    const old = path.join(root, 'old.reins.md');
+    fs.mkdirSync(path.join(root, 'old.files'));
+    fs.writeFileSync(path.join(root, 'old.files', 'SKILL.md'), 'kept');
+    fs.writeFileSync(path.join(root, 'old.files', 'a.py'), 'a');
+    expect(filesDirOf(old)).toBe(path.join(root, 'old.files'));
+    expect(rel(savedFiles(old), path.join(root, 'old.files'))).toEqual(['a.py', 'SKILL.md']);
+  });
+
+  const CSV = '---\nname: csv\ndescription: Read CSV files.\n---\n\nStep one.\nStep two.\n';
+  const skill = (input: Record<string, unknown>) => turn(step('reins_skill', input));
+  const made = { action: 'create', name: 'my-skill', description: 'Does a thing.', text: 'Do it like this.' };
+
+  it('9: reins_skill create saves into <dir>/skills, logs one note row with the skill, and refuses a key and a taken name', async () => {
+    const redactor = new Redactor({ home: tmpDir(), env: { MY_KEY: KEY }, keyEnvNames: () => ['MY_KEY'] });
+    const w = await world([[skill(made), skill({ ...made, name: 'other', text: `x ${KEY}` }), skill(made), skill({ ...made, action: 'patch' })]], { auto: true, redactor });
+    for (const m of ['a', 'b', 'c', 'd']) await w.say(m);
+    const out = w.words();
+    expect(out[0]).toBe(`Saved the skill my-skill (create). It is in ${path.join(w.dir, 'skills', 'my-skill')}.`);
+    expect(out[1]).toBe(KEY_IN_SKILL);
+    expect(out[2]).toContain('named my-skill exists');
+    expect(out[3]).toContain('old_text');
+    expect(fs.readdirSync(path.join(w.dir, 'skills'))).toEqual(['my-skill']);
+    expect(fs.readFileSync(path.join(w.dir, 'skills', 'my-skill', 'SKILL.md'), 'utf8')).toContain('Do it like this.');
+    expect(w.rows('note').map((r) => r.data)).toEqual([expect.objectContaining({ skill: 'my-skill', action: 'create', file: 'SKILL.md', dir: path.join(w.dir, 'skills', 'my-skill') })]);
+    expect(w.rows('question')).toEqual([]);
+    expect(JSON.stringify(w.rows())).not.toContain(KEY);
+  });
+
+  it('9b: with auto-approve off one card asks; no saves nothing, yes saves', async () => {
+    const w = await world([[skill(made), skill(made)]]);
+    await w.api('POST', `/api/sessions/${w.id}/message`, { text: 'go' });
+    const q = await askedQuestion(w.store, w.id, 'tool');
+    expect(q.plain).toContain('Save to the skill my-skill (create).');
+    await w.api('POST', `/api/sessions/${w.id}/answer`, { questionId: q.id, answer: 'n' });
+    await until(() => w.rows('turn_ended').length === 1, 30_000);
+    expect(fs.existsSync(path.join(w.dir, 'skills'))).toBe(false);
+    expect(w.rows('note').filter((r) => (r.data as { skill?: string }).skill)).toEqual([]);
+    await w.api('POST', `/api/sessions/${w.id}/message`, { text: 'again' });
+    const q2 = await askedQuestion(w.store, w.id, 'tool');
+    await w.api('POST', `/api/sessions/${w.id}/answer`, { questionId: q2.id, answer: 'y' });
+    await until(() => fs.existsSync(path.join(w.dir, 'skills', 'my-skill', 'SKILL.md')), 30_000);
+  });
+
+  it('9c: a patch of a home skill changes the file, and its note row names the file and a backup of the old bytes (a project skill is refused)', async () => {
+    const files = { '.agents/skills/proj/SKILL.md': '---\nname: proj\ndescription: P.\n---\n\nbody\n' };
+    const w = await world([[skill({ action: 'patch', name: 'csv', old_text: 'Step two.', text: 'Step two, then step three.' }), skill({ action: 'patch', name: 'proj', old_text: 'body', text: 'x' })]], { auto: true, home: { 'skills/csv/SKILL.md': CSV }, files });
+    await w.say('a');
+    await w.say('b');
+    expect(w.words()[0]).toContain('Saved the skill csv (patch)');
+    expect(w.words()[1]).not.toMatch(/^Saved/);
+    expect(fs.readFileSync(path.join(w.dir, 'skills', 'csv', 'SKILL.md'), 'utf8')).toContain('Step two, then step three.');
+    const row = w.rows('note').map((r) => r.data as { skill?: string; backup?: string; file?: string; action?: string }).filter((d) => d.skill);
+    expect(row).toHaveLength(1);
+    expect(row[0]).toMatchObject({ skill: 'csv', action: 'patch', file: 'SKILL.md' });
+    expect(fs.readFileSync(row[0]!.backup!, 'utf8')).toBe(CSV);
+    expect((row[0] as { sha?: string; by?: string }).sha).toBe(shaOf(fs.readFileSync(path.join(w.dir, 'skills', 'csv', 'SKILL.md'))));   // what Undo checks the file against
+    expect((row[0] as { by?: string }).by).toBeUndefined();   // a chat save, not the review's
+    expect(fs.readFileSync(path.join(w.repo, '.agents/skills/proj/SKILL.md'), 'utf8')).toContain('body');
+  });
+
+  it('9d: reins_skill works while a playbook run holds the chat (not the busy words)', async () => {
+    const files = { '.reins/workflows/small.reins.md': PLAY(1) };
+    const w = await world([[turn(step('reins_run_playbook', { name: 'small' })), skill(made)]], { auto: true, files });
+    await w.say('go');
+    expect(w.words()[1]).toContain('Saved the skill my-skill (create)');
+    expect(w.words()).not.toContain(BUSY_CHAT_WORDS);
+  });
   it('10: Stop at idle stops the attached run: running and merging', async () => {
     let release = () => {};
     const gate = new Promise<void>((r) => { release = r; });
@@ -376,19 +460,20 @@ describe('the agent tools', () => {
     }
   });
 
-  it('12: the guidance line lists the fitting playbooks and is cut at 1 KB', async () => {
+  it('12: the prompt names no playbook and holds one counts line under 1 KB; reins_find finds one by words and never a broken one', async () => {
     const files: Record<string, string> = { '.reins/workflows/broken.reins.md': 'not a playbook', '.reins/workflows/big.reins.md': PLAY(6) };
     for (let i = 0; i < 80; i++) files[`.reins/workflows/${'p'.repeat(30)}${i}.reins.md`] = PLAY();
-    const w = await world([[turn()]], { auto: true, files });
+    const w = await world([[turn(step('reins_find', { query: 'big' }), step('reins_find', { query: 'broken' }))]], { auto: true, files });
     await w.say('go');
-    const text = w.engines[0]!.opens[0]!.guidance!;
-    const line = text.slice(text.indexOf('Playbooks you can run here:'));
-    expect(line).not.toContain('broken');
-    expect(line).toContain('big');   // no chat cap, so a playbook with its own $6 budget fits
-    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(1024);
-    expect(line.endsWith('.')).toBe(true);
+    const opened = w.engines[0]!.opens[0]!;
+    expect(opened.guidance ?? '').not.toContain('Playbooks you can run here');
+    expect(opened.skills).toMatch(/^Installed here: .*\d+ playbooks/);
+    expect(Buffer.byteLength(opened.skills!)).toBeLessThan(1024);
+    expect(opened.skills).not.toContain('ppp');
+    expect(w.words()[0]).toContain('playbook:big: ');   // no chat cap, so a playbook with its own $6 budget is found
+    expect(w.words()[1]).not.toContain('playbook:broken');
+    expect(w.rows('question')).toEqual([]);
   });
-
   it('13: a tool call while a playbook run holds the chat gets the busy-chat words', async () => {
     const files = { '.reins/workflows/small.reins.md': PLAY(1) };
     const w = await world([[turn(step('reins_run_playbook', { name: 'small' })), turn(par())]], { auto: true, files });
@@ -407,15 +492,5 @@ describe('the agent tools', () => {
     expect(w.store.listParallel()).toHaveLength(1);
     expect(await call('reins_parallel', { tasks: five() })).toBe(NOT_APPROVED_WORDS);
     expect(w.store.listParallel()).toHaveLength(1);
-  });
-
-  it('15: suggest asks nothing with auto-approve off, logs one agent draft card under the given name, and a second call in the chat is refused', async () => {
-    const sug = (name: string) => turn(step('reins_suggest_playbook', { name, why: 'It comes back every week.' }));
-    const w = await world([[sug('add-resource'), sug('again')]]);
-    await w.say('Add a labels resource the way boards are done.');
-    await w.say('one more');
-    expect(w.rows('question')).toEqual([]);
-    expect(w.words()).toEqual(['Suggested: the user sees a Save card for it. Do not ask again in words.', 'A playbook was already suggested in this chat.']);
-    expect(w.rows('draft').map((r) => r.data)).toEqual([expect.objectContaining({ what: 'workflow', title: 'add-resource', by: 'agent' })]);
   });
 });

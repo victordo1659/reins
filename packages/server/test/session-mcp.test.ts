@@ -1,5 +1,5 @@
-// W24 T6: MCP tools and hooks in the session. A scripted engine stands in for the loop: it asks the session for the host tools (`hostConfig`), asks the
-// approval, calls the tool and runs the hook members, in the order the real engine does. The MCP server is the real fixture under the real pool.
+// W24 T6 (W26): MCP tools and hooks in the session. A scripted engine stands in for the loop: it finds and loads an MCP tool with the loader, asks the approval of
+// `reins_call`, calls it and runs the hook members, in the order the real engine does. The MCP server is the real fixture under the real pool.
 import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -46,7 +46,7 @@ const stubMemory = (o: { throws?: boolean } = {}) => ({
   beforeTurn: async (t: { text: string }) => t.text,
 }) as unknown as NonNullable<SessionDeps['memory']>;
 
-interface Seen { made: Array<Parameters<MakeEngine>[0]>; opens: OpenOptions[] }
+interface Seen { made: Array<Parameters<MakeEngine>[0]>; opens: OpenOptions[]; pool: ReturnType<typeof createMcpPool>; cwd: string }
 interface Opts {
   auto?: boolean; noKey?: boolean; flags?: string[]; memory?: 'ok' | 'throws'; hooks?: Hook[]; noMcp?: boolean; parallel?: NonNullable<SessionDeps['parallel']>;
   /** What the scripted engine does inside a turn, before it says ok. */
@@ -68,7 +68,7 @@ async function setup(o: Opts = {}) {
   pools.push(pool);
   const server: McpServer = { id: 'fake', label: 'Fake', command: node(FAKE, ...(o.flags ?? [])), keys: ['MCP_FAKE_KEY'] };
   await pool.sync([server]);
-  const seen: Seen = { made: [], opens: [] };
+  const seen: Seen = { made: [], opens: [], pool, cwd };
   const sent: string[] = [];
   const makeEngine: MakeEngine = (e) => {
     seen.made.push(e);
@@ -89,6 +89,11 @@ async function setup(o: Opts = {}) {
     store, makeEngine, dir: home, redactor, env: () => ({ ...process.env }),
     ...(o.memory ? { memory: stubMemory({ throws: o.memory === 'throws' }) } : {}),
     ...(o.noMcp ? {} : { mcp: pool }),
+    agentTools: {
+      repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
+      stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }),
+      workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }), mcpLabels: () => ['Fake'], blocks: () => [],
+    },
     ...(o.hooks ? { hooks: () => o.hooks! } : {}),
     ...(o.parallel ? { parallel: o.parallel } : {}),
     toolWords: (_p, tool) => ({ text: `Run ${tool}`, more: 0 }),
@@ -99,19 +104,27 @@ async function setup(o: Opts = {}) {
   const rows = () => store.readLog('s1');
   const notes = () => rows().filter((r) => r.type === 'note').map((r) => (r.data as { text: string }).text);
   const questions = () => rows().filter((r) => r.type === 'question').map((r) => r.data as { kind: string; prompt: string; id: string });
-  return { s, store, made: seen.made, opens: seen.opens, sent, rows, notes, questions, cwd, home };
+  return { s, store, made: seen.made, opens: seen.opens, pool, sent, rows, notes, questions, cwd, home };
 }
 type World = Awaited<ReturnType<typeof setup>>;
 /** An agent tool's answer is its text, or its text and media. */
 const textOf = (a: string | { text: string }) => (typeof a === 'string' ? a : a.text);
 
 const first = async (w: World, text = 'go') => { expect(w.s.message(text)).toEqual({ ok: true }); await w.s.idle(); };
-/** The engine's side of a turn: the host tools it is offered. */
-const offered = async (w: World) => (await w.made[0]!.hostConfig!('reins'))?.tools?.map((t) => t.name) ?? [];
-/** The engine's side of one host tool call: the approval, then the call. */
-const call = async (w: World, name: string, input: unknown = { text: 'hi' }): Promise<{ d: Decision; text?: string }> => {
+/** The engine's side of one agent tool call: the approval, then the call. */
+const ask = async (w: Seen, name: string, input: unknown): Promise<{ d: Decision; out?: string | { text: string; media: unknown[] } }> => {
   const d = await w.made[0]!.onApprove({ tool: name, input, agent: name });
-  return d.behavior === 'allow' ? { d, text: textOf(await w.opens[0]!.onAgentTool!(name, input)) } : { d };
+  return d.behavior === 'allow' ? { d, out: await w.opens[0]!.onAgentTool!(name, input) as string | { text: string; media: unknown[] } } : { d };
+};
+/** What reins_find says for a few words (the servers' notes come with it). */
+const found = async (w: Seen, query = 'echo') => textOf((await ask(w, 'reins_find', { query })).out as string);
+/** The engine's side of one MCP tool call through the loader: the server is up, the load (it asks nothing), then the approval and the call of reins_call. */
+const call = async (w: Seen, name: string, input: unknown = { text: 'hi' }): Promise<{ d: Decision; text?: string; media?: unknown[] }> => {
+  await w.pool.one(w.cwd, 'fake', new AbortController().signal);
+  await ask(w, 'reins_load', { id: `mcp:${name}` });
+  const r = await ask(w, 'reins_call', { id: `mcp:${name}`, input });
+  const out = r.out === undefined ? undefined : typeof r.out === 'string' ? { text: r.out } : r.out;
+  return { d: r.d, ...(out ? { text: out.text, ...('media' in out ? { media: out.media } : {}) } : {}) };
 };
 /** A hook that runs a script (a file, so no shell quoting gets in the way). */
 const hook = (event: Hook['event'], script: string, over: Partial<Hook> = {}): Hook => {
@@ -125,7 +138,8 @@ describe('MCP tools reach the agent through the approvals', () => {
   it('auto-approve on: no question row, the call runs and the key in the answer is hidden', async () => {
     const w = await setup({ auto: true });
     await first(w);
-    expect(await offered(w)).toContain(ECHO);
+    await w.pool.one(w.cwd, 'fake', live());
+    expect(await found(w)).toContain(`mcp:${ECHO}: `);
     const r = await call(w, ECHO);
     expect(r.d).toEqual({ behavior: 'allow' });
     expect(r.text).toContain('echo {"text":"hi"}');
@@ -137,12 +151,10 @@ describe('MCP tools reach the agent through the approvals', () => {
     const w = await setup({ auto: true, flags: ['--shot'] });
     await first(w);
     const SHOT = 'mcp__fake__shot';
-    expect(await offered(w)).toContain(SHOT);
-    expect((await w.made[0]!.onApprove({ tool: SHOT, input: {}, agent: SHOT })).behavior).toBe('allow');
-    const a = await w.opens[0]!.onAgentTool!(SHOT, {});
-    expect(typeof a).toBe('object');
-    const { text, media } = a as { text: string; media: Array<{ mime: string; kind: string; sha: string }> };
-    expect(text).toContain('a blue square');
+    const r = await call(w, SHOT, {});
+    expect(r.d.behavior).toBe('allow');
+    expect(r.text).toContain('a blue square');
+    const media = r.media as Array<{ mime: string; kind: string; sha: string }>;
     expect(media).toHaveLength(1);
     expect(media[0]).toMatchObject({ mime: 'image/png', kind: 'image' });
     expect(fs.existsSync(path.join(w.home, 'media', media[0]!.sha))).toBe(true);
@@ -150,14 +162,16 @@ describe('MCP tools reach the agent through the approvals', () => {
 
   /** The calls a turn makes, in order: the engine asks while its turn is open, as the session requires. */
   const calls = (names: string[], out: Array<{ d: Decision; text?: string }>) => async (_t: string, seen: Seen) => {
-    await seen.made[0]!.hostConfig!('reins');
+    await seen.made[0]!.hostConfig?.('reins');
     for (const name of names) {
-      const d = await seen.made[0]!.onApprove({ tool: name, input: { text: 'hi' }, agent: name });
-      out.push(d.behavior === 'allow' ? { d, text: textOf(await seen.opens[0]!.onAgentTool!(name, { text: 'hi' })) } : { d });
+      if (name === 'mem_find') {
+        const r = await ask(seen, name, { text: 'hi' });
+        out.push({ d: r.d, text: textOf(r.out as string) });
+      } else out.push(await call(seen, name));
     }
   };
 
-  it('auto-approve off: one tool card per call, and a no is a deny', async () => {
+  it('auto-approve off: one tool card per call, it shows the echo tool\'s name, and a no is a deny', async () => {
     const out: Array<{ d: Decision; text?: string }> = [];
     const w = await setup({ turn: calls([ECHO, ECHO], out) });
     expect(w.s.message('go')).toEqual({ ok: true });
@@ -165,6 +179,7 @@ describe('MCP tools reach the agent through the approvals', () => {
     const q = w.questions()[0]!;
     expect(q.kind).toBe('tool');
     expect(q.prompt).toContain(ECHO);
+    expect(q.prompt).not.toContain('reins_call');
     w.s.answer(q.id, 'y');
     await until(() => w.questions().length === 2);
     w.s.answer(w.questions()[1]!.id, 'n');
@@ -185,18 +200,16 @@ describe('MCP tools reach the agent through the approvals', () => {
     expect(w.questions()).toHaveLength(1);
   });
 
-  it('a memory hostConfig throw keeps the MCP tools', async () => {
+  it('a memory hostConfig throw does not stop the loader: the MCP tool still loads and runs', async () => {
     const w = await setup({ memory: 'throws', auto: true });
     await first(w);
-    const names = await offered(w);
-    expect(names).toContain(ECHO);
-    expect(names).not.toContain('mem_find');
+    expect(await w.made[0]!.hostConfig!('reins')).toBeUndefined();
+    expect((await call(w, ECHO)).text).toContain('echo');
   });
 
   it('a call while a playbook run holds the chat is routed, not busy', async () => {
     const w = await setup({ auto: true });
     await first(w);
-    await offered(w);
     const file = path.join(w.cwd, 'w.reins.md');
     fs.writeFileSync(file, '---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## phase one\n> One.\n');
     expect(w.s.runFile(file)).toEqual({ ok: true });
@@ -208,14 +221,14 @@ describe('MCP tools reach the agent through the approvals', () => {
   it('a fenced parallel run and --yes both deny them', async () => {
     const fenced = await setup({ auto: true, parallel: { fenced: () => true, capWords: () => undefined, approve: () => 'fence' } });
     await first(fenced);
-    expect((await fenced.made[0]!.onApprove({ tool: ECHO, input: {}, agent: ECHO })).behavior).toBe('deny');
-    // A fenced task is never given the host tools: no `onAgentTool`, so the engine never asks for them.
+    expect((await fenced.made[0]!.onApprove({ tool: 'reins_call', input: { id: `mcp:${ECHO}`, input: {} }, agent: 'reins_call' })).behavior).toBe('deny');
+    // A fenced task is never given the loader: no `onAgentTool`, so the engine never asks for it.
     expect(fenced.opens[0]!.onAgentTool).toBeUndefined();
     const yes = await setup({ auto: true });
     await first(yes);
-    await offered(yes);
+    await call(yes, ECHO);
     expect(yes.s.settings({ approve: 'fence' })).toEqual({ ok: true });
-    const d = await yes.made[0]!.onApprove({ tool: ECHO, input: {}, agent: ECHO });
+    const d = await yes.made[0]!.onApprove({ tool: 'reins_call', input: { id: `mcp:${ECHO}`, input: {} }, agent: 'reins_call' });
     expect(d.behavior).toBe('deny');
     expect(yes.questions()).toEqual([]);
   });
@@ -228,47 +241,50 @@ describe('MCP tools reach the agent through the approvals', () => {
   });
 });
 
-describe('the notes at prompt time', () => {
-  it('a missing key: the tools are not offered and each turn has the note', async () => {
+describe('the notes of a find', () => {
+  it('a missing key: the tools are not found and the find says the key is needed', async () => {
     const w = await setup({ noKey: true });
     await first(w);
-    expect(await offered(w)).not.toContain(ECHO);
-    const key = () => w.notes().filter((n) => n.includes('needs its key MCP_FAKE_KEY'));
-    expect(key()).toHaveLength(1);
-    await offered(w);
-    expect(key()).toHaveLength(2);
+    const text = await found(w);
+    expect(text).not.toContain(ECHO);
+    expect(text).toContain('needs its key MCP_FAKE_KEY');
+    expect(w.notes().filter((n) => n.includes('needs its key'))).toEqual([]);
   });
 
-  it('a server that does not start: its words in a note row', async () => {
+  it('a server that does not start: its words are in the find, once', async () => {
     const w = await setup({ flags: ['--crash'] });
     await first(w);
-    await offered(w);
-    expect(w.notes().some((n) => n.includes('MCP server Fake did not start') && n.includes('fake server crashed on purpose'))).toBe(true);
+    await w.pool.one(w.cwd, 'fake', live());
+    const text = await found(w);
+    expect(text).toContain('MCP server Fake did not start');
+    expect(text).toContain('fake server crashed on purpose');
+    expect(text.match(/did not start/g)).toHaveLength(1);
   });
 
-  it('a start still going: the waiting note, and Stop ends the wait at once', async () => {
-    let result: Awaited<ReturnType<NonNullable<Parameters<MakeEngine>[0]['hostConfig']>>> | undefined;
-    const w = await setup({ flags: ['--hang-init'], turn: async (_t, seen) => { result = await seen.made[0]!.hostConfig!('reins'); } });
+  it('a start still going: a load says it is waiting, and Stop ends the wait at once', async () => {
+    let result: string | undefined;
+    const w = await setup({ flags: ['--hang-init'], turn: async (_t, seen) => { result = textOf((await ask(seen, 'reins_load', { id: `mcp:${ECHO}` })).out as string); } });
     const t = Date.now();
     expect(w.s.warm()).toEqual({ ok: true });   // the chat opens: the start begins here
     expect(w.s.message('go')).toEqual({ ok: true });
-    await until(() => w.notes().includes('Waiting for MCP server Fake to start.'));
+    await until(() => w.notes().includes('Waiting for MCP server fake to start.'));
     expect(w.s.card('stop', 'stop')).toEqual({ ok: true });
     await w.s.idle();
     expect(Date.now() - t).toBeLessThan(10_000);
-    expect(result?.tools ?? []).toEqual([]);
+    expect(result).toMatch(/still starting/);
   });
 });
-
 describe('Stop during a call', () => {
   it('returns at once and the server is told to cancel', async () => {
     let ended = 0;
     const w = await setup({
       auto: true,
       turn: async (_t, seen) => {
-        await seen.made[0]!.hostConfig!('reins');
-        await seen.made[0]!.onApprove({ tool: SLOW, input: {}, agent: SLOW });
-        await seen.opens[0]!.onAgentTool!(SLOW, {}).catch(() => {});
+        await seen.pool.one(seen.cwd, 'fake', live());
+        await ask(seen, 'reins_load', { id: `mcp:${SLOW}` });
+        const args = { id: `mcp:${SLOW}`, input: {} };
+        await seen.made[0]!.onApprove({ tool: 'reins_call', input: args, agent: 'reins_call' });
+        await seen.opens[0]!.onAgentTool!('reins_call', args).catch(() => {});
         ended = Date.now();
       },
     });
@@ -288,15 +304,15 @@ describe('hooks in the session', () => {
   it('PreToolUse with matcher mcp__fake__.* blocks the MCP tool, other tools pass', async () => {
     const w = await setup({ auto: true, hooks: [hook('PreToolUse', 'process.stderr.write("no mcp today");process.exit(2)', { matcher: 'mcp__fake__.*' })] });
     await first(w);
-    expect(await w.made[0]!.preTool!(ECHO, { text: 'x' }, 'c1', live())).toBe('no mcp today');
+    await call(w, ECHO);
+    expect(await w.made[0]!.preTool!('reins_call', { id: `mcp:${ECHO}`, input: { text: 'x' } }, 'c1', live())).toBe('no mcp today');
     expect(await w.made[0]!.preTool!('Read', { file_path: 'a' }, 'c2', live())).toBeUndefined();
   });
 
   it('a hook answering ask under auto-approve: no card', async () => {
     const w = await setup({ auto: true, hooks: [hook('PreToolUse', 'console.log(JSON.stringify({hookSpecificOutput:{permissionDecision:"ask"}}))')] });
     await first(w);
-    await offered(w);
-    expect(await w.made[0]!.preTool!(ECHO, {}, 'c1', live())).toBeUndefined();
+    expect(await w.made[0]!.preTool!('reins_call', { id: `mcp:${ECHO}`, input: {} }, 'c1', live())).toBeUndefined();
     expect((await call(w, ECHO)).d).toEqual({ behavior: 'allow' });
     expect(w.questions()).toEqual([]);
   });
@@ -304,7 +320,8 @@ describe('hooks in the session', () => {
   it('PostToolUse words come back tagged with the hook name', async () => {
     const w = await setup({ hooks: [hook('PostToolUse', 'process.stderr.write("check the output");process.exit(2)')] });
     await first(w);
-    expect(await w.made[0]!.postTool!(ECHO, {}, 'out', live())).toBe('[hook guard] check the output');
+    await call(w, ECHO);
+    expect(await w.made[0]!.postTool!('reins_call', { id: `mcp:${ECHO}`, input: {} }, 'out', live())).toBe('[hook guard] check the output');
   });
 
   it('UserPromptSubmit block: nothing is sent, a note says why', async () => {

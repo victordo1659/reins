@@ -1,4 +1,6 @@
 // W6 C2: the automatic memory lane (job notes) through HTTP. Real git, the real loop against the fake Messages server, the fake memory backend.
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LogRow, Store } from '../src/store.js';
@@ -63,6 +65,10 @@ describe('the automatic memory wiring', { timeout: 90_000 }, () => {
     expect(w.rows('auto')).toHaveLength(0);
     expect(w.rows('auto_spent')).toHaveLength(0);
     expect(w.fake.requests).toHaveLength(2);
+  });
+  it('the real host (serve.ts) starts no job-note lane: no "Job finished" note after a chat', () => {
+    const src = fs.readFileSync(fileURLToPath(new URL('../src/serve.ts', import.meta.url)), 'utf8');
+    expect(src).not.toMatch(/autoMemory/);
   });
   it('GET /api/memory/auto is 404, on or off', async () => {
     const w = await world({ auto: true });

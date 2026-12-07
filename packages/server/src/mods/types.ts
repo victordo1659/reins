@@ -1,4 +1,4 @@
-import type { Accepts, CardType, CondType, Decision, EngineEvent, NodeType, ToolRequest, checkMode, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
+import type { Accepts, CardType, CondType, Decision, EngineEvent, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
 import type { ModelRequest, WireEvent } from '../loop/types.js';
 import type { KeyStatus } from '../secrets.js';
 import type { Registry } from './registry.js';
@@ -49,7 +49,7 @@ export interface EngineHost {
    */
   redactStream?: () => { push(text: string): string; end(): string };
   /** The API agent loop's settings, read on every turn (a getter works). None: the defaults. */
-  settings?: { maxCallsPerTurn: number };
+  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean };
   /** Whether the provider's key is set, missing, or not needed. Never the key. None: the loop does not check before a request. */
   key?(p: ProviderManifest): KeyStatus;
   /** The wire calls this for every chunk it receives (`parseSse`'s third argument): the loop's stall timer. The loop sets it per call. */
@@ -243,7 +243,7 @@ export interface ModApi {
   /** Memory mods: the backend factory. Kept under the mod's id. */
   registerMemory(f: MemoryFactory): () => void;
   /** Exactly these three, frozen. It grows only by a reviewed edit; never `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. */
-  core: { checkMode: typeof checkMode; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
+  core: { checkMode: typeof checkMode; checkSkills: typeof checkSkills; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
 }
 
 /** What a mod says it brings. The api refuses anything not listed here. Each list is names. */
@@ -324,6 +324,8 @@ export interface ProviderManifest extends Manifest {
   instructions?: string[];
   /** Where the model's reasoning text comes in the stream, and whether it is sent back on later assistant messages. */
   reasoning?: { field?: string; echo?: boolean };
+  /** True only where the API was probed to accept a tool loop whose older thinking blocks are gone: mid-turn clearing may then drop them. */
+  dropOldThinking?: boolean;
   /** Deep-merged into every request body, under each model's `body` and the chosen effort's `body`. */
   body?: Record<string, unknown>;
   usage?: { streamOptions?: boolean };

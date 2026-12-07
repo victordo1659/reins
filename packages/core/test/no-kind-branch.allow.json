@@ -2,11 +2,14 @@
   "approve": {
     "reason": "the answer word 'approve' to a gate question, and the permission decision values of the CLI hooks. Not the approve condition.",
     "files": {
+      "packages/app/src/ParallelGroup.tsx": [
+        "{g.run.approve === 'fence' && <p className=\"approve\">auto-approve: fence</p>}"
+      ],
       "packages/app/src/parallel.ts": [
         "id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: Array<{ name: string; sessionId: string }>;"
       ],
-      "packages/app/src/ParallelGroup.tsx": [
-        "{g.run.approve === 'fence' && <p className=\"approve\">auto-approve: fence</p>}"
+      "packages/server/src/cli/ask.ts": [
+        "const set = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/settings`, { ...(cap !== undefined ? { capUsd: cap } : {}), ...(c.flags.yes === true ? { approve: 'fence' } : {}) });"
       ],
       "packages/server/src/drive.ts": [
         "| { t: 'approve' }",
@@ -15,6 +18,14 @@
       ],
       "packages/server/src/loop/engine.ts": [
         "emit({ type: 'hook', event: 'approve', tool: c.name, decision: d.behavior, ...(d.message ? { reason: redAll(d.message) } : {}) });"
+      ],
+      "packages/server/src/parallel-plain.ts": [
+        "title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;",
+        "...(o.fence ? { approve: 'fence' as const } : {}),",
+        "approve: 'fence',"
+      ],
+      "packages/server/src/parallel-wave.ts": [
+        "if (p?.t === 'approve') return step(t.name, async () => { sendDirection(run, t, sid, f.direction ?? '', d); });"
       ],
       "packages/server/src/parallel.ts": [
         "approve: (id) => runOfSession(store, id)?.approve,",
@@ -31,26 +42,17 @@
       ],
       "packages/server/src/server.ts": [
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
-        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown;"
+        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown;"
+      ],
+      "packages/server/src/session.ts": [
+        "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {",
+        "approve: (r: ToolRequest) => Promise<Decision>;",
+        "approve: async (r) => (allowed(r.agent ?? r.tool) ? { behavior: 'allow' } : { behavior: 'deny', message: no(r.agent ?? r.tool) }),"
       ],
       "packages/server/src/store.ts": [
         "export interface ParallelRow { id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: ParallelTask[]; phase?: ParallelPhase; job?: ParallelJob }",
         "id: r.id, title: r.title, ...(r.cap_usd != null ? { capUsd: r.cap_usd } : {}), ...(r.approve === 'fence' ? { approve: 'fence' as const } : {}), createdAt: r.created_at, tasks,",
         "if (!(db.prepare('pragma table_info(parallel_runs)').all() as Array<{ name: string }>).some((c) => c.name === 'approve')) {"
-      ],
-      "packages/server/src/parallel-wave.ts": [
-        "if (p?.t === 'approve') return step(t.name, async () => { sendDirection(run, t, sid, f.direction ?? '', d); });"
-      ],
-      "packages/server/src/session.ts": [
-        "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {"
-      ],
-      "packages/server/src/cli/ask.ts": [
-        "const set = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/settings`, { ...(cap !== undefined ? { capUsd: cap } : {}), ...(c.flags.yes === true ? { approve: 'fence' } : {}) });"
-      ],
-      "packages/server/src/parallel-plain.ts": [
-        "title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;",
-        "...(o.fence ? { approve: 'fence' as const } : {}),",
-        "approve: 'fence',"
       ]
     }
   },
@@ -111,13 +113,20 @@
   "diff": {
     "reason": "`git diff` argument. Not the diff condition.",
     "files": {
-      "packages/app/src/api.ts": [
-        "export const readDiff = (id: string, file: string) => get<{ diff: string; truncated?: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}`);"
-      ],
       "packages/app/src/ChangesView.tsx": [
         "const [diff, setDiff] = useState<{ diff: string; truncated?: true }>();",
         "readDiff(sess.id, cur.path).then((r) => on && setDiff(r)).catch(() => on && setDiff({ diff: '' }));",
         "<pre className=\"diff\">{diffLines(diff.diff).map((l, i) => <div key={i} className={`dl ${l.cls}`}>{l.text || ' '}</div>)}{diff.truncated && <div className=\"dl hunk\">Diff cut short.</div>}</pre>"
+      ],
+      "packages/app/src/SkillLine.tsx": [
+        "const [show, setShow] = useState<'open' | 'diff'>();",
+        "const view = async (to: 'open' | 'diff') => {",
+        "<button onClick={() => void view('diff')} aria-pressed={show === 'diff'}>See changes</button>",
+        "{show === 'diff' && c && (() => {",
+        "return text ? <pre className=\"diff\">{diffLines(text).map((l, i) => <div key={i} className={`dl ${l.cls}`}>{l.text || ' '}</div>)}</pre> : <p className=\"hint\">No changes.</p>;"
+      ],
+      "packages/app/src/api.ts": [
+        "export const readDiff = (id: string, file: string) => get<{ diff: string; truncated?: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}`);"
       ],
       "packages/server/src/approve-fence.ts": [
         "{ words: ['git', 'diff'], paths: true, flags: ['--stat'] },"
@@ -133,12 +142,12 @@
         "const r = await run(cwd, ['diff', '--no-index', '--no-ext-diff', '--no-textconv', '--', '/dev/null', file], env, o.maxBuffer ?? MAX);",
         "return { diff: r.out, ...(r.cut ? { truncated: true as const } : {}) };"
       ],
+      "packages/server/src/parallel-fix.ts": [
+        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number }): string {"
+      ],
       "packages/server/src/parallel-run.ts": [
         "const files = lines(await git(task.dir, ['diff', '--cached', '--name-only'], d));",
         "const files = lines(await git(repo, ['diff', '--name-only', '--diff-filter=U'], d, { noSignal: true }));"
-      ],
-      "packages/server/src/parallel-fix.ts": [
-        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number }): string {"
       ],
       "packages/server/src/parallel-wave.ts": [
         "const diff = await git(t.dir, ['diff', `${job.runBranch!.branch}...${t.branch}`], d, { maxBuffer: 16 * 1024 * 1024 });",
@@ -778,11 +787,94 @@
       ]
     }
   },
+  "playbook": {
+    "reason": "M8: the field of a parallel run task that holds the path of its playbook file (a data field of the run row and the tasks file), not a lookup of the playbook block kind. W26: the loader's item kind for saved playbooks and templates, not the playbook block. W31: the playbook action of the reins_skill tool, not the playbook block",
+    "files": {
+      "packages/app/src/agents.ts": [
+        "name: string; project: string; branch?: string; playbook?: string; state: AgentState;",
+        "function rowOf(s: Sess, f: { role: 'session' | 'task'; name: string; runGroup?: string; branch?: string; playbook?: string }, branches: Record<string, string>): AgentRow[] {",
+        "if (s) out.push(...rowOf(s, { role: 'task', name: t.name, runGroup: run.id, ...(job ? { branch: job.branch, playbook: job.playbook } : {}) }, branches));"
+      ],
+      "packages/app/src/parallel.ts": [
+        "tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;"
+      ],
+      "packages/server/src/agent-tools.ts": [
+        "action: { type: 'string', enum: ['create', 'patch', 'file', 'playbook'] },"
+      ],
+      "packages/server/src/finder.ts": [
+        "kind: 'playbook', label: ['playbook', 'playbooks'],"
+      ],
+      "packages/server/src/parallel-fix.ts": [
+        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number }): string {"
+      ],
+      "packages/server/src/parallel-run.ts": [
+        "export const RUN_BRANCH = { name: 'run branch', slug: '.run', playbook: '' };",
+        "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
+        "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.prompt === undefined ? {} : { prompt: t.prompt }), ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });"
+      ],
+      "packages/server/src/parallel-wave.ts": [
+        "const p = fx.plan(run, t, fx.redact(plannerWords({ task: t.name, playbook: tail(playbook), diff: tail(diff), output: cur.failures?.[t.name] ?? '', redirect, of: lim.redirects })), f?.planner);"
+      ],
+      "packages/server/src/parallel.ts": [
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }",
+        "tasks.push({ name, slug: s, playbook: byPrompt ? '' : playbook as string, ...(byPrompt ? { prompt: prompt as string } : {}), ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });"
+      ],
+      "packages/server/src/session.ts": [
+        "return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));"
+      ],
+      "packages/server/src/skill-save.ts": [
+        "playbook: ['name', 'description', 'text', 'files'],",
+        "if (action === 'playbook') {"
+      ],
+      "packages/server/src/skill-undo.ts": [
+        "const whole = row.action === 'create' || row.action === 'playbook';"
+      ],
+      "packages/server/src/skills.ts": [
+        "playbook?: string;"
+      ],
+      "packages/server/src/store.ts": [
+        "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }"
+      ]
+    }
+  },
   "repeat": {
     "reason": "a `repeat` count inside the workflow's `drift:` key. Not the repeat block.",
     "files": {
       "packages/core/src/model.ts": [
         "drift?: { repeat?: number; stagnation?: number };"
+      ]
+    }
+  },
+  "review": {
+    "reason": "the background review of a chat for skills and memory (review.ts, the session's review run, the review route and setting, reins ask's review phase). Not the review block.",
+    "files": {
+      "packages/app/src/rows/note.tsx": [
+        "const d = row.data as { text: string; review?: boolean };",
+        "if (s?.by === 'review') return null;   // the review's own line shows it"
+      ],
+      "packages/app/src/skillSaves.ts": [
+        "export function coveredBy(rows: LogRow[], review: LogRow): LogRow[] {",
+        "const isReview = (r: LogRow) => r.type === 'note' && (r.data as { review?: unknown } | null)?.review === true;",
+        "return rows.filter((r) => r.seq > from && r.seq < review.seq && skillNote(r)?.by === 'review');"
+      ],
+      "packages/server/src/cli/ask.ts": [
+        "let phase: 'job' | 'review' | 'release' = 'job';",
+        "if (phase === 'review') { leave(code); return; }   // the review is skipped: the answer is already given",
+        "phase = 'review';"
+      ],
+      "packages/server/src/server.ts": [
+        "review: async (s, b) => {"
+      ],
+      "packages/server/src/session.ts": [
+        "if (reviewOff || reviewing || run || closed || stopping || !deps.agentTools || deps.parallel?.fenced(id) || !readSetting(store, 'review')) return undefined;",
+        "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {",
+        "if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }",
+        "log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, knowl: stored });",
+        "if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;",
+        "function callSkill(args: unknown, by?: 'review'): string {"
+      ],
+      "packages/server/src/settings.ts": [
+        "review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },"
       ]
     }
   },
@@ -1138,37 +1230,6 @@
       ],
       "packages/core/src/viewShape.ts": [
         "const COLOURS: Record<KindView['colour'], 1> = { soft: 1, hard: 1, gate: 1, loop: 1, verify: 1, hand: 1, mem: 1, mine: 1 };"
-      ]
-    }
-  },
-  "playbook": {
-    "reason": "M8: the field of a parallel run task that holds the path of its playbook file (a data field of the run row and the tasks file), not a lookup of the playbook block kind",
-    "files": {
-      "packages/app/src/agents.ts": [
-        "name: string; project: string; branch?: string; playbook?: string; state: AgentState;",
-        "function rowOf(s: Sess, f: { role: 'session' | 'task'; name: string; runGroup?: string; branch?: string; playbook?: string }, branches: Record<string, string>): AgentRow[] {",
-        "if (s) out.push(...rowOf(s, { role: 'task', name: t.name, runGroup: run.id, ...(job ? { branch: job.branch, playbook: job.playbook } : {}) }, branches));"
-      ],
-      "packages/app/src/parallel.ts": [
-        "tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;"
-      ],
-      "packages/server/src/parallel-run.ts": [
-        "export const RUN_BRANCH = { name: 'run branch', slug: '.run', playbook: '' };",
-        "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
-        "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.prompt === undefined ? {} : { prompt: t.prompt }), ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });"
-      ],
-      "packages/server/src/parallel-fix.ts": [
-        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number }): string {"
-      ],
-      "packages/server/src/parallel-wave.ts": [
-        "const p = fx.plan(run, t, fx.redact(plannerWords({ task: t.name, playbook: tail(playbook), diff: tail(diff), output: cur.failures?.[t.name] ?? '', redirect, of: lim.redirects })), f?.planner);"
-      ],
-      "packages/server/src/parallel.ts": [
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }",
-        "tasks.push({ name, slug: s, playbook: byPrompt ? '' : playbook as string, ...(byPrompt ? { prompt: prompt as string } : {}), ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });"
-      ],
-      "packages/server/src/store.ts": [
-        "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }"
       ]
     }
   }

@@ -6,6 +6,7 @@ import { editStep, removeLinks } from './canvas.js';
 import { applyField, applyLinkMax, budgetCount, BUDGET_HINT, fieldValue, MODES, type BudgetKey } from './panelEdit.js';
 import { Dropdown, type DropOption } from './Dropdown.js';
 import { OptionPicker } from './OptionPicker.js';
+import { SkillChips } from './SkillChips.js';
 import type { PickOption } from './usage.js';
 
 // The same rule as usdText in packages/core/src/format/print.ts (the app imports only core's types): two decimals when that loses nothing.
@@ -91,21 +92,25 @@ export const pickFor = (f: Field, p: { models: Models; efforts: Models; sessionM
 };
 
 // One panel field; a value applyField refuses is said in words under it (the file is left as it was).
-export function PanelField({ f, step, ids, models, efforts, sessionModel, sessionEffort, rev, onCommit }: {
+export function PanelField({ f, step, ids, models, efforts, sessionModel, sessionEffort, rev, onCommit, cwd }: {
   f: Field; step: Step; ids: string[]; models: Models; efforts: Models; sessionModel?: SessionModel; sessionEffort?: SessionModel; rev: unknown; onCommit: (v: string) => void;
+  /** The folder whose installed skills the `skills` field suggests. */
+  cwd?: string;
 }) {
   const [bad, setBad] = useState('');
   const Input = INPUTS[f.input];
   const alertId = `${step.id}-${f.key}-bad`;
   const pick = pickFor(f, { models, efforts, sessionModel, sessionEffort });
+  const commit = (v: string) => {
+    const ok = applyField(structuredClone(step), f.key, v);
+    setBad(ok ? '' : f.error ?? '');
+    if (ok) onCommit(v);
+  };
   return (
     <>
-      <Input label={f.label} value={fieldValue(step, f.key)} ids={ids} models={pick.options} rev={rev} blank={pick.blank} other={pick.other} alert={bad ? alertId : undefined}
-        commit={(v) => {
-          const ok = applyField(structuredClone(step), f.key, v);
-          setBad(ok ? '' : f.error ?? '');
-          if (ok) onCommit(v);
-        }} />
+      {f.key === 'skills'
+        ? <SkillChips label={f.label} value={fieldValue(step, f.key)} {...(cwd ? { cwd } : {})} commit={commit} {...(bad ? { alert: alertId } : {})} />
+        : <Input label={f.label} value={fieldValue(step, f.key)} ids={ids} models={pick.options} rev={rev} blank={pick.blank} other={pick.other} alert={bad ? alertId : undefined} commit={commit} />}
       {bad && <div id={alertId} className="bad" role="alert">{bad}</div>}
     </>
   );

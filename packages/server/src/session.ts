@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  Run, parseWorkflow, receipt, showText, validate,
-  type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type Policy,
+  Run, handbackText, parseWorkflow, receipt, showText, validate,
+  type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type Policy,
   type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
@@ -24,12 +24,17 @@ import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
 import {
-  AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, NAME_TAKEN_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, costLine, findPlaybooks, notSavedWords, playbookFile, playbookFor, playbookLookup, playbooksLine, saveCheck, skillListWords, skillsLine, unknownSkillWords, usableSkills, type Playbook,
+  AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
+  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookFor, playbookLookup, usableSkills, type Playbook,
 } from './agent-tools.js';
-import { readSkill, type Skill } from './skills.js';
+import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
+import { TOOLS } from './loop/tools.js';
+import { homeSkillDir, readSkill, type Skill } from './skills.js';
+import { saveSkill } from './skill-save.js';
+import { shaOf } from './skill-undo.js';
+import { KNOWL_TOOLS, NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, transcript } from './review.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
-import type { createMcpPool } from './mcp/pool.js';
+import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
 import type { EngineHost, HostConfig } from './mods/types.js';
 import type { AutoLane } from './growth-types.js';
@@ -56,7 +61,7 @@ export type MakeEngine = (o: {
   onApprove: (r: ToolRequest) => Promise<Decision>;
   onLive: (e: EngineEvent) => void;
   /** The API agent loop's settings, read live (a getter); none = the defaults. */
-  settings?: { maxCallsPerTurn: number };
+  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean };
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
@@ -64,6 +69,14 @@ export type MakeEngine = (o: {
   preTool?: NonNullable<EngineHost['preTool']>;
   postTool?: NonNullable<EngineHost['postTool']>;
 }) => Engine;
+/** What a background review's engine is given instead of a subagent's usual setup: only these tools, answered by `call`, and its own allow list. */
+interface ReviewKit {
+  specs: AgentToolSpec[];
+  call: (name: string, args: unknown) => Promise<string>;
+  approve: (r: ToolRequest) => Promise<Decision>;
+  preTool: NonNullable<EngineHost['preTool']>;
+  hostConfig?: (host: string) => Promise<HostConfig | undefined>;
+}
 /** The provider's view of a model, for a switch: whether its list has it, its label, and the cost estimate of switching to it at `used` tokens. */
 export type DescribeModel = (engine: string, model: string, used: number | undefined) =>
   { listed: boolean; label: string; estimate?: number | undefined; source?: 'table' | 'catalog' };
@@ -93,8 +106,8 @@ export interface SessionDeps {
   agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
   /** Memory (W3). None: no memory. */
   memory?: SessionMemory;
-  /** W24 MCP servers: the pool's members a chat uses (the server starts the pool, keys it and syncs it with the mods). `release(cwd)` is told when a chat closes (the server stops the folder's servers only when no chat is left in it). None: no MCP tools. */
-  mcp?: Pick<ReturnType<typeof createMcpPool>, 'open' | 'ready' | 'starting' | 'call' | 'release'>;
+  /** W24 MCP servers: the pool's members a chat uses (the server starts the pool, keys it and syncs it with the mods). `tools` and `one` are the loader's reads (W26: no turn waits for a server); `release(cwd)` is told when a chat closes (the server stops the folder's servers only when no chat is left in it). None: no MCP tools. */
+  mcp?: Pick<ReturnType<typeof createMcpPool>, 'open' | 'starting' | 'tools' | 'one' | 'call' | 'release'>;
   /** W24 hooks: the enabled, trusted hooks in order (mod `order`, then list order), read at each use so a reload counts. None: no hooks. */
   hooks?: () => Hook[];
   /** W6 automatic memory: told when a job ends; nothing awaits it. None: no automatic memory. */
@@ -115,7 +128,7 @@ export interface SessionDeps {
   toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
   /** W12: whether `provider`'s model (none: its default) has a price Reins can hold a limit with. None: not priced, so the chat limit is held between replies only. */
   priced?: (provider: string, name: string | undefined) => boolean;
-  /** W13: the agent's three tools (reins_parallel, reins_run_playbook, reins_save_playbook): what a chat needs of the server. None: the agent has no tools and no guidance. */
+  /** W13: the agent's tools (the loader, and through it reins_parallel, reins_run_playbook, reins_skill): what a chat needs of the server. None: the agent has no tools and no guidance. */
   agentTools?: {
     /** The git project `cwd` is in, or undefined (not a git project, or one Reins will not run in). */
     repoOf(cwd: string): Promise<string | undefined>;
@@ -130,10 +143,12 @@ export interface SessionDeps {
     templateText(id: string): { text: string; label: string; bundled: boolean } | { error: string };
     workflows(cwd: string): Array<Playbook & { path: string }>;
     writeWorkflow(cwd: string, file: string, text: string): { status: number; body: unknown };
-    /** W20: a draft of this chat's job as a playbook (the user's own Save path), for reins_suggest_playbook. None: the tool says it cannot. */
-    suggest?(cwd: string, sessionId: string, upTo: number, name?: string): Promise<{ id: string; title: string } | { error: string }>;
-    /** W23: every skill found for this folder (`findSkills`), read on each call. None: the chat has no skills, no skills line and no reins_skill. */
+    /** W23: every skill found for this folder (`findSkills`), read on each call. None: the chat has no skills for the loader to find. */
     skills?: AgentSkills;
+    /** W26: the labels of the MCP servers that are on. The counts line names servers, not tools: the tools are known only when the servers are up. */
+    mcpLabels(): string[];
+    /** W26: the enabled block mods, for the loader (what a playbook can use). */
+    blocks(): Array<{ id: string; label: string; description: string }>;
   };
   /** W17: the data-driven work rules for `provider`'s engine, or none. Passed to every open (chat, parallel task, subagent). */
   workRules?: (provider: string) => string | undefined;
@@ -271,9 +286,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // that is really left. The stored total moves only when the Run takes the cost: a restart in between finds the compaction in the conversation
   // file and not in the stored total, and the engine charges the difference to the next turn.
   let debit = 0;
+  // What the helpers of this turn spent (`callHelpers`): in `debit` as each lands, and written into the turn's `turn_ended` cost. Never in the engine's total.
+  let helpersCost = 0;
+  let helpersUnknown = false;
+  let helperSeq = 0;
   // Counts the engines opened: a reply after a compaction on a NEW engine already holds the compaction's cost (its base is the old stored total).
   let opened = 0;
   let memFresh = true;
+  // W27 (spec 3.1): the restore point of a plain message is taken in the background. The tool gate and a UserPromptSubmit hook wait for it; `jobDirty` says
+  // that something which may change the folder (a tool that is not a plain read, a hook, a playbook) ran in this job, so its after-point is taken.
+  let pointTake: Promise<unknown> | undefined;
+  let jobDirty = false;
+  const readOnlyTool = (n: string) => TOOLS.find((t) => t.name === n)?.class === 'read' || !!AGENT_TOOL_SPECS.find((t) => t.name === n)?.readOnly;
   // The first engine open of this chat said `startup` to the SessionStart hooks; every later one says `resume`.
   let engineStarted = false;
   const memTurns = new Set<AbortController>();
@@ -341,6 +365,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const hookRun = (event: HookCall['event'], o: Pick<HookCall, 'tool' | 'input' | 'output' | 'prompt' | 'source'> = {}, signal?: AbortSignal): Promise<HookAnswer & { stopped: boolean }> | undefined => {
     const list = deps.hooks?.().filter((h) => matches(h, event, o.tool));
     if (!list?.length) return undefined;
+    jobDirty = true;
     const ac = signal ? undefined : new AbortController();
     if (ac) memTurns.add(ac);
     const used = signal ?? ac!.signal;
@@ -350,8 +375,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
   /** What the engine calls at its tool checkpoints: a reason blocks the call (before) or is added to the result (after). */
   const hookMembers = (): Pick<Parameters<MakeEngine>[0], 'preTool' | 'postTool'> => (deps.hooks ? {
-    preTool: async (tool, input, _id, signal) => (await hookRun('PreToolUse', { tool, input }, signal))?.block,
-    postTool: async (tool, input, output, signal) => {
+    // A tool called through reins_call is the inner tool to a hook (the one unwrap), so a matcher like `mcp__x__.*` still fires.
+    preTool: async (outer, args, _id, signal) => {
+      const { name: tool, input } = innerOf(outer, args);
+      return (await hookRun('PreToolUse', { tool, input }, signal))?.block;
+    },
+    postTool: async (outer, args, output, signal) => {
+      const { name: tool, input } = innerOf(outer, args);
       const a = await hookRun('PostToolUse', { tool, input, output }, signal);
       const words = a?.block ?? a?.context;
       return words ? tag(a!.by ?? '', words) : undefined;
@@ -455,37 +485,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.model ? { model: cur.model } : {}),
       ...(cur.effort ? { effort: cur.effort } : {}),
       onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
-      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') deps.memory?.noteTool({ tool: e.tool, log: memLog }); },
+      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
-      ...(deps.memory || deps.mcp ? { hostConfig: hostTools } : {}),
+      ...(deps.memory ? { hostConfig: hostTools } : {}),
       ...hookMembers(),
     }));
   };
   // The backend tools the loop gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
   let hosted = new Set<string>();
-  // The MCP servers' tools of the same config: asked like any tool that acts (`agentApprove`), called through the pool (`callMcp`). Never filled from a name prefix.
-  let mcpTools = new Set<string>();
-  /** The tools the loop gets from the host at each turn: the memory backend's, then the MCP servers'. Each side has its own catch, so one that fails never drops the other. */
+  /** The tools the loop gets from the host at each turn: the memory backend's only (W26: an MCP tool is found with reins_find and called with reins_call). */
   async function hostTools(host: string): Promise<HostConfig | undefined> {
     let cfg: HostConfig | undefined;
-    if (deps.memory) {
-      try { cfg = await deps.memory.hostConfig(host, cwd); } catch { /* the memory side is down: the MCP tools still go */ }
-      hosted = new Set((cfg?.tools ?? []).map((t) => t.name));
-    }
-    let mcp: Awaited<ReturnType<NonNullable<SessionDeps['mcp']>['ready']>>['tools'] = [];
-    if (deps.mcp) {
-      try {
-        // A Stop ends this wait with the servers that are ready; the notes (a missing key, a failed start) go in the chat at each turn.
-        const found = await stoppable((signal) => {
-          for (const label of deps.mcp!.starting(cwd)) log('note', { text: `Waiting for MCP server ${label} to start.` }, runId);
-          return deps.mcp!.ready(cwd, signal);
-        });
-        for (const text of found.notes) log('note', { text }, runId);
-        mcp = found.tools;
-      } catch { /* the MCP side is down: the memory tools still go */ }
-      mcpTools = new Set(mcp.map((t) => t.name));
-    }
-    return mcp.length ? { ...cfg, tools: [...(cfg?.tools ?? []), ...mcp.map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema }))] } : cfg;
+    try { cfg = await deps.memory!.hostConfig(host, cwd); } catch { /* the memory side is down: the chat goes on without its tools */ }
+    hosted = new Set((cfg?.tools ?? []).map((t) => t.name));
+    return cfg;
   }
 
   function retire(s: EngineSession) {
@@ -727,16 +740,36 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const startAnswer = hookRun('SessionStart', { source: engineStarted ? 'resume' : 'startup' });
     engineStarted = true;
     const startText = startAnswer ? (await startAnswer).context : undefined;
-    const guidance = [tools ? [tools.guidance(store.getSession(id)!.engine), playbooksLine(tools.templates(), tools.workflows(cwd), chatLeft(), !!deps.safety?.check(cwd))].filter(Boolean).join('\n\n') : '', startText].filter(Boolean).join('\n\n');
+    const guidance = [tools?.guidance(store.getSession(id)!.engine), startText].filter(Boolean).join('\n\n');
     // The memory files (W14): a chat and a task read them once, here; a task never moves old preferences and has no tool.
     const files = deps.memoryFiles;
     const fenced = !!deps.parallel?.fenced(id);
     const moved = files && !fenced ? await files.move(cwd).catch(() => undefined) : undefined;
     const block = files?.block(cwd);
-    // The skills (W23): the line is taken once here, like the guidance; a user-only skill alone gives no line but still the tool (it loads by name).
-    const skills = tools?.skills ? usableSkills(tools.skills(cwd)) : [];
-    const skillLine = skillsLine(skills);
-    const agentSpecs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : t.name === 'reins_suggest_playbook' ? !!tools?.suggest : t.name === 'reins_skill' ? skills.length > 0 : !!tools));
+    // The chat's tools (W26): the loader and the memory tool go in the tool list; the rest are loadable (`reins_find`). The counts line says what is installed, once, here,
+    // in the slot the skills line had, so a memory save does not re-cache it and the tool list never changes.
+    const specs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : !!tools));
+    const agentSpecs = specs.filter((t) => FIXED_TOOLS.has(t.name));
+    loadable = specs.filter((t) => !FIXED_TOOLS.has(t.name));
+    offered = new Set(agentSpecs.map((t) => t.name));
+    const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpLabels() }) : '';
+    // Pins (W27): read here only, so the tool list and the start text are the same all chat. A spec joins the tool list, a text joins the counts slot; a pin that is not there now gets a note.
+    const pinSpecs: AgentToolSpec[] = [];
+    const pinTexts: string[] = [];
+    if (tools) {
+      const ctx = findCtx();
+      for (const pid of readSetting(store, 'loader.pinned')) {
+        const r = resolve(ctx, pid);
+        try {
+          if ('error' in r) throw new Refuse('');
+          const got = await pinOf(ctx, r.item);
+          loaded.add(r.item.id);
+          if ('spec' in got) { if (!agentSpecs.some((t) => t.name === got.spec.name)) pinSpecs.push(got.spec); } else pinTexts.push(got.text);
+        } catch (e) {
+          log('note', { text: e instanceof Refuse && e.message ? e.message : `Pinned ${pid} is not available now; find it with reins_find.` });
+        }
+      }
+    }
     // The work rules go to every open (a task needs them even without the agent tools); an engine with its own prompt ignores them.
     const workRules = deps.workRules?.(store.getSession(id)!.engine);
     if (moved) log('note', { text: moved });
@@ -745,16 +778,23 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       cwd, ...(sid ? { sessionId: sid } : {}),
       ...(guidance ? { guidance } : {}),
       ...(workRules ? { workRules } : {}),
-      ...(skillLine ? { skills: skillLine } : {}),
+      ...(counts || pinTexts.length ? { skills: [counts, ...pinTexts].filter(Boolean).join('\n\n') } : {}),
       ...(block?.text ? { memory: block.text } : {}),
-      // A chat's own tools: reins_memory only with the memory files, the other four only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
-      ...(tools || (!fenced && (files || deps.memory || deps.mcp)) ? { onAgentTool: agentCall } : {}),
-      ...(agentSpecs.length ? { agentTools: agentSpecs } : {}),
+      // A chat's own tools: reins_memory only with the memory files, the loader only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
+      ...(tools || (!fenced && (files || deps.memory)) ? { onAgentTool: agentCall } : {}),
+      ...(tools ? { known: (n: string) => knownItem(n) !== undefined, itemOf, onUnload: (ids: string[]) => ids.forEach((i) => loaded.delete(i)) } : {}),
+      ...(agentSpecs.length || pinSpecs.length ? { agentTools: [...agentSpecs, ...pinSpecs] } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
       policy: () => fence(run?.policy() ?? PLAIN),
+      // The first tool batch of a plain message waits for its restore point (none on a run or when the point is done); the note comes only when that wait passes 1 s.
+      beforeTools: async () => {
+        const t = pointTake;
+        if (!t) return;
+        const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }, runId), 1000);
+        await t.finally(() => clearTimeout(slow));
+      },
       pendingCards: () => (run ? run.takeCards() : takeQueue()),
-      ...(tools?.suggest ? { hostNotes: bigJobNote } : {}),
       // The run borrows this session, so its USD room is read here live; the chat limit's room joins it (the less of the two) while the chat holds the job.
       usdRoom: () => {
         const own = run?.usdRoom();
@@ -863,7 +903,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   // ponytail: the subagent runs on its block's model, else the session's; its guard refusals count in the receipt but not on its chip (run `refusal` rows are not in the session log, :43).
   /** A subagent's own engine (D): its model, its own hook server, and its text, reasoning and tools kept as engine rows with its `step` (never usage or cost: they measure the parent's context). */
-  async function openSubagent(o: SubagentOpen): Promise<SubagentOpened> {
+  async function openSubagent(o: SubagentOpen, kit?: ReviewKit): Promise<SubagentOpened> {
     await capCheck();
     const cur = store.getSession(id)!;
     // The step's `provider:model`, on its own provider; a provider that is gone, has no key or cannot take the step pauses the step with the words.
@@ -879,22 +919,26 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}),
       // A track's own requests are asked like the main run's.
       // Every question of this session belongs to its step (a track's key): it closes when this session's turn ends, not when another line's does.
-      onApprove: (x) => (o.asks ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(title, x, o.step)),
+      onApprove: (x) => (kit ? kit.approve(x) : o.asks ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(title, x, o.step)),
       // usage, cost, compacted and hook measure or note the parent's context, so they stay out; the rest is kept under the step
       onLive: (ev) => {
         if (KEPT.has(ev.type)) { const plain = plainOf(provider, ev); log('engine', { ...ev, step: o.step, ...plain }, runId); }
         if (ev.type === 'tool_call') deps.memory?.noteTool({ tool: ev.tool, ...(started !== undefined ? { agent: started } : {}), step: o.step, log: memLog });
       },
       beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
-      ...hookMembers(),
-      // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them.
-      ...(deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
+      // A review has its own allow list instead of the user's hooks.
+      ...(kit ? { preTool: kit.preTool } : hookMembers()),
+      // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them (a review with Knowl on gets the Knowl tools).
+      ...(kit?.hostConfig ? { hostConfig: kit.hostConfig } : deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process.
     const live = o.usdRoom !== undefined;
     const { maxUsd: _c, ...noCap } = rest;
-    const s = await e.open({ ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()) });
+    const s = await e.open({
+      ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()),
+      ...(kit ? { onAgentTool: kit.call, agentTools: kit.specs } : {}),
+    });
     try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
     let memFirst = true;
     const session: EngineSession = {
@@ -902,7 +946,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       async turn(text) {
         await capCheck(); // a track keeps this session across turns
         let sent = text;
-        if (deps.memory) {
+        if (deps.memory && !kit) {
           const m = await withMemory({ sessionId: id, cwd, owner: o.step, ...(started !== undefined ? { agent: started } : {}), ...(runId !== undefined ? { runId } : {}), step: o.step, ...(o.asks !== undefined ? { track: o.step } : {}), text, fresh: memFirst });
           memFirst = false;
           if (m === undefined) throw new Error('The session was stopped before the reply was sent.');
@@ -960,6 +1004,23 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   const compactCall = (s: EngineSession) => s.compact!();
   const givenPlaybooks = new Set<string>();
+  // A playbook's saved files are shown as a copy in the tmp dir (outside every Reins home and the project, so the shell does not refuse the path). One copy per playbook per chat, made when the files are first shown.
+  // The dir is private to this chat and user (mkdtemp makes it 0700 with a name nobody can guess or pre-create), made on the first copy and removed on close.
+  let workDir: string | undefined;
+  const workCopies = new Map<string, string[]>();
+  const withWork = (list: Array<Playbook & { path: string }>) => list.map((p) => !p.files?.length ? p : {
+    ...p,
+    get files() {
+      let c = workCopies.get(p.id);
+      if (!c) workCopies.set(p.id, c = (() => { try { return copyFilesTo(p.path, path.join(workDir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'reins-playbooks-')), p.id)); } catch { return []; } })());   // a failed copy shows no files, never a path the shell refuses
+      return c;
+    },
+  });
+  // The loader's memory of this chat (W26). ponytail: kept for the life of this session object, not rebuilt from the log; a reopen of the chat after a restart may mark, suggest or ask to load an item once more.
+  const loaded = new Set<string>();
+  const suggested = new Set<string>();
+  /** The message that starts this plain turn was written by Reins, not the user: no suggestions on it. */
+  let reinsWrote = false;
   /** The skills the user attached to the message that starts the next plain turn; taken by that turn (`turnWithAutoCompress`). */
   let attach: Skill[] = [];
 
@@ -1000,6 +1061,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     let sent = text;
     // UserPromptSubmit hooks (W24), a plain turn only (a run's step has its own prompt): a block or a Stop sends nothing; their text goes before the message, below.
     let hookText: string | undefined;
+    // A matching hook may change the folder: on a plain message it waits for the restore point first (hookRun starts the hook, so ask before calling it).
+    if (!run && pointTake && deps.hooks?.().some((h) => matches(h, 'UserPromptSubmit'))) await pointTake;
     const submitted = run ? undefined : hookRun('UserPromptSubmit', { prompt: text });
     if (submitted) {
       const h = await submitted;
@@ -1014,7 +1077,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (pre) memFresh = true;
       const fresh = memFresh;
       memFresh = false;
-      const m = await withMemory({ sessionId: id, cwd, owner: '', ...agentOf(mainAgent()), ...(runId !== undefined ? { runId } : {}), text, fresh });
+      // A recall that ran out of time sends the turn without it; the next turn asks for the standing tier again.
+      const m = await withMemory({ sessionId: id, cwd, owner: '', ...agentOf(mainAgent()), ...(runId !== undefined ? { runId } : {}), text, fresh, late: () => { memFresh = true; } });
       // A Stop during the memory wait: nothing is sent (as after a compaction, above).
       if (m === undefined) {
         notSent = true;
@@ -1023,11 +1087,23 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       sent = m;
     }
     // A saved playbook that fits the message comes with it, once per chat (plain chat only: a run has its own prompt).
-    const fit = !run && deps.agentTools && !deps.parallel?.fenced(id) ? playbookFor(text, deps.agentTools.workflows(cwd), givenPlaybooks) : undefined;
+    const plainTools = !run && deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
+    const fit = plainTools ? playbookFor(text, withWork(plainTools.workflows(cwd)), givenPlaybooks) : undefined;
     if (fit) {
       givenPlaybooks.add(fit.id);
       sent = `${fit.note}\n\n---\n\n${sent}`;
       log('note', { text: `Saved playbook ${fit.id} fits this message: its steps were sent with it.` }, runId);
+    }
+    // The installed items that fit the user's own words (W26), with the search of reins_find: a note in front of this message, never in the system block. Not for a message
+    // Reins wrote, and never for an item that is loaded, attached, given above or already suggested (the note stays in the history, so saying it again only costs tokens).
+    if (plainTools && !reinsWrote) {
+      const skip = new Set([...loaded, ...suggested, ...attach.map((k) => `skill:${k.name}`), ...[...givenPlaybooks].map((p) => `playbook:${p}`)]);
+      const hits = suggest(text, items(findCtx()), skip);
+      if (hits.length) {
+        for (const h of hits) suggested.add(h.id);
+        sent = `${hintOf(hits)}\n\n---\n\n${sent}`;
+        log('note', { text: suggestNote(hits) }, runId);
+      }
     }
     // The skills the user attached come with the message, at the same spot: each one's text, its folder and its file list.
     if (!run && attach.length) {
@@ -1171,6 +1247,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // A compression that was paid and failed (an empty summary): its spend is in the chat's figures. (A reply's is logged where it failed.)
       const paid = compact ? (e as { paid?: Paid } | null)?.paid : undefined;
       if (paid && (paid.cost !== undefined || paid.unknownCost)) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
+      // Helpers that were paid before the reply failed: their spend is in the chat's figures too.
+      if (helpersCost > 0 || helpersUnknown) log('turn_ended', { text: '', ...(helpersCost > 0 ? { cost: helpersCost } : {}), ...(helpersUnknown ? { unknown: true } : {}) });
+      helpersCost = 0; helpersUnknown = false;
       // The spend is in the log now: it is also the counted baseline, so the next call is charged only for itself.
       if (paid?.total !== undefined) store.putEngineTotal(lent.sessionId, paid.total, paid.totals);
       return false;
@@ -1179,10 +1258,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // A compression's text is the loop's own words ("Nothing to compress yet..."): the feed draws notes, not a turn's text.
     if (compact && res.text) log('note', { text: res.text });
     if (!notSent) {
-      log('turn_ended', { text: res.text, cost: res.cost, ...(res.unknownCost && res.cost !== undefined ? { unknown: true } : {}) });
+      // The helpers' spend joins the reply's, as a compaction's does; an unknown cost on either side stays unknown.
+      const cost = res.cost === undefined && helpersCost === 0 ? undefined : (res.cost ?? 0) + helpersCost;
+      const unknown = res.unknownCost === true || helpersUnknown;
+      helpersCost = 0; helpersUnknown = false;
+      log('turn_ended', { text: res.text, cost, ...(unknown && cost !== undefined ? { unknown: true } : {}) });
       void hookRun('Stop', {}, bgHooks.signal)?.catch(() => {});   // not awaited, and it cannot block (the owner's O1); a failure is a note row
     }
     turnOk = true;
+    if (!compact && !notSent && !reviewHold) reviewSoon();   // in the background: the answer is not held up and the next message does not wait
     return true;
   }
 
@@ -1236,6 +1320,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       workflow: wf, engine: getEngine(), cwd, resolveBlock, session: lent, switchModel: runSwitch, setReasoning: runReasoning, openSubagent,
       ...(deps.env ? { env: deps.env } : {}),
       ...(deps.kinds ? { kinds: deps.kinds() } : {}),
+      skills: { find: () => deps.agentTools?.skills?.(cwd) ?? [], redact: redactSkill },
       onEvent: (ev) => {
         store.appendEvent(rid, ev);
         if (run) store.saveSnapshot(rid, withChose(run.snapshot()));
@@ -1324,8 +1409,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function fileWork(p: string): { ack: Ack } | { work: () => Promise<void> } {
     const file = real(path.resolve(cwd, p)); // a relative path is relative to the session folder
     if (!file) return { ack: bad(`Cannot read ${p}.`) };
-    const roots = [cwd, path.join(dir, 'workflows')].map(real);
-    if (!roots.some((r) => r && under(file, r))) return { ack: bad('The playbook must be under the session folder or ~/.reins/workflows.') };
+    const roots = [cwd, path.join(dir, 'workflows'), path.join(dir, 'skills')].map(real);
+    if (!roots.some((r) => r && under(file, r))) return { ack: bad('The playbook must be under the session folder, ~/.reins/workflows or ~/.reins/skills.') };
     const runs = real(path.join(dir, 'runs'));
     if (runs && under(file, runs)) return { ack: bad('~/.reins/runs holds generated files; run a playbook from your folder or ~/.reins/workflows.') }; // /resume skips trust for these
     // The run row will name this file and this folder: a known key in either is answered now, in plain words, not after OK in the worker.
@@ -1409,21 +1494,40 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** W5: a restore point before the job and another after it, the check after that, and one `point` row (spec 5.2). */
-  async function guarded(work: () => Promise<void>) {
+  async function guarded(work: () => Promise<void>, bg = false) {
     const net = deps.safety && deps.safety.on() && !deps.parallel?.fenced(id) ? deps.safety : undefined;
     if (!net) return work();
     const pid = `r_${randomBytes(4).toString('hex')}`;
-    const began = Date.now();
-    const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }), 1000);
-    const before = await net.restore.take(cwd, `${pid}-before`).finally(() => clearTimeout(slow));
+    const p = { pid, began: Date.now(), ms: 0, bg };
+    jobDirty = false;
+    // The take never throws and is bounded by `restore.waitMs`; `ms` is its own time.
+    const taking = net.restore.take(cwd, `${pid}-before`).then((r) => { p.ms = Date.now() - p.began; return r; });
+    let taken = taking;
+    if (bg) {
+      // A plain message: the model call goes out now; the first tool batch (the gate), a matching hook and a playbook the agent asked for wait for the take.
+      pointTake = taking;
+    } else {
+      const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }), 1000);
+      const done = await taking.finally(() => clearTimeout(slow));
+      taken = Promise.resolve(done);
+    }
     const leave = net.restore.begin(cwd, id);
-    const ms = Date.now() - began;
-    try { await work(); } finally { await endJob(net, { pid, began, ms }, before, leave); unsent(); }
+    try { await work(); } finally {
+      await endJob(net, p, taken, leave);
+      pointTake = undefined;
+      // A message sent while the after-point was taken (seconds on a big folder) is the user's next turn, not a card to hand back.
+      if ((queue.length || queueMedia.length) && !stopping && !stopAsked) {
+        const next = queue.splice(0).join('\n\n') || 'The user sent these attachments with no text.';
+        await guarded(() => plainLoop(next, true), true);
+      } else unsent();
+    }
   }
 
-  async function endJob(net: NonNullable<SessionDeps['safety']>, p: { pid: string; began: number; ms: number }, before: Snap | { why: string }, leave: () => { overlap: boolean }) {
-    const finished = Date.now();
+  async function endJob(net: NonNullable<SessionDeps['safety']>, p: { pid: string; began: number; ms: number; bg: boolean }, taken: Promise<Snap | { why: string }>, leave: () => { overlap: boolean }) {
     const { overlap } = leave();
+    // The take of a plain message may still be running: the job's end waits for it.
+    const before = await taken;
+    const finished = Date.now();
     const row = (more: Partial<PointRow>): PointRow => ({ id: p.pid, at: p.began, ms: p.ms, ended: finished, files: [], ...more });
     try {
       if ('why' in before) {
@@ -1431,6 +1535,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (!again) log('point', row({ why: before.why }));
         return;
       }
+      // A plain message that ran only plain reads (and no hook, no playbook) changed nothing: no after-point.
+      if (p.bg && !jobDirty) return;
       const after = await net.restore.take(cwd, `${p.pid}-after`);
       const found = 'why' in after ? after : await net.restore.changed(cwd, before.commit, after.commit);
       let why = before.partial ?? ('partial' in after ? after.partial : undefined);
@@ -1454,13 +1560,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
   /** The queue's wait for a slot, while the work of a parallel task has not begun: Stop and close cancel it. */
   let held: AbortController | undefined;
-  function start(work: () => Promise<void>, bare = false) {
+  function start(work: () => Promise<void>, bare = false, bg = false) {
     const c = held = new AbortController();
     let waited = false;
     let granted = false;
     // The queue gave the task its slot: end the waiting note and say what the folder is getting. `held` stays, so Stop still cancels the folder work.
     const slot = (words?: string) => { granted = true; if (waited) { waited = false; log('queue_ended', { queued: false }); } if (words) log('note', { text: words }); };
-    const begun = () => { held = undefined; if (waited) log('queue_ended', { queued: false }); return bare ? work() : guarded(work); };
+    const begun = () => { held = undefined; if (waited) log('queue_ended', { queued: false }); return bare ? work() : guarded(work, bg); };
     worker = (deps.parallel?.hold ? deps.parallel.hold(id, begun, c.signal, slot) : begun())
       // A refused identity write is plain words (its text is never repeated); anything else keeps the old note.
       .catch((e) => {
@@ -1492,6 +1598,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
   function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = []): Ack {
+    reinsWrote = by === 'reins';
     begin();
     log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}) });
     start(async () => {
@@ -1499,8 +1606,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // The playbook the agent asked for runs here, in the same worker, so no idle row comes between. Only when the turn ended well and nothing asked to stop.
       const go = after;
       after = undefined;
-      if (go && turnOk && !stopping && !stopAsked) await go();
-    });
+      if (go && turnOk && !stopping && !stopAsked) {
+        // A run's steps are not behind the tool gate: the restore point is done before the first one starts.
+        await pointTake;
+        jobDirty = true;
+        await go();
+      }
+    }, false, true);
     return OK;
   }
 
@@ -1536,7 +1648,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const notes = () => { for (const s of picked) log('note', { text: `Skill ${s.name} is attached to this message.` }, runId); };
       if (busy) {
         // A steer is plain text for the agent: one line per skill tells it to load the skill itself (the body never goes into the card row).
-        route(`${picked.map((s) => `Load the skill ${s.name} with reins_skill now and follow it.\n\n`).join('')}${text}`, 'steer', media);
+        route(`${picked.map((s) => `Load skill:${s.name} with reins_load now and follow it.\n\n`).join('')}${text}`, 'steer', media);
         notes();
         return OK;
       }
@@ -1629,7 +1741,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // The agent's tools (W13). Reins checks in code; the guidance only shapes what the agent asks for.
   const redactText = (s: string) => (deps.redactor ? deps.redactor.redact(s) : s);
   const spentSoFar = () => { const s = spentOf(store.readLog(id)); return s.unknown ? undefined : s.usd; };
-  const playbooks = () => ({ templates: deps.agentTools!.templates(), workflows: deps.agentTools!.workflows(cwd) });
+  const playbooks = () => ({ templates: deps.agentTools!.templates(), workflows: withWork(deps.agentTools!.workflows(cwd)) });
   const nameOf = (input: unknown) => { const n = (input as { name?: unknown } | null)?.name; return typeof n === 'string' ? n : ''; };
 
   /** The cost words under a card: what the run may spend (the chat's money left, or its own limit) and what the chat has spent. */
@@ -1640,93 +1752,266 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return costLine([...p.templates, ...p.workflows].find((x) => x.id === nameOf(input))?.usd ?? chatLeft(), spentSoFar());
   }
 
-  /** The yes for one of the agent's tools: a parallel run's fence says no; the chat's own fence (reins ask --yes) says yes, as auto-approve does (parallel tasks are always fenced, a playbook runs in this fenced chat, a save writes inside the folder); auto-approve says yes at once (no card, no question row); else one tool question. A yes is good for one call. */
+  /** The yes for one of the agent's tools: a parallel run's fence says no; the chat's own fence (reins ask --yes) says yes, as auto-approve does (parallel tasks are always fenced, a playbook runs in this fenced chat; a skill save writes only in <home>/skills, never the project); auto-approve says yes at once (no card, no question row); else one tool question. A yes is good for one call. */
   async function agentApprove(r: ToolRequest): Promise<Decision> {
-    const agent = r.agent!;
+    // The one unwrap (W26): the card, the cost words, the `--yes` deny and the yes all act on the tool inside reins_call. A refusal of reins_call (not found, a fixed tool) opens no card.
+    const inner = unwrap(r.agent!, r.input);
+    const refused = inner !== undefined && 'refuse' in inner;
+    const req: ToolRequest = inner !== undefined && 'name' in inner ? { ...r, tool: inner.name, input: inner.input, agent: inner.name } : r;
+    const agent = req.agent!;
     if (deps.parallel?.approve?.(id) === 'fence' || deps.parallel?.fenced(id)) return { behavior: 'deny', message: DENY_AGENT.slice(2) };
     // An MCP tool can do what a shell can, and `--yes` allows only a short list: it is refused there. Otherwise it asks like any tool that acts (the code below).
-    if (ownFence && mcpTools.has(agent)) return { behavior: 'deny', message: DENY_CHAT.slice(2) };
-    // A memory save never asks: it changes only the two memory files, the guards run in code, and the row it logs shows what it did. A playbook lookup only reads, so it never asks either.
-    if (agent !== 'reins_memory' && agent !== 'reins_find_playbook' && agent !== 'reins_suggest_playbook' && agent !== 'reins_skill' && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
-      const cost = costWords(agent, r.input);
+    if (ownFence && mcpItem(agent)) return { behavior: 'deny', message: DENY_CHAT.slice(2) };
+    // A tool that only reads (`readOnly` on its spec: the loader, a memory save, a playbook suggestion) never asks: a memory save changes only the two memory files, the guards run in code, and the row it logs shows what it did.
+    if (!refused && !AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly && !hosted.has(agent) && !ownFence && !store.getSession(id)!.autoApprove) {
+      const cost = costWords(agent, req.input);
       const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
-      const d = await askTool({ ...io, words }, r);
+      const d = await askTool({ ...io, words }, req);
       if (d.behavior !== 'allow') return d;
     }
-    approved.add(agent);
+    approved.add(refused ? r.agent! : agent);
     return { behavior: 'allow' };
   }
 
+  /** The agent tools that need the chat idle, by name (the loader, the memory tool and MCP tools answer before the busy check). */
+  const CALLS: Record<string, (a: Record<string, unknown>) => string | Promise<string>> = {
+    reins_parallel: (a) => callParallel(a),
+    reins_helpers: (a) => callHelpers(a),
+    reins_run_playbook: (a) => callPlaybook(a),
+  };
+
   /** The agent's tool call. It runs only after a yes for that tool, and uses the yes up. Every refusal is plain words the agent reads and falls back on. */
-  async function agentCall(name: string, args: unknown): Promise<string | { text: string; media: Media[] }> {
+  async function agentCall(outer: string, outerArgs: unknown): Promise<string | { text: string; media: Media[] }> {
+    const un = unwrap(outer, outerArgs);
+    if (un !== undefined && 'refuse' in un) return approved.delete(outer) ? un.refuse : NOT_APPROVED_WORDS;
+    const { name, input: args } = un ?? { name: outer, input: outerArgs };
     if (!approved.delete(name)) return NOT_APPROVED_WORDS;
     if (name === 'reins_memory') return callMemory(args);   // before the busy check: a playbook run holding the chat does not refuse it
+    if (name === 'reins_skill' && deps.agentTools) return callSkill(args);   // same: a step's skill that turns out wrong is fixed in the run where it fails
     if (hosted.has(name)) return callBackend(name, args);   // the memory backend's tool: same, it never touches the chat
-    if (mcpTools.has(name)) return callMcp(name, args);   // an MCP server's tool: same, before the busy check
-    if (name === 'reins_find_playbook') {   // before the busy check too: it only reads
-      const q = (args as { query?: unknown } | null)?.query;
-      return findPlaybooks(typeof q === 'string' ? q : '', { ...playbooks(), chatLeft: chatLeft(), hasCheck: !!deps.safety?.check(cwd) });
+    const mcp = mcpItem(name);
+    if (mcp) {   // an MCP server's tool: same, before the busy check. A call implies the load: it waits for a starting server (a Stop ends it) and marks the item loaded.
+      if (!loaded.has(mcp.id)) { const l = await stoppable((signal) => loadItem(findCtx(signal), mcp.id)); if (l.error) return l.text; }
+      return callMcp(name, args);
     }
-    if (name === 'reins_skill') return callSkill(args);   // before the busy check too: it only reads
+    if (name === 'reins_find' || name === 'reins_load') return stoppable((signal) => callLoader(name, args, signal));   // before the busy check too: it only reads
     if (run) return BUSY_CHAT_WORDS;
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+    const handler = CALLS[name];
     try {
-      if (name === 'reins_parallel') return await callParallel(a);
-      if (name === 'reins_run_playbook') return callPlaybook(a);
-      if (name === 'reins_save_playbook') return callSave(a);
-      if (name === 'reins_suggest_playbook') return await callSuggest(a);
-      return `There is no tool ${name}.`;
+      return handler ? await handler(a) : `There is no tool ${name}.`;
     } catch (e) {
       return `Not done: Reins could not run this tool (${redactText(msg(e))}). Do the job in this chat.`;
     }
   }
 
-  // ponytail: a fixed bar for "this job is big", from the W20 real runs (small jobs: 4 tool calls in 1 file; large: 11 to 14 calls in 3 files).
-  // Only when Reins tells the agent the facts; the agent still decides. A setting if users want another bar.
-  const BIG_CALLS = 10;
-  const BIG_FILES = 3;
-  let bigNotedAt = -1;
-  /** One note per user message, once its job is big: the facts and the choice, for the agent. None after a suggestion in this chat. */
-  function bigJobNote(): string[] {
-    const rows = store.readLog(id);
-    if (rows.some((r) => r.type === 'draft')) return [];
-    let start = -1;
-    for (let i = rows.length - 1; i >= 0; i--) if (rows[i]!.type === 'message' && (rows[i]!.data as { role?: unknown }).role === 'user') { start = i; break; }
-    if (start < 0 || rows[start]!.seq === bigNotedAt) return [];
-    const job = rows.slice(start);
-    const calls = job.filter((r) => r.type === 'engine' && (r.data as { type?: unknown }).type === 'tool_call').length;
-    const files = new Set(job.filter((r) => r.type === 'agent_edit').map((r) => (r.data as { file?: unknown }).file)).size;
-    if (calls < BIG_CALLS || files < BIG_FILES) return [];
-    bigNotedAt = rows[start]!.seq;
-    return [`[Reins note, not from the user] This job has taken ${calls} tool calls and changed ${files} files so far. If the user does this kind of job again and its steps fit the blocks in your instructions, call reins_suggest_playbook as your last step. If not, carry on and ignore this note.`];
+  // W31 T6: the background review (after Hermes's background_review). When a plain turn ends and enough tool calls (`reviewEvery`) or user turns have passed since the last review,
+  // or a loaded skill met an error, a separate agent reads the chat and saves what lasts (reins_skill, Knowl). The chat is never held up.
+  // ponytail: the mark is in memory only, so a restart counts from the reopen; one review at a time per chat.
+  let reviewMark = store.readLog(id).at(-1)?.seq ?? 0;
+  let reviewFailNoted = false;
+  let reviewing: Promise<void> | undefined;
+  let reviewOff = false;
+  let reviewHold = false;   // `reins ask`: the review starts when ask says so, not by itself, so ask can print its line and wait
+  let reviewStop: (() => Promise<void>) | undefined;
+  /** An id (or bare name) of a skill, or of a playbook that is a skill folder. */
+  const skillItem = (itemId: string): boolean => {
+    const r = resolve(findCtx(), itemId);
+    if (!('item' in r)) return false;
+    const { kind, name } = r.item;
+    return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));
+  };
+  function reviewDue(): { skill: boolean; memory: boolean } | undefined {
+    if (reviewOff || reviewing || run || closed || stopping || !deps.agentTools || deps.parallel?.fenced(id) || !readSetting(store, 'review')) return undefined;
+    const rows = store.readLog(id, reviewMark);
+    let job = rows.length - 1;   // the job: from the newest user message
+    while (job > 0 && !(rows[job]!.type === 'message' && (rows[job]!.data as { role?: unknown }).role === 'user')) job--;
+    return dueOf(rows, { every: readSetting(store, 'reviewEvery'), knowl: hosted.has('knowl_store'), hard: hardIn(rows.slice(Math.max(job, 0)), skillItem) });
+  }
+  /** Starts a review when one is due; true while one runs. */
+  function reviewSoon(): boolean {
+    const due = reviewDue();
+    if (due) {
+      reviewMark = store.readLog(id, reviewMark).at(-1)?.seq ?? reviewMark;
+      reviewing = runReview(due).finally(() => { reviewing = undefined; reviewStop = undefined; });
+    }
+    return !!reviewing;
+  }
+  async function runReview(due: { skill: boolean; memory: boolean }): Promise<void> {
+    const from = store.readLog(id).at(-1)?.seq ?? 0;
+    const canSave = ownFence || !!store.getSession(id)!.autoApprove;   // as the agent's own saves: no card, because nobody is waiting
+    const ac = new AbortController();
+    const knowl = new Set<string>();
+    let stored = 0;
+    const allowed = (n: string) => REVIEW_TOOLS.has(n) || knowl.has(n);
+    const no = (n: string) => `${n} is not allowed in a review. Use only reins_find, reins_load, reins_skill${knowl.size ? ' and the Knowl tools' : ''}, and call them by name.`;
+    // The review reads skills with its own "loaded" set: it must not mark anything loaded in the chat.
+    const ctx = (): FindCtx => ({ ...findCtx(ac.signal), loaded: new Set(), specs: () => [], mcp: { tools: () => NO_MCP, one: async () => NO_MCP }, note: () => {} });
+    const model = readSetting(store, 'reviewModel');
+    let child: SubagentOpened | undefined;
+    let answer = '';
+    let failed: string | undefined;
+    let paid: { cost?: number; unknownCost?: boolean } = {};
+    reviewStop = async () => { ac.abort(); await child?.session.interrupt().catch(() => {}); };   // a close or a server stop ends it at once
+    try {
+      child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {
+        specs: AGENT_TOOL_SPECS.filter((t) => REVIEW_TOOLS.has(t.name)),
+        approve: async (r) => (allowed(r.agent ?? r.tool) ? { behavior: 'allow' } : { behavior: 'deny', message: no(r.agent ?? r.tool) }),
+        preTool: async (tool) => (allowed(tool) ? undefined : no(tool)),
+        ...(due.memory && deps.memory ? { hostConfig: async (host: string) => {
+          const cfg = await deps.memory!.hostConfig(host, cwd).catch(() => undefined);
+          const tools = (cfg?.tools ?? []).filter((t) => KNOWL_TOOLS.has(t.name));
+          for (const t of tools) knowl.add(t.name);
+          return cfg && { ...cfg, tools };
+        } } : {}),
+        call: async (name, args) => {
+          if (!allowed(name)) return no(name);
+          if (name === 'reins_find' || name === 'reins_load') return callLoader(name, args, ac.signal, ctx());
+          if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;
+          if (name !== 'knowl_query') stored++;
+          return callBackend(name, args);
+        },
+      });
+      if (ac.signal.aborted) return;
+      const r = await child.session.turn(reviewPrompt({ skill: due.skill, memory: due.memory, canSave, chat: transcript(store.readLog(id), redactText) }));
+      answer = r.text.trim();
+      paid = r;
+    } catch (e) {
+      failed = redactText(msg(e));
+      paid = (e as { paid?: typeof paid } | null)?.paid ?? { unknownCost: true };
+    } finally {
+      await child?.session.close().catch(() => {});
+    }
+    if (closed || stopping || ac.signal.aborted) return;
+    // Its cost joins the chat's, as a helper's does; an unknown one stays unknown.
+    if (child) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost || paid.cost === undefined ? { unknown: true } : {}) });
+    // One failure note per chat: a chat at its limit would otherwise repeat it every review.
+    if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }
+    const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });
+    const parts = [...(saved.length ? [`saved ${saved.join(', ')}`] : []), ...(stored ? [`stored ${stored} Knowl finding${stored === 1 ? '' : 's'}`] : [])];
+    const nothing = !answer || /^nothing to save\.?$/i.test(answer);
+    log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, knowl: stored });
   }
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */
-  const skillText = (skill: Skill, file?: string) =>
-    readSkill(skill, file, { redact: (t, max) => { const r = redactText(t); return max === undefined ? r : r.slice(0, max); } });
+  const redactSkill = (t: string, max?: number) => { const r = redactText(t); return max === undefined ? r : r.slice(0, max); };
+  const skillText = (skill: Skill, file?: string) => readSkill(skill, file, { redact: redactSkill });
 
-  /** reins_skill: no name lists the skills, a name loads one (and `file` one file of it). It only reads. */
-  async function callSkill(args: unknown): Promise<string> {
-    const a = (args && typeof args === 'object' ? args : {}) as { name?: unknown; file?: unknown };
-    const all = deps.agentTools?.skills?.(cwd) ?? [];
-    if (typeof a.name !== 'string' || a.name === '') return skillListWords(all);
-    const skill = usableSkills(all).find((s) => s.name === a.name);
-    return skill ? (await skillText(skill, typeof a.file === 'string' ? a.file : undefined)).text : unknownSkillWords(a.name);
+  // The loader (W26): what a chat can find, read from the registry data through `FindCtx`, built on each call. `loadable`: the Reins tools this chat may load (set at open).
+  let loadable: AgentToolSpec[] = [];
+  /** The names of the tools in the tool list of this chat (set at open): the loader and the memory tool. */
+  let offered = new Set<string>();
+  const NO_MCP: Seen = { tools: [], notes: [], starting: [] };
+  const findCtx = (signal: AbortSignal = new AbortController().signal): FindCtx => {
+    const skills = () => usableSkills(deps.agentTools?.skills?.(cwd) ?? []);
+    const left = chatLeft();
+    return {
+      skills,
+      readSkill: async (name, file) => {
+        const r = await skillText(skills().find((s) => s.name === name)!, file);
+        if (r.error) throw new Refuse(r.text);
+        return r.text;
+      },
+      playbooks: () => (deps.agentTools ? [...withWork(deps.agentTools.workflows(cwd)), ...deps.agentTools.templates()] : []),
+      check: { ...(left !== undefined ? { chatLeft: left } : {}), hasCheck: !!deps.safety?.check(cwd) },
+      blocks: () => deps.agentTools?.blocks() ?? [],
+      specs: () => loadable,
+      mcp: { tools: () => deps.mcp?.tools(cwd) ?? NO_MCP, one: async (serverId, sig) => (deps.mcp ? deps.mcp.one(cwd, serverId, sig) : NO_MCP) },
+      loaded, signal,
+      note: (text) => log('note', { text }, runId),
+    };
+  };
+  /** The item a tool name stands for, when this chat may call it by that name: its call is that name. `resolve` names any `mcp__x__y`, so a made-up server counts only while it is starting. */
+  function knownItem(name: string): Item | undefined {
+    if (offered.has(name) || hosted.has(name) || TOOLS.some((t) => t.name === name)) return undefined;
+    const ctx = findCtx();
+    const r = resolve(ctx, name);
+    if ('error' in r || callOf(r.item, {})?.name !== name) return undefined;
+    const { item } = r;
+    return items(ctx).some((i) => i.id === item.id) || (item.server !== undefined && ctx.mcp.tools().startingIds?.includes(item.server)) ? item : undefined;
+  }
+  /** The MCP tool item a name stands for (live, from the cache, or of a starting server). The `--yes` deny and the implied load read it. */
+  const mcpItem = (name: string): Item | undefined => {
+    if (offered.has(name) || hosted.has(name)) return undefined;
+    const r = resolve(findCtx(), name);
+    return 'item' in r && r.item.server !== undefined && callOf(r.item, {})?.name === name ? r.item : undefined;
+  };
+
+  type Inner = { name: string; input: unknown } | { refuse: string };
+  /**
+   * `reins_call { id, input }` as the tool it stands for, or the words that refuse it; undefined for any other call. The one place that knows the proxy: the hooks, the card,
+   * the `--yes` deny, the cost words and the call itself all read the inner tool. A fixed tool or a memory backend tool named in the id runs as itself (models wrap them by habit);
+   * a loop tool is always loaded; anything else the id finds runs, and the load is implied (`agentCall`); a skill or a block is read, not called. A tool called by its real name
+   * (`known`, the engine's check) is the same call without the proxy.
+   */
+  function unwrap(name: string, args: unknown): Inner | undefined {
+    if (name !== 'reins_call') return knownItem(name) ? { name, input: args } : undefined;
+    const a = (args && typeof args === 'object' ? args : {}) as { id?: unknown; input?: unknown };
+    const id = typeof a.id === 'string' ? a.id.trim() : '';
+    const input = a.input && typeof a.input === 'object' && !Array.isArray(a.input) ? a.input as Record<string, unknown> : {};
+    const bare = id.replace(/^tool:/, '');
+    if (bare !== name && (offered.has(bare) || hosted.has(bare))) return { name: bare, input };
+    if (bare === name || TOOLS.some((t) => t.name === bare)) return { refuse: `${bare} is always loaded; call ${bare} directly.` };
+    const r = resolve(findCtx(), id);
+    if ('error' in r) return { refuse: r.text };
+    return callOf(r.item, input) ?? { refuse: `${r.item.id} is read, not called. Read it with reins_load.` };
+  }
+  /**
+   * The item a tool call concerns, for the engine's unloading of stale loads (`OpenOptions.itemOf`): `reins_load`, `reins_call` and a call by the tool's real name all
+   * give the same id. A fixed or hosted tool named in a `reins_call` is no item (as `unwrap` reads it). `unloadable`: the item's row marks it (MCP and Reins tools, not skills or playbooks).
+   */
+  function itemOf(name: string, args: unknown): { id: string; load: boolean; unloadable: boolean } | undefined {
+    const id = ((args as { id?: unknown } | null)?.id as string | undefined)?.trim?.() ?? '';
+    let item: Item | undefined;
+    if (name === 'reins_load' || name === 'reins_call') {
+      const bare = id.replace(/^tool:/, '');
+      if (name === 'reins_call' && (offered.has(bare) || hosted.has(bare) || TOOLS.some((t) => t.name === bare))) return undefined;
+      const r = resolve(findCtx(), id);
+      item = 'item' in r ? r.item : undefined;
+    } else item = knownItem(name);
+    return item ? { id: item.id, load: name === 'reins_load', unloadable: unloadable(item) } : undefined;
+  }
+  /** The tool a call really is (for the hooks): the inner one for reins_call, else the call itself. */
+  const innerOf = (name: string, args: unknown): { name: string; input: unknown } => {
+    const u = unwrap(name, args);
+    return u !== undefined && 'name' in u ? u : { name, input: args };
+  };
+
+  /** reins_find and reins_load: the table of kinds answers both (`finder.ts`); a find waits only for a starting server its words name, a load of an MCP tool waits for its own server only (a Stop ends both). */
+  async function callLoader(name: string, args: unknown, signal: AbortSignal, ctx = findCtx(signal)): Promise<string> {
+    const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+    const text = (k: string) => (typeof a[k] === 'string' ? a[k] as string : undefined);
+    return name === 'reins_find' ? await find(ctx, text('query') ?? '', text('kind')) : (await loadItem(ctx, text('id') ?? '', text('file'))).text;
   }
 
-  /** reins_suggest_playbook: once per chat, a draft of this chat's job through the user's own Save path; its row is the Accept / No card. */
-  async function callSuggest(a: Record<string, unknown>): Promise<string> {
-    const make = deps.agentTools?.suggest;
-    if (!make) return 'Reins cannot suggest a playbook here.';
-    const rows = store.readLog(id);
-    if (rows.some((r) => r.type === 'draft')) return 'A playbook was already suggested in this chat.';
-    // fromChat keeps the messages before `upTo`: one past the last row, so a message that is the newest row is in.
-    const made = await make(cwd, id, (rows.at(-1)?.seq ?? 0) + 1, typeof a.name === 'string' ? a.name : undefined);
-    if ('error' in made) return `Not suggested: ${made.error}`;
-    log('draft', { id: made.id, what: 'workflow', title: made.title, by: 'agent' });
-    return 'Suggested: the user sees a Save card for it. Do not ask again in words.';
+  /**
+   * reins_skill: one save into `<home>/skills` (`skill-save.ts`), then one `note` row. The row carries what the app needs to show and undo it:
+   * `skill`, `action`, `file` (the one changed; SKILL.md for create), `dir` (the skill folder), and for a patch or an overwritten file `backup` (a copy of the old bytes in `<home>/skill-undo`). No `backup` on a created skill or file: undo removes it.
+   */
+  function callSkill(args: unknown, by?: 'review'): string {
+    const a = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
+    const taken = [...deps.agentTools!.workflows(cwd), ...deps.agentTools!.templates()].map((p) => p.id);
+    const name = typeof a.name === 'string' ? a.name : '';
+    const file = a.action === 'patch' ? (typeof a.file === 'string' ? a.file : 'SKILL.md') : a.action === 'file' && typeof a.file === 'string' ? a.file : 'SKILL.md';
+    const folder = homeSkillDir(dir, name);
+    const target = folder && (a.action === 'patch' || a.action === 'file') ? path.join(folder, ...file.split('/')) : undefined;
+    let before: Buffer | undefined;
+    try { before = target && fs.lstatSync(target).isFile() ? fs.readFileSync(target) : undefined; } catch { /* a new file */ }
+    const r = saveSkill(args, { home: dir, skills: deps.agentTools!.skills?.(cwd) ?? [], playbookNames: taken, has: (s) => !!deps.redactor?.has(s) });
+    if ('refused' in r) return r.refused;
+    const row: Record<string, unknown> = { text: `Saved the skill ${r.name} (${r.action}).`, skill: r.name, action: r.action, file, dir: path.join(dir, 'skills', r.name), ...(by ? { by } : {}) };   // `by: 'review'`: the chat shows it inside the review's line
+    try { row.sha = shaOf(fs.readFileSync(path.join(homeSkillDir(dir, r.name)!, ...file.split('/')))); } catch { /* no hash: the line shows no Undo */ }
+    if (before) {
+      try {
+        const backup = path.join(dir, 'skill-undo', r.name, `${Date.now()}-${file.replace(/\//g, '__')}`);
+        fs.mkdirSync(path.dirname(backup), { recursive: true });
+        fs.writeFileSync(backup, before);
+        row.backup = backup;
+      } catch { /* the save is done; the row then has no undo */ }
+    }
+    log('note', row);
+    return r.saved;
   }
-
   /** A backend tool of `hostConfig`: through the memory backend's own client; a Stop aborts the wait like any memory wait. */
   async function callBackend(name: string, args: unknown): Promise<string> {
     const ac = new AbortController();
@@ -1784,6 +2069,53 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return `Started ${tasks.length} tasks in parallel (run ${sb.id}), each in its own copy of the project${left !== undefined ? `, up to $${+left.toFixed(2)} in all` : ''}. Tell the user in one line and end your turn.`;
   }
 
+  /**
+   * reins_helpers: the tasks run at once, each on its own engine through `openSubagent` (approvals, hooks, rows under its step), and the answers come back in this
+   * turn. A helper with files writes only those (the siblings' files are guarded); one without only reads. Each is held to an equal share of what the chat limit has left.
+   */
+  async function callHelpers(a: Record<string, unknown>): Promise<string> {
+    const cap = chatCap();
+    const left = chatLeft();
+    if (cap > 0) {
+      if (spentOf(store.readLog(id)).unknown) return SPEND_UNKNOWN_WORDS;
+      if (left! <= USD_EPSILON) return moneyWords(Math.max(left!, 0), cap);
+    }
+    if (holdsKey(JSON.stringify(a))) return KEY_IN_IDENTITY;
+    const checked = checkTasks(a.tasks, { repo: cwd, cwd }, HELPERS_LIMITS);
+    if ('refused' in checked) return checked.refused;
+    const { tasks } = checked;
+    const share = left === undefined ? undefined : left / tasks.length;
+    const first = helperSeq;
+    helperSeq += tasks.length;
+    const results = await Promise.all(tasks.map(async (t, i) => {
+      const step = `helper-${first + i + 1}`;
+      const policy: Policy = t.files.length
+        ? { ...PLAIN, guards: tasks.filter((_, j) => j !== i).flatMap((x) => x.files.flatMap(forms)), writeOnly: t.files.flatMap(forms) }
+        : { mode: 'read-only', guards: [], allowShell: false };
+      let child: SubagentOpened | undefined;
+      let text: string;
+      let paid: { cost?: number; unknownCost?: boolean } = {};
+      try {
+        child = await openSubagent({ step, title: t.name, policy: () => policy, ...(share !== undefined ? { usdRoom: () => share } : {}) });
+        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started.` }, runId);
+        const r = await child.session.turn(helperPrompt(t, i, tasks.length));
+        text = r.text;
+        paid = r;
+      } catch (e) {
+        text = `Not finished: ${redactText(msg(e))}`;
+        paid = (e as { paid?: typeof paid } | null)?.paid ?? { unknownCost: true };
+      } finally {
+        await child?.session.close().catch(() => {});
+      }
+      // As each lands, the parent's next call is judged with the room that is really left.
+      log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) done${paid.cost === undefined ? '' : `, $${+paid.cost.toFixed(4)}`}.` }, runId);
+      if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
+      if (paid.unknownCost || paid.cost === undefined) helpersUnknown = true;
+      return { t, text, cost: paid.cost };
+    }));
+    return results.map(({ t, text, cost }) => `${handbackText(t.name, 'helper', text)}\n(cost ${cost === undefined ? 'not known' : `$${+cost.toFixed(4)}`})`).join('\n\n');
+  }
+
   /** Checks everything now and sets the one `after` slot; the playbook starts when the turn ends well (see startPlain). */
   function callPlaybook(a: Record<string, unknown>): string {
     const name = typeof a.name === 'string' ? a.name : '';
@@ -1804,17 +2136,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if ('ack' in x) return x.ack.ok ? 'Not started.' : x.ack.error;
       after = x.work;
     }
-    return `The playbook "${label}" starts when you end this turn. End your turn now with one line for the user.`;
-  }
-
-  function callSave(a: Record<string, unknown>): string {
-    const name = typeof a.name === 'string' ? a.name : '';
-    const text = playbookFile(name, typeof a.text === 'string' ? a.text : '');
-    const refused = saveCheck(name, text, { has: (s) => !!deps.redactor?.has(s) }).refused;
-    if (refused) return refused;
-    const w = deps.agentTools!.writeWorkflow(cwd, path.join(dir, 'workflows', `${name}.reins.md`), text);
-    if (w.status === 409) return NAME_TAKEN_WORDS;
-    return w.status === 200 ? `Saved as "${name}". Run it next time with reins_run_playbook.` : notSavedWords((w.body as { error?: string }).error ?? 'Reins could not write the file');
+    return `The playbook "${label}" starts when you end this turn.${filesNote(found.entry.files)}${found.entry.files?.length ? '\n\n' : ' '}End your turn now with one line for the user.`;
   }
 
   /** The run the chat's newest note names, while it has not ended (merging and gating count): what Stop reaches. */
@@ -1923,6 +2245,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // While it runs, message, card, /run and /resume are 409, so no turn can start between the stop and the engine closing.
   async function endSession() {
     bgHooks.abort();
+    await reviewStop?.();
+    await reviewing;
     closeQuestions('the session was closed', 'switch');
     if (!busy) closeQuestions('the session was closed'); // an idle session's open gate must not outlive Clean
     if (busy) {
@@ -1944,6 +2268,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     refresh();
     deps.memory?.release();
     void deps.mcp?.release(cwd);
+    workCopies.clear();
+    if (workDir) fs.rmSync(workDir, { recursive: true, force: true });
   }
   const close = () => (closingP ??= endSession().finally(() => { closingP = undefined; }));
 
@@ -1953,6 +2279,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // ponytail: a RUN command in flight is waited for, as in /close; there is no cancel.
   async function shutdown() {
     bgHooks.abort();
+    await reviewStop?.();
+    await reviewing;
     if (busy) {
       stopping = true;
       memAbort();
@@ -1986,5 +2314,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     /** Why the session cannot move to `provider` now (spec 9.3), or undefined when it can; the session is not touched. */
     providerRefusal: (provider: string) => (providerStatus(store.getSession(id)!.engine, checkEnv().installed).status === 'ok' ? providerRefusal(provider) : missingProviderWords(store.getSession(id)!.engine)),
     idle: () => worker,
+    /** `reins ask`: no review for this chat (`--no-review`). */
+    reviewOff: () => { reviewOff = true; },
+    reviewHold: () => { reviewHold = true; },
+    /** True while a review runs (one is started first when due). */
+    reviewNow: reviewSoon,
+    /** Resolves when the review that runs now has ended. */
+    reviewDone: () => reviewing ?? Promise.resolve(),
   };
 }

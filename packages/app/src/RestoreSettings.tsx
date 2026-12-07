@@ -33,6 +33,7 @@ export function msFromSeconds(key: string, text: string): number | undefined {
 export function RestoreSettingsView({ values, home, save, saved }: { values: RestoreValues; home: string; save: (key: string, value: unknown) => void; saved?: boolean }): ReactNode {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const skip = Array.isArray(values['restore.skip']) ? (values['restore.skip'] as string[]).join('\n') : '';
+  const pinned = Array.isArray(values['loader.pinned']) ? (values['loader.pinned'] as string[]).join('\n') : '';
   const flag = (key: string, label: string) => (
     <label><input type="checkbox" checked={values[key] === true} onChange={(e) => save(key, e.target.checked)} /> {label}</label>
   );
@@ -74,6 +75,11 @@ export function RestoreSettingsView({ values, home, save, saved }: { values: Res
             <textarea rows={3} value={drafts['restore.skip'] ?? skip} onChange={(e) => setDrafts((d) => ({ ...d, 'restore.skip': e.target.value }))}
               onBlur={() => { if (drafts['restore.skip'] !== undefined) { save('restore.skip', skipFrom(drafts['restore.skip'])); setDrafts((d) => { const { 'restore.skip': _gone, ...rest } = d; return rest; }); } }} />
           </label>
+          <label className="ffield">Always loaded in a new chat (one per line, like mcp:mcp__ledger__balance)
+            <textarea rows={3} value={drafts['loader.pinned'] ?? pinned} onChange={(e) => setDrafts((d) => ({ ...d, 'loader.pinned': e.target.value }))}
+              onBlur={() => { if (drafts['loader.pinned'] !== undefined) { save('loader.pinned', skipFrom(drafts['loader.pinned'])); setDrafts((d) => { const { 'loader.pinned': _gone, ...rest } = d; return rest; }); } }} />
+          </label>
+          <p className="hint">Read when a chat opens, so a change shows in new chats. At most 20.</p>
         </>
       )}>
       {flag('restore.on', 'Take a restore point before each job')}

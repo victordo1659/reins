@@ -141,7 +141,7 @@ describe('the shipped work rules', () => {
     const man = JSON.parse(fs.readFileSync(path.join(dir, 'guidance-claude-code', 'mod.json'), 'utf8')) as Record<string, unknown>;
     expect(man.protocol).toBeUndefined();
     const m = await open();
-    expect(guidanceOf(m, 'anthropic-messages')).toContain('reins_find_playbook');
+    expect(guidanceOf(m, 'anthropic-messages')).toContain('reins_find');
   });
 });
 
@@ -157,8 +157,12 @@ describe('the shipped guidance mod', () => {
     expect(text).toContain('Do not ask the user in the chat');
     expect(text).toContain('before you change any file');
     expect(text).toContain('reins_parallel');
+    expect(text.indexOf('Use `reins_helpers`')).toBeGreaterThan(-1);
+    expect(text).not.toContain('load tool:reins_helpers');
+    expect(text.indexOf('Use `reins_helpers`')).toBeLessThan(text.indexOf('`reins_parallel` is for'));
+    expect(text).toContain('A helper without `files` only reads');
     expect(text).toContain('reins_run_playbook');
-    expect(text).toContain('reins_save_playbook');
+    expect(text).toContain('reins_skill');
     expect(text).toContain('reins_memory');
     expect(text).toContain('without asking');
     expect(text).toContain('forget');
@@ -182,22 +186,42 @@ describe('W15 guidance words', () => {
   const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'mods');
   const read = (p: string) => fs.readFileSync(path.join(dir, p), 'utf8');
 
-  it('50-memory.md says one save per turn, near the end, and keeps the passing fact', () => {
+  it('50-memory.md says one save per turn, near the end, and keeps facts out of the files when Knowl is there', () => {
     const t = read('guidance-claude-code/50-memory.md');
     expect(t).toContain('ONE reins_memory call');
     expect(t).toContain('near the end of the turn');
-    expect(t).toContain('That includes a fact said in passing, even with "not that it matters now"');
+    expect(t).toContain('SHORT ALWAYS-ON RULES only');
+    expect(t).toContain('when this chat has a long-term memory tool (it says so in its own instructions), save them there, once, and do not also write them here');
+    expect(t).not.toContain('That includes a fact said in passing');
     expect(t).not.toContain('and at once');
   });
 
-  it('20-playbook.md points at reins_find_playbook', () => {
-    expect(read('guidance-claude-code/20-playbook.md')).toContain('reins_find_playbook');
+  it('the Knowl guidance says one place, and update instead of a second item', () => {
+    const t = read('memory-knowl/guidance.md');
+    expect(t).toContain('Save each thing in ONE place');
+    expect(t).toContain('do NOT write them with reins_memory');
+    expect(t).toContain('knowl_update (id, and the new title and content) instead of storing a new one');
+  });
+
+  it('the Knowl guidance asks to query first and to store verified findings during the work', () => {
+    const t = read('memory-knowl/guidance.md');
+    expect(t).toContain('before you choose how to build something, call knowl_query');
+    expect(t).toContain('store what you verified yourself too');
+    expect(t).toContain('could a fresh session get this back from memory alone');
+    expect(t).toContain('Never store transcripts, secrets or noise');
+  });
+
+  it('20-playbook.md points at the loader', () => {
+    const t = read('guidance-claude-code/20-playbook.md');
+    for (const n of ['reins_find', 'reins_load', 'reins_call']) expect(t, n).toContain(n);
+    expect(t).not.toContain('reins_find_playbook');
   });
 
   it('the guidance names every always-loaded tool, the fallback when a tool is deferred', async () => {
     const m = await open();
     const text = guidanceOf(m, PROTOCOL) ?? '';
-    for (const n of ['reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_memory', 'reins_find_playbook']) expect(text, n).toContain(n);
+    for (const n of ['reins_parallel', 'reins_run_playbook', 'reins_skill', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']) expect(text, n).toContain(n);
+    expect(text).not.toMatch(/reins_find_playbook|reins_save_playbook|reins_suggest_playbook|playbooks line/);
     const knowl = read('memory-knowl/guidance.md');
     expect(knowl).toContain('knowl_query');
     expect(knowl).toContain('knowl_store');

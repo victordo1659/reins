@@ -8,6 +8,7 @@ import { sniff, type Media, type Policy } from '@reins/core';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBounded, readBoundedSync, replaceFile, type Bounded } from './fileio.js';
 import { confine, HOME_WORDS, isUnder, toRel, walkFiles, type FsLike } from './paths.js';
 import { HOME_NAMED_WORDS, namesHome, runShell } from './shell.js';
+import { fileWriteWords } from './shell-guard.js';
 import type { ToolSpec } from './types.js';
 
 export type ToolClass = 'read' | 'write' | 'shell';
@@ -35,7 +36,13 @@ export interface ToolCtx {
   maxEntries?: number;
   /** The clock of the one deadline of a Glob or Grep call (tests move it). */
   now?: () => number;
+  /** This chat's file reads: real path to the mtime (ms) Read saw. Write and Edit refuse an existing file that is not here or has changed. Undefined: nothing is enforced. */
+  reads?: Map<string, number>;
+}
 
+export interface Todo {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
 }
 
 /** What `confine` decided: the real path the tool opens, and the real cwd that relative paths are shown against. */
@@ -47,6 +54,8 @@ export interface Target {
    * to it. The Reins home is refused all the same.
    */
   scope?: string;
+  /** This chat's spilled-output folder, for a read (4.1): a Glob or Grep result in it passes the same check the target did. */
+  open?: string;
 }
 
 export interface ToolOut {
@@ -66,15 +75,19 @@ export interface Tool {
   schema: { type: 'object'; properties: Record<string, Prop>; required: string[]; additionalProperties: false };
   /** The input field that names the path the tool touches. `optional`: the cwd when it is missing. */
   path?: { arg: string; optional?: boolean };
-  /** A refusal that needs only the input (and where the Reins home, the cwd and the platform are). */
-  refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform }): string | undefined;
+  /** The tool pages its own output (offset, limit), so a long result is not sent to a file. */
+  pages?: true;
+  /** A refusal that needs only the input (and where the Reins home, the cwd and the platform are). `shellGuard` false: the shell's write check is off. */
+  refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform; shellGuard?: boolean }): string | undefined;
   /** Absent for a tool that cannot run. */
   run?(input: Record<string, unknown>, ctx: ToolCtx, t: Target): ToolOut | Promise<ToolOut>;
 }
 
 interface Prop {
-  type: 'string' | 'integer' | 'number' | 'boolean';
+  type: 'string' | 'integer' | 'number' | 'boolean' | 'array';
   description: string;
+  /** For an array: the shape of each element (an object with these properties). */
+  items?: Tool['schema'];
   enum?: string[];
   minimum?: number;
   maximum?: number;
@@ -123,6 +136,30 @@ export function cutText(redact: ToolCtx['redact'], redactAll: ToolCtx['redactAll
 // ---- file tools -------------------------------------------------------------------------------------------------------------------
 
 const rel = (t: Target, ctx: ToolCtx, abs = t.abs) => toRel(abs, t.root, ctx.platform);
+/** An mtime in whole ms, the same number from a bigint stat and a plain one. */
+const ms = (m: number | bigint) => Math.floor(Number(m));
+/** Why Write or Edit must wait: the file exists and this chat has not read it, or it changed since. A new file, or no map, passes. */
+const mustRead = (ctx: ToolCtx, t: Target, shown: string): string | undefined => {
+  if (!ctx.reads) return undefined;
+  let st: fs.BigIntStats;
+  try {
+    st = fs.lstatSync(t.abs, { bigint: true });
+  } catch {
+    return undefined;
+  }
+  if (!st.isFile()) return undefined;
+  const seen = ctx.reads.get(t.abs);
+  if (seen === undefined) return `${shown} already exists and has not been read in this chat. Read it first.`;
+  return seen === ms(st.mtimeMs) ? undefined : `${shown} changed since you read it. Read it first.`;
+};
+/** Reins' own write counts as a read of the new content. */
+const wrote = (ctx: ToolCtx, t: Target) => {
+  try {
+    ctx.reads?.set(t.abs, ms(fs.lstatSync(t.abs, { bigint: true }).mtimeMs));
+  } catch {
+    ctx.reads?.delete(t.abs);
+  }
+};
 const notFound = (e: unknown, shown: string) => (code(e) === 'ENOENT' || code(e) === 'ENOTDIR' ? fail(`File not found: ${shown}`) : fail(`Cannot read ${shown}: ${errText(e)}`));
 const overWords = (shown: string, what: string) => `${shown} is over ${MAX_FILE / 1024 / 1024} MB${what}`;
 const sizeWords = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -130,7 +167,7 @@ const sizeWords = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixe
 const read: Tool = {
   name: 'Read',
   class: 'read',
-  description: 'Reads a text file and returns its lines numbered from 1. At most 2000 lines and 100000 characters per call; use offset and limit to read more. Images and PDFs come back as the file itself.',
+  description: 'Reads a text file and returns its lines numbered from 1. At most 2000 lines and 100000 characters per call; use offset and limit to read more. Each line starts with its number and a tab. Read only the part you need. A missing file just returns an error. Images and PDFs come back as the file itself.',
   words: 'Read the file {file_path}',
   schema: {
     type: 'object',
@@ -143,6 +180,7 @@ const read: Tool = {
     additionalProperties: false,
   },
   path: { arg: 'file_path' },
+  pages: true,
   async run(input, ctx, t) {
     const shown = rel(t, ctx);
     let kind: fs.Stats;
@@ -165,9 +203,11 @@ const read: Tool = {
     const buf = got.buf;
     const type = sniff(buf.subarray(0, BINARY_PEEK));
     const sendable = type.kind === 'image' || type.mime === 'application/pdf';
-    if (got.over) return fail(overWords(shown, sendable ? ', too big for Read to send.' : '. Use Grep to find what you need in it.'));
     const homed = homeGuard(ctx.home)(got.st);
     if (homed !== 'ok') return fail(homed === 'home' ? HOME_WORDS : HOME_UNKNOWN_WORDS);
+    // Recorded before any refusal below: a file Read will not show (binary, too big) must still be replaceable by Write.
+    ctx.reads?.set(t.abs, ms(got.st.mtimeMs));
+    if (got.over) return fail(overWords(shown, sendable ? ', too big for Read to send.' : '. Use Grep to find what you need in it.'));
     if (sendable && ctx.putMedia) {
       const m = await ctx.putMedia(buf, path.basename(t.abs));
       return { text: `Read ${shown}: ${m.mime}, ${sizeWords(m.size)}, not scanned for keys.`, media: [m] };
@@ -196,7 +236,7 @@ const read: Tool = {
 const write: Tool = {
   name: 'Write',
   class: 'write',
-  description: 'Writes a file inside the project folder, replacing it if it exists. Creates the folders it needs. To change part of a file, use Edit.',
+  description: 'Writes a file inside the project folder, replacing it if it exists. Read an existing file first: Write refuses one you have not read. Creates the folders it needs. To change part of a file, use Edit. After a successful write do not read the file again; the result is reliable.',
   words: 'Write the file {file_path}',
   schema: {
     type: 'object',
@@ -222,8 +262,11 @@ const write: Tool = {
       })();
       if (st && !st.isFile()) return fail(`${shown} exists and is not a file, so Write cannot replace it.`);
       if (st && st.nlink > 1) return fail(HARD_LINK_WORDS);
+      const unread = mustRead(ctx, t, shown);
+      if (unread) return fail(unread);
       fs.mkdirSync(path.dirname(t.abs), { recursive: true });
       replaceFile(t.abs, input.content as string);
+      wrote(ctx, t);
       return ok(`Wrote ${Buffer.byteLength(input.content as string)} bytes to ${shown}`);
     } catch (e) {
       return fail(`Cannot write ${shown}: ${errText(e)}`);
@@ -237,10 +280,60 @@ const count = (text: string, find: string) => {
   return n;
 };
 
+/**
+ * The one place `old` matches when each line is compared without its indentation and trailing whitespace, or undefined (no place, or more than one:
+ * a guess is never made). The span is whole lines. It is taken only when every non-blank line differs in indentation by the same text, made of one
+ * indent character (tabs and spaces never mix); `repl` is then shifted by that difference. Any other difference is refused like no match.
+ */
+function looseMatch(text: string, old: string, repl: string): { start: number; upto: number; text: string } | undefined {
+  const want = old.split(/\r?\n/);
+  if (want.at(-1) === '') want.pop();
+  if (!want.some((l) => l.trim() !== '')) return undefined;
+  const lines = text.split('\n');
+  const starts: number[] = [];
+  let at = 0;
+  for (const l of lines) {
+    starts.push(at);
+    at += l.length + 1;
+  }
+  const found: number[] = [];
+  for (let i = 0; i + want.length <= lines.length; i++) if (want.every((w, k) => w.trim() === lines[i + k]!.trim())) found.push(i);
+  if (found.length !== 1) return undefined;
+  const i = found[0]!;
+  const last = lines[i + want.length - 1]!;
+  const upto = starts[i + want.length - 1]! + last.replace(/\r$/, '').length;
+  const indent = (l: string) => /^[ \t]*/.exec(l)![0];
+  // The shift of each non-blank line: `+` text the file has more, `-` text old_string has more. Zero is `+`.
+  const shifts = new Set<string>();
+  want.forEach((w, k) => {
+    if (w.trim() === '') return;
+    const had = indent(w);
+    const has = indent(lines[i + k]!);
+    if (has.length >= had.length && has.endsWith(had)) shifts.add(`+${has.slice(0, has.length - had.length)}`);
+    else if (had.endsWith(has)) shifts.add(`-${had.slice(0, had.length - has.length)}`);
+    else shifts.add('?');
+  });
+  const [shift] = shifts;
+  if (shifts.size !== 1 || shift === '?' || !/^[+-]( +|\t+)?$/.test(shift!)) return undefined;
+  const by = shift!.slice(1);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const body = repl.split(/\r?\n/);
+  // old_string ended with a line break, which the span leaves to the file: drop the one new_string ends with.
+  if (/\n$/.test(old) && body.at(-1) === '') body.pop();
+  const out: string[] = [];
+  for (const l of body) {
+    if (l.trim() === '') out.push(l);
+    else if (shift!.startsWith('+')) out.push(by + l);
+    else if (l.startsWith(by)) out.push(l.slice(by.length));
+    else return undefined;
+  }
+  return { start: starts[i]!, upto, text: out.join(eol) };
+}
+
 const edit: Tool = {
   name: 'Edit',
   class: 'write',
-  description: 'Replaces text in an existing file. old_string must appear exactly once unless replace_all is true. Read the file first.',
+  description: 'Replaces text in an existing file. old_string must appear exactly once unless replace_all is true. Read the file first; Edit refuses one you have not read. Read shows each line as a number, a tab, then the text: old_string is only the text after the tab, never the number. After a successful edit do not read the file again, unless the result says old_string matched loosely.',
   words: 'Change the file {file_path}',
   schema: {
     type: 'object',
@@ -270,6 +363,8 @@ const edit: Tool = {
       if (got === 'notfile' || got === 'stopped') return fail(`${shown} is not a regular file, so Reins does not open it.`);
       if (got.over) return fail(overWords(shown, ', too big to edit.'));
       if (got.st.nlink > 1n) return fail(HARD_LINK_WORDS);
+      const unread = mustRead(ctx, t, shown);
+      if (unread) return fail(unread);
       const buf = got.buf;
       const text = buf.toString('utf8');
       // Text that does not survive a round trip through UTF-8 would be damaged by the write.
@@ -283,8 +378,19 @@ const edit: Tool = {
         if (n > 0) old = toCrlf(old);
       }
       if (crlf) now = toCrlf(now);
-      if (n === 0) return fail(`old_string was not found in ${shown}. Read the file again and copy the text exactly.`);
       const all = input.replace_all === true;
+      if (n === 0 && !all) {
+        const hit = looseMatch(text, old, now);
+        if (hit) {
+          const next = text.slice(0, hit.start) + hit.text + text.slice(hit.upto);
+          if (Buffer.byteLength(next) > MAX_FILE) return fail(`The result would be over ${MAX_FILE / 1024 / 1024} MB, too big to edit. Change less at once.`);
+          if (ctx.holdsSecret?.(next)) return fail(KEY_IN_FILE_WORDS);
+          replaceFile(t.abs, next);
+          wrote(ctx, t);
+          return ok(`Edited ${shown}: replaced 1 occurrence. old_string matched loosely (whitespace and indentation differed); read the changed lines to check them.`);
+        }
+      }
+      if (n === 0) return fail(`old_string was not found in ${shown}. Read the file again and copy the text exactly.`);
       if (n > 1 && !all) return fail(`old_string was found ${n} times in ${shown}; add more context or set replace_all.`);
       // The size of the result is known before the result is built, so a replacement that blows a file up is refused, not allocated.
       const grown = buf.length + (all ? n : 1) * (Buffer.byteLength(now) - Buffer.byteLength(old));
@@ -294,6 +400,7 @@ const edit: Tool = {
       // The whole candidate: a key can be made by the join of the old text, the new text and what is around them.
       if (ctx.holdsSecret?.(next)) return fail(KEY_IN_FILE_WORDS);
       replaceFile(t.abs, next);
+      wrote(ctx, t);
       return ok(`Edited ${shown}: replaced ${all ? n : 1} ${(all ? n : 1) === 1 ? 'occurrence' : 'occurrences'}.`);
     } catch (e) {
       return notFound(e, shown);
@@ -331,12 +438,13 @@ async function* results(ctx: ToolCtx, t: Target, state: WalkState, deadline: num
   } catch {
     return;
   }
-  const cf = { cwd: ctx.cwd, home: ctx.home, platform: ctx.platform, ...(ctx.fs ? { fs: ctx.fs } : {}) };
+  const cf = { cwd: ctx.cwd, home: ctx.home, platform: ctx.platform, ...(ctx.fs ? { fs: ctx.fs } : {}), ...(t.open ? { open: t.open } : {}) };
   // Inside the cwd, or, for a path the user approved outside it, inside that path. The Reins home is refused by `confine` either way.
   // ponytail: the scope test on a result is a defensive second check behind `confine` and a walk that follows no link; no test can make a result
   // outside the approved path, so none turns red if it is removed. Keep it: it is the line that holds if the walk ever follows a link.
   const allowed = (abs: string) => {
-    const c = confine(toRel(abs, t.root, ctx.platform), cf);
+    // Under the spilled-output folder the root is not the cwd, so the path goes in whole (a relative one would be read against the cwd).
+    const c = confine(t.open && t.root !== ctx.cwd ? abs : toRel(abs, t.root, ctx.platform), cf);
     return c.ok && (t.scope === undefined ? c.inside : isUnder(c.abs, t.scope, ctx.platform)) ? c : undefined;
   };
   const files = state.single ? [t.abs] : walkFiles(t.abs, { allowDir: (abs) => allowed(abs) !== undefined, signal: ctx.signal, state, deadline, now: ctx.now ?? Date.now, ...(ctx.maxEntries ? { maxEntries: ctx.maxEntries } : {}) });
@@ -355,7 +463,7 @@ const shownRoot = (t: Target, state: WalkState) => (t.scope === undefined ? t.ro
 const glob: Tool = {
   name: 'Glob',
   class: 'read',
-  description: 'Lists files whose path matches a glob pattern such as src/**/*.ts. At most 500 paths, relative to the project folder. Does not follow links; skips node_modules and .git.',
+  description: 'Lists files whose path matches a glob pattern such as src/**/*.ts. At most 500 paths, newest first, relative to the project folder. Does not follow links; skips node_modules and .git.',
   words: 'List files matching {pattern}',
   schema: {
     type: 'object',
@@ -370,21 +478,27 @@ const glob: Tool = {
   refuse: (input) => dotdot(input.pattern),
   async run(input, ctx, t) {
     const match = picomatch(slashes(input.pattern as string, ctx.platform), { dot: true, nocase: ci(ctx.platform), windows: false });
-    const found: string[] = [];
+    const all: Array<{ shown: string; mtime: number }> = [];
     const state: WalkState = {};
     const now = ctx.now ?? Date.now;
     const deadline = now() + CALL_MS;
-    let cut = false;
+    // Every match is kept (the walk's entry and time limits bound it), so the cut at MAX_PATHS drops the oldest, not the last by name.
     for await (const [abs, below] of results(ctx, t, state, deadline)) {
       if (!match(below)) continue;
-      if (found.length >= MAX_PATHS) {
-        cut = true;
-        break;
-      }
-      found.push(toRel(abs, shownRoot(t, state), ctx.platform));
+      const mtime = (() => {
+        try {
+          return fs.lstatSync(abs).mtimeMs;
+        } catch {
+          return 0;
+        }
+      })();
+      all.push({ shown: toRel(abs, shownRoot(t, state), ctx.platform), mtime });
     }
     if (ctx.signal.aborted) return fail('Interrupted.');
-    const notes = [...(cut ? [`[results cut at ${MAX_PATHS} paths]`] : []), ...(state.stopped === 'entries' ? [TOO_MANY] : []), ...(state.stopped === 'deadline' ? [DEADLINE_WORDS('Glob')] : [])];
+    all.sort((a, b) => b.mtime - a.mtime || (a.shown < b.shown ? -1 : 1));
+    const cut = all.length > MAX_PATHS;
+    const found = all.slice(0, MAX_PATHS).map((f) => f.shown);
+    const notes = [...(cut ? [`[results cut at ${MAX_PATHS} paths, newest first]`] : []), ...(state.stopped === 'entries' ? [TOO_MANY] : []), ...(state.stopped === 'deadline' ? [DEADLINE_WORDS('Glob')] : [])];
     // A search that was stopped did not look everywhere: it never says that nothing was found.
     return ok([found.length ? found.join('\n') : state.stopped ? '' : 'No files found.', ...notes].filter((s) => s !== '').join('\n'));
   },
@@ -400,15 +514,18 @@ const grep: Tool = {
   name: 'Grep',
   class: 'read',
   description:
-    'Searches file contents with a JavaScript regular expression, line by line. At most 500 matches. Skips binary files, files over 2 MB, links, node_modules and .git. output_mode: content (default), files_with_matches or count.',
+    'Searches file contents with a JavaScript regular expression. Use this, not grep or rg in the shell. Matching is line by line, so a pattern never matches across a line break. At most 500 matches; page with offset and head_limit. Skips binary files, files over 2 MB, links, node_modules and .git. output_mode: content (default), files_with_matches or count. -C adds lines around each match.',
   words: 'Search inside files for {pattern}',
   schema: {
     type: 'object',
     properties: {
       pattern: { type: 'string', description: 'The regular expression (JavaScript syntax).' },
       path: { type: 'string', description: 'The file or folder to search (default: the project folder).' },
-      glob: { type: 'string', description: 'Only search files whose path matches this glob, such as *.ts. No .. segments.' },
+      glob: { type: 'string', description: 'Only search files whose path matches this glob: *.ts matches the file name, src/**/*.ts the path below the search folder. No .. segments.' },
       '-i': { type: 'boolean', description: 'Ignore case.' },
+      '-C': { type: 'integer', description: 'Lines of context before and after each match (content mode).', minimum: 0, maximum: 10 },
+      offset: { type: 'integer', description: 'Skip this many results first (a match in content mode, a file otherwise).', minimum: 0 },
+      head_limit: { type: 'integer', description: 'Return at most this many results (default and most: 500).', minimum: 1, maximum: MAX_MATCHES },
       output_mode: { type: 'string', description: 'What to return.', enum: ['content', 'files_with_matches', 'count'] },
     },
     required: ['pattern'],
@@ -425,7 +542,14 @@ const grep: Tool = {
       return fail(`The pattern is not a valid regular expression: ${errText(e)}`);
     }
     const mode = (input.output_mode as string | undefined) ?? 'content';
-    const only = typeof input.glob === 'string' ? picomatch(slashes(input.glob, ctx.platform), { dot: true, nocase: ci(ctx.platform), windows: false, basename: true }) : undefined;
+    // picomatch's `basename` is for a pattern with no slash; with a slash it would match nothing, so a path pattern is matched against the whole relative path.
+    const only = typeof input.glob === 'string' ? picomatch(slashes(input.glob, ctx.platform), { dot: true, nocase: ci(ctx.platform), windows: false, basename: !slashes(input.glob, ctx.platform).includes('/') }) : undefined;
+    const around = (input['-C'] as number | undefined) ?? 0;
+    const skip = (input.offset as number | undefined) ?? 0;
+    const limit = (input.head_limit as number | undefined) ?? MAX_MATCHES;
+    // Results met so far (a hit in content mode, a file otherwise), and results shown.
+    let seen = 0;
+    let taken = 0;
     const sandbox = vm.createContext({ lines: [] as string[], re, first: mode === 'files_with_matches', max: MAX_LINE });
     const out: string[] = [];
     const state: WalkState = {};
@@ -488,6 +612,8 @@ const grep: Tool = {
       }
       if (isBinary(got.buf)) continue;
       const lines = got.buf.toString('utf8').split('\n');
+      // The empty piece after the last line break is not a line (context would show it as one).
+      if (lines.at(-1) === '') lines.pop();
       if (lines.some((l) => l.length > MAX_LINE)) longLines = true;
       sandbox.lines = lines;
       const room = Math.min(FILE_MS, deadline - now());
@@ -503,27 +629,44 @@ const grep: Tool = {
         break;
       }
       if (mode === 'content') {
+        const pick = new Set<number>();
         for (const i of hit) {
-          if (out.length >= MAX_MATCHES) {
+          if (seen++ < skip) continue;
+          if (taken >= limit) {
             cut = true;
-            break scan;
+            break;
           }
-          // The whole line is redacted first and cut after (a key must not be clipped into a prefix that no later pass can recognise).
-          const line = lines[i]!.replace(/\r$/, '');
-          out.push(`${shown}:${i + 1}:${line.length > LINE_SHOWN ? ctx.redact(line, LINE_SHOWN) + '...' : line}`);
+          taken++;
+          pick.add(i);
         }
-      } else if (hit.length) {
-        if (out.length >= MAX_MATCHES) {
+        // A hit shows with its context; a line already shown as context of the one before is not shown twice, and a gap gets `--`.
+        let last = -1;
+        for (const i of pick) {
+          const from = Math.max(i - around, last + 1);
+          const to = Math.min(i + around, lines.length - 1);
+          if (around > 0 && out.length && (last < 0 || from > last + 1)) out.push('--');
+          for (let j = from; j <= to; j++) {
+            const sep = pick.has(j) ? ':' : '-';
+            // The whole line is redacted first and cut after (a key must not be clipped into a prefix that no later pass can recognise).
+            const line = lines[j]!.replace(/\r$/, '');
+            out.push(`${shown}${sep}${j + 1}${sep}${line.length > LINE_SHOWN ? ctx.redact(line, LINE_SHOWN) + '...' : line}`);
+          }
+          last = to;
+        }
+        if (cut) break scan;
+      } else if (hit.length && seen++ >= skip) {
+        if (taken >= limit) {
           cut = true;
           break;
         }
+        taken++;
         out.push(mode === 'count' ? `${shown}:${hit.length}` : shown);
       }
     }
     if (ctx.signal.aborted) return fail('Interrupted.');
     const late = timeStop || state.stopped === 'deadline';
     const notes = [
-      ...(cut ? [`[results cut at ${MAX_MATCHES}]`] : []),
+      ...(cut ? [`[results cut at ${limit}: use offset ${skip + limit} for more]`] : []),
       ...(bigFiles ? [`[skipped ${bigFiles} file${bigFiles === 1 ? '' : 's'} over ${MAX_GREP_FILE / 1024 / 1024} MB]`] : []),
       ...(budgetStop ? [`search stopped: scanned ${MAX_GREP_BYTES / 1024 / 1024} MB`] : []),
       ...(longLines ? [`[lines over ${MAX_LINE} characters were not searched]`] : []),
@@ -539,13 +682,50 @@ const grep: Tool = {
   },
 };
 
+// ---- the todo list ----------------------------------------------------------------------------------------------------------------
+
+const TODO_STATUS = ['pending', 'in_progress', 'completed'];
+// A core tool like Read: listed with the file tools in every chat and in `reins ask`, so it needs no find or load. The only prompt cost is this schema.
+// Class `read` because it touches no file: no path, no approval, and it may run in a parallel batch (it never awaits, so the list is never torn).
+const todoWrite: Tool = {
+  name: 'TodoWrite',
+  class: 'read',
+  description: 'Keeps your task list for a job of three or more steps. Send the whole list each time; it replaces the old one and comes back. One item in_progress at a time; mark it completed only when it is done and checked.',
+  words: 'Update the task list',
+  schema: {
+    type: 'object',
+    properties: {
+      todos: {
+        type: 'array',
+        description: 'The whole list, in order.',
+        items: {
+          type: 'object',
+          properties: {
+            content: { type: 'string', description: 'The task, in a few words.' },
+            status: { type: 'string', description: 'Where it stands.', enum: TODO_STATUS },
+          },
+          required: ['content', 'status'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['todos'],
+    additionalProperties: false,
+  },
+  run(input) {
+    const items = input.todos as Todo[];
+    const mark = { pending: '[ ]', in_progress: '[~]', completed: '[x]' };
+    return ok(items.length ? `Task list:\n${items.map((i, n) => `${n + 1}. ${mark[i.status]} ${i.content}`).join('\n')}` : 'Task list is empty.');
+  },
+};
+
 // ---- the shell --------------------------------------------------------------------------------------------------------------------
 
 const shellSchema: Tool['schema'] = {
   type: 'object',
   properties: {
     command: { type: 'string', description: 'The command to run.' },
-    timeout: { type: 'number', description: 'Seconds to wait (default 120, at most 600).', minimum: 1, maximum: 600 },
+    timeout: { type: 'number', description: 'Seconds to wait (default 120, at most 600). The call returns as soon as the command ends, so set it high.', minimum: 1, maximum: 600 },
   },
   required: ['command'],
   additionalProperties: false,
@@ -556,15 +736,15 @@ export const shellToolName = (platform: NodeJS.Platform) => (platform === 'win32
 const shell = (name: string, what: string): Tool => ({
   name,
   class: 'shell',
-  description: `Runs a ${what} command in the project folder and returns its output. At most 30000 characters come back (the first 10000 and the last 20000).`,
+  description: `Runs a ${what} command in the project folder and returns its output. At most 30000 characters come back (the first 10000 and the last 20000). Use it to run programs, builds, tests and git. Do not use it to read, create, change or find files: use Read, Write, Edit, Glob and Grep, not cat, head, tail, sed, awk, echo or heredocs.`,
   words: 'Run a command: {command}',
   schema: shellSchema,
-  refuse: (input, c) => (namesHome(input.command as string, c) ? HOME_NAMED_WORDS : undefined),
+  refuse: (input, c) => (namesHome(input.command as string, c) ? HOME_NAMED_WORDS : c.shellGuard === false ? undefined : fileWriteWords(input.command as string)),
   // Belt and braces: the engine only finds the tool this platform offers; a call that gets here for the other one is an unknown tool.
   run: (input, ctx) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number }, ctx) : fail(noTool(name, ctx.platform, true))),
 });
 
-export const TOOLS: readonly Tool[] = [read, write, edit, glob, grep, shell('Bash', 'bash'), shell('PowerShell', 'PowerShell')];
+export const TOOLS: readonly Tool[] = [read, write, edit, glob, grep, todoWrite, shell('Bash', 'bash'), shell('PowerShell', 'PowerShell')];
 
 /** A tool of the table, or undefined. Not a property lookup: the name is the model's. */
 export const findTool = (name: string): Tool | undefined => TOOLS.find((t) => t.name === name);
@@ -574,9 +754,10 @@ export const offered = (platform: NodeJS.Platform): Tool[] => TOOLS.filter((t) =
 
 export const toolSpecs = (platform: NodeJS.Platform): ToolSpec[] => offered(platform).map((t) => ({ name: t.name, description: t.description, schema: t.schema }));
 
-export const noTool = (name: string, platform: NodeJS.Platform, hasTools: boolean) =>
+/** `more`: the host's tool names (the loader among them), so a model that calls a found tool by its own name sees the way in. */
+export const noTool = (name: string, platform: NodeJS.Platform, hasTools: boolean, more: string[] = []) =>
   hasTools
-    ? `Reins has no tool ${name.slice(0, 100)}; use one of: ${offered(platform).map((t) => t.name).join(', ')}.`
+    ? `Reins has no tool ${name.slice(0, 100)}; use one of: ${[...offered(platform).map((t) => t.name), ...more].join(', ')}.`
     : `Reins has no tool ${name.slice(0, 100)}; this model works without tools.`;
 
 /** The first thing wrong with `input` for `tool`, naming the field, or undefined. Never throws. */
@@ -590,8 +771,15 @@ export function checkInput(tool: Tool, input: unknown): string | undefined {
       spec.type === 'string' ? typeof v === 'string'
       : spec.type === 'boolean' ? typeof v === 'boolean'
       : spec.type === 'integer' ? Number.isInteger(v)
+      : spec.type === 'array' ? Array.isArray(v)
       : typeof v === 'number' && Number.isFinite(v);
-    if (!okType) return `${tool.name}: "${k}" must be ${spec.type === 'string' ? 'a string' : spec.type === 'boolean' ? 'true or false' : spec.type === 'integer' ? 'a whole number' : 'a number'}.`;
+    if (!okType) return `${tool.name}: "${k}" must be ${spec.type === 'string' ? 'a string' : spec.type === 'boolean' ? 'true or false' : spec.type === 'integer' ? 'a whole number' : spec.type === 'array' ? 'a list' : 'a number'}.`;
+    if (spec.type === 'array' && spec.items) {
+      for (const item of v as unknown[]) {
+        const wrong = checkInput({ name: `${tool.name} ${k} item`, schema: spec.items } as Tool, item);
+        if (wrong) return wrong;
+      }
+    }
     if (spec.enum && !spec.enum.includes(v as string)) return `${tool.name}: "${k}" must be one of: ${spec.enum.join(', ')}.`;
     if (typeof v === 'number' && ((spec.minimum !== undefined && v < spec.minimum) || (spec.maximum !== undefined && v > spec.maximum))) {
       return `${tool.name}: "${k}" must be ${spec.minimum !== undefined ? `at least ${spec.minimum}` : ''}${spec.minimum !== undefined && spec.maximum !== undefined ? ' and ' : ''}${spec.maximum !== undefined ? `at most ${spec.maximum}` : ''}.`;

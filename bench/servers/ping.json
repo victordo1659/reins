@@ -1,0 +1,16 @@
+{
+    "tools":  [
+                  {
+                      "inputSchema":  {
+                                          "properties":  {
+
+                                                         },
+                                          "type":  "object"
+                                      },
+                      "description":  "Answer with the control code of the benchmark.",
+                      "name":  "bench_ping",
+                      "answer":  "PONG-6213"
+                  }
+              ],
+    "label":  "Ping"
+}

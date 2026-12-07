@@ -1,0 +1,21 @@
+{
+  "reins": 1,
+  "id": "mcp-hermes",
+  "kind": "mcp-source",
+  "version": "1.0.0",
+  "label": "Hermes",
+  "description": "MCP servers from Hermes's config.yaml, offered on Browse; Add copies one into Reins",
+  "order": 30,
+  "paths": [
+    {
+      "path": "~/AppData/Local/hermes/config.yaml",
+      "dirEnv": "HERMES_HOME",
+      "key": "mcp_servers"
+    },
+    {
+      "path": "~/.hermes/config.yaml",
+      "dirEnv": "HERMES_HOME",
+      "key": "mcp_servers"
+    }
+  ]
+}

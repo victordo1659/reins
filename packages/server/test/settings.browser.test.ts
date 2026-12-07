@@ -76,7 +76,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
     await page.reload();
     await page.getByRole('navigation', { name: 'Chats' }).waitFor();
-    return { srv, page, errors, api, put, dir, root, memory };
+    return { srv, page, errors, api, put, dir, root, memory, store };
   }
 
   const hash = (page: Page) => page.evaluate('location.hash') as Promise<string>;
@@ -220,6 +220,11 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await skipBox.fill('one\ntwo');
     await skipBox.blur();
     await vi.waitFor(async () => expect((await restore())['restore.skip']).toEqual(['one', 'two']));
+    // W27: the pins box saves one id per line (read from the store: the GET route does not list it yet)
+    const pinBox = safety.getByRole('textbox', { name: /^Always loaded in a new chat/ });
+    await pinBox.fill('mcp:mcp__ledger__balance\nskill:invoice-tidy');
+    await pinBox.blur();
+    await vi.waitFor(() => expect(w.store.getSetting('loader.pinned')).toEqual(['mcp:mcp__ledger__balance', 'skill:invoice-tidy']));
     // a saved box lights "Saved." for 3 s; a refused value shows the alert and no "Saved."
     const sign = safety.locator('.ssaved');
     await expect.poll(async () => sign.innerText(), { timeout: 5000 }).toBe('');   // the saves above have faded

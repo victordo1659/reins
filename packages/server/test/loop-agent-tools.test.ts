@@ -8,7 +8,7 @@ import type { ModelRequest, WireEvent } from '../src/loop/types.js';
 import type { Wire } from '../src/mods/types.js';
 import { KEY, WIRES, loopTmp, rig, toolResults, type Rig, type WireId } from './loop-harness.js';
 
-const FIND = AGENT_TOOL_SPECS.find((t) => t.name === 'reins_find_playbook')!;
+const FIND = AGENT_TOOL_SPECS.find((t) => t.name === 'reins_find')!;
 const WRITE_MODE: Policy = { mode: 'write', guards: [], allowShell: true };
 const ALLOW = async (_q?: ToolRequest): Promise<Decision> => ({ behavior: 'allow' });
 const call = (id: string, name: string, args: unknown) => ({ id, name, args: JSON.stringify(args) });
@@ -60,9 +60,15 @@ describe('the request lists the agent tools', () => {
   });
 
   it('with no onAgentTool the agent tools are not listed and a call is no such tool', async () => {
-    const { r, answer } = await run('reins_find_playbook', { query: 'x' }, { agentTools: AGENT_TOOL_SPECS });
-    expect(listed(r.fake.requests[0]!.body).map((t) => t.name)).not.toContain('reins_find_playbook');
-    expect(answer).toMatch(/^Reins has no tool reins_find_playbook/);
+    const { r, answer } = await run('reins_find', { query: 'x' }, { agentTools: AGENT_TOOL_SPECS });
+    expect(listed(r.fake.requests[0]!.body).map((t) => t.name)).not.toContain('reins_find');
+    expect(answer).toMatch(/^Reins has no tool reins_find/);
+  });
+
+  it('a call to a name nobody offers lists the host tools too, so a found tool called by its own name sees the way in', async () => {
+    const { answer } = await run('mcp__fake__echo', { text: 'x' }, { onAgentTool: async () => 'x', agentTools: AGENT_TOOL_SPECS });
+    expect(answer).toMatch(/^Reins has no tool mcp__fake__echo; use one of: Read, /);
+    for (const s of AGENT_TOOL_SPECS) expect(answer).toContain(s.name);
   });
 
   it('a loop tool name wins over a host tool of the same name', async () => {
@@ -80,19 +86,19 @@ describe('a call to an agent tool', () => {
   it('asks onApprove with the id and the bare name, runs onAgentTool on allow, and the result goes to the model', async () => {
     const asked: ToolRequest[] = [];
     const ran: Array<[string, unknown]> = [];
-    const { answer } = await run('reins_find_playbook', { query: 'add route' }, {
+    const { answer } = await run('reins_find', { query: 'add route' }, {
       agentTools: AGENT_TOOL_SPECS,
       onApprove: async (q) => { asked.push(q); return { behavior: 'allow' }; },
       onAgentTool: async (n, a) => { ran.push([n, a]); return 'Found: add-route'; },
     });
-    expect(asked).toEqual([{ tool: 'reins_find_playbook', input: { query: 'add route' }, id: 'a', agent: 'reins_find_playbook' }]);
-    expect(ran).toEqual([['reins_find_playbook', { query: 'add route' }]]);
+    expect(asked).toEqual([{ tool: 'reins_find', input: { query: 'add route' }, id: 'a', agent: 'reins_find' }]);
+    expect(ran).toEqual([['reins_find', { query: 'add route' }]]);
     expect(answer).toBe('Found: add-route');
   });
 
   it('a deny says the user\'s words and runs nothing', async () => {
     let ran = 0;
-    const { answer } = await run('reins_save_playbook', { name: 'x', text: 't' }, {
+    const { answer } = await run('reins_skill', { action: 'create', name: 'x', text: 't' }, {
       agentTools: AGENT_TOOL_SPECS,
       onApprove: async () => ({ behavior: 'deny', message: 'The user said no.' }),
       onAgentTool: async () => { ran++; return 'saved'; },
@@ -102,7 +108,7 @@ describe('a call to an agent tool', () => {
   });
 
   it('the answer is redacted and cut like any tool result', async () => {
-    const { answer } = await run('reins_find_playbook', { query: 'x' }, {
+    const { answer } = await run('reins_find', { query: 'x' }, {
       agentTools: AGENT_TOOL_SPECS, onApprove: ALLOW,
       onAgentTool: async () => `key ${KEY} ${'z'.repeat(RESULT_CAP + 500)}`,
     });
@@ -111,16 +117,16 @@ describe('a call to an agent tool', () => {
   });
 
   it('a throw from onAgentTool is a plain error result', async () => {
-    const { answer } = await run('reins_find_playbook', { query: 'x' }, {
+    const { answer } = await run('reins_find', { query: 'x' }, {
       agentTools: AGENT_TOOL_SPECS, onApprove: ALLOW, onAgentTool: async () => { throw new Error('boom'); },
     });
-    expect(answer).toBe('reins_find_playbook failed: boom');
+    expect(answer).toBe('reins_find failed: boom');
   });
 
   it('an input that is not an object is a plain error and runs nothing', async () => {
     let ran = 0;
     const r = await make();
-    r.push({ toolCalls: [{ id: 'a', name: 'reins_find_playbook', args: '[1]' }] }, { text: 'done' });
+    r.push({ toolCalls: [{ id: 'a', name: 'reins_find', args: '[1]' }] }, { text: 'done' });
     const s = await start(r, { agentTools: AGENT_TOOL_SPECS, onApprove: ALLOW, onAgentTool: async () => { ran++; return 'x'; } });
     await s.turn('go');
     expect(toolResults(r.fake.requests[1]!.body)[0]!.content).toMatch(/must be a JSON object/);
@@ -129,7 +135,7 @@ describe('a call to an agent tool', () => {
 
   it('an abort drops the result: the call is stubbed and the turn ends at once', async () => {
     const r = await make();
-    r.push(calls(call('a', 'reins_find_playbook', { query: 'x' })));
+    r.push(calls(call('a', 'reins_find', { query: 'x' })));
     let started!: () => void;
     const began = new Promise<void>((ok) => { started = ok; });
     const s = await start(r, { agentTools: AGENT_TOOL_SPECS, onApprove: ALLOW, onAgentTool: () => { started(); return new Promise<string>(() => {}); } });
@@ -137,12 +143,12 @@ describe('a call to an agent tool', () => {
     await began;
     await s.interrupt();
     const res = await turn;
-    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'reins_find_playbook', output: 'Interrupted; the tool did not finish.' }));
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'reins_find', output: 'Interrupted; the tool did not finish.' }));
   });
 });
 
 describe('the done check: a wire that may call only the tools it was offered', () => {
-  it('calls reins_find_playbook, which the request lists, and gets the host\'s answer', async () => {
+  it('calls reins_find, which the request lists, and gets the host\'s answer', async () => {
     const seen: ModelRequest[] = [];
     const wire: Wire = {
       async *call(req): AsyncIterable<WireEvent> {
@@ -150,7 +156,7 @@ describe('the done check: a wire that may call only the tools it was offered', (
         const offered = new Set((req.tools ?? []).map((t) => t.name));
         const last = req.messages.at(-1)!;
         if (last.role === 'user' && last.blocks.some((b) => b.type === 'tool_result')) yield { type: 'text', text: 'ok' };
-        else if (offered.has('reins_find_playbook')) yield { type: 'tool_call', id: 'a', name: 'reins_find_playbook', args: '{"query":"route"}' };
+        else if (offered.has('reins_find')) yield { type: 'tool_call', id: 'a', name: 'reins_find', args: '{"query":"route"}' };
         else yield { type: 'text', text: 'no such tool offered' };
         yield { type: 'usage', usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0 } };
         yield { type: 'done' };
@@ -165,16 +171,16 @@ describe('the done check: a wire that may call only the tools it was offered', (
   });
 });
 
-describe('reins_skill in the loop', () => {
-  const SKILL = AGENT_TOOL_SPECS.find((t) => t.name === 'reins_skill')!;
-  it('the request lists it with an optional name and file, and a call reaches onAgentTool with them', async () => {
+describe('reins_load in the loop', () => {
+  const LOAD = AGENT_TOOL_SPECS.find((t) => t.name === 'reins_load')!;
+  it('the request lists it with an id and an optional file, and a call reaches onAgentTool with them', async () => {
     const ran: unknown[] = [];
-    const { r, answer } = await run('reins_skill', { name: 'release-notes', file: 'extra.md' }, {
-      agentTools: [SKILL], onApprove: ALLOW, onAgentTool: async (n, a) => { ran.push([n, a]); return 'SKILL TEXT'; },
+    const { r, answer } = await run('reins_load', { id: 'skill:release-notes', file: 'extra.md' }, {
+      agentTools: [LOAD], onApprove: ALLOW, onAgentTool: async (n, a) => { ran.push([n, a]); return 'SKILL TEXT'; },
     });
-    expect(listed(r.fake.requests[0]!.body)).toContainEqual({ name: 'reins_skill', schema: SKILL.schema });
-    expect(ran).toEqual([['reins_skill', { name: 'release-notes', file: 'extra.md' }]]);
+    expect(listed(r.fake.requests[0]!.body)).toContainEqual({ name: 'reins_load', schema: LOAD.schema });
+    expect(ran).toEqual([['reins_load', { id: 'skill:release-notes', file: 'extra.md' }]]);
     expect(answer).toBe('SKILL TEXT');
-    expect((SKILL.schema as { required: string[] }).required).toEqual([]);
+    expect((LOAD.schema as { required: string[] }).required).toEqual(['id']);
   });
 });

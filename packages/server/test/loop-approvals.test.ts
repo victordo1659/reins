@@ -158,7 +158,7 @@ describe('a file tool outside the project asks, with the reason', () => {
     const ed = path.join(outside, 'e.txt');
     r.push(
       calls(
-        call('a', 'Read', { file_path: rd }), call('b', 'Write', { file_path: wr, content: 'W' }), call('c', 'Edit', { file_path: ed, old_string: 'one', new_string: 'two' }),
+        call('a', 'Read', { file_path: rd }), call('b', 'Write', { file_path: wr, content: 'W' }), call('c0', 'Read', { file_path: ed }), call('c', 'Edit', { file_path: ed, old_string: 'one', new_string: 'two' }),
         call('d', 'Read', { file_path: 'in.txt' }), call('e', 'Write', { file_path: 'w-in.txt', content: 'I' }),
       ),
       { text: 'ok' },
@@ -167,12 +167,13 @@ describe('a file tool outside the project asks, with the reason', () => {
     expect(onApprove.mock.calls.map(([q]) => q)).toEqual([
       { tool: 'Read', input: { file_path: rd }, id: 'a', reason: outsideOf(path.join(outside, 's.txt')) },
       { tool: 'Write', input: { file_path: wr, content: 'W' }, id: 'b', reason: outsideOf(wr) },
+      { tool: 'Read', input: { file_path: ed }, id: 'c0', reason: outsideOf(ed) },
       { tool: 'Edit', input: { file_path: ed, old_string: 'one', new_string: 'two' }, id: 'c', reason: outsideOf(ed) },
     ]);
     expect(said(r)[0]).toContain('SECRET');
     expect(fs.readFileSync(wr, 'utf8')).toBe('W');
     expect(fs.readFileSync(ed, 'utf8')).toBe('two\n');
-    expect(said(r)[3]).toBe('     1\tinside');
+    expect(said(r)[4]).toBe('     1\tinside');
     expect(fs.readFileSync(path.join(cwd, 'w-in.txt'), 'utf8')).toBe('I');
   });
 
@@ -206,7 +207,7 @@ describe('a file tool outside the project asks, with the reason', () => {
         { tool: 'Glob', input: { pattern: '**/*.txt', path: tgt }, id: 'a', reason: outsideOf(tgt) },
         { tool: 'Grep', input: { pattern: 'needle', path: tgt }, id: 'b', reason: outsideOf(tgt) },
       ]);
-      expect(said(r)).toEqual(['a.txt\nsub/c.txt', 'a.txt:1:needle a\nsub/c.txt:1:needle c']);
+      expect(said(r)).toEqual([expect.stringMatching(/^(a\.txt\nsub\/c\.txt|sub\/c\.txt\na\.txt)$/), 'a.txt:1:needle a\nsub/c.txt:1:needle c']);
     });
 
     it('a single approved file is shown by its name', async () => {
@@ -222,7 +223,7 @@ describe('a file tool outside the project asks, with the reason', () => {
       const r = await make();
       r.push(calls(call('a', 'Glob', { pattern: '**/*.txt', path: tgt }), call('b', 'Grep', { pattern: 'needle', path: tgt })), { text: 'ok' });
       await (await start(r, { onApprove })).turn('go');
-      expect(said(r)).toEqual(['a.txt\nsub/c.txt', 'a.txt:1:needle a\nsub/c.txt:1:needle c']);
+      expect(said(r)).toEqual([expect.stringMatching(/^(a\.txt\nsub\/c\.txt|sub\/c\.txt\na\.txt)$/), 'a.txt:1:needle a\nsub/c.txt:1:needle c']);
     });
 
     it('the Reins home inside the approved path is never entered nor listed', async () => {
@@ -237,7 +238,7 @@ describe('a file tool outside the project asks, with the reason', () => {
       }) as unknown as typeof fs.readdirSync);
       r.push(calls(call('a', 'Glob', { pattern: '**', path: tgt }), call('b', 'Grep', { pattern: 'needle', path: tgt })), { text: 'ok' });
       await (await start(r, { onApprove })).turn('go');
-      expect(said(r)).toEqual(['a.txt\nsub/c.txt', 'a.txt:1:needle a\nsub/c.txt:1:needle c']);
+      expect(said(r)).toEqual([expect.stringMatching(/^(a\.txt\nsub\/c\.txt|sub\/c\.txt\na\.txt)$/), 'a.txt:1:needle a\nsub/c.txt:1:needle c']);
       expect(seen.filter((p) => p.toLowerCase().startsWith(home.toLowerCase()))).toEqual([]);
       expect(seen.some((p) => p.toLowerCase() === tgt.toLowerCase())).toBe(true);
     });
@@ -611,9 +612,9 @@ describe('the system prompt', () => {
   });
 
   it.each([
-    ['win32', 'Windows', ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'PowerShell']],
-    ['linux', 'Linux', ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash']],
-    ['darwin', 'macOS', ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash']],
+    ['win32', 'Windows', ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'TodoWrite', 'PowerShell']],
+    ['linux', 'Linux', ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'TodoWrite', 'Bash']],
+    ['darwin', 'macOS', ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'TodoWrite', 'Bash']],
   ] as const)('on %s: the OS name, and exactly the offered tools', async (platform, name, tools) => {
     const r = await make('openai-chat', { deps: { platform } });
     r.push({ text: 'hi' });

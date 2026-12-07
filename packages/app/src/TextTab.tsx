@@ -31,7 +31,12 @@ import { EARLIER } from './FeedView.js';
 import { DraftPlaybook } from './DraftPlaybook.js';
 import { SuggestedPlaybooks } from './SuggestedPlaybooks.js';
 
-interface Listed { path: string; name: string; scope: 'project' | 'user'; diagnostics: Diagnostic[] }
+interface Listed { path: string; name: string; scope: 'project' | 'user'; diagnostics: Diagnostic[]; /** A skill folder's playbook: the skill's steps run, saved by Reins only for a home skill. */ skill?: true }
+
+/** The name in the playbook list; a skill folder's playbook has a small tag. */
+export const WorkflowName = ({ w }: { w: Listed }) => (
+  <><span className="sx-wfname" title={w.name}>{w.name}</span>{w.skill && <small className="hint"> runs steps</small>}{w.diagnostics.some((d) => d.severity === 'error') && <span className="bad"> ●</span>}</>
+);
 interface Step { id: string; kind: string; title?: string; depth: number; cond?: string }
 interface Preview {
   diagnostics: Diagnostic[]; steps: Step[]; turn?: string; name?: string;
@@ -423,7 +428,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                 {g.items.map((w) => (
                   <li key={w.path}>
                     <button className="item" aria-current={w.path === file ? 'true' : undefined} onClick={() => { if (w.path !== file) void open(w.path); }}>
-                      <span className="sx-wfname" title={w.name}>{w.name}</span>{w.diagnostics.some((d) => d.severity === 'error') && <span className="bad"> ●</span>}
+                      <WorkflowName w={w} />
                     </button>
                   </li>
                 ))}

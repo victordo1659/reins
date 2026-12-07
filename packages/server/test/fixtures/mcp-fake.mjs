@@ -1,6 +1,6 @@
 // A tiny stdio MCP server for tests; `node:` modules only.
 // Tools: echo (says back its input and the value of MCP_FAKE_KEY), slow (answers only when cancelled), spawn (starts a sleeping grandchild, prints its pid),
-// fail (isError), big (one 5 MB line), data (structuredContent only). Flags: --shot (adds the tool shot: text and a 64x64 blue PNG), --crash, --ignore-stdin, --ping, --unknown (asks `roots/list`), --pages, --odd, --hang-init.
+// fail (isError), big (one 5 MB line), data (structuredContent only). Flags: --shot (adds the tool shot: text and a 64x64 blue PNG), --crash, --ignore-stdin, --ping, --unknown (asks `roots/list`), --pages, --odd, --hang-init, --many N (N more tools, extra_1 to extra_N, each with a description), --slow-init S (answers initialize after S seconds).
 // MCP_FAKE_FILE: gets "cancelled" when `slow` is cancelled. MCP_FAKE_LOG: gets the method of every message this server receives, one per line.
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
@@ -16,6 +16,8 @@ const tool = (name, props = {}, type = 'object') => ({ name, description: `The $
 const TOOLS = [tool('echo', { text: { type: 'string' } }), tool('slow'), tool('spawn'), tool('fail'), tool('big'), tool('data')];
 if (flags.has('--shot')) TOOLS.push(tool('shot'));
 if (flags.has('--odd')) TOOLS.push(tool('odd', {}, 'string'));
+const argOf = (f) => Number(process.argv[process.argv.indexOf(f) + 1]);
+if (flags.has('--many')) for (let n = 1; n <= argOf('--many'); n++) TOOLS.push({ ...tool(`extra_${n}`, { text: { type: 'string' } }), description: `Extra tool number ${n} of this server: it does nothing useful.` });
 
 // A solid blue 64x64 PNG, made here so no binary file is in the repo.
 const BLUE_PNG = (() => {
@@ -61,7 +63,7 @@ process.stdin.on('data', (d) => {
     let m;
     try { m = JSON.parse(line); } catch { continue; }
     if (process.env.MCP_FAKE_LOG && m.method) fs.appendFileSync(process.env.MCP_FAKE_LOG, m.method + '\n');
-    if (m.method === 'initialize') { if (!flags.has('--hang-init')) reply(m.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '1.0.0' } }); }
+    if (m.method === 'initialize') { if (!flags.has('--hang-init')) { const init = () => reply(m.id, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '1.0.0' } }); if (flags.has('--slow-init')) setTimeout(init, argOf('--slow-init') * 1000); else init(); } }
     else if (m.method === 'tools/list') {
       if (!flags.has('--pages')) reply(m.id, { tools: TOOLS });
       else if (!m.params?.cursor) reply(m.id, { tools: TOOLS.slice(0, 2), nextCursor: 'p2' });

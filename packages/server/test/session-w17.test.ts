@@ -22,6 +22,7 @@ const BACKEND_TOOLS = [{ name: 'knowl_store', description: 'Save a note', schema
 const AGENT_STUB: NonNullable<SessionDeps['agentTools']> = {
   repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
   stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
+  mcpLabels: () => [], blocks: () => [],
 };
 
 interface Opts { agentTools?: boolean; files?: boolean; memory?: boolean; fenced?: boolean; fence?: boolean; auto?: boolean }
@@ -74,10 +75,10 @@ async function setup(o: Opts = {}) {
 const names = (o: OpenOptions) => (o.agentTools ?? []).map((t) => t.name);
 
 describe('which agent tools a chat is offered', () => {
-  it('the four playbook tools come with deps.agentTools, reins_memory only with the memory files', async () => {
-    expect(names((await setup({ agentTools: true })).opens[0]!)).toEqual(['reins_parallel', 'reins_run_playbook', 'reins_save_playbook', 'reins_find_playbook']);
+  it('the loader comes with deps.agentTools, reins_memory only with the memory files', async () => {
+    expect(names((await setup({ agentTools: true })).opens[0]!)).toEqual(['reins_helpers', 'reins_skill', 'reins_find', 'reins_load', 'reins_call']);
     expect(names((await setup({ files: true })).opens[0]!)).toEqual(['reins_memory']);
-    expect(names((await setup({ agentTools: true, files: true })).opens[0]!)).toHaveLength(5);
+    expect(names((await setup({ agentTools: true, files: true })).opens[0]!)).toEqual(['reins_helpers', 'reins_skill', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']);
     const none = (await setup()).opens[0]!;
     expect(none.agentTools).toBeUndefined();
     expect(none.onAgentTool).toBeUndefined();

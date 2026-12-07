@@ -11,10 +11,10 @@ declare module '@reins/core' {
 const slugify = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 export default function activate(api: Pick<ModApi, 'registerBlock' | 'core'>): void {
-  const { checkMode, turnInstr } = api.core;
+  const { checkMode, checkSkills, turnInstr } = api.core;
   const phase: NodeType = {
     kind: 'phase',
-    attrs: ['mode'],
+    attrs: ['mode', 'skills'],
     // The kind a chat message is wrapped in (the tags of the chat build `## phase prompt`).
     chatTurn: true,
     heading: {
@@ -23,7 +23,7 @@ export default function activate(api: Pick<ModApi, 'registerBlock' | 'core'>): v
     },
     defaultId(step) { return step.title ? slugify(step.title) || undefined : undefined; },
     validate: {
-      early: checkMode,
+      early(step, ctx) { checkMode(step, ctx); checkSkills(step, ctx); },
       late(step, ctx) {
         if (!step.prompt || step.prompt.trim() === '') {
           ctx.push({ severity: 'warning', message: `Phase step "${step.id}" has no prompt`, pos: ctx.pos });

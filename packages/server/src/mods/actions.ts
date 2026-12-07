@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CARDS, CONDS, NODES, condAtoms, hasHiddenChars, parseWorkflow, type Registry, type Step } from '@reins/core';
-import { beginLogin, endLogin, loginPath, type PendingLogin } from '../login.js';
+import { beginLogin, endLogin, envHome, loginPath, type PendingLogin } from '../login.js';
 import { addError, manifestOf, readFound, type Found } from '../mcp/found.js';
 import { MIN_SECRET, clearKey, envGet, keyStatus, readSecrets, secretsFile, setKey, type KeyStatus } from '../secrets.js';
 import { ConsentNeeded, ProviderChanged, ProviderError } from '../send.js';
@@ -516,8 +516,11 @@ function foundServers(env: ModEnv): Array<Found & { from: string }> {
     const from = `From ${typeof man.label === 'string' ? man.label : m.id}`;
     return (Array.isArray(man.paths) ? man.paths : []).filter(isObj).filter((p) => String(p.path).startsWith('~/')).flatMap((p) => {
       const dirEnv = typeof p.dirEnv === 'string' ? p.dirEnv : undefined;
-      const file = loginPath({ path: String(p.path), ...(dirEnv ? { dirEnv } : {}) } as LoginSpec, dirEnv ? env.env[dirEnv] : undefined);
-      return readFound(file).map((f) => ({ ...f, from }));
+      const moved = dirEnv ? env.env[dirEnv] : undefined;
+      const home = envHome(env.env);
+      if (!moved && !home) return [];
+      const file = loginPath({ path: String(p.path), ...(dirEnv ? { dirEnv } : {}) } as LoginSpec, moved, home);
+      return readFound(file, typeof p.key === 'string' ? p.key : undefined).map((f) => ({ ...f, from }));
     });
   }).filter((f) => !seen.has(f.id) && !!seen.add(f.id));
 }

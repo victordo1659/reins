@@ -26,15 +26,15 @@ export interface PromptParts {
   guidance?: string[] | undefined;
   /** The project files, already redacted and cut (`readInstructions`). */
   instructions?: Array<{ name: string; text: string }> | undefined;
-  /** The skills line (`skillsLine`), taken once at open; placed after the project files and before the memory, so a memory save does not re-cache it. */
+  /** The counts line (what is installed, and how to find it), taken once at open; placed after the project files and before the memory, so a memory save does not re-cache it. */
   skills?: string | undefined;
-  /** The memory block (spec 7), taken once at open; placed after the skills line. */
+  /** The memory block (spec 7), taken once at open; placed after the counts line. */
   memory?: string | undefined;
 }
 
 /** `system` is the stable part (it can carry a cache breakpoint); `tail` is the per-session trust note, sent after it (a new nonce per session would break the prefix). */
 export function systemPrompt({ cwd, platform, tools, nonce, workRules, guidance, instructions, skills, memory }: PromptParts): { system: string; tail: string } {
-  const who = `You are a coding agent working in ${JSON.stringify(cwd)} on ${OS_NAME[platform] ?? 'Linux'}. ${tools.length ? `You have these tools: ${tools.join(', ')}.` : 'You have no tools in this session.'}`;
+  const who = `You are a coding agent working in ${JSON.stringify(cwd)} on ${OS_NAME[platform] ?? 'Linux'}. ${tools.length ? `You have these tools: ${tools.join(', ')}.` : 'You have no tools in this session.'}${tools.includes('Write') ? ' Use Read, Write, Edit, Glob and Grep to read, create, change and find files, not shell commands (cat, sed, echo, heredocs); keep the shell for running programs, builds, tests and git.' : ''}${tools.length ? ' When several tool calls do not depend on each other, make them all in the same reply (reads and searches then run together).' : ''}`;
   const system = [
     who,
     ...(workRules ? [`## How to work\n${workRules.trim()}`] : []),

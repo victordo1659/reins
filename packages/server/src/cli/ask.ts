@@ -8,7 +8,8 @@ import { followRun } from './parallel.js';
 
 const YES_WORDS = '--yes: Reins says yes to reading and editing files in this folder and to a short list of check commands (npx vitest run, node --test, npx eslint, npm run lint, npm run typecheck, git status, diff and log). Anything else is refused and the AI carries on without it.';
 const SAVING = 'Stopping. Reins is saving the undo point first.';
-const NO_POINT = 'The last job may have no undo point.';
+const REVIEWING = 'Reviewing for skills and memory. Ctrl-C to skip.';
+const NO_POINT ='The last job may have no undo point.';
 
 /** Ctrl-C: the process's SIGINT unless the caller passes its own (tests). */
 const interrupts = (c: CliCtx) => c.io.onInterrupt ?? ((h: () => void) => { process.on('SIGINT', h); return () => { process.off('SIGINT', h); }; });
@@ -20,9 +21,15 @@ export const command: CliCommand = {
     '    --yes        say yes to file edits here and to a short list of check commands; refuse the rest',
     '    --cap <usd>  this chat\'s dollar limit (default: Settings > Safety)',
     '    --file <path>  attach a file (an image, a PDF, any file); repeat it for more',
+    '    --engine <id>  the provider for this chat (default: the one in Settings)',
+    '    --model <id>   the model for this chat (default: the last one used here)',
+    '    --effort <level>  the reasoning level for this chat',
+    '    --auto       every tool runs without asking, in this folder and outside it (not with --yes)',
+    '    --no-review  skip the review for skills and memory after the answer',
+    '    --            ends the flags: reins ask -- "-y hello" sends "-y hello"',
   ],
   order: 10,
-  booleans: ['yes'],
+  booleans: ['yes', 'auto', 'no-review'],
   lists: ['file'],
   async run(c) {
     const prompt = c.pos.join(' ').trim();
@@ -41,12 +48,27 @@ export const command: CliCommand = {
       c.err('--cap needs a dollar amount over 0, like --cap 5.');
       return 1;
     }
+    if (c.flags.auto === true && c.flags.yes === true) {
+      c.err('--auto and --yes cannot go together: --auto lets every tool run, --yes keeps to a short list. Pick one.');
+      return 1;
+    }
+    const named: Record<string, string> = {};
+    const { engine, model, effort } = c.flags;
+    for (const [k, v] of Object.entries({ engine, model, effort })) {
+      if (v === undefined) continue;
+      if (typeof v !== 'string' || !v.trim()) {
+        c.err(`--${k} needs a value.`);
+        return 1;
+      }
+      named[k] = v.trim();
+    }
+    if (c.flags.auto === true) c.err('--auto: every tool runs without asking, in this folder and outside it.');
     c.out(`Reins: working in ${c.cwd}`);
     const host = await connect(c, { start: true });
     if (host === 'none' || host === 'dead') return 1;
 
     // Ctrl-C, counted per phase: while the job runs (and while it asks), then while an own host waits to close.
-    let phase: 'job' | 'release' = 'job';
+    let phase: 'job' | 'review' | 'release' = 'job';
     let presses = 0;
     let stopAsked = false;
     let sid = '';
@@ -55,6 +77,7 @@ export const command: CliCommand = {
     let code = 0;
     const onKey = () => {
       presses++;
+      if (phase === 'review') { leave(code); return; }   // the review is skipped: the answer is already given
       if (phase === 'release') {
         if (presses === 1) { c.out(SAVING); void host.close().then(() => leave(code)); } else { c.out(NO_POINT); process.exit(130); }
         return;
@@ -75,7 +98,7 @@ export const command: CliCommand = {
     const ended = new AbortController();
     try {
       // `/help` is read from the palette and printed here: no chat is made for it.
-      if (prompt.startsWith('/')) {
+      if (prompt.startsWith('/') && !c.argv.includes('--')) {
         const pal = await host.call<Palette>('GET', `/api/palette?cwd=${encodeURIComponent(c.cwd)}`);
         const slash = pal.status === 200 ? resolveSlash(prompt, pal.json.items) : undefined;
         if (slash && 'item' in slash && slash.item.open === 'help') {
@@ -94,12 +117,13 @@ export const command: CliCommand = {
         }
         media.push({ sha: up.json.sha, name: a.name });
       }
-      const made = await host.call<{ id: string; error?: string }>('POST', '/api/sessions', { cwd: c.cwd, sameAsLast: true, title: prompt.slice(0, 60) });
+      const made = await host.call<{ id: string; error?: string }>('POST', '/api/sessions', { cwd: c.cwd, sameAsLast: true, title: prompt.slice(0, 60), ...named, ...(named.model || named.effort ? { strict: true } : {}), ...(c.flags.auto === true ? { autoApprove: true } : {}) });
       if (made.status !== 200) {
         c.err(made.json?.error ?? 'Reins could not start a chat here.');
         return 1;
       }
       sid = made.json.id;
+      await host.call('POST', `/api/sessions/${sid}/review`, c.flags['no-review'] === true ? { off: true } : { hold: true });   // ask starts the review itself, below
       if (cap !== undefined || c.flags.yes === true) {
         const set = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/settings`, { ...(cap !== undefined ? { capUsd: cap } : {}), ...(c.flags.yes === true ? { approve: 'fence' } : {}) });
         if (set.status !== 200) {
@@ -126,6 +150,17 @@ export const command: CliCommand = {
         const merging = state.json.sessions?.find((s) => s.id === sid)?.autoApprove === true;   // no question under auto-approve
         code = (await followRun(host, c, run, { merging, since, interrupts: interrupts(c) })) || code;
         off = interrupts(c)(onKey);
+      }
+      // The review of the chat for skills and memory (started by the server when due): the answer is printed, so wait for it here before the exit.
+      if (!stopAsked && c.flags['no-review'] !== true) {
+        phase = 'review';
+        presses = 0;
+        const due = await host.call<{ running?: boolean }>('POST', `/api/sessions/${sid}/review`, {});
+        if (due.json?.running) {
+          c.out(REVIEWING);
+          const waited = await Promise.race([host.call('POST', `/api/sessions/${sid}/review`, { wait: true }), gone]);
+          if (typeof waited === 'number') return waited;
+        }
       }
       phase = 'release';
       presses = 0;

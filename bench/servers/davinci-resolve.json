@@ -1,0 +1,16 @@
+{
+    "tools":  [
+                  {
+                      "inputSchema":  {
+                                          "properties":  {
+
+                                                         },
+                                          "type":  "object"
+                                      },
+                      "description":  "Give the name of the DaVinci Resolve video project that is open now.",
+                      "name":  "current_project",
+                      "answer":  "Ad_Cut_V9"
+                  }
+              ],
+    "label":  "DaVinci Resolve"
+}

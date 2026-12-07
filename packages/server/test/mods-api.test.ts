@@ -77,7 +77,7 @@ async function boot(o: { catalog?: boolean; prep?: (dir: string) => void; bundle
   const send = makeSend({ secrets: () => readSecrets(dir), env: {}, redactor, consent: () => true });
   const store = openStore(':memory:');
   const srv = await startServer({
-    store, dir, mods, env: {}, catalogDir, redactor, send, consent: () => undefined, probe: async () => PROBE,
+    store, dir, mods, env: { USERPROFILE: root, HOME: root }, catalogDir, redactor, send, consent: () => undefined, probe: async () => PROBE,
     makeEngine: makeEngineFrom(mods, { env: {}, home: dir, send }),
   });
   const call: World['call'] = (method, url, c = {}) => new Promise((resolve, reject) => {
@@ -940,7 +940,7 @@ describe('MCP servers and hooks in the store', () => {
     const mods = await startMods({ dir, env: {} });
     const env = {
       home: dir, catalogDir: path.join(root, 'catalog'), mods, consent: { has: () => false, grant() {}, revoke() {} }, send: (async () => { throw new Error('no send'); }) as never,
-      env: {}, redact: (t: string) => t, holdsSecret: (t: string) => t.includes(KEY), ...(status ? { status } : {}),
+      env: { USERPROFILE: root, HOME: root }, redact: (t: string) => t, holdsSecret: (t: string) => t.includes(KEY), ...(status ? { status } : {}),
     } as ModEnv;
     const r = { root, dir, mods, env };
     rooms.push(r);

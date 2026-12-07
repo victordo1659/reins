@@ -74,13 +74,15 @@ export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: n
       finished = true;
       over.abort();
       stopRows();
-      if (last) { resolve({ last, runs }); return; }
       const lasts = sessionIds.map((id) => outcome.get(id) ?? 'stopped');
+      const ok = !last && lasts.every((l) => l === 'turn_ended');
+      // Every end says what was spent: a run that failed or was stopped keeps its spend in view ("so far").
       for (const id of sessionIds) {
         const spent = spentOf(seen.get(id) ?? []);
-        if (spent.usd > 0 || spent.unknown) say(id, `Cost: ${spent.unknown ? 'at least ' : ''}$${spent.usd.toFixed(4)}`);
+        if (spent.usd > 0 || spent.unknown) say(id, `Cost${ok ? '' : ' so far'}: ${spent.unknown ? 'at least ' : ''}$${spent.usd.toFixed(4)}`);
       }
-      resolve({ last: lasts.every((l) => l === 'turn_ended') ? 'turn_ended' : lasts.includes('turn_failed') ? 'turn_failed' : 'stopped', runs });
+      if (last) { resolve({ last, runs }); return; }
+      resolve({ last: ok ? 'turn_ended' : lasts.includes('turn_failed') ? 'turn_failed' : 'stopped', runs });
     };
 
     const handle = async (sid: string, q: Question) => {
@@ -110,7 +112,8 @@ export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: n
         for (const m of d.media as Array<{ kind: string; name: string; sha: string }>) say(sid, `  ${m.kind} ${m.name}: ${path.join(c.dir, 'media', m.sha)}`);
       }
       if (r.type === 'engine') {
-        if (d.type === 'text' && typeof d.text === 'string' && d.text.trim()) say(sid, d.text.trimEnd());
+        if (typeof d.step === 'string' && d.step.startsWith('helper-')) { /* a helper's words stay in its step rows; its note lines say started and done */ }
+        else if (d.type === 'text' && typeof d.text === 'string' && d.text.trim()) say(sid, d.text.trimEnd());
         else if (d.type === 'tool_call') say(sid, `  ${d.plain ?? d.tool}`);
       } else if (r.type === 'say' || r.type === 'note') {
         if (typeof d.text === 'string') say(sid, d.text);

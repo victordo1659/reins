@@ -231,11 +231,12 @@ The default export of `main` is `activate(api)`. Reins calls it once. The `api` 
 - `registerBlock(node)`: one argument, a `NodeType` (see `packages/core/src/nodes/README.md`). The block's view is the manifest's `view`. Code cannot give a view.
 - `registerCondition(c)`: a `CondType`.
 - `registerCard(c)`: a `CardType`.
-- `core`: exactly nine functions (`buildApi` in `loader.ts`; the object is frozen). Nothing else: not `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. They are plain functions of core; none of them registers anything or reads a registry for you to change.
+- `core`: exactly ten functions (`buildApi` in `loader.ts`; the object is frozen). Nothing else: not `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. They are plain functions of core; none of them registers anything or reads a registry for you to change.
 
   | Function | What it does | Safety |
   |---|---|---|
   | `checkMode(step, ctx)` | A `validate` hook: pushes an error when the step's `mode:` is not `read-only` or `write`. | Pure. |
+  | `checkSkills(step, ctx)` | A `validate` hook: pushes an error when the step's `skills:` has more than 5 names or a name that is not a skill name. | Pure. |
   | `turnInstr(step)` | The `TURN` instruction for a step: a turn under the step's own mode and cards. A block pushes it from `compile`. | Builds data; calls `policyOf`. |
   | `policyOf(step)` | What the step's turn may do (`mode`, `guards`, `allowShell`), from its `mode:` and its cards. | Runs the `policy` hook of each card on the step, which is other mods' code. |
   | `parseCond(src, pos?)` | Reads condition text into `{ cond }` or `{ diag }`, for a block that takes a condition in its heading (like `if`). | Runs the `parse` of the registered condition atoms. |
@@ -428,13 +429,15 @@ Both kinds are data only (no `main`).
 
 A `command` mod lists the `/` commands of the chat box. Each is one of two things: a `call`, the session action it runs with a body (`{ "action": "compress" }`, or `{ "action": "settings", "body": { "model": "{arg}" } }`), or an `open`, the name of a view the app opens. Give `arg` (and `argRequired`) when the command takes text; `{arg}` in a body string is filled with it, and no other `{...}` is allowed. At most one command per mod may be marked `"playbook": true`: the saved playbooks copy its call. `commands-core` is the shipped list; add another mod to add commands. Which actions and views exist is checked when the list is built, so a command that names a missing one is left out and shown as a problem by `/help`.
 
-A `skill-source` mod says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). No other forms. Remove a source mod to stop looking there.
+A `skill-source` mod says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). No other forms. Remove a source mod to stop looking there. A skill folder that also holds a plain file playbook.reins.md is a playbook as well: Reins runs those steps, the agent sees it as one playbook: item, and other agents read SKILL.md as usual.
+
+The agent finds skills, playbooks, MCP tools and blocks with `reins_find`, and Reins suggests the ones that fit each message you send. `triggers` helps it: a list of 1 to 20 short words or phrases, each one line of at most 40 characters. When a trigger stands in your message as whole words, in order, that item is suggested. A `SKILL.md` lists them in its front matter (`triggers: [pdf, acrobat]`). A `template` mod and an `mcp-server` mod list them in the manifest (`"triggers": ["pdf"]`); a server's triggers go to each of its tools. A bad list is dropped from a skill (the skill still loads) and refused in a mod manifest. With none, only the name and description words count.
 
 ## MCP servers and hooks (mcp-server, hook and mcp-source mods)
 
 These kinds are data (no `main`), but they run a command, so they need trust like a code mod. Reins hashes the whole mod folder, shows the command lines and variable names (never values), and runs nothing until you trust that hash. A changed file asks again. The folder is copied to `<home>/mod-cache/<hash>`; `{dir}` in a hook command is that copy. Reins ships none of them.
 
-An `mcp-server` mod names one `command`, run in the project folder with the user's environment (no keys) plus `env` (plain values only; one that looks like a key is refused). `keys` is a list of `{ "env": "NAME" }`: each value is kept in the key store as `<id>:<NAME>` and put in that variable for the server. `timeout` (seconds) and `tools` (the only tools to offer) are optional; with none, there is no timer and every tool is offered. `url` is refused: HTTP servers come in a later wave.
+An `mcp-server` mod names one `command`, run in the project folder with the user's environment (no keys) plus `env` (plain values only; one that looks like a key is refused). `keys` is a list of `{ "env": "NAME" }`: each value is kept in the key store as `<id>:<NAME>` and put in that variable for the server. `timeout` (seconds, for the start and for each call), `tools` (the only tools to offer) and `triggers` are optional; with no `timeout`, a start that does not answer in 60 seconds fails with words, a call has no timer, and with no `tools` every tool is offered. `url` is refused: HTTP servers come in a later wave.
 
 ```json
 { "reins": 1, "id": "github", "kind": "mcp-server", "version": "1.0.0", "label": "GitHub", "order": 10,
@@ -450,3 +453,18 @@ A `hook` mod lists `hooks`, each with an `event` (`PreToolUse`, `PostToolUse`, `
 ```
 
 An `mcp-source` mod says which files of other tools list MCP servers (`mcp-claude-code`: `~/.claude.json`). They are offered on Browse and Add copies one into `<home>/mods`. The path rules are those of `skill-source`.
+
+### Finding MCP tools: wait, cache, bare names
+
+- **A find waits for a server that is starting.** When the words of a `reins_find` name a server (its id or label) that is still starting, the find waits for that server, at most 15 seconds, then searches. A Stop ends the wait. Servers the words do not name are not waited for.
+- **Tool lists are cached on disk.** Each server's tool list is saved in `<home>/mcp-cache/<server id>.json` after it starts, so its tools can be found at second 0 of the next run. The tool text is saved redacted, and no key value is saved: the file is tied to a hash of the command and the key names. A load or a call still waits for the real server. The file is ignored when the command, its variables or the key names change. It is deleted when the server fails to start, and when the server is removed.
+- **A found tool can be called by its own name.** After a find shows `mcp__ledger__balance`, the agent may call it by that name without a `reins_load` first. The call runs as if it were loaded: the same approval card, the same hooks and the same deny rules as `reins_call`, and it waits for a starting server. With `--yes` a call to a starting or cached-only server's tool is still denied. A name that is not a found tool (a playbook id, a made-up name) is refused as an unknown tool.
+- **The "Installed here" line names the MCP servers** by label, so a search has names to go on. It is taken when the chat opens and does not change in the chat.
+
+### Big tool output goes to a file
+
+A tool result over 20,000 characters (not Read, which pages itself) is saved in `<home>/conversations/<chat id>.out/<call id>.txt`, redacted. The agent gets the first 8,000 and the last 4,000 characters and the path. It reads the rest with Read (offset and limit), Glob or Grep: those three may open files in that chat's `.out` folder, and nothing else under the home. Folders older than 14 days are deleted when the server starts. The chat's own file is never deleted.
+
+### Pinned items
+
+Settings > Safety > More has a box, "Always loaded in a new chat", one id per line (`<kind>:<name>`, like `mcp:mcp__ledger__balance` or `skill:invoice-tidy`; at most 20). The setting is `loader.pinned`. It is read when a chat opens and never again in that chat, so the tool list and the start text keep the same bytes and the prompt cache holds. A pinned tool joins the tool list and is called by its name (it still asks, and waits for a starting server). A pinned skill, playbook or block puts its text in the start text. A pin Reins cannot resolve is left out with a note that says to use `reins_find`. A pinned tool taken from the disk cache stays as it was until the chat is reopened.

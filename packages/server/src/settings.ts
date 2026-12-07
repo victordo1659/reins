@@ -29,6 +29,12 @@ export const SETTINGS = {
   pickerLimit: { default: 8, valid: (v: unknown) => Number.isInteger(v) && (v as number) > 0 },
   // The fraction of the window at which a reply is preceded by a compression. 1 is off: at 100 % the window is already full.
   autoCompressAt: { default: 0.9, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 },
+  // Tokens of history over which, before a model call, the bodies of old tool results are cleared (to about 55 % of this; the newest 30k of results stay).
+  // The smaller of this and 75 % of the model's window (from the provider manifest) is used.
+  // 150k: a 200k window is the common one, and a long coding agent's runs peak near 160k. One big cut leaves ~80k, so the cache breaks once per ~70k of growth. 0 is off.
+  clearResultsAt: { default: 150_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
+  // The shell tool refuses a command that writes file content itself (a heredoc into a file, sed -i) and names Write or Edit. false: no check.
+  shellWriteGuard: { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // A subagent's tool request: a card on the parent run (ask), or refused with a note and a hook row (deny, Hermes's default).
   // The provider a new session uses when the request names none. '' = the provider whose manifest says `default`, else the first installed.
   defaultProvider: { default: '', valid: (v: unknown) => typeof v === 'string' },
@@ -36,6 +42,10 @@ export const SETTINGS = {
   maxCallsPerTurn: { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },   // 0: no limit unless the user sets one
   // W15: names of CLI tools a protocol turns off by default (its mod's cli.json) that the user turns back on.
   subagentApprovals: { default: 'ask' as 'ask' | 'deny', valid: (v: unknown) => v === 'ask' || v === 'deny' },
+  // W31 T6: after a turn, a background agent reviews the chat for skills (every `reviewEvery` tool calls) and memory (every 10 user turns). `reviewModel`: '' is the chat's model, else `provider:model`.
+  review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  reviewEvery: { default: 10, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
+  reviewModel: { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 },
   // Job queue limits (spec 4.2): each is clamp(pct of the machine, min, max). Cores for the CPU and slot limits, GB for ramFree.
   'jobs.ceiling': { default: { pct: 50, min: 2, max: 16 }, valid: isSlots },
   'jobs.cpuFree': { default: { pct: 10, min: 1, max: 4 }, valid: isLimit },
@@ -91,6 +101,11 @@ export const SETTINGS = {
   'restore.skip': {
     default: ['node_modules/'] as string[],
     valid: (v: unknown) => Array.isArray(v) && v.length <= 200 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 400 && noControl(s)),
+  },
+  // W27: items always loaded in a new chat, one `<kind>:<name>` per entry (read at open only).
+  'loader.pinned': {
+    default: [] as string[],
+    valid: (v: unknown) => Array.isArray(v) && v.length <= 20 && v.every((s) => typeof s === 'string' && s.length <= 200 && /^[^\s:]+:\S+$/.test(s) && noControl(s)),
   },
   'check.afterJob': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'check.timeoutMs': { default: 600_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 10_000 && (v as number) <= 3_600_000 },

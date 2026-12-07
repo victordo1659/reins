@@ -1,4 +1,4 @@
-// The shell tool (Task 12), called directly except where a test says it goes through the engine. Commands are chosen by platform; a test that
+﻿// The shell tool (Task 12), called directly except where a test says it goes through the engine. Commands are chosen by platform; a test that
 // cannot run on this platform says SKIPPED and why. Helper programs are small node scripts written to a temp folder, so no test depends on quoting.
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -10,6 +10,8 @@ import { Redactor, StreamRedactor, childEnv, redactCut, setKey } from '../src/se
 import { KEY, rig, toolResults, type Rig } from './loop-harness.js';
 import { tempHome } from './mods-harness.js';
 
+/** The note the shell puts at its own cut (the live stream cap): no file holds the cut part. */
+const CUT = (n: number) => `[Reins: ${n} characters are not shown here and are not saved. Run the command again with its output narrowed (grep, head, sed -n), or send it to a file and Read that, before you rely on what is missing.]`;
 const spawned = vi.hoisted(() => [] as Array<{ file: string; args: string[]; opts: Record<string, any>; child: any }>);
 const noKill = vi.hoisted(() => ({ on: false }));
 /** Things a test makes `spawn` do: throw with this message, or abort this controller while the child is being made. */
@@ -268,7 +270,7 @@ describe('the output (spec 4.2, 8.3)', () => {
   it('100,000 characters keep the first 10,000 and the last 20,000, say how many were cut, and end with exit 0', async () => {
     const res = await runShell({ command: node('fill.js', 'H:10000', 'M:70000', 'T:20000') }, ctxOf());
     // 100,000 characters and a newline: 70,001 are cut.
-    expect(res.text).toBe(`${'H'.repeat(10_000)}\n[70001 characters cut]\n${'T'.repeat(19_999)}\nexit 0`);
+    expect(res.text).toBe(`${'H'.repeat(10_000)}\n${CUT(70001)}\n${'T'.repeat(19_999)}\nexit 0`);
     expect(res.isError).toBeUndefined();
   }, 60_000);
 
@@ -295,10 +297,10 @@ describe('the output (spec 4.2, 8.3)', () => {
     expect(lone.test(head.text)).toBe(false);
     // 60,001 characters: the tail starts at 40,001, the second half of the pair.
     const tail = await runShell({ command: node('fill.js', 'x:40000', 'EMOJI', 'y:19998') }, ctxOf());
-    expect(tail.text).toContain('characters cut]\n' + 'y'.repeat(19_998) + '\nexit 0');
+    expect(tail.text).toContain('what is missing.]\n' + 'y'.repeat(19_998) + '\nexit 0');
     expect(lone.test(tail.text)).toBe(false);
     // The count says what was really left out (the dropped half of the pair is counted).
-    expect(tail.text).toContain('\n[30002 characters cut]\n');
+    expect(tail.text).toContain(CUT(30002));
   }, 60_000);
 
   it('memory stays bounded: 5 MB of output is never held whole', async () => {
@@ -310,7 +312,7 @@ describe('the output (spec 4.2, 8.3)', () => {
     const res = await runShell({ command: node('big.js') }, ctxOf());
     expect(res.text.length).toBeLessThan(31_000);
     // A failure must not print 31,000 characters, so the check is a plain boolean.
-    expect(res.text.includes('\n[5090000 characters cut]\n')).toBe(true);
+    expect(res.text.includes(CUT(5090000))).toBe(true);
     expect(res.text.endsWith('exit 0')).toBe(true);
   }, 120_000);
 });
@@ -610,7 +612,7 @@ describe('redaction of the output: redacted first, per stream, then collected (s
 
   it('a key across the head cut (at 9,990) shows no prefix or suffix of 8 or more characters', async () => {
     const res = await runShell({ command: node('fill.js', 'x:9990', 'KEY', 'z:80000') }, withKey(KEY43));
-    expect(res.text).toContain('characters cut]');
+    expect(res.text).toContain('characters are not shown here');
     expect(res.text).not.toContain(KEY43);
     expect(leaks(res.text, KEY43)).toBeUndefined();
     expect(res.text.startsWith('x'.repeat(9990))).toBe(true);
@@ -620,7 +622,7 @@ describe('redaction of the output: redacted first, per stream, then collected (s
     const copies = Array.from({ length: 100 }, () => ['z:5', 'KEY']).flat();
     const rest = 60_000 - at - 43 - 100 * 48;
     const res = await runShell({ command: node('fill.js', `x:${at}`, 'KEY', ...copies, `y:${rest}`) }, withKey(KEY43));
-    expect(res.text).toContain('characters cut]');
+    expect(res.text).toContain('characters are not shown here');
     expect(res.text).not.toContain(KEY43);
     expect(leaks(res.text, KEY43)).toBeUndefined();
   }, 60_000);
@@ -642,7 +644,7 @@ describe('redaction of the output: redacted first, per stream, then collected (s
     const big = randomBytes(1024).toString('hex');
     expect(big).toHaveLength(2048);
     const res = await runShell({ command: node('fill.js', 'x:38500', 'KEY', `z:${60_000 - 38_500 - 2048}`) }, withKey(big));
-    expect(res.text).toContain('characters cut]');
+    expect(res.text).toContain('characters are not shown here');
     expect(leaks(res.text, big)).toBeUndefined();
     // no 8-character window of it at all
     for (let i = 0; i + 8 <= big.length; i += 3) expect(res.text.includes(big.slice(i, i + 8)), `window ${i}`).toBe(false);
@@ -765,9 +767,9 @@ describe('through the engine', () => {
   });
 
   it.each([
-    ['win32', 'Bash', 'Read, Write, Edit, Glob, Grep, PowerShell'],
-    ['linux', 'PowerShell', 'Read, Write, Edit, Glob, Grep, Bash'],
-    ['darwin', 'PowerShell', 'Read, Write, Edit, Glob, Grep, Bash'],
+    ['win32', 'Bash', 'Read, Write, Edit, Glob, Grep, TodoWrite, PowerShell'],
+    ['linux', 'PowerShell', 'Read, Write, Edit, Glob, Grep, TodoWrite, Bash'],
+    ['darwin', 'PowerShell', 'Read, Write, Edit, Glob, Grep, TodoWrite, Bash'],
   ] as const)('on %s a %s call is an unknown tool', async (platform, name, list) => {
     const r = await make({ deps: { platform } });
     const { res, said } = await go(r, WRITE_MODE, call('a', name, { command: 'echo hi' }));

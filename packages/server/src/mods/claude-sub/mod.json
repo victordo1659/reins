@@ -38,6 +38,7 @@
     "user-agent": "claude-cli/2.1.293 (external, cli)",
     "x-app": "cli"
   },
+  "dropOldThinking": true,
   "systemFirst": "You are Claude Code, Anthropic's official CLI for Claude.",
   "instructions": ["AGENTS.md", "CLAUDE.md"],
   "body": { "cache_control": { "type": "ephemeral" }, "thinking": { "type": "adaptive" } },

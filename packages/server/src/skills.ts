@@ -1,9 +1,9 @@
-// Skills: a folder with a SKILL.md that Reins finds and lists, and the text the agent reads (`reins_skill`). Reins never runs one.
+// Skills: a folder with a SKILL.md that Reins finds and lists, and the text the agent reads (`reins_load`). Reins never runs one.
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
 import { noLoneSurrogate } from './cards.js';
-import { loginPath } from './login.js';
+import { envHome, loginPath } from './login.js';
 import { readBoundedSync } from './loop/fileio.js';
 import { isUnder, walkFiles } from './loop/paths.js';
 import { AGENTS_BYTES, AGENTS_MAX } from './loop/system.js';
@@ -32,9 +32,13 @@ export interface Skill {
   /** The agent can read it (home and the sources marked `read`). False is a Browse entry. */
   read: boolean;
   userOnly?: boolean;
+  /** Words in a message that bring this skill up (`triggers` in the front matter). */
+  triggers?: string[];
   shadowedBy?: string;
   /** Set when the skill cannot be used; the words say why. */
   problem?: string;
+  /** The absolute path of `playbook.reins.md` when the folder holds that plain file: the skill is also a playbook Reins runs. */
+  playbook?: string;
 }
 
 const isFile = (p: string) => { try { return fs.lstatSync(p).isFile(); } catch { return false; } };
@@ -72,22 +76,56 @@ function split(text: string): { fm: Record<string, unknown>; body: string; error
   }
 }
 
-function skillAt(dir: string, source: string, read: boolean): Skill {
-  const folder = path.basename(dir);
-  const text = load(path.join(dir, 'SKILL.md'), keep);
+const TRIGGERS_MAX = 20;
+const TRIGGER_MAX = 40;
+/** The good entries of a front matter `triggers` list: one line of 1 to 40 characters each, the first 20. Anything else is dropped; undefined when none is left. */
+function triggersOf(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.filter((t): t is string => typeof t === 'string' && t.trim() !== '' && t.trim().length <= TRIGGER_MAX && !/[\r\n]/.test(t.trim())).map((t) => t.trim()).slice(0, TRIGGERS_MAX);
+  return out.length ? out : undefined;
+}
+
+/** What a SKILL.md says: the name (the folder's when the front matter has none), the description, the front matter, and the words that say why it cannot be used (undefined when it can). */
+function readText(text: string | undefined, folder: string) {
   const { fm, body, error } = split(text ?? '');
   const given = typeof fm.name === 'string' ? fm.name.trim() : '';
   const name = SKILL_NAME.test(given) ? given : folder;
   const raw = typeof fm.description === 'string' ? fm.description : '';
   const first = body.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== '' && !l.startsWith('#')) ?? '';
   const description = cut(collapse(raw) || collapse(first));
+  let problem: string | undefined;
+  if (error !== undefined) problem = `front matter could not be read: ${error}`;
+  else if (text === undefined) problem = 'SKILL.md could not be read';
+  else if (!SKILL_NAME.test(name)) problem = 'the name must be lowercase letters, digits and hyphens';
+  else if (description === '') problem = 'has no description, so the agent cannot tell when to use it';
+  return { fm, name, description, problem };
+}
+
+/** The words that say why this SKILL.md text would not be a usable skill in a folder named `folder`; undefined when it is fine. Pure: no disk. */
+export const skillTextProblem = (text: string, folder: string): string | undefined => readText(text, folder).problem;
+
+function skillAt(dir: string, source: string, read: boolean): Skill {
+  const { fm, name, description, problem } = readText(load(path.join(dir, 'SKILL.md'), keep), path.basename(dir));
   const s: Skill = { name, description, dir, source, read };
   if (fm['disable-model-invocation'] === true) s.userOnly = true;
-  if (error !== undefined) s.problem = `front matter could not be read: ${error}`;
-  else if (text === undefined) s.problem = 'SKILL.md could not be read';
-  else if (!SKILL_NAME.test(name)) s.problem = 'the name must be lowercase letters, digits and hyphens';
-  else if (description === '') s.problem = 'has no description, so the agent cannot tell when to use it';
+  const triggers = triggersOf(fm.triggers);
+  if (triggers) s.triggers = triggers;
+  if (problem !== undefined) s.problem = problem;
+  const playbook = path.join(dir, 'playbook.reins.md');
+  if (isFile(playbook)) s.playbook = playbook;
   return s;
+}
+
+/** The real folder of the home skill `<home>/skills/<name>` when it is a real folder (not a link) whose realpath stays under the real `<home>/skills`; else undefined. The only folders Reins writes in. */
+export function homeSkillDir(home: string, name: string): string | undefined {
+  if (!name || name.startsWith('.') || /[\\/\0]/.test(name)) return undefined;
+  const root = path.join(home, 'skills');
+  const dir = path.join(root, name);
+  try {
+    if (!fs.lstatSync(dir).isDirectory()) return undefined;
+    const r = fs.realpathSync(dir);
+    return isUnder(r, real(root)) ? r : undefined;
+  } catch { return undefined; }
 }
 
 /** The skill folders below `root` to DEPTH: a folder with SKILL.md is a skill and is not entered. Dot entries are skipped; only a top-level entry may be a link, and only when `links` (the user's own folder). */
@@ -132,8 +170,12 @@ export function findSkills(o: { home: string; cwd: string; sources: SkillSource[
     for (const p of src.paths) {
       const far = p.path.startsWith('~/');
       let root: string;
-      if (far) root = loginPath({ path: p.path, ...(p.dirEnv ? { dirEnv: p.dirEnv } : {}) } as LoginSpec, p.dirEnv ? env[p.dirEnv] : undefined);
-      else {
+      if (far) {
+        const moved = p.dirEnv ? env[p.dirEnv] : undefined;
+        const home = envHome(env);
+        if (!moved && !home) continue;
+        root = loginPath({ path: p.path, ...(p.dirEnv ? { dirEnv: p.dirEnv } : {}) } as LoginSpec, moved, home);
+      } else {
         root = real(path.resolve(o.cwd, p.path));
         if (!isUnder(root, real(o.cwd))) continue; // a project folder that is a link out of the project is not read
       }
@@ -144,7 +186,7 @@ export function findSkills(o: { home: string; cwd: string; sources: SkillSource[
 }
 
 /**
- * The text `reins_skill` returns: with no `file`, the SKILL.md body between begin and end marks, then the folder and its file list; with
+ * The text `reins_load` returns for a skill: with no `file`, the SKILL.md body between begin and end marks, then the folder and its file list; with
  * `file`, that one file. `redact` is the secret filter (text, then an optional cut length). A refusal or miss is `error: true` with words.
  */
 export async function readSkill(skill: Skill, file?: string, opts: { redact?: Redact } = {}): Promise<{ text: string; error?: true }> {

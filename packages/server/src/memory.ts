@@ -44,6 +44,8 @@ export interface TurnMemory {
   log: MemoryLog;
   /** This turn's own Stop signal (P3). Aborted: the call resolves at once with `text` unchanged and logs nothing more. */
   signal: AbortSignal;
+  /** Called once when recall ran out of time (memory was still starting or slow): the reply goes out without it, and the caller may ask for the standing tier again next turn. */
+  late?: () => void;
 }
 export interface SessionMemory {
   beforeTurn(o: TurnMemory): Promise<string>;
@@ -95,8 +97,7 @@ const NOT_OPEN = 'cwd must be the folder of an open session.';
 const OFF = 'Memory is off. Turn it on in Settings.';
 const ROUTE_MS = 10_000;
 const START_MS = 30_000;
-/** The first reply of a folder in this process may wait this long for memory to start (a cold start takes seconds); later replies keep `timeoutMs`. Without it every fresh `reins "<prompt>"` went out with no memory. */
-const COLD_MS = 15_000;
+const FIRST_MS = 8_000;
 const MAX_ITEMS = 25;
 const MAX_TEXT = 8_000;
 // The text an edit's undo puts back: the most an edit of a note may hold (PUT takes 20,000).
@@ -278,7 +279,6 @@ export function createMemory(o: {
     starts.set(cwd, p);
     return p;
   };
-  const ready = new Set<string>();   // folders whose memory has been ready in this process
   const noticed = new Set<string>();
   // The one-time notice goes to the FIRST ready start of a folder, which is usually the warm-up's: keep it for the first turn.
   const held = new Map<string, string>();
@@ -395,7 +395,10 @@ export function createMemory(o: {
       if (!c.on || t.signal.aborted) return t.text;
       if (!backend || c.turnTokens === 0) return t.text;
       const began = clock();
-      const left = () => Math.max(1, (ready.has(t.cwd) ? c.timeoutMs : Math.max(c.timeoutMs, COLD_MS)) - (clock() - began));
+      // The first message of a chat may wait longer for a memory that is still starting (`reins ask` has one message and starts cold); recall itself keeps the short limit, counted from when memory is ready.
+      let mark = began;
+      const left = () => Math.max(1, c.timeoutMs - (clock() - mark));
+      const startLeft = () => Math.max(1, (t.fresh && t.owner === '' ? Math.max(c.timeoutMs, FIRST_MS) : c.timeoutMs) - (clock() - began));
       const scope = { cwd: t.cwd };
       let starting = true;
       let query = '';
@@ -409,9 +412,9 @@ export function createMemory(o: {
         t.log('memory', row);
       };
       try {
-        const h = await within(() => ensure(t.cwd), left(), t.signal);
+        const h = await within(() => ensure(t.cwd), startLeft(), t.signal);
         starting = false;
-        if (h.state === 'ready') ready.add(t.cwd);
+        mark = clock();
         const notice = h.notice ?? held.get(t.cwd);
         if (notice && !noticed.has(t.cwd)) { noticed.add(t.cwd); held.delete(t.cwd); if (!t.signal.aborted) t.log('note', { text: red(notice) }); }
         if (h.state === 'unsupported') {
@@ -481,6 +484,7 @@ export function createMemory(o: {
         return block + t.text;
       } catch (e) {
         if (e instanceof Aborted || t.signal.aborted) return t.text;
+        if (e instanceof Late) t.late?.();
         emit(e instanceof Late ? { skipped: starting ? 'Memory is starting.' : 'Memory was still starting, so this reply went without it.' } : { error: why(e, c.timeoutMs) });
         return t.text;
       }

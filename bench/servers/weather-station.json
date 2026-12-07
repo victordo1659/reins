@@ -1,0 +1,18 @@
+{
+    "tools":  [
+                  {
+                      "inputSchema":  {
+                                          "properties":  {
+                                                             "station":  {
+                                                                             "type":  "string"
+                                                                         }
+                                                         },
+                                          "type":  "object"
+                                      },
+                      "description":  "Get the latest weather reading and status code of a station.",
+                      "name":  "reading",
+                      "answer":  "{input.station}: 14.2 C, code WX-5521"
+                  }
+              ],
+    "label":  "Weather Station"
+}

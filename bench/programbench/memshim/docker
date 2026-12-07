@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# eval-only shim: caps each `docker run` at 3 GB (WSL has 6 GB; an uncapped test container killed WSL twice)
+if [ "$1" = run ]; then shift; exec /usr/bin/docker run --memory 3g --memory-swap 3g "$@"; fi
+exec /usr/bin/docker "$@"

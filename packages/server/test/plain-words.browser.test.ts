@@ -54,7 +54,8 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
     const edited = [short, mid, deep].map((d) => path.join(d, 'src', 'upload.mjs'));
     const w = await browserLoop(projects.map((_, i): LoopTurn => ({
       on: `change upload ${'AMB'[i]}`,
-      tools: [{ name: 'Read', input: { file_path: notes[i] } }, { name: 'Edit', input: { file_path: edited[i], old_string: 'one', new_string: 'two' } }],
+      // two Reads first: the "Taking a restore point" note (shown when the point takes over 1 s, as on a slow disk) lands before the Edit and would split a Read + Edit pair
+      tools: [{ name: 'Read', input: { file_path: notes[i] } }, { name: 'Read', input: { file_path: notes[i] } }, { name: 'Edit', input: { file_path: edited[i], old_string: 'one', new_string: 'two' } }],
     })), { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog') } });
     close = w.close;
     srv = w.srv;

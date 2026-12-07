@@ -35,3 +35,15 @@ it('a host note follows the tool results as plain text; a throwing host gives no
   const t = await r.open({ cwd, policy: () => WRITE_MODE, hostNotes: () => { throw new Error('host bug'); } });
   expect((await t.turn('go')).text).toBe('done again');
 });
+
+it('the final answer gets one more round when the host has closing notes (asked with true), once per turn', async () => {
+  const r = await rig('anthropic-messages', { strictPairs: true });
+  rigs.push(r);
+  r.push({ toolCalls: [call('a', 'Read', { file_path: 'a.txt' })] }, { text: 'first end' }, { text: 'second end' });
+  const asks: Array<boolean | undefined> = [];
+  const s = await r.open({ cwd, policy: () => WRITE_MODE, hostNotes: (final?: boolean) => { asks.push(final); return final ? ['[Reins note, not from the user] closing'] : []; } });
+  expect((await s.turn('go')).text).toBe('second end');
+  expect(asks).toEqual([undefined, true]);
+  expect(r.fake.requests).toHaveLength(3);
+  expect(JSON.stringify(r.fake.requests[2]!.body)).toContain('[Reins note, not from the user] closing');
+});

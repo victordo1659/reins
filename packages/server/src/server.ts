@@ -12,7 +12,8 @@ import type { Catalog, CatalogModel } from './catalog.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
 import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
-import { findSkills } from './skills.js';
+import { findSkills, type Skill } from './skills.js';
+import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
 import { readSecrets, type Redactor } from './secrets.js';
 import type { Hook } from './hooks.js';
 import { createMcpPool, type McpServer } from './mcp/pool.js';
@@ -45,7 +46,7 @@ import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { AGENT_TOOL_SPECS, TEMPLATE_NAME, blocksLine, stepsIn, type Playbook } from './agent-tools.js';
+import { AGENT_TOOL_SPECS, TEMPLATE_NAME, savedFiles, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
@@ -117,13 +118,13 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
-  text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown;
+  text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -209,6 +210,13 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
     if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, "kind must be 'steer', 'now' or 'stop'.");
     if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');
     return fromAck(s.card(b.text, b.kind));
+  },
+  // `reins ask`: `off` skips the background review of this chat; `hold` keeps it from starting by itself; `wait` holds until it ends; else: is one running (started now when due)?
+  review: async (s, b) => {
+    if (b.off === true) { s.reviewOff(); return ok(); }
+    if (b.hold === true) { s.reviewHold(); return ok(); }
+    if (b.wait === true) { await s.reviewDone(); return ok(); }
+    return ok({ running: s.reviewNow() });
   },
   answer: (s, b) => (str(b.questionId) && str(b.answer) ? fromAck(s.answer(b.questionId, b.answer)) : fail(400, 'questionId and answer must be strings.')),
   settings: (s, b, { store, describe, describeEffort, installed }) => {
@@ -350,7 +358,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { listed: !!found, label: found?.label ?? id };
   };
   // The settings are read when a turn starts, so a change in Settings counts from the next reply.
-  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); } };
+  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(o.store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(o.store, 'shellWriteGuard'); } };
   // What Settings > Providers acts on. `send` is the one function that attaches a key; Test connection uses nothing else.
   const modEnv = () => ({
     home: o.dir, catalogDir: o.catalogDir ?? CATALOG_DIR, mods, consent: consentStore, send: o.send ?? sender.send!, env: o.env ?? process.env, redact: sender.redact!,
@@ -369,8 +377,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const redact = (s: string) => (o.redactor ? o.redactor.redact(s) : s);
   // W24 MCP servers: one pool for the process, kept in step with the mods that are on and trusted (the registry holds only those) at every reload. Its keys are
   // the saved ones, `<mod id>:<VARIABLE>`; its children get `children` (no key, no REINS_* var) plus what the mod names.
-  const mcpPool = createMcpPool({ env: children, key: (id, name) => readSecrets(o.dir).get(`${id}:${name}`), redact, putMedia: (buf, name) => putMedia(o.dir, Readable.from([buf]), name, redact) });
+  const mcpPool = createMcpPool({ env: children, key: (id, name) => readSecrets(o.dir).get(`${id}:${name}`), redact, putMedia: (buf, name) => putMedia(o.dir, Readable.from([buf]), name, redact), cacheDir: path.join(o.dir, 'mcp-cache') });
   const labelOf = (m: LoadedMod, raw: Record<string, unknown>) => (typeof raw.label === 'string' ? raw.label : m.id);
+  /** The `triggers` of a data mod's manifest (`validate` keeps them to 1 to 20 short lines); none when absent. */
+  const triggersOf = (raw: Record<string, unknown>) => (Array.isArray(raw.triggers) ? { triggers: raw.triggers.filter((w): w is string => typeof w === 'string') } : {});
   const mcpServers = (): McpServer[] => mods.registry.ids('mcp-server').flatMap((id) => {
     const m = mods.registry.get<LoadedMod>('mcp-server', id);
     const raw = isObject(m?.manifest) ? m.manifest : undefined;
@@ -381,6 +391,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       ...(Array.isArray(raw.keys) ? { keys: raw.keys.flatMap((k) => (isObject(k) && typeof k.env === 'string' ? [k.env] : [])) } : {}),
       ...(typeof raw.timeout === 'number' ? { timeout: raw.timeout } : {}),
       ...(Array.isArray(raw.tools) ? { tools: raw.tools.filter((t): t is string => typeof t === 'string') } : {}),
+      ...triggersOf(raw),
     }];
   });
   // The state words of a row (`ModEnv.status`): a server from the pool, a hook by its count. Any other mod has none.
@@ -388,6 +399,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   function modStatus(m: LoadedMod): { text: string; tone: string; tools?: string[] } | undefined {
     if (m.kind === 'hook') { const h = isObject(m.manifest) ? m.manifest.hooks : undefined; return Array.isArray(h) ? { text: plural(h.length, 'hook'), tone: 'ok' } : undefined; }
     if (m.kind !== 'mcp-server') return undefined;
+    // A refused manifest (a bad id, no trust yet) never reaches the pool: its row must not say it will start (bench: `davinci_resolve` said "Starts with a chat" and never ran).
+    if (m.problems.length) return { text: 'Will not start: see the problem', tone: 'warn' };
     const s = mcpPool.status(m.id);
     if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
     if (s.state === 'failed') return { text: 'Failed to start', tone: 'warn' };
@@ -403,7 +416,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const mcpFolders = new Set<string>();
   const mcp: NonNullable<SessionDeps['mcp']> = {
     open: (cwd) => { mcpFolders.add(cwd); mcpPool.open(cwd); },
-    ready: (cwd, signal) => { mcpFolders.add(cwd); return mcpPool.ready(cwd, signal); },
+    tools: (cwd) => { mcpFolders.add(cwd); return mcpPool.tools(cwd); },
+    one: (cwd, serverId, signal) => { mcpFolders.add(cwd); return mcpPool.one(cwd, serverId, signal); },
     starting: (cwd) => mcpPool.starting(cwd),
     call: (cwd, name, input, signal) => mcpPool.call(cwd, name, input, signal),
     release: async () => {
@@ -573,35 +587,42 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     phase: (rid) => runById(rid)?.phase,
     guidance: (provider) => {
       const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
-      const text = man ? guidanceOf(mods, man.protocol) : undefined;
-      // The block kinds a playbook can use, from the enabled block mods (data, so a custom block mod appears); after the rules, before the playbooks line. Condition mods are not listed.
-      const blocks = blocksLine(mods.registry.list<LoadedMod>('block').map((m) => { const mf = m.manifest as { description?: string; view?: { kind?: string } }; return { kind: mf.view?.kind ?? m.id, ...(mf.description ? { description: mf.description } : {}) }; }));
-      return text && blocks ? `${text}\n\n${blocks}` : text;
+      return man ? guidanceOf(mods, man.protocol) : undefined;
     },
+    mcpLabels: () => mcpServers().map((s) => s.label),
+    // The enabled block mods (data, so a custom block mod appears); the loader's block items and the counts line read them. Condition mods are not listed.
+    blocks: () => mods.registry.list<LoadedMod>('block').map((m) => { const mf = m.manifest as { label?: string; description?: string; view?: { kind?: string } }; return { id: mf.view?.kind ?? m.id, label: mf.label ?? m.id, description: mf.description ?? '' }; }),
     templates: () => listTemplates(mods).map((t): Playbook => {
       const text = templateText(mods, t.id);
       const usd = 'text' in text ? usdIn(text.text) : undefined;
       const purpose = t.description.replace(/\s+/g, ' ').trim().slice(0, 160);
-      return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}) };
+      const raw = mods.registry.get<LoadedMod>('template', t.id)?.manifest;
+      return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}), ...(isObject(raw) ? triggersOf(raw) : {}) };
     }),
     templateText: (tid) => templateText(mods, tid),
     skills: (cwd) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }),
     workflows: (cwd) => {
-      const list = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string; diagnostics: Array<{ severity: string; message: string }> }> }).workflows ?? [];
-      return list.map((w) => {
+      const list = plainWorkflows(cwd);
+      const mine = list.map((w) => {
         let usd: number | undefined;
         let purpose: string | undefined;
         let steps: string | undefined;
         try { const text = fs.readFileSync(w.path, 'utf8'); usd = usdIn(text); purpose = purposeIn(text); steps = stepsIn(text); } catch { /* unreadable: no budget known */ }
         const bad = w.diagnostics.find((d) => d.severity === 'error')?.message;
-        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), ...(steps ? { steps } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+        const files = savedFiles(w.path);
+        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), ...(steps ? { steps } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
       });
+      // A skill folder's playbook is one item for the agent: its id is the skill name, its know-how is read through `readSkill` (the `skill` mark). `disable-model-invocation` keeps it from the agent.
+      const skilled = skillPlaybooks(cwd, list).filter((s) => !s.userOnly).map((s) => {
+        let usd: number | undefined;
+        try { usd = usdIn(fs.readFileSync(s.playbook!, 'utf8')); } catch { /* unreadable: no budget known */ }
+        const bad = loadWorkflow(s.playbook!).diagnostics.find((d) => d.severity === 'error')?.message;
+        const files = savedFiles(s.playbook!);
+        return { id: s.name, path: s.playbook!, skill: true as const, ...(s.description ? { purpose: s.description } : {}), ...(s.triggers ? { triggers: s.triggers } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+      });
+      return [...mine, ...skilled];
     },
     writeWorkflow: (cwd, file, text) => writeWorkflow(cwd, o.dir, file, text, true, o.redactor?.has),
-    suggest: async (cwd, sessionId, upTo, name) => {
-      const r = await drafts.fromChat({ cwd, sessionId, upTo, ...(name !== undefined ? { name } : {}) });
-      return !r ? { error: 'This chat is not open here.' } : 'error' in r ? { error: r.error } : { id: r.draft.id, title: r.draft.title };
-    },
   };
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
@@ -672,6 +693,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const tooWide = projectFolderWords(b.cwd, o.dir, o.userHome);
     if (tooWide) return fail(400, tooWide);
     for (const k of ['model', 'effort', 'title'] as const) if (b[k] !== undefined && !str(b[k])) return fail(400, `${k} must be a string.`);
+    if (b.autoApprove !== undefined && typeof b.autoApprove !== 'boolean') return fail(400, 'autoApprove must be a boolean.');
+    // The settings route's two checks, only when the caller asks (`strict`, from `reins ask --model`): the app and old chats may start from a name no list has.
+    if (b.strict === true && str(b.model) && b.model !== '' && !describeModel(provider.id, b.model.trim(), undefined).listed) return fail(400, "Unknown model for this session's provider.");
+    if (b.strict === true && str(b.effort) && b.effort !== '' && !describeEffort(provider.id, b.effort).listed) return fail(400, 'Unknown reasoning level.');
     if (b.sameAsLast === true && b.model === undefined) {
       const here = folderKey(b.cwd);
       const last = o.store.listSessions().filter((x) => x.engine === provider.id && folderKey(x.cwd) === here).sort((x, y) => y.updatedAt - x.updatedAt)[0];
@@ -683,7 +708,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       model: str(b.model) ? b.model : provider.defaultModel,
       effort: str(b.effort) ? b.effort : provider.defaultEffort, ...(str(b.title) ? { title: b.title } : {}),
     });
-    const s = openSession(deps, row, true);
+    if (b.autoApprove === true) o.store.updateSession(row.id, { autoApprove: true });
+    const s = openSession(deps, o.store.getSession(row.id)!, true);
     sessions.set(row.id, s);
     memory?.warm(row.cwd);
     mcp.open(row.cwd);
@@ -1028,22 +1054,40 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
   }
 
-  function workflows(cwd: string | null): Reply {
-    if (!cwd || !path.isAbsolute(cwd)) return fail(400, 'cwd must be an absolute path.');
+  /** The saved `*.reins.md` files of both folders (no skill folders). */
+  const plainWorkflows = (cwd: string) => {
     const list = (folder: string, scope: 'project' | 'user') =>
       !fs.existsSync(folder) ? [] : fs.readdirSync(folder).filter((f) => f.endsWith('.reins.md')).sort().map((f) => {
         const file = path.join(folder, f);
         return { path: file, name: f.slice(0, -'.reins.md'.length), scope, diagnostics: loadWorkflow(file).diagnostics };
       });
-    return ok({ workflows: [...list(path.join(cwd, '.reins', 'workflows'), 'project'), ...list(path.join(o.dir, 'workflows'), 'user')] });
-  }
+    return [...list(path.join(cwd, '.reins', 'workflows'), 'project'), ...list(path.join(o.dir, 'workflows'), 'user')];
+  };
 
-  /** The skills the agent reads in this folder, as the chat's skills line and `reins_skill` see them (a Browse one and a shadowed one are not). */
+  /** The skills the agent reads in this folder, as the chat's counts line and `reins_find` see them (a Browse one and a shadowed one are not). */
   const skillsFor = (cwd: string) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }).filter((s) => s.read && !s.shadowedBy && !s.problem);
   const skillNames = (cwd: string) => new Set(skillsFor(cwd).map((s) => s.name));
+  /**
+   * The skills whose folder holds a `playbook.reins.md`, as playbooks. A name a workflow of either folder or a template already has is left out (the chat merges both lists, and a
+   * duplicate id breaks `resolve`); that skill stays a plain skill. The workflows and template ids are the names a new skill or playbook may not take.
+   */
+  const skillPlaybooks = (cwd: string, plain: Array<{ name: string }> = plainWorkflows(cwd)): Skill[] => {
+    const taken = new Set([...plain.map((w) => w.name), ...listTemplates(mods).map((t) => t.id)]);
+    return skillsFor(cwd).filter((s) => s.playbook !== undefined && !taken.has(s.name));
+  };
+
+  function workflows(cwd: string | null): Reply {
+    if (!cwd || !path.isAbsolute(cwd)) return fail(400, 'cwd must be an absolute path.');
+    const plain = plainWorkflows(cwd);
+    const skilled = skillPlaybooks(cwd, plain).map((s) => ({
+      path: s.playbook!, name: s.name, scope: s.source === 'home' ? 'user' : 'project', skill: true, diagnostics: loadWorkflow(s.playbook!).diagnostics,
+    }));
+    return ok({ workflows: [...plain, ...skilled] });
+  }
   /** The / and # items of a folder (W23 3.2): command mods, its saved playbooks, the templates, its skills, the tags. */
   function palette(cwd: string): Palette {
     const wf = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string }> }).workflows ?? [];
+    const asPlaybook = new Set(skillPlaybooks(cwd).map((s) => s.name));
     const order = (m: LoadedMod) => { const n = (m.manifest as { order?: unknown }).order; return typeof n === 'number' ? n : 100; };
     const commands = mods.mods.filter((m) => m.kind === 'command' && m.enabled).sort((a, b) => order(a) - order(b)).flatMap((m) => {
       const list = (m.manifest as { commands?: unknown }).commands;
@@ -1053,7 +1097,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       commands,
       playbooks: wf.map((w) => ({ name: w.name, path: w.path })),
       templates: listTemplates(mods).filter((t) => !t.broken).map((t) => { const line = t.description.replace(/\s+/g, ' ').trim().slice(0, 120); return { id: t.id, ...(line ? { line } : {}) }; }),
-      skills: skillsFor(cwd).map((s) => ({ name: s.name, description: s.description })),
+      skills: skillsFor(cwd).filter((s) => !asPlaybook.has(s.name)).map((s) => ({ name: s.name, description: s.description })),
       tags: tagCatalogue(),
       actions: Object.keys(actions),
     });
@@ -1456,7 +1500,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok({
         'restore.on': readSetting(o.store, 'restore.on'), 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip,
         'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
-        chatCapUsd: readSetting(o.store, 'chatCapUsd'),
+        chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'loader.pinned': readSetting(o.store, 'loader.pinned'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
@@ -1555,9 +1599,33 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         }
         return ok(f.untracked ? await newFileOf(cwd, children(), file) : await diffOf(cwd, list.base, children(), file));
       }
+      // The "Saved skill" line of the chat: GET the file now and before (`seq` of its note row), POST `{ seq }` to undo that save.
+      if (m[2] === 'skill' && (req.method === 'GET' || req.method === 'POST')) {
+        const r = req.method === 'POST' ? await parse(req) : undefined;
+        if (r && 'fail' in r) return r.fail;
+        const seq = Number(r ? (r.b as { seq?: unknown }).seq : url.searchParams.get('seq'));
+        const log = o.store.readLog(s.id);
+        const row = log.find((x) => x.seq === seq && x.type === 'note');
+        const d = row?.data as Partial<SkillRow> | null | undefined;
+        if (!row || !d || typeof d.skill !== 'string' || typeof d.file !== 'string') return fail(404, 'No such saved skill line in this chat.');
+        const pointer: SkillRow = { skill: d.skill, action: String(d.action), file: d.file, ...(typeof d.backup === 'string' ? { backup: d.backup } : {}), ...(typeof d.sha === 'string' ? { sha: d.sha } : {}) };
+        if (req.method === 'GET') {
+          const c = skillChange(o.dir, pointer);
+          return 'refused' in c ? fail(409, c.refused) : ok(c);
+        }
+        if (log.some((x) => x.type === 'note' && (x.data as { undid?: unknown } | null)?.undid === seq)) return fail(409, 'This save is undone already.');
+        // a newer save of the same skill that was not undone: undoing this one would take that along or clash with it
+        const newer = log.some((x) => x.seq > seq && x.type === 'note' && (x.data as { skill?: unknown } | null)?.skill === d.skill && !log.some((y) => y.type === 'note' && (y.data as { undid?: unknown } | null)?.undid === x.seq));
+        if (newer) return fail(409, 'The skill was saved again after this. Undo the newest save first.');
+        const u = undoSkill(o.dir, pointer);
+        if ('refused' in u) return fail(409, u.refused);
+        const made = o.store.appendLog(s.id, { type: 'note', data: { text: u.undone, undid: seq } });
+        deps.onRow?.(made);
+        return ok({ undone: u.undone });
+      }
       if (req.method === 'GET' && m[2] === 'workflow') {
         const p = url.searchParams.get('path');
-        return p ? readWorkflow(cwd, o.dir, p) : fail(400, 'path must be a non-empty string.');
+        return p ? readWorkflow(cwd, o.dir, p, skillPlaybooks(cwd).map((s) => s.playbook!)) : fail(400, 'path must be a non-empty string.');
       }
       if (req.method === 'PUT' && m[2] === 'workflow') {
         const r = await parse(req);
@@ -1565,7 +1633,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const { path: p, text, create } = r.b;
         if (!str(p) || !p || !str(text)) return fail(400, 'path and text must be strings.');
         if (create !== undefined && typeof create !== 'boolean') return fail(400, 'create must be a boolean.');
-        return writeWorkflow(cwd, o.dir, p, text, create === true, o.redactor?.has);
+        return writeWorkflow(cwd, o.dir, p, text, create === true, o.redactor?.has, skillPlaybooks(cwd).map((s) => s.playbook!));
       }
       if (req.method === 'POST' && m[2] === 'preview') {
         const r = await parse(req);
@@ -1574,13 +1642,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (stepId !== undefined && !str(stepId)) return fail(400, 'stepId must be a string.');
         if (workflow === undefined) {
           if (!str(p) || !p || !str(text)) return fail(400, 'path and text must be strings.');
-          return previewWorkflow(cwd, o.dir, p, text, stepId);
+          return previewWorkflow(cwd, o.dir, p, text, stepId, skillPlaybooks(cwd).map((s) => s.playbook!));
         }
         if (!str(p) || !p || text !== undefined) return fail(400, 'Send a path and either text or workflow.');
         if (!isObject(workflow) || !Array.isArray(workflow.steps) || !Array.isArray(workflow.autos) || !Array.isArray(workflow.always) || !isObject(workflow.budget)) return fail(400, 'The playbook model is malformed.');
         let printed: string;
         try { printed = printWorkflow(workflow as unknown as Workflow); } catch { return fail(400, 'The playbook model is malformed.'); }
-        const out = previewWorkflow(cwd, o.dir, p, printed, stepId);
+        const out = previewWorkflow(cwd, o.dir, p, printed, stepId, skillPlaybooks(cwd).map((s) => s.playbook!));
         return out.status === 200 ? { ...out, body: { ...(out.body as object), text: printed } } : out;
       }
       if (m[2] === 'restore' && req.method === 'GET') {
@@ -1711,13 +1779,25 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const port = (server.address() as AddressInfo).port;
   host = `127.0.0.1:${port}`;
   origin = `http://${host}`;
-  void restore.prune().catch(() => undefined);
-  const pruneTimer = setInterval(() => { void restore.prune().catch(() => undefined); }, 24 * 60 * 60 * 1000);
+  // The prune (`gc --prune=now`) runs 10 minutes after boot, so the first restore point is not queued behind it; the spilled tool output of chats older than 14 days goes with it.
+  const sweep = () => {
+    void restore.prune().catch(() => undefined);
+    const conv = path.join(o.dir, 'conversations');
+    // ponytail: a fixed 14 days; the conversation files themselves are never deleted
+    for (const n of fs.existsSync(conv) ? fs.readdirSync(conv) : []) {
+      const d = path.join(conv, n);
+      try { if (n.endsWith('.out') && Date.now() - fs.statSync(d).mtimeMs > 14 * 24 * 60 * 60 * 1000) fs.rmSync(d, { recursive: true, force: true }); } catch { /* a folder in use stays */ }
+    }
+  };
+  const bootPrune = setTimeout(sweep, 10 * 60 * 1000);
+  bootPrune.unref();
+  const pruneTimer = setInterval(sweep, 24 * 60 * 60 * 1000);
   pruneTimer.unref();
   let locked = false;
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= (async () => {
     clearInterval(pruneTimer);
+    clearTimeout(bootPrune);
     subs.clear();
     catalog?.close();
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
