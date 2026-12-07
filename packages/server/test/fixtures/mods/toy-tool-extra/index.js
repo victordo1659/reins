@@ -1,4 +1,5 @@
 // More toy tools: readOnly, quiet for one action, a throw, a { text, media } answer, and one that reports what its ctx holds.
+import { Buffer } from 'node:buffer';
 const spec = (name, extra = {}) => ({
   name,
   description: `Test tool ${name}.`,

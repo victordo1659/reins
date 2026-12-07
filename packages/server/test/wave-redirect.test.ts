@@ -187,7 +187,7 @@ describe('the planner redirect', () => {
     const a = sid(w, id, 'A');
     await work(w, id, 'A', 'bad');
     await until(() => row(w, id).job!.fix?.A?.planner !== undefined, 30_000);
-    const p = plannerOf(w, id);
+    plannerOf(w, id);
     expect(row(w, id).tasks.map((t) => t.name)).toContain('A planner');
     expect(row(w, id).job!.tasks.map((t) => t.name)).not.toContain('A planner');
     expect(w.store.getSetting('autoApprove')).toBeUndefined();   // the fence covers the planner, not the global switch
