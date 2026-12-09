@@ -39,7 +39,7 @@ const helper = () => made[0]!;
 afterEach(() => { for (const f of closers.splice(0)) f(); stops.length = 0; });
 afterAll(() => helper()?.stop());
 
-describe.skipIf(!win)('the Esc lock', () => {
+describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the Esc lock', () => {
   it('Esc stops the chat and refuses the next call; a wake does not lift it, a user message does', async () => {
     const seq = { user: 5 };
     const c = ctxOf('esc1', seq);

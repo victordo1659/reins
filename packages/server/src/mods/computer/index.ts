@@ -11,11 +11,14 @@ const CHANGED = 'The screen changed since the card; take a new screenshot.';
 const ADMIN = "That window runs as admin, so Windows blocks Reins' input. Run it normally, or run Reins as admin.";
 const SELF_ADMIN = 'Reins runs as admin, so it can drive admin windows too.';
 const ESC = 'The user pressed Esc to take the computer back. Ask before you use it again.';
+const BG_FOCUS = 'Focus brings a window in front of what the user is doing. Ask with delivery: "foreground" to use the real mouse and keys.';
+const bgRefused = (title: string) => Object.assign(new Error(`Background input does not reach ${title}. Ask with delivery: "foreground" to use the real mouse.`), { code: 'background_unavailable' });
 const HOLD_MS = 60_000;
 const ESC_POLL_MS = 250;
 const ACTIONS = ['screenshot', 'windows', 'focus', 'elements', 'click', 'drag', 'move', 'scroll', 'type', 'key', 'wait'];
 const ACTING = new Set(['click', 'drag', 'move', 'scroll', 'type', 'key', 'focus']);
 const QUIET = new Set(['screenshot', 'windows', 'elements', 'wait']);
+const RESTORES = new Set(['click', 'drag', 'scroll']); // foreground: the user's pointer goes back after these (a move is meant to leave it there)
 
 interface Win { hwnd: number; title: string; pid: number; process: string; x: number; y: number; w: number; h: number; admin: boolean }
 interface El { index: number; name: string; type: string; invoke: boolean; value: string | null; x: number; y: number; w: number; h: number }
@@ -134,6 +137,9 @@ export default function activate(api: ModApi): void {
       const a = action === 'drag' ? pt(input.from) : pt(input);
       if (a) p = toScreen(c.map, a.x, a.y);
     }
+    // Background: the named window (or the one the element came from) takes the input even when another one covers it; the real front window is not the aim.
+    const scope = input.delivery === 'foreground' ? undefined : input.window ?? (input.element !== undefined ? c.els?.hwnd : undefined);
+    if (scope !== undefined) { const w = await find(h, ctx, scope); return { hwnd: w.hwnd, title: w.title, pid: w.pid, ...(p ? { pt: p } : {}) }; }
     if (!p) { const w = await front(h, ctx); return { hwnd: w.hwnd, title: w.title, pid: w.pid }; }
     const at = await h.call('windowAt', { ...p }, ctx.signal);
     if (!at.hwnd) throw new Error('There is no window at that point.');
@@ -184,6 +190,8 @@ export default function activate(api: ModApi): void {
     const acting = ACTING.has(action);
     if (acting && ctx.fenced && ctx.setting('autoApprove') !== true) throw new Error(FENCED);
     if (action === 'type' && ctx.has(str(input.text))) throw new Error('That text holds a saved key, so it is not typed.');
+    if (input.delivery !== undefined && input.delivery !== 'background' && input.delivery !== 'foreground') throw new Error('delivery is "background" or "foreground".');
+    const fg = input.delivery === 'foreground';
     const h = H(ctx);
     const c = chatOf(ctx);
     locked(ctx, c);
@@ -218,28 +226,48 @@ export default function activate(api: ModApi): void {
       if (shown && shown.hwnd !== t.hwnd) throw new Error(CHANGED);
       if ((await h.call('elevated', { pid: t.pid }, ctx.signal)).blocked === true) throw new Error(ADMIN);
       const el = input.element === undefined ? undefined : c.els?.list.find((e) => e.index === Number(input.element));
-      switch (action) {
-        case 'focus': if ((await h.call('focus', { hwnd: t.hwnd }, ctx.signal)).focused !== true) return `${note}Windows did not bring "${t.title}" to the front.`; break;
-        case 'click':
-          await cursor(h, ctx, c, t.pt!, true);
-          if (el?.invoke) await h.call('invoke', { hwnd: c.els!.hwnd, index: el.index }, ctx.signal);
-          else await h.call('click', { ...t.pt!, button: str(input.button) || 'left', double: input.double === true }, ctx.signal);
-          break;
-        case 'drag': {
-          const to = toScreen(c.map, pt(input.to)?.x ?? NaN, pt(input.to)?.y ?? NaN);
-          await cursor(h, ctx, c, t.pt!, true);
-          await h.call('drag', { x: t.pt!.x, y: t.pt!.y, x2: to.x, y2: to.y }, ctx.signal);
-          await cursor(h, ctx, c, to, false);
-          break;
+      // Background (the default) never touches the user's mouse, keys or front window: UI Automation, then posted messages, else a refusal.
+      const via = async (to?: Pt, key?: string) => {
+        const a = { hwnd: t.hwnd, ...(t.pt ?? {}), ...(to ? { x2: to.x, y2: to.y } : {}), ...(el && c.els ? { index: el.index, ehwnd: c.els.hwnd } : {}), button: str(input.button) || 'left', double: input.double === true, dy: Number(input.dy) || 0, text: str(input.text), keys: key ?? str(input.keys) };
+        for (const op of ['uia', 'post']) if ((await h.call(op, { kind: action, ...a }, ctx.signal)).done === true) return;
+        throw bgRefused(t.title);
+      };
+      // Foreground: the user's pointer goes back where it was after a click, drag or scroll.
+      const was = fg && RESTORES.has(action) ? await h.call('mouse', {}, ctx.signal) : undefined;
+      try {
+        switch (action) {
+          case 'focus':
+            if (!fg) throw new Error(BG_FOCUS);
+            if ((await h.call('focus', { hwnd: t.hwnd }, ctx.signal)).focused !== true) return `${note}Windows did not bring "${t.title}" to the front.`;
+            break;
+          case 'click':
+            await cursor(h, ctx, c, t.pt!, true);
+            if (el?.invoke) await h.call('invoke', { hwnd: c.els!.hwnd, index: el.index }, ctx.signal);
+            else if (fg) await h.call('click', { ...t.pt!, button: str(input.button) || 'left', double: input.double === true }, ctx.signal);
+            else await via();
+            break;
+          case 'drag': {
+            const to = toScreen(c.map, pt(input.to)?.x ?? NaN, pt(input.to)?.y ?? NaN);
+            await cursor(h, ctx, c, t.pt!, true);
+            if (fg) await h.call('drag', { x: t.pt!.x, y: t.pt!.y, x2: to.x, y2: to.y }, ctx.signal); else await via(to);
+            await cursor(h, ctx, c, to, false);
+            break;
+          }
+          case 'move': await cursor(h, ctx, c, t.pt!, false); if (fg) await h.call('move', { ...t.pt! }, ctx.signal); else await via(); break;
+          case 'scroll': await cursor(h, ctx, c, t.pt!, false); if (fg) await h.call('scroll', { ...t.pt!, dy: Number(input.dy) || 0 }, ctx.signal); else await via(); break;
+          case 'type': if (fg) await h.call('type', { text: str(input.text) }, ctx.signal); else await via(); break;
+          default:
+            for (const k of str(input.keys).split(/\s+/).filter(Boolean)) {
+              if (fg) await h.call('keys', { keys: k }, ctx.signal);
+              else await via(undefined, k);
+            }
         }
-        case 'move': await cursor(h, ctx, c, t.pt!, false); await h.call('move', { ...t.pt! }, ctx.signal); break;
-        case 'scroll': await cursor(h, ctx, c, t.pt!, false); await h.call('scroll', { ...t.pt!, dy: Number(input.dy) || 0 }, ctx.signal); break;
-        case 'type': await h.call('type', { text: str(input.text) }, ctx.signal); break;
-        default: for (const k of str(input.keys).split(/\s+/).filter(Boolean)) await h.call('keys', { keys: k }, ctx.signal);
+      } finally {
+        if (was) await h.call('move', { x: was.x, y: was.y }).catch(() => {});
       }
       const done = `${note}${verb(input)} in "${t.title}".`;
       if (input.capture_after !== true) return done;
-      const r = await shot(h, ctx, c, undefined, false);
+      const r = await shot(h, ctx, c, fg ? undefined : ({ hwnd: t.hwnd } as Win), false); // background: only the window, as PrintWindow sees it
       return typeof r === 'string' ? `${done}\n${r}` : { ...r, text: `${done}\n${r.text}` };
     } catch (e) {
       if ((await escCheck(h, ctx, c)) || c.lock !== undefined) throw new Error(ESC);
@@ -257,11 +285,12 @@ export default function activate(api: ModApi): void {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ACTIONS, description: 'screenshot: the screen, or one window. windows: list them. focus: bring a window to the front. elements: the controls of a window, numbered. click, drag, move, scroll, type, key: act. wait: seconds.' },
-          window: { type: 'string', description: 'A window handle or part of its title (screenshot, focus, elements). The front window if not given.' },
+          window: { type: 'string', description: 'A window handle or part of its title (screenshot, focus, elements; also click, type, key in background). The front window if not given.' },
+          delivery: { type: 'string', enum: ['background', 'foreground'], description: 'Acting actions. background (default) leaves the user\'s mouse, keys and front window alone, and is refused for apps that ignore it (games, browser pages, key chords like ctrl+s, focus). Ask foreground then: it uses the real mouse and keys.' },
           marks: { type: 'boolean', description: 'For screenshot: draw the control numbers on it.' },
           x: { type: 'number', description: 'Pixels from the left of the last screenshot.' },
           y: { type: 'number', description: 'Pixels from the top of the last screenshot.' },
-          element: { type: 'integer', description: 'For click: a control number from elements.' },
+          element: { type: 'integer', description: 'For click or type: a control number from elements.' },
           button: { type: 'string', enum: ['left', 'right', 'middle'] },
           double: { type: 'boolean', description: 'For click: a double click.' },
           from: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, description: 'For drag: where it starts.' },

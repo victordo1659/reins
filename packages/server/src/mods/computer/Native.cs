@@ -105,6 +105,9 @@ public static class Native
             case "cursor": return Cursor((int)Num(a, "x"), (int)Num(a, "y"), Has(a, "pulse") && (bool)a["pulse"]);
             case "cursorInfo": return CursorInfo();
             case "mouse": { POINT p; GetCursorPos(out p); return D("x", p.X, "y", p.Y); }
+            case "uia": return D("done", Timed(delegate () { return Uia(Str(a, "kind"), a); }));
+            case "post": return D("done", Post(Str(a, "kind"), a));
+            case "foreground": return D("hwnd", GetForegroundWindow().ToInt64());
             case "esc": { bool p = EscHit; EscHit = false; return D("pressed", p); }
             case "fakeEsc": if (Environment.GetEnvironmentVariable("REINS_TEST") != "1") throw new Exception("Unknown op: fakeEsc"); if (Armed) EscHit = true; return D();
             case "sample": return Sample((int)Num(a, "x"), (int)Num(a, "y"));
@@ -371,6 +374,258 @@ public static class Native
         CheckEsc();
         foreach (var d in down) { Send(d); Thread.Sleep(40); }
         foreach (var u in up) { Send(u); Thread.Sleep(20); }
+    }
+
+    // ---- background delivery (W33 C5): the user's mouse, keys and front window stay alone ----
+    // Nothing from here to the next section calls SetCursorPos, SendInput or SetForegroundWindow. The tool asks "uia" first, then "post"; each answers
+    // done true or false, and a false from both is a refusal in the tool (never the real mouse).
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref POINT p);
+    [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr h, POINT p, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+    [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int cbSize, flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO i);
+
+    // ponytail: a class-name list. These windows ignore posted mouse and key messages (Chromium and Firefox pages, UWP, Unity, SDL, GLFW); a game with its own
+    // class is caught only by the full-screen-with-no-children test below. Add a class here when one is found that takes the post and does nothing.
+    static readonly string[] NoPostClass = { "Chrome_", "MozillaWindowClass", "Windows.UI.Core.CoreWindow", "ApplicationFrameWindow", "UnityWndClass", "SDL_app", "GLFW" };
+
+    static bool BadClass(IntPtr h)
+    {
+        var sb = new StringBuilder(256);
+        GetClassName(h, sb, 256);
+        foreach (var p in NoPostClass) if (sb.ToString().StartsWith(p, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    static bool NoPost(IntPtr top)
+    {
+        if (BadClass(top)) return true;
+        RECT r;
+        return GetWindowRect(top, out r) && r.Right - r.Left >= GetSystemMetrics(0) && r.Bottom - r.Top >= GetSystemMetrics(1) && FindWindowEx(top, IntPtr.Zero, null, null) == IntPtr.Zero;
+    }
+
+    static bool Timed(Func<bool> f)
+    {
+        var t = Task.Run(f);
+        try { return t.Wait(3000) && t.Result; } catch (AggregateException e) { throw e.InnerException; }
+    }
+
+    // Invoke and its kin can block until a dialog they open is closed, so they are let go after 2 s.
+    static void Run(Action f)
+    {
+        var t = Task.Run(f);
+        try { t.Wait(2000); } catch (AggregateException e) { throw e.InnerException; }
+    }
+
+    // The element the request names: a numbered one from the last "elements", or the deepest one at the screen point inside the window (so a window that
+    // another one covers still answers).
+    static AutomationElement Pick(Dictionary<string, object> a)
+    {
+        if (Has(a, "index"))
+        {
+            List<AutomationElement> list; int i = (int)Num(a, "index");
+            return Last.TryGetValue(Lng(a, "ehwnd"), out list) && i >= 0 && i < list.Count ? list[i] : null;
+        }
+        if (!Has(a, "x")) return null;
+        double x = Num(a, "x"), y = Num(a, "y");
+        var walker = TreeWalker.ControlViewWalker;
+        var root = AutomationElement.FromHandle(new IntPtr(Lng(a, "hwnd")));
+        var cur = root;
+        for (int depth = 0; depth < 40; depth++)
+        {
+            AutomationElement hit = null;
+            for (var k = walker.GetFirstChild(cur); k != null; k = walker.GetNextSibling(k))
+            {
+                try { var r = k.Current.BoundingRectangle; if (!r.IsEmpty && r.Contains(x, y) && !k.Current.IsOffscreen) hit = k; } catch (Exception) { } // the last sibling draws on top
+            }
+            if (hit == null) break;
+            cur = hit;
+        }
+        return ReferenceEquals(cur, root) ? null : cur;
+    }
+
+    static bool Uia(string kind, Dictionary<string, object> a)
+    {
+        if (kind == "type") return TypeUia(a);
+        if (kind != "click" && kind != "scroll") return false; // UI Automation has no pointer move, drag or key
+        var el = Pick(a);
+        if (el == null) return false;
+        return kind == "click" ? Str(a, "button") == "left" && !(Has(a, "double") && (bool)a["double"]) && Activate(el) : ScrollUia(el, (int)Num(a, "dy"));
+    }
+
+    // The element or one of its two parents: Invoke, Toggle, Select, then Expand or Collapse.
+    static bool Activate(AutomationElement el)
+    {
+        var walker = TreeWalker.ControlViewWalker;
+        for (int i = 0; i < 3 && el != null; i++, el = walker.GetParent(el))
+        {
+            object p;
+            try
+            {
+                if (el.TryGetCurrentPattern(InvokePattern.Pattern, out p)) { var q = (InvokePattern)p; Run(delegate () { q.Invoke(); }); return true; }
+                if (el.TryGetCurrentPattern(TogglePattern.Pattern, out p)) { var q = (TogglePattern)p; Run(delegate () { q.Toggle(); }); return true; }
+                if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) { var q = (SelectionItemPattern)p; Run(delegate () { q.Select(); }); return true; }
+                if (el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p))
+                {
+                    var q = (ExpandCollapsePattern)p;
+                    bool closed = q.Current.ExpandCollapseState == ExpandCollapseState.Collapsed;
+                    Run(delegate () { if (closed) q.Expand(); else q.Collapse(); });
+                    return true;
+                }
+            }
+            catch (Exception) { }
+        }
+        return false;
+    }
+
+    static bool ScrollUia(AutomationElement el, int dy)
+    {
+        var walker = TreeWalker.ControlViewWalker;
+        for (int i = 0; i < 4 && el != null; i++, el = walker.GetParent(el))
+        {
+            object p;
+            try
+            {
+                if (!el.TryGetCurrentPattern(ScrollPattern.Pattern, out p)) continue;
+                var sp = (ScrollPattern)p;
+                if (!sp.Current.VerticallyScrollable) continue;
+                for (int n = 0; n < Math.Abs(dy) * 3; n++) sp.ScrollVertical(dy > 0 ? ScrollAmount.SmallIncrement : ScrollAmount.SmallDecrement); // a notch is about three lines
+                return true;
+            }
+            catch (Exception) { }
+        }
+        return false;
+    }
+
+    // Adds the text to the end of the value of the named control, or of the window's focused (else first) writable Edit or Document.
+    // ponytail: SetValue puts the text at the end, not at the caret.
+    static bool TypeUia(Dictionary<string, object> a)
+    {
+        var el = Pick(a);
+        object p = null;
+        if (el == null)
+        {
+            var root = AutomationElement.FromHandle(new IntPtr(Lng(a, "hwnd")));
+            var cond = new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+            foreach (AutomationElement h in root.FindAll(TreeScope.Descendants, cond))
+            {
+                object q;
+                if (!h.TryGetCurrentPattern(ValuePattern.Pattern, out q) || ((ValuePattern)q).Current.IsReadOnly) continue;
+                if (el == null || h.Current.HasKeyboardFocus) { el = h; p = q; }
+                if (h.Current.HasKeyboardFocus) break;
+            }
+        }
+        else if (!el.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) return false;
+        if (el == null || p == null) return false;
+        var vp = (ValuePattern)p;
+        string add = Str(a, "text").Replace("\r\n", "\n").Replace("\n", "\r\n");
+        vp.SetValue(vp.Current.Value + add);
+        return true;
+    }
+
+    static IntPtr Pack(int x, int y) { return new IntPtr((long)(((uint)(y & 0xFFFF) << 16) | (uint)(x & 0xFFFF))); }
+
+    // The deepest child window of top that holds the screen point.
+    static IntPtr ChildAt(IntPtr top, int x, int y)
+    {
+        IntPtr cur = top;
+        for (int i = 0; i < 20; i++)
+        {
+            POINT c; c.X = x; c.Y = y;
+            ScreenToClient(cur, ref c);
+            IntPtr k = ChildWindowFromPointEx(cur, c, 7); // skip invisible, disabled, transparent
+            if (k == IntPtr.Zero || k == cur) break;
+            cur = k;
+        }
+        return cur;
+    }
+
+    // A screen point as the client lParam of window h.
+    static IntPtr Lp(IntPtr h, int x, int y) { POINT p; p.X = x; p.Y = y; ScreenToClient(h, ref p); return Pack(p.X, p.Y); }
+
+    // The control that has the keyboard focus inside the window's own thread (it does not need to be the front window).
+    static IntPtr FocusOf(IntPtr top)
+    {
+        uint pid; uint tid = GetWindowThreadProcessId(top, out pid);
+        var i = new GUITHREADINFO(); i.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+        return GetGUIThreadInfo(tid, ref i) && i.hwndFocus != IntPtr.Zero ? i.hwndFocus : top;
+    }
+
+    static bool Post(string kind, Dictionary<string, object> a)
+    {
+        IntPtr top = new IntPtr(Lng(a, "hwnd"));
+        if (!IsWindow(top) || NoPost(top)) return false;
+        int x = Has(a, "x") ? (int)Num(a, "x") : 0, y = Has(a, "y") ? (int)Num(a, "y") : 0;
+        CheckEsc();
+        switch (kind)
+        {
+            case "move": { IntPtr k = ChildAt(top, x, y); return !BadClass(k) && PostMessage(k, 0x200, IntPtr.Zero, Lp(k, x, y)); }
+            case "click":
+            {
+                string b = Has(a, "button") ? Str(a, "button") : "left";
+                uint down = 0x201, up = 0x202, dbl = 0x203; int mk = 1; // left
+                if (b == "right") { down = 0x204; up = 0x205; dbl = 0x206; mk = 2; }
+                else if (b == "middle") { down = 0x207; up = 0x208; dbl = 0x209; mk = 0x10; }
+                IntPtr k = ChildAt(top, x, y);
+                if (BadClass(k)) return false;
+                IntPtr lp = Lp(k, x, y);
+                bool ok = PostMessage(k, 0x200, IntPtr.Zero, lp);
+                ok &= PostMessage(k, down, new IntPtr(mk), lp);
+                ok &= PostMessage(k, up, IntPtr.Zero, lp);
+                if (Has(a, "double") && (bool)a["double"]) { Thread.Sleep(40); ok &= PostMessage(k, dbl, new IntPtr(mk), lp); ok &= PostMessage(k, up, IntPtr.Zero, lp); }
+                return ok;
+            }
+            case "drag":
+            {
+                int x2 = (int)Num(a, "x2"), y2 = (int)Num(a, "y2");
+                IntPtr k = ChildAt(top, x, y);
+                if (BadClass(k)) return false;
+                bool ok = PostMessage(k, 0x200, IntPtr.Zero, Lp(k, x, y));
+                ok &= PostMessage(k, 0x201, new IntPtr(1), Lp(k, x, y));
+                for (int s = 1; s <= 12; s++) { CheckEsc(); ok &= PostMessage(k, 0x200, new IntPtr(1), Lp(k, x + (x2 - x) * s / 12, y + (y2 - y) * s / 12)); Thread.Sleep(15); }
+                return ok & PostMessage(k, 0x202, IntPtr.Zero, Lp(k, x2, y2));
+            }
+            case "scroll":
+            {
+                int dy = (int)Num(a, "dy");
+                IntPtr k = ChildAt(top, x, y);
+                if (BadClass(k)) return false;
+                bool ok = true;
+                int wp = unchecked((int)((uint)(ushort)(short)(dy > 0 ? -120 : 120) << 16)); // one notch; the wheel's lParam is in screen pixels
+                for (int n = 0; n < Math.Abs(dy); n++) ok &= PostMessage(k, 0x20A, new IntPtr(wp), Pack(x, y));
+                return ok;
+            }
+            case "type":
+            {
+                IntPtr f = FocusOf(top);
+                if (BadClass(f)) return false;
+                bool ok = true;
+                foreach (char c in Str(a, "text"))
+                {
+                    if (c == '\r') continue;
+                    ok &= PostMessage(f, 0x102, new IntPtr(c == '\n' ? 0x0D : c), IntPtr.Zero); // WM_CHAR
+                    Thread.Sleep(5);
+                }
+                return ok;
+            }
+            case "key":
+            {
+                var parts = Str(a, "keys").ToLowerInvariant().Split('+');
+                if (parts.Length != 1) return false; // a chord needs the key state, which a posted message does not set
+                ushort v;
+                if (!Vk.TryGetValue(parts[0].Trim(), out v)) throw new Exception("Unknown key: " + parts[0]);
+                if (v == 0x11 || v == 0x12 || v == 0x10 || v == 0x5B) return false;
+                IntPtr f = FocusOf(top);
+                if (BadClass(f)) return false;
+                uint scan = MapVirtualKey(v, 0);
+                uint lpDown = 1 | (scan << 16) | (Extended(v) ? 1u << 24 : 0u);
+                return PostMessage(f, 0x100, new IntPtr(v), new IntPtr(unchecked((int)lpDown))) & PostMessage(f, 0x101, new IntPtr(v), new IntPtr(unchecked((int)(lpDown | 0xC0000000u))));
+            }
+            default: return false;
+        }
     }
 
     // ---- Esc and the agent cursor (W33 C3 and C4, spec D5) ----

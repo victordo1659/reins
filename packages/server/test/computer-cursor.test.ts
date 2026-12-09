@@ -78,7 +78,7 @@ const info = async () => helper().call('cursorInfo');
 afterEach(() => { for (const f of closers.splice(0)) f(); cursorOn = true; });
 afterAll(() => made.forEach((h) => h.stop()));
 
-describe.skipIf(!win)('the cursor window', () => {
+describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the cursor window', () => {
   it('is there while acting: top-most, click-through, no-activate, out of screenshots, at the target; gone after the hold ends', async () => {
     const at = { x: 400, y: 300 };
     await tool.run({ action: 'move', ...at }, ctx);

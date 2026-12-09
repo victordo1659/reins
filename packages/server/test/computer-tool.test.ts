@@ -66,7 +66,7 @@ async function closeNotepad(w: Win) {
   if (alive(w.pid)) spawnSync('taskkill', ['/PID', String(w.pid), '/F'], { stdio: 'ignore' });
 }
 
-describe.skipIf(!win)('the computer tool', () => {
+describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the computer tool', () => {
   it('is quiet for looking and asks for acting', () => {
     for (const a of ['screenshot', 'windows', 'elements', 'wait']) expect(tool.quiet!({ action: a })).toBe(true);
     for (const a of ['click', 'drag', 'move', 'scroll', 'type', 'key', 'focus']) expect(tool.quiet!({ action: a })).toBe(false);

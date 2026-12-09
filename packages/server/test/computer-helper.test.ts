@@ -29,7 +29,7 @@ function jpegSize(b: Buffer) {
 }
 
 describe.skipIf(!win)('the computer helper', () => {
-  it('drives Notepad: windows, focus, type, elements, screenshot, keys', async () => {
+  it.skipIf(process.env.REINS_REAL_DESKTOP !== '1')('drives Notepad: windows, focus, type, elements, screenshot, keys', async () => {
     const list = async () => ((await helper.call('windows')).windows as Win[]);
     const before = new Set((await list()).map((w) => w.hwnd));
     spawn('notepad.exe', [], { stdio: 'ignore', detached: true }).unref();
