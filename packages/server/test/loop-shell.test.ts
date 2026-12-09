@@ -351,7 +351,7 @@ describe('timeout and abort kill the whole tree', () => {
     noKill.on = false;
     killTree(child.pid);
     expect(res.text).toContain('[timed out after 1 s]');
-    expect(took).toBeGreaterThanOrEqual(1900);
+    // the holder (W33) may end the tree before the fallback; the promise is only "not later"
     expect(took).toBeLessThan(3500);
   }, 60_000);
 
