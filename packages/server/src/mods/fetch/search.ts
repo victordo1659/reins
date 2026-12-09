@@ -205,7 +205,7 @@ export async function webSearch(query: string, count: number, env: SearchEnv): P
     try {
       const key = (mod.keys ?? []).map((k) => env.key(mod, k.env)).find(Boolean);
       const hits = await ask(mod, query, count, env, key);
-      return [...hits.map((h, i) => `${i + 1}. ${h.title || h.url}\n   ${h.url}${h.text ? `\n   ${h.text.length > SNIPPET_MAX ? `${h.text.slice(0, SNIPPET_MAX - 3)}...` : h.text}` : ''}`), `Search by ${mod.label}.`].join('\n');
+      return [...hits.map((h, i) => `${i + 1}. ${h.title || h.url}\n   ${h.url}${h.text ? `\n   ${h.text.length > SNIPPET_MAX ? `${h.text.slice(0, SNIPPET_MAX - 3)}...` : h.text}` : ''}`), ...(failed.length ? [`Failed first: ${failed.join('; ')}.`] : []), `Search by ${mod.label}.`].join('\n');
     } catch (e) {
       const why = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ');
       // A bot check, a rate limit, or a native call the provider refuses (400) will fail again soon: do not pay for it each search. `pause_turn` is not backed off.

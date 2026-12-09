@@ -82,7 +82,8 @@ function requestBody(req: ModelRequest, p: ProviderManifest): Obj {
   const body = mergeBodies(base, p, req.model, req.effort);
   // Reins keeps the conversation, so the server stores nothing and the encrypted reasoning must come back in the stream: a manifest cannot change these.
   setOwn(body, 'store', false);
-  setOwn(body, 'include', ['reasoning.encrypted_content']);
+  // A native search also needs the call's sources: without them the call holds no urls and every line the model writes is dropped.
+  setOwn(body, 'include', req.native === 'search' ? ['reasoning.encrypted_content', 'web_search_call.action.sources'] : ['reasoning.encrypted_content']);
   setOwn(body, 'prompt_cache_key', cacheKey(req));
   if (req.tools?.length) {
     setOwn(body, 'tool_choice', 'auto');

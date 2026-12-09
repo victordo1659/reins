@@ -80,6 +80,11 @@ describe('readLong', () => {
     expect(fs.existsSync(path.join(outDir, 'fetch-1.md'))).toBe(true);
   });
 
+  it('headingsOf skips # lines inside a code fence and reads setext headings', () => {
+    const t = ['# Top', '', '```', '# | | | | |', '# minute (0-59)', '```', '', 'Next part', '---------', '', '~~~sh', '# not one', '~~~', '## Last'].join('\n');
+    expect(headingsOf(t)).toBe('1: Top, 8: Next part, 14: Last');
+  });
+
   it('headingsOf keeps the first 40', () => {
     const t = Array.from({ length: 60 }, (_, i) => `# H${i}`).join('\n');
     expect(headingsOf(t).split(', ')).toHaveLength(40);

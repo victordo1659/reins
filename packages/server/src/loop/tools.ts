@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import picomatch from 'picomatch';
 import { sniff, type Media, type Policy } from '@reins/core';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBounded, readBoundedSync, replaceFile, type Bounded } from './fileio.js';
-import { confine, HOME_WORDS, isUnder, toRel, walkFiles, type FsLike } from './paths.js';
+import { HOME_WORDS, isUnder, toRel, walkFiles, type FsLike } from './paths.js';
 import { HOME_NAMED_WORDS, namesHome, runShell } from './shell.js';
 import { fileWriteWords } from './shell-guard.js';
 import type { BgChat } from '../mods/types.js';
@@ -443,20 +443,19 @@ async function* results(ctx: ToolCtx, t: Target, state: WalkState, deadline: num
   } catch {
     return;
   }
-  const cf = { cwd: ctx.cwd, home: ctx.home, platform: ctx.platform, ...(ctx.fs ? { fs: ctx.fs } : {}), ...(t.open ? { open: t.open } : {}) };
-  // Inside the cwd, or, for a path the user approved outside it, inside that path. The Reins home is refused by `confine` either way.
-  // ponytail: the scope test on a result is a defensive second check behind `confine` and a walk that follows no link; no test can make a result
-  // outside the approved path, so none turns red if it is removed. Keep it: it is the line that holds if the walk ever follows a link.
-  const allowed = (abs: string) => {
-    // Under the spilled-output folder the root is not the cwd, so the path goes in whole (a relative one would be read against the cwd).
-    const c = confine(t.open && t.root !== ctx.cwd ? abs : toRel(abs, t.root, ctx.platform), cf);
-    return c.ok && (t.scope === undefined ? c.inside : isUnder(c.abs, t.scope, ctx.platform)) ? c : undefined;
-  };
-  const files = state.single ? [t.abs] : walkFiles(t.abs, { allowDir: (abs) => allowed(abs) !== undefined, signal: ctx.signal, state, deadline, now: ctx.now ?? Date.now, ...(ctx.maxEntries ? { maxEntries: ctx.maxEntries } : {}) });
+  // `t.abs` already passed `confine` (real path, no forbidden link). The walk follows no link, so what is below it is real too: a text check per entry
+  // (inside the cwd, or the approved path; never the Reins home, except the chat's own spill folder) replaces a `confine` per entry. That one redid
+  // the link walks and the real paths of the cwd and the home each time: seconds for a few thousand files on a busy Windows machine.
+  const real = (p: string) => { try { return (ctx.fs ?? fs).realpathSync.native(p); } catch { return p; } };
+  const homes = [...new Set([path.resolve(ctx.home), real(path.resolve(ctx.home))])];
+  const base = t.scope ?? t.root;
+  const allowed = (abs: string) => isUnder(abs, base, ctx.platform) && ((t.open !== undefined && isUnder(abs, t.open, ctx.platform)) || !homes.some((h) => isUnder(abs, h, ctx.platform)));
+  const files = state.single ? [t.abs] : walkFiles(t.abs, { allowDir: allowed, signal: ctx.signal, state, deadline, now: ctx.now ?? Date.now, ...(ctx.maxEntries ? { maxEntries: ctx.maxEntries } : {}) });
   for await (const abs of files) {
     if (ctx.signal.aborted) return;
-    const c = allowed(abs);
-    if (c?.ok) yield [c.abs, state.single ? path.basename(abs) : toRel(abs, t.abs, ctx.platform)];
+    // One real-path call per file: a result that resolves elsewhere (a link made after the walk looked) is dropped.
+    const at = state.single ? abs : real(abs);
+    if (allowed(at)) yield [at, state.single ? path.basename(abs) : toRel(abs, t.abs, ctx.platform)];
   }
 }
 

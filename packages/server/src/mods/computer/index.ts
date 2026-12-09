@@ -47,7 +47,12 @@ export default function activate(api: ModApi): void {
     if (!c) {
       const mine: Chat = { map: { origin: { x: 0, y: 0 }, scale: 1 } };
       chats.set(ctx.sessionId, (c = mine));
-      ctx.onClose(() => { freeHold(mine); if (chats.get(ctx.sessionId) === mine) chats.delete(ctx.sessionId); });
+      ctx.onClose(() => {
+        freeHold(mine);
+        if (chats.get(ctx.sessionId) === mine) chats.delete(ctx.sessionId);
+        // The helper's pipes keep the process alive: the last chat to close ends it (`reins ask` hung after "Closing Reins" without this).
+        if (chats.size === 0) { helper?.stop(); helper = undefined; said = false; }
+      });
     }
     return c;
   };

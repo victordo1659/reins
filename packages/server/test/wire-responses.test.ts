@@ -136,6 +136,12 @@ describe('the request', () => {
     expect(lastBody()).not.toHaveProperty('parallel_tool_calls');
   });
 
+  it('a native search asks for the call sources, or the reply holds no urls to check', async () => {
+    a.push({ text: 'ok' });
+    await run(req({ native: 'search' }), manifest({ nativeSearch: { tool: { type: 'web_search' } } } as Partial<ProviderManifest>));
+    expect(lastBody().include).toEqual(['reasoning.encrypted_content', 'web_search_call.action.sources']);
+  });
+
   it('a manifest body cannot turn off store, include, the stream, or the conversation', async () => {
     a.push({ text: 'ok' });
     await run(req({ tools: [tool] }), manifest({ body: { store: true, include: [], stream: false, tool_choice: 'none', parallel_tool_calls: false, input: 'x', instructions: 'y' } }));

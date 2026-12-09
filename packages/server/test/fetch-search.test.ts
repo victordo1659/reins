@@ -193,6 +193,7 @@ describe('the order and the fall-through', () => {
       '2. The Fetch API is finally stable in Node.js - LogRocket Blog',
       '   https://blog.logrocket.com/fetch-api-node-js/',
       expect.stringMatching(/^ {3}\S/),
+      'Failed first: SearXNG: no answer set.',
       'Search by DuckDuckGo.',
     ]);
   });
@@ -290,6 +291,7 @@ describe('native search rows (W33)', () => {
   it('0 lines left after the url check fails over to the next row', async () => {
     const out = await webSearch('q', 5, nativeEnv(async () => ({ text: 'Fake | https://made-up.test/x | no', raw: blocks })));
     expect(out).toMatch(/Search by Bing\.$/);
+    expect(out).toContain('Failed first: Claude web search: it gave no results.');
   });
 
   it('a 400 that refuses the tool fails over and backs the row off; the next search does not ask it', async () => {

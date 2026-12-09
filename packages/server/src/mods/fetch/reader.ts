@@ -35,10 +35,18 @@ function saveText(dir: string, text: string): string {
   }
 }
 
-/** `<line>: <heading>` for the first headings of the text, with line numbers in the file. */
+/** `<line>: <heading>` for the first headings of the text, with line numbers in the file. A `#` line inside a code fence is a comment, not a heading. */
 export function headingsOf(text: string): string {
   const out: string[] = [];
-  text.split('\n').forEach((l, i) => { if (out.length < HEADINGS && /^#{1,6}\s+\S/.test(l)) out.push(`${i + 1}: ${l.replace(/^#+\s+/, '').trim()}`); });
+  let fence = '';
+  const lines = text.split('\n');
+  lines.forEach((l, i) => {
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+    if (f) { if (!fence) fence = f[1]![0]!; else if (f[1]![0] === fence && f[2]!.trim() === '') fence = ''; return; }
+    if (fence || out.length >= HEADINGS) return;
+    if (/^#{1,6}\s+\S/.test(l)) out.push(`${i + 1}: ${l.replace(/^#+\s+/, '').trim()}`);
+    else if (/^(?:=+|-{2,})\s*$/.test(l) && i > 0 && /^[^\s#>|*+\-`]/.test(lines[i - 1]!) && (i < 2 || lines[i - 2]!.trim() === '')) out.push(`${i}: ${lines[i - 1]!.trim()}`);
+  });
   return out.join(', ');
 }
 
