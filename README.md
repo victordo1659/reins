@@ -111,6 +111,16 @@ The `computer` tool lets the agent see and use your screen: a screenshot of a wi
 ## Auto-approve
 
 Auto-approve is one setting for all of Reins. Turn it on in any chat and it is on in every chat, every parallel task and every scheduled run, and in new chats, until you turn it off. `reins ask --auto` turns it on too, for every chat, and says so. Chats that had it on before this release start with it off. It is separate from `reins ask --yes`, which is for one job only.
+## Goals, fallback models and roles (W34)
+
+- **`/goal <text>`** sets a goal for the chat. After each turn a cheap model checks it and says `done`, `blocked` or `continue`; on `continue` the agent is sent on with what is missing. It stops on done, blocked, Stop, a pause after `goal.stall` (3) checks with no file change, or `goal.rounds` (0 = no cap). `/goal` alone shows the goal; `/goal clear` clears it. `reins ask --goal "<text>"` does it in the terminal. The words are a `goal` mod. `goal.judgeModel` picks the judge; with none it uses the `judge` role, then the provider's small model.
+- **Fallback models.** `fallback.models` (Settings > Providers > More) is an ordered list of `provider:model`. When the chat's model hits a usage limit or the provider is overloaded, Reins moves to the first one that is ready, says so in the chat, and goes back after the wait. A new chat starts on your main model again.
+- **MCP over HTTP.** An `mcp-server` mod can take a `url` (Streamable HTTP or SSE) with headers instead of a command. Keys go in the key store, never in the file. See `packages/server/src/mods/README.md`.
+- **Run again.** A task of a parallel run that failed or did not land has a Run again button (`reins parallel --rerun <runId> <task>`). It keeps the work on the run branch and tries the task again from there. The fix loop has no fixed number of tries: it stops when the same failure comes back `jobs.stall` (3) times in a row. A task also fails if the main branch or the run branch moved under it.
+- **The keep guard.** Files in the folder that you cannot read are kept: the agent is refused when a command or an edit would write to or remove them, and told once what to do instead.
+- **Model roles.** A role is a kind of work (`orchestrator`, `plan`, `review`, `build`, `easy`, `judge`). You set the model of each role in Settings > Roles or with `reins roles set <role> <provider:model>`. With none set, nothing changes. A model you pinned is never overridden. A playbook step takes `role:`; the agent can give `role` to helpers and parallel tasks.
+- **Not a sandbox.** A parallel task with auto-approve on runs shell commands with your permissions. Git is kept to saving work, and the run checks that main and the run branch did not move, but a task copy is not a sandbox.
+
 ## A playbook
 
 A playbook is a `.reins.md` file. It is plain text, so it diffs, merges and lives in git. Prompt files (`CLAUDE.md`, rules, skills) have no control flow; in a playbook "repeat until the tests pass" is a `repeat`, and "don't start coding until I approve" is a `gate`.
