@@ -50,6 +50,16 @@ describe('keepList', () => {
     expect(keepList(cwd)).toEqual([path.join(cwd, 'a', 'b', 'ok')]);
   });
 
+  it('a file whose open for read is refused is kept, though accessSync passes (the Windows ACL deny) (P2)', () => {
+    fs.writeFileSync(path.join(cwd, 'sub', 'ref'), 'x');
+    const real = fs.openSync;
+    vi.spyOn(fs, 'openSync').mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
+      if (path.basename(String(p)) === 'ref') throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      return (real as (...a: unknown[]) => number)(p, ...rest);
+    }) as typeof fs.openSync);
+    expect(keepList(cwd)).toEqual([path.join(cwd, 'sub', 'ref')]);
+  });
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a real mode-000 file is kept', () => {
     const f = path.join(cwd, 'locked');
     fs.writeFileSync(f, 'x');
@@ -109,8 +119,8 @@ describe('writeTargets', () => {
 
 describe('the engine', () => {
   const shell = process.platform === 'win32' ? 'PowerShell' : 'Bash';
-  const first = async (settings: { shellWriteGuard?: boolean }, calls: Array<{ name: string; input: Record<string, unknown> }>) => {
-    const r = await rig('openai-chat', { strictPairs: true, host: { settings: { maxCallsPerTurn: 0, ...settings } } });
+  const first = async (settings: { shellWriteGuard?: boolean }, calls: Array<{ name: string; input: Record<string, unknown> }>, runs = false) => {
+    const r = await rig('openai-chat', { strictPairs: true, host: { ...(runs ? { shellEnv: () => ({ ...process.env }) } : {}), settings: { maxCallsPerTurn: 0, ...settings } } });
     try {
       for (const [i, c] of calls.entries()) r.push({ toolCalls: [{ id: `c${i}`, name: c.name, args: JSON.stringify(c.input) }] });
       r.push({ text: 'ok' });
@@ -149,6 +159,47 @@ describe('the engine', () => {
   it('refuses an Edit once too', async () => {
     const [a] = await first({}, [{ name: 'Edit', input: { file_path: 'executable', old_string: 'binary', new_string: 'x' } }]);
     expect(a).toContain('Not run: this would');
+  });
+
+  it('a build that the command text does not show still gets named: told at the start, and after the file changed (P2)', async () => {
+    // build.js is no `./x.sh`, so the text scan cannot see what it writes
+    fs.writeFileSync(path.join(cwd, 'build.js'), "require('fs').writeFileSync('executable', 'my own build')\n");
+    const [a, b] = await first({}, [{ name: shell, input: { command: 'node build.js' } }, { name: shell, input: { command: 'node -v' } }], true);
+    expect(a).toContain('./executable is a reference file you cannot read');
+    expect(a).toContain('build to another name');
+    expect(a).toContain('You replaced ./executable, the reference you cannot read; it is gone. Do not build over it again; build to another name.');
+    expect(b).not.toContain('executable'); // said once: neither the start words nor the change again
+    expect(fs.readFileSync(path.join(cwd, 'executable'), 'utf8')).toBe('my own build');
+  });
+
+  it('a shell command that leaves the reference alone gets only the start words, once', async () => {
+    const [a, b] = await first({}, [{ name: shell, input: { command: 'node -v' } }, { name: shell, input: { command: 'node -v' } }], true);
+    expect(a).toContain('is a reference file you cannot read');
+    expect(a).not.toContain('You replaced');
+    expect(b).not.toContain('reference file');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a real mode-000 file, found by keepList, is told about and named when a build replaces it (P2)', async () => {
+    const f = path.join(cwd, 'executable');
+    fs.chmodSync(f, 0);
+    fs.writeFileSync(path.join(cwd, 'build.js'), "const fs = require('fs'); fs.rmSync('executable'); fs.writeFileSync('executable', 'mine')\n");
+    const r = await rig('openai-chat', { strictPairs: true, host: { shellEnv: () => ({ ...process.env }), settings: { maxCallsPerTurn: 0 } } });
+    try {
+      r.push({ toolCalls: [{ id: 'c0', name: 'Bash', args: JSON.stringify({ command: 'node build.js' }) }] }, { text: 'ok' });
+      const s = await r.open({ cwd, policy: () => WRITE_MODE, keep: () => keepList(cwd) });
+      await s.turn('go');
+      const out = toolResults(r.fake.requests[1]!.body).at(-1)!.content as string;
+      expect(out).toContain('is a reference file you cannot read');
+      expect(out).toContain('You replaced ./executable');
+    } finally {
+      await r.cleanup();
+    }
+  });
+
+  it('a deleted reference is named too', async () => {
+    fs.writeFileSync(path.join(cwd, 'rm.js'), "require('fs').unlinkSync('executable')\n");
+    const [a] = await first({}, [{ name: shell, input: { command: 'node rm.js' } }], true);
+    expect(a).toContain('You deleted ./executable, the reference you cannot read; it is gone.');
   });
 
   it('shellWriteGuard false runs the first', async () => {

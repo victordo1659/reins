@@ -67,6 +67,21 @@ describe('fallback in the session', () => {
     expect(c.rows('turn_failed')).toHaveLength(0);
   });
 
+  it('a failed call that spent: its cost is logged once, no "session ended" note, no empty unknown row (P2)', async () => {
+    const w = world();
+    w.steps['claude-sub']!.push(() => Object.assign(limit(), { partial: true, paid: { cost: 0.01, unknownCost: true } }));
+    w.steps['chatgpt-sub']!.push(() => ({ text: 'done', cost: 0.02, events: [] }));
+    const c = w.chat('s1');
+    await c.send('hello');
+    expect(w.calls).toEqual(['claude-sub|hello', 'chatgpt-sub|[Reins, not from the user] The model changed because the last one hit a limit. Carry on from where you stopped.']);
+    expect(c.rows('turn_ended').map((r) => [r.text, r.cost])).toEqual([['', 0.01], ['done', 0.02]]);
+    expect(c.rows('note').filter((n) => /session ended/.test(String(n.text)))).toHaveLength(0);
+    w.steps['claude-sub']!.push(() => Object.assign(limit(), { paid: { unknownCost: true } }));
+    w.clock.t += 600_000;
+    await c.send('again');
+    expect(c.rows('turn_ended').filter((r) => r.text === '' && r.cost === undefined)).toHaveLength(0);
+  });
+
   it('the primary fails again after going back: the cooldown is longer and the chat falls again', async () => {
     const w = world();
     w.steps['claude-sub']!.push(limit, limit);

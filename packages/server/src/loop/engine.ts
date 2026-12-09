@@ -11,6 +11,7 @@ import { checkTool, USD_UNKNOWN, type Accepts, type Decision, type Media, type E
 import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards.js';
 import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/types.js';
 import { canLogIn, noKeyWords } from '../run-checks.js';
+import { keepWatch } from '../keep.js';
 import { SETTINGS } from '../settings.js';
 import { chooseCut, clearOldResults, clearPoint, type LoadInfo, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
 import { read as readMedia, put as putMedia } from '../media.js';
@@ -152,6 +153,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const refused = new Set<string>();
   // Calls a guard has already refused once (the keep guard: the same call again runs). One set per engine, handed to every tool's `refuse`.
   const warned = new Set<string>();
+  let keepWatching: ReturnType<typeof keepWatch> | undefined;
   // What this chat has read (Write and Edit refuse an unread existing file). In memory only: a resumed chat starts empty, so its first Write or Edit of an old file needs one Read.
   const reads = new Map<string, number>();
   // The Reins agent tools the host answers (onAgentTool); a loop tool of the same name wins. None when tools are off or the host cannot answer.
@@ -600,11 +602,21 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         parallel: tool.class === 'read' && !ask,
         ...(ask ? { ask, same: JSON.stringify([tool.name, target?.abs, target?.root, inside, target?.scope]) } : {}),
         run: async () => {
+          // The keep guard's watch: a shell command can replace a reference file with no word of it in the text, so the file itself is looked at.
+          const watch = tool.class === 'shell' && opts.keep && (h.settings?.shellWriteGuard ?? SETTINGS.shellWriteGuard.default) !== false ? (keepWatching ??= keepWatch(opts.keep, () => ctx.cwd)) : undefined;
+          let before: string | undefined;
+          try { before = watch?.before(); } catch { /* a watch that fails must not fail the command */ }
+          let out: ToolOut;
           try {
-            return await run(args, ctx, target ?? { abs: ctx.cwd, root: ctx.cwd });
+            out = await run(args, ctx, target ?? { abs: ctx.cwd, root: ctx.cwd });
           } catch (e) {
-            return { text: `${tool.name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
+            out = { text: `${tool.name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
           }
+          let after: string | undefined;
+          try { after = watch?.after(); } catch { /* as above */ }
+          if (after) emit({ type: 'hook', event: 'keep-guard', tool: tool.name, decision: 'changed', reason: after });
+          const notes = [before, after].filter(Boolean).join('\n\n');
+          return notes ? { ...out, text: `${out.text}\n\n${notes}` } : out;
         },
       };
     } catch (e) {
@@ -1109,6 +1121,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       if (finished === 0) history = history.slice(0, mark);
       // `partial`: a call of this turn finished, so the host goes on from the history instead of sending the text again (spec D2).
       if (e instanceof Error) Object.assign(e, { partial: finished > 0 });
+      // A host that moves to a fallback model retires this engine, and what the turn's finished calls cost goes with it: the error carries it (and the baseline moves, so it is counted once).
+      if (e instanceof Error && (e as { why?: unknown }).why && !(e as { paid?: unknown }).paid && (total !== undefined ? total - base! > 0 : known > knownBase)) Object.assign(e, { paid: costFields() });
       // Spend nobody knows (a call that failed after the provider began to answer) rides on the error: a Run counts it, and a second engine
       // (a subagent) does not start as if nothing was spent. A known sum is carried by the next turn's cost, as before.
       throw carryUnknown(e, unknownAtStart);

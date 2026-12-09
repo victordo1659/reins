@@ -212,6 +212,18 @@ describe('roles: playbook steps', () => {
     await run(w, '## subagent one\nrole: review\n> Look.\n');
     expect(w.on(1).model).toBe('claude-opus-5-5');
   });
+  it('the subagent_started row names the role and the model, "role · model"; a hand-set model has no role in it (P2)', async () => {
+    const w = setup({ map: MAP });
+    await run(w, '## subagent one\nrole: review\n> Look.\n');
+    const started = () => w.store.readLog('s1').filter((r) => r.type === 'subagent_started').map((r) => r.data as { role?: string; label?: string });
+    await until(() => started().length >= 1);
+    expect(started()[0]).toMatchObject({ role: 'review' });
+    expect(started()[0]!.label).toMatch(/^review · .+/);
+    const v = setup({ map: MAP });
+    await run(v, '## subagent one\nmodel: claude-haiku-5-5\n> Look.\n');
+    await until(() => v.store.readLog('s1').some((r) => r.type === 'subagent_started'));
+    expect((v.store.readLog('s1').find((r) => r.type === 'subagent_started')!.data as { label?: string }).label).not.toContain(' · ');
+  });
   it('model: with role: on the step keeps that model', async () => {
     const w = setup({ map: MAP });
     await run(w, '## subagent one\nrole: review\nmodel: claude-haiku-5-5\n> Look.\n');

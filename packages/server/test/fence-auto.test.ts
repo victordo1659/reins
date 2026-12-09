@@ -70,6 +70,12 @@ describe('auto-approve on', () => {
     await x.stop();
   });
 
+  it('a save with `;`, a pipe, 2>&1 and a path-like word in the message runs (P2)', async () => {
+    const x = await setup(true);
+    for (const c of ['git add -A; git commit -m "Add /api/boards/:id/stats" 2>&1 | Select-Object -Last 3', 'Add-Content public/style.css ".a { x: 1 } /api/columns/ end"']) expect(await x.go(c, 'PowerShell'), c).toBe('ran');
+    await x.stop();
+  });
+
   it('a command naming another folder is still refused by the word rule', async () => {
     const x = await setup(true);
     expect(await x.go('cat ../other/x')).toMatch(/outside this task's folder/);
@@ -88,6 +94,12 @@ describe('auto-approve off', () => {
     const x = await setup(false);
     for (const c of ['make check', 'make deps', 'npm test 2>&1 | tail -30', 'npm test -- src/a.ts', 'cd src && npm test']) expect(await x.go(c), c).toBe('ran');
     expect(await x.go('make check x')).toBe(DENY_OFF.slice(2));
+    await x.stop();
+  });
+
+  it('the P0 shapes pass: `;` chains, a pipe to Select-Object or tail, 2>&1 (P2)', async () => {
+    const x = await setup(false);
+    for (const c of ['git add -A; git commit -m "x y" 2>&1 | Select-Object -Last 3', 'npm test 2>&1 | Select-Object -Last 15; git add -A; git commit -m "done"', 'git add -A && git commit -m "x" 2>&1 | tail -5']) expect(await x.go(c, 'PowerShell'), c).toBe('ran');
     await x.stop();
   });
 

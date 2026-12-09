@@ -20,7 +20,7 @@ vi.setConfig({ testTimeout: 90_000 });
 const J = (verdict: string, missing = '') => JSON.stringify({ verdict, missing });
 
 /** `answers`: what each judge call says (the last one repeats); a function runs instead and may wait. */
-function setup(answers: Array<string | (() => Promise<string>)>) {
+function setup(answers: Array<string | (() => Promise<string>)>, extra: Partial<SessionDeps> = {}) {
   const store = openStore(':memory:');
   const cwd = tmp();
   const calls: string[] = [];
@@ -59,6 +59,7 @@ function setup(answers: Array<string | (() => Promise<string>)>) {
       skills: () => [], mcpLabels: () => [], blocks: () => [],
       loaded: (kind: string) => (kind === 'goal' ? [{ manifest: PACK }] : []),
     } as unknown as SessionDeps['agentTools'],
+    ...extra,
   };
   const s = openSession(deps, store.createSession({ id: 's1', cwd, engine: 'claude-sub' }), true);
   const send = async () => { expect(s.message('go')).toEqual({ ok: true }); await s.idle(); };
@@ -78,6 +79,14 @@ describe('the goal loop with the real judge', () => {
     expect(w.judged).toHaveLength(3);
     expect(w.judged[0]).toContain('ship it');
     expect(w.rows('goal_check').map((r) => r.verdict)).toEqual(['continue', 'continue', 'done']);
+  });
+
+  it('a background job that is still running does not skip the judge (P2)', async () => {
+    const w = setup([J('done')], { background: { forChat: () => ({ list: () => [{ id: 'b1', state: 'running' }], stop: () => true }) } as unknown as SessionDeps['background'] });
+    w.s.setGoal('ship it', false);
+    await w.send();
+    expect(w.rows('goal_check').map((r) => r.verdict)).toEqual(['done']);
+    await w.s.close();
   });
 
   it('blocked ends the loop', async () => {

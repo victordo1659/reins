@@ -88,7 +88,13 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
   // included. Conservative on purpose; it misses paths built at runtime (variables, globs).
   const words = String(input?.command ?? '').split(/[\s"'`;|&<>()]+/).filter(Boolean);
   if (policy.inside) {
-    const hit = words.flatMap((w) => w.split('=')).find((w) => (/[\\/]/.test(w) || w.startsWith('~') || w === '..') && outside(w, cwd));
+    // Text with spaces inside quotes (a commit message, CSS) is one word, not a list of paths; it counts as a path only when the whole text is one.
+    // ponytail: not for a command that runs a string (`-c`, `-Command`, eval, iex), where the text is code; its words are checked one by one as before.
+    const runs = /(?:^|\s)-(?:c|lc|e|command|encodedcommand)\s|\b(?:eval|iex|invoke-expression|start-process)\b/i.test(String(input?.command ?? ''));
+    const texts: string[] = [];
+    const bare = runs ? String(input?.command ?? '') : String(input?.command ?? '').replace(/"([^"]*)"|'([^']*)'/g, (m, a, b) => { const s = (a ?? b) as string; if (!/\s/.test(s)) return m; texts.push(s); return ' '; });
+    const checked = runs ? words : [...bare.split(/[\s"'`;|&<>()]+/).filter(Boolean), ...texts];
+    const hit = checked.flatMap((w) => w.split('=')).find((w) => (/[\\/]/.test(w) || w.startsWith('~') || w === '..') && outside(w, cwd));
     if (hit) return `Blocked by Reins: this command names ${hit}, outside this task's folder, which a parallel run guards.`;
   }
   for (const w of words) {

@@ -24,6 +24,7 @@ export const command: CliCommand = {
     '    --engine <id>  the provider for this chat (default: the one in Settings)',
     '    --model <id>   the model for this chat (default: the last one used here)',
     '    --effort <level>  the reasoning level for this chat',
+    '    --prompt-file <path>  read the prompt from a file instead of the command line',
     '    --goal [text]  a goal the AI works toward until a judge says done (no text: the prompt is the goal)',
     '    --auto     turns auto-approve on for every chat until you turn it off (not with --yes)',
     '    --no-review  skip the review for skills and memory after the answer',
@@ -35,7 +36,20 @@ export const command: CliCommand = {
   async run(c) {
     // `--goal "<text>" "<prompt>"` sets the goal; `--goal` alone (last, or the only words are its value) makes the prompt the goal
     const goalFlag = typeof c.flags.goal === 'string' ? c.flags.goal.trim() : undefined;
-    const prompt = c.pos.join(' ').trim() || goalFlag || '';
+    // `--prompt-file <path>`: the words come from a file, so they are not in this process's command line (a `pkill -f` by the AI would find them there).
+    const promptFile = typeof c.flags['prompt-file'] === 'string' ? c.flags['prompt-file'] : undefined;
+    let fromFile = '';
+    if (promptFile !== undefined) {
+      if (c.pos.length) {
+        c.err('--prompt-file and words on the command line cannot go together. Pick one.');
+        return 1;
+      }
+      try { fromFile = fs.readFileSync(path.resolve(c.cwd, promptFile), 'utf8').trim(); } catch {
+        c.err(`--prompt-file ${promptFile}: Reins cannot read that file.`);
+        return 1;
+      }
+    }
+    const prompt = c.pos.join(' ').trim() || fromFile || goalFlag || '';
     if (!prompt) return c.usage();
     const goal = goalFlag === undefined ? undefined : goalFlag || prompt;
     // Every file is read before anything starts: a missing one stops the job here.

@@ -87,6 +87,21 @@ describe('the engine final error', () => {
     expect(r.fake.requests).toHaveLength(4);
   });
 
+  it('the error of a turn that spent before it failed carries that spend once (P2)', async () => {
+    const r = await make();
+    const frame = 'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n';
+    r.push(READ, stream(frame), stream(frame), stream(frame), stream(frame));
+    const s = await r.open({ cwd: tmp() });
+    const e = (await caught(s.turn('go')))!;
+    const paid = e.paid as { cost?: number; unknownCost?: boolean };
+    expect(e.partial).toBe(true);
+    expect(paid.cost).toBeGreaterThan(0); // the finished Read call; the dropped one is unknown
+    expect(paid.unknownCost).toBe(true);
+    // the same engine goes on: the next turn does not charge the Read call again
+    r.push({ text: 'done' });
+    expect((await s.turn('go on')).cost ?? 0).toBeLessThanOrEqual(paid.cost!);
+  });
+
   it('an in-stream rate_limit_error is a 429 and keeps its reset field', async () => {
     const r = await make();
     const frame = 'event: error\ndata: {"type":"error","error":{"type":"rate_limit_error","message":"slow","retry_after":3600}}\n\n';

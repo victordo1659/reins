@@ -25,6 +25,7 @@ function splitChain(command: string): Chain | null {
     const ch = command[i]!;
     if (q) { if (ch === q) q = ''; cur += ch; continue; }
     if (ch === '"' || ch === "'") { q = ch; cur += ch; continue; }
+    if (ch === '&' && command[i - 1] === '>') { cur += ch; continue; } // `2>&1` is one word, not a separator
     if (/[;|&\r\n]/.test(ch)) {
       let s = ch;
       while (i + 1 < command.length && /[;|&\r\n]/.test(command[i + 1]!)) s += command[++i];
@@ -75,13 +76,22 @@ function saveOne(w: string[]): boolean {
   return true;
 }
 
-/** `git add` and `git commit` that only save the work, alone or as an `&&` chain of them. `$` and backticks are refused anywhere (they expand inside double quotes), so are `;`, `|`, `>`, `<` outside the message. */
-export function gitSaveOk(command: string): boolean {
+const PIPE_END = /^\s*(?:Select-Object -(?:First|Last) \d+|(?:tail|head) -\d+)\s*$/;
+const savePart = (p: string): boolean => { const w = words(p.replace(/\s2>&1\s*$/, '')); return w !== null && w[0] === 'git' && saveOne(w); };
+
+/** `git add` and `git commit` that only save the work, as a chain of them joined by `&&` or `;`, each part with a trailing `2>&1`, the chain with a trailing pipe to Select-Object, tail or head.
+ * `other`: a check for a part that is not git (the run's test commands). `$` and backticks are refused anywhere (they expand inside double quotes), so are any other `|`, `&`, `>`, `<` outside the message. */
+export function gitSaveOk(command: string, other?: (part: string) => boolean): boolean {
   try {
     if (typeof command !== 'string' || /[$`]|\\["']|''|""/.test(command)) return false;
     const c = splitChain(command.trim());
-    if (!c || c.seps.some((s) => s !== '&&')) return false;
-    return c.parts.every((p) => { const w = words(p); return w !== null && w[0] === 'git' && saveOne(w); });
+    if (!c) return false;
+    return c.parts.every((p, i) => {
+      const sep = i === 0 ? '' : c.seps[i - 1]!;
+      if (sep === '|') return PIPE_END.test(p);
+      if (sep !== '' && sep !== '&&' && sep !== ';') return false;
+      return savePart(p) || (other !== undefined && other(p.trim()));
+    });
   } catch {
     return false;
   }
@@ -93,7 +103,7 @@ export function gitSafe(command: string, cwd: string, home: string): boolean {
   try {
     const c = splitChain(command);
     if (!c) return !/\bgit\b/i.test(command);
-    return c.parts.every((p) => !GIT_PROGRAM.test(p) || gitSaveOk(p) || shellOk(p.trim(), cwd, home));
+    return c.parts.every((p) => !GIT_PROGRAM.test(p) || savePart(p) || shellOk(p.trim(), cwd, home));
   } catch {
     return false;
   }
@@ -119,7 +129,7 @@ type Rule = (input: Record<string, unknown>, cwd: string, home: string, extra?: 
 const yes = (b: boolean) => (b ? 'y' : undefined);
 const filePath = (key: string): Rule => (i, cwd, home) => yes(inside(i[key], cwd, home));
 const optPath: Rule = (i, cwd, home) => yes(i.path === undefined || inside(i.path, cwd, home));
-const shell: Rule = (i, cwd, home, extra) => yes(typeof i.command === 'string' && (shellOk(i.command, cwd, home, extra) || gitSaveOk(i.command)));
+const shell: Rule = (i, cwd, home, extra) => yes(typeof i.command === 'string' && (shellOk(i.command, cwd, home, extra) || gitSaveOk(i.command, (p) => shellOk(p, cwd, home, extra))));
 
 const RULES: Record<string, Rule> = {
   Read: filePath('file_path'),

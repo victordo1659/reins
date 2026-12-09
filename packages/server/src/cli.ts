@@ -16,10 +16,11 @@ function parseArgs(argv: string[], booleans: string[], listed: string[]) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === '--') { pos.push(...argv.slice(i + 1)); break; }   // a lone `--` ends the flags: the rest is the prompt
+    const value = () => (argv[i + 1] === '--' ? '' : argv[++i] ?? '');   // `--` is never a flag's value: it ends the flags
     if (!a.startsWith('--')) pos.push(a);
     else if (booleans.includes(a.slice(2))) flags[a.slice(2)] = true;
-    else if (listed.includes(a.slice(2))) (lists[a.slice(2)] ??= []).push(argv[++i] ?? '');
-    else flags[a.slice(2)] = argv[++i] ?? '';
+    else if (listed.includes(a.slice(2))) (lists[a.slice(2)] ??= []).push(value());
+    else flags[a.slice(2)] = value();
   }
   return { pos, flags, lists };
 }

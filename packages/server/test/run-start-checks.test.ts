@@ -498,6 +498,26 @@ describe('reins run --provider / --model / --resume', () => {
     expect(r.out).not.toContain(origin(w.p.url));
   });
 
+  it('a subagent step with `role:` runs on the role\'s model when the map has one, and a `model:` still wins (W34 P2)', async () => {
+    const db = openStore(path.join(w.dir, 'reins.db'));
+    db.putSetting('roles.map', { build: { provider: 'other', model: 'om' } });
+    db.close();
+    try {
+      const r = await viaCli(['run', put(FRONT() + '## subagent worker\nrole: build\n> Build.\n'), '--provider', 'p']);
+      expect(r.out).toContain('subagent worker started on build · om');
+      expect(r.out).toContain(origin(w.q.url));
+      const pinned = await viaCli(['run', put(FRONT() + '## subagent worker\nrole: build\nmodel: p:m\n> Build.\n'), '--provider', 'p']);
+      expect(pinned.out).toContain('subagent worker started on m');
+      expect(pinned.out).not.toContain('build · ');
+      const none = await viaCli(['run', put(FRONT() + '## subagent worker\nrole: review\n> Look.\n'), '--provider', 'p']);   // no model for this role: the CLI's
+      expect(none.out).toContain("subagent worker started on the CLI's model");
+    } finally {
+      const clear = openStore(path.join(w.dir, 'reins.db'));
+      clear.putSetting('roles.map', {});
+      clear.close();
+    }
+  });
+
   describe('--resume', () => {
     function seed(engine: string) {
       const file = put(PHASE);

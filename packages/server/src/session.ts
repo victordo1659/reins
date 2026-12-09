@@ -549,12 +549,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     retiring = Promise.all([retiring, closing]);
   }
 
-  function markDead(why: string) {
+  function markDead(why: string, quiet = false) {
     const s = live;
     if (!s) return;
     live = undefined;
     // A kill after a Stop arrives as the engine's own calm sentence ("Stopped. ..."); any other end of the session names its cause.
-    log('note', { text: `${why.startsWith('Stopped.') ? why : `The AI's session ended (${why}).`} Your next message starts it again.` });
+    // `quiet`: a fallback model takes the chat on at once, and its note says so; "your next message starts it again" would be wrong.
+    if (!quiet) log('note', { text: `${why.startsWith('Stopped.') ? why : `The AI's session ended (${why}).`} Your next message starts it again.` });
     retire(s);
   }
 
@@ -699,7 +700,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (run) return undefined;
     const goal = goalOf();
     if (!goal) return undefined;
-    if (deps.background?.forChat(id).list().some((b) => b.state === 'running')) return undefined;   // its wake starts the next turn
+    // A live background item does not skip the judge: a job that never ends (a runaway loop) would keep the goal run open with no check. The wake of
+    // a job that does end starts its own turn, which is judged too; the rounds and the stall rule bound the checks.
     const rounds = readSetting(store, 'goal.rounds');
     if (rounds > 0 && goalRound >= rounds) return undefined;
     const pack = goalPack();
@@ -971,7 +973,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (!fenceOn()) return q;
     const words = (deps.parallel?.approve?.(id) === 'fence' ? DENY_OFF : DENY_CHAT).slice(2);   // 'n <words>'
     if (autoOn()) return { ...q, shellCheck: (c: string) => (gitSafe(c, cwd, dir) ? undefined : DENY_BRANCH.slice(2)) };
-    return { ...q, shellCheck: (c: string) => (shellOk(c, cwd, dir, fenceExtra()) || gitSaveOk(c) ? undefined : words) };
+    return { ...q, shellCheck: (c: string) => (shellOk(c, cwd, dir, fenceExtra()) || gitSaveOk(c, (p) => shellOk(p, cwd, dir, fenceExtra())) ? undefined : words) };
   };
   /** Refuses a new model call once the parallel run's cap is reached (not in `call()`: a refusal after a compaction would drop its cost from the turn's sum). */
   const capCheck = (): Promise<void> | undefined => {
@@ -1115,7 +1117,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       events: s.events,
       close: () => s.close(),
     };
-    return { session, ...(model ? { model, label: describe(provider, model, undefined).label } : {}), ...(byRole ? { role: roleId! } : {}), ...(live ? { cap: 'live' as const } : {}) };
+    // The label is what the row and the chip show: with a role it reads "role · model".
+    return { session, ...(model ? { model, label: `${byRole ? `${roleId} · ` : ''}${describe(provider, model, undefined).label}` } : {}), ...(byRole ? { role: roleId! } : {}), ...(live ? { cap: 'live' as const } : {}) };
   }
 
   /** One engine call (a reply or a compaction): the process, the cost total, the unknown-cost note, a failed switch. */
@@ -1135,7 +1138,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // The engine wrote something a reopen reads (a call that failed after the provider began to answer may have been paid): the session keeps
       // the id, so the next message opens that conversation and consults its spend, never a fresh one.
       if (s.holdsSpend?.() && !store.getSession(id)!.engineSessionId) store.updateSession(id, { engineSessionId: s.sessionId });
-      markDead(msg(e));
+      markDead(msg(e), !!fallbackWhy(e) && readSetting(store, 'fallback.models').length > 0);
       if (e instanceof ProviderChanged) dropEngine(); // its manifest is old: the next reply makes a new engine from the installed one
       undoSwitch(msg(e));
       throw e;
@@ -1332,7 +1335,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (picked) {
           if (paid) {
             if (run) spent = spent ? addPaid(spent, paid) : paid;
-            else if (paid.cost !== undefined || paid.unknownCost) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
+            else if (paid.cost !== undefined) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
             if (paid.total !== undefined) store.putEngineTotal(s.sessionId, paid.total, paid.totals);
           }
           pre = undefined;

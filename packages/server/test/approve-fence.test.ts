@@ -197,6 +197,26 @@ describe('gitSaveOk', () => {
   it.each(no)('refused: %j', (c) => expect(gitSaveOk(c)).toBe(false));
 });
 
+describe('the shapes the P0 run used (P2)', () => {
+  const run = (c: string) => fenceAnswer({ tool: 'PowerShell', input: { command: c } }, cwd, home);
+  it.each([
+    'git add -A; git commit -m "x y" 2>&1 | Select-Object -Last 3',
+    'git add -A && git commit -m "x" 2>&1 | tail -5',
+    'git status --short; git add -A; git commit -qm "x"',
+    'npm test 2>&1 | Select-Object -Last 15; git add -A; git commit -m "done"',
+    'npm test && git add -A && git commit -m "done" 2>&1 | head -3',
+    'git add src/app.js test/api.test.js; git commit -m "x" 2>&1 | Select-Object -Last 3',
+  ])('passes: %s', (c) => expect(run(c)).toBe('y'));
+  it.each([
+    'git add -A; git commit -m "x" | sh', 'git add -A; rm x', 'git commit -m "x" 2>&1 | Out-File x', 'git commit --amend -m x 2>&1', 'git add -A; git push', 'npm test | Select-Object -Last 3 | sh',
+    'git commit --no-edit', 'git commit -m "x" & rm y',
+  ])('refused: %s', (c) => expect(run(c)).toBeUndefined());
+  it('gitSafe keeps 2>&1 and a pipe on a save', () => {
+    expect(gitSafe('git add -A; git commit -m "x" 2>&1 | Select-Object -Last 3', cwd, home)).toBe(true);
+    expect(gitSafe('git commit -m "x" 2>&1 ; git stash', cwd, home)).toBe(false);
+  });
+});
+
 describe('gitSafe', () => {
   const g = (c: string) => gitSafe(c, cwd, home);
   it("refuses git that could change the main project's branches", () => {
