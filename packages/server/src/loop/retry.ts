@@ -108,6 +108,70 @@ export function retryAfterMs(header: string | undefined, now: number = Date.now(
   return Math.min(Math.max(secs, 0), MAX_RETRY_AFTER_S) * 1000;
 }
 
+/** Why a failed call may move the chat to a fallback model (spec D2): the plan's limit, a rate limit, or an overloaded server. undefined: no. */
+export type FallbackWhy = 'limit' | 'rate' | 'overloaded';
+export function fallbackWhy(err: unknown, known?: ErrorClass): FallbackWhy | undefined {
+  const given = (err as { why?: unknown } | undefined)?.why;
+  if (given === 'limit' || given === 'rate' || given === 'overloaded') return given;
+  const cls = known ?? (err as { cls?: ErrorClass } | undefined)?.cls ?? classify(err);
+  if (cls === 'limit' || cls === 'rate') return cls;
+  if (cls !== 'server') return undefined;
+  const status = (err as { status?: number }).status;
+  return status === 529 || status === 503 || /overloaded/i.test(err instanceof Error ? err.message : '') ? 'overloaded' : undefined;
+}
+
+/**
+ * When a limit resets, as milliseconds from `now`, with no cap (the plan's window can be hours): the Retry-After header (seconds or a date),
+ * else the body fields `resets_in_seconds`, `resets_at` (seconds or ISO) and `retry_after`, read off the error object or its body text.
+ */
+export function resetMsOf(err: unknown, now: number = Date.now()): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const e = err as Record<string, unknown>;
+  const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : undefined);
+  const at = (v: unknown): number | undefined => {
+    const n = num(v);
+    if (n !== undefined) return (n > 1e11 ? n : n * 1000) - now;
+    const d = typeof v === 'string' ? Date.parse(v) : NaN;
+    return Number.isFinite(d) ? d - now : undefined;
+  };
+  const after = (v: unknown): number | undefined => {
+    const t = typeof v === 'string' ? v.trim() : '';
+    const n = num(v);
+    if (n !== undefined) return n * 1000;
+    const d = Date.parse(t);
+    return t && Number.isFinite(d) ? d - now : undefined;
+  };
+  const pick = (o: Record<string, unknown>): number | undefined => {
+    const s = num(o.resets_in_seconds);
+    return s !== undefined ? s * 1000 : at(o.resets_at) ?? after(o.retry_after);
+  };
+  let ms = after(e.retryAfter) ?? pick(e);
+  if (ms === undefined && typeof e.message === 'string') {
+    const i = e.message.indexOf('{');
+    if (i >= 0) {
+      try {
+        const body = JSON.parse(e.message.slice(i)) as unknown;
+        const o = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+        const inner = o.error && typeof o.error === 'object' ? (o.error as Record<string, unknown>) : {};
+        ms = pick(o) ?? pick(inner);
+      } catch {
+        // not JSON: no reset time
+      }
+    }
+  }
+  return ms === undefined ? undefined : Math.max(ms, 0);
+}
+
+/** The reset fields of an error object from a wire, to copy onto the error it throws (`resetMsOf` reads them there). */
+export function resetFields(o: Record<string, unknown>): Record<string, number | string> {
+  const out: Record<string, number | string> = {};
+  for (const k of ['resets_in_seconds', 'resets_at', 'retry_after']) {
+    const v = o[k];
+    if (typeof v === 'number' || (typeof v === 'string' && v.length <= 100)) out[k] = v;
+  }
+  return out;
+}
+
 /** The wait before try number `attempt + 1` (attempt counts from 1): Retry-After if given, else 1, 2, 4, 8 s plus up to a quarter more. */
 export function retryDelay(attempt: number, header: string | undefined, random: () => number, now?: number): number {
   const given = retryAfterMs(header, now);

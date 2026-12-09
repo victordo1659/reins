@@ -45,6 +45,11 @@ import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, 
 import { fillTemplate } from './templates.js';
 import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } from './memory.js';
 import { parseModel } from './models.js';
+import { sharedFallback, type Fallback } from './fallback.js';
+import { fallbackWhy, resetMsOf } from './loop/retry.js';
+import { continueText, fingerprint, judgeGoal, oneLine, stalled, type GoalPack } from './goal.js';
+import { keepList } from './keep.js';
+import { filesOverlap } from './job-files.js';
 import { missingProviderWords, noKeyWords, providerStatus, resolveSubagent, runChecks, type CheckEnv } from './run-checks.js';
 import { commandsOf, hashCommands } from './trust.js';
 
@@ -87,6 +92,10 @@ export type DescribeModel = (engine: string, model: string, used: number | undef
   { listed: boolean; label: string; estimate?: number | undefined; source?: 'table' | 'catalog' };
 /** The provider's view of a reasoning level: whether its list has it, and its label. */
 export type DescribeEffort = (engine: string, id: string) => { listed: boolean; label: string };
+/** Sent in place of the user's text when the model changed in the middle of a turn (D2); the history already has what was done. */
+const CONTINUE = '[Reins, not from the user] The model changed because the last one hit a limit. Carry on from where you stopped.';
+/** What a switch may carry besides the model: its own note words, the model it fell from (null clears it), and no undo card (`pending: false`). */
+type SwitchOpts = { words?: string; fellFrom?: { provider: string; model: string; effort?: string } | null; pending?: false };
 export interface SessionDeps {
   store: Store; makeEngine: MakeEngine; dir: string; onRow?: (row: LogRow) => void; describeModel?: DescribeModel; describeEffort?: DescribeEffort;
   /** What workflow commands run with: `shellEnvFrom(...)`, worked out when each command starts; no key and no REINS_* var. None = this process's (tests). */
@@ -109,6 +118,8 @@ export interface SessionDeps {
   parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined; hold?(sessionId: string, work: () => Promise<void>, signal: AbortSignal, slot?: (words?: string) => void): Promise<void> };
   /** Agent identity (W1). `peers`: the session ids of the parallel run that holds `sessionId`, in task order, itself included; `[sessionId]` when none. None: no look, the provider id as the model, no peers. */
   agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
+  /** The fallback model's cooldowns (D2), shared by every chat of the process. None: the shared one. */
+  fallback?: Fallback;
   /** Memory (W3). None: no memory. */
   memory?: SessionMemory;
   /** W24 MCP servers: the pool's members a chat uses (the server starts the pool, keys it and syncs it with the mods). `tools` and `one` are the loader's reads (W26: no turn waits for a server); `release(cwd)` is told when a chat closes (the server stops the folder's servers only when no chat is left in it). None: no MCP tools. */
@@ -513,7 +524,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.effort ? { effort: cur.effort } : {}),
       onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
-      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
+      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
       ...hookMembers(),
@@ -624,22 +635,98 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    * The one place a model switch lands (the header and a run's model step): the stored model (and provider, when `provider` is another one),
    * its row and note, and the process retired. The conversation stays: the next reply opens the same session id on the new provider.
    */
-  function applySwitch(from: string | undefined, to: string, label: string | undefined, provider?: string) {
+  function applySwitch(from: string | undefined, to: string, label: string | undefined, provider?: string, o: SwitchOpts = {}) {
     const cur = store.getSession(id)!;
     const target = provider ?? cur.engine;
     const moving = target !== cur.engine;
     // A reasoning level the new provider does not list cannot be sent to it.
     const dropLevel = moving && !!cur.effort && !describeLevel(target, cur.effort).listed;
+    // A switch the user (or a model step) made while the chat sat on a fallback ends the way back: the row says so.
+    const fell = o.fellFrom !== undefined ? o.fellFrom : fellFromOf() ? null : undefined;
     store.updateSession(id, { model: to || null, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: null } : {}) });
-    log('settings', { model: to, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: '' } : {}) });
+    log('settings', { model: to, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: '' } : {}), ...(fell !== undefined ? { fellFrom: fell } : {}) });
     const where = moving ? ` on ${deps.providers?.facts(target)?.label ?? target}` : '';
-    log('note', { text: `Model set to ${to ? label ?? to : 'the default'}${where} from the next reply. The whole conversation goes to it as input.` }, runId);
-    const was = pendingSwitch ? pendingSwitch.from : from;
-    const wasEngine = pendingSwitch ? pendingSwitch.fromEngine : cur.engine;
-    const wasEffort = pendingSwitch ? pendingSwitch.fromEffort : cur.effort;
-    pendingSwitch = (to || undefined) === was && target === wasEngine ? undefined : { from: was, to, fromEngine: wasEngine, fromEffort: wasEffort };
+    log('note', { text: o.words ?? `Model set to ${to ? label ?? to : 'the default'}${where} from the next reply. The whole conversation goes to it as input.` }, runId);
+    if (o.pending !== false) {
+      const was = pendingSwitch ? pendingSwitch.from : from;
+      const wasEngine = pendingSwitch ? pendingSwitch.fromEngine : cur.engine;
+      const wasEffort = pendingSwitch ? pendingSwitch.fromEffort : cur.effort;
+      pendingSwitch = (to || undefined) === was && target === wasEngine ? undefined : { from: was, to, fromEngine: wasEngine, fromEffort: wasEffort };
+    }
     dropEngine();
   }
+
+  /** The model the chat had before its first fallback (D2), from the newest `settings` row that says; it survives a restart. */
+  function fellFromOf(): { provider: string; model: string; effort?: string } | undefined {
+    for (const r of store.readLog(id).reverse()) {
+      const d = r.type === 'settings' ? (r.data as { fellFrom?: unknown } | null) : null;
+      if (d && 'fellFrom' in d) return (d.fellFrom as { provider: string; model: string; effort?: string } | null) ?? undefined;
+    }
+    return undefined;
+  }
+  /** The next reply call gets one try, not the table's: it is the primary again after a switch back, and a trigger falls back again at once. The engine reads it per call. */
+  let tryOnce = false;
+  const oneTryOpt = { oneTry: () => tryOnce };
+  const fallback = deps.fallback ?? sharedFallback;
+
+  // W34 goal (D5): the newest `goal` row is the goal. What the judge reads and the stall check compares lives here, per chat.
+  const goalOf = (): string | undefined => {
+    for (const r of store.readLog(id).reverse()) if (r.type === 'goal') return (r.data as { text?: string } | null)?.text || undefined;
+    return undefined;
+  };
+  let goalCalls: string[] = [];   // `name: first 80 chars` of the tool calls since the last check
+  let goalWrites = 0;             // Write and Edit calls; the print outside git
+  let goalPrints: string[] = [];
+  let goalRound = 0;
+  let goalFails = 0;              // judge answers in a row that could not be read
+  const goalReset = () => { goalCalls = []; goalPrints = []; goalRound = 0; goalFails = 0; };
+  const goalSeen = (e: EngineEvent) => {
+    if (e.type !== 'tool_call') return;
+    if (e.tool === 'Write' || e.tool === 'Edit') goalWrites++;
+    goalCalls.push(`${e.tool}: ${JSON.stringify(e.input ?? '').slice(0, 80)}`);
+    if (goalCalls.length > 40) goalCalls.shift();
+  };
+  const goalPack = (): GoalPack | undefined => {
+    const m = (deps.agentTools?.loaded?.('goal') ?? []).map((x) => x.manifest as { order?: number } & Partial<GoalPack>).filter((x) => x && typeof x.judge === 'string' && typeof x.user === 'string' && typeof x.continue === 'string');
+    return m.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))[0] as GoalPack | undefined;
+  };
+  /** The engine's done point: the judge reads the reply and the turn goes on with its words, or ends (undefined). Never in a playbook run. */
+  const onDone = async (reply: string, signal: AbortSignal): Promise<string | undefined> => {
+    if (run) return undefined;
+    const goal = goalOf();
+    if (!goal) return undefined;
+    if (deps.background?.forChat(id).list().some((b) => b.state === 'running')) return undefined;   // its wake starts the next turn
+    const rounds = readSetting(store, 'goal.rounds');
+    if (rounds > 0 && goalRound >= rounds) return undefined;
+    const pack = goalPack();
+    if (!pack) return undefined;
+    const pause = (why: string) => { log('note', { text: `Goal paused: ${why}` }); return undefined; };
+    const calls = goalCalls;
+    goalCalls = [];
+    let res: Awaited<ReturnType<typeof judgeGoal>>;
+    try {
+      const judgeModel = readSetting(store, 'goal.judgeModel') || undefined;
+      res = await judgeGoal({ goal, reply, calls, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });
+    } catch (e) {
+      return signal.aborted ? undefined : pause(redactText(msg(e)));
+    }
+    if (signal.aborted) return undefined;
+    goalRound++;
+    if ('failed' in res) {
+      if (++goalFails >= 2) return pause("the judge's answers could not be read.");
+      res = { verdict: 'continue', missing: '' };
+    } else goalFails = 0;
+    const missing = oneLine(res.missing);
+    log('goal_check', { verdict: res.verdict, missing, round: goalRound });
+    if (res.verdict !== 'continue') return undefined;
+    goalPrints.push(await fingerprint(cwd, { writes: goalWrites }));
+    const stall = readSetting(store, 'goal.stall');
+    if (stall > 0 && stalled(goalPrints, stall)) return pause(`nothing changed in the files over the last ${stall} checks.`);
+    return continueText(pack, goal, missing);
+  };
+  let keepNow: string[] | undefined;
+  const keep = () => (keepNow ??= keepList(cwd));
+  const modelName = (m: { provider: string; model: string }) => `${m.model || 'the default model'} (${m.provider})`;
 
   const describeLevel: DescribeEffort = deps.describeEffort ?? ((_e, id) => ({ listed: false, label: id }));
 
@@ -815,6 +902,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(agentSpecs.length || pinSpecs.length ? { agentTools: [...agentSpecs, ...pinSpecs] } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
+      ...oneTryOpt,
+      onDone, keep,
       policy: () => fence(withBgGuards(run?.policy() ?? PLAIN)),
       // The first tool batch of a plain message waits for its restore point (none on a run or when the point is done); the note comes only when that wait passes 1 s.
       beforeTools: async () => {
@@ -1066,6 +1155,42 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** Compresses first when the known context is at or over autoCompressAt of the window; the reply's cost then includes the compaction's. */
   // ponytail: the window is the stream's (the usage row's); a model whose window is only in the catalog never auto-compresses; the compaction's cost is added to the reply it preceded.
   async function turnWithAutoCompress(text: string, media?: Media[]): Promise<TurnResult> {
+    beforeTurn();
+    try {
+      return await turnReply(text, media);
+    } finally {
+      tryOnce = false;
+    }
+  }
+
+  /** Before a new turn (a goal continue stays inside the turn, so never comes here): back to the model the chat fell from when its cooldown has passed, or off a model that is cooling now (D2). */
+  function beforeTurn() {
+    const list = readSetting(store, 'fallback.models');
+    const f = fellFromOf();
+    if (f && fallback.due({ provider: f.provider, model: f.model }) && !providerRefusal(f.provider)) {
+      const cur = store.getSession(id)!;
+      applySwitch(cur.model ?? undefined, f.model, undefined, f.provider, { words: fallback.backWords({ provider: f.provider, model: f.model }), fellFrom: null, pending: false });
+      if (f.effort) applyEffort(f.effort, describeLevel(f.provider, f.effort).label);
+      tryOnce = true;
+    } else if (list.length) {
+      const cur = mainLine();
+      // ponytail: another chat armed this, so the reason is not known here; it reads as a usage limit.
+      if (fallback.cooling(cur.provider, cur.modelId)) moveOn(cur, 'limit', undefined, list);
+    }
+  }
+
+  /** Moves the chat to the next fallback entry. The first move also logs `fellFrom`: the user's model, provider and level. undefined when nothing was picked. */
+  function moveOn(cur: { provider: string; modelId: string }, why: 'limit' | 'rate' | 'overloaded', resetMs: number | undefined, list: string[]) {
+    const was = fellFromOf();
+    const row = store.getSession(id)!;
+    const picked = fallback.pick({ provider: cur.provider, model: cur.modelId }, why, resetMs, !was, list, (p) => !providerRefusal(p));
+    if (!picked) return undefined;
+    const fellFrom = was ?? { provider: row.engine, model: row.model ?? '', ...(row.effort ? { effort: row.effort } : {}) };
+    applySwitch(row.model ?? undefined, picked.model, undefined, picked.provider, { words: picked.words, fellFrom, pending: false });
+    return picked;
+  }
+
+  async function turnReply(text: string, media?: Media[]): Promise<TurnResult> {
     const held = capCheck();
     if (held) await held;   // awaited only when it asked: `await undefined` would give a Stop a turn to land before the engine's opening is marked
     const s = await ensureEngine(); // the check needs s.compact
@@ -1156,24 +1281,55 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // The reply is judged with the room that is really left: the compaction's cost is a debit until the Run has it.
     debit = pre?.cost ?? 0;
     let res: TurnResult;
+    let spent: Paid | undefined;   // what failed calls of this turn paid, when a fallback model went on
+    const tried: string[] = [];
+    let first: unknown;
+    for (let again = false; ; again = true) {
     try {
-      res = await call((x) => (media?.length ? x.turn(sent, media) : x.turn(sent)));
+      res = await call((x) => (media?.length && !again ? x.turn(sent, media) : x.turn(sent)));
+      if (spent && run) res = { ...res, ...addPaid(spent, paidOf(res)) };
+      break;
     } catch (e) {
       debit = 0;
+      first ??= e;
+      const why = fallbackWhy(e);
+      const list = why ? readSetting(store, 'fallback.models') : [];
+      if (why && list.length) {
+        const cur = mainLine();
+        tried.push(`${modelName({ provider: cur.provider, model: cur.modelId })} (${why})`);
+        // The failed call's spend is logged here, once; the call after it logs only its own.
+        const carried = (e as { paid?: Paid } | null)?.paid;
+        const paid = pre ? addPaid(paidOf(pre), carried) : carried;
+        const picked = moveOn(cur, why, (e as { resetMs?: number }).resetMs ?? resetMsOf(e), list);
+        if (picked) {
+          if (paid) {
+            if (run) spent = spent ? addPaid(spent, paid) : paid;
+            else if (paid.cost !== undefined || paid.unknownCost) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
+            if (paid.total !== undefined) store.putEngineTotal(s.sessionId, paid.total, paid.totals);
+          }
+          pre = undefined;
+          if ((e as { partial?: boolean }).partial) sent = CONTINUE;
+          continue;
+        }
+        // Every entry failed (or none could be used after the first): the first error's words, and what was tried.
+        if (tried.length > 1 && first instanceof Error) first.message = `${first.message} Fallbacks tried: ${tried.join(', ')}.`;
+      }
       // What was spent before the reply failed: the compaction before it (when there was one) and what the engine's own error carries (a paid
       // summary that came back empty, a call whose cost nobody knows).
       const carried = (e as { paid?: Paid } | null)?.paid;
-      const paid = pre ? addPaid(paidOf(pre), carried) : carried;
+      const own = pre ? addPaid(paidOf(pre), carried) : carried;
+      const paid = spent && own ? addPaid(spent, own) : spent ?? own;
       if (paid) {
         // In a run the cost goes to the run with the error (core counts what a rejected turn paid); in plain chat there is no run, and its own row says it.
         if (run) {
-          try { Object.assign(e as object, { paid }); } catch { /* an error that cannot carry it: the row below is all there is */ }
+          try { Object.assign((tried.length > 1 ? first : e) as object, { paid }); } catch { /* an error that cannot carry it: the row below is all there is */ }
         } else if (paid.cost !== undefined || paid.unknownCost) {
           log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
         }
         if (paid.total !== undefined) store.putEngineTotal(s.sessionId, paid.total, paid.totals);
       }
-      throw e;
+      throw tried.length > 1 ? first : e;
+    }
     }
     debit = 0;
     if (notSent && pre) return handOver(s, pre, res);
@@ -1671,6 +1827,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** by marks a message Reins wrote itself (a fix request, a planner brief): it is not the user's own words. */
+  /** `/goal`: the text is the chat's goal from now on ('' clears it). Idle and `send`: it is also sent as the user's message. */
+  function setGoal(text: string, send = true): Ack {
+    if (closingP) return closingAck();
+    log('goal', { text });
+    goalReset();
+    return send && text && !busy ? message(text) : OK;
+  }
+
   function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = [], media: Media[] = []): Ack {
     return withTurn(() => {
       if (tags.length && media.length) return bad('Attachments cannot go with tags. Send them in a message of their own.');
@@ -1835,7 +1999,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    * The model: the caller's, else for `native` the provider's `nativeSearch.model`, else `fetch.askModel`, else the provider's `small`, else the chat's own.
    * It runs inside a tool call, so its cost is a debit of the open turn, like a helper's.
    */
-  async function askQuiet(o: { prompt: string; model?: string; native?: 'search' }, signal: AbortSignal) {
+  async function askQuiet(o: { prompt: string; model?: string; native?: 'search'; effort?: string; instructions?: false }, signal: AbortSignal) {
     const cap = chatCap();
     const left = chatLeft();
     if (cap > 0) {
@@ -1847,11 +2011,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cur = store.getSession(id)!;
     const man = deps.agentTools?.loaded?.('provider').find((m) => m.id === cur.engine)?.manifest as { small?: string; nativeSearch?: { model?: string } } | undefined;
     const want = o.model ?? (o.native ? man?.nativeSearch?.model : undefined) ?? (readSetting(store, 'fetch.askModel') || undefined) ?? man?.small;
-    const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}) };
+    const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want, ...(o.effort ? { reasoning: o.effort } : {}) }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}), ...(o.effort ? { effort: o.effort } : {}) };
     if ('error' in r) throw new Error(r.error);
     await allowProvider(r.provider);
-    const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });
-    const opts: OpenOptions & { native?: 'search' } = { cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), ...(o.native ? { native: o.native } : {}) };
+    const effort = 'effort' in r ? r.effort : undefined;
+    const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });
+    const opts: OpenOptions & { native?: 'search' } = { cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), ...(o.native ? { native: o.native } : {}), ...(o.instructions === false ? { instructions: false as const } : {}) };
     const s = await e.open(opts);
     const stop = () => { void s.interrupt().catch(() => {}); };
     signal.addEventListener('abort', stop, { once: true });
@@ -2238,6 +2403,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const checked = checkTasks(a.tasks, { repo: cwd, cwd }, HELPERS_LIMITS);
     if ('refused' in checked) return checked.refused;
     const { tasks } = checked;
+    for (const t of tasks) {
+      const mine = t.files.flatMap(forms);
+      const held = [...bgFiles.values()].flat().find(([g]) => filesOverlap(mine, [g]));
+      if (held) return `Not started: ${t.files.join(', ')} belong to background helper ${held[1]} until it ends.`;
+    }
     const share = left === undefined ? undefined : left / tasks.length;
     const background = a.background === true;
     if (background && !deps.background) return 'Not started: background work is not available here. Call again without background, or do the job in this chat.';
@@ -2259,7 +2429,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       let text: string;
       let paid: { cost?: number; unknownCost?: boolean } = {};
       try {
-        child = await openSubagent({ step, title: t.name, policy: () => policy, ...(share !== undefined ? { usdRoom: () => share } : {}) });
+        // A foreground helper obeys the sets that run in the background; a background set's own files are its own.
+        child = await openSubagent({ step, title: t.name, policy: () => (background ? policy : withBgGuards(policy)), ...(share !== undefined ? { usdRoom: () => share } : {}) });
         kids.add(child);
         if (stopped) throw new Error('The helpers were stopped before this one started.');
         log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started.` }, rid);
@@ -2505,7 +2676,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     status: () => status,
     /** The questions open now (what the CLI's status and the chat view show). */
     open: () => [...pending.values()].map(({ q }) => ({ id: q.id, kind: q.kind, prompt: q.prompt, ...(q.plain !== undefined ? { plain: q.plain } : {}) })),
-    message, card, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
+    message, setGoal, card, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
     /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
     question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),
     /** Spec 9.4: `ok`, `missing` or `gone`, with the words, for the state the UI reads. */

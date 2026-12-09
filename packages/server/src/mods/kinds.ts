@@ -554,6 +554,8 @@ function dataProblems(raw: Record<string, unknown>, id: string): Problem[] {
 function shareProblems(raw: Record<string, unknown>, id: string): Problem[] {
   const bad = (msg: string): Problem[] => [`\`${id}\`: ${msg}`];
   if (raw.tracks !== undefined && typeof raw.tracks !== 'boolean') return bad('`tracks` must be true or false.');
+  // W34: the role a step of this block uses when it names none (a role id; the models are the user's, in Settings > Roles).
+  if (raw.defaultRole !== undefined && !(typeof raw.defaultRole === 'string' && /^[a-z0-9-]{1,30}$/.test(raw.defaultRole))) return bad('`defaultRole` must be a role id: 1 to 30 characters, a to z, 0 to 9 and dash.');
   const r = raw.reads;
   if (r === undefined) return [];
   const name = (v: unknown) => typeof v === 'string' && NAME.test(v);
@@ -988,6 +990,64 @@ registerKind({
       else if (!Array.isArray(list) || list.length < 1 || list.length > 30 || !list.every((w) => oneLine(w, 80))) bad(`\`phrases.${state}\` must be a list of 1 to 30 one-line phrases of at most 80 characters.`);
     }
     if (raw.everyMs !== undefined && !(typeof raw.everyMs === 'number' && Number.isFinite(raw.everyMs) && raw.everyMs >= 1000 && raw.everyMs <= 60000)) bad('`everyMs` must be a number from 1000 to 60000.');
+    return out;
+  },
+});
+
+// W34: the judge's words for /goal (spec D5). Data only; each text may hold only these holes.
+const GOAL_TEXTS = ['judge', 'user', 'continue'];
+const GOAL_HOLES = ['goal', 'reply', 'calls', 'missing'];
+registerKind({
+  id: 'goal',
+  label: 'Goal words', glyph: 'M12 3v18M12 5l7 3-7 3M5 21h14',
+  activate: record,
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a goal');
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    for (const k of GOAL_TEXTS) {
+      const t = raw[k];
+      if (typeof t !== 'string' || t.trim() === '' || t.length > 4000) bad(`\`${k}\` must be text of 1 to 4,000 characters.`);
+      else if (hasHiddenChars(t.replaceAll('\n', ''))) bad(`\`${k}\` holds a control, direction-changing or zero-width character; only a line break is allowed.`);
+      else {
+        const hole = badHole(t, GOAL_HOLES);
+        if (hole !== undefined) bad(`\`${k}\` holds {${plain(hole)}}; only ${GOAL_HOLES.map((h) => `{${h}}`).join(', ')} are filled.`);
+      }
+    }
+    return out;
+  },
+});
+
+// W34: roles name kinds of work, never models (spec D8). The models are set by hand in Settings > Roles.
+export const ROLE_USES = ['chat', 'jobs', 'helpers', 'parallel', 'planner', 'goal', 'ask', 'bgreview'];
+const ROLE_MODEL_WORDS = 'A roles mod names roles, not models; set the models in Settings > Roles.';
+registerKind({
+  id: 'roles',
+  label: 'Roles', glyph: 'M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM5 20a7 7 0 0 1 14 0',
+  activate: record,
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a roles');
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    if (raw.model !== undefined) bad(ROLE_MODEL_WORDS);
+    const list = raw.roles;
+    if (!Array.isArray(list) || list.length < 1 || list.length > 30) {
+      bad('`roles` must be a list of 1 to 30 roles.');
+      return out;
+    }
+    const seen = new Set<string>();
+    list.forEach((r, i) => {
+      if (!isObj(r)) return bad(`\`roles[${i}]\` must be an object.`);
+      if (r.model !== undefined) return bad(ROLE_MODEL_WORDS);
+      const odd = entryKeys(r, ['id', 'label', 'for', 'default']);
+      if (odd !== undefined) return bad(`\`roles[${i}]\` has \`${plain(odd)}\`, which a role does not take. It takes id, label, for and default.`);
+      if (typeof r.id !== 'string' || !/^[a-z0-9-]{1,30}$/.test(r.id)) return bad(`\`roles[${i}].id\` must be 1 to 30 characters: a to z, 0 to 9 and dash.`);
+      if (seen.has(r.id)) return bad(`\`roles\` lists \`${r.id}\` twice.`);
+      seen.add(r.id);
+      if (!oneLine(r.label, 80)) bad(`\`roles[${i}].label\` must be one line of at most 80 characters.`);
+      if (!oneLine(r.for, 200)) bad(`\`roles[${i}].for\` must be one line of at most 200 characters.`);
+      if (r.default !== undefined && !(Array.isArray(r.default) && r.default.length <= ROLE_USES.length && r.default.every((u) => typeof u === 'string' && ROLE_USES.includes(u)))) {
+        bad(`\`roles[${i}].default\` must be a list of uses: ${ROLE_USES.join(', ')}.`);
+      }
+    });
     return out;
   },
 });

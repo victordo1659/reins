@@ -1,0 +1,6 @@
+# NOT SEEN LIVE in a log on this disk (the W27 logs kept only a summary, "usage_limit_reached, 300 minute window").
+# Shape from the Codex backend as the W27 notes and Codex's source describe it: 18000 s is the 300 minute Plus window. Keys removed.
+HTTP/1.1 429 Too Many Requests
+content-type: application/json
+
+{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_at":1796828400,"resets_in_seconds":18000}}

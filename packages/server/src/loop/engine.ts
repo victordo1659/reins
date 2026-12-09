@@ -18,7 +18,7 @@ import { callCost, priceOf, USD_EPSILON } from './cost.js';
 import { forWire } from './media.js';
 import { callsOf, flattenRounds, INTERRUPTED, pairUp, resultBlock, type Call } from './pairs.js';
 import { confine, type FsLike } from './paths.js';
-import { bodyOf, classify, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
+import { bodyOf, classify, fallbackWhy, resetMsOf, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
 import { openConversation, type StoreFs } from './store.js';
 import { readInstructions, systemPrompt } from './system.js';
 import { loneFile } from './shell-guard.js';
@@ -150,6 +150,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   // Shas that went out in a call that worked, and shas a provider refused (notes from then on). In memory only: a reopened chat tries the refused media once more.
   const took = new Set<string>();
   const refused = new Set<string>();
+  // Calls a guard has already refused once (the keep guard: the same call again runs). One set per engine, handed to every tool's `refuse`.
+  const warned = new Set<string>();
   // What this chat has read (Write and Edit refuse an unread existing file). In memory only: a resumed chat starts empty, so its first Write or Edit of an old file needs one Read.
   const reads = new Map<string, number>();
   // The Reins agent tools the host answers (onAgentTool); a loop tool of the same name wins. None when tools are off or the host cannot answer.
@@ -297,6 +299,13 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
 
   /** What a failed call says (spec 4.9 table). */
   const finalError = (cls: ErrorClass, e: unknown): Error => {
+    const status = (e as { status?: number } | undefined)?.status;
+    const resetMs = resetMsOf(e);
+    const why = fallbackWhy(e, cls);
+    // The words stay as they are; the host reads the rest (spec D2). `partial` is added by the turn's catch.
+    return Object.assign(finalWords(cls, e), { cls, ...(status !== undefined ? { status } : {}), ...(resetMs !== undefined ? { resetMs } : {}), ...(why ? { why } : {}) });
+  };
+  const finalWords = (cls: ErrorClass, e: unknown): Error => {
     const err = e instanceof Error ? e : new Error(String(e));
     const status = (e as { status?: number }).status;
     let what = '';
@@ -567,7 +576,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       const wrong = checkInput(tool, entry.input);
       if (wrong) return plain(wrong);
       const args = entry.input as Record<string, unknown>;
-      const refused = tool.refuse?.(args, { home: ctx.home, cwd: ctx.cwd, platform, shellGuard: h.settings?.shellWriteGuard ?? SETTINGS.shellWriteGuard.default });
+      const refused = tool.refuse?.(args, { home: ctx.home, cwd: ctx.cwd, platform, shellGuard: h.settings?.shellWriteGuard ?? SETTINGS.shellWriteGuard.default, ...(opts.keep ? { keep: opts.keep } : {}), warned });
       if (refused) return plain(refused, true);
       let target: Target | undefined;
       let inside = true;
@@ -710,7 +719,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       nonce,
       workRules: opts.workRules,
       guidance: [opts.guidance ?? '', backend.guidance ?? ''],
-      instructions: readInstructions({ cwd, home: h.home, platform, fs: deps.fs, redact: red, redactAll: redAll, names: p.instructions }),
+      instructions: opts.instructions === false ? [] : readInstructions({ cwd, home: h.home, platform, fs: deps.fs, redact: red, redactAll: redAll, names: p.instructions }),
       skills: opts.skills,
       memory: opts.memory,
     });
@@ -851,8 +860,23 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
               closing = [];
             }
           }
-          if (!closing.length || signal.aborted) return finish(said);
-          const more: Msg = { role: 'user', blocks: closing.map((t): Block => ({ type: 'text', text: t })) };
+          if (signal.aborted) return finish(said);
+          // The host may go on once the closing notes are done (the goal judge): a string is a user message, a throw is none.
+          let pushed = closing;
+          if (!closing.length && opts.onDone) {
+            try {
+              const more = await opts.onDone(said, signal);
+              if (typeof more === 'string' && more !== '' && !signal.aborted) {
+                pushed = [more];
+                // A goal turn may run for hours: one more compaction is allowed for each round.
+                shrunk = false;
+              }
+            } catch {
+              pushed = [];
+            }
+          }
+          if (!pushed.length) return finish(said);
+          const more: Msg = { role: 'user', blocks: pushed.map((t): Block => ({ type: 'text', text: t })) };
           history.push(more);
           save(() => convo.appendMsg(more, p.protocol));
           continue;
@@ -1083,6 +1107,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       stubUnanswered();
       // A turn that got no reply at all leaves no trace: its text is sent again by whoever retries it.
       if (finished === 0) history = history.slice(0, mark);
+      // `partial`: a call of this turn finished, so the host goes on from the history instead of sending the text again (spec D2).
+      if (e instanceof Error) Object.assign(e, { partial: finished > 0 });
       // Spend nobody knows (a call that failed after the provider began to answer) rides on the error: a Run counts it, and a second engine
       // (a subagent) does not start as if nothing was spent. A known sum is carried by the next turn's cost, as before.
       throw carryUnknown(e, unknownAtStart);

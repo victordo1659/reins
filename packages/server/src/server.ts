@@ -147,7 +147,7 @@ type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -229,6 +229,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
     if ('error' in t) return fail(/^There is no/.test(t.error) ? 404 : 400, t.error);
     return fromAck(s.template({ id: template, ...t }, task));
   },
+  goal: (s, b) => (str(b.text) && (b.send === undefined || typeof b.send === 'boolean') ? fromAck(s.setGoal(b.text, b.send !== false)) : fail(400, 'text must be a string; send true or false.')),
   card: (s, b) => {
     if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, "kind must be 'steer', 'now' or 'stop'.");
     if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');
@@ -408,15 +409,20 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const mcpServers = (): McpServer[] => mods.registry.ids('mcp-server').flatMap((id) => {
     const m = mods.registry.get<LoadedMod>('mcp-server', id);
     const raw = isObject(m?.manifest) ? m.manifest : undefined;
-    if (!m || !raw || typeof raw.command !== 'string') return [];
+    if (!m || !raw || (typeof raw.command !== 'string' && typeof raw.url !== 'string')) return [];
     return [{
-      id, label: labelOf(m, raw), command: raw.command,
+      id, label: labelOf(m, raw),
+      ...(typeof raw.command === 'string' ? { command: raw.command } : {}),
+      // The address, transport and headers as written, holes kept: the pool fills them when a connection opens.
+      ...(typeof raw.url === 'string' ? { url: raw.url } : {}),
+      ...(raw.transport === 'http' || raw.transport === 'sse' ? { transport: raw.transport } : {}),
+      ...(isObject(raw.headers) ? { headers: raw.headers as Record<string, string> } : {}),
       ...(isObject(raw.env) ? { env: raw.env as Record<string, string> } : {}),
       ...(Array.isArray(raw.keys) ? { keys: raw.keys.flatMap((k) => (isObject(k) && typeof k.env === 'string' ? [k.env] : [])) } : {}),
       ...(typeof raw.timeout === 'number' ? { timeout: raw.timeout } : {}),
       ...(Array.isArray(raw.tools) ? { tools: raw.tools.filter((t): t is string => typeof t === 'string') } : {}),
       ...triggersOf(raw),
-    }];
+    } as McpServer]; // ponytail: `McpServer` still has a required `command` and no url fields until M1b (pool.ts) adds them; the cast goes then
   });
   // The state words of a row (`ModEnv.status`): a server from the pool, a hook by its count. Any other mod has none.
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;

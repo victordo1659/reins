@@ -83,7 +83,7 @@ export interface Tool {
   /** The tool pages its own output (offset, limit), so a long result is not sent to a file. */
   pages?: true;
   /** A refusal that needs only the input (and where the Reins home, the cwd and the platform are). `shellGuard` false: the shell's write check is off. */
-  refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform; shellGuard?: boolean }): string | undefined;
+  refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform; shellGuard?: boolean; keep?: () => string[]; warned?: Set<string> }): string | undefined;
   /** Absent for a tool that cannot run. */
   run?(input: Record<string, unknown>, ctx: ToolCtx, t: Target): ToolOut | Promise<ToolOut>;
 }

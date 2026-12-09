@@ -1,0 +1,4 @@
+# NOT SEEN LIVE. Shape from Anthropic's streaming docs: an error event inside a 200 stream. No status on it.
+event: error
+data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}
+

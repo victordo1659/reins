@@ -1,0 +1,5 @@
+# NOT SEEN LIVE. Shape from Anthropic's error docs (529 overloaded_error). Keys removed.
+HTTP/1.1 529
+content-type: application/json
+
+{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"},"request_id":"req_000000000000000000000000"}

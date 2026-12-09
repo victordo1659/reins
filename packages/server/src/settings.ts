@@ -61,8 +61,30 @@ export const SETTINGS = {
       && Object.entries(v).every(([k, n]) => k !== '' && Number.isInteger(n) && (n as number) >= 1),
   },
   // Fix turns a failed task gets, then new directions from the run's planner. Whole numbers 0 to 10; both 0 is off.
-  'jobs.fixTries': { default: 2, valid: isCount },
-  'jobs.redirects': { default: 2, valid: isCount },
+  // W34: null is no limit (P2b makes it the default and reads it; until then the defaults stay 2 and 2).
+  'jobs.fixTries': { default: 2, valid: (v: unknown) => v === null || isCount(v) },
+  'jobs.redirects': { default: 2, valid: (v: unknown) => v === null || isCount(v) },
+  // W34: the same normalized fix failure this many times in a row ends a task as stalled. 0 is off.
+  'jobs.stall': { default: 3, valid: isCount },
+  // W34 fallback: an ordered list of `provider:model` (a bare model is the chat's provider); empty is no fallback.
+  'fallback.models': {
+    default: [] as string[],
+    valid: (v: unknown) => Array.isArray(v) && v.length <= 10 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 200 && noControl(s)),
+  },
+  // W34 goal: the judge's model ('' = the judge role, else the provider's small one), checks with no file change before a pause (0 = off), most rounds (0 = no cap).
+  'goal.judgeModel': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 200 && noControl(v) },
+  'goal.stall': { default: 3, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
+  'goal.rounds': { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
+  // W34 roles: a role id to the model it uses. Empty is today's behaviour everywhere.
+  'roles.map': {
+    default: {} as Record<string, { provider: string; model: string; effort?: string }>,
+    valid: (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length <= 30 && Object.entries(v).every(([k, m]) => {
+      if (!/^[a-z0-9-]{1,30}$/.test(k) || !m || typeof m !== 'object' || Array.isArray(m)) return false;
+      const o = m as Record<string, unknown>;
+      const text = (s: unknown, max: number) => typeof s === 'string' && s.length >= 1 && s.length <= max && noControl(s);
+      return Object.keys(o).every((x) => x === 'provider' || x === 'model' || x === 'effort') && text(o.provider, 80) && text(o.model, 200) && (o.effort === undefined || text(o.effort, 40));
+    }),
+  },
   // Most times a run auto-answers a paused run with resume before it answers stop. Whole number 0 to 10.
   autoResumes: { default: 3, valid: isCount },
   // Largest file (bytes) the edit-range reader opens before an agent's edit; read through editCap, which clamps it.

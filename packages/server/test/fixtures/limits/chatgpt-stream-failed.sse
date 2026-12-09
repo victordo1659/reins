@@ -1,0 +1,4 @@
+# NOT SEEN LIVE. Shape of a Responses `response.failed` event inside a 200 stream, with the reset field the wire drops today.
+event: response.failed
+data: {"type":"response.failed","response":{"id":"resp_0","status":"failed","error":{"code":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":18000}}}
+
