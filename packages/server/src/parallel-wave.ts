@@ -113,9 +113,11 @@ export function createWave(o: {
 
   /** The planner is told the task, its playbook, its diff and the output. Reads fresh after the awaits: Stop all may have come. */
   /** The seen list with this failure added, and whether the last `jobs.stall` of them are all the same. */
-  const seenWith = (f: ParallelFix | undefined, failure: string) => {
+  const seenWith = async (f: ParallelFix | undefined, failure: string, t: ParallelJobTask, d: RunDeps) => {
     const n = o.fix!.stall?.() ?? 3;
-    const seen = [...(f?.seen ?? []), normFailure(failure)].slice(-Math.max(n, 1));
+    // The failure plus the task's code (its branch tree and any file not committed yet): a fixer that changed a file is not a stall, whatever the failure says.
+    const code = await git(t.dir, ['rev-parse', `${t.branch}^{tree}`], d).then(async (tree) => `${tree}\n${await git(t.dir, ['status', '--porcelain'], d)}`, () => '');
+    const seen = [...(f?.seen ?? []), `${normFailure(failure)}\u0000${code}`].slice(-Math.max(n, 1));
     return { seen, stalled: n > 0 && seen.length >= n && seen.every((x) => x === seen[0]) };
   };
 
@@ -131,7 +133,7 @@ export function createWave(o: {
     if (!cur || cur.halted) return;
     const f = cur.fix?.[t.name];
     const redirect = (f?.redirects ?? 0) + 1;
-    const s = seenWith(f, cur.failures?.[t.name] ?? '');
+    const s = await seenWith(f, cur.failures?.[t.name] ?? '', t, d);
     if (s.stalled) { failTask(id, t.name, 'failed: stalled', d); return; }
     const p = fx.plan(run, t, fx.redact(plannerWords({ task: t.name, playbook: tail(playbook), diff: tail(diff), output: cur.failures?.[t.name] ?? '', redirect, of: lim.redirects })), f?.planner);
     if ('error' in p) { failTask(id, t.name, `failed: ${p.error}`, d); return; }
@@ -192,7 +194,7 @@ export function createWave(o: {
       if (lim.tries === 0 && lim.redirects === 0) continue;
       if (lim.tries === null || (f?.tries ?? 0) < lim.tries) return step(t.name, async () => {
         const tries = (f?.tries ?? 0) + 1;
-        const s = seenWith(f, job.failures?.[t.name] ?? '');
+        const s = await seenWith(f, job.failures?.[t.name] ?? '', t, d);
         if (s.stalled) { failTask(id, t.name, 'failed: stalled', d); return; }
         d.save({ job: { fix: { ...job.fix, [t.name]: { ...f, tries, redirects: f?.redirects ?? 0, limit: lim, state: 'fixing', seen: s.seen } }, notMerged: job.notMerged.filter((x) => x.name !== t.name) } });
         const w = fx.send(sid, fx.redact(fixWords(tries, lim.tries, job.failures?.[t.name] ?? '')));

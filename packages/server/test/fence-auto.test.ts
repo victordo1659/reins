@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkTool, type Policy, type ToolRequest } from '@reins/core';
-import { DENY_BRANCH, DENY_OFF } from '../src/approve-fence.js';
+import { DENY_BRANCH, DENY_GIT, DENY_OFF } from '../src/approve-fence.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { openStore } from '../src/store.js';
 import { testEngine } from './test-engine.js';
@@ -86,7 +86,8 @@ describe('auto-approve on', () => {
 describe('auto-approve off', () => {
   it('refuses what is off the list with the fence words', async () => {
     const x = await setup(false);
-    for (const c of ['npm install left-pad', 'npx jest', 'cat $HOME/x', 'git branch -f main']) expect(await x.go(c), c).toBe(DENY_OFF.slice(2));
+    for (const c of ['npm install left-pad', 'npx jest', 'cat $HOME/x']) expect(await x.go(c), c).toBe(DENY_OFF.slice(2));
+    expect(await x.go('git branch -f main')).toBe(DENY_GIT.slice(2)); // a refused git shape: the words say Reins saves the work, not "blocked"
     await x.stop();
   });
 
@@ -99,7 +100,7 @@ describe('auto-approve off', () => {
 
   it('the P0 shapes pass: `;` chains, a pipe to Select-Object or tail, 2>&1 (P2)', async () => {
     const x = await setup(false);
-    for (const c of ['git add -A; git commit -m "x y" 2>&1 | Select-Object -Last 3', 'npm test 2>&1 | Select-Object -Last 15; git add -A; git commit -m "done"', 'git add -A && git commit -m "x" 2>&1 | tail -5']) expect(await x.go(c, 'PowerShell'), c).toBe('ran');
+    for (const c of ['git add -A; git commit -m "x y" 2>&1 | Select-Object -Last 3', 'npm test 2>&1 | Select-Object -Last 15; git add -A; git commit -m "done"', 'git add -A && git commit -m "x" 2>&1 | tail -5', 'npm test 2>&1 | Select-String "^ℹ (pass|fail)"; git add -A; git commit -m "done"']) expect(await x.go(c, 'PowerShell'), c).toBe('ran');
     await x.stop();
   });
 
@@ -111,7 +112,8 @@ describe('auto-approve off', () => {
     expect(await x.go('git add -A && git commit -qm "x" --allow-empty')).toBe('ran');
     execSync(save + ' --allow-empty', { cwd: x.cwd });
     expect(execSync('git log --oneline', { cwd: x.cwd }).toString()).toMatch(/ x/);
-    for (const c of ['git commit --amend -qm "x"', 'git -C .. commit -qm "x"', 'git -c core.hooksPath=x commit -qm "x"', 'git commit -qm "a" ; rm x']) expect(await x.go(c), c).toBe(DENY_OFF.slice(2));
+    for (const c of ['git commit --amend -qm "x"', 'git -C .. commit -qm "x"', 'git -c core.hooksPath=x commit -qm "x"', ]) expect(await x.go(c), c).toBe(DENY_GIT.slice(2));
+    expect(await x.go('git commit -qm "a" ; rm x')).toBe(DENY_OFF.slice(2)); // the git part is a save; the refused part is rm
     await x.stop();
   });
 });

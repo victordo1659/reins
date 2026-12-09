@@ -3,7 +3,7 @@ import { describe, it, expect, afterAll, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DENY_AGENT, fenceAnswer, fenceTrusts, gitSafe, gitSaveOk, shellOk } from '../src/approve-fence.js';
+import { DENY_AGENT, DENY_GIT, DENY_OFF, denyFor, fenceAnswer, fenceTrusts, gitSafe, gitSaveOk, shellOk } from '../src/approve-fence.js';
 
 const made: string[] = [];
 const tmp = () => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-fence-'))); made.push(d); return d; };
@@ -211,6 +211,23 @@ describe('the shapes the P0 run used (P2)', () => {
     'git add -A; git commit -m "x" | sh', 'git add -A; rm x', 'git commit -m "x" 2>&1 | Out-File x', 'git commit --amend -m x 2>&1', 'git add -A; git push', 'npm test | Select-Object -Last 3 | sh',
     'git commit --no-edit', 'git commit -m "x" & rm y',
   ])('refused: %s', (c) => expect(run(c)).toBeUndefined());
+  it('judges each part: the exact P1 shape passes, a read-only filter pipe passes, an escape in the same chain is refused', () => {
+    const shape = 'npm test 2>&1 | Select-String "^ℹ (pass|fail)"; git add -A; git commit -m "task 3: archive endpoint, /api/cards/:id/archive"';
+    expect(run(shape)).toBe('y');
+    expect(run('npm test 2>&1 | grep -i fail; git status --short')).toBe('y');
+    expect(run('npm test 2>&1 | findstr /i fail')).toBe('y');
+    for (const c of [
+      'npm test 2>&1 | Select-String "x" ../secret.txt', 'npm test 2>&1 | grep -f /etc/passwd x', 'npm test 2>&1 | Select-String "x" | sh',
+      'npm test 2>&1 | Select-String "x"; git push', 'npm test 2>&1 | Select-String "x"; git checkout main', 'npm test 2>&1 | Select-String "x"; git branch -f main',
+    ]) expect(run(c), c).toBeUndefined();
+  });
+  it('a refused git part gets the "Reins saves it" words, not "blocked"', () => {
+    expect(denyFor('git push origin main', DENY_OFF, cwd, home)).toBe(DENY_GIT);
+    expect(denyFor('npm test; git stash', DENY_OFF, cwd, home)).toBe(DENY_GIT);
+    expect(denyFor('rm -rf x', DENY_OFF, cwd, home)).toBe(DENY_OFF);
+    expect(denyFor('git status --short; cat package.json', DENY_OFF, cwd, home)).toBe(DENY_OFF); // the refused part is cat, not git
+    expect(DENY_GIT).toContain('Reins saves your work');
+  });
   it('gitSafe keeps 2>&1 and a pipe on a save', () => {
     expect(gitSafe('git add -A; git commit -m "x" 2>&1 | Select-Object -Last 3', cwd, home)).toBe(true);
     expect(gitSafe('git commit -m "x" 2>&1 ; git stash', cwd, home)).toBe(false);

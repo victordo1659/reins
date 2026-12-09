@@ -75,8 +75,15 @@ async function start(reason: 'same' | 'changing', fixes: LoopTurn[], settings: R
 }
 
 describe('the fix loop stall', () => {
-  it('no limits: a coder that fails the same way every try ends failed: stalled after 3 failures, and the words have no "of"', async () => {
-    const { w, id, s } = await start('same', [writes('fix try 1', 'try.txt', 'one'), writes('fix try 2', 'try.txt', 'two'), writes('fix try 3', 'try.txt', 'three'), writes('fix try 4', 'try.txt', 'four')]);
+  it('a coder that changes files each try is never stalled, even when the failure reads the same', async () => {
+    const { w, id, s } = await start('same', [writes('fix try 1', 'try.txt', 'one'), writes('fix try 2', 'try.txt', 'two'), writes('fix try 3', 'try.txt', 'three'), { ...TURNS, on: 'fix try 4', tools: [write('bad.txt', 'ok')] }]);
+    await until(() => hasText(w, s, 'fix try 4.'), 60_000);
+    await until(() => row(w, id).job!.merged.includes('A'), 60_000);
+    expect(why(w, id)).toBeUndefined();
+  });
+
+  it('no limits: a coder that fails the same way every try with no code change ends failed: stalled after 3 failures, and the words have no "of"', async () => {
+    const { w, id, s } = await start('same', [{ ...TURNS, on: 'fix try 1' }, { ...TURNS, on: 'fix try 2' }, { ...TURNS, on: 'fix try 3' }, { ...TURNS, on: 'fix try 4' }]);
     await until(() => why(w, id) === 'failed: stalled', 60_000);
     expect(hasText(w, s, 'fix try 2.')).toBe(true);
     expect(texts(w, s).some((t) => /fix try \d+ of/.test(t))).toBe(false);

@@ -12,7 +12,14 @@ export const DENY_OFF = 'n Not allowed in a fenced parallel run: only the file t
 export const DENY_CHAT = 'n Not allowed with --yes: only the file tools inside this folder and a short list of check commands are. Carry on without it.';
 
 /** With auto-approve on, a fenced task's git is held to the safe shapes: the copy shares branches, refs and the stash with the main repo. */
-export const DENY_BRANCH = 'n Not allowed in a parallel copy: this git command could change the main project\'s branches. Reins saves and merges your work itself.';
+export const DENY_GIT = 'n Not needed: Reins saves your work in git itself when the task is done. Do not run git add or git commit; carry on and stop when your tests pass.';
+export const DENY_BRANCH = DENY_GIT;
+/** The words for a refused command: a refused git part gets the "Reins saves it" words, so the agent never reads "blocked". */
+export const denyFor = (command: string, other: string, cwd: string, home: string): string => {
+  const c = typeof command === 'string' ? splitChain(command) : null;
+  // Only a git part that is itself refused (a read-only `git status` next to a refused `cat` keeps the plain words).
+  return (c ? c.parts.some((p) => GIT_PROGRAM.test(p) && !savePart(p) && !shellOk(p.trim(), cwd, home)) : /\bgit\b/i.test(String(command))) ? DENY_GIT : other;
+};
 
 type Chain = { parts: string[]; seps: string[] };
 /** Splits at `&&`, `||`, `|`, `&`, `;` and newlines outside quotes. null: an open quote. */
@@ -77,6 +84,15 @@ function saveOne(w: string[]): boolean {
 }
 
 const PIPE_END = /^\s*(?:Select-Object -(?:First|Last) \d+|(?:tail|head) -\d+)\s*$/;
+const FILTER_FLAG = /^[-/](?:i|v|n|c|E|I|V|N|SimpleMatch|NotMatch|CaseSensitive)$/;
+/** A read-only filter at the end of a pipe: it reads the pipe, never a file (one pattern, no path), so it can only shorten the output. */
+const filterOk = (p: string): boolean => {
+  if (PIPE_END.test(p)) return true;
+  const w = words(p);
+  if (!w || !/^(?:Select-String|grep|findstr)$/i.test(w[0] ?? '')) return false;
+  const rest = w.slice(1).filter((t) => !FILTER_FLAG.test(t));
+  return rest.length === 1 && w.length - 1 - rest.length <= 3;
+};
 const savePart = (p: string): boolean => { const w = words(p.replace(/\s2>&1\s*$/, '')); return w !== null && w[0] === 'git' && saveOne(w); };
 
 /** `git add` and `git commit` that only save the work, as a chain of them joined by `&&` or `;`, each part with a trailing `2>&1`, the chain with a trailing pipe to Select-Object, tail or head.
@@ -88,7 +104,7 @@ export function gitSaveOk(command: string, other?: (part: string) => boolean): b
     if (!c) return false;
     return c.parts.every((p, i) => {
       const sep = i === 0 ? '' : c.seps[i - 1]!;
-      if (sep === '|') return PIPE_END.test(p);
+      if (sep === '|') return filterOk(p);
       if (sep !== '' && sep !== '&&' && sep !== ';') return false;
       return savePart(p) || (other !== undefined && other(p.trim()));
     });
