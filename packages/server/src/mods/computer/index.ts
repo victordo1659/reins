@@ -3,6 +3,7 @@ import type { Media } from '@reins/core';
 import type { ModApi, ToolRunCtx } from '../types.js';
 import { toScreen, type ShotMap } from './coords.js';
 import { createHelper, type Helper } from './helper.js';
+import { FRAME_MS, glidePath } from './cursor.js';
 
 const OFF = 'The computer tool works on Windows for now.';
 const FENCED = 'The computer needs auto-approve or a person to say yes; this chat runs fenced.';
@@ -21,7 +22,7 @@ interface El { index: number; name: string; type: string; invoke: boolean; value
 interface Pt { x: number; y: number }
 interface Target { hwnd: number; title: string; pid: number; pt?: Pt }
 /** Per chat: the last screenshot's map, the last elements (screen pixels), the window the card showed, and the hold. */
-interface Chat { map: ShotMap; els?: { hwnd: number; list: El[] }; shown?: { hwnd: number; title: string }; release?: () => void; timer?: ReturnType<typeof setTimeout>; poll?: ReturnType<typeof setInterval>; lock?: number }
+interface Chat { map: ShotMap; els?: { hwnd: number; list: El[] }; shown?: { hwnd: number; title: string }; release?: () => void; at?: Pt; timer?: ReturnType<typeof setTimeout>; poll?: ReturnType<typeof setInterval>; lock?: number }
 type Out = string | { text: string; media: Media[] };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -62,14 +63,15 @@ export default function activate(api: ModApi): void {
     if (!c.release) return;
     c.release();
     c.release = undefined;
-    helper?.call('overlay', { on: false }).catch(() => {}); // the border goes and the Esc watch stops
+    c.at = undefined;
+    helper?.call('hold', { on: false }).catch(() => {}); // the cursor goes and the Esc watch stops
   }
   /** Takes the computer for the chat (a second chat is refused with the words) and keeps it until 60 s after the last acting action. */
   async function holdFor(h: Helper, ctx: ToolRunCtx, c: Chat) {
     clearTimeout(c.timer);
     if (c.release) return;
     c.release = ctx.hold('computer', 'controlling the computer', () => { freeHold(c); helper?.stop(); ctx.stopChat(); });
-    await h.call('overlay', { on: true, show: ctx.setting('computer.overlay') !== false }, ctx.signal);
+    await h.call('hold', { on: true }, ctx.signal);
     // ponytail: a poll (the helper's reply lines carry ids only), so Esc between two actions waits up to this long; an Esc inside an action stops it at once
     c.poll = setInterval(() => void escCheck(h, ctx, c), ESC_POLL_MS);
     c.poll.unref?.();
@@ -85,6 +87,20 @@ export default function activate(api: ModApi): void {
     if (ctx.lastUserSeq() <= c.lock) throw new Error(ESC);
     c.lock = undefined;
   };
+  /** The agent cursor glides to a screen point (and rings it on a click) before the action lands there. A failure here never stops the action. */
+  async function cursor(h: Helper, ctx: ToolRunCtx, c: Chat, to: Pt, pulse: boolean) {
+    if (ctx.setting('computer.cursor') === false) return;
+    try {
+      const m = c.at ? undefined : await h.call('mouse', {}, ctx.signal);
+      const path = glidePath(c.at ?? { x: Number(m?.x), y: Number(m?.y) }, to);
+      for (const [i, p] of path.entries()) {
+        if (ctx.signal.aborted) return;
+        await h.call('cursor', { ...p, pulse: pulse && i === path.length - 1 }, ctx.signal);
+        if (i < path.length - 1) await sleep(FRAME_MS, ctx.signal);
+      }
+      c.at = to;
+    } catch { /* the cursor is only a picture */ }
+  }
   const arm = (c: Chat) => { c.timer = setTimeout(() => freeHold(c), HOLD_MS); c.timer.unref?.(); };
 
   const H = (ctx: ToolRunCtx): Helper => {
@@ -205,16 +221,19 @@ export default function activate(api: ModApi): void {
       switch (action) {
         case 'focus': if ((await h.call('focus', { hwnd: t.hwnd }, ctx.signal)).focused !== true) return `${note}Windows did not bring "${t.title}" to the front.`; break;
         case 'click':
+          await cursor(h, ctx, c, t.pt!, true);
           if (el?.invoke) await h.call('invoke', { hwnd: c.els!.hwnd, index: el.index }, ctx.signal);
           else await h.call('click', { ...t.pt!, button: str(input.button) || 'left', double: input.double === true }, ctx.signal);
           break;
         case 'drag': {
           const to = toScreen(c.map, pt(input.to)?.x ?? NaN, pt(input.to)?.y ?? NaN);
+          await cursor(h, ctx, c, t.pt!, true);
           await h.call('drag', { x: t.pt!.x, y: t.pt!.y, x2: to.x, y2: to.y }, ctx.signal);
+          await cursor(h, ctx, c, to, false);
           break;
         }
-        case 'move': await h.call('move', { ...t.pt! }, ctx.signal); break;
-        case 'scroll': await h.call('scroll', { ...t.pt!, dy: Number(input.dy) || 0 }, ctx.signal); break;
+        case 'move': await cursor(h, ctx, c, t.pt!, false); await h.call('move', { ...t.pt! }, ctx.signal); break;
+        case 'scroll': await cursor(h, ctx, c, t.pt!, false); await h.call('scroll', { ...t.pt!, dy: Number(input.dy) || 0 }, ctx.signal); break;
         case 'type': await h.call('type', { text: str(input.text) }, ctx.signal); break;
         default: for (const k of str(input.keys).split(/\s+/).filter(Boolean)) await h.call('keys', { keys: k }, ctx.signal);
       }

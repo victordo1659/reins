@@ -125,7 +125,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.overlay'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -1588,7 +1588,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
         chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'loader.pinned': readSetting(o.store, 'loader.pinned'),
         'desktop.tray': readSetting(o.store, 'desktop.tray'),
-        'bg.wake': readSetting(o.store, 'bg.wake'), 'browser.show': readSetting(o.store, 'browser.show'), 'browser.cdpUrl': readSetting(o.store, 'browser.cdpUrl'), 'computer.overlay': readSetting(o.store, 'computer.overlay'),
+        'bg.wake': readSetting(o.store, 'bg.wake'), 'browser.show': readSetting(o.store, 'browser.show'), 'browser.cdpUrl': readSetting(o.store, 'browser.cdpUrl'), 'computer.cursor': readSetting(o.store, 'computer.cursor'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {

@@ -42,6 +42,7 @@ public static class Native
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] i, int size);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
@@ -100,7 +101,10 @@ public static class Native
             case "elevated": { uint pid = (uint)Num(a, "pid"); bool s = SelfElevated(); bool e = Elevated(pid); return D("admin", e, "blocked", e && !s, "selfAdmin", s); }
             case "windowAt": return WindowAt((int)Num(a, "x"), (int)Num(a, "y"));
             case "mark": return Mark(a);
-            case "overlay": return Overlay(Has(a, "on") && (bool)a["on"], Has(a, "show") && (bool)a["show"]);
+            case "hold": return Hold(Has(a, "on") && (bool)a["on"]);
+            case "cursor": return Cursor((int)Num(a, "x"), (int)Num(a, "y"), Has(a, "pulse") && (bool)a["pulse"]);
+            case "cursorInfo": return CursorInfo();
+            case "mouse": { POINT p; GetCursorPos(out p); return D("x", p.X, "y", p.Y); }
             case "esc": { bool p = EscHit; EscHit = false; return D("pressed", p); }
             case "fakeEsc": if (Environment.GetEnvironmentVariable("REINS_TEST") != "1") throw new Exception("Unknown op: fakeEsc"); if (Armed) EscHit = true; return D();
             case "sample": return Sample((int)Num(a, "x"), (int)Num(a, "y"));
@@ -369,16 +373,17 @@ public static class Native
         foreach (var u in up) { Send(u); Thread.Sleep(20); }
     }
 
-    // ---- overlay and Esc (W33 C3, spec D5) ----
-    // One STA thread owns the overlay windows and the low-level keyboard hook (the hook needs its message loop). It starts on the first "overlay" op and
-    // dies with the process (background thread: the helper exits on stdin EOF, and the windows and the hook go with it).
+    // ---- Esc and the agent cursor (W33 C3 and C4, spec D5) ----
+    // One STA thread owns the cursor window and the low-level keyboard hook (the hook needs its message loop). It starts on the first "hold" or "cursor" op and
+    // dies with the process (background thread: the helper exits on stdin EOF, and the window and the hook go with it).
     // Armed: while the computer is held. An Esc the user pressed (not the injected flag, so not Reins' own sends) sets EscHit; the "esc" op reads and clears it,
     // and the input loops above stop at CheckEsc.
     delegate IntPtr HookProc(int code, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc p, IntPtr mod, uint thread);
     [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
-    [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+    [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint affinity);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int index);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
 
     static volatile bool EscHit;
@@ -386,8 +391,10 @@ public static class Native
     static Thread Ui;
     static System.Windows.Forms.Control Ctl;
     static HookProc Hook; // kept alive: the hook calls it for as long as the process lives
-    static readonly List<OverlayForm> Forms = new List<OverlayForm>();
-    public const string BannerText = "Reins is controlling your computer. Press Esc to stop.";
+    static CursorForm Cur;
+    static System.Windows.Forms.Timer CurTimer;
+    static long CurHandle;
+    const int IdleMs = 2000;
 
     static void CheckEsc() { if (Armed && EscHit) throw new Exception("The user pressed Esc."); }
 
@@ -422,33 +429,70 @@ public static class Native
         if (fail != null) { Ui = null; throw new Exception(fail); }
     }
 
-    // on: arm the Esc watch (and clear an old press); show: also the amber border and the banner on every screen. off: the windows go and the watch stops.
-    static Dictionary<string, object> Overlay(bool on, bool show)
+    // on: arm the Esc watch (and clear an old press). off: the cursor window goes and the watch stops.
+    static Dictionary<string, object> Hold(bool on)
     {
-        if (!on && Ui == null) { Armed = false; return D("windows", 0); }
+        if (!on && Ui == null) { Armed = false; return D(); }
         StartUi();
-        object banner = null;
         Ctl.Invoke(new Action(delegate ()
         {
-            foreach (var f in Forms) { f.Close(); f.Dispose(); }
-            Forms.Clear();
             Armed = on;
             if (on) EscHit = false;
-            if (!on || !show) return;
-            foreach (var s in System.Windows.Forms.Screen.AllScreens)
-            {
-                var f = new OverlayForm(s.Bounds);
-                Forms.Add(f);
-                f.Show();
-                SetLayeredWindowAttributes(f.Handle, 0, 255, 2);
-                SetWindowDisplayAffinity(f.Handle, 0x11); // WDA_EXCLUDEFROMCAPTURE: not in screenshots
-                if (banner == null) { var b = f.Banner; banner = D("x", b.X, "y", b.Y, "w", b.Width, "h", b.Height); }
-            }
+            if (!on) DropCursor();
         }));
-        return D("windows", Forms.Count, "banner", banner);
+        return D();
     }
 
-    // The colour of one screen pixel, as the screenshot sees it (the test reads the banner area with it).
+    // Runs on the UI thread.
+    static void DropCursor()
+    {
+        if (CurTimer != null) CurTimer.Stop();
+        if (Cur != null) { Cur.Close(); Cur.Dispose(); Cur = null; }
+        CurHandle = 0;
+    }
+
+    // Puts the cursor at a screen point (physical pixels, the click's own) and shows it; pulse adds the click ring. It hides after IdleMs with no call.
+    static Dictionary<string, object> Cursor(int x, int y, bool pulse)
+    {
+        StartUi();
+        Ctl.Invoke(new Action(delegate ()
+        {
+            if (Cur == null)
+            {
+                Cur = new CursorForm();
+                Cur.Show();
+                CurHandle = Cur.Handle.ToInt64();
+                SetWindowDisplayAffinity(Cur.Handle, 0x11); // WDA_EXCLUDEFROMCAPTURE: not in screenshots
+                CurTimer = new System.Windows.Forms.Timer();
+                CurTimer.Interval = 30;
+                CurTimer.Tick += delegate (object s, EventArgs e)
+                {
+                    if (Cur == null) { CurTimer.Stop(); return; }
+                    if (Environment.TickCount - Cur.LastAt > IdleMs && !Cur.Pulsing) { Cur.Hide(); CurTimer.Stop(); }
+                    else Cur.Draw();
+                };
+            }
+            else if (!Cur.Visible) Cur.Show();
+            Cur.Place(x, y, pulse);
+            CurTimer.Start();
+        }));
+        return D();
+    }
+
+    // For the test: the cursor window as Windows sees it.
+    static Dictionary<string, object> CursorInfo()
+    {
+        if (Ui == null) return D("exists", false);
+        bool vis = false; long hwnd = 0;
+        Ctl.Invoke(new Action(delegate () { if (Cur != null) { vis = Cur.Visible; hwnd = CurHandle; } }));
+        if (hwnd == 0) return D("exists", false);
+        uint aff; GetWindowDisplayAffinity(new IntPtr(hwnd), out aff);
+        long ex = GetWindowLongPtr(new IntPtr(hwnd), -20).ToInt64();
+        RECT r; GetWindowRect(new IntPtr(hwnd), out r);
+        return D("exists", IsWindow(new IntPtr(hwnd)), "visible", vis, "topmost", (ex & 0x8) != 0, "clickThrough", (ex & 0x20) != 0, "noActivate", (ex & 0x08000000) != 0, "affinity", (int)aff, "x", r.Left, "y", r.Top, "w", r.Right - r.Left, "h", r.Bottom - r.Top, "hotX", CursorForm.HX, "hotY", CursorForm.HY, "hwnd", hwnd);
+    }
+
+    // The colour of one screen pixel, as the screenshot sees it (the test reads the cursor's arrow with it).
     static Dictionary<string, object> Sample(int x, int y)
     {
         using (var b = new Bitmap(1, 1, PixelFormat.Format32bppRgb))
@@ -542,27 +586,37 @@ public static class Native
     }
 }
 
-// One overlay window per screen: click-through, top-most, never takes focus. Its shape (the Region) is a thin amber frame plus a banner at the top middle.
-public class OverlayForm : System.Windows.Forms.Form
+// The agent's cursor: one small window, click-through, top-most, never takes focus. It is drawn into a 32-bit bitmap and put on screen with
+// UpdateLayeredWindow, so the corners are clear. The arrow's tip is at (HX, HY) of the window, the click ring grows around that point.
+public class CursorForm : System.Windows.Forms.Form
 {
-    public Rectangle Banner;
-    static readonly Color Amber = Color.FromArgb(255, 255, 160, 0);
+    public const int W = 120, H = 90, HX = 40, HY = 40, PulseMs = 280;
+    public int LastAt;
+    int px, py, pulseAt;
+    static readonly Color Tan = Color.FromArgb(255, 0xD3, 0x9A, 0x5A);
+    static readonly Color Ink = Color.FromArgb(255, 0x2B, 0x21, 0x18);
 
-    public OverlayForm(Rectangle screen)
+    [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct SZ { public int W, H; }
+    [StructLayout(LayoutKind.Sequential)] struct BLEND { public byte Op, Flags, Alpha, Format; }
+    [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr dst, ref PT pos, ref SZ size, IntPtr src, ref PT from, int key, ref BLEND b, int flags);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+
+    public CursorForm()
     {
         FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = System.Windows.Forms.FormStartPosition.Manual;
-        Bounds = screen;
-        BackColor = Amber;
-        int bw = 560, bh = 34, t = 4;
-        Banner = new Rectangle(screen.Left + (screen.Width - bw) / 2, screen.Top, bw, bh);
-        var r = new Region(new Rectangle(0, 0, screen.Width, screen.Height));
-        r.Exclude(new Rectangle(t, t, screen.Width - 2 * t, screen.Height - 2 * t));
-        r.Union(new Rectangle((screen.Width - bw) / 2, 0, bw, bh));
-        Region = r;
+        Size = new Size(W, H);
     }
+
+    public bool Pulsing { get { return pulseAt != 0 && Environment.TickCount - pulseAt < PulseMs; } }
 
     protected override bool ShowWithoutActivation { get { return true; } }
 
@@ -572,14 +626,52 @@ public class OverlayForm : System.Windows.Forms.Form
         get { var p = base.CreateParams; p.ExStyle |= 0x80000 | 0x20 | 0x8 | 0x08000000 | 0x80; return p; }
     }
 
-    protected override void OnPaint(System.Windows.Forms.PaintEventArgs e)
+    public void Place(int x, int y, bool pulse)
     {
-        base.OnPaint(e);
-        using (var f = new Font("Segoe UI", 11, FontStyle.Bold))
+        px = x; py = y;
+        LastAt = Environment.TickCount;
+        if (pulse) pulseAt = LastAt == 0 ? 1 : LastAt;
+        Draw();
+    }
+
+    public void Draw()
+    {
+        if (!IsHandleCreated) return;
+        using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
         {
-            var rc = new Rectangle((Width - 560) / 2, 0, 560, 34);
-            var fmt = new StringFormat(); fmt.Alignment = StringAlignment.Center; fmt.LineAlignment = StringAlignment.Center;
-            e.Graphics.DrawString(Native.BannerText, f, Brushes.Black, rc, fmt);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                if (Pulsing)
+                {
+                    float t = (Environment.TickCount - pulseAt) / (float)PulseMs, r = 8 + 24 * t;
+                    using (var ring = new Pen(Color.FromArgb((int)(255 * (1 - t)), Tan), 3))
+                        g.DrawEllipse(ring, HX - r, HY - r, 2 * r, 2 * r);
+                }
+                var arrow = new PointF[] { new PointF(0, 0), new PointF(0, 22), new PointF(6, 17), new PointF(10, 27), new PointF(14, 25), new PointF(9.5f, 16), new PointF(17, 16) };
+                for (int i = 0; i < arrow.Length; i++) { arrow[i].X += HX; arrow[i].Y += HY; }
+                using (var fill = new SolidBrush(Tan)) g.FillPolygon(fill, arrow);
+                using (var line = new Pen(Ink, 1.5f)) { line.LineJoin = LineJoin.Round; g.DrawPolygon(line, arrow); }
+                using (var f = new Font("Segoe UI", 8.5f, FontStyle.Bold))
+                {
+                    var box = new RectangleF(HX + 18, HY + 20, 44, 18);
+                    using (var fill = new SolidBrush(Tan)) g.FillRectangle(fill, box);
+                    using (var line = new Pen(Ink, 1)) g.DrawRectangle(line, box.X, box.Y, box.Width, box.Height);
+                    var fmt = new StringFormat(); fmt.Alignment = StringAlignment.Center; fmt.LineAlignment = StringAlignment.Center;
+                    using (var ink = new SolidBrush(Ink)) g.DrawString("Reins", f, ink, box, fmt);
+                }
+            }
+            IntPtr screen = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(screen), hbm = bmp.GetHbitmap(Color.FromArgb(0)), old = SelectObject(mem, hbm);
+            try
+            {
+                var pos = new PT(); pos.X = px - HX; pos.Y = py - HY;
+                var size = new SZ(); size.W = W; size.H = H;
+                var from = new PT();
+                var blend = new BLEND(); blend.Op = 0; blend.Alpha = 255; blend.Format = 1; // AC_SRC_OVER, AC_SRC_ALPHA
+                UpdateLayeredWindow(Handle, screen, ref pos, ref size, mem, ref from, 0, ref blend, 2); // ULW_ALPHA
+            }
+            finally { SelectObject(mem, old); DeleteObject(hbm); DeleteDC(mem); ReleaseDC(IntPtr.Zero, screen); }
         }
     }
 }

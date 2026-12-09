@@ -296,21 +296,21 @@ describe('the W33 settings', () => {
   it('every key of the spec has its default', () => {
     const want: Record<string, unknown> = {
       'fetch.searchOrder': [], 'fetch.askModel': '', 'fetch.digest': true, 'bg.wake': true, 'bg.maxMinutes': 0, 'browser.cdpUrl': '', 'browser.show': false,
-      'browser.downloads': '', 'browser.idleMinutes': 10, 'computer.maxWidth': 1366, 'computer.overlay': true, 'vibe.pack': '',
+      'browser.downloads': '', 'browser.idleMinutes': 10, 'computer.maxWidth': 1366, 'computer.cursor': true, 'vibe.pack': '',
     };
     for (const [k, v] of Object.entries(want)) expect(S[k]?.default, k).toEqual(v);
   });
 
   it.each([
     ['fetch.searchOrder', 'search-brave'], ['fetch.searchOrder', [1]], ['fetch.askModel', 3], ['fetch.digest', 'yes'], ['bg.wake', 1], ['bg.maxMinutes', -1], ['bg.maxMinutes', 1.5],
-    ['browser.cdpUrl', 5], ['browser.show', 'true'], ['browser.downloads', {}], ['browser.idleMinutes', 0], ['browser.idleMinutes', 2.5], ['computer.maxWidth', 10], ['computer.overlay', 'on'], ['vibe.pack', 7],
+    ['browser.cdpUrl', 5], ['browser.show', 'true'], ['browser.downloads', {}], ['browser.idleMinutes', 0], ['browser.idleMinutes', 2.5], ['computer.maxWidth', 10], ['computer.cursor', 'on'], ['vibe.pack', 7],
   ])('%s refuses %j', (key, value) => {
     expect(S[key]!.valid(value)).toBe(false);
   });
 
   it.each([
     ['fetch.searchOrder', ['search-exa-free', 'search-ddg']], ['fetch.askModel', 'claude-sub:small-m'], ['fetch.digest', false], ['bg.wake', false], ['bg.maxMinutes', 30],
-    ['browser.cdpUrl', 'http://127.0.0.1:9222'], ['browser.show', true], ['browser.downloads', 'C:\\Users\\x\\Downloads'], ['browser.idleMinutes', 1], ['computer.maxWidth', 1920], ['computer.overlay', false], ['vibe.pack', 'vibe-default'],
+    ['browser.cdpUrl', 'http://127.0.0.1:9222'], ['browser.show', true], ['browser.downloads', 'C:\\Users\\x\\Downloads'], ['browser.idleMinutes', 1], ['computer.maxWidth', 1920], ['computer.cursor', false], ['vibe.pack', 'vibe-default'],
   ])('%s takes %j', (key, value) => {
     expect(S[key]!.valid(value)).toBe(true);
   });
@@ -318,8 +318,8 @@ describe('the W33 settings', () => {
   it('the four Safety keys are read and set on /api/restore/settings; the others are not', async () => {
     const w = await bootLoop();
     const got = (await w.api('GET', '/api/restore/settings')).json;
-    expect([got['bg.wake'], got['browser.show'], got['browser.cdpUrl'], got['computer.overlay']]).toEqual([true, false, '', true]);
-    for (const [key, value] of [['bg.wake', false], ['browser.show', true], ['browser.cdpUrl', 'http://127.0.0.1:9222'], ['computer.overlay', false]] as const) {
+    expect([got['bg.wake'], got['browser.show'], got['browser.cdpUrl'], got['computer.cursor']]).toEqual([true, false, '', true]);
+    for (const [key, value] of [['bg.wake', false], ['browser.show', true], ['browser.cdpUrl', 'http://127.0.0.1:9222'], ['computer.cursor', false]] as const) {
       expect((await w.api('PUT', '/api/restore/settings', { body: { key, value } })).status, key).toBe(200);
       expect(readSetting(w.store, key)).toBe(value);
     }

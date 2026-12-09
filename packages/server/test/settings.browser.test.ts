@@ -202,8 +202,8 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       await box.setChecked(!was);
       await vi.waitFor(async () => expect((await restore())[key]).toBe(!was));
     }
-    // W33: the wake, the shown browser and the overlay switches, and the attach address
-    for (const [label, key] of [['Wake the chat when a background job ends', 'bg.wake'], ['Show the browser Reins drives', 'browser.show'], ['Show an orange border while Reins controls the computer', 'computer.overlay']] as const) {
+    // W33: the wake, the shown browser and the cursor switches, and the attach address
+    for (const [label, key] of [['Wake the chat when a background job ends', 'bg.wake'], ['Show the browser Reins drives', 'browser.show'], ['Show a cursor where Reins clicks on the computer', 'computer.cursor']] as const) {
       const box = safety.getByRole('checkbox', { name: label });
       const was = (await restore())[key] === true;
       await box.setChecked(!was);
