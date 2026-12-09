@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   AGENT_TOOL_SPECS, FIXED_TOOLS, TEMPLATE_NAME, checkTasks, usableSkills, contextOf, costLine, playbookLookup, playbookFile, playbookFor, saveCheck, stepsIn,
   HELPERS_LIMITS, PARALLEL_LIMITS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
-  type Playbook,
+  roleSpecs, type Playbook,
 } from '../src/agent-tools.js';
 import { SOURCES } from '../src/finder.js';
 import { specFromLines, specFromTasks } from '../src/parallel-plain.js';
@@ -241,8 +241,49 @@ describe('usableSkills', () => {
   });
 });
 
+describe('W34 O3a: the tool specs with roles', () => {
+  const LINE = 'Roles: plan (Planning); build (Writing code). Name the role by the kind of work; another role or a model is fine when it is reasonable, with a few words of why.';
+  const IDS = ['plan', 'build'];
+  const size = (n: string, specs = AGENT_TOOL_SPECS) => { const t = specs.find((x) => x.name === n)!; return JSON.stringify({ description: t.description, schema: t.schema }).length; };
+  it('with no roles line the specs are the same objects', () => {
+    expect(roleSpecs(AGENT_TOOL_SPECS, IDS, '')).toBe(AGENT_TOOL_SPECS);
+  });
+  it('with a line, helpers and parallel take role, model and why, and the originals are not changed', () => {
+    const before = JSON.stringify(AGENT_TOOL_SPECS);
+    const out = roleSpecs(AGENT_TOOL_SPECS, IDS, LINE);
+    for (const n of ['reins_helpers', 'reins_parallel']) {
+      const t = out.find((x) => x.name === n)!;
+      const items = (t.schema.properties as { tasks: { items: { properties: Record<string, { enum?: string[] }> } } }).tasks.items.properties;
+      expect(Object.keys(items), n).toEqual(expect.arrayContaining(['role', 'model', 'why']));
+      expect(items.role!.enum).toEqual(IDS);
+      expect(t.description).toContain(LINE);
+    }
+    expect(out.find((x) => x.name === 'reins_skill')!.description).toContain('`role:` (plan, build)');
+    expect(out.find((x) => x.name === 'reins_find')).toBe(AGENT_TOOL_SPECS.find((x) => x.name === 'reins_find'));
+    expect(JSON.stringify(AGENT_TOOL_SPECS)).toBe(before);
+  });
+  it('sizes: the added characters (chars/4 is the tokens) are small', () => {
+    const out = roleSpecs(AGENT_TOOL_SPECS, ['orchestrator', 'plan', 'review', 'build', 'easy', 'judge'], LINE);
+    const grew = (n: string) => size(n, out) - size(n);
+    console.log(`role spec growth chars: helpers ${grew('reins_helpers')}, parallel ${grew('reins_parallel')}, skill ${grew('reins_skill')}`);
+    expect(grew('reins_helpers')).toBeLessThan(900);
+    expect(grew('reins_skill')).toBeLessThan(300);
+  });
+  const at = { repo: '/r', cwd: '/r' };
+  const two = (extra: object) => [{ name: 'a', prompt: 'x', ...extra }, { name: 'b', prompt: 'y' }];
+  it('checkTasks takes the three fields only when the roles are given', () => {
+    expect(checkTasks(two({ role: 'plan' }), at, HELPERS_LIMITS)).toEqual({ refused: expect.stringContaining('"role" is not a task field. Use name, prompt and files.') });
+    const ok = checkTasks(two({ role: 'plan', model: ' m-1 ', why: ' hard ' }), at, HELPERS_LIMITS, IDS) as unknown as { tasks: Array<Record<string, unknown>> };
+    expect(ok.tasks[0]).toMatchObject({ role: 'plan', model: 'm-1', why: 'hard' });
+    expect(ok.tasks[1]).not.toHaveProperty('role');
+    expect(checkTasks(two({ role: 'wizard' }), at, HELPERS_LIMITS, IDS)).toEqual({ refused: expect.stringContaining('not one of: plan, build') });
+    expect(checkTasks(two({ why: 'x'.repeat(121) }), at, HELPERS_LIMITS, IDS)).toEqual({ refused: expect.stringContaining('at most 120') });
+    expect(checkTasks(two({ model: 5 }), at, HELPERS_LIMITS, IDS)).toEqual({ refused: expect.stringContaining('not a name') });
+  });
+});
+
 describe('the agent tool specs', () => {
-  const spec = (n: string) => AGENT_TOOL_SPECS.find((t) => t.name === n)!;
+  const spec =(n: string) => AGENT_TOOL_SPECS.find((t) => t.name === n)!;
   it('the old names are gone and the loader is there', () => {
     const names = AGENT_TOOL_SPECS.map((t) => t.name);
     expect(names).not.toContain('reins_find_playbook');

@@ -772,7 +772,8 @@ registerKind({
     const names = (v: unknown) => (isObj(v) ? Object.keys(v) : []);
     const keys = Array.isArray(m.keys) ? m.keys.flatMap((k) => (isObj(k) && typeof k.env === 'string' ? [k.env] : [])) : [];
     return [
-      `Runs: ${String(m.command)}`,
+      typeof m.url === 'string' ? `Talks to: ${m.url}` : `Runs: ${String(m.command)}`,
+      ...(names(m.headers).length ? [`Sends headers: ${names(m.headers).join(', ')}`] : []),
       ...(names(m.env).length ? [`Sets: ${names(m.env).join(', ')}`] : []),
       ...(keys.length ? [`Keys sent to it: ${keys.join(', ')}`] : []),
     ];
@@ -780,8 +781,28 @@ registerKind({
   validate(raw, { id }) {
     const out = dataOnly(raw, id, 'an MCP server');
     const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
-    if (raw.url !== undefined) return [...out, `\`${id}\`: HTTP servers come in a later wave; W24 runs a server by its command.`];
-    if (!oneLine(raw.command, MAX_COMMAND)) bad(`\`command\` must be one line of 1 to ${MAX_COMMAND} characters.`);
+    if (raw.command !== undefined && raw.url !== undefined) bad('give one of `command` and `url`, not both.');
+    else if (raw.url === undefined) {
+      if (!oneLine(raw.command, MAX_COMMAND)) bad(`\`command\` must be one line of 1 to ${MAX_COMMAND} characters.`);
+      if (raw.transport !== undefined || raw.headers !== undefined) bad('`transport` and `headers` go with `url`, not `command`.');
+    } else {
+      const u = oneLine(raw.url, MAX_COMMAND) ? URL.parse(raw.url) : null;
+      if (!u || !(u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)))) bad('`url` must be an https address (http only for localhost, 127.0.0.1 or [::1]).');
+      else if (u.username || u.password) bad('`url` must not hold a user name or password. Keys go in `keys` and `headers`.');
+      else if (u.hash) bad('`url` must not have a # part.');
+      if (raw.transport !== undefined && raw.transport !== 'http' && raw.transport !== 'sse') bad('`transport` must be "http" or "sse".');
+      if (raw.headers !== undefined) {
+        const listed = new Set(Array.isArray(raw.keys) ? raw.keys.flatMap((k) => (isObj(k) && typeof k.env === 'string' ? [k.env] : [])) : []);
+        if (!isObj(raw.headers)) bad('`headers` must be an object of text values.');
+        else if (Object.keys(raw.headers).length > MAX_LISTED) bad(`\`headers\` has more than ${MAX_LISTED} entries.`);
+        else for (const [name, value] of Object.entries(raw.headers)) {
+          if (!HEADER_TOKEN.test(name)) bad(`\`headers\` has the name "${plain(name)}", which is not a valid header name.`);
+          else if (typeof value !== 'string' || /[\r\n\0]/.test(value) || hasHiddenChars(value)) bad(`\`headers.${cap(name)}\` must be one line of plain text.`);
+          else if (LOOKS_LIKE_KEY.test(value.trim())) bad(`\`headers.${cap(name)}\` holds what looks like a key. Put it in \`keys\` and write \${NAME} here, so it is kept in the key store.`);
+          else for (const hole of value.matchAll(/\$\{([^}]*)\}/g)) if (!listed.has(hole[1]!)) bad(`\`headers.${cap(name)}\` uses \${${plain(hole[1]!)}}, which is not in \`keys\`.`);
+        }
+      }
+    }
     if (raw.env !== undefined) {
       if (!isObj(raw.env)) bad('`env` must be an object of plain values.');
       else for (const [k, v] of Object.entries(raw.env)) {

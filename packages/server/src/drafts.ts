@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseWorkflow, printWorkflow, type Diagnostic, type Receipt, type RunSnapshot } from '@reins/core';
+import { parseWorkflow, printWorkflow, type Diagnostic, type Receipt, type RunSnapshot, type Step } from '@reins/core';
 import { chatDefaults, chatDraftText, type ChatMessage } from './chat-draft.js';
 import { folderKey, type ChatFrom, type Draft, type DraftFail, type DraftPatch, type Drafts, type GrowthMemory, type StoreKey, type TidyReport, type WorkflowDraft, type WorkflowPreview } from './growth-types.js';
 import { loadWorkflowText } from './run-cli.js';
@@ -33,7 +33,12 @@ const fail = (code: DraftFail['code'], error: string): DraftFail => ({ error, co
 const isFail = (r: unknown): r is DraftFail => typeof r === 'object' && r !== null && 'error' in r;
 const firstError = (ds: Diagnostic[]): string | undefined => ds.find((x) => x.severity === 'error')?.message;
 
-export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; openCwds: () => string[]; clock?: () => number }): Drafts & ChatDrafts {
+/** W34 D8: what a step's role runs on now, for the draft card; `inputPrice` is dollars per million input tokens. Undefined = not mapped (the card says "chat's model"). */
+export type RoleView = { model: string; label: string; inputPrice?: number };
+/** A preview step that names a role (spec D8). The server's `WorkflowPreview['steps']` is the base. */
+export type RoleStep = WorkflowPreview['steps'][number] & { role?: string; model?: RoleView };
+
+export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; openCwds: () => string[]; clock?: () => number; roleView?: (role: string) => RoleView | undefined }): Drafts & ChatDrafts {
   const clock = d.clock ?? Date.now;
   const red = <T>(v: T): T => (d.redactor ? d.redactor.redactJson(v) : v);
   const isOpen = (cwd: string) => d.openCwds().some((c) => folderKey(c) === folderKey(cwd));
@@ -80,6 +85,22 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
     return red({ text, lines: lineDiff('', text), diagnostics: loadWorkflowText(text, file).diagnostics, steps, source: null, target: file, chat: { messages: steps.filter((s) => s.kept).length, files: from.files, checks: from.checks } });
   }
 
+  /** Each step of the printed text that has `role:` carries it and the model the role maps to now. Read from the text, so a hand edit shows. */
+  function withRoles(text: string, steps: WorkflowPreview['steps']): WorkflowPreview['steps'] {
+    const wf = parseWorkflow(text).workflow;
+    if (!wf) return steps;
+    const found = new Map<string, Record<string, unknown>>();
+    const go = (list: Step[]) => { for (const s of list) { found.set(s.id, s.attrs ?? {}); go(s.kids ?? []); go(s.else ?? []); } };
+    go(wf.steps);
+    return steps.map((s): RoleStep => {
+      const a = found.get(s.id);
+      const role = typeof a?.role === 'string' && a.role ? a.role : undefined;
+      if (!role) return s;
+      const model = d.roleView?.(role);
+      return { ...s, role, ...(model ? { model } : {}) };
+    });
+  }
+
   function preview(b: WorkflowDraft, cwd: string): WorkflowPreview {
     if ('chat' in b.from) return chatPreview(b, b.from, cwd);
     const file = target(cwd, b);
@@ -98,6 +119,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
     // ponytail: reads the whole session log for one row; an index by run id if logs get big.
     const rid = 'chat' in b.from ? undefined : b.from.runId;
     const row = run ? d.store.readLog(b.from.sessionId).filter((r) => r.type === 'receipt' && r.runId === rid).pop() : undefined;
+    steps = withRoles(text, steps);
     const rec = row?.data as Receipt | undefined;
     const source = rec ? { status: rec.status, turns: rec.totalTurns, ms: rec.totalTimeMs, usd: rec.totalCostUsd, unpriced: (rec.unpricedTurns ?? 0) > 0 } : null;
     return red({ text, lines, diagnostics, steps, source, target: file });

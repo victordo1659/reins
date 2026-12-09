@@ -776,7 +776,7 @@ export function addCustom(env: ModEnv, b: Record<string, unknown>): Promise<Repl
 
 // ---- POST /api/mods/mcp and the hook add: a mod that runs a command, from a form or the CLI
 
-const MCP_FIELDS = new Set(['id', 'label', 'description', 'command', 'env', 'keys', 'timeout', 'tools']);
+const MCP_FIELDS = new Set(['id', 'label', 'description', 'command', 'url', 'transport', 'headers', 'env', 'keys', 'timeout', 'tools']);
 const HOOK_FIELDS = new Set(['id', 'label', 'description', 'event', 'matcher', 'command', 'timeout']);
 /** The fields of `b` in `names` that are set, as they are: the kind's own check words what is wrong with a value. */
 const picked = (b: Record<string, unknown>, names: string[]) => Object.fromEntries(names.filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
@@ -809,7 +809,7 @@ export function addMcp(env: ModEnv, b: Record<string, unknown>): Promise<Reply> 
     secrets.push([String(k.env), v]);
   }
   const raw: Record<string, unknown> = {
-    reins: 1, id: head.id, kind: 'mcp-server', version: '1.0.0', label: head.label, order: 10, ...picked(b, ['description', 'command', 'env']),
+    reins: 1, id: head.id, kind: 'mcp-server', version: '1.0.0', label: head.label, order: 10, ...picked(b, ['description', 'command', 'url', 'transport', 'headers', 'env']),
     ...(b.keys !== undefined ? { keys: (b.keys as Array<Record<string, unknown>>).map((k) => ({ env: k.env })) } : {}), ...picked(b, ['timeout', 'tools']),
   };
   return serial(env.home, async () => writeRunning(env, raw, secrets) ?? reloaded(env, { id: head.id }));

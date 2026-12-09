@@ -26,13 +26,14 @@ const yaml = [
 ].join('\n');
 
 describe('found servers from a YAML file under a named key', () => {
-  it('reads `mcp_servers` from YAML, leaves out a server with enabled: false, and keeps a URL one refused', () => {
+  it('reads `mcp_servers` from YAML, leaves out a server with enabled: false, and keeps a URL one', () => {
     const file = path.join(root, 'config.yaml');
     fs.writeFileSync(file, yaml);
     const found = readFound(file, 'mcp_servers');
     expect(found.map((f) => f.id)).toEqual(['blender', 'remote']);
     expect(found[0]).toMatchObject({ name: 'blender', line: 'uvx blender-mcp' });
-    expect(found[1]!.refused).toMatch(/HTTP/);
+    expect(found[1]).toMatchObject({ url: 'https://x.test/mcp', line: 'https://x.test/mcp' });
+    expect(found[1]!.refused).toBeUndefined();
   });
 
   it('the default key is still mcpServers (JSON), and a YAML file without the key lists none', () => {

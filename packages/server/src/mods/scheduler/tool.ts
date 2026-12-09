@@ -29,6 +29,7 @@ export function cronTools(call: CronHandler): ToolDef[] {
           prompt: { type: 'string', description: 'What the run is asked to do.' },
           playbook: { type: 'string', description: 'A playbook id or path to run instead of a prompt.' },
           folder: { type: 'string', description: 'The folder the run works in. Default: this chat\'s folder.' },
+          role: { type: 'string', description: 'The kind of work, as a role id the user set a model for (for example plan or easy). Not a model name. Default: the chat\'s role.' },
           cap_usd: { type: 'number', description: 'A dollar limit for each run.' },
           deliver: { type: 'array', items: { type: 'string' }, description: 'Where results go: <id> or <id>:<target>.' },
         },
@@ -50,6 +51,7 @@ export function cronTools(call: CronHandler): ToolDef[] {
       for (const k of ['name', 'schedule', 'prompt', 'playbook', 'deliver'] as const) if (input[k] !== undefined) body[k] = input[k];
       if (typeof input.folder === 'string') body.cwd = path.resolve(ctx.cwd, input.folder);
       else if (action === 'create') body.cwd = ctx.cwd;
+      if (input.role !== undefined) body.role = input.role;
       if (input.cap_usd !== undefined) body.capUsd = input.cap_usd;
       const sub = action === 'create' ? '' : action === 'update' || action === 'remove' ? id : `${id}/${action}`;
       const method = action === 'update' ? 'PUT' : action === 'remove' ? 'DELETE' : 'POST';

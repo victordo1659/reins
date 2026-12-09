@@ -18,7 +18,9 @@ import { readSecrets, type Redactor } from './secrets.js';
 import type { Hook } from './hooks.js';
 import { createMcpPool, type McpServer } from './mcp/pool.js';
 import { createLiveModels } from './live-models.js';
+import { sharedFallback } from './fallback.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
+import { roleFor, roleModel, rolesOf, type RoleModel } from './roles.js';
 import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
 import type { LoadedMod, MemoryFactory, Mods, Protocol, ProtocolManifest, ProviderManifest, RegisteredTool, Runner, SendWithKey } from './mods/types.js';
@@ -397,7 +399,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children }),
     ...(o.redactor ? { redactor: o.redactor } : {}), openCwds,
   });
-  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds });
+  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds, roleView: (role) => {
+    const r = roleRun(role);
+    if (!r || !('model' in r)) return undefined;
+    const p = providers.find((x) => x.id === r.provider);
+    const inputPrice = p ? list(p).find((m) => m.id === r.model)?.price?.input : undefined;
+    return { model: `${r.provider}:${r.model}`, label: r.label, ...(inputPrice !== undefined ? { inputPrice } : {}) };
+  } });
   drafts.boot();
   const redact = (s: string) => (o.redactor ? o.redactor.redact(s) : s);
   // W24 MCP servers: one pool for the process, kept in step with the mods that are on and trusted (the registry holds only those) at every reload. Its keys are
@@ -747,6 +755,16 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { id: p.id, label: p.label, status: statusOf(p.id), ...(consent ? { consent } : {}), models: list(p) };
   });
 
+  /** W34 D8: what a role (or, with `use`, the default role of a use) runs on. Undefined = no map or not mapped: callers do what they did before. `{ words }` = use the chat's model. */
+  const roleRun = (role: string | undefined, use?: string): RoleModel | undefined => {
+    const id = role ?? (use === undefined ? undefined : roleFor(rolesOf(mods.registry), use));
+    if (id === undefined) return undefined;
+    return roleModel(id, {
+      map: readSetting(o.store, 'roles.map'), chat: defaultProvider()?.id ?? '', installed: deps.providers!.installed,
+      usable: (p) => (statusOf(p) === 'needs-key' ? 'it has no login' : undefined), cooling: sharedFallback.cooling,
+    }, rolesOf(mods.registry).find((r) => r.id === id)?.label ?? id);
+  };
+
   function create(b: Body): Reply {
     if (!str(b.cwd) || !path.isAbsolute(b.cwd)) return fail(400, 'cwd must be an absolute path.');
     // A root (a drive, a share, `/`) is refused as text, before the filesystem is asked anything about it (a `stat` of a share root can hang).
@@ -756,7 +774,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (isNetworkForm(b.cwd)) return fail(400, NETWORK_WORDS);
     if (b.cwd.includes('\0') || !fs.statSync(b.cwd, { throwIfNoEntry: false })?.isDirectory()) return fail(400, 'cwd is not a folder.');
     if (b.engine !== undefined && !str(b.engine)) return fail(400, 'engine must be a string.');
-    const provider = b.engine === undefined ? defaultProvider() : providers.find((p) => p.id === b.engine);
+    // W34 D8: no engine and no model = nothing pinned, so the orchestrator role (when mapped and usable) picks provider, model and effort. A model or an engine in the body is a pin.
+    const chosen = b.engine === undefined && b.model === undefined ? roleRun(undefined, 'chat') : undefined;
+    const onRole = chosen && 'model' in chosen ? chosen : undefined;
+    const provider = b.engine === undefined ? (onRole ? providers.find((p) => p.id === onRole.provider) ?? defaultProvider() : defaultProvider()) : providers.find((p) => p.id === b.engine);
     // What the caller typed is quoted only when it has the shape of an id; any other text is never repeated.
     if (!provider) return fail(400, b.engine === undefined ? 'No provider is installed. Add one in Settings > Mods.' : ID_SHAPE.test(b.engine as string) ? `No provider \`${b.engine}\` is installed.` : 'That provider is not installed.');
     const tooWide = projectFolderWords(b.cwd, o.dir, o.userHome);
@@ -766,6 +787,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // The settings route's two checks, only when the caller asks (`strict`, from `reins ask --model`): the app and old chats may start from a name no list has.
     if (b.strict === true && str(b.model) && b.model !== '' && !describeModel(provider.id, b.model.trim(), undefined).listed) return fail(400, "Unknown model for this session's provider.");
     if (b.strict === true && str(b.effort) && b.effort !== '' && !describeEffort(provider.id, b.effort).listed) return fail(400, 'Unknown reasoning level.');
+    if (onRole && provider.id === onRole.provider) {
+      b.model = onRole.model;
+      if (b.effort === undefined && onRole.effort) b.effort = onRole.effort;
+    }
     if (b.sameAsLast === true && b.model === undefined) {
       const here = folderKey(b.cwd);
       const last = o.store.listSessions().filter((x) => x.engine === provider.id && folderKey(x.cwd) === here).sort((x, y) => y.updatedAt - x.updatedAt)[0];
@@ -842,7 +867,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const made: Array<{ name: string; sessionId: string }> = [];
     for (const t of tasks) {
       const p = picked.get(t.name);
-      const r = create({ cwd: fs.realpathSync.native(t.dir), title: `parallel: ${t.name}`, ...(p ? { engine: p.provider, model: p.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });
+      // A task with no model is not "unpinned": the orchestrator role is for the main chat, so the copy gets today's default provider.
+      const r = create({ cwd: fs.realpathSync.native(t.dir), title: `parallel: ${t.name}`, ...(p ? { engine: p.provider, model: p.model } : defaultProvider() ? { engine: defaultProvider()!.id } : {}), ...(t.effort ? { effort: t.effort } : {}) });
       if (r.status !== 200) throw Object.assign(new Error((r.body as { error?: string }).error ?? 'Cannot make the session.'), { reply: r });
       made.push({ name: t.name, sessionId: (r.body as { id: string }).id });
     }
@@ -857,8 +883,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const taken = (n: string) => fresh.tasks.some((x) => x.name === n) || !!fresh.job?.tasks.some((x) => x.name === n);
       let name = `${t.name} planner`;
       for (let n = 2; taken(name); n++) name = `${t.name} planner ${n}`;
-      const model = fresh.job?.plannerModel ?? t.model;
-      const effort = fresh.job?.plannerEffort ?? t.effort;
+      // W34 D8: the planner's model > the `planner` default role > the task's model.
+      const byRole = fresh.job?.plannerModel ? undefined : roleRun(undefined, 'planner');
+      const planRole = byRole && 'model' in byRole ? byRole : undefined;
+      const model = fresh.job?.plannerModel ?? (planRole ? `${planRole.provider}:${planRole.model}` : t.model);
+      const effort = fresh.job?.plannerEffort ?? (planRole ? planRole.effort ?? t.effort : t.effort);
       const refused = refuseModels([{ name, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }]);
       if ('reply' in refused) return { error: String((refused.reply.body as { error?: string }).error ?? 'The planner cannot start.') };
       try {
@@ -1919,7 +1948,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return undefined;
     },
     startChat: async (j) => {
-      const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number };
+      const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number };
       let file: string | undefined;
       if (job.prompt === undefined) {
         const named = job.playbook ?? '';
@@ -1932,7 +1961,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         }
         if (!file) return { error: 'The playbook has no file.' };
       }
-      const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : {}), ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}) });
+      // W34 D8: job model > job role > the `jobs` default role > today. With no role mapped, `create` runs as it did.
+      const byRole = job.model || job.provider ? undefined : roleRun(job.role, 'jobs');
+      const on = byRole && 'model' in byRole ? byRole : undefined;
+      const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : on ? { engine: on.provider } : {}), ...(job.model ? { model: job.model } : on ? { model: on.model } : {}), ...(job.effort ? { effort: job.effort } : on?.effort ? { effort: on.effort } : {}) });
       if (made.status !== 200) return { error: (made.body as { error?: string }).error ?? 'Reins could not start a chat here.' };
       const id = (made.body as { id: string }).id;
       const s = sessions.get(id)!;

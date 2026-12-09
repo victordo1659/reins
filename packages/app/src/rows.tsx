@@ -5,6 +5,7 @@ import { mayRow } from '../../core/src/viewShape.js';
 import { KINDS } from './canvasKinds.js';
 import { generic } from './generic.js';
 import type { CardState } from './feed.js';
+import { goalSet } from './rows/goal_check.js';
 import { drawable, hidden } from './rows/hidden.js';
 import type { Sess } from './state.js';
 import { fill } from './template.js';
@@ -19,8 +20,9 @@ export interface Ctx {
 export interface RowDef { type: string; render(row: LogRow, ctx: Ctx): ReactNode }
 
 const defs = new Map(Object.values(import.meta.glob<RowDef>('./rows/*.tsx', { eager: true })).map((m) => [m.type, m]));
+defs.set(goalSet.type, goalSet);
 
-type ViewRow = { text: string; details?: string; className?: string };
+type ViewRow ={ text: string; details?: string; className?: string };
 
 // Read live, so a view registered or disposed later is seen; a row file of the same type wins. A view never speaks for an event core logs, and the first
 // view (by order) to name an event keeps it. The one exception is a pack block that lists the event in its own `coreRows` (`mayRow`): the subagent block draws its own start and result.

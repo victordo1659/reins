@@ -19,7 +19,8 @@ export const HELPERS_LIMITS: TaskLimits = { min: 2, max: 6, filesOptional: true 
 export const countWords = (n: number, l: TaskLimits = PARALLEL_LIMITS) => no(`${l === HELPERS_LIMITS ? 'helpers take' : 'parallel takes'} ${l.min} to ${l.max} tasks, this has ${n}. Do the job in this chat.`);
 export const noFilesWords = (name: string) => no(`"${name}" lists no folders. Name the folders each task changes, like lib/**.`);
 export const manyStarsWords = (e: string) => no(`"${e}" has more than two **. Name the folders, like lib/**.`);
-export const unknownFieldWords = (f: string) => no(`"${f}" is not a task field. Use name, prompt and files.`);
+export const unknownFieldWords = (f: string, roles = false) => no(`"${f}" is not a task field. Use ${roles ? 'name, prompt, files, role, model and why' : 'name, prompt and files'}.`);
+const WHY_MAX = 120;
 export const outsideWords = (e: string) => no(`"${e}" is not inside this project. Name the folders each task changes, like lib/**.`);
 export const taskWords = no('each task needs a name, a prompt and a files list.');
 export const NOT_GIT_WORDS = no('this folder is not a git project. Do the job in this chat.');
@@ -144,7 +145,27 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
 /** The tools a chat is sent in its tool list, whatever is installed (the loader, the memory tool and the sub-agent tool); every other spec is loadable. */
 export const FIXED_TOOLS: ReadonlySet<string> = new Set(['reins_memory', 'reins_skill', 'reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
 
-export interface AgentTask { name: string; prompt: string; files: string[] }
+export interface AgentTask { name: string; prompt: string; files: string[]; role?: string; model?: string; why?: string }
+
+/**
+ * W34 roles (spec D8): with a role map set, `reins_helpers` and `reins_parallel` take `role`, `model` and `why` on each task and say which roles have a model;
+ * `reins_skill` asks for `role:` on each step of a playbook. `line` is `rolesLine`; empty = nothing is offered and the specs are the same objects as before.
+ */
+export function roleSpecs(specs: AgentToolSpec[], ids: string[], line: string): AgentToolSpec[] {
+  if (!line) return specs;
+  const fields = {
+    role: { type: 'string', enum: ids, description: 'The kind of work.' },
+    model: { type: 'string', description: 'A model, only when no role fits. Give why.' },
+    why: { type: 'string', description: 'A few words: why this role or model, when it is not the usual one.' },
+  };
+  return specs.map((t) => {
+    if (t.name === 'reins_skill') return { ...t, description: `${t.description} Give each playbook step a \`role:\` (${ids.join(', ')}) by the kind of work, never a raw model, and \`why:\` when you pick against the usual role.` };
+    if (t.name !== 'reins_helpers' && t.name !== 'reins_parallel') return t;
+    const props = t.schema.properties as { tasks: { items: { properties: Record<string, unknown> } } };
+    const items = { ...props.tasks.items, properties: { ...props.tasks.items.properties, ...fields } };
+    return { ...t, description: `${t.description} ${line}`, schema: { ...t.schema, properties: { ...props, tasks: { ...props.tasks, items } } } };
+  });
+}
 
 const MAX_STARS = 2;
 const wild = /[*?]/;
@@ -165,17 +186,21 @@ function under(repo: string, p: string): string | undefined {
  * at most two `**`), then every pair for overlap. A bare entry counts as itself and as `<entry>/**`. Returns the tasks with checked files and prompts,
  * or the words that refuse the call.
  */
-export function checkTasks(raw: unknown, at: { repo: string; cwd: string }, limits: TaskLimits = PARALLEL_LIMITS): { tasks: AgentTask[] } | { refused: string } {
+export function checkTasks(raw: unknown, at: { repo: string; cwd: string }, limits: TaskLimits = PARALLEL_LIMITS, roles?: string[]): { tasks: AgentTask[] } | { refused: string } {
   const list = Array.isArray(raw) ? raw : [];
   if (list.length < limits.min || list.length > limits.max) return { refused: countWords(list.length, limits) };
+  const fields = roles ? ['name', 'prompt', 'files', 'role', 'model', 'why'] : ['name', 'prompt', 'files'];
   for (const t of list) {
-    const extra = t && typeof t === 'object' ? Object.keys(t).find((k) => !['name', 'prompt', 'files'].includes(k)) : undefined;
-    if (extra !== undefined) return { refused: unknownFieldWords(extra) };
+    const extra = t && typeof t === 'object' ? Object.keys(t).find((k) => !fields.includes(k)) : undefined;
+    if (extra !== undefined) return { refused: unknownFieldWords(extra, roles !== undefined) };
   }
   const sub = under(at.repo, at.cwd);
   const tasks: AgentTask[] = [];
-  for (const t of list as Array<{ name?: unknown; prompt?: unknown; files?: unknown }>) {
+  for (const t of list as Array<{ name?: unknown; prompt?: unknown; files?: unknown; role?: unknown; model?: unknown; why?: unknown }>) {
     if (typeof t?.name !== 'string' || !t.name.trim() || typeof t.prompt !== 'string' || !t.prompt.trim()) return { refused: taskWords };
+    if (t.role !== undefined && (typeof t.role !== 'string' || !roles!.includes(t.role))) return { refused: no(`"${t.name}" has a role that is not one of: ${roles!.join(', ')}.`) };
+    if (t.model !== undefined && (typeof t.model !== 'string' || !t.model.trim())) return { refused: no(`"${t.name}" has a model that is not a name.`) };
+    if (t.why !== undefined && (typeof t.why !== 'string' || /[\r\n]/.test(t.why) || t.why.length > WHY_MAX)) return { refused: no(`"${t.name}" has a why that is not one line of at most ${WHY_MAX} characters.`) };
     const none = limits.filesOptional && t.files === undefined;
     if (!none && (!Array.isArray(t.files) || !t.files.length || !t.files.every((f) => typeof f === 'string'))) return { refused: noFilesWords(t.name) };
     const files: string[] = [];
@@ -194,7 +219,7 @@ export function checkTasks(raw: unknown, at: { repo: string; cwd: string }, limi
       if ((f.match(/\*\*/g) ?? []).length > MAX_STARS) return { refused: manyStarsWords(f) };
       files.push(f);
     }
-    tasks.push({ name: t.name, prompt: sub ? `Work in the folder ${sub}.\n${t.prompt}` : t.prompt, files });
+    tasks.push({ name: t.name, prompt: sub ? `Work in the folder ${sub}.\n${t.prompt}` : t.prompt, files, ...(t.role ? { role: t.role } : {}), ...(t.model ? { model: t.model.trim() } : {}), ...(t.why?.trim() ? { why: t.why.trim() } : {}) });
   }
   const checked = tasks.map((t) => t.files.flatMap(forms));
   for (let i = 0; i < tasks.length; i++) {

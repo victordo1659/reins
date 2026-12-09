@@ -27,8 +27,9 @@ import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, DENY_BRANCH, fenceAnswer, fenceTrusts, gitSafe, gitSaveOk, shellOk } from './approve-fence.js';
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookFor, playbookLookup, usableSkills, type Playbook,
+  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookFor, playbookLookup, roleSpecs, usableSkills, type Playbook,
 } from './agent-tools.js';
+import { roleFor, roleModel, rolesLine, rolesOf, type RoleMap } from './roles.js';
 import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
 import { homeSkillDir, readSkill, type Skill } from './skills.js';
@@ -709,7 +710,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     let res: Awaited<ReturnType<typeof judgeGoal>>;
     try {
       const judgeModel = readSetting(store, 'goal.judgeModel') || undefined;
-      res = await judgeGoal({ goal, reply, calls, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });
+      res = await judgeGoal({ goal, reply, calls, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, judge: true, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });
     } catch (e) {
       return signal.aborted ? undefined : pause(redactText(msg(e)));
     }
@@ -793,6 +794,24 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return to?.key === 'missing' ? noKeyWords(to) : undefined;
   }
 
+  // W34 roles (spec D8): what a role runs on now. Undefined: no model for it (the caller does what it did before), or the words said why the chat's model is used (once per chat).
+  const roleWords = new Set<string>();
+  const roleList = () => rolesOf({ list: <T,>(k: string) => (deps.agentTools?.loaded?.(k) ?? []) as unknown as T[] });
+  const roleMap = (): RoleMap => readSetting(store, 'roles.map');
+  function roleRun(role: string | undefined) {
+    if (!role) return undefined;
+    const r = roleModel(role, { map: roleMap(), chat: store.getSession(id)!.engine, installed: checkEnv().installed, usable: providerRefusal, cooling: fallback.cooling }, roleList().find((x) => x.id === role)?.label);
+    if (r && 'words' in r) {
+      if (!roleWords.has(r.words)) { roleWords.add(r.words); log('note', { text: r.words }, runId); }
+      return undefined;
+    }
+    return r;
+  }
+  const roleUse = (use: string) => roleRun(roleFor(roleList(), use));
+  /** The role ids the agent may name, when the map has a model for a listed role; undefined (nothing offered) otherwise. */
+  const rolesOffered = () => (rolesLine(roleList(), roleMap()) ? roleList().map((r) => r.id) : undefined);
+  const onRole = (r: { provider: string; model: string }) => `${r.provider}:${r.model}`;
+
   /** What the run-start checks read: the installed providers, and the session's provider list when the host has one. */
   const checkEnv = (): CheckEnv => {
     const engine = store.getSession(id)!.engine;
@@ -866,7 +885,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const block = files?.block(cwd);
     // The chat's tools (W26): the loader and the memory tool go in the tool list; the rest are loadable (`reins_find`). The counts line says what is installed, once, here,
     // in the slot the skills line had, so a memory save does not re-cache it and the tool list never changes.
-    const specs = AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : !!tools));
+    const ids = rolesOffered();   // W34: with a role map the tools take role, model and why; with none they are as they were
+    const specs = roleSpecs(AGENT_TOOL_SPECS.filter((t) => (t.name === 'reins_memory' ? !!files && !fenced : !!tools)), ids ?? [], ids ? rolesLine(roleList(), roleMap()) : '');
     const agentSpecs = specs.filter((t) => FIXED_TOOLS.has(t.name));
     // W32: the tool mods' tools are loadable too, with their trigger words for the finder; a pin puts one in the tool list.
     loadable = [...specs.filter((t) => !FIXED_TOOLS.has(t.name)), ...(tools ? (deps.agentTools?.tools?.() ?? []).map((t) => ({ ...t.spec, ...(t.triggers ? { triggers: [...t.triggers] } : {}) })) : [])];
@@ -1039,7 +1059,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     await capCheck();
     const cur = store.getSession(id)!;
     // The step's `provider:model`, on its own provider; a provider that is gone, has no key or cannot take the step pauses the step with the words.
-    const r = resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: cur.effort ?? undefined }, o);
+    // W34 (D8): the step's own `model` first, else its role (or its kind's default role) when that role has a model now; else the chat's.
+    const kindRole = o.kind ? (deps.agentTools?.loaded?.('block') ?? []).find((m) => (m.manifest as { provides?: { kinds?: string[] } }).provides?.kinds?.includes(o.kind!))?.manifest as { defaultRole?: string } | undefined : undefined;
+    const roleId = o.role ?? kindRole?.defaultRole;
+    const byRole = o.model ? undefined : roleRun(roleId);
+    const r = resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: cur.effort ?? undefined }, byRole ? { ...o, model: onRole(byRole), ...(o.reasoning === undefined && byRole.effort ? { reasoning: byRole.effort } : {}) } : o);
     if ('error' in r) throw new Error(r.error);
     const { provider, model } = r;
     await allowProvider(provider);
@@ -1063,12 +1087,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them (a review with memory on gets the memory tools).
       ...(kit?.hostConfig ? { hostConfig: kit.hostConfig } : deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
     });
-    const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;
+    const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, role: _ro, kind: _k, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process.
     const live = o.usdRoom !== undefined;
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({
-      ...(live ? noCap : rest), ...(o.model && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()),
+      ...(live ? noCap : rest), ...((o.model || byRole) && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()),
       ...(kit ? { onAgentTool: kit.call, agentTools: kit.specs } : {}),
     });
     try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
@@ -1091,7 +1115,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       events: s.events,
       close: () => s.close(),
     };
-    return { session, ...(model ? { model, label: describe(provider, model, undefined).label } : {}), ...(live ? { cap: 'live' as const } : {}) };
+    return { session, ...(model ? { model, label: describe(provider, model, undefined).label } : {}), ...(byRole ? { role: roleId! } : {}), ...(live ? { cap: 'live' as const } : {}) };
   }
 
   /** One engine call (a reply or a compaction): the process, the cost total, the unknown-cost note, a failed switch. */
@@ -2010,7 +2034,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    * The model: the caller's, else for `native` the provider's `nativeSearch.model`, else `fetch.askModel`, else the provider's `small`, else the chat's own.
    * It runs inside a tool call, so its cost is a debit of the open turn, like a helper's.
    */
-  async function askQuiet(o: { prompt: string; model?: string; native?: 'search'; effort?: string; instructions?: false }, signal: AbortSignal) {
+  async function askQuiet(o: { prompt: string; model?: string; native?: 'search'; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {
     const cap = chatCap();
     const left = chatLeft();
     if (cap > 0) {
@@ -2021,8 +2045,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (parallelCap) throw new Error(parallelCap);
     const cur = store.getSession(id)!;
     const man = deps.agentTools?.loaded?.('provider').find((m) => m.id === cur.engine)?.manifest as { small?: string; nativeSearch?: { model?: string } } | undefined;
-    const want = o.model ?? (o.native ? man?.nativeSearch?.model : undefined) ?? (readSetting(store, 'fetch.askModel') || undefined) ?? man?.small;
-    const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want, ...(o.effort ? { reasoning: o.effort } : {}) }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}), ...(o.effort ? { effort: o.effort } : {}) };
+    // W34 (D8): the caller's model > `fetch.askModel` (never for the goal judge) > the `ask` (or `goal`) role > the provider's small one.
+    const askModel = o.judge ? undefined : readSetting(store, 'fetch.askModel') || undefined;
+    const named = o.model ?? (o.native ? man?.nativeSearch?.model : undefined) ?? askModel;
+    const byRole = named ? undefined : roleUse(o.judge ? 'goal' : 'ask');
+    const want = named ?? (byRole ? onRole(byRole) : undefined) ?? man?.small;
+    const effort0 = o.effort ?? byRole?.effort;
+    const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want, ...(effort0 ? { reasoning: effort0 } : {}) }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}), ...(o.effort ? { effort: o.effort } : {}) };
     if ('error' in r) throw new Error(r.error);
     await allowProvider(r.provider);
     const effort = 'effort' in r ? r.effort : undefined;
@@ -2178,13 +2207,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // The review reads skills with its own "loaded" set: it must not mark anything loaded in the chat.
     const ctx = (): FindCtx => ({ ...findCtx(ac.signal), loaded: new Set(), specs: () => [], mcp: { tools: () => NO_MCP, one: async () => NO_MCP }, note: () => {} });
     const model = readSetting(store, 'reviewModel');
+    const byRole = model ? undefined : roleFor(roleList(), 'bgreview');   // W34 (D8): `reviewModel` > the bgreview role > the chat's
     let child: SubagentOpened | undefined;
     let answer = '';
     let failed: string | undefined;
     let paid: { cost?: number; unknownCost?: boolean } = {};
     reviewStop = async () => { ac.abort(); await child?.session.interrupt().catch(() => {}); };   // a close or a server stop ends it at once
     try {
-      child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {
+      child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), ...(byRole ? { role: byRole } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {
         specs: AGENT_TOOL_SPECS.filter((t) => REVIEW_TOOLS.has(t.name)),
         approve: async (r) => (allowed(r.agent ?? r.tool) ? { behavior: 'allow' } : { behavior: 'deny', message: no(r.agent ?? r.tool) }),
         preTool: async (tool) => (allowed(tool) ? undefined : no(tool)),
@@ -2375,7 +2405,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (left! <= USD_EPSILON) return moneyWords(Math.max(left!, 0), cap);
     }
     if (holdsKey(JSON.stringify(a))) return KEY_IN_IDENTITY;   // before the checks: their words repeat a name
-    const checked = checkTasks(a.tasks, { repo, cwd });
+    const checked = checkTasks(a.tasks, { repo, cwd }, undefined, rolesOffered());
     if ('refused' in checked) return checked.refused;
     if (t.openRunOn(repo)) return BUSY_WORDS;
     const prev = await t.preview(cwd, specFromTasks(checked.tasks, {}));
@@ -2411,7 +2441,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (left! <= USD_EPSILON) return moneyWords(Math.max(left!, 0), cap);
     }
     if (holdsKey(JSON.stringify(a))) return KEY_IN_IDENTITY;
-    const checked = checkTasks(a.tasks, { repo: cwd, cwd }, HELPERS_LIMITS);
+    const checked = checkTasks(a.tasks, { repo: cwd, cwd }, HELPERS_LIMITS, rolesOffered());
     if ('refused' in checked) return checked.refused;
     const { tasks } = checked;
     for (const t of tasks) {
@@ -2441,10 +2471,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       let paid: { cost?: number; unknownCost?: boolean } = {};
       try {
         // A foreground helper obeys the sets that run in the background; a background set's own files are its own.
-        child = await openSubagent({ step, title: t.name, policy: () => (background ? policy : withBgGuards(policy)), ...(share !== undefined ? { usdRoom: () => share } : {}) });
+        // W34 (D8): with a role map, a helper's model is its own `model`, else its `role`, else the helpers role; an empty map changes nothing.
+        const mapped = rolesOffered() !== undefined;
+        child = await openSubagent({
+          step, title: t.name, policy: () => (background ? policy : withBgGuards(policy)), ...(share !== undefined ? { usdRoom: () => share } : {}),
+          ...(t.model ? { model: t.model } : {}),
+          ...(!t.model && mapped && (t.role ?? roleFor(roleList(), 'helpers')) ? { role: (t.role ?? roleFor(roleList(), 'helpers'))! } : {}),
+        });
         kids.add(child);
         if (stopped) throw new Error('The helpers were stopped before this one started.');
-        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started.` }, rid);
+        const effort = child.role ? roleMap()[child.role]?.effort : undefined;
+        const on = mapped && child.model ? ` on ${child.role ? `${child.role}: ` : ''}${child.model}${effort ? `, ${effort}` : ''}${t.why ? ` (why: ${redactText(t.why)})` : ''}` : '';
+        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started${on}.` }, rid);
         const r = await child.session.turn(helperPrompt(t, i, tasks.length));
         text = r.text;
         paid = r;

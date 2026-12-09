@@ -1,3 +1,4 @@
+import { post } from './api.js';
 import type { Sess, State } from './state.js';
 
 import { showText } from '../../core/src/display.js';
@@ -50,6 +51,23 @@ export const waveLines = (run: ParallelView): string[] => {
         : run.unstarted?.includes(name) ? 'not started' : waits?.length ? `waiting on ${waits.join(', ')}` : 'running'}`;
   });
 };
+
+/** "Run again" shows on a wave task that ended and did not land (spec D1d); the server has the last word. */
+export const canRerun = (run: ParallelView, name: string, sessions: Sess[]): boolean => {
+  const job = run.job;
+  if (!job?.runBranch || !['running', 'failed', 'done', 'interrupted'].includes(run.phase ?? '')) return false;
+  if (job.merged.includes(name) || job.notMerged.some((n) => n.name === name && n.why === 'no changes')) return false;
+  if (job.fix?.[name]?.state || job.checking?.task === name || run.unstarted?.includes(name)) return false;
+  const sid = run.tasks.find((t) => t.name === name)?.sessionId;
+  const s = sessions.find((x) => x.id === sid);
+  return !!s && taskState(s) === 'done';
+};
+
+/** Ask for one task to run again; '' when it started, else the server's words (the 409 words). */
+export async function rerunTask(runId: string, task: string): Promise<string> {
+  try { await post(`/api/parallel/${encodeURIComponent(runId)}/rerun`, { task }); return ''; }
+  catch (e) { return (e as Error).message; }
+}
 
 export const PHASE_BADGE: Record<ParallelPhase, string> = { setup: 'active', running: '', merging: 'active', gating: 'active', done: 'done', failed: 'failed', interrupted: 'stopped' };
 

@@ -3,7 +3,7 @@ import { showText } from '../../core/src/display.js';
 import type { ParallelTiming } from '../../server/src/timings.js';
 import { get } from './api.js';
 import { clock } from './liveLog.js';
-import { PHASE_BADGE, countWords, groupControls, mergeWords, parallelGroups, waveLines, type ParallelView } from './parallel.js';
+import { PHASE_BADGE, canRerun, countWords, rerunTask, groupControls, mergeWords, parallelGroups, waveLines, type ParallelView } from './parallel.js';
 import type { Sess, State } from './state.js';
 import { money } from './unknown.js';
 
@@ -23,6 +23,16 @@ function GroupTime({ id, seen }: { id: string; seen: number }) {
   return t && t.started !== undefined ? <p className="counts" title="Wall time and the work in it">{timeWords(t)}</p> : null;
 }
 
+function RerunButton({ runId, name }: { runId: string; name: string }) {
+  const [why, setWhy] = useState('');
+  return (
+    <>
+      {' '}<button aria-label={`Run ${name} again`} onClick={() => { void rerunTask(runId, name).then(setWhy); }}>Run again</button>
+      {why !== '' && <span className="ferr" role="alert"> {why}</span>}
+    </>
+  );
+}
+
 /** The panel of a parallel run, above its tasks on the Agents board: its counts, cost, group controls and cap. `item` (optional) lists the tasks' sessions under it. */
 export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, onCap, onMerge, onClean }: {
   state: State; parallel: ParallelView[]; item?: (s: Sess) => ReactNode;
@@ -40,7 +50,10 @@ export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, o
             {g.run.job && g.run.job.words !== '' && <pre className="words">{showText(g.run.job.words, { lines: true })}</pre>}
             {counts !== '' && <p className="counts">{counts}</p>}
             <GroupTime id={g.run.id} seen={g.sessions.reduce((n, s) => n + s.lastSeq, 0)} />
-            {waveLines(g.run).map((l) => <p key={l} className="counts">{showText(l)}</p>)}
+            {waveLines(g.run).map((l, i) => {
+              const name = g.run.job!.tasks[i]!.name;
+              return <p key={l} className="counts">{showText(l)}{canRerun(g.run, name, g.sessions) && <RerunButton runId={g.run.id} name={name} />}</p>;
+            })}
             <p className={g.over ? 'cost over' : 'cost'}>{`${g.costUnknown ? 'at least ' : ''}${money(g.cost)}${g.cap !== undefined ? ` of ${usd(g.cap)}` : ''}`}</p>
             {Object.values(c).some(Boolean) && (
               <div className="actions">
