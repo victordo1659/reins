@@ -104,11 +104,11 @@ describe('the goal loop with the real judge', () => {
     expect(w.calls).toHaveLength(2);
   });
 
-  it('a judge answer that is not JSON counts as continue once, and pauses the second time', async () => {
-    const w = setup(['hmm', 'hmm']);
+  it('a judge answer that is not JSON counts as continue twice, and pauses the third time (spec D5)', async () => {
+    const w = setup(['hmm', 'hmm', 'hmm']);
     w.s.setGoal('ship it', false);
     await w.send();
-    expect(w.calls).toHaveLength(2);
+    expect(w.calls).toHaveLength(3);
     expect(w.notes().some((n) => n.includes('could not be read'))).toBe(true);
   });
 

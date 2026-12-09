@@ -716,7 +716,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (signal.aborted) return undefined;
     goalRound++;
     if ('failed' in res) {
-      if (++goalFails >= 2) return pause("the judge's answers could not be read.");
+      if (++goalFails > 2) return pause("the judge's answers could not be read."); // spec D5: two unreadable answers count as continue, the third pauses
       res = { verdict: 'continue', missing: '' };
     } else goalFails = 0;
     const missing = oneLine(res.missing);
@@ -1831,9 +1831,16 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** by marks a message Reins wrote itself (a fix request, a planner brief): it is not the user's own words. */
-  /** `/goal`: the text is the chat's goal from now on ('' clears it). Idle and `send`: it is also sent as the user's message. */
+  /** `/goal`: the text is the chat's goal from now on. No text shows the goal; `clear` clears it. Idle and `send`: the text is also sent as the user's message. */
   function setGoal(text: string, send = true): Ack {
     if (closingP) return closingAck();
+    text = text.trim();
+    if (!text) {
+      const now = goalOf();
+      log('note', { text: now ? `Goal: ${now}` : 'No goal is set. Use /goal <text> to set one, /goal clear to clear it.' });
+      return OK;
+    }
+    if (text.toLowerCase() === 'clear') text = '';
     log('goal', { text });
     goalReset();
     return send && text && !busy ? message(text) : OK;

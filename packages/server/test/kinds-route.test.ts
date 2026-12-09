@@ -232,6 +232,6 @@ describe('the builder refuses what it must not send', () => {
   });
 
   it('with no mods it is the 10 built-ins that stay in core (say, phase and end come with the default pack)', () => {
-    expect(servedKinds().kinds.map((k) => k.kind)).toEqual(BUILT_IN_ORDER.filter((k) => !packMods(PACK_DIR).some((p) => (p.manifest as unknown as { provides: { kinds?: string[] } }).provides.kinds?.includes(k))));
+    expect(servedKinds().kinds.map((k) => k.kind)).toEqual(BUILT_IN_ORDER.filter((k) => !packMods(PACK_DIR).some((p) => (p.manifest as unknown as { provides?: { kinds?: string[] } }).provides?.kinds?.includes(k))));
   });
 });

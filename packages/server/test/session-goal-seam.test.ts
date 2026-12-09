@@ -99,7 +99,7 @@ describe('the goal seam in the session', () => {
   it('a cleared goal is not judged', async () => {
     const w = setup();
     w.s.setGoal('ship it', false);
-    w.s.setGoal('', false);
+    w.s.setGoal('clear', false);
     await w.send();
     expect(judge.asked).toEqual([]);
   });
@@ -145,13 +145,36 @@ describe('the goal seam in the session', () => {
     expect(w.rows('turn_failed')).toEqual([]);
   });
 
-  it('answers that cannot be read twice in a row pause', async () => {
+  it('two answers that cannot be read count as continue, the third in a row pauses (spec D5)', async () => {
     const w = setup();
     w.s.setGoal('ship it', false);
-    judge.answers = [{ failed: 'garbage' }, { failed: 'garbage' }];
+    judge.answers = [{ failed: 'garbage' }, { failed: 'garbage' }, { failed: 'garbage' }];
     await w.send();
-    expect(w.calls).toEqual(['go', 'CONTINUE ship it / ']);
+    expect(w.calls).toEqual(['go', 'CONTINUE ship it / ', 'CONTINUE ship it / ']);
     expect(w.rows('note').some((n) => String(n.text).includes('could not be read'))).toBe(true);
+  });
+
+  it('a readable answer between unreadable ones starts the count again', async () => {
+    const w = setup();
+    w.s.setGoal('ship it', false);
+    judge.answers = [{ failed: 'g' }, { failed: 'g' }, { verdict: 'continue', missing: 'x' }, { failed: 'g' }, { failed: 'g' }];
+    await w.send();
+    expect(w.calls).toHaveLength(6);
+    expect(w.rows('note').some((n) => String(n.text).includes('could not be read'))).toBe(false);
+  });
+
+  it('/goal with no text shows the goal and keeps it; /goal clear clears it', async () => {
+    const w = setup();
+    expect(w.s.setGoal('', false)).toEqual({ ok: true });
+    expect(w.rows('note').at(-1)!.text).toMatch(/^No goal is set/);
+    w.s.setGoal('ship it', false);
+    expect(w.s.setGoal('  ', false)).toEqual({ ok: true });
+    expect(w.rows('note').at(-1)).toEqual({ text: 'Goal: ship it' });
+    expect(w.rows('goal')).toEqual([{ text: 'ship it' }]);
+    await w.send();
+    expect(judge.asked).toHaveLength(1);
+    w.s.setGoal('Clear', false);
+    expect(w.rows('goal').at(-1)).toEqual({ text: '' });
   });
 
   it('goal.rounds stops the checks', async () => {
@@ -182,6 +205,9 @@ describe('the goal action', () => {
     expect((await w.api('POST', `/api/sessions/${id}/goal`, { body: { text: 'ship it', send: false } })).status).toBe(200);
     expect(w.rows(id, 'goal').map((r) => r.data)).toEqual([{ text: 'ship it' }]);
     expect(w.rows(id, 'message')).toEqual([]);
+    expect((await w.api('POST', `/api/sessions/${id}/goal`, { body: { text: '' } })).status).toBe(200); // the palette's `/goal` with no text
+    expect(w.rows(id, 'note').at(-1)!.data).toEqual({ text: 'Goal: ship it' });
+    expect(w.rows(id, 'goal')).toHaveLength(1);
     expect((await w.api('POST', `/api/sessions/${id}/goal`, { body: { text: 'ship it', send: 'yes' } })).status).toBe(400);
     expect((await w.api('POST', `/api/sessions/${id}/goal`, { body: {} })).status).toBe(400);
     expect((await w.api('POST', `/api/sessions/${id}/goal`, { body: { text: 'ship it' } })).status).toBe(200);
