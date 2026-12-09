@@ -46,6 +46,7 @@ export function parallelSeam(store: Store, queue?: JobQueue, wave?: Wave): NonNu
     fenced: (id) => runOfSession(store, id) !== undefined,
     capWords: (id) => capWords(store, id),
     approve: (id) => runOfSession(store, id)?.approve,
+    job: (id) => { const j = runOfSession(store, id)?.job; return { ...(j?.gate ? { gate: j.gate } : {}), ...(j?.install ? { install: j.install } : {}) }; },
     ...(queue ? {
       // Only a parallel task takes a slot; a plain session never waits (D13).
       hold: (id: string, work: () => Promise<void>, signal: AbortSignal, slot?: (words?: string) => void) => {

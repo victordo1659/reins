@@ -24,7 +24,8 @@ export const command: CliCommand = {
     '    --engine <id>  the provider for this chat (default: the one in Settings)',
     '    --model <id>   the model for this chat (default: the last one used here)',
     '    --effort <level>  the reasoning level for this chat',
-    '    --auto       turns auto-approve on for every chat until you turn it off (not with --yes)',
+    '    --goal [text]  a goal the AI works toward until a judge says done (no text: the prompt is the goal)',
+    '    --auto     turns auto-approve on for every chat until you turn it off (not with --yes)',
     '    --no-review  skip the review for skills and memory after the answer',
     '    --            ends the flags: reins ask -- "-y hello" sends "-y hello"',
   ],
@@ -32,8 +33,11 @@ export const command: CliCommand = {
   booleans: ['yes', 'auto', 'no-review'],
   lists: ['file'],
   async run(c) {
-    const prompt = c.pos.join(' ').trim();
+    // `--goal "<text>" "<prompt>"` sets the goal; `--goal` alone (last, or the only words are its value) makes the prompt the goal
+    const goalFlag = typeof c.flags.goal === 'string' ? c.flags.goal.trim() : undefined;
+    const prompt = c.pos.join(' ').trim() || goalFlag || '';
     if (!prompt) return c.usage();
+    const goal = goalFlag === undefined ? undefined : goalFlag || prompt;
     // Every file is read before anything starts: a missing one stops the job here.
     const attach: Array<{ name: string; bytes: Buffer }> = [];
     for (const f of c.lists?.file ?? []) {
@@ -133,6 +137,13 @@ export const command: CliCommand = {
           return 1;
         }
         if (c.flags.yes === true) c.out(YES_WORDS);
+      }
+      if (goal !== undefined) {
+        const g = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/goal`, { text: goal, send: false });   // send false: the prompt below is the one turn
+        if (g.status !== 200) {
+          c.err(g.json?.error ?? 'Reins could not set the goal.');
+          return 1;
+        }
       }
       const since = Date.now();
       const watching = watch(host, c, [sid], { since, signal: ended.signal });

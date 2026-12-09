@@ -1,0 +1,11 @@
+{ "reins": 1, "id": "roles-default", "kind": "roles", "version": "1.0.0", "label": "Model roles", "pack": "default", "order": 100,
+  "description": "Names of kinds of work. A role holds no model: you set the models in Settings > Roles, or with reins roles set.",
+  "roles": [
+    { "id": "orchestrator", "label": "Orchestrator", "for": "The main chat: talking with you and steering the work.", "default": ["chat", "jobs"] },
+    { "id": "plan", "label": "Plan", "for": "Planning, brainstorming and design: work where thinking matters most.", "default": ["planner"] },
+    { "id": "review", "label": "Review", "for": "Reviewing work that is done: code, plans, results.", "default": [] },
+    { "id": "build", "label": "Build", "for": "Writing and changing code from a clear plan.", "default": ["helpers", "parallel"] },
+    { "id": "easy", "label": "Easy", "for": "Chores and high-volume simple work: renames, formatting, lookups.", "default": [] },
+    { "id": "judge", "label": "Judge", "for": "The goal judge and small one-off jobs: short answers, checks.", "default": ["goal", "ask", "bgreview"] }
+  ]
+}

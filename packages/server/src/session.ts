@@ -24,7 +24,7 @@ import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
-import { DENY_CHAT, DENY_AGENT, DENY_OFF, fenceAnswer, fenceTrusts, gitWords, shellOk } from './approve-fence.js';
+import { DENY_CHAT, DENY_AGENT, DENY_OFF, DENY_BRANCH, fenceAnswer, fenceTrusts, gitSafe, gitSaveOk, shellOk } from './approve-fence.js';
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
   capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookFor, playbookLookup, usableSkills, type Playbook,
@@ -115,7 +115,7 @@ export interface SessionDeps {
   /** The generation of the provider's validated manifest as installed NOW (`generationOf`): an engine opened for another one is dropped, so a changed price, path, header or body is used from the next reply. */
   generation?: (provider: string) => string | undefined;
   /** The session's parallel run, if any (M5): its writes stay in its folder, and no new model call starts once the run's USD cap is reached. approve: the run's auto-approve mode (M7); none = every question is a card. */
-  parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined; hold?(sessionId: string, work: () => Promise<void>, signal: AbortSignal, slot?: (words?: string) => void): Promise<void> };
+  parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined; job?(sessionId: string): { gate?: string; install?: string }; hold?(sessionId: string, work: () => Promise<void>, signal: AbortSignal, slot?: (words?: string) => void): Promise<void> };
   /** Agent identity (W1). `peers`: the session ids of the parallel run that holds `sessionId`, in task order, itself included; `[sessionId]` when none. None: no look, the provider id as the model, no peers. */
   agents?: { style(): AgentStyleData | undefined; defaultModel(provider: string): string | undefined; peers(sessionId: string): string[] };
   /** The fallback model's cooldowns (D2), shared by every chat of the process. None: the shared one. */
@@ -504,8 +504,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
 
   /** The io for one tool request: in a fenced run the rule table answers it, and what is off the list is refused, never a card; else the plain io. */
+  const fenceExtra = () => { const j = deps.parallel?.job?.(id); return { exact: [j?.gate, j?.install].filter((x): x is string => !!x) }; };
   const toolIo = (r: ToolRequest): DriveIo => {
-    const a = fenceOn() ? fenceAnswer(r, cwd, dir) ?? (deps.parallel?.approve?.(id) === 'fence' ? DENY_OFF : DENY_CHAT) : undefined;
+    // Auto-approve on: a fenced run's shell has no list; the core shellCheck (`fence`) holds the git rule, so a request that reaches here is yes.
+    const auto = autoOn() && deps.parallel?.approve?.(id) === 'fence' && (r.tool === 'Bash' || r.tool === 'PowerShell') && r.reason === undefined;
+    const a = auto ? 'y' : fenceOn() ? fenceAnswer(r, cwd, dir, fenceExtra()) ?? (deps.parallel?.approve?.(id) === 'fence' ? DENY_OFF : DENY_CHAT) : undefined;
     return a === undefined ? io : { ...io, ask: (q) => ask(q, a) };
   };
 
@@ -947,7 +950,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const q = deps.parallel?.fenced(id) ? { ...p, inside: true as const } : p;
     if (!fenceOn()) return q;
     const words = (deps.parallel?.approve?.(id) === 'fence' ? DENY_OFF : DENY_CHAT).slice(2);   // 'n <words>'
-    return { ...q, shellCheck: (c: string) => (shellOk(c, cwd, dir) ? undefined : gitWords(c)?.slice(2) ?? words) };
+    if (autoOn()) return { ...q, shellCheck: (c: string) => (gitSafe(c, cwd, dir) ? undefined : DENY_BRANCH.slice(2)) };
+    return { ...q, shellCheck: (c: string) => (shellOk(c, cwd, dir, fenceExtra()) || gitSaveOk(c) ? undefined : words) };
   };
   /** Refuses a new model call once the parallel run's cap is reached (not in `call()`: a refusal after a compaction would drop its cost from the turn's sum). */
   const capCheck = (): Promise<void> | undefined => {

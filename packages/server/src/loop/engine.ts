@@ -522,7 +522,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
             continue;
           }
         }
-        if (!WORDS[cls].retry || ++tries >= TRIES) throw finalError(cls, e);
+        if (!WORDS[cls].retry || ++tries >= (opts.oneTry?.() ? 1 : TRIES)) throw finalError(cls, e);
         await sleep(retryDelay(tries, (e as { retryAfter?: string }).retryAfter, random), signal);
         if (signal.aborted) return 'cancelled';
         continue;

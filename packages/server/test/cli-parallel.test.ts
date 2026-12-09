@@ -146,6 +146,20 @@ describe('reins parallel', () => {
     expect(runsOf(home)[0]!.phase).toBe('done');
   });
 
+  it('--rerun <run id> <task> calls the rerun route with the task; a missing task exits 1 with the words', async () => {
+    const { home } = await fakeHome(TURNS);
+    const spy = spyFetch();
+    const cwd = repo();
+    const r = reins(['parallel', '--rerun', 'abc123', '2'], { home, cwd });
+    expect(await r.done).toBe(1);
+    const call = spy.mock.calls.find(([u]) => String(u).endsWith('/api/parallel/abc123/rerun'));
+    expect(JSON.parse(String((call![1] as RequestInit).body))).toEqual({ task: '2' });
+    expect(r.said.err).toContain('No such parallel run.');
+    const bare = reins(['parallel', '--rerun', 'abc123'], { home, cwd });
+    expect(await bare.done).toBe(1);
+    expect(bare.said.err).toContain('Give the run id and the task');
+  });
+
   it('Merge now? is not asked when the tasks first go idle: a red check, a fix turn, then the run lands itself', async () => {
     const { home } = await fakeHome([{ ...TURN, on: 'write a-bad', tools: [write('src/a.txt', 'bad')] }, { ...TURN, on: 'fix try 1', tools: [write('src/a.txt', 'good')] }]);
     const cwd = repo('write a-bad\n', {

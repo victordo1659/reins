@@ -1,6 +1,8 @@
 // A shell command that writes file content itself (a heredoc into a file, sed -i, a multi-line echo into a file) is refused with the right tool named.
 // The check is a rough read of the command, not a shell parser: it errs toward allowing. A program's own output redirect, a pipe and git are never refused.
-const WRITE_WORDS = 'Blocked by Reins: do not write file content through the shell. Use Write for a whole file, or Edit to change part of one.';
+import path from 'node:path';
+
+const WRITE_WORDS ='Blocked by Reins: do not write file content through the shell. Use Write for a whole file, or Edit to change part of one.';
 const EDIT_WORDS = 'Blocked by Reins: do not edit a file in place through the shell. Use Edit to change part of a file.';
 const NOWHERE = /^(\/dev\/null|nul|\$null)$/i;
 const WRAPPERS = new Set(['sudo', 'xargs', 'time', 'env', 'nice', 'command', 'exec', 'nohup']);
@@ -152,6 +154,54 @@ export function loneFile(command: string): string[] | undefined {
   // `head -n 5 f` has a value word; only cat, less, more and sed read a lone file by their own words.
   if (!['cat', 'less', 'more', 'sed'].includes(names[0]!) || args.length !== (sed ? 2 : 1) || args.at(-1) === '-') return undefined;
   return [...dirs, args.at(-1)!];
+}
+
+const SCRIPT = /\.(sh|ps1)$/i;
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh']);
+
+/**
+ * The absolute paths a command would write or delete (spec D4): stdout redirects, `-o X`, the target of cp/mv/install/ln/tee, every argument of rm,
+ * PowerShell's Set-Content, Out-File, Remove-Item, Copy-Item and Move-Item. `read` gives a script's text: a script file the command runs is scanned
+ * one level deep. A leading `cd X &&` moves the base. Best effort: `make` and other build tools are not read. ponytail: deeper scripts are not read.
+ */
+export function writeTargets(command: string, cwd: string, read?: (file: string) => string | undefined): string[] {
+  const hits: string[] = [];
+  let dir = cwd;
+  for (const s of segments(withoutBodies(command))) {
+    if (nameOf(s.words[0] ?? '') === 'cd' && s.words.length === 2) {
+      dir = path.resolve(dir, s.words[1]!);
+      continue;
+    }
+    const add = (w: string | undefined) => {
+      if (w) hits.push(path.resolve(dir, w));
+    };
+    s.out.forEach(add);
+    for (const i of programAt(s.words)) {
+      const prog = nameOf(s.words[i]!);
+      const rest = s.words.slice(i + 1);
+      const args = rest.filter((w) => !w.startsWith('-'));
+      rest.forEach((w, k) => {
+        if (w === '-o' || w === '--output') add(rest[k + 1]);
+        else if (/^-o./.test(w) && !w.startsWith('-o-')) add(w.slice(2));
+        else if (w.startsWith('--output=')) add(w.slice(9));
+      });
+      if (['cp', 'install', 'ln'].includes(prog)) add(args.at(-1));
+      else if (prog === 'mv') args.forEach(add);
+      else if (prog === 'tee' || prog === 'rm' || ['set-content', 'out-file', 'remove-item'].includes(prog)) args.forEach(add);
+      else if (prog === 'copy-item' || prog === 'move-item') {
+        const d = rest.findIndex((w) => w.toLowerCase() === '-destination');
+        add(d >= 0 ? rest[d + 1] : args.at(-1));
+      }
+      if (!read) continue;
+      // A script this segment runs: `./x.sh`, `bash x.sh`, `powershell -File x.ps1`.
+      const word = s.words[i]!;
+      const file = SCRIPT.test(word) ? word : SHELLS.has(prog) ? (prog.startsWith('p') ? rest[rest.findIndex((w) => w.toLowerCase() === '-file') + 1] : args[0]) : undefined;
+      if (!file || !SCRIPT.test(file)) continue;
+      const text = read(path.resolve(dir, file));
+      if (text !== undefined) hits.push(...writeTargets(text, dir));
+    }
+  }
+  return hits;
 }
 
 /** The refusal for a command that writes file content directly, or undefined. */

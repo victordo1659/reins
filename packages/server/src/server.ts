@@ -33,12 +33,12 @@ import { createBackground, type BgItem } from './background.js';
 import { closeBrowser } from './mods/browser/launch.js';
 import { createHolds } from './holds.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, spentOf, usdOf, type RunSpec } from './parallel.js';
-import { lastEnd } from './parallel-fix.js';
+import { lastEnd, rerunWords } from './parallel-fix.js';
 import { activeStyle } from './agents.js';
 import { chatMarkdown } from './chat-export.js';
 import { parallelTimings, sessionTimings } from './timings.js';
 import { createWave, isWave, settled, waitsOn, waveReport, type FixDeps } from './parallel-wave.js';
-import { addWorktrees, cleanRun, dirtyOf, git, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, saveWork, type GitDeps, type ParallelJobTask, type RunDeps } from './parallel-run.js';
+import { addWorktrees, cleanRun, dirtyOf, git, installAll, landRun, mergeRun, preflight, refreshTask, repoOf, RUN_BRANCH, saveWork, type GitDeps, type ParallelJobTask, type RunDeps } from './parallel-run.js';
 import { filesOverlap } from './job-files.js';
 import { createJobQueue } from './job-queue.js';
 import { createSampler, realCpus } from './job-machine.js';
@@ -432,7 +432,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // A refused manifest (a bad id, no trust yet) never reaches the pool: its row must not say it will start (bench: `davinci_resolve` said "Starts with a chat" and never ran).
     if (m.problems.length) return { text: 'Will not start: see the problem', tone: 'warn' };
     const s = mcpPool.status(m.id);
-    if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
+    if (s.state === 'running') return { text: `Running Â· ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
     if (s.state === 'failed') return { text: 'Failed to start', tone: 'warn' };
     if (s.state === 'needs-key') return { text: 'Needs a key', tone: 'warn' };
     return { text: 'Starts with a chat', tone: 'ok' };
@@ -531,6 +531,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));
   const fix: FixDeps = {
     limits: () => ({ fixTries: readSetting(o.store, 'jobs.fixTries'), redirects: readSetting(o.store, 'jobs.redirects') }),
+    stall: () => readSetting(o.store, 'jobs.stall'),
     auto: (run) => run.approve === 'fence' || readSetting(o.store, 'autoApprove'),
     capWords: (sessionId) => capWords(o.store, sessionId),
     redact: (s) => (o.redactor ? o.redactor.redact(s) : s),
@@ -1102,6 +1103,42 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return ok({ phase: 'merging' });
   }
 
+  /** Run one task again on a wave run (spec D1d). Its copy keeps its work and takes the run branch tip in; it gets its prompt again with the first line. */
+  async function rerunRoute(run: Run, body: unknown): Promise<Reply> {
+    const job = run.job;
+    if (!job?.runBranch) return fail(409, 'Only runs started with Run tasks at once can re-run one task.');
+    const key = (body as { task?: unknown } | undefined)?.task;
+    const t = typeof key === 'number' || (typeof key === 'string' && /^\d+$/.test(key)) ? job.tasks[Number(key) - 1] : job.tasks.find((x) => x.name === key);
+    if (!t) return fail(404, 'No such task.');
+    if (!['running', 'failed', 'done', 'interrupted'].includes(run.phase ?? '')) return fail(409, 'This run is not at a point where a task can run again.');
+    const out = job.notMerged.find((x) => x.name === t.name);
+    if (job.merged.includes(t.name)) return fail(409, `Task ${t.name} is already merged.`);
+    if (out?.why === 'no changes') return fail(409, `Task ${t.name} changed nothing, so there is nothing to run again.`);
+    const sid = run.tasks.find((x) => x.name === t.name)?.sessionId;
+    const s = sid ? sessions.get(sid) : undefined;
+    if (!s) return fail(409, 'The task session is gone.');
+    if (!taskEnded(sid!)) return fail(409, `Task ${t.name} is still running.`);
+    if (folderGone(t.dir)) return fail(409, `The worktree ${t.dir} is gone.`);
+    const release = claim(job.folder);
+    if (!release) return fail(409, CHECK_WORDS);
+    try {
+      const fix = { ...job.fix }, failures = { ...job.failures };
+      delete fix[t.name]; delete failures[t.name];
+      // A done run was landed: the main branch moved on purpose, so it is the new start the tips are checked against.
+      const head = run.phase === 'done' ? await git(job.repo, ['rev-parse', 'HEAD'], runDeps(run.id)) : job.head;
+      o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures } });
+    } catch (e) { release(); return fail(500, e instanceof Error ? e.message : String(e)); }
+    startJob(run.id, () => { release(); wave.kick(run.id); }, async () => {
+      const read = () => o.store.listParallel().find((x) => x.id === run.id)!.job!;
+      await refreshTask(read, t, stopJobs.signal, runDeps(run.id));
+      let text = t.prompt;
+      if (text === undefined) try { text = fs.readFileSync(path.join(t.dir, t.playbook), 'utf8'); } catch { text = `Do the task in ${t.playbook}.`; }
+      const a = s.runPrompt(`${rerunWords(out?.why ?? 'it did not finish')}\n\n${text}`);
+      if (!a.ok) throw new Error(`task ${t.name}: ${a.error}`);
+    });
+    return ok({ phase: 'running' });
+  }
+
   async function cleanRoute(run: Run): Promise<Reply> {
     const job = run.job;
     if (!job) return fail(409, 'This run was not started by Reins, so it has no merge or clean.');
@@ -1639,6 +1676,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (pm[2] === 'merge') return mergeRoute(run);
         if (pm[2] === 'clean') return cleanRoute(run);
         if (pm[2] === 'resume') return resumeParallel(run);
+        if (pm[2] === 'rerun') { const r = await parse(req); return 'fail' in r ? r.fail : rerunRoute(run, r.b); }
         if (pm[2] === 'forget') { o.store.deleteParallel(run.id); return ok(); }
         if (pm[2] === 'cap') {
           const r = await parse(req);

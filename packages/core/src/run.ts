@@ -151,6 +151,9 @@ export interface SubagentOpen {
   step: string;
   title: string;
   model?: string;
+  /** The step's `role:` and its kind: the host picks `model` > `role` > the kind's `defaultRole` > the session's. */
+  role?: string;
+  kind?: string;
   /** The step's own reasoning level; absent, the session's. */
   reasoning?: string;
   cwd?: string;
@@ -169,6 +172,8 @@ export interface SubagentOpen {
 export interface SubagentOpened {
   session: EngineSession;
   model?: string;
+  /** The role the host resolved the model from; logged on `subagent_started`. */
+  role?: string;
   label?: string;
   /** How the opened session holds a track's cap: `live` reads `usdRoom` before every call (a re-share reopens nothing); `process` (the default) holds `maxUsd` for the life of its process (a re-share reopens it). */
   cap?: 'live' | 'process';
@@ -1109,8 +1114,9 @@ export class Run {
       .filter((x): x is number => x !== undefined);
     const policy = policyOf(step);
     const o: SubagentOpen = {
-      step: id, title, policy: () => policy,
+      step: id, title, policy: () => policy, kind: step.kind,
       ...(step.attrs.model ? { model: step.attrs.model } : {}),
+      ...(step.attrs.role ? { role: step.attrs.role } : {}),
       ...(step.attrs.reasoning ? { reasoning: step.attrs.reasoning } : {}),
       ...(this.cwd !== undefined ? { cwd: this.cwd } : {}),
       // Reins made this engine session, so its running total starts at 0: a resumed subagent never has an unknown base.
@@ -1130,7 +1136,7 @@ export class Run {
     if (!this.alive(t)) { await s.close().catch(() => {}); return false; }   // a Stop while it opened sends nothing
     const rec: SubagentRecord = resumed ?? { sessionId: s.sessionId, cost: 0 };   // an unresumable old record never cost anything: cost > 0 means a reply was counted
     this.subagents[id] = rec;   // before the row below: its snapshot holds the session id, so a crash resumes it
-    this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}) }, t);
+    this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}) }, t);
     // A note typed with Resume (drive.ts queues it as a steer card) was meant for the subagent.
     const cards: QueuedCard[] = resumed ? (t === this.main ? this.pendingCards.splice(0) : t.notes?.splice(0) ?? []) : [];
     const notes = cards.map(textOfCard);

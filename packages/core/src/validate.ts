@@ -179,7 +179,8 @@ export function validate(
   // A `model:` or `reasoning:` line is parsed on any kind (a subagent owns both), so the kinds that do not own it say so here.
   const ownsKey = (s: Step, k: string) => { const n = NODES.get(s.kind); return !!n && (n.attrs.includes(k) || !!n.heading?.owns?.includes(k)); };
   for (const s of allSteps) {
-    for (const k of ['model', 'reasoning']) {
+    if (s.attrs.role !== undefined && s.attrs.model !== undefined && ownsKey(s, 'model')) diagnostics.push({ severity: 'warning', message: '`model:` wins over `role:`', pos: s.pos || { line: 1, col: 1 } });
+    for (const k of ['model', 'reasoning', 'role']) {
       if (s.attrs[k] !== undefined && !ownsKey(s, k)) diagnostics.push({ severity: 'warning', message: `\`${k}:\` does nothing on a ${s.kind} step`, pos: s.pos || { line: 1, col: 1 } });
     }
   }

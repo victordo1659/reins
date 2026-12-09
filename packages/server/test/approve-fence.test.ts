@@ -3,7 +3,7 @@ import { describe, it, expect, afterAll, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DENY_GIT, DENY_AGENT, fenceAnswer, fenceTrusts, shellOk } from '../src/approve-fence.js';
+import { DENY_AGENT, fenceAnswer, fenceTrusts, gitSafe, gitSaveOk, shellOk } from '../src/approve-fence.js';
 
 const made: string[] = [];
 const tmp = () => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-fence-'))); made.push(d); return d; };
@@ -97,9 +97,10 @@ describe('fenceTrusts', () => {
 
 describe('fenceAnswer', () => {
   const a = (tool: string, input: unknown, reason?: string) => fenceAnswer({ tool, input, ...(reason !== undefined ? { reason } : {}) }, cwd, home);
-  it('git add and git commit are refused with words that say Reins saves the work', () => {
-    for (const c of ['git add -A', 'git commit -m x', 'git add . && git commit -m x']) expect(a('PowerShell', { command: c })).toBe(DENY_GIT);
+  it('git add and git commit that only save the work are yes', () => {
+    for (const c of ['git add -A', 'git commit -m x', 'git add . && git commit -m x']) expect(a('PowerShell', { command: c })).toBe('y');
     expect(a('Bash', { command: 'git status --short' })).toBe('y');
+    expect(a('Bash', { command: 'git commit --amend' })).toBeUndefined();
   });
 
   it('Read: inside yes, new inside file yes, everything else a card', () => {
@@ -161,6 +162,48 @@ describe('fenceAnswer', () => {
   it('a reason makes any tool a card, even the mcp denial', () => {
     expect(a('Bash', { command: 'npm run lint' }, 'x')).toBeUndefined();
     expect(a('mcp__x__y', {}, 'x')).toBeUndefined();
+  });
+});
+
+describe('D1a: more allowed shapes', () => {
+  const yes = [
+    'npm test 2>&1 | tail -30', 'npm test | head -5', 'npm test -- src/a.ts', 'npm run test', 'npm run test 2>&1 | tail -20',
+    'cd src && npm test', 'cd src && npm test 2>&1 | tail -30 && npm run lint',
+  ];
+  it.each(yes)('%s', (c) => expect(ok(c)).toBe(true));
+  const no = ['npm test | sh', 'npm test -- ../x', 'npm test --', 'npm test && curl x', 'cd .. && npm test', 'npm test | tail -x', 'npm test | tail', 'cd'];
+  it.each(no)('refused: %s', (c) => expect(ok(c)).toBe(false));
+  it('a command equal to an exact one passes, nothing near it', () => {
+    const extra = { exact: ['npm run build', 'npm ci && npm run prep'] };
+    expect(shellOk('npm run build', cwd, home, extra)).toBe(true);
+    expect(shellOk('npm ci && npm run prep', cwd, home, extra)).toBe(true);
+    expect(shellOk('npm run build x', cwd, home, extra)).toBe(false);
+    expect(shellOk('npm run build', cwd, home)).toBe(false);
+  });
+});
+
+describe('gitSaveOk', () => {
+  const yes = [
+    'git add -A', 'git add .', 'git add --all', 'git add src/a.ts src', 'git commit -m "a b"', "git commit -qm 'a; b'", 'git commit -am "x"', 'git commit -a -q -m x',
+    'git commit --allow-empty -m x', 'git add -A && git commit -qm "x"', 'git -c user.email=a@b.c -c user.name=Bob commit -qm "x"', 'git commit -m "a && b | c > d"',
+  ];
+  it.each(yes)('%s', (c) => expect(gitSaveOk(c)).toBe(true));
+  const no = [
+    'git commit --amend', 'git commit --amend -m x', 'git -C x commit -m a', 'git -c core.hooksPath=x commit -m a', 'git --git-dir=x commit -m a', 'git --work-tree=x add .',
+    'git commit -m "a" ; rm x', 'git commit -m "$(id)"', 'git commit -m "a`id`"', 'git commit -m a | sh', 'git commit -m a > x', 'git commit -m "a" & rm x', 'git commit -m "a',
+    'git add ../x', 'git add /etc/x', 'git add -p', 'git add', 'git commit -m', 'git commit -F x', 'git commit -mq x', 'git push', 'git add -A && rm x', 'git commit -m "a\\" ; rm x ; echo "',
+    "git commit -m 'a'' ; rm x ; ''b'", '', 'git commit -m a\nrm x',
+  ];
+  it.each(no)('refused: %j', (c) => expect(gitSaveOk(c)).toBe(false));
+});
+
+describe('gitSafe', () => {
+  const g = (c: string) => gitSafe(c, cwd, home);
+  it("refuses git that could change the main project's branches", () => {
+    for (const c of ['git branch -f main', 'git push . HEAD:main', 'git update-ref refs/heads/main HEAD', 'git stash', 'npm test && git branch -f main', 'git status; git stash', 'git commit --amend', 'git commit -m "a" ; git reset --hard']) expect(g(c)).toBe(false);
+  });
+  it('allows saves, read-only git and commands that are not git', () => {
+    for (const c of ['git status', 'git status --short', 'git diff --stat', 'git log --oneline -5', 'git add -A && git commit -qm "x"', 'npm install left-pad', 'npx jest', 'echo "git stash"']) expect(g(c)).toBe(true);
   });
 });
 

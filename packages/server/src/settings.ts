@@ -61,9 +61,9 @@ export const SETTINGS = {
       && Object.entries(v).every(([k, n]) => k !== '' && Number.isInteger(n) && (n as number) >= 1),
   },
   // Fix turns a failed task gets, then new directions from the run's planner. Whole numbers 0 to 10; both 0 is off.
-  // W34: null is no limit (P2b makes it the default and reads it; until then the defaults stay 2 and 2).
-  'jobs.fixTries': { default: 2, valid: (v: unknown) => v === null || isCount(v) },
-  'jobs.redirects': { default: 2, valid: (v: unknown) => v === null || isCount(v) },
+  // W34: null is no limit, the default; the loop then stops on a stall (`jobs.stall`).
+  'jobs.fixTries': { default: null as number | null, valid: (v: unknown) => v === null || isCount(v) },
+  'jobs.redirects': { default: null as number | null, valid: (v: unknown) => v === null || isCount(v) },
   // W34: the same normalized fix failure this many times in a row ends a task as stalled. 0 is off.
   'jobs.stall': { default: 3, valid: isCount },
   // W34 fallback: an ordered list of `provider:model` (a bare model is the chat's provider); empty is no fallback.

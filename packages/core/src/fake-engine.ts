@@ -61,6 +61,8 @@ export interface OpenOptions {
   keep?: () => string[];
   /** false: the engine reads no project instruction files (a one-off judge must not be steered by a repo file). */
   instructions?: false;
+  /** true: a failed reply call gets one try, not the table's (the first call after a switch back to the primary). */
+  oneTry?: () => boolean;
   policy: () => Policy;
   onApprove?: (req: ToolRequest) => Promise<Decision>;
   /** A card is its text, or its text and the media that ride with it (a steer with attachments). */

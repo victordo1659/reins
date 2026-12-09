@@ -61,7 +61,7 @@ export async function registerPack(dir: string): Promise<() => void> {
   try {
     for (const mod of packMods(dir)) {
       const { main, order } = mod.manifest;
-      if (mod.manifest.kind === 'vibe') continue; // data only (the working words): no code to activate
+      if (['vibe', 'goal', 'roles'].includes(String(mod.manifest.kind))) continue; // data only (working words, the goal judge, the roles): no code to activate
       if (typeof main !== 'string' || typeof order !== 'number') throw new Error(`pack mod ${mod.id}: needs "main" and a numeric "order"`);
       const api = {
         env: process.env,

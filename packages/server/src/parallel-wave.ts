@@ -3,12 +3,12 @@ import { filesOverlap } from './job-files.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseAnswer } from './drive.js';
-import { directionWords, fixWords, parseDirection, plannerWords, tail } from './parallel-fix.js';
+import { directionWords, fixWords, normFailure, parseDirection, plannerWords, tail } from './parallel-fix.js';
 import { autoLand, catchUp, checkIn, git, landTask, last20, refreshTask, tidyRun, undoTask } from './parallel-run.js';
 import type { ParallelJob, ParallelJobTask, RunDeps } from './parallel-run.js';
 import type { RunSpec } from './parallel.js';
 import { under } from './session.js';
-import type { ParallelRow, Store } from './store.js';
+import type { ParallelFix, ParallelRow, Store } from './store.js';
 
 export const isWave = (spec: RunSpec): boolean => spec.tasks.some((t) => t.needs !== undefined || t.files !== undefined);
 export const settled = (job: ParallelJob, name: string): boolean => job.merged.includes(name) || job.notMerged.some((x) => x.name === name);
@@ -69,7 +69,10 @@ export interface Wave {
 }
 
 export interface FixDeps {
-  limits(): { fixTries: number; redirects: number };
+  /** `null` is no limit. */
+  limits(): { fixTries: number | null; redirects: number | null };
+  /** `jobs.stall`: the same failure this many times in a row ends the task. 0 or none: never. Default 3. */
+  stall?(): number;
   auto(run: ParallelRow, sessionId: string): boolean;
   capWords(sessionId: string): string | undefined;
   redact(text: string): string;
@@ -109,7 +112,14 @@ export function createWave(o: {
   const again = new Set<string>();            // runs an answer could not kick: the lane held the claim
 
   /** The planner is told the task, its playbook, its diff and the output. Reads fresh after the awaits: Stop all may have come. */
-  const startPlanner = async (run: ParallelRow, t: ParallelJobTask, lim: { tries: number; redirects: number }, d: RunDeps) => {
+  /** The seen list with this failure added, and whether the last `jobs.stall` of them are all the same. */
+  const seenWith = (f: ParallelFix | undefined, failure: string) => {
+    const n = o.fix!.stall?.() ?? 3;
+    const seen = [...(f?.seen ?? []), normFailure(failure)].slice(-Math.max(n, 1));
+    return { seen, stalled: n > 0 && seen.length >= n && seen.every((x) => x === seen[0]) };
+  };
+
+  const startPlanner = async (run: ParallelRow, t: ParallelJobTask, lim: { tries: number | null; redirects: number | null }, d: RunDeps) => {
     const id = run.id, fx = o.fix!, job = run.job!;
     let playbook = t.prompt ?? '';
     try {
@@ -121,9 +131,11 @@ export function createWave(o: {
     if (!cur || cur.halted) return;
     const f = cur.fix?.[t.name];
     const redirect = (f?.redirects ?? 0) + 1;
+    const s = seenWith(f, cur.failures?.[t.name] ?? '');
+    if (s.stalled) { failTask(id, t.name, 'failed: stalled', d); return; }
     const p = fx.plan(run, t, fx.redact(plannerWords({ task: t.name, playbook: tail(playbook), diff: tail(diff), output: cur.failures?.[t.name] ?? '', redirect, of: lim.redirects })), f?.planner);
     if ('error' in p) { failTask(id, t.name, `failed: ${p.error}`, d); return; }
-    d.save({ job: { fix: { ...cur.fix, [t.name]: { tries: f?.tries ?? 0, ...f, redirects: redirect, limit: lim, state: 'planning', planner: p.sessionId } } } });
+    d.save({ job: { fix: { ...cur.fix, [t.name]: { tries: f?.tries ?? 0, ...f, redirects: redirect, limit: lim, state: 'planning', planner: p.sessionId, seen: s.seen } } } });
   };
 
   /** Back to the coder with a direction: fresh tries, the name out of notMerged, one tick. */
@@ -139,7 +151,7 @@ export function createWave(o: {
   const askOwner = (run: ParallelRow, t: ParallelJobTask, sid: string) => {
     const f = run.job!.fix![t.name]!;
     asking.add(sid);
-    o.fix!.ask(sid, { prompt: `New direction for ${t.name}: approve, or write your own`, title: `Planner, direction ${f.redirects} of ${f.limit.redirects}`, detail: `${f.direction ?? ''}\n\nWhy: ${f.reason ?? ''}` }).then(
+    o.fix!.ask(sid, { prompt: `New direction for ${t.name}: approve, or write your own`, title: `Planner, direction ${f.redirects}${f.limit.redirects === null ? '' : ` of ${f.limit.redirects}`}`, detail: `${f.direction ?? ''}\n\nWhy: ${f.reason ?? ''}` }).then(
       (x) => { asking.delete(sid); if (x === null) return; answers.set(sid, x); kick(run.id, true); },
       () => { asking.delete(sid); },
     );
@@ -178,13 +190,15 @@ export function createWave(o: {
       if (job.halted || fx.capWords(sid)) continue;
       const lim = f?.limit ?? { tries: fx.limits().fixTries, redirects: fx.limits().redirects };
       if (lim.tries === 0 && lim.redirects === 0) continue;
-      if ((f?.tries ?? 0) < lim.tries) return step(t.name, async () => {
+      if (lim.tries === null || (f?.tries ?? 0) < lim.tries) return step(t.name, async () => {
         const tries = (f?.tries ?? 0) + 1;
-        d.save({ job: { fix: { ...job.fix, [t.name]: { ...f, tries, redirects: f?.redirects ?? 0, limit: lim, state: 'fixing' } }, notMerged: job.notMerged.filter((x) => x.name !== t.name) } });
+        const s = seenWith(f, job.failures?.[t.name] ?? '');
+        if (s.stalled) { failTask(id, t.name, 'failed: stalled', d); return; }
+        d.save({ job: { fix: { ...job.fix, [t.name]: { ...f, tries, redirects: f?.redirects ?? 0, limit: lim, state: 'fixing', seen: s.seen } }, notMerged: job.notMerged.filter((x) => x.name !== t.name) } });
         const w = fx.send(sid, fx.redact(fixWords(tries, lim.tries, job.failures?.[t.name] ?? '')));
         if (w) failTask(id, t.name, `failed: ${w}`, d);
       });
-      if ((f?.redirects ?? 0) < lim.redirects) return step(t.name, () => startPlanner(run, t, lim, d));
+      if (lim.redirects === null || (f?.redirects ?? 0) < lim.redirects) return step(t.name, () => startPlanner(run, t, lim, d));
       return step(t.name, async () => { failTask(id, t.name, 'failed', d); });
     }
     return undefined;
@@ -232,7 +246,7 @@ export function createWave(o: {
         if (!g) return;
         const fresh = rowOf(id)!.job!;
         if (g.exitCode === 0) {
-          d.save({ job: { checking: undefined, ...(g.flaky?.length ? { flaky: { ...fresh.flaky, [name]: g.flaky } } : {}), ...(g.accepted && Object.keys(g.accepted).length ? { accepted: { ...fresh.accepted, ...g.accepted } } : {}) } });
+          d.save({ job: { checking: undefined, tip: await git(dir, ['rev-parse', 'HEAD'], d, { noSignal: true }), ...(g.flaky?.length ? { flaky: { ...fresh.flaky, [name]: g.flaky } } : {}), ...(g.accepted && Object.keys(g.accepted).length ? { accepted: { ...fresh.accepted, ...g.accepted } } : {}) } });
         } else await undoTask(fresh, fresh.tasks.find((t) => t.name === name)!, tail(g.stdout), d);
         saveWords(id, d);
         o.poke();
