@@ -74,7 +74,7 @@ function modelWords(name: string, model: unknown, effort: unknown): string | und
   return undefined;
 }
 
-export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string }> };
+export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string; role?: string; why?: string }> };
 
 export function checkBody(b: unknown): { value: ParallelBody } | { error: string } {
   const o = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
@@ -104,7 +104,7 @@ export function checkBody(b: unknown): { value: ParallelBody } | { error: string
   return { value: { title: o.title, repo: o.repo, ...(o.capUsd !== undefined ? { capUsd: o.capUsd } : {}), ...(o.approve !== undefined ? { approve: 'fence' as const } : {}), tasks } };
 }
 
-export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }
+export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; role?: string; why?: string; needs?: string[]; files?: string[] }> }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
 const inside = (p: unknown) => typeof p === 'string' && !!p && !/[\0:]/.test(p) && !path.isAbsolute(p) && !path.win32.isAbsolute(p) && !p.split(/[\\/]/).some((s) => /^[. ]+$/.test(s));

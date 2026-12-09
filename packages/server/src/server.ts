@@ -127,7 +127,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'roles.map'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -430,7 +430,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       ...(typeof raw.timeout === 'number' ? { timeout: raw.timeout } : {}),
       ...(Array.isArray(raw.tools) ? { tools: raw.tools.filter((t): t is string => typeof t === 'string') } : {}),
       ...triggersOf(raw),
-    } as McpServer]; // ponytail: `McpServer` still has a required `command` and no url fields until M1b (pool.ts) adds them; the cast goes then
+    }];
   });
   // The state words of a row (`ModEnv.status`): a server from the pool, a hook by its count. Any other mod has none.
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -440,7 +440,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // A refused manifest (a bad id, no trust yet) never reaches the pool: its row must not say it will start (bench: `davinci_resolve` said "Starts with a chat" and never ran).
     if (m.problems.length) return { text: 'Will not start: see the problem', tone: 'warn' };
     const s = mcpPool.status(m.id);
-    if (s.state === 'running') return { text: `Running Â· ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
+    if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
     if (s.state === 'failed') return { text: 'Failed to start', tone: 'warn' };
     if (s.state === 'needs-key') return { text: 'Needs a key', tone: 'warn' };
     return { text: 'Starts with a chat', tone: 'ok' };
@@ -1661,6 +1661,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'loader.pinned': readSetting(o.store, 'loader.pinned'),
         'desktop.tray': readSetting(o.store, 'desktop.tray'),
         'bg.wake': readSetting(o.store, 'bg.wake'), 'browser.show': readSetting(o.store, 'browser.show'), 'browser.cdpUrl': readSetting(o.store, 'browser.cdpUrl'), 'computer.cursor': readSetting(o.store, 'computer.cursor'),
+        'fallback.models': readSetting(o.store, 'fallback.models'), 'goal.judgeModel': readSetting(o.store, 'goal.judgeModel'), 'goal.stall': readSetting(o.store, 'goal.stall'), 'goal.rounds': readSetting(o.store, 'goal.rounds'), 'roles.map': readSetting(o.store, 'roles.map'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {

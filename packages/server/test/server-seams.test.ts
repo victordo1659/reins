@@ -212,4 +212,16 @@ describe('Settings > Safety', () => {
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'chatCapUsd', value: 5 } })).status).toBe(200);
     expect((await w.api('GET', '/api/restore/settings')).json.chatCapUsd).toBe(5);
   });
+
+  it('the goal and fallback settings the app saves here are read and written', async () => {
+    const w = await bootLoop([TURN]);
+    expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'goal.stall', value: 5 } })).status).toBe(200);
+    expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'goal.judgeModel', value: 'openai:x' } })).status).toBe(200);
+    expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'goal.rounds', value: -1 } })).status).toBe(400);
+    const got = (await w.api('GET', '/api/restore/settings')).json;
+    expect(got['goal.stall']).toBe(5);
+    expect(got['goal.judgeModel']).toBe('openai:x');
+    expect(got['goal.rounds']).toBe(0);
+    expect(got['fallback.models']).toEqual([]);
+  });
 });

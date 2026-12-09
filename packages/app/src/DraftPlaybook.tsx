@@ -13,6 +13,22 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const NAME_WORDS = 'A name has lowercase letters, digits and dashes, and at most 64 characters.';
 export const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** A preview step that names a role: the model the role maps to now (none = the chat's model), and the reason. `inputPrice` is dollars per million input tokens. */
+type RoleStep = { role?: string; why?: string; model?: { model: string; label: string; inputPrice?: number } };
+
+/** `plan -> claude-opus-5-5`, or `plan -> chat's model` when the role has no model; then the reason. Nothing for a step with no role. */
+export function StepRole({ step }: { step: RoleStep }) {
+  if (!step.role) return null;
+  return <span className="memd-role">{step.role} -&gt; {step.model?.model ?? "chat's model"}{step.why ? ` (why: ${step.why})` : ''}</span>;
+}
+
+/** One line of input prices per million tokens, one per model the steps use. Empty when no step has a priced model. */
+export function priceLine(steps: RoleStep[]): string {
+  const prices = new Map<string, number>();
+  for (const s of steps) if (s.model?.inputPrice !== undefined) prices.set(s.model.model, s.model.inputPrice);
+  return prices.size ? `Input price per million tokens: ${[...prices].map(([m, p]) => `${m} $${p}`).join(', ')}.` : '';
+}
+
 /** "5 min ago": coarse on purpose. */
 export function ago(at: number): string {
   const min = Math.floor((Date.now() - at) / 60_000);
@@ -221,11 +237,13 @@ export function DraftPlaybook({ cwd, id, onLeave, onChanged, onOpenPlaybook }: {
                       {s.depth === 0
                         ? <label><input type="checkbox" checked={form.keep.includes(s.id)} disabled={!open || byHand} onChange={(e) => edit({ keep: e.target.checked ? [...form.keep, s.id] : form.keep.filter((k) => k !== s.id) })} /> {words}</label>
                         : <span>{words}</span>}
+                      <StepRole step={s as RoleStep} />
                       <span className="memd-ran">{ran}</span>
                     </li>
                   );
                 })}
               </ul>
+              {priceLine(pre.steps as RoleStep[]) && <p className="memd-sub">{priceLine(pre.steps as RoleStep[])}</p>}
               {byHand && <p className="memd-sub">Edited by hand: the ticks no longer change the text.</p>}
             </>
           )}

@@ -37,6 +37,7 @@ function setup(o: Opts = {}) {
   if (o.map) store.putSetting('roles.map', o.map);
   const made: Array<Parameters<MakeEngine>[0]> = [];
   const opens: OpenOptions[] = [];
+  const specs: Array<{ tasks: Array<{ model?: string; effort?: string }> }> = [];
   const inTurn: Array<() => Promise<void>> = [];
   const makeEngine: MakeEngine = (e) => {
     const k = made.push(e) - 1;
@@ -68,7 +69,7 @@ function setup(o: Opts = {}) {
     },
     fallback: { ...createFallback({}), cooling: (_p, m) => cool.has(m) } as Fallback,
     agentTools: {
-      repoOf: async (c: string) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
+      repoOf: async (c: string) => c, preview: async () => ({ status: 200, body: {} }), start: async (_c: string, spec: unknown) => { specs.push(spec as { tasks: Array<{ model?: string; effort?: string }> }); return { status: 200, body: { id: 'r1' } }; },
       stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined,
       templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
       skills: () => [], mcpLabels: () => [], blocks: () => [],
@@ -84,9 +85,15 @@ function setup(o: Opts = {}) {
     const r = await opens[0]!.onAgentTool!('reins_helpers', input);
     return typeof r === 'string' ? r : r.text;
   };
+  const parallel = async (input: unknown): Promise<string> => {
+    const d = await made[0]!.onApprove({ tool: 'reins_parallel', input, agent: 'reins_parallel' });
+    expect(d.behavior).toBe('allow');
+    const r = await opens[0]!.onAgentTool!('reins_parallel', input);
+    return typeof r === 'string' ? r : r.text;
+  };
   const notes = () => store.readLog('s1').filter((r) => r.type === 'note').map((r) => String((r.data as { text: string }).text));
   const on = (i: number) => ({ model: made[i]!.model, effort: made[i]!.effort });
-  return { s, store, cwd, made, opens, message, helpers, notes, on };
+  return { s, store, cwd, made, opens, specs, message, helpers, parallel, notes, on };
 }
 
 describe('roles: an empty map is today', () => {
@@ -165,6 +172,20 @@ describe('roles: helpers', () => {
   });
 });
 
+describe('roles: reins_parallel', () => {
+  const P3 = ['a', 'b', 'c'].map((n) => ({ name: n, prompt: `Do ${n}.`, files: [`dir${n}/**`] }));
+  it('each task runs on its role, then the parallel default; a task model wins; an empty map keeps the chat model', async () => {
+    const w = setup({ map: MAP });
+    let said = '';
+    await w.message(async () => { said = await w.parallel({ tasks: [{ ...P3[0], role: 'plan' }, { ...P3[1], model: 'claude-haiku-5-5' }, P3[2]] }); });
+    expect(said).toContain('Started 3 tasks');
+    expect(w.specs[0]!.tasks.map((t) => t.model)).toEqual(['claude-sub:claude-opus-5-5', 'claude-haiku-5-5', 'claude-sub:claude-sonnet-5-5']);
+    const e = setup();
+    await e.message(async () => { await e.parallel({ tasks: P3 }); });
+    expect(e.specs[0]!.tasks.map((t) => t.model)).toEqual(['claude-sub:chat-m', 'claude-sub:chat-m', 'claude-sub:chat-m']);
+  });
+});
+
 describe('roles: the tool specs', () => {
   it('with a map, reins_helpers and reins_skill say the roles and helpers take the three fields', async () => {
     const w = setup({ map: MAP });
@@ -186,10 +207,16 @@ describe('roles: playbook steps', () => {
     await until(() => w.made.length >= 2);
     await w.s.idle();
   };
-  // ponytail: the subagent block's `attrs` in `mods/subagent/index.ts:15` has no `role` yet (O2 changed only mod.json), so a file with `role:` is refused as an unknown attribute.
-  // The role path of openSubagent is covered by the review test below; these two need that one word.
-  it.todo('role: review runs the step on review; the subagent row names the role');
-  it.todo('model: with role: on the step keeps that model');
+  it('role: review runs the step on review', async () => {
+    const w = setup({ map: MAP });
+    await run(w, '## subagent one\nrole: review\n> Look.\n');
+    expect(w.on(1).model).toBe('claude-opus-5-5');
+  });
+  it('model: with role: on the step keeps that model', async () => {
+    const w = setup({ map: MAP });
+    await run(w, '## subagent one\nrole: review\nmodel: claude-haiku-5-5\n> Look.\n');
+    expect(w.on(1).model).toBe('claude-haiku-5-5');
+  });
   it('model: on the step keeps that model, and with a map too', async () => {
     const w = setup({ map: MAP });
     await run(w, '## subagent one\nmodel: claude-haiku-5-5\n> Look.\n');

@@ -2408,7 +2408,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const checked = checkTasks(a.tasks, { repo, cwd }, undefined, rolesOffered());
     if ('refused' in checked) return checked.refused;
     if (t.openRunOn(repo)) return BUSY_WORDS;
-    const prev = await t.preview(cwd, specFromTasks(checked.tasks, {}));
+    const taskRole = (role: string | undefined) => { const r = roleRun(role ?? roleFor(roleList(), 'parallel')); return r ? { model: onRole(r), ...(r.effort ? { effort: r.effort } : {}) } : undefined; };
+    const prev = await t.preview(cwd, specFromTasks(checked.tasks, { roleModel: taskRole }));
     const pv = prev.body as { error?: string; noCommit?: boolean; dirty?: string[]; check?: string; install?: string };
     if (prev.status !== 200) return `Not started: ${pv.error ?? 'Reins could not look at the project.'} Do the job in this chat.`;
     if (pv.noCommit) return NO_COMMIT_WORDS;
@@ -2416,9 +2417,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const context = contextOf(store.readLog(id), redactText);
     // Each task runs on this chat's provider, model and effort (not the default provider): a chat on Reins' own loop fans out on it too.
     const own = store.getSession(id)!;
-    const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\n\nThe whole job, for context:\n${context}`, ...(own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(own.effort ? { effort: own.effort } : {}) }));
+    // A task's own model, then its role (or the `parallel` default role), then the chat's.
+    const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\n\nThe whole job, for context:\n${context}`, ...(x.role ? { role: x.role } : {}), ...(x.why ? { why: x.why } : {}), ...(x.model ? { model: x.model } : !taskRole(x.role) && own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(!x.model && taskRole(x.role) ? {} : own.effort ? { effort: own.effort } : {}) }));
     const spec = {
-      ...specFromTasks(tasks, { ...(pv.check !== undefined ? { check: pv.check } : {}), ...(pv.install !== undefined ? { install: pv.install } : {}) }),
+      ...specFromTasks(tasks, { roleModel: taskRole, ...(pv.check !== undefined ? { check: pv.check } : {}), ...(pv.install !== undefined ? { install: pv.install } : {}) }),
       ...(left !== undefined ? { capUsd: left } : {}),   // no cap unless the user set one for the chat
     };
     const started = await t.start(cwd, spec);

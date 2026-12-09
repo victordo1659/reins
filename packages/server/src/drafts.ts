@@ -36,7 +36,7 @@ const firstError = (ds: Diagnostic[]): string | undefined => ds.find((x) => x.se
 /** W34 D8: what a step's role runs on now, for the draft card; `inputPrice` is dollars per million input tokens. Undefined = not mapped (the card says "chat's model"). */
 export type RoleView = { model: string; label: string; inputPrice?: number };
 /** A preview step that names a role (spec D8). The server's `WorkflowPreview['steps']` is the base. */
-export type RoleStep = WorkflowPreview['steps'][number] & { role?: string; model?: RoleView };
+export type RoleStep = WorkflowPreview['steps'][number] & { role?: string; why?: string; model?: RoleView };
 
 export function createDrafts(d: { store: Store; home: string; redactor?: Redactor; memory?: GrowthMemory; openCwds: () => string[]; clock?: () => number; roleView?: (role: string) => RoleView | undefined }): Drafts & ChatDrafts {
   const clock = d.clock ?? Date.now;
@@ -97,7 +97,8 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
       const role = typeof a?.role === 'string' && a.role ? a.role : undefined;
       if (!role) return s;
       const model = d.roleView?.(role);
-      return { ...s, role, ...(model ? { model } : {}) };
+      const why = typeof a?.why === 'string' && a.why ? a.why : undefined;
+      return { ...s, role, ...(why ? { why } : {}), ...(model ? { model } : {}) };
     });
   }
 

@@ -23,6 +23,13 @@ function GroupTime({ id, seen }: { id: string; seen: number }) {
   return t && t.started !== undefined ? <p className="counts" title="Wall time and the work in it">{timeWords(t)}</p> : null;
 }
 
+/** What a task row says of its model: `[plan: ]claude-opus-5-5, high (why: hard core parser)`. Empty when the task has none of them. */
+export const taskNote = (t: { role?: string; model?: string; effort?: string; why?: string }): string => {
+  const on = [t.model, t.effort].filter(Boolean).join(', ');
+  const head = t.role ? (on ? `${t.role}: ${on}` : t.role) : on;
+  return head && t.why ? `${head} (why: ${t.why})` : head;
+};
+
 function RerunButton({ runId, name }: { runId: string; name: string }) {
   const [why, setWhy] = useState('');
   return (
@@ -52,7 +59,8 @@ export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, o
             <GroupTime id={g.run.id} seen={g.sessions.reduce((n, s) => n + s.lastSeq, 0)} />
             {waveLines(g.run).map((l, i) => {
               const name = g.run.job!.tasks[i]!.name;
-              return <p key={l} className="counts">{showText(l)}{canRerun(g.run, name, g.sessions) && <RerunButton runId={g.run.id} name={name} />}</p>;
+              const note = taskNote(g.run.job!.tasks[i]!);
+              return <p key={l} className="counts">{showText(l)}{note && <span className="trole"> {showText(note)}</span>}{canRerun(g.run, name, g.sessions) && <RerunButton runId={g.run.id} name={name} />}</p>;
             })}
             <p className={g.over ? 'cost over' : 'cost'}>{`${g.costUnknown ? 'at least ' : ''}${money(g.cost)}${g.cap !== undefined ? ` of ${usd(g.cap)}` : ''}`}</p>
             {Object.values(c).some(Boolean) && (
