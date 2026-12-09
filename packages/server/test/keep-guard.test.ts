@@ -88,7 +88,7 @@ describe('writeTargets', () => {
   });
 
   it('does not hit a read or a run', () => {
-    for (const cmd of ['./executable --help', 'cat executable', 'ls -l executable', 'cp executable b', 'go build -o other .']) expect(hits(cmd), cmd).toBe(false);
+    for (const cmd of ['./executable --help', 'cat executable', 'ls -l executable', 'cp executable b', 'mv executable executable.orig', 'go build -o other .']) expect(hits(cmd), cmd).toBe(false);
   });
 
   it('reads one script level: ./x.sh, bash x.sh, powershell -File x.ps1', () => {

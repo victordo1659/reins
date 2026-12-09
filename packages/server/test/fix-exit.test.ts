@@ -221,6 +221,7 @@ describe('the fix loop and the redirect, seven runs', () => {
   it('6 failed: A is failed, C waits for it, B lands, and Stop all then Merge lands B on main', async () => {
     const w = await world({ when: [PLANS, ...WRITES] });
     tries(w, 1, 1);
+    w.store.putSetting('jobs.stall', 0);   // W34 P2b: the same red three times would end it as stalled; this run is about the one try and the one redirect running out
     const R = toy();
     // the check is red whenever A's merge is the tip, so B (which starts on A's merge and keeps A's file) can pass its own check
     const id = await begin(w, R, { fence: true, gate: R.gate('subject', 'parallel: merge A'), tasks: [{ name: 'A', playbook: 'wa.reins.md', files: ['src/a.txt'] }, { name: 'B', playbook: 'wb.reins.md', needs: ['A'], files: ['src/b.txt'] }, { name: 'C', needs: ['A', 'B'], files: ['src/c.txt'] }] });

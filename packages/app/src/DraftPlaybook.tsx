@@ -16,7 +16,7 @@ export const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** A preview step that names a role: the model the role maps to now (none = the chat's model), and the reason. `inputPrice` is dollars per million input tokens. */
 type RoleStep = { role?: string; why?: string; model?: { model: string; label: string; inputPrice?: number } };
 
-/** `plan -> claude-opus-5-5`, or `plan -> chat's model` when the role has no model; then the reason. Nothing for a step with no role. */
+/** `plan -> <model>`, or `plan -> chat's model` when the role has no model; then the reason. Nothing for a step with no role. */
 export function StepRole({ step }: { step: RoleStep }) {
   if (!step.role) return null;
   return <span className="memd-role">{step.role} -&gt; {step.model?.model ?? "chat's model"}{step.why ? ` (why: ${step.why})` : ''}</span>;

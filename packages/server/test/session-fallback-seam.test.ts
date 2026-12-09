@@ -24,10 +24,10 @@ function setup(steps: Step[], o: { models?: string[]; due?: () => boolean; cooli
   const cwd = tmp();
   const home = tmp();
   if (!o.store) store.putSetting('fallback.models', o.models ?? ['fb']);
-  const calls: Array<{ text: string; model: string | null; oneTry: boolean }> = [];
+  const calls: Array<{ text: string; model: string | null; oneTry: boolean; media: number }> = [];
   const picks: string[] = [];
   const opens: Array<OpenOptions & { oneTry?: () => boolean }> = [];
-  const makeEngine: MakeEngine = () => ({
+  const makeEngine: MakeEngine = (mk) => ({
     id: 'fake',
     probe: async () => ({ installed: true, loggedIn: true, capabilities: { midTurnSteer: 'hook', preToolDeny: true, resume: true }, problems: [] }),
     open: async (opts) => {
@@ -35,9 +35,10 @@ function setup(steps: Step[], o: { models?: string[]; due?: () => boolean; cooli
       const mine = opens.length - 1;
       const s: EngineSession = {
         sessionId: `e${mine}`, compact: async () => ({ text: '', events: [] }), interrupt: async () => {}, events: { async *[Symbol.asyncIterator]() {} }, close: async () => {},
-        turn: async (t) => {
+        turn: async (t, media) => {
           const text = String(t);
-          calls.push({ text, model: store.getSession('s1')!.model ?? null, oneTry: opens[mine]!.oneTry?.() ?? false });
+          if (text === 'live') mk.onLive?.({ type: 'text', text: 'hi' });   // the first thing the model said
+          calls.push({ text, model: store.getSession('s1')!.model ?? null, oneTry: opens[mine]!.oneTry?.() ?? false, media: media?.length ?? 0 });
           const r = (steps.shift() ?? (() => ({ text: 'ok', events: [] })))(text);
           if (r instanceof Error) throw r;
           return r;
@@ -118,6 +119,32 @@ describe('the fallback seam in the session', () => {
     due = false;
     await w.send('third');
     expect(w.calls.at(-1)!.oneTry).toBe(false);
+  });
+
+  it('the one try ends with the first thing the model says', async () => {
+    let due = false;
+    const w = setup([() => limit()], { due: () => due });
+    await w.send();
+    due = true;
+    await w.send('live');
+    expect(w.calls.at(-1)).toMatchObject({ text: 'live', model: 'main', oneTry: false });
+  });
+
+  it('the one try does not go with the chat to the fallback model', async () => {
+    let due = false;
+    const w = setup([() => limit(), () => ({ text: 'ok', events: [] }), () => limit()], { due: () => due });
+    await w.send();
+    due = true;
+    await w.send('again');   // back on main, which fails again
+    expect(w.calls.slice(-2).map((c) => [c.model, c.oneTry])).toEqual([['main', true], ['fb', false]]);
+  });
+
+  it('a fallback after a call that finished nothing sends the images again', async () => {
+    const w = setup([() => limit()]);
+    const img = { kind: 'image' as const, mime: 'image/png', name: 'a.png', size: 1, sha: 'a'.repeat(64), tokens: 1 };
+    expect(w.s.message('look', [], undefined, [], [img])).toEqual({ ok: true });
+    await w.s.idle();
+    expect(w.calls.map((c) => [c.text, c.model, c.media])).toEqual([['look', 'main', 1], ['look', 'fb', 1]]);
   });
 
   it('a new session object on the same store reads fellFrom and switches back', async () => {

@@ -141,7 +141,7 @@ export function httpPipes(o: HttpOpts): Pipes & { kill(): void } {
         } else if (t === 'message') push(d);
       });
       close(`MCP server ${label} closed its event stream.`);
-    }).catch(no);
+    }).catch((e) => { close(`MCP server ${label} lost its event stream.`); no(e); });
   });
 
   const postSse = async (id: unknown, line: string): Promise<void> => {

@@ -564,6 +564,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const holds = createHolds();
   // W33 D3: the background registry. Its rows go in the chat like a note; an item that ends wakes its chat (below).
   const chatRow = (id: string, type: string, data: Record<string, unknown>) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type, data })); };
+  /** W34 D8: the role's words once per chat (the chat's own role and the job's can say the same thing). */
+  const noteOnce = (id: string, text: string) => { if (!o.store.readLog(id).some((r) => r.type === 'note' && (r.data as { text?: unknown } | null)?.text === text)) chatRow(id, 'note', { text }); };
   const pendingWakes = new Map<string, BgItem[]>();
   let closingNow = false;
   /** Sends what ended in this chat, as one message the chat answers. Only when the chat is idle with no open question, never as a steer; else it waits for `onIdle`. */
@@ -805,6 +807,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const s = openSession(deps, o.store.getSession(row.id)!, true);
     if (b.autoApprove === true) s.settings({ autoApprove: true }); // writes the setting and logs the row the app listens for
     sessions.set(row.id, s);
+    if (chosen && 'words' in chosen) noteOnce(row.id, chosen.words);
     memory?.warm(row.cwd);
     mcp.open(row.cwd);
     void drafts.tidy(row.cwd, { auto: true }).catch(() => undefined);
@@ -894,6 +897,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const made = makeSessions([{ name, dir: t.dir, ...(effort ? { effort } : {}) }], refused.picked);
         o.store.patchParallel(run.id, { tasks: [...fresh.tasks, made[0]!] });
         sessionId = made[0]!.sessionId;
+        if (byRole && 'words' in byRole) noteOnce(sessionId, byRole.words);
       } catch (e) {
         return { error: e instanceof Error ? e.message : String(e) };
       }
@@ -1968,6 +1972,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : on ? { engine: on.provider } : {}), ...(job.model ? { model: job.model } : on ? { model: on.model } : {}), ...(job.effort ? { effort: job.effort } : on?.effort ? { effort: on.effort } : {}) });
       if (made.status !== 200) return { error: (made.body as { error?: string }).error ?? 'Reins could not start a chat here.' };
       const id = (made.body as { id: string }).id;
+      if (byRole && 'words' in byRole) noteOnce(id, byRole.words);
       const s = sessions.get(id)!;
       s.reviewOff();
       const cap = job.capUsd ?? (readSetting(o.store, 'cron.capUsd') || undefined);

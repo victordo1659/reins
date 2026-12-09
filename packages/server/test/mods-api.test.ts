@@ -833,8 +833,8 @@ describe('no kind label map in the app', () => {
     return t.startsWith('//') || t.startsWith('*') || t.startsWith('/*') ? '' : line.replace(/\s\/\/.*$/, '');
   }).join('\n');
   const quoted = (labels: string[], text: string) => labels.filter((l) => new RegExp(`(['"\`])${l}\\1`).test(code(text)));
-  // Providers is also the section name and the provider list's name, and providers are not an Add-ons group.
-  const labels = kindsInOrder().filter((k) => k.id !== 'provider').map((k) => k.label);
+  // Providers is also the section name and the provider list's name, and providers are not an Add-ons group. Roles is the Settings section's name (W34 O4).
+  const labels = kindsInOrder().filter((k) => k.id !== 'provider' && k.id !== 'roles').map((k) => k.label);
   const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : []));
 
   it('the matcher bites on a planted map, and ignores a comment', () => {

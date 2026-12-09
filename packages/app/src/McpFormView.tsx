@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ApiError, post } from './api.js';
+import { Dropdown } from './Dropdown.js';
 import { emptyMcp, mcpBody, MCP_FIELDS, withHoles, type McpForm as Form, type McpTransport } from './mcpForm.js';
 import { errorsByField } from './providerForm.js';
 
@@ -53,11 +54,7 @@ export function McpForm({ onDone, onCancel }: { onDone: () => void; onCancel: ()
         <>
           {text('url', 'Address', 'https://mcp.example.com/mcp')}
           <label className="ffield">Transport
-            <select value={f.transport} onChange={(e) => set({ transport: e.target.value as McpTransport })}>
-              <option value="auto">Auto</option>
-              <option value="http">Streamable HTTP</option>
-              <option value="sse">SSE</option>
-            </select>
+            <Dropdown label="Transport" value={f.transport} onChange={(v) => set({ transport: v as McpTransport })} options={[{ value: 'auto', label: 'Auto' }, { value: 'http', label: 'Streamable HTTP' }, { value: 'sse', label: 'SSE' }]} />
             <Err k="transport" />
           </label>
           <label className="ffield">Headers (optional, one Name: value per line; use {'${NAME}'} for a key)

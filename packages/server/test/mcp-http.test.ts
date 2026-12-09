@@ -25,6 +25,8 @@ interface Cfg {
   /** A tools/call of `gone` gets a 404. */
   gone?: boolean;
   initBody?: string;
+  /** The legacy event stream is cut when a tools/call arrives. */
+  cut?: boolean;
 }
 interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders; body: any }
 
@@ -64,6 +66,7 @@ async function boot(cfg: Cfg = {}) {
       }
       if (req.url!.startsWith('/messages')) {
         res.writeHead(202).end('Accepted');
+        if (cfg.cut && body.method === 'tools/call') { stream?.destroy(); return; }
         stream?.write(`event: message\ndata: ${JSON.stringify(answer(body))}\n\n`);
         return;
       }
@@ -193,6 +196,13 @@ describe('legacy SSE', () => {
     expect(c.tools.map((t) => t.name)).toEqual(['echo']);
     expect(text(await c.call('echo', { x: 's' }))).toBe('ok s');
     expect(seen.filter((s) => s.url === '/messages?s=1' && s.method === 'POST').length).toBeGreaterThan(2);
+  });
+
+  it('a stream that drops after the endpoint rejects the waiting call', async () => {
+    const { base } = await boot({ legacy: true, cut: true });
+    const c = await connect(`${base}/sse`, { transport: 'sse' }).client;
+    const r = await Promise.race([c.call('echo', {}).then(() => 'answered', (e: Error) => e.message), new Promise((ok) => setTimeout(() => ok('hung'), 2000))]);
+    expect(r).not.toBe('hung');
   });
 
   it('with no transport given, a 405 to the first POST falls back to SSE', async () => {

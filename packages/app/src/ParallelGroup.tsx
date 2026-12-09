@@ -23,7 +23,7 @@ function GroupTime({ id, seen }: { id: string; seen: number }) {
   return t && t.started !== undefined ? <p className="counts" title="Wall time and the work in it">{timeWords(t)}</p> : null;
 }
 
-/** What a task row says of its model: `[plan: ]claude-opus-5-5, high (why: hard core parser)`. Empty when the task has none of them. */
+/** What a task row says of its model: `[plan: ]<model>, high (why: hard core parser)`. Empty when the task has none of them. */
 export const taskNote = (t: { role?: string; model?: string; effort?: string; why?: string }): string => {
   const on = [t.model, t.effort].filter(Boolean).join(', ');
   const head = t.role ? (on ? `${t.role}: ${on}` : t.role) : on;

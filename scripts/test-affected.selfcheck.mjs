@@ -48,9 +48,11 @@ try {
   // vitest json: a retried-then-passed test is `passed` with failureMessages from the failed attempts
   const t = (name, status, failureMessages = []) => ({ name: join(root, name), status, assertionResults: [{ status, failureMessages }] });
   const pr = parseResults(root, { testResults: [t('a.test.ts', 'passed'), t('b.test.ts', 'passed', ['Error: x']), t('c.test.ts', 'failed', ['Error: y'])] });
-  assert.deepEqual(pr.get('a.test.ts'), { passed: 1, failed: 0, flaky: false }, 'a clean pass is not flaky');
-  assert.deepEqual(pr.get('b.test.ts'), { passed: 1, failed: 0, flaky: true }, 'a pass with failure messages needed a retry');
+  assert.deepEqual(pr.get('a.test.ts'), { passed: 1, failed: 0, skipped: 0, flaky: false }, 'a clean pass is not flaky');
+  assert.deepEqual(pr.get('b.test.ts'), { passed: 1, failed: 0, skipped: 0, flaky: true }, 'a pass with failure messages needed a retry');
   assert.equal(pr.get('c.test.ts').failed, 1, 'a failure stays a failure');
+  const sk = parseResults(root, { testResults: [t('d.test.ts', 'skipped')] });
+  assert.deepEqual(sk.get('d.test.ts'), { passed: 0, failed: 0, skipped: 1, flaky: false }, 'an opt-in file that skipped every test is counted');
   console.log('test-affected selfcheck: ok');
 } finally {
   rmSync(root, { recursive: true, force: true });

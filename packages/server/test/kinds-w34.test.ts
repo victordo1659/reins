@@ -109,11 +109,11 @@ describe('settings keys', () => {
       expect(ok('roles.map', bad), JSON.stringify(bad)).toBe(false);
     }
   });
-  it('jobs.fixTries and jobs.redirects take null and 0 to 10; the defaults stay 2 and 2', () => {
+  it('jobs.fixTries and jobs.redirects take null and 0 to 10; the defaults are null (no limit, P2b)', () => {
     for (const k of ['jobs.fixTries', 'jobs.redirects'] as const) {
       expect(ok(k, null) && ok(k, 0) && ok(k, 10)).toBe(true);
       for (const v of [-1, 11, 1.5, '2', undefined]) expect(ok(k, v), `${k} ${String(v)}`).toBe(false);
-      expect(SETTINGS[k].default).toBe(2);
+      expect(SETTINGS[k].default).toBe(null);
     }
     const s = openStore(':memory:');
     s.putSetting('jobs.fixTries', null);

@@ -528,7 +528,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.effort ? { effort: cur.effort } : {}),
       onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
-      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
+      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
       ...hookMembers(),
@@ -1312,9 +1312,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     let spent: Paid | undefined;   // what failed calls of this turn paid, when a fallback model went on
     const tried: string[] = [];
     let first: unknown;
-    for (let again = false; ; again = true) {
+    for (;;) {
     try {
-      res = await call((x) => (media?.length && !again ? x.turn(sent, media) : x.turn(sent)));
+      res = await call((x) => (media?.length && sent !== CONTINUE ? x.turn(sent, media) : x.turn(sent)));
       if (spent && run) res = { ...res, ...addPaid(spent, paidOf(res)) };
       break;
     } catch (e) {
@@ -1337,6 +1337,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           }
           pre = undefined;
           if ((e as { partial?: boolean }).partial) sent = CONTINUE;
+          tryOnce = false;
           continue;
         }
         // Every entry failed (or none could be used after the first): the first error's words, and what was tried.

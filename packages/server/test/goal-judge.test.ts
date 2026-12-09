@@ -106,11 +106,11 @@ describe('fingerprint', () => {
     expect(await fp(d)).not.toBe(a);
   });
 
-  it('a git that fails gives a fresh print each time, so it never fakes a stall', async () => {
+  it('a git that fails (no commit yet) counts the writes like outside git, so a stall can still fire', async () => {
     const d = tmp();
     git(d, 'init', '-q');   // no commit: rev-parse HEAD fails
-    const a = await fp(d);
-    expect(a).not.toBe(await fp(d));
-    expect(stalled([a, await fp(d), await fp(d)], 3)).toBe(false);
+    const a = await fingerprint(d, { writes: 2 });
+    expect(a).toBe('writes:2');
+    expect(stalled([a, await fingerprint(d, { writes: 2 }), await fingerprint(d, { writes: 2 })], 3)).toBe(true);
   });
 });

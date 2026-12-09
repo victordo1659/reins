@@ -29,10 +29,10 @@
       ],
       "packages/server/src/parallel.ts": [
         "approve: (id) => runOfSession(store, id)?.approve,",
-        "export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string }> };",
         "return { value: { title: o.title, repo: o.repo, ...(o.capUsd !== undefined ? { capUsd: o.capUsd } : {}), ...(o.approve !== undefined ? { approve: 'fence' as const } : {}), tasks } };",
         "...(o.approve !== undefined ? { approve: 'fence' as const } : {}),",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }"
+        "export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string; role?: string; why?: string }> };",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; role?: string; why?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/server/src/questions/gate.ts": [
         "{ label: 'Approve', primary: true, answer: 'approve' },"
@@ -42,7 +42,7 @@
       ],
       "packages/server/src/server.ts": [
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
-        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown;"
+        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown;"
       ],
       "packages/server/src/session.ts": [
         "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {",
@@ -149,7 +149,7 @@
         "return { diff: r.out, ...(r.cut ? { truncated: true as const } : {}) };"
       ],
       "packages/server/src/parallel-fix.ts": [
-        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number }): string {"
+        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number | null }): string {"
       ],
       "packages/server/src/parallel-run.ts": [
         "const files = lines(await git(task.dir, ['diff', '--cached', '--name-only'], d));",
@@ -158,6 +158,9 @@
       "packages/server/src/parallel-wave.ts": [
         "const diff = await git(t.dir, ['diff', `${job.runBranch!.branch}...${t.branch}`], d, { maxBuffer: 16 * 1024 * 1024 });",
         "const p = fx.plan(run, t, fx.redact(plannerWords({ task: t.name, playbook: tail(playbook), diff: tail(diff), output: cur.failures?.[t.name] ?? '', redirect, of: lim.redirects })), f?.planner);"
+      ],
+      "packages/server/src/goal.ts": [
+        "const diff = await git(cwd, ['diff', 'HEAD']);"
       ]
     }
   },
@@ -201,7 +204,9 @@
         "(['running', 'waiting', 'paused', 'done'] as const).filter((k) => c[k] > 0).map((k) => `${c[k]} ${k}`).join(' · ');",
         "const never = sessions.filter((s) => taskState(s) === 'done' && !s.rows.some((r) => r.type === 'run_finished' || r.type === 'run_stopped')).length;",
         "const counts: Record<TaskState, number> = { running: 0, waiting: 0, paused: 0, done: 0 };",
-        "return taskState(s) === 'done' || (planner && taskState(s) === 'paused');"
+        "return taskState(s) === 'done' || (planner && taskState(s) === 'paused');",
+        "if (!job?.runBranch || !['running', 'failed', 'done', 'interrupted'].includes(run.phase ?? '')) return false;",
+        "return !!s && taskState(s) === 'done';"
       ],
       "packages/app/src/runState.ts": [
         "export type RunPhase = 'none' | 'busy' | 'running' | 'waiting' | 'done' | 'stopped' | 'paused' | 'failed';",
@@ -270,7 +275,9 @@
         "if (run.phase === 'done') return fail(409, 'This run is already merged.');",
         "if (run.phase !== 'done' && run.phase !== 'failed' && run.phase !== 'interrupted') return fail(409, 'Clean needs a finished run. Merge first, or stop the tasks and merge.');",
         "if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);",
-        "runs.find((r) => r.job && norm(r.job.repo) === norm(repo) && !['done', 'failed', 'interrupted'].includes(r.phase ?? ''));"
+        "runs.find((r) => r.job && norm(r.job.repo) === norm(repo) && !['done', 'failed', 'interrupted'].includes(r.phase ?? ''));",
+        "if (!['running', 'failed', 'done', 'interrupted'].includes(run.phase ?? '')) return fail(409, 'This run is not at a point where a task can run again.');",
+        "const head = run.phase === 'done' ? await git(job.repo, ['rev-parse', 'HEAD'], runDeps(run.id)) : job.head;"
       ],
       "packages/server/src/session.ts": [
         "if (r.status === 'done' && !stopping && all.length) return all.join('\\n\\n');",
@@ -299,6 +306,14 @@
       ],
       "packages/server/src/mods/openai-responses/index.ts": [
         "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}), ...(req.native && searchCalls.length ? { sources: searchCalls } : {}) };"
+      ],
+      "packages/app/src/rows/goal_check.tsx": [
+        "if (d.verdict === 'done') return 'Goal check: done.';"
+      ],
+      "packages/server/src/goal.ts": [
+        "export type Verdict = { verdict: 'done' | 'continue' | 'blocked'; missing: string };",
+        "const VERDICTS = ['done', 'continue', 'blocked'];",
+        "} else if (typeof j.done === 'boolean') return { verdict: j.done ? 'done' : 'continue', missing };"
       ]
     }
   },
@@ -363,6 +378,9 @@
       "packages/server/src/mods/computer/helper.ts": [
         "let live: { send: (line: string) => void; end: () => void } | undefined;",
         "const me: { send: (line: string) => unknown; end: () => void } = { send: (line: string) => h.child.stdin.write(line + '\\n'), end: () => h.child.stdin.end() };"
+      ],
+      "packages/server/src/mcp/http.ts": [
+        "stdin: { write: (s: string) => { void send(s.trim()); return true; }, end: kill, on: () => undefined },"
       ]
     }
   },
@@ -412,7 +430,8 @@
       "packages/server/src/parallel.ts": [
         "for (const k of ['install', 'gate', 'gateRetry'] as const) if (o[k] !== undefined && !text(o[k])) return { error: `${k} must be a non-empty string.` };",
         "...(o.gate !== undefined ? { gate: o.gate as string } : {}),",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }"
+        "job: (id) => { const j = runOfSession(store, id)?.job; return { ...(j?.gate ? { gate: j.gate } : {}), ...(j?.install ? { install: j.install } : {}) }; },",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; role?: string; why?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/server/src/questions/gate.ts": [
         "kind: 'gate',"
@@ -423,7 +442,8 @@
       "packages/server/src/session.ts": [
         "const detaches = open.length > 0 && open.every((p) => ['gate', 'budget', 'resume', 'switch', 'usd'].includes(p.q.kind))",
         "const sq = [...pending].find(([, p]) => p.q.kind === 'switch' || p.q.kind === 'gate');",
-        "settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card"
+        "settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card",
+        "parallel?: { fenced(sessionId: string): boolean; capWords(sessionId: string): string | undefined; approve?(sessionId: string): 'fence' | undefined; job?(sessionId: string): { gate?: string; install?: string }; hold?(sessionId: string, work: () => Promise<void>, signal: AbortSignal, slot?: (words?: string) => void): Promise<void> };"
       ],
       "packages/server/src/server.ts": [
         "...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.gateWeight ? { gateWeight: spec.gateWeight } : {}), ...(spec.reports ? { reports: spec.reports } : {}),",
@@ -497,8 +517,8 @@
         "model?: string;"
       ],
       "packages/core/src/nodes/fields.ts": [
-        "key: string; label: string; input: 'text' | 'mono' | 'textarea' | 'number' | 'mode' | 'step' | 'model' | 'effort';",
-        "label?: { model: string; name: string; when?: StatusWhen };"
+        "label?: { model: string; name: string; when?: StatusWhen };",
+        "key: string; label: string; input: 'text' | 'mono' | 'textarea' | 'number' | 'mode' | 'step' | 'model' | 'effort' | 'role';"
       ],
       "packages/core/src/nodes/index.ts": [
         "switchModel?(model: string, step: string): Promise<SwitchOutcome>;"
@@ -513,15 +533,16 @@
         "private switchModel?: (model: string, step: string) => Promise<SwitchOutcome>;",
         "return { session: await this.engine.open({ ...open, ...(reasoning ? { effort: reasoning } : {}), pendingCards: () => [] }), ...(o.model ? { model: o.model, label: o.model } : {}), cap: 'process' };",
         "...(step.attrs.model ? { model: step.attrs.model } : {}),",
-        "this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}) }, t);",
-        "...(usage ? { model: usage.model } : {}),"
+        "...(usage ? { model: usage.model } : {}),",
+        "this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}) }, t);"
       ],
       "packages/core/src/validate.ts": [
-        "for (const k of ['model', 'reasoning']) {"
+        "if (s.attrs.role !== undefined && s.attrs.model !== undefined && ownsKey(s, 'model')) diagnostics.push({ severity: 'warning', message: '`model:` wins over `role:`', pos: s.pos || { line: 1, col: 1 } });",
+        "for (const k of ['model', 'reasoning', 'role']) {"
       ],
       "packages/core/src/viewShape.ts": [
-        "const INPUTS: Record<Field['input'], 1> = { text: 1, mono: 1, textarea: 1, number: 1, mode: 1, step: 1, model: 1, effort: 1 };",
-        "if (!isObj(l) || extraKey(l, ['model', 'name', 'when']) !== undefined || !goodName(l.model) || !goodName(l.name)) return `${at}.label must be { \"model\": a data name, \"name\": a data name }.`;"
+        "if (!isObj(l) || extraKey(l, ['model', 'name', 'when']) !== undefined || !goodName(l.model) || !goodName(l.name)) return `${at}.label must be { \"model\": a data name, \"name\": a data name }.`;",
+        "const INPUTS: Record<Field['input'], 1> = { text: 1, mono: 1, textarea: 1, number: 1, mode: 1, step: 1, model: 1, effort: 1, role: 1 };"
       ],
       "packages/server/src/engines.ts": [
         "model: (model) => {"
@@ -561,10 +582,10 @@
       ],
       "packages/server/src/parallel.ts": [
         "function modelWords(name: string, model: unknown, effort: unknown): string | undefined {",
-        "export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string }> };",
         "tasks.push({ name, dir, ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}) });",
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }",
-        "tasks.push({ name, slug: s, playbook: byPrompt ? '' : playbook as string, ...(byPrompt ? { prompt: prompt as string } : {}), ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });"
+        "tasks.push({ name, slug: s, playbook: byPrompt ? '' : playbook as string, ...(byPrompt ? { prompt: prompt as string } : {}), ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });",
+        "export type ParallelBody = { title: string; repo: string; capUsd?: number; approve?: 'fence'; tasks: Array<{ name: string; dir: string; model?: string; effort?: string; role?: string; why?: string }> };",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; role?: string; why?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/server/src/run-checks.ts": [
         "listed?(provider: string, model: string): boolean;",
@@ -593,12 +614,17 @@
         "const picked = new Map<string, { provider: string; model: string }>();",
         "let p: { provider: string; model: string } | undefined;",
         "function makeSessions(tasks: Array<{ name: string; dir: string; effort?: string }>, picked: Map<string, { provider: string; model: string }>): Array<{ name: string; sessionId: string }> {",
-        "const r = create({ cwd: fs.realpathSync.native(t.dir), title: `parallel: ${t.name}`, ...(p ? { engine: p.provider, model: p.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });",
         "async function setupRun(id: string, repo: string, folder: string, spec: RunSpec, picked: Map<string, { provider: string; model: string }>) {",
         "function planOf(run: ReturnType<Store['listParallel']>[number], t: { name: string; dir: string; model?: string; effort?: string }, text: string, planner: string | undefined): { sessionId: string } | { error: string } {",
         "const refused = refuseModels([...spec.tasks, ...(spec.plannerModel || spec.plannerEffort ? [{ name: 'planner', model: spec.plannerModel, effort: spec.plannerEffort }] : [])]);",
-        "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number };",
-        "const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : {}), ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}) });"
+        "if (!r || !('model' in r)) return undefined;",
+        "return { model: `${r.provider}:${r.model}`, label: r.label, ...(inputPrice !== undefined ? { inputPrice } : {}) };",
+        "const onRole = chosen && 'model' in chosen ? chosen : undefined;",
+        "const r = create({ cwd: fs.realpathSync.native(t.dir), title: `parallel: ${t.name}`, ...(p ? { engine: p.provider, model: p.model } : defaultProvider() ? { engine: defaultProvider()!.id } : {}), ...(t.effort ? { effort: t.effort } : {}) });",
+        "const planRole = byRole && 'model' in byRole ? byRole : undefined;",
+        "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number };",
+        "const on = byRole && 'model' in byRole ? byRole : undefined;",
+        "const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : on ? { engine: on.provider } : {}), ...(job.model ? { model: job.model } : on ? { model: on.model } : {}), ...(job.effort ? { effort: job.effort } : on?.effort ? { effort: on.effort } : {}) });"
       ],
       "packages/server/src/session.ts": [
         "interface Chose { model: string; label?: string }",
@@ -609,26 +635,41 @@
         "store.updateSession(id, { model: p.from ?? null, ...(moved ? { engine: p.fromEngine, effort: p.fromEffort ?? null } : {}) });",
         "log('settings', { model: p.from ?? '', ...(moved ? { engine: p.fromEngine } : {}) });",
         "store.updateSession(id, { model: to || null, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: null } : {}) });",
-        "log('settings', { model: to, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: '' } : {}) });",
         "if (!moving && (cur.model ?? '') === model) { chose = { model: name, label: d.label }; return { to: 'same', label: d.label }; }",
         "chose = { model: name, label: d.label };",
         "const why = runChecks(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined }, w, resolveBlock);",
-        "const r = resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: cur.effort ?? undefined }, o);",
-        "const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, ...rest } = o;",
         "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {",
-        "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(own.effort ? { effort: own.effort } : {}) }));",
         "resultAccepts?(provider: string, model: string | undefined): string[];",
-        "async function askQuiet(o: { prompt: string; model?: string; native?: 'search' }, signal: AbortSignal) {",
         "const man = deps.agentTools?.loaded?.('provider').find((m) => m.id === cur.engine)?.manifest as { small?: string; nativeSearch?: { model?: string } } | undefined;",
-        "const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}) };",
-        "const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });",
-        "return { text: res.text, ...(res.cost !== undefined ? { costUsd: res.cost } : {}), model: r.model ?? e.id, ...((res as { sources?: unknown[] }).sources ? { raw: (res as { sources?: unknown[] }).sources } : {}) };"
+        "return { text: res.text, ...(res.cost !== undefined ? { costUsd: res.cost } : {}), model: r.model ?? e.id, ...((res as { sources?: unknown[] }).sources ? { raw: (res as { sources?: unknown[] }).sources } : {}) };",
+        "type SwitchOpts = { words?: string; fellFrom?: { provider: string; model: string; effort?: string } | null; pending?: false };",
+        "log('settings', { model: to, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: '' } : {}), ...(fell !== undefined ? { fellFrom: fell } : {}) });",
+        "function fellFromOf(): { provider: string; model: string; effort?: string } | undefined {",
+        "if (d && 'fellFrom' in d) return (d.fellFrom as { provider: string; model: string; effort?: string } | null) ?? undefined;",
+        "res = await judgeGoal({ goal, reply, calls, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, judge: true, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });",
+        "const modelName = (m: { provider: string; model: string }) => `${m.model || 'the default model'} (${m.provider})`;",
+        "const onRole = (r: { provider: string; model: string }) => `${r.provider}:${r.model}`;",
+        "const r = resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: cur.effort ?? undefined }, byRole ? { ...o, model: onRole(byRole), ...(o.reasoning === undefined && byRole.effort ? { reasoning: byRole.effort } : {}) } : o);",
+        "const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, role: _ro, kind: _k, ...rest } = o;",
+        "if (f && fallback.due({ provider: f.provider, model: f.model }) && !providerRefusal(f.provider)) {",
+        "applySwitch(cur.model ?? undefined, f.model, undefined, f.provider, { words: fallback.backWords({ provider: f.provider, model: f.model }), fellFrom: null, pending: false });",
+        "const picked = fallback.pick({ provider: cur.provider, model: cur.modelId }, why, resetMs, !was, list, (p) => !providerRefusal(p));",
+        "const fellFrom = was ?? { provider: row.engine, model: row.model ?? '', ...(row.effort ? { effort: row.effort } : {}) };",
+        "tried.push(`${modelName({ provider: cur.provider, model: cur.modelId })} (${why})`);",
+        "async function askQuiet(o: { prompt: string; model?: string; native?: 'search'; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {",
+        "const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want, ...(effort0 ? { reasoning: effort0 } : {}) }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}), ...(o.effort ? { effort: o.effort } : {}) };",
+        "const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });",
+        "const taskRole = (role: string | undefined) => { const r = roleRun(role ?? roleFor(roleList(), 'parallel')); return r ? { model: onRole(r), ...(r.effort ? { effort: r.effort } : {}) } : undefined; };",
+        "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(x.role ? { role: x.role } : {}), ...(x.why ? { why: x.why } : {}), ...(x.model ? { model: x.model } : !taskRole(x.role) && own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(!x.model && taskRole(x.role) ? {} : own.effort ? { effort: own.effort } : {}) }));",
+        "...(t.model ? { model: t.model } : {}),"
       ],
       "packages/server/src/settings.ts": [
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
         "const d = r.data as { window?: unknown; model?: unknown };",
-        "export function priceFor(provider: PriceTable, catalog: CatalogModel[], model: string, tokens: number): Price | undefined {"
+        "export function priceFor(provider: PriceTable, catalog: CatalogModel[], model: string, tokens: number): Price | undefined {",
+        "default: {} as Record<string, { provider: string; model: string; effort?: string }>,",
+        "return Object.keys(o).every((x) => x === 'provider' || x === 'model' || x === 'effort') && text(o.provider, 80) && text(o.model, 200) && (o.effort === undefined || text(o.effort, 40));"
       ],
       "packages/server/src/store.ts": [
         "id: string; cwd: string; engine: string; model?: string; effort?: string; title?: string;",
@@ -652,10 +693,12 @@
         "return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), fullDetail: true };"
       ],
       "packages/server/src/parallel-plain.ts": [
-        "tasks: Array<{ name: string; prompt: string; files: []; model?: string; effort?: string }>;",
-        "const plainTask = (t: { name: string; prompt: string; model?: string; effort?: string }) =>",
-        "({ name: t.name, prompt: t.prompt, files: [] as [], ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });",
-        "export function specFromTasks(tasks: Array<{ name: string; prompt: string; model?: string; effort?: string }>, o: { check?: string; install?: string }): PlainSpec {"
+        "tasks: Array<{ name: string; prompt: string; files: []; model?: string; effort?: string; role?: string; why?: string }>;",
+        "const plainTask = (t: { name: string; prompt: string; model?: string; effort?: string; role?: string; why?: string }) =>",
+        "({ name: t.name, prompt: t.prompt, files: [] as [], ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}), ...(t.role ? { role: t.role } : {}), ...(t.why ? { why: t.why } : {}) });",
+        "tasks: Array<{ name: string; prompt: string; model?: string; effort?: string; role?: string; why?: string }>,",
+        "o: { check?: string; install?: string; roleModel?: (role: string | undefined) => { model: string; effort?: string } | undefined },",
+        "return r ? { ...t, model: r.model, ...(t.effort || !r.effort ? {} : { effort: r.effort }) } : t;"
       ],
       "packages/server/src/mods/openai-responses/index.ts": [
         "const base: Obj = { model: req.model, instructions: [req.system, req.systemTail].filter(Boolean).join('\\n\\n'), input: toInput(req) };"
@@ -668,10 +711,10 @@
         "const MODEL_KEYS = ['provider', 'model', 'effort'] as const;"
       ],
       "packages/server/src/mods/scheduler/jobs.ts": [
-        "provider?: string; model?: string; effort?: string; capUsd?: number; deliver: string[];",
-        "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);",
         "if (by === 'agent') for (const k of ['model', 'effort', 'provider']) if (raw[k] !== undefined) return no(`a job made by the agent cannot set ${k}.`);",
-        "const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;"
+        "provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; deliver: string[];",
+        "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);",
+        "const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), role: str('role'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;"
       ],
       "packages/app/src/SchedulePage.tsx": [
         "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; deliver?: string[] };",
@@ -685,6 +728,44 @@
       "packages/server/src/mods/kinds.ts": [
         "if (!isObj(n) || !isObj(n.tool)) bad('`nativeSearch` must be { \"tool\": the provider\\'s search tool object, \"model\" (optional), \"usdPerCall\" (optional) }.');",
         "const named = Object.keys(n).find((k) => !['tool', 'model', 'usdPerCall'].includes(k));"
+      ],
+      "packages/app/src/DraftPlaybook.tsx": [
+        "type RoleStep = { role?: string; why?: string; model?: { model: string; label: string; inputPrice?: number } };"
+      ],
+      "packages/app/src/ParallelGroup.tsx": [
+        "export const taskNote = (t: { role?: string; model?: string; effort?: string; why?: string }): string => {"
+      ],
+      "packages/app/src/settings/roles.tsx": [
+        "export type RoleEntry = { provider: string; model: string; effort?: string };",
+        "return p ? { provider: p.id, model: p.defaultModel } : undefined;",
+        "onChange={(v) => onChange({ provider: entry.provider, model: v, ...(entry.effort ? { effort: entry.effort } : {}) })} />",
+        "onChange={(v) => onChange({ provider: entry.provider, model: entry.model, ...(v ? { effort: v } : {}) })} />"
+      ],
+      "packages/server/src/agent-tools.ts": [
+        "export interface AgentTask { name: string; prompt: string; files: string[]; role?: string; model?: string; why?: string }",
+        "model: { type: 'string', description: 'A model, only when no role fits. Give why.' },",
+        "const fields = roles ? ['name', 'prompt', 'files', 'role', 'model', 'why'] : ['name', 'prompt', 'files'];",
+        "for (const t of list as Array<{ name?: unknown; prompt?: unknown; files?: unknown; role?: unknown; model?: unknown; why?: unknown }>) {",
+        "tasks.push({ name: t.name, prompt: sub ? `Work in the folder ${sub}.\\n${t.prompt}` : t.prompt, files, ...(t.role ? { role: t.role } : {}), ...(t.model ? { model: t.model.trim() } : {}), ...(t.why?.trim() ? { why: t.why.trim() } : {}) });"
+      ],
+      "packages/server/src/cli/roles.ts": [
+        "map[role!] = { provider: p.provider, model: p.model, ...(effort ? { effort } : {}) };"
+      ],
+      "packages/server/src/drafts.ts": [
+        "export type RoleView = { model: string; label: string; inputPrice?: number };",
+        "export type RoleStep = WorkflowPreview['steps'][number] & { role?: string; why?: string; model?: RoleView };"
+      ],
+      "packages/server/src/fallback.ts": [
+        "export type Model = { provider: string; model: string };",
+        "cooling(provider: string, model: string): boolean;",
+        "const cooling = (provider: string, model: string) => (cool.get(key({ provider, model }))?.until ?? 0) > now();",
+        "const m: Model = named ? { provider: entry.slice(0, cut).trim(), model: entry.slice(cut + 1).trim() } : { provider: cur.provider, model: entry.trim() };"
+      ],
+      "packages/server/src/roles.ts": [
+        "export type RoleMap = Record<string, { provider: string; model: string; effort?: string }>;",
+        "export type RoleModel = { provider: string; model: string; effort?: string; label: string } | { words: string };",
+        "map: RoleMap; chat: string; installed(provider: string): boolean; usable(provider: string): string | undefined; cooling(provider: string, model: string): boolean;",
+        "return { provider: p.provider, model: p.model, ...(m.effort ? { effort: m.effort } : {}), label };"
       ]
     }
   },
@@ -758,11 +839,12 @@
       ],
       "packages/server/src/loop/retry.ts": [
         "export function retryAfterMs(header: string | undefined, now: number = Date.now()): number | undefined {",
-        "export function retryDelay(attempt: number, header: string | undefined, random: () => number, now?: number): number {"
+        "export function retryDelay(attempt: number, header: string | undefined, random: () => number, now?: number): number {",
+        "export function resetMsOf(err: unknown, now: number = Date.now()): number | undefined {"
       ],
       "packages/server/src/loop/tools.ts": [
         "now?: () => number;",
-        "const files = state.single ? [t.abs] : walkFiles(t.abs, { allowDir: (abs) => allowed(abs) !== undefined, signal: ctx.signal, state, deadline, now: ctx.now ?? Date.now, ...(ctx.maxEntries ? { maxEntries: ctx.maxEntries } : {}) });"
+        "const files = state.single ? [t.abs] : walkFiles(t.abs, { allowDir: allowed, signal: ctx.signal, state, deadline, now: ctx.now ?? Date.now, ...(ctx.maxEntries ? { maxEntries: ctx.maxEntries } : {}) });"
       ],
       "packages/server/src/recover.ts": [
         ".filter((r) => r.type === 'card_queued' && r.runId === undefined && (data(r).kind === 'steer' || data(r).kind === 'now'))"
@@ -799,6 +881,9 @@
       ],
       "packages/server/src/background.ts": [
         "now?: () => number;"
+      ],
+      "packages/server/src/fallback.ts": [
+        "export function createFallback(o: { now?: () => number }): Fallback {"
       ]
     }
   },
@@ -836,7 +921,8 @@
         "d.save({ phase: 'gating' });",
         "if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass', checking: undefined } });",
         "else d.save({ phase: 'failed', job: { gateResult: 'fail', words: `The gate failed twice.\\n${last20(g.stdout)}` } });",
-        "try { await landRun(job, ends, d); return true; } catch { d.save({ phase: 'running' }); return false; }"
+        "try { await landRun(job, ends, d); return true; } catch { d.save({ phase: 'running' }); return false; }",
+        "d.save({ phase: 'failed', job: { words: MOVED_TIP_WORDS } });"
       ],
       "packages/server/src/recover.ts": [
         "store.patchParallel(r.id, { phase: 'interrupted', job: { words: `The server stopped during ${r.phase}.` } });"
@@ -848,7 +934,9 @@
         "return ok({ phase: 'merging' });",
         "export const openRunOn = <T extends { phase?: string; job?: { repo: string } }>(runs: T[], repo: string): T | undefined =>",
         "const stopped = () => { d.save({ phase: 'failed', job: { words: 'Stopped before the tasks started.' } }); };",
-        "phase: (rid) => runById(rid)?.phase,"
+        "phase: (rid) => runById(rid)?.phase,",
+        "o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures } });",
+        "return ok({ phase: 'running' });"
       ],
       "packages/server/src/store.ts": [
         "export type ParallelPatch = { phase?: ParallelPhase; tasks?: ParallelTask[]; job?: Partial<ParallelJob> };",
@@ -883,7 +971,7 @@
         "kind: 'playbook', label: ['playbook', 'playbooks'],"
       ],
       "packages/server/src/parallel-fix.ts": [
-        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number }): string {"
+        "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number | null }): string {"
       ],
       "packages/server/src/parallel-run.ts": [
         "export const RUN_BRANCH = { name: 'run branch', slug: '.run', playbook: '' };",
@@ -894,8 +982,8 @@
         "const p = fx.plan(run, t, fx.redact(plannerWords({ task: t.name, playbook: tail(playbook), diff: tail(diff), output: cur.failures?.[t.name] ?? '', redirect, of: lim.redirects })), f?.planner);"
       ],
       "packages/server/src/parallel.ts": [
-        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }> }",
-        "tasks.push({ name, slug: s, playbook: byPrompt ? '' : playbook as string, ...(byPrompt ? { prompt: prompt as string } : {}), ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });"
+        "tasks.push({ name, slug: s, playbook: byPrompt ? '' : playbook as string, ...(byPrompt ? { prompt: prompt as string } : {}), ...(model !== undefined ? { model: model as string } : {}), ...(effort !== undefined ? { effort: effort as string } : {}), ...(needs !== undefined ? { needs: needs as string[] } : {}), ...(files !== undefined ? { files: files as string[] } : {}) });",
+        "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; role?: string; why?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/server/src/session.ts": [
         "return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));"
@@ -914,21 +1002,21 @@
         "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }"
       ],
       "packages/server/src/mods/scheduler/api.ts": [
-        "const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};"
+        "const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'role', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};"
       ],
       "packages/server/src/mods/scheduler/jobs.ts": [
         "id: string; name: string; schedule: string; prompt?: string; playbook?: string; cwd: string;",
-        "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);",
         "const { name, schedule, prompt, playbook, cwd } = { name: text('name'), schedule: text('schedule'), prompt: text('prompt'), playbook: text('playbook'), cwd: text('cwd') };",
         "for (const [k, v] of [['name', name], ['prompt', prompt], ['playbook', playbook], ['folder', cwd], ...(deliver ?? []).map((d) => ['delivery', d])]) {",
-        "const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;"
+        "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);",
+        "const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), role: str('role'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;"
       ],
       "packages/server/src/mods/scheduler/tool.ts": [
         "playbook: { type: 'string', description: 'A playbook id or path to run instead of a prompt.' },",
         "for (const k of ['name', 'schedule', 'prompt', 'playbook', 'deliver'] as const) if (input[k] !== undefined) body[k] = input[k];"
       ],
       "packages/server/src/server.ts": [
-        "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number };"
+        "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number };"
       ],
       "packages/app/src/SchedulePage.tsx": [
         "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; deliver?: string[] };"
@@ -942,13 +1030,13 @@
         "drift?: { repeat?: number; stagnation?: number };"
       ],
       "packages/server/src/mods/scheduler/api.ts": [
-        "const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};"
+        "const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'role', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};"
       ],
       "packages/server/src/mods/scheduler/jobs.ts": [
         "catchUp?: boolean; graceMinutes?: number; repeat?: number; paused: boolean; ended?: boolean;",
-        "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);",
-        "const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;",
-        "repeat?: number; // what is left, when the job has a repeat count"
+        "repeat?: number; // what is left, when the job has a repeat count",
+        "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);",
+        "const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), role: str('role'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;"
       ],
       "packages/server/src/mods/scheduler/run.ts": [
         "const move: Partial<Job> = { nextAt: d.nextAt, ...(d.ended ? { ended: true } : {}), ...(d.lastFire !== undefined ? { lastFire: d.lastFire } : {}), ...(d.repeat !== undefined ? { repeat: d.repeat } : {}) };"
@@ -977,11 +1065,11 @@
       ],
       "packages/server/src/session.ts": [
         "if (reviewOff || reviewing || run || closed || stopping || !deps.agentTools || deps.parallel?.fenced(id) || !readSetting(store, 'review')) return undefined;",
-        "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {",
         "if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }",
         "if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;",
         "function callSkill(args: unknown, by?: 'review'): string {",
-        "log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });"
+        "log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });",
+        "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), ...(byRole ? { role: byRole } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {"
       ],
       "packages/server/src/settings.ts": [
         "review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },"
@@ -1024,7 +1112,8 @@
         "export const groupControls = (run: ParallelView, sessions: Sess[], c: Record<TaskState, number>, over: boolean) => ({",
         "export const mergeWords = (run: ParallelView, sessions: Sess[]): string => {",
         "export const busyPhase = (run: ParallelView): boolean =>",
-        "export const waveLines = (run: ParallelView): string[] => {"
+        "export const waveLines = (run: ParallelView): string[] => {",
+        "export const canRerun = (run: ParallelView, name: string, sessions: Sess[]): boolean => {"
       ],
       "packages/app/src/playbookShell.ts": [
         "export function endedLine(run: RunView, starting: string | undefined, dismissed: string | undefined): string | undefined {"
@@ -1046,7 +1135,8 @@
         "{ words: ['npm', 'run', 'typecheck'], paths: false, flags: [] },",
         "{ words: ['npm', 'run', 'lint'], paths: false, flags: [] },",
         "{ words: ['npm', 'run', 'selfcheck'], paths: false, flags: [] },",
-        "{ words: ['npx', 'vitest', 'run'], paths: true, min: 1, flags: [] },"
+        "{ words: ['npx', 'vitest', 'run'], paths: true, min: 1, flags: [] },",
+        "{ words: ['npm', 'run', 'test'], paths: false, flags: [] },"
       ],
       "packages/server/src/drive.ts": [
         "export async function driveRun(run: Run, io: DriveIo, save: () => void): Promise<{ result: 'finished' | 'detached'; error?: string }> {",
@@ -1070,7 +1160,8 @@
         "const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));",
         "function planOf(run: ReturnType<Store['listParallel']>[number], t: { name: string; dir: string; model?: string; effort?: string }, text: string, planner: string | undefined): { sessionId: string } | { error: string } {",
         "const unstarted = (run: Run, t: Run['tasks'][number]): ParallelJobTask | undefined => {",
-        "function stopRun(run: Run): { stopped: string[]; idle: string[] } {"
+        "function stopRun(run: Run): { stopped: string[]; idle: string[] } {",
+        "async function rerunRoute(run: Run, body: unknown): Promise<Reply> {"
       ],
       "packages/server/src/parallel-wave.ts": [
         "export function waitsOn(run: ParallelRow, name: string, endOf: (sessionId: string) => string | undefined): string[] {",
@@ -1080,10 +1171,10 @@
         "const sessionOf = (run: ParallelRow, name: string) => run.tasks.find((t) => t.name === name)?.sessionId;",
         "auto(run: ParallelRow, sessionId: string): boolean;",
         "plan(run: ParallelRow, t: ParallelJobTask, text: string, planner: string | undefined): { sessionId: string } | { error: string };",
-        "const startPlanner = async (run: ParallelRow, t: ParallelJobTask, lim: { tries: number; redirects: number }, d: RunDeps) => {",
         "const sendDirection = (run: ParallelRow, t: ParallelJobTask, sid: string, text: string, d: RunDeps) => {",
         "const askOwner = (run: ParallelRow, t: ParallelJobTask, sid: string) => {",
-        "const moveOf = (run: ParallelRow, d: RunDeps): { task: string; go(): Promise<void> } | undefined => {"
+        "const moveOf = (run: ParallelRow, d: RunDeps): { task: string; go(): Promise<void> } | undefined => {",
+        "const startPlanner = async (run: ParallelRow, t: ParallelJobTask, lim: { tries: number | null; redirects: number | null }, d: RunDeps) => {"
       ],
       "packages/app/src/notify.ts": [
         "const failedOf = (run?: ParallelView) => new Set(run?.job?.notMerged.filter((n) => n.why.startsWith('failed')).map((n) => n.name));"

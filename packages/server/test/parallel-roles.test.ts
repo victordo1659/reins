@@ -73,14 +73,20 @@ describe('the planner and the copies in a run', () => {
     const row = () => w.store.listParallel().find((x) => x.id === r.json.id)!;
     await until(() => row().job?.fix?.A?.planner !== undefined, 60_000);
     const model = (sid: string) => w.store.getSession(sid)!.model;
-    return { task: model(row().tasks.find((t) => t.name === 'A')!.sessionId), planner: model(row().job!.fix!.A!.planner!) };
+    const notes = w.store.readLog(row().job!.fix!.A!.planner!).filter((x) => x.type === 'note').map((x) => (x.data as { text: string }).text);
+    return { task: model(row().tasks.find((t) => t.name === 'A')!.sessionId), planner: model(row().job!.fix!.A!.planner!), notes };
   }
 
   it('the planner takes the plan role; the copy keeps today\'s default (the orchestrator role is not the copy\'s)', async () => {
     const m = await run({ plan: { provider: 'fake', model: 'fake-plan' }, orchestrator: { provider: 'fake', model: 'fake-plan' } });
-    expect(m).toEqual({ task: 'fake-model', planner: 'fake-plan' });
+    expect(m).toMatchObject({ task: 'fake-model', planner: 'fake-plan' });
+  });
+  it('a plan role that cannot be used says so in the planner chat and the planner has the task\'s model', async () => {
+    const m = await run({ plan: { provider: 'ghost', model: 'x' } });
+    expect(m.planner).toBe('fake-model');
+    expect(m.notes.filter((n) => n.startsWith('Role plan'))).toHaveLength(1);
   });
   it('an empty map: the planner has the task\'s model', async () => {
-    expect(await run({})).toEqual({ task: 'fake-model', planner: 'fake-model' });
+    expect(await run({})).toMatchObject({ task: 'fake-model', planner: 'fake-model' });
   });
 });

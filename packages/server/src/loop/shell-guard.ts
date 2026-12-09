@@ -185,8 +185,7 @@ export function writeTargets(command: string, cwd: string, read?: (file: string)
         else if (/^-o./.test(w) && !w.startsWith('-o-')) add(w.slice(2));
         else if (w.startsWith('--output=')) add(w.slice(9));
       });
-      if (['cp', 'install', 'ln'].includes(prog)) add(args.at(-1));
-      else if (prog === 'mv') args.forEach(add);
+      if (['cp', 'install', 'ln', 'mv'].includes(prog)) add(args.at(-1));
       else if (prog === 'tee' || prog === 'rm' || ['set-content', 'out-file', 'remove-item'].includes(prog)) args.forEach(add);
       else if (prog === 'copy-item' || prog === 'move-item') {
         const d = rest.findIndex((w) => w.toLowerCase() === '-destination');

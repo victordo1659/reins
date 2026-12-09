@@ -12,6 +12,7 @@ Reins core registers no block, no condition and no card. Everything you see in t
 - 11 conditions, one folder each: `cond-approve`, `cond-attempts`, `cond-cmd`, `cond-diff`, `cond-done`, `cond-drift`, `cond-llm`, `cond-review`, `cond-same`, `cond-tests`, `cond-touches`.
 - 3 cards, one folder each: `card-guard`, `card-now`, `card-stop`.
 - 1 data mod with no code, `vibe-default`: the words on the working line.
+- 2 more data mods with no code: `goal-default` (the words the goal judge is told and the message that sends the turn on) and `roles-default` (the names of the kinds of work a model role can have; it holds no model).
 
 They live in `packages/server/src/mods/<id>/` and ship in the `reins-ai` package as `mods/<id>/`. They are ordinary mods: a `mod.json`, and an `index.js` that calls `activate(api)`. The only difference is two words that a built-in `mod.json` may say and yours may not (Reins refuses a user mod that says either):
 

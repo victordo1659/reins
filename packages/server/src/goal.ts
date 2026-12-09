@@ -1,7 +1,7 @@
 // The goal judge (spec D5): decides at the engine's done point whether the chat's goal is met.
 // The session calls this and owns the loop (rounds, stall, pauses); this file holds the pure parts.
 import { execFile } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
 export interface GoalPack { judge: string; user: string; continue: string }
 export type Verdict = { verdict: 'done' | 'continue' | 'blocked'; missing: string };
@@ -58,11 +58,11 @@ export async function fingerprint(cwd: string, counts: { writes: number }): Prom
   const head = await git(cwd, ['rev-parse', 'HEAD']);
   // not a git folder (or no git): only Write and Edit calls count
   if ('err' in head && /not a git repository|ENOENT/i.test(head.err)) return `writes:${counts.writes}`;
-  // ponytail: a failed git call (empty repo, timeout, huge diff) gives a fresh print, so it never fakes a stall and never pauses a goal
-  if ('err' in head) return `git-failed:${randomUUID()}`;
+  // a failed git call (empty repo, timeout, huge diff) falls back to the same rule as outside git, so a goal can still stall
+  if ('err' in head) return `writes:${counts.writes}`;
   const status = await git(cwd, ['status', '--porcelain=v1', '-uall']);
   const diff = await git(cwd, ['diff', 'HEAD']);
-  if ('err' in status || 'err' in diff) return `git-failed:${randomUUID()}`;
+  if ('err' in status || 'err' in diff) return `writes:${counts.writes}`;
   return createHash('sha256').update([head.out, status.out, diff.out].join('\0')).digest('hex');
 }
 

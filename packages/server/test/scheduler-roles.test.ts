@@ -99,4 +99,18 @@ describe('a scheduled chat on a role', () => {
   it('an empty map is today: the provider default', async () => {
     expect(await (await boot({})).modelOf({ role: 'easy' })).toBe('fake-model');
   });
+  it('a job role that cannot be used says so in the job chat', async () => {
+    const b = await boot({ easy: { provider: 'ghost', model: 'x' } });
+    expect(await b.modelOf({ role: 'easy' })).toBe('fake-model');
+    const id = b.store.listSessions().find((s) => s.title === 'Scheduled: probe')!.id;
+    expect(b.store.readLog(id).filter((r) => r.type === 'note' && String((r.data as { text: string }).text).startsWith('Role easy'))).toHaveLength(1);
+  });
+
+  it('a role that cannot be used says so once in the chat it made', async () => {
+    const b = await boot({ orchestrator: { provider: 'ghost', model: 'x' } });
+    expect(await b.modelOf({})).toBe('fake-model');
+    const id = b.store.listSessions().find((s) => s.title === 'Scheduled: probe')!.id;
+    const notes = b.store.readLog(id).filter((r) => r.type === 'note').map((r) => (r.data as { text: string }).text);
+    expect(notes.filter((n) => n.startsWith('Role orchestrator'))).toHaveLength(1);
+  });
 });
