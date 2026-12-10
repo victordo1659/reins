@@ -1,17 +1,14 @@
 // W33 C2: the computer tool through a fake chat ctx, against a real Notepad (win32 only): the flow, the card preview, the act-time window check,
 // the fence, a saved key, one chat at a time.
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { spawn, spawnSync } from 'node:child_process';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import os from 'node:os';
 import type { ToolDef, ToolRunCtx } from '../src/mods/types.js';
 import { createHolds } from '../src/holds.js';
-import { alive } from './helpers.js';
+import { closeNotepad, openNotepad, sleep } from './computer-desktop.js';
 import activate from '../src/mods/computer/index.js';
 import { createHelper } from '../src/mods/computer/helper.js';
 
 const win = process.platform === 'win32';
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-type Win = { hwnd: number; title: string; pid: number; process: string };
 
 let tool!: ToolDef;
 activate({ registerTool: (t: ToolDef) => { tool = t; return () => {}; } } as never);
@@ -39,32 +36,10 @@ const call = async (ctx: ToolRunCtx, input: Record<string, unknown>) => {
 
 const probe = createHelper({ env: () => process.env }); // the test's own eyes: window pids, for closing
 afterEach(() => { for (const f of closers.splice(0)) f(); }); // every chat closes: its hold is freed
-afterAll(() => probe.stop());
-const list = async () => (await probe.call('windows')).windows as Win[];
-
-async function openNotepad(): Promise<Win> {
-  const before = new Set((await list()).map((w) => w.hwnd));
-  spawn('notepad.exe', [], { stdio: 'ignore', detached: true }).unref();
-  for (let i = 0; i < 100; i++) {
-    await sleep(200);
-    const np = (await list()).find((w) => !before.has(w.hwnd) && /notepad/i.test(w.process));
-    if (np) { await sleep(800); return np; }
-  }
-  throw new Error('no notepad window');
-}
-async function closeNotepad(w: Win) {
-  try {
-    await probe.call('focus', { hwnd: w.hwnd });
-    await probe.call('keys', { keys: 'alt+f4' });
-    await sleep(700);
-    const dlg = (await list()).find((x) => x.pid === w.pid) ?? w;
-    const els = ((await probe.call('elements', { hwnd: dlg.hwnd })).elements as Array<{ index: number; name: string; invoke: boolean }>);
-    const dont = els.find((e) => /don.?t save/i.test(e.name) && e.invoke);
-    if (dont) await probe.call('invoke', { hwnd: dlg.hwnd, index: dont.index });
-    await sleep(500);
-  } catch { /* the pid kill below is the last word */ }
-  if (alive(w.pid)) spawnSync('taskkill', ['/PID', String(w.pid), '/F'], { stdio: 'ignore' });
-}
+// the real pointer and the front window of the user, put back at the end (a foreground move moves the pointer on purpose)
+let own = { x: 0, y: 0 }, back = 0;
+beforeAll(async () => { if (!win || process.env.REINS_REAL_DESKTOP !== '1') return; const m = await probe.call('mouse'); own = { x: m.x as number, y: m.y as number }; back = (await probe.call('foreground')).hwnd as number; });
+afterAll(async () => { if (back) { await probe.call('move', own); await probe.call('focus', { hwnd: back }).catch(() => {}); } probe.stop(); });
 
 describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the computer tool', () => {
   it('is quiet for looking and asks for acting', () => {
@@ -74,17 +49,17 @@ describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the computer to
   });
 
   it('drives Notepad: windows, focus, key, type, elements, screenshot', async () => {
-    const np = await openNotepad();
+    const np = await openNotepad(probe);
     const c = ctxOf();
     try {
       expect((await call(c, { action: 'windows' })).text).toContain(String(np.hwnd));
-      expect((await call(c, { action: 'focus', window: String(np.hwnd) })).text).toContain('to the front');
+      expect((await call(c, { action: 'focus', window: String(np.hwnd), delivery: 'foreground' })).text).toContain('to the front');
       // a restored session can open a "file not found" popup on top: its OK, by the tool
       const ok = /^\[(\d+)\] Button "OK"/m.exec((await call(c, { action: 'elements', window: String(np.hwnd) })).text);
       if (ok) await call(c, { action: 'click', element: Number(ok[1]) });
       let seen = '';
       for (let i = 0; i < 5 && !seen.includes('value="W33 tool"'); i++) { // Notepad drops keys while its session loads: again until it holds
-        await call(c, { action: 'key', keys: 'ctrl+a' });
+        await call(c, { action: 'key', keys: 'ctrl+a', delivery: 'foreground' });
         await call(c, { action: 'type', text: 'W33 tool' });
         for (let j = 0; j < 10 && !seen.includes('value="W33 tool"'); j++) { await sleep(200); seen = (await call(c, { action: 'elements', window: String(np.hwnd) })).text; }
       }
@@ -96,30 +71,30 @@ describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the computer to
       const k = await call(c, { action: 'key', keys: 'end', capture_after: true });
       expect(k.media).toHaveLength(1);
     } finally {
-      await closeNotepad(np);
+      await closeNotepad(probe, np, back);
     }
   }, 120_000);
 
   it('preview gives an image with the target marked', async () => {
-    const np = await openNotepad();
+    const np = await openNotepad(probe);
     const c = ctxOf({ session: 'p1' });
     try {
-      await call(c, { action: 'focus', window: String(np.hwnd) });
+      await call(c, { action: 'focus', window: String(np.hwnd), delivery: 'foreground' });
       const p = await tool.preview!({ action: 'type', text: 'hi' }, c);
       expect(p?.text).toMatch(/^Type "hi" in ".*Notepad"\.$/);
       expect([p?.media?.[0] as unknown as { buf: Buffer }].map((m) => [m.buf[0], m.buf[1]])[0]).toEqual([0xff, 0xd8]);
       expect(await tool.preview!({ action: 'screenshot' }, c)).toBeUndefined(); // looking has no card
     } finally {
-      await closeNotepad(np);
+      await closeNotepad(probe, np, back);
     }
   }, 120_000);
 
   it('refuses when the window changed between the card and the act', async () => {
-    const a = await openNotepad();
-    const b = await openNotepad();
+    const a = await openNotepad(probe);
+    const b = await openNotepad(probe);
     const c = ctxOf({ session: 'chg' });
     try {
-      await call(c, { action: 'focus', window: String(a.hwnd) });
+      await call(c, { action: 'focus', window: String(a.hwnd), delivery: 'foreground' });
       expect((await tool.preview!({ action: 'type', text: 'x' }, c))?.media).toHaveLength(1);
       expect((await probe.call('focus', { hwnd: b.hwnd })).focused).toBe(true); // the screen moved on while the card waited
       await expect(call(c, { action: 'type', text: 'x' })).rejects.toThrow('The screen changed since the card; take a new screenshot.');
@@ -127,8 +102,8 @@ describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the computer to
       expect(await tool.preview!({ action: 'key', keys: 'end' }, c)).toBeDefined();
       expect((await call(c, { action: 'key', keys: 'end' })).text).toContain('Press end');
     } finally {
-      await closeNotepad(b);
-      await closeNotepad(a);
+      await closeNotepad(probe, b);
+      await closeNotepad(probe, a, back);
     }
   }, 180_000);
 
@@ -139,7 +114,7 @@ describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the computer to
     expect((await call(fenced, { action: 'windows' })).text.length).toBeGreaterThan(0); // looking is fine
     expect(holds.list().some((h) => h.sessionId === 'f1')).toBe(false);
     const ok = ctxOf({ session: 'f1', fenced: true, auto: true });
-    await expect(call(ok, { action: 'move', x: 5, y: 5 })).resolves.toBeDefined();
+    await expect(call(ok, { action: 'move', x: 5, y: 5, delivery: 'foreground' })).resolves.toBeDefined();
   }, 60_000);
 
   it('does not type a saved key', async () => {
@@ -150,13 +125,13 @@ describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the computer to
   it('one chat at a time holds the computer, and a stop releases and stops the chat', async () => {
     const one = ctxOf({ session: 'h1' });
     const two = ctxOf({ session: 'h2' });
-    await call(one, { action: 'move', x: 6, y: 6 });
+    await call(one, { action: 'move', x: 6, y: 6, delivery: 'foreground' });
     expect(holds.list().find((h) => h.name === 'computer')).toMatchObject({ sessionId: 'h1', words: 'controlling the computer' });
-    await expect(call(two, { action: 'move', x: 7, y: 7 })).rejects.toThrow(/Another chat \(chat h1\) is using the computer now\./);
+    await expect(call(two, { action: 'move', x: 7, y: 7, delivery: 'foreground' })).rejects.toThrow(/Another chat \(chat h1\) is using the computer now\./);
     expect((await call(two, { action: 'windows' })).text.length).toBeGreaterThan(0); // looking is not held
     expect(holds.stop('computer')).toBe(true);
     expect(stops).toContain('h1');
-    await expect(call(two, { action: 'move', x: 7, y: 7 })).resolves.toBeDefined();
+    await expect(call(two, { action: 'move', x: 7, y: 7, delivery: 'foreground' })).resolves.toBeDefined();
     holds.stop('computer');
   }, 60_000);
 });

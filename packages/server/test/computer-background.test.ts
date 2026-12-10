@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { ToolDef, ToolRunCtx } from '../src/mods/types.js';
 import { createHolds } from '../src/holds.js';
 import { until } from './helpers.js';
+import { closeNotepad, openNotepad } from './computer-desktop.js';
 import activate from '../src/mods/computer/index.js';
 import { createHelper } from '../src/mods/computer/helper.js';
 import { loopTmp } from './loop-harness.js';
@@ -36,7 +37,7 @@ afterAll(() => { probe.stop(); for (const p of pids) spawnSync('taskkill', ['/PI
 
 const list = async () => (await probe.call('windows')).windows as Win[];
 const spot = async () => { const m = await probe.call('mouse'); return { x: m.x, y: m.y }; };
-const front = async () => (await probe.call('foreground')).hwnd;
+const front = async () => (await probe.call('foreground')).hwnd as number;
 const els = async (hwnd: number) => (await probe.call('elements', { hwnd })).elements as El[];
 const center = (e: El) => ({ x: e.x + Math.round(e.w / 2), y: e.y + Math.round(e.h / 2) });
 
@@ -49,13 +50,13 @@ async function waitWindow(match: (w: Win) => boolean, before: Set<number>): Prom
   throw new Error('window did not open');
 }
 
-/** A form with a text box and a button; the button writes the marker file. */
+/** A form with a text box and a button; the button writes the marker file. TopMost: a WinForms button asks WindowFromPoint on the button-up, so a posted click on a covered form does nothing. */
 async function openForm(dir: string): Promise<{ win: Win; marker: string }> {
   const marker = path.join(dir, 'clicked.txt');
   const script = path.join(dir, 'form.ps1');
   fs.writeFileSync(script, [
     'Add-Type -AssemblyName System.Windows.Forms',
-    '$f = New-Object Windows.Forms.Form; $f.Text = "ReinsBgTest"; $f.Width = 420; $f.Height = 220',
+    '$f = New-Object Windows.Forms.Form; $f.Text = "ReinsBgTest"; $f.Width = 420; $f.Height = 220; $f.TopMost = $true',
     '$t = New-Object Windows.Forms.TextBox; $t.Left = 20; $t.Top = 20; $t.Width = 300; $f.Controls.Add($t)',
     '$b = New-Object Windows.Forms.Button; $b.Text = "Press"; $b.Left = 20; $b.Top = 70; $b.Add_Click({ Set-Content -Path $env:BG_MARK -Value clicked }); $f.Controls.Add($b)',
     '[Windows.Forms.Application]::Run($f)',
@@ -96,6 +97,9 @@ describe.skipIf(!real)('background delivery on real windows', () => {
       const mouse = await spot(), fg = await front();
       expect((await probe.call('post', { kind: 'click', hwnd: win.hwnd, ...center(button), button: 'left' })).done).toBe(true);
       await until(() => fs.existsSync(marker), 5000);
+      // the click gave the button the keyboard focus: a posted click on the text box moves it, then the characters go there
+      const edit = (await els(win.hwnd)).find((e) => e.type === 'Edit')!;
+      expect((await probe.call('post', { kind: 'click', hwnd: win.hwnd, ...center(edit), button: 'left' })).done).toBe(true);
       expect((await probe.call('post', { kind: 'type', hwnd: win.hwnd, text: 'xyz' })).done).toBe(true);
       await sleep(300);
       expect((await els(win.hwnd)).find((e) => e.type === 'Edit')!.value).toContain('xyz');
@@ -107,18 +111,37 @@ describe.skipIf(!real)('background delivery on real windows', () => {
   }, 120_000);
 
   it('the tool types into Notepad in the background', async () => {
-    const before = new Set((await list()).map((w) => w.hwnd));
-    spawn('notepad.exe', [], { stdio: 'ignore', detached: true }).unref();
-    const np = await waitWindow((w) => /notepad/i.test(w.process), before);
-    pids.push(np.pid);
+    const np = await openNotepad(probe);
     const mouse = await spot(), fg = await front();
-    const r = await tool.run({ action: 'type', text: 'W33 background', window: String(np.hwnd) }, ctx());
-    expect(String(r)).toContain('Type "W33 background"');
-    await sleep(500);
-    const doc = (await els(np.hwnd)).find((e) => e.type === 'Document' || e.type === 'Edit');
-    expect(doc?.value ?? '').toContain('W33 background');
-    expect(await spot()).toEqual(mouse);
-    expect(await front()).toBe(fg);
+    try {
+      const r = await tool.run({ action: 'type', text: 'W33 background', window: String(np.hwnd) }, ctx());
+      expect(String(r)).toContain('Type "W33 background"');
+      await sleep(500);
+      const doc = (await els(np.hwnd)).find((e) => e.type === 'Document' || e.type === 'Edit');
+      expect(doc?.value ?? '').toContain('W33 background');
+      expect(await spot()).toEqual(mouse);
+      expect(await front()).toBe(fg);
+    } finally {
+      await closeNotepad(probe, np, fg);
+    }
+  }, 120_000);
+
+  // Win11 Notepad is a RichEdit app (RichEditD2DPT). Both paths land there for real; only the UI Automation one used to pull Notepad to the front.
+  it('Notepad takes posted characters and UI Automation text, and neither changes the front window', async () => {
+    const np = await openNotepad(probe);
+    const mouse = await spot(), fg = await front();
+    try {
+      expect((await probe.call('post', { kind: 'type', hwnd: np.hwnd, text: 'POST' })).done).toBe(true);
+      await sleep(400);
+      expect((await probe.call('uia', { kind: 'type', hwnd: np.hwnd, text: 'UIA' })).done).toBe(true);
+      await sleep(400);
+      const doc = (await els(np.hwnd)).find((e) => e.type === 'Document' || e.type === 'Edit');
+      expect(doc?.value).toBe('POSTUIA');
+      expect(await spot()).toEqual(mouse);
+      expect(await front()).toBe(fg);
+    } finally {
+      await closeNotepad(probe, np, fg);
+    }
   }, 120_000);
 
   it('a foreground click puts the user\'s pointer back', async () => {
@@ -126,12 +149,17 @@ describe.skipIf(!real)('background delivery on real windows', () => {
     const { win, marker } = await openForm(dir);
     try {
       const button = (await els(win.hwnd)).find((e) => e.type === 'Button' && e.name === 'Press')!;
+      const own = await spot(); // the real pointer: put back at the end
       await probe.call('move', { x: 5, y: 5 }); // the user's pointer, far from the button
       const mouse = await spot();
       expect(mouse).toEqual({ x: 5, y: 5 });
-      await tool.run({ action: 'click', ...center(button), delivery: 'foreground' }, ctx());
-      await until(() => fs.existsSync(marker), 5000);
-      expect(await spot()).toEqual(mouse);
+      try {
+        await tool.run({ action: 'click', ...center(button), delivery: 'foreground' }, ctx());
+        await until(() => fs.existsSync(marker), 5000);
+        expect(await spot()).toEqual(mouse);
+      } finally {
+        await probe.call('move', own);
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }

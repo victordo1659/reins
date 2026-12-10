@@ -1,5 +1,5 @@
 // W33 C4: the agent cursor. The glide math runs anywhere; the window test uses the real helper (win32 only).
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import os from 'node:os';
 import type { ToolDef, ToolRunCtx } from '../src/mods/types.js';
 import { createHolds } from '../src/holds.js';
@@ -76,12 +76,15 @@ const helper = () => made[made.length - 1]!; // the last chat to close ends the 
 const info = async () => helper().call('cursorInfo');
 
 afterEach(() => { for (const f of closers.splice(0)) f(); cursorOn = true; });
-afterAll(() => made.forEach((h) => h.stop()));
+// these moves use the real pointer on purpose (delivery foreground; a background move with no window lands on whatever is under the point): it goes back at the end
+let own: { x: number; y: number } | undefined;
+beforeAll(async () => { if (win && process.env.REINS_REAL_DESKTOP === '1') { const h = (await vi.importActual<typeof import('../src/mods/computer/helper.js')>('../src/mods/computer/helper.js')).createHelper({ env: () => process.env }); const m = await h.call('mouse'); own = { x: m.x as number, y: m.y as number }; h.stop(); } });
+afterAll(async () => { if (own) await helper().call('move', own); made.forEach((h) => h.stop()); });
 
 describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the cursor window', () => {
   it('is there while acting: top-most, click-through, no-activate, out of screenshots, at the target; gone after the hold ends', async () => {
     const at = { x: 400, y: 300 };
-    await tool.run({ action: 'move', ...at }, ctx);
+    await tool.run({ action: 'move', ...at, delivery: 'foreground' }, ctx);
     const i = await info();
     expect(i.exists).toBe(true);
     expect(i.visible).toBe(true);
@@ -99,7 +102,7 @@ describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the cursor wind
   }, 60_000);
 
   it('hides on its own after about 2 s idle', async () => {
-    await tool.run({ action: 'move', x: 420, y: 320 }, ctx);
+    await tool.run({ action: 'move', x: 420, y: 320, delivery: 'foreground' }, ctx);
     expect((await info()).visible).toBe(true);
     await sleep(2600);
     expect((await info()).visible).toBe(false);
@@ -107,7 +110,7 @@ describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the cursor wind
 
   it('is not made when computer.cursor is off', async () => {
     cursorOn = false;
-    await tool.run({ action: 'move', x: 430, y: 330 }, ctx);
+    await tool.run({ action: 'move', x: 430, y: 330, delivery: 'foreground' }, ctx);
     expect((await info()).exists).toBe(false);
   }, 60_000);
 });
