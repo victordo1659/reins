@@ -3,7 +3,7 @@ import type { Diagnostic, Media } from '@reins/core';
 import type { Item, Palette } from '@reins/server/palette.js';
 import { ApiError, get, post, sendCard, setGoal, uploadMedia } from './api.js';
 import { Icon } from './icons.js';
-import { Thumb } from './Media.js';
+import { ATTACH, attachOf, Thumb } from './Media.js';
 import { openMarketplace } from './ModStore.js';
 import './chips.css';
 import { NEW_CHAT, chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, pushRecent, readRecent, recentKey, rowsOf, walkable, writeRecent, type Chip, type Row } from './palette.js';
@@ -128,6 +128,16 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
       uploadMedia(f).then((m) => setMedia((all) => [...all, m]), fail).finally(() => setUploading((n) => n - 1));
     }
   };
+
+  // a shown media's Attach button: the ref joins the chips, or the refusal shows
+  useEffect(() => {
+    const on = (ev: Event) => {
+      const r = attachOf(noAttach, (ev as CustomEvent<Media>).detail);
+      if ('error' in r) flash(r.error); else setMedia((all) => [...all, r.media]);
+    };
+    window.addEventListener(ATTACH, on);
+    return () => window.removeEventListener(ATTACH, on);
+  }, [noAttach]);
 
   // text typed since the send stays
   const sent = (body: string) => { setText((t) => (t.trim() === body ? '' : t)); };

@@ -45,5 +45,6 @@
   "defaultModel": "gpt-6.2-sol",
   "small": "gpt-6-luna",
   "nativeSearch": { "tool": { "type": "web_search" }, "usdPerCall": 0 },
+  "nativeImage": { "tool": { "type": "image_generation", "quality": "low", "size": "1024x1024" }, "model": "gpt-6-luna", "usdPerCall": 0 },
   "defaultEffort": "medium"
 }

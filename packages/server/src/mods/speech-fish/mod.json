@@ -1,0 +1,18 @@
+{
+  "reins": 1,
+  "id": "speech-fish",
+  "kind": "media",
+  "version": "1.0.0",
+  "label": "Fish Audio speech",
+  "description": "Speaks text with the Fish Audio API. Your text goes to Fish Audio. Needs a Fish key and costs about $0.015 per 1,000 characters. Shape not run live, checked 2026-12.",
+  "does": "speech",
+  "order": 21,
+  "format": "http",
+  "url": "https://api.fish.audio/v1/tts",
+  "method": "POST",
+  "headers": { "Authorization": "Bearer {key}", "Content-Type": "application/json", "model": "s1" },
+  "keys": [{ "env": "FISH_API_KEY" }],
+  "body": "{\"text\":\"{text}\",\"format\":\"mp3\"}",
+  "answer": { "type": "bytes" },
+  "price": { "perKChars": 0.015 }
+}

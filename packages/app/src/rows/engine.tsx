@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import type { EngineEvent } from '@reins/core';
+import type { EngineEvent, Media } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import { generic, short } from '../generic.js';
 import { Horse } from '../Horse.js';
@@ -16,18 +16,27 @@ const pretty = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, nu
 const summary = (i: any) => short(i?.command ?? i?.file_path ?? i?.path ?? i?.pattern ?? i?.description ?? i ?? '', 100);
 
 // ponytail: tool timing is the gap between the call row and its result row, as logged; a result after its turn ended loses its call (state.ts:72-74).
+/** A shown call's media (and every sound) sit outside the closed bead; the rest stays inside. */
+export const splitMedia = (call?: { media?: Media[]; show?: true }) => {
+  const all = call?.media ?? [];
+  const shown = (m: Media) => call?.show === true || m.kind === 'audio';
+  return { out: all.filter(shown), inside: all.filter((m) => !shown(m)) };
+};
+
 function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   const [seen, setSeen] = useState(false);
   const call = ctx.sess.calls[row.seq];
+  const { out, inside } = splitMedia(call);
   return (
-    <details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
+    <><details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
       <summary><b>{e.tool}</b> {typeof e.plain === 'string' && <span className="sx-plain">{e.plain}</span>} {typeof e.plain !== 'string' && <span className="arg">{summary(e.input)}</span>}<span className="sx-took">
         {call?.refused !== undefined ? '✗ blocked' : call && 'result' in call ? `✓ ${((call.ms ?? 0) / 1000).toFixed(1)} s`
           : ctx.running ? <span className="sx-spin" role="img" aria-label="running" /> : null}
       </span></summary>
-      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{call && 'result' in call && <pre className="result">{pretty(call.result)}</pre>}{call?.media && <MediaList media={call.media} />}
+      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{call && 'result' in call && <pre className="result">{pretty(call.result)}</pre>}{inside.length > 0 && <MediaList media={inside} />}
         {call?.refused !== undefined && <div className="bad">blocked: {call.refused}</div>}</>}
     </details>
+    {out.length > 0 && <MediaList media={out} actions />}</>
   );
 }
 

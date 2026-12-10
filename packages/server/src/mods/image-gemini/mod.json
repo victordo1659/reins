@@ -1,0 +1,23 @@
+{
+  "reins": 1,
+  "id": "image-gemini",
+  "kind": "media",
+  "version": "1.0.0",
+  "label": "Gemini images",
+  "description": "Makes and edits images with the Gemini API. Your prompt and any input images go to Google. Needs a Gemini key and costs about $0.04 an image. Shape not run live, checked 2026-12.",
+  "does": "image",
+  "order": 21,
+  "format": "http",
+  "url": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+  "method": "POST",
+  "headers": { "x-goog-api-key": "{key}", "Content-Type": "application/json" },
+  "keys": [{ "env": "GEMINI_API_KEY" }],
+  "body": "{\"contents\":[{\"parts\":[{\"text\":\"{prompt}\"}]}],\"generationConfig\":{\"responseModalities\":[\"TEXT\",\"IMAGE\"]}}",
+  "edit": {
+    "body": "{\"contents\":[{\"parts\":[{images},{\"text\":\"{prompt}\"}]}],\"generationConfig\":{\"responseModalities\":[\"TEXT\",\"IMAGE\"]}}",
+    "imageItem": "{\"inlineData\":{\"mimeType\":\"{mime}\",\"data\":\"{b64}\"}}"
+  },
+  "answer": { "type": "json", "path": "candidates.0.content.parts.*.inlineData.data", "as": "b64" },
+  "defaults": { "model": "gemini-2.5-flash-image" },
+  "price": { "call": 0.04 }
+}
