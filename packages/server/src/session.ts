@@ -48,7 +48,7 @@ import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } fro
 import { parseModel } from './models.js';
 import { sharedFallback, type Fallback } from './fallback.js';
 import { fallbackWhy, resetMsOf } from './loop/retry.js';
-import { continueText, fingerprint, judgeGoal, oneLine, stalled, type GoalPack } from './goal.js';
+import { continueText, factsOf, fingerprint, judgeGoal, oneLine, stalled, type GoalPack } from './goal.js';
 import { keepList } from './keep.js';
 import { filesOverlap } from './job-files.js';
 import { missingProviderWords, noKeyWords, providerStatus, resolveSubagent, runChecks, type CheckEnv } from './run-checks.js';
@@ -156,7 +156,7 @@ export interface SessionDeps {
     /** The git project `cwd` is in, or undefined (not a git project, or one Reins will not run in). */
     repoOf(cwd: string): Promise<string | undefined>;
     preview(cwd: string, spec: unknown): Promise<{ status: number; body: unknown }>;
-    start(cwd: string, spec: unknown): Promise<{ status: number; body: unknown }>;
+    start(cwd: string, spec: unknown, owner?: string): Promise<{ status: number; body: unknown }>;
     stopRun(runId: string): void;
     /** The id of the run on `repo` that has not ended. */
     openRunOn(repo: string): string | undefined;
@@ -684,7 +684,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let goalPrints: string[] = [];
   let goalRound = 0;
   let goalFails = 0;              // judge answers in a row that could not be read
-  const goalReset = () => { goalCalls = []; goalPrints = []; goalRound = 0; goalFails = 0; };
+  let goalSeq = 0;                // the log is read for facts from here
+  let goalEnded = false;          // a done or blocked verdict ended the goal: wakes go on without the judge until a new goal or a user message
+  const goalReset = () => { goalCalls = []; goalPrints = []; goalRound = 0; goalFails = 0; goalEnded = false; goalSeq = store.readLog(id).at(-1)?.seq ?? 0; };
   const goalSeen = (e: EngineEvent) => {
     if (e.type !== 'tool_call') return;
     if (e.tool === 'Write' || e.tool === 'Edit') goalWrites++;
@@ -697,7 +699,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
   /** The engine's done point: the judge reads the reply and the turn goes on with its words, or ends (undefined). Never in a playbook run. */
   const onDone = async (reply: string, signal: AbortSignal): Promise<string | undefined> => {
-    if (run) return undefined;
+    if (run || goalEnded) return undefined;
     const goal = goalOf();
     if (!goal) return undefined;
     // A live background item does not skip the judge: a job that never ends (a runaway loop) would keep the goal run open with no check. The wake of
@@ -709,10 +711,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const pause = (why: string) => { log('note', { text: `Goal paused: ${why}` }); return undefined; };
     const calls = goalCalls;
     goalCalls = [];
+    const fresh = store.readLog(id, goalSeq);
+    goalSeq = fresh.at(-1)?.seq ?? goalSeq;
+    const facts = factsOf(fresh);
     let res: Awaited<ReturnType<typeof judgeGoal>>;
     try {
       const judgeModel = readSetting(store, 'goal.judgeModel') || undefined;
-      res = await judgeGoal({ goal, reply, calls, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, judge: true, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });
+      res = await judgeGoal({ goal, reply, calls, facts, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, judge: true, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });
     } catch (e) {
       return signal.aborted ? undefined : pause(redactText(msg(e)));
     }
@@ -724,7 +729,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     } else goalFails = 0;
     const missing = oneLine(res.missing);
     log('goal_check', { verdict: res.verdict, missing, round: goalRound });
-    if (res.verdict !== 'continue') return undefined;
+    if (res.verdict !== 'continue') { goalEnded = true; return undefined; }
     goalPrints.push(await fingerprint(cwd, { writes: goalWrites }));
     const stall = readSetting(store, 'goal.stall');
     if (stall > 0 && stalled(goalPrints, stall)) return pause(`nothing changed in the files over the last ${stall} checks.`);
@@ -1827,6 +1832,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
   function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = []): Ack {
     reinsWrote = by === 'reins';
+    if (!by) goalEnded = false;   // the user says go on: the goal is judged again
     begin();
     log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}) });
     start(async () => {
@@ -2427,7 +2433,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...specFromTasks(tasks, { roleModel: taskRole, ...(pv.check !== undefined ? { check: pv.check } : {}), ...(pv.install !== undefined ? { install: pv.install } : {}) }),
       ...(left !== undefined ? { capUsd: left } : {}),   // no cap unless the user set one for the chat
     };
-    const started = await t.start(cwd, spec);
+    const started = await t.start(cwd, spec, id);
     const sb = started.body as { id?: string; error?: string };
     if (started.status === 409) return sb.error === BUSY_WORDS ? BUSY_WORDS : DIRTY_WORDS;
     if (started.status !== 200 || !sb.id) return `Not started: ${sb.error ?? 'Reins could not start the tasks.'} Do the job in this chat.`;

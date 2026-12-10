@@ -1017,7 +1017,7 @@ registerKind({
 
 // W34: the judge's words for /goal (spec D5). Data only; each text may hold only these holes.
 const GOAL_TEXTS = ['judge', 'user', 'continue'];
-const GOAL_HOLES = ['goal', 'reply', 'calls', 'missing'];
+const GOAL_HOLES = ['goal', 'reply', 'calls', 'facts', 'missing'];
 registerKind({
   id: 'goal',
   label: 'Goal words', glyph: 'M12 3v18M12 5l7 3-7 3M5 21h14',

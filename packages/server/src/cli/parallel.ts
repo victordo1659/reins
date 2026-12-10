@@ -13,7 +13,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 interface RunView {
   id: string; phase?: string; ended: boolean;
   tasks: Array<{ name: string; sessionId: string }>;
-  job?: { words?: string; merged: string[]; notMerged: Array<{ name: string; why: string }> };
+  job?: { words?: string; merged: string[]; notMerged: Array<{ name: string; why: string }>; capped?: Record<string, string> };
 }
 const runOf = async (host: Host, id: string) => (await host.call<{ runs: RunView[] }>('GET', '/api/parallel')).json.runs?.find((r) => r.id === id);
 
@@ -40,10 +40,13 @@ async function press(host: Host, c: CliCtx, id: string): Promise<boolean> {
  */
 async function follow(host: Host, c: CliCtx, id: string, merging: boolean, signal: AbortSignal): Promise<number> {
   let still = 0;
+  const told = new Set<string>();
   while (!signal.aborted) {
     await sleep(1000);
     const run = await runOf(host, id);
     if (!run) { c.err('The run is gone.'); return 1; }
+    // No chat started this run: the note a chat would get is printed here, once per copy.
+    for (const [task, note] of Object.entries(run.job?.capped ?? {})) if (!told.has(task + note)) { told.add(task + note); c.out(note); }
     const words = run.job?.words ? `\n${run.job.words}` : '';
     if (run.phase === 'done') {
       c.out(`Done.${run.job?.merged.length ? ` Merged: ${run.job.merged.join(', ')}.` : ''}${run.job?.notMerged.length ? ` Not merged: ${run.job.notMerged.map((x) => `${x.name} (${x.why})`).join(', ')}.` : ''}`);
@@ -117,6 +120,7 @@ export const command: CliCommand = {
     '    --cap <usd>  all tasks together (default 5)',
     '  reins parallel --merge <run id>  (merge a run that waited for you)',
     '  reins parallel --rerun <run id> <task>  (run one task that did not land again; a task number or name)',
+    '    --hint <text>  tell the task what to do differently',
   ],
   order: 20,
   booleans: ['yes'],
@@ -134,7 +138,7 @@ export const command: CliCommand = {
       if (host === 'none' || host === 'dead') return 1;
       try {
         const since = Date.now();
-        const r = await host.call<{ error?: string }>('POST', `/api/parallel/${rerunId}/rerun`, { task: c.pos.join(' ') });
+        const r = await host.call<{ error?: string }>('POST', `/api/parallel/${rerunId}/rerun`, { task: c.pos.join(' '), ...(typeof c.flags.hint === 'string' && c.flags.hint ? { hint: c.flags.hint } : {}) });
         if (r.status !== 200) { c.err(r.json?.error ?? 'Reins could not run that task again.'); return 1; }
         c.out('Running the task again.');
         const code = await followRun(host, c, rerunId, { since });

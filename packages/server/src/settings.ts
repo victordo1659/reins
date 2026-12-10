@@ -66,6 +66,8 @@ export const SETTINGS = {
   'jobs.redirects': { default: null as number | null, valid: (v: unknown) => v === null || isCount(v) },
   // W34: the same normalized fix failure this many times in a row ends a task as stalled. 0 is off.
   'jobs.stall': { default: 3, valid: isCount },
+  // W34 F2: most fix rounds one parallel copy gets before the main chat decides. 0 is no cap. `jobs.fixTries`, when set, wins.
+  'parallel.fixRounds': { default: 3, valid: isCount },
   // W34 fallback: an ordered list of `provider:model` (a bare model is the chat's provider); empty is no fallback.
   'fallback.models': {
     default: [] as string[],

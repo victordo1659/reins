@@ -97,6 +97,27 @@ describe('the goal loop with the real judge', () => {
     expect(w.rows('goal_check')).toEqual([{ verdict: 'blocked', missing: 'needs a key', round: 1 }]);
   });
 
+  it('the judge prompt holds the keep guard row, not only the reply (F3)', async () => {
+    const w = setup([J('continue', 'x'), J('done')]);
+    w.s.setGoal('ship it', false);
+    w.store.appendLog('s1', { type: 'engine', data: { type: 'hook', event: 'keep-guard', tool: 'Bash', decision: 'changed', reason: 'You replaced ./executable, the reference you cannot read; it is gone.' } });
+    await w.send();
+    expect(w.judged[0]).toContain('keep-guard changed: You replaced ./executable, the reference you cannot read; it is gone.');
+    expect(w.judged[1]).not.toContain('it is gone.');   // only the rows since the last check
+  });
+
+  it('after blocked, a wake turn runs without the judge until the user says go on (F3)', async () => {
+    const w = setup([J('blocked', 'needs a key'), J('done')]);
+    w.s.setGoal('ship it', false);
+    await w.send();
+    expect(w.rows('goal_check')).toHaveLength(1);
+    expect(w.s.message('[Reins: background job b1 ended]', [], 'reins')).toEqual({ ok: true });
+    await w.s.idle();
+    expect(w.rows('goal_check')).toHaveLength(1);
+    await w.send();   // the user's own message
+    expect(w.rows('goal_check').map((r) => r.verdict)).toEqual(['blocked', 'done']);
+  });
+
   it('3 checks with no file change pause, even when the missing words differ', async () => {
     const w = setup([J('continue', 'a'), J('continue', 'b'), J('continue', 'c'), J('continue', 'd')]);
     w.s.setGoal('ship it', false);

@@ -581,7 +581,7 @@ A `goal` mod is data only: the words of `/goal` (see "Goals" in the main README)
 ```
 
 - `judge` is the system text, `user` is the question and `continue` is the message that sends the next turn. Each is 1 to 4,000 characters, with no hidden characters.
-- The holes are `{goal}`, `{reply}` (the agent's last reply, its last 4,000 characters), `{calls}` (the tool calls since the last check) and `{missing}` (the judge's last words). Any other `{word}` is refused.
+- The holes are `{goal}`, `{reply}` (the agent's last reply, its last 4,000 characters), `{calls}` (the tool calls since the last check), `{facts}` (the chat's own notes since the last check: keep guard, refusals; added after the `user` text when it has no hole) and `{missing}` (the judge's last words). Any other `{word}` is refused.
 - The judge must answer one JSON object with a `verdict` and a `missing`. An answer Reins cannot read counts as `continue` twice in a row; the third time the goal pauses.
 
 ## Roles mods

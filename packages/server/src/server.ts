@@ -127,7 +127,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'roles.map'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -149,7 +149,7 @@ type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; owner?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -540,6 +540,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const fix: FixDeps = {
     limits: () => ({ fixTries: readSetting(o.store, 'jobs.fixTries'), redirects: readSetting(o.store, 'jobs.redirects') }),
     stall: () => readSetting(o.store, 'jobs.stall'),
+    rounds: () => readSetting(o.store, 'parallel.fixRounds'),
+    gaveUp: (run, _task, note) => {
+      const owner = run.job?.owner;
+      if (!owner || closingNow || !sessions.has(owner)) return;
+      pendingCaps.set(owner, [...(pendingCaps.get(owner) ?? []), note]);
+      flushCaps(owner);
+    },
     auto: (run) => run.approve === 'fence' || readSetting(o.store, 'autoApprove'),
     capWords: (sessionId) => capWords(o.store, sessionId),
     redact: (s) => (o.redactor ? o.redactor.redact(s) : s),
@@ -579,6 +586,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const ack = s.message(redact(wakeText(list, (i) => background.tail(i.id, 2000), (i) => { try { return fs.readFileSync(i.log, 'utf8'); } catch { return ''; } })), [], 'reins');
     if (!ack.ok) chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended, but the chat could not take the message: ${ack.error}` });
   };
+  /** The notes of copies the fix loop gave up on, per owner chat. Sent as one message when the chat is idle, like a background wake. */
+  const pendingCaps = new Map<string, string[]>();
+  const flushCaps = (id: string) => {
+    const list = pendingCaps.get(id);
+    if (!list?.length || closingNow) return;
+    const s = sessions.get(id);
+    if (!s || s.status() === 'closed') { pendingCaps.delete(id); return; }
+    if (s.status() !== 'idle' || s.open().length) return;
+    pendingCaps.delete(id);
+    const ack = s.message(redact(list.join('\n\n')), [], 'reins');
+    if (!ack.ok) chatRow(id, 'note', { text: `A parallel copy needs a decision, but the chat could not take the message: ${ack.error}` });
+  };
   const background = createBackground({
     log: chatRow,
     onEnd: (item) => {
@@ -590,7 +609,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     },
     maxMinutes: () => readSetting(o.store, 'bg.maxMinutes') as number,
   });
-  const deps: SessionDeps = { holds, background, onIdle: flushWakes, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { holds, background, onIdle: (id) => { flushWakes(id); flushCaps(id); }, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
   deps.mcp = mcp;
   deps.hooks = hookList;
@@ -649,7 +668,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   deps.agentTools = {
     repoOf: async (cwd) => { const r = await repoFor(cwd); return 'repo' in r ? r.repo : undefined; },
     preview: (cwd, spec) => previewRun({ cwd, spec }),
-    start: (cwd, spec) => startRun({ cwd, spec }),
+    start: (cwd, spec, owner) => startRun({ cwd, spec, ...(owner ? { owner } : {}) }),
     stopRun: (rid) => { const r = runById(rid); if (r) stopRun(r); },
     openRunOn: (repo) => openRunOn(o.store.listParallel(), repo)?.id,
     phase: (rid) => runById(rid)?.phase,
@@ -1040,7 +1059,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       o.store.createParallel({
         id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',
         job: {
-          repo, branch: head.branch, head: head.head, folder,
+          repo, branch: head.branch, head: head.head, folder, ...(str(b.owner) && sessions.has(b.owner) ? { owner: b.owner } : {}),
           ...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.gateWeight ? { gateWeight: spec.gateWeight } : {}), ...(spec.reports ? { reports: spec.reports } : {}),
           ...(spec.plannerModel ? { plannerModel: spec.plannerModel } : {}), ...(spec.plannerEffort ? { plannerEffort: spec.plannerEffort } : {}), ...(spec.runner ? { runner: spec.runner } : {}), ...(spec.expectFail ? { expectFail: spec.expectFail } : {}),
           tasks: [], words: '', merged: [], notMerged: [], gateResult: 'not run',
@@ -1141,6 +1160,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const job = run.job;
     if (!job?.runBranch) return fail(409, 'Only runs started with Run tasks at once can re-run one task.');
     const key = (body as { task?: unknown } | undefined)?.task;
+    const hint = (body as { hint?: unknown } | undefined)?.hint;
+    if (hint !== undefined && (typeof hint !== 'string' || hint.length > 4000)) return fail(400, 'hint must be text of at most 4000 characters.');
+    if (typeof hint === 'string' && o.redactor?.has(hint)) return fail(400, KEY_IN_IDENTITY);
     const t = typeof key === 'number' || (typeof key === 'string' && /^\d+$/.test(key)) ? job.tasks[Number(key) - 1] : job.tasks.find((x) => x.name === key);
     if (!t) return fail(404, 'No such task.');
     if (!['running', 'failed', 'done', 'interrupted'].includes(run.phase ?? '')) return fail(409, 'This run is not at a point where a task can run again.');
@@ -1155,18 +1177,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const release = claim(job.folder);
     if (!release) return fail(409, CHECK_WORDS);
     try {
-      const fix = { ...job.fix }, failures = { ...job.failures };
-      delete fix[t.name]; delete failures[t.name];
+      const fix = { ...job.fix }, failures = { ...job.failures }, capped = { ...job.capped };
+      delete fix[t.name]; delete failures[t.name]; delete capped[t.name];
       // A done run was landed: the main branch moved on purpose, so it is the new start the tips are checked against.
       const head = run.phase === 'done' ? await git(job.repo, ['rev-parse', 'HEAD'], runDeps(run.id)) : job.head;
-      o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures } });
+      o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures, capped } });
     } catch (e) { release(); return fail(500, e instanceof Error ? e.message : String(e)); }
     startJob(run.id, () => { release(); wave.kick(run.id); }, async () => {
       const read = () => o.store.listParallel().find((x) => x.id === run.id)!.job!;
       await refreshTask(read, t, stopJobs.signal, runDeps(run.id));
       let text = t.prompt;
       if (text === undefined) try { text = fs.readFileSync(path.join(t.dir, t.playbook), 'utf8'); } catch { text = `Do the task in ${t.playbook}.`; }
-      const a = s.runPrompt(`${rerunWords(out?.why ?? 'it did not finish')}\n\n${text}`);
+      const a = s.runPrompt(`${rerunWords(out?.why ?? 'it did not finish', hint || undefined)}\n\n${text}`);
       if (!a.ok) throw new Error(`task ${t.name}: ${a.error}`);
     });
     return ok({ phase: 'running' });
@@ -1665,7 +1687,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'loader.pinned': readSetting(o.store, 'loader.pinned'),
         'desktop.tray': readSetting(o.store, 'desktop.tray'),
         'bg.wake': readSetting(o.store, 'bg.wake'), 'browser.show': readSetting(o.store, 'browser.show'), 'browser.cdpUrl': readSetting(o.store, 'browser.cdpUrl'), 'computer.cursor': readSetting(o.store, 'computer.cursor'),
-        'fallback.models': readSetting(o.store, 'fallback.models'), 'goal.judgeModel': readSetting(o.store, 'goal.judgeModel'), 'goal.stall': readSetting(o.store, 'goal.stall'), 'goal.rounds': readSetting(o.store, 'goal.rounds'), 'roles.map': readSetting(o.store, 'roles.map'),
+        'fallback.models': readSetting(o.store, 'fallback.models'), 'goal.judgeModel': readSetting(o.store, 'goal.judgeModel'), 'goal.stall': readSetting(o.store, 'goal.stall'), 'goal.rounds': readSetting(o.store, 'goal.rounds'), 'parallel.fixRounds': readSetting(o.store, 'parallel.fixRounds'), 'roles.map': readSetting(o.store, 'roles.map'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {

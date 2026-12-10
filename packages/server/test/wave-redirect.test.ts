@@ -109,8 +109,8 @@ describe('the fix loop', () => {
     const id = await begin(w, R, { extra: { runner: 'toy-runner' } });
     const a = sid(w, id, 'A');
     await work(w, id, 'A', 'bad');
-    await until(() => hasText(w, a, 'fix try 1.'), 30_000); // no fixed limit by default (P2b), so no "of M"
-    expect(texts(w, a).find((t) => t.includes('fix try 1.'))).toContain('still red');
+    await until(() => hasText(w, a, 'fix try 1 of 3.'), 30_000); // F2: the default cap is 3 rounds
+    expect(texts(w, a).find((t) => t.includes('fix try 1 of 3.'))).toContain('still red');
     await until(() => row(w, id).job!.merged.includes('A'), 30_000);
     expect(row(w, id).job!.notMerged).toEqual([]);
     expect(w.rows(a, 'question').filter((r) => (r.data as { kind?: string }).kind !== 'trust')).toEqual([]);
@@ -132,7 +132,7 @@ describe('the fix loop', () => {
     const id = await begin(w, R);
     const a = sid(w, id, 'A');
     await work(w, id, 'A', 'bad');
-    await until(() => hasText(w, a, 'fix try 1.'), 30_000);
+    await until(() => hasText(w, a, 'fix try 1 of 3.'), 30_000);
     await until(() => row(w, id).job!.merged.includes('A'), 30_000);
     expect(row(w, id).job!.halted).toBeUndefined();
     await post(w, id, 'stop');
