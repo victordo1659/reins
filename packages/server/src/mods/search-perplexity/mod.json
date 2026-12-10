@@ -1,0 +1,16 @@
+{
+  "reins": 1,
+  "id": "search-perplexity",
+  "kind": "search",
+  "version": "1.0.0",
+  "label": "Perplexity",
+  "description": "Web search by the Perplexity Search API. Needs a key.",
+  "order": 24,
+  "url": "https://api.perplexity.ai/search",
+  "method": "POST",
+  "body": "{\"query\": \"{query}\", \"max_results\": {count}}",
+  "headers": { "Authorization": "Bearer {key}", "Content-Type": "application/json" },
+  "keys": [{ "env": "PERPLEXITY_API_KEY" }],
+  "format": "json",
+  "results": { "list": "results", "title": "title", "url": "url", "text": "snippet" }
+}

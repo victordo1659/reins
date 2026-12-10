@@ -85,6 +85,15 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
       )}>
       {flag('restore.on', 'Take a restore point before each job')}
       {flag('check.afterJob', 'Run the check after a job that changed files')}
+      {flag('bg.wake', 'Wake the chat when a background job ends')}
+      {flag('browser.show', 'Show the browser Reins drives')}
+      <label className="ffield">Attach to a browser you started (address)
+        <input type="text" aria-label="Attach to a browser you started (address)" placeholder="http://127.0.0.1:9222" value={drafts['browser.cdpUrl'] ?? String(values['browser.cdpUrl'] ?? '')}
+          onChange={(e) => setDrafts((d) => ({ ...d, 'browser.cdpUrl': e.target.value }))}
+          onBlur={() => { if (drafts['browser.cdpUrl'] !== undefined) { save('browser.cdpUrl', drafts['browser.cdpUrl'].trim()); setDrafts((d) => { const { 'browser.cdpUrl': _gone, ...rest } = d; return rest; }); } }} />
+      </label>
+      <p className="hint">Empty: Reins starts its own browser with its own saved profile. With an address, Reins drives that browser and never closes it. It checks each address it opens, but not the requests a page makes itself. Chrome 136 and later ignore --remote-debugging-port on your default profile, so start Chrome with its own --user-data-dir.</p>
+      {flag('computer.cursor', 'Show a cursor where Reins clicks on the computer')}
       {desktop && (
         <>
           {flag('desktop.tray', 'Keep Reins running in the tray')}

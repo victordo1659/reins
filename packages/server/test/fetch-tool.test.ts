@@ -7,12 +7,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EngineSession, Media, OpenOptions } from '@reins/core';
-import activate, { runFetch } from '../src/mods/fetch/index.js';
+import activate, { runFetch, runSearch } from '../src/mods/fetch/index.js';
 import type { RegisteredTool, ToolDef, ToolRunCtx } from '../src/mods/types.js';
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
 import { findSkills } from '../src/skills.js';
 import { openStore } from '../src/store.js';
 import { loopTmp, rig, toolResults, type Rig } from './loop-harness.js';
+
+// The extract fallback only takes a public host; the local test site is private, so one test turns the check off.
+const gate = vi.hoisted(() => ({ public: false }));
+vi.mock('../src/mods/fetch/net.js', async (orig) => {
+  const m = await orig<typeof import('../src/mods/fetch/net.js')>();
+  return { ...m, checkedAddress: (...a: Parameters<typeof m.checkedAddress>) => (gate.public ? Promise.resolve('1.2.3.4') : m.checkedAddress(...a)) };
+});
 
 const servers: http.Server[] = [];
 const dirs: string[] = [];
@@ -76,9 +83,9 @@ async function serve(): Promise<string> {
 const SETTINGS: Record<string, unknown> = { 'fetch.timeoutMs': 30_000, 'fetch.maxBytes': 10_485_760, 'fetch.minChars': 500, 'fetch.browser': '', 'fetch.allowHosts': ['127.0.0.1'], 'fetch.allowPrivate': false };
 const media = { id: 'm1' } as unknown as Media;
 const ctxOf = (o: { accepts?: boolean; settings?: Record<string, unknown> } = {}): ToolRunCtx => ({
-  cwd: '/', sessionId: 's', home: '/', signal: new AbortController().signal, redact: (s) => s, has: () => false,
-  putMedia: async () => media, accepts: () => o.accepts === true, setting: (k) => ({ ...SETTINGS, ...o.settings })[k], loaded: () => [],
-});
+  cwd: '/', sessionId: 's', home: '/', signal: new AbortController().signal, redact: (s: string) => s, has: () => false,
+  putMedia: async () => media, accepts: () => o.accepts === true, setting: (k: string) =>({ ...SETTINGS, ...o.settings })[k], loaded: () => [],
+}) as unknown as ToolRunCtx;   // K1a: the ctx gained members this test does not use
 const text = (r: string | { text: string }) => (typeof r === 'string' ? r : r.text);
 
 describe('web_fetch by body type', () => {
@@ -201,6 +208,114 @@ describe('a big page through the loop', () => {
     const kept = fs.readFileSync(file, 'utf8');
     expect(kept.length).toBeGreaterThan(20_000);
     expect(kept).toContain('Paragraph 300 of the page');
+  });
+});
+
+/** A ctx with a fake `ask` (it records the prompts) and an out folder. */
+function readerCtx(o: { settings?: Record<string, unknown>; search?: unknown[] } = {}) {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-wfr-'));
+  dirs.push(outDir);
+  const prompts: string[] = [];
+  const ctx = { ...ctxOf({ settings: o.settings }), outDir, loaded: (k: string) => (k === 'search' ? (o.search ?? []) : []), ask: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: 'THE ANSWER', model: 'small-1' }; } } as unknown as ToolRunCtx;
+  return { ctx, prompts, outDir };
+}
+
+describe('the reader in web_fetch', () => {
+  it('a question gives the fake\'s answer, and the fake saw the page; the file holds the whole text', async () => {
+    const base = await serve();
+    const { ctx, prompts, outDir } = readerCtx();
+    const out = text(await runFetch({ url: `${base}/article`, question: 'what runs commands?' }, ctx));
+    expect(out).toContain('Answered by small-1.');
+    expect(out).toContain('THE ANSWER');
+    expect(out).not.toContain('Paragraph 12 of the page');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('Paragraph 12 of the page');
+    expect(fs.readFileSync(path.join(outDir, 'fetch-1.md'), 'utf8')).toContain('Paragraph 12 of the page');
+    expect(out).toMatch(/The whole page is in .*fetch-1\.md/);
+  });
+
+  it('a long page with no question gives a digest; with fetch.digest off it comes back whole and the fake is not asked', async () => {
+    const base = await serve();
+    const on = readerCtx();
+    expect(text(await runFetch({ url: `${base}/big` }, on.ctx))).toContain('THE ANSWER');
+    expect(on.prompts[0]).toContain('digest');
+    const off = readerCtx({ settings: { 'fetch.digest': false } });
+    const out = text(await runFetch({ url: `${base}/big` }, off.ctx));
+    expect(out).toContain('Paragraph 300 of the page');
+    expect(off.prompts).toHaveLength(0);
+  });
+
+  it('a short page with no question is not asked about', async () => {
+    const base = await serve();
+    const { ctx, prompts } = readerCtx();
+    expect(text(await runFetch({ url: `${base}/article` }, ctx))).toContain('Paragraph 12 of the page');
+    expect(prompts).toHaveLength(0);
+  });
+});
+
+describe('the extract fallback', () => {
+  const EXA_FETCH = 'event: message\ndata: ' + JSON.stringify({ result: { content: [{ type: 'text', text: '# Walled\nURL: https://x.test\n\nThe page text from the free reader, long enough to count.' }] } }) + '\n\n';
+  async function walled() {
+    const hits: string[] = [];
+    const mcp = http.createServer((req, res) => { hits.push(req.url ?? ''); req.resume(); res.writeHead(200, { 'content-type': 'text/event-stream' }).end(EXA_FETCH); });
+    const site = http.createServer((_q, res) => { res.writeHead(403).end('no'); });
+    servers.push(mcp, site);
+    await Promise.all([mcp, site].map((s) => new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok))));
+    const at = (s: http.Server) => `127.0.0.1:${(s.address() as AddressInfo).port}`;
+    const row = { id: 'search-exa-free', kind: 'search', enabled: true, problems: [], manifest: { id: 'search-exa-free', label: 'Exa (free)', order: 40, format: 'mcp', url: `http://${at(mcp)}/mcp`, tool: 'web_search_exa', extract: { tool: 'web_fetch_exa', args: { urls: ['{url}'] } } } };
+    return { hits, site: `http://${at(site)}`, mcpHost: at(mcp), siteHost: at(site), row };
+  }
+
+  it('a 403 page on a public host is read through the free Exa row', async () => {
+    const w = await walled();
+    const { ctx } = readerCtx({ search: [w.row], settings: { 'fetch.allowHosts': [w.siteHost] } });
+    gate.public = true;
+    try {
+      const out = text(await runFetch({ url: `${w.site}/p` }, ctx));
+      expect(out).toContain('Read with: Exa (free)');
+      expect(out).toContain('Title: Walled');
+      expect(out).toContain('The page text from the free reader');
+      expect(w.hits).toHaveLength(1);
+    } finally { gate.public = false; }
+  });
+
+  it('a 403 page on an allowed private host never reaches the free Exa row', async () => {
+    const w = await walled();
+    const { ctx } = readerCtx({ search: [w.row], settings: { 'fetch.allowHosts': [w.siteHost] } });
+    expect(text(await runFetch({ url: `${w.site}/p` }, ctx))).toContain('answered 403');
+    expect(w.hits).toHaveLength(0);
+    const { ctx: all } = readerCtx({ search: [w.row], settings: { 'fetch.allowPrivate': true } });
+    expect(text(await runFetch({ url: `${w.site}/p` }, all))).toContain('answered 403');
+    expect(w.hits).toHaveLength(0);
+  });
+
+  it('a private address never reaches the fake', async () => {
+    const w = await walled();
+    const { ctx } = readerCtx({ search: [w.row], settings: { 'fetch.allowHosts': [] } });
+    await expect(runFetch({ url: `${w.site}/p` }, ctx)).rejects.toThrow(/does not open local or private addresses/);
+    expect(w.hits).toHaveLength(0);
+  });
+
+  it('with no extract row, a 403 keeps its words', async () => {
+    const w = await walled();
+    const { ctx } = readerCtx({ settings: { 'fetch.allowHosts': [w.siteHost] } });
+    expect(text(await runFetch({ url: `${w.site}/p` }, ctx))).toContain('answered 403');
+  });
+});
+
+describe('the native search hook', () => {
+  const native = { id: 'search-native-claude', kind: 'search', enabled: true, problems: [], manifest: { id: 'search-native-claude', label: 'Claude web search', order: 10, format: 'native', provider: 'claude-sub' } };
+  const ask = async (o: { native?: string }) => ({ text: 'Node 24 | https://nodejs.org/en | The release page\nMade up | https://fake.test/x | not in the blocks', model: 'haiku', raw: [{ url: 'https://nodejs.org/en' }], ...(o.native ? {} : { bad: true }) });
+  it('runs through ctx.ask with native: search for a chat on the row\'s provider, keeps only lines the result blocks name', async () => {
+    const calls: unknown[] = [];
+    const ctx = { ...ctxOf(), provider: 'claude-sub', loaded: (k: string) => (k === 'search' ? [native] : []), ask: async (o: { native?: string }) => { calls.push(o); return ask(o); }, home: os.tmpdir() } as unknown as ToolRunCtx;
+    const out = await runSearch({ query: 'node 24' }, ctx, {});
+    expect(out).toBe('1. Node 24\n   https://nodejs.org/en\n   The release page\nSearch by Claude web search.');
+    expect(calls).toEqual([expect.objectContaining({ native: 'search' })]);
+  });
+  it('a chat on another provider does not use the row', async () => {
+    const ctx = { ...ctxOf(), provider: 'chatgpt-sub', loaded: (k: string) => (k === 'search' ? [native] : []), ask, home: os.tmpdir() } as unknown as ToolRunCtx;
+    await expect(runSearch({ query: 'node 24' }, ctx, {})).rejects.toThrow(/No search backend is ready/);
   });
 });
 

@@ -1,0 +1,16 @@
+{
+  "reins": 1,
+  "id": "search-parallel-free",
+  "kind": "search",
+  "version": "1.0.0",
+  "label": "Parallel (free)",
+  "description": "Web search by Parallel's public MCP endpoint. No key needed; it can be rate limited. It sends a random id made once per run, never a user id.",
+  "order": 41,
+  "url": "https://search.parallel.ai/mcp",
+  "format": "mcp",
+  "tool": "web_search",
+  "args": { "objective": "{query}", "search_queries": ["{query}"], "session_id": "" },
+  "inner": "json",
+  "results": { "list": "results", "title": "title", "url": "url", "text": "excerpts" },
+  "extract": { "tool": "web_fetch", "args": { "urls": ["{url}"], "objective": "Full page content", "session_id": "" }, "inner": "json", "text": "results.0.full_content" }
+}

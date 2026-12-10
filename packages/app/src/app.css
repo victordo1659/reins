@@ -136,6 +136,15 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .dim { opacity: 0.55; }
 .waiting { border: 1px solid var(--need); border-radius: 6px; padding: 2px; }
 .badge { background: var(--need); color: var(--on-c); border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; }
+.bgbtn { height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.bgbtn:hover, .bgbtn[aria-expanded='true'] { background: var(--hover); color: var(--t1); }
+.bgpop { width: 320px; }
+.bgitem { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 8px; }
+.bgname { display: flex; gap: 8px; min-width: 0; }
+.bgname b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgline { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); font-size: 12px; }
+.bgitem .rlbtn { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.bgmark { color: var(--t2); font-size: 11px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--t3); flex: none; }
 .dot.running { background: var(--run); }
 .dot.waiting { background: var(--need); }
@@ -620,7 +629,6 @@ input.sx-num { min-width: 2.5ch; padding: 1px 6px; text-align: center; }
 .sx-feed details.output > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sx-took { display: inline-block; margin-left: 8px; color: var(--t2); }
 .sx-spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--t2); border-right-color: transparent; border-radius: 50%; vertical-align: middle; }
-.sx-wave { display: inline-block; color: var(--c, var(--run)); margin-right: 4px; }
 .sx-working, .sx-feed .row.think { color: var(--t2); font-size: 12px; }
 .sx-feed .row.think .reasoning { margin-top: 4px; }
 /* markdown: its own block spacing, so the parent's pre-wrap must not add blank lines */
@@ -645,12 +653,10 @@ input.sx-num { min-width: 2.5ch; padding: 1px 6px; text-align: center; }
 @media (prefers-reduced-motion: no-preference) {
   .sx-new { animation: sx-bead-in 160ms ease-out; }
   .sx-knot[data-running='true'] > .sx-knotrow > .sx-seg::after { content: ''; position: absolute; inset: 0 0 auto; height: 24px; background: var(--run); animation: sx-flow 1.6s linear infinite; }
-  .sx-wave { animation: sx-breathe 1.6s ease-in-out infinite; }
   .sx-spin { animation: sx-spin 1s linear infinite; }
 }
 @keyframes sx-bead-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes sx-flow { from { transform: translateY(-24px); opacity: .3; } to { transform: translateY(160px); opacity: 1; } }
-@keyframes sx-breathe { 0%, 100% { opacity: .5; transform: scaleY(.8); } 50% { opacity: 1; transform: scaleY(1.2); } }
 @keyframes sx-spin { to { transform: rotate(360deg); } }
 .sx-budget { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; align-items: end; }
 .sx-budget h4, .sx-budget .hint, .sx-budget .bad { grid-column: 1 / -1; margin: 0; padding: 0; }

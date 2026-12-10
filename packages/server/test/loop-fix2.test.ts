@@ -267,6 +267,22 @@ describe('fix 4: one deadline for a Glob or Grep call', () => {
   });
 });
 
+describe('P2: a Glob does not resolve paths again for every file', () => {
+  it('300 files in 30 folders: about one real-path call per file (it was three or more), and the home is still not listed', async () => {
+    for (let i = 0; i < 300; i++) put(`d${i % 30}/f${i}.md`, '');
+    const real = fs.realpathSync.native;
+    let n = 0;
+    vi.spyOn(fs.realpathSync, 'native').mockImplementation(((...a: Parameters<typeof real>) => (n++, real(...a))) as typeof real);
+    const out = await run('Glob', { pattern: '**/*.md' });
+    expect(out.text.split('\n')).toHaveLength(300);
+    expect(n).toBeLessThan(400);
+    const h = path.join(cwd, 'inner-home');
+    fs.mkdirSync(h);
+    fs.writeFileSync(path.join(h, 'secret.md'), '');
+    expect((await run('Glob', { pattern: '**/*.md' }, ctxOf({ home: h }))).text).not.toContain('secret.md');
+  });
+});
+
 describe('fix 5: the size of the result is known before it is built', () => {
   it('Edit refuses a replacement that would make 32 MiB out of 1 MiB; one just under the limit works', async () => {
     const f = put('f.txt', 'a'.repeat(1024 * 1024));

@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "browser",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Browser",
+  "description": "A real browser the agent can drive: the agent tool browser",
+  "main": "index.js",
+  "order": 110,
+  "provides": { "tools": ["browser"] },
+  "triggers": { "browser": ["browser", "log in", "sign in", "website", "screenshot"] }
+}

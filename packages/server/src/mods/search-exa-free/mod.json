@@ -1,0 +1,15 @@
+{
+  "reins": 1,
+  "id": "search-exa-free",
+  "kind": "search",
+  "version": "1.0.0",
+  "label": "Exa (free)",
+  "description": "Web search by Exa's public MCP endpoint. No key needed; it can be rate limited.",
+  "order": 40,
+  "url": "https://mcp.exa.ai/mcp",
+  "format": "mcp",
+  "tool": "web_search_exa",
+  "args": { "query": "{query}", "numResults": "{count}" },
+  "inner": "exa-text",
+  "extract": { "tool": "web_fetch_exa", "args": { "urls": ["{url}"] }, "inner": "exa-text" }
+}

@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "label": "DuckDuckGo",
   "description": "Web search by DuckDuckGo. No key needed.",
-  "order": 100,
+  "order": 80,
   "url": "https://html.duckduckgo.com/html/",
   "method": "POST",
   "body": "q={query}",

@@ -1,3 +1,4 @@
+import { BgChip } from './BgChip.js';
 import { downloadChat } from './chat-export.js';
 import type { Tab } from './editorState.js';
 import { Icon } from './icons.js';
@@ -15,6 +16,7 @@ export function TitleBar({ sess, tab, onTab, run, compress, onCompress, onRename
   return (
     <header className="titlebar">
       <div className="crumb" title={sess.cwd}><span className="p">{project(sess.cwd)}</span><Icon name="chev" /><h2 className="s">{title(sess)}</h2></div>
+      <BgChip sess={sess} />
       <div className="seg" role="tablist">
         {TABS.map(([t, words]) => <button key={t} role="tab" aria-selected={(tab === 'chat') === (t === 'chat')} onClick={() => onTab(t)}>{words}</button>)}
       </div>

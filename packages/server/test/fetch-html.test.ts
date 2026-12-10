@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { htmlToText } from '../src/mods/fetch/html.js';
 
 const dir = path.join(fileURLToPath(new URL('.', import.meta.url)), 'fixtures', 'web', 'pages');
-const page = (n: string) => fs.readFileSync(path.join(dir, n), 'utf8');
+const page = (n: string) => fs.readFileSync(path.join(dir, n), 'utf8').replace(/\r\n/g, '\n');   // a CRLF checkout must not change the text inside a <pre>
 
 describe('htmlToText', () => {
   it('reads a Wikipedia article: title, headings, absolute links, no menus', () => {

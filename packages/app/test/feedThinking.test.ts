@@ -28,7 +28,7 @@ function html(rows: LogRow[], status = 'running') {
 describe('the feed while the agent thinks', () => {
   it('the live head is the indicator: one line, the Now line says it too, and no working bead beside it', () => {
     const text = html([...head(), think(50), think(317)]);
-    expect(text.match(/⌁\|thinking… ~317 tokens/g)).toHaveLength(1); // one head bead, with the wave (the Now line and the strand head say it too)
+    expect(text.match(/\| thinking… ~317 tokens/g)).toHaveLength(1); // one head bead, with the wave (the Now line and the strand head say it too)
     expect(text).not.toContain('~50 tokens');
     expect(text).not.toContain('working…');
     expect(text).toContain('Now: plan · running · thinking… ~317 tokens');

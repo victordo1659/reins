@@ -38,7 +38,18 @@ export interface ModelRequest {
   tools?: ToolSpec[];
   effort?: string;
   maxOutput?: number;
+  /** `search`: the wire adds the provider's own search tool (`nativeSearch.tool`) to this call. */
+  native?: 'search';
 }
+
+/** A provider manifest's `nativeSearch` (checked by the provider kind): the raw server-side search tool, a model that overrides `small` for it, the price of one call. */
+export interface NativeSearch { tool: Record<string, unknown>; model?: string; usdPerCall?: number }
+
+/** The `nativeSearch` of a provider manifest, or undefined (the kind already checked its shape). */
+export const nativeSearchOf = (p: object): NativeSearch | undefined => (p as { nativeSearch?: NativeSearch }).nativeSearch;
+
+/** The open options the loop engine reads beyond core's `OpenOptions`: `native` goes on every request of that engine (the one-off `ask` engine). */
+export interface NativeOpen { native?: 'search' }
 
 /** Tokens of one model call. `input` excludes cache reads and writes (spec 4.7); `reasoning` is part of `output`. */
 export interface Usage {
@@ -56,6 +67,7 @@ export type WireEvent =
   /** Once, complete. `args` is the raw JSON text; the loop parses it. */
   | { type: 'tool_call'; id: string; name: string; args: string; extra?: Extra }
   /** `unknown`: the stream carried no usage at all, so `usage` is zeros that mean nothing and the cost of the call is unknown, never 0. */
-  | { type: 'usage'; usage: Usage; unknown?: true }
-  /** The last event. `extra`: unknown fields of the whole message. */
-  | { type: 'done'; stop?: string; extra?: Extra };
+  /** `extraUsd`: what the provider charges per search call on top of the tokens (native search). */
+  | { type: 'usage'; usage: Usage; unknown?: true; extraUsd?: number }
+  /** The last event. `extra`: unknown fields of the whole message. `sources`: the search result blocks of a native search call, as the provider sent them. */
+  | { type: 'done'; stop?: string; extra?: Extra; sources?: unknown[] };

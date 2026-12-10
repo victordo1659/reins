@@ -288,7 +288,7 @@ describe.skipIf(skip)('live run e2e', () => {
     expect(await running.locator('.sx-new').count()).toBe(0);
     expect(await running.locator('.sx-spin').count()).toBe(1);
     expect(await running.locator('.sx-seg').evaluate((el: any) => el.getAnimations({ subtree: true }).map((a: any) => a.animationName))).toContain('sx-flow');
-    expect(await running.locator('.sx-wave').evaluate((el: any) => el.getAnimations().map((a: any) => a.animationName))).toContain('sx-breathe');
+    expect(await log.locator('.sx-working .horse .body').evaluate((el: any) => el.getAnimations().map((a: any) => a.animationName))).toContain('g-body');   // W33: the horse on the working line took the place of the knot's wave
     expect(await running.locator('.sx-spin').evaluate((el: any) => el.getAnimations().map((a: any) => a.animationName))).toContain('sx-spin');
     await expect.poll(() => running.evaluate((el: any) => el.getAnimations({ subtree: true }).length)).toBeGreaterThan(0);
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -675,7 +675,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.keyboard.press('Enter');
     await expect.poll(costOf, { timeout: W }).toBeGreaterThan(c0);
     await page.locator('.statusbar [data-status="idle"]').waitFor();
-    expect((await costOf()) - c0).toBeCloseTo(0.06, 3);   // the reply's usage at the Opus price
+    expect((await costOf()) - c0).toBeCloseTo(0.06, 3);  // the reply's usage at the Opus price
     expect(w.fake.requests.filter((r) => r.path.endsWith('/v1/messages')).at(-1)!.body.model).toBe('claude-opus-5-5');   // the next reply is on the switched model
 
     // LS. A switch over a limit asks with a card: the title and the select wait, Keep leaves the model, Switch applies it.

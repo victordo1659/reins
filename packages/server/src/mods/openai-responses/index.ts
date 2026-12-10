@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { parseSse } from '../../loop/sse.js';
-import type { Msg, ModelRequest, WireEvent, WireMedia } from '../../loop/types.js';
+import { nativeSearchOf, type Msg, type ModelRequest, type WireEvent, type WireMedia } from '../../loop/types.js';
 import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, failures, given, isObj, listModelIds, mergeBodies, setOwn, usageOf, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
 
@@ -72,11 +72,18 @@ const cacheKey = (req: ModelRequest) => createHash('sha256').update(`${req.syste
 
 function requestBody(req: ModelRequest, p: ProviderManifest): Obj {
   const base: Obj = { model: req.model, instructions: [req.system, req.systemTail].filter(Boolean).join('\n\n'), input: toInput(req) };
-  if (req.tools?.length) base.tools = req.tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.schema, strict: false }));
+  const tools: Obj[] = (req.tools ?? []).map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.schema, strict: false }));
+  if (req.native === 'search') {
+    const ns = nativeSearchOf(p);
+    if (!ns) throw new Error('This provider has no native search.');
+    tools.push(ns.tool);
+  }
+  if (tools.length) base.tools = tools;
   const body = mergeBodies(base, p, req.model, req.effort);
   // Reins keeps the conversation, so the server stores nothing and the encrypted reasoning must come back in the stream: a manifest cannot change these.
   setOwn(body, 'store', false);
-  setOwn(body, 'include', ['reasoning.encrypted_content']);
+  // A native search also needs the call's sources: without them the call holds no urls and every line the model writes is dropped.
+  setOwn(body, 'include', req.native === 'search' ? ['reasoning.encrypted_content', 'web_search_call.action.sources'] : ['reasoning.encrypted_content']);
   setOwn(body, 'prompt_cache_key', cacheKey(req));
   if (req.tools?.length) {
     setOwn(body, 'tool_choice', 'auto');
@@ -105,6 +112,7 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
   let stop: string | undefined;
   let extraSize = 0;
   let summary: string | undefined; // the summary part the latest thinking text belongs to
+  const searchCalls: Obj[] = []; // the `web_search_call` items: the price counts them, the caller checks urls against their sources
 
   const callAt = (at: unknown): Call | undefined => {
     if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) return undefined;
@@ -181,6 +189,10 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
               if (extraSize > MAX_EXTRA) throw fail((who) => `${who} sent more extra fields than Reins keeps.`);
               yield { type: 'thinking', text: '', signature: item.encrypted_content };
             }
+          } else if (item.type === 'web_search_call') {
+            extraSize += JSON.stringify(item).length;
+            if (extraSize > MAX_EXTRA) throw fail((who) => `${who} sent more extra fields than Reins keeps.`);
+            searchCalls.push(item);
           } else if (item.type === 'message' && typeof item.phase === 'string' && item.phase !== '') setOwn(messageExtra, 'phase', item.phase);
           break;
         case 'response.completed':
@@ -212,8 +224,9 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
   }
   // No usage, or one without both counters, is not accounting: the cost is unknown, not 0. An explicit 0 is a count.
   const counted = usage !== undefined && given(usage.input_tokens) && given(usage.output_tokens);
-  yield { type: 'usage', usage: usageOf(usage), ...(counted ? {} : { unknown: true as const }) };
-  yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}) };
+  const perCall = req.native ? nativeSearchOf(p)?.usdPerCall ?? 0 : 0;
+  yield { type: 'usage', usage: usageOf(usage), ...(counted ? {} : { unknown: true as const }), ...(searchCalls.length * perCall > 0 ? { extraUsd: searchCalls.length * perCall } : {}) };
+  yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}), ...(req.native && searchCalls.length ? { sources: searchCalls } : {}) };
 }
 
 const listRequest = (p: ProviderManifest) => ({ manifest: p, url: p.modelsUrl ?? `${p.baseUrl.replace(/\/+$/, '')}/models`, headers: { accept: 'application/json' } });

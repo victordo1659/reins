@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import {
   Run, handbackText, parseWorkflow, receipt, showText, validate,
-  type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type Policy,
+  type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type OpenOptions, type Policy,
   type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
@@ -38,7 +38,8 @@ import { NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, transcript } 
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
-import type { EngineHost, HostConfig, LoadedMod, RegisteredTool } from './mods/types.js';
+import type { BgChat, EngineHost, HostConfig, LoadedMod, RegisteredTool, ToolRunCtx } from './mods/types.js';
+import type { Holds } from './holds.js';
 import type { AutoLane } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
@@ -70,6 +71,8 @@ export type MakeEngine = (o: {
   /** W24 hooks (the engine's `EngineHost.preTool` and `postTool`). None: no hook mod is installed. */
   preTool?: NonNullable<EngineHost['preTool']>;
   postTool?: NonNullable<EngineHost['postTool']>;
+  /** The background registry bound to this chat (`EngineHost.background`): the main engine only. */
+  background?: BgChat;
 }) => Engine;
 /** What a background review's engine is given instead of a subagent's usual setup: only these tools, answered by `call`, and its own allow list. */
 interface ReviewKit {
@@ -126,6 +129,12 @@ export interface SessionDeps {
     afterJob(): boolean;
     on(): boolean;
   };
+  /** W33: the background registry; `forChat(id)` is that chat's view, given to its main engine only (never a subagent's); `end` closes a helpers item (the server's registry has it). None: no background work. */
+  background?: { forChat(id: string): BgChat; end?(id: string, by: { exit?: number; why?: string; cost?: number; unknown?: boolean }): void };
+  /** W33: what chats hold now by name (`computer`). None: `ctx.hold` only checks nothing and keeps nothing. */
+  holds?: Holds;
+  /** W33: told when a chat's work ends, right after `auto.idle` (the server's wake queue listens). Never throws into the session. */
+  onIdle?(id: string): void;
   /** W5 plain words of a tool (G12): `provider` is the session's engine id. None: no plain words. */
   toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
   /** W12: whether `provider`'s model (none: its default) has a price Reins can hold a limit with. None: not priced, so the chat limit is held between replies only. */
@@ -186,6 +195,8 @@ const PLAIN: Policy = { mode: 'write', guards: [], allowShell: true };
 const OK: Ack = { ok: true };
 /** How long /close and a server stop wait for the work after the stop: past the 10 minutes a run gives a command and the 11 it gives an op of a copy of a built-in block. */
 const WORKER_WAIT_MS = 12 * 60_000;
+/** A tool's `preview` that takes longer is skipped (a technical guard: the card must not wait on a page). */
+const PREVIEW_MS = 5_000;
 const conflict = (error: string): Ack => ({ ok: false, code: 409, error });
 const notFound = (error: string): Ack => ({ ok: false, code: 404, error });
 const bad = (error: string, diagnostics?: Diagnostic[]): Ack => ({ ok: false, code: 400, error, ...(diagnostics ? { diagnostics } : {}) });
@@ -416,9 +427,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     p.resolve(a);
     refresh();
   };
+  // W33: the steps of background helpers that run now. Their cards belong to the item, not to a turn or a run: a turn's end leaves them open; stopping the item closes them by owner.
+  const bgSteps = new Set<string>();
+  const bgCard = (q: Question) => q.owner !== undefined && bgSteps.has(q.owner);
   /** `owner`: only the questions of that line of work (the run's own is ''); none: every one of that kind. */
   const closeQuestions = (why: string, kind?: Question['kind'], owner?: string) => {
-    for (const [qid, p] of [...pending]) if ((!kind || p.q.kind === kind) && (owner === undefined || (p.q.owner ?? '') === owner)) settle(qid, null, why);
+    for (const [qid, p] of [...pending]) if ((!kind || p.q.kind === kind) && (owner === undefined ? !bgCard(p.q) : (p.q.owner ?? '') === owner)) settle(qid, null, why);
   };
 
   /** Auto-approve is one setting for all of Reins (W32), not a field of the chat. */
@@ -443,22 +457,23 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // The detail of an approval is the whole input, never cut.
     // Keys are hidden FIRST, on the original text; a hidden character inside a key would stop the redactor from finding it once escaped.
     const show = (s: string) => showText(deps.redactor ? deps.redactor.redact(s) : s, { lines: true });
-    log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, runId);
+    const rid = bgCard(q) ? undefined : runId;   // a background helper's card is no run's: a run's end must not cancel it
+    log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
     if (auto !== undefined) {
-      log('answer', { questionId: q.id, answer: auto, by: 'fence' }, runId);
+      log('answer', { questionId: q.id, answer: auto, by: 'fence' }, rid);
       return Promise.resolve(auto);
     }
     if (q.kind === 'tool' && autoOn()) {
-      log('answer', { questionId: q.id, answer: 'y' }, runId);
+      log('answer', { questionId: q.id, answer: 'y' }, rid);
       return Promise.resolve('y');
     }
     const a = autoAnswer(q);
     if (a !== undefined) {
-      log('answer', { questionId: q.id, answer: a, by: 'auto' }, runId);
+      log('answer', { questionId: q.id, answer: a, by: 'auto' }, rid);
       return Promise.resolve(a);
     }
     return new Promise((resolve) => {
-      pending.set(q.id, { q, rid: runId, resolve });
+      pending.set(q.id, { q, rid, resolve });
       refresh();
     });
   };
@@ -497,6 +512,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.model ? { model: cur.model } : {}),
       ...(cur.effort ? { effort: cur.effort } : {}),
       onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
+      ...(deps.background ? { background: deps.background.forChat(id) } : {}),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
@@ -799,7 +815,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(agentSpecs.length || pinSpecs.length ? { agentTools: [...agentSpecs, ...pinSpecs] } : {}),
       ...(base !== undefined ? { costBase: base } : {}),
       ...(models ? { costBaseByModel: models } : {}),
-      policy: () => fence(run?.policy() ?? PLAIN),
+      policy: () => fence(withBgGuards(run?.policy() ?? PLAIN)),
       // The first tool batch of a plain message waits for its restore point (none on a run or when the point is done); the note comes only when that wait passes 1 s.
       beforeTools: async () => {
         const t = pointTake;
@@ -827,6 +843,16 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const provider = store.getSession(id)!.engine;
     if ((deps.origin && deps.origin(provider) !== openedFor) || (deps.generation && deps.generation(provider) !== openedGen)) dropEngine();
   }
+  // W33: the files of background helpers that run now, by item id. The chat's own policy guards them (the forms siblings get).
+  const bgFiles = new Map<string, Array<[glob: string, name: string]>>();
+  /** Closing the chat stops its background items, shell and helpers (a Stop of the chat does not). A `close` stop gives no wake. */
+  const stopBg = () => { const bg = deps.background?.forChat(id); for (const b of bg?.list() ?? []) if (b.state === 'running') bg!.stop(b.id, 'close'); };
+  const outDirOf = () => path.join(dir, 'conversations', `${lent.sessionId}.out`);
+  const withBgGuards = (p: Policy): Policy => {
+    if (!bgFiles.size) return p;
+    const owned = [...bgFiles.values()].flat();
+    return { ...p, guards: [...p.guards, ...owned.map(([g]) => g)], owners: { ...p.owners, ...Object.fromEntries(owned) } };
+  };
   /** A parallel run's session writes only inside its folder; any other session keeps its policy object as it is. */
   const fence = (p: Policy): Policy => {
     const q = deps.parallel?.fenced(id) ? { ...p, inside: true as const } : p;
@@ -1596,6 +1622,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         closeQuestions('the work ended');
         refresh();
         try { deps.auto?.idle({ sessionId: id, cwd, provider: store.getSession(id)!.engine, fenced: !!deps.parallel?.fenced(id), log: (t, d) => log(t, d) }); } catch { /* automatic memory never breaks a session */ }
+        try { deps.onIdle?.(id); } catch { /* the wake queue never breaks a session */ }
       });
     if (held && !granted) { waited = true; log('note', { text: 'Waiting for a free slot.', queued: true }); }
   }
@@ -1779,13 +1806,16 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // A tool mod's tool (W32): `readOnly` or `quiet(input)` asks nothing; with `askKey`, a yes for one key (a site) is kept for the rest of the chat.
     const reg = refused ? undefined : registered(agent);
     const input = (req.input && typeof req.input === 'object' ? req.input : {}) as Record<string, unknown>;
-    const key = reg ? ((): string | undefined => { try { const k = reg.askKey?.(input); return k === undefined ? undefined : `${agent}:${k}`; } catch { return undefined; } })() : undefined;
+    const key = reg ? ((): string | undefined => { try { const k = reg.askKey?.(input, { sessionId: id }); return k === undefined ? undefined : `${agent}:${k}`; } catch { return undefined; } })() : undefined;
     const quiet = reg ? ((): boolean => { try { return reg.quiet?.(input) === true; } catch { return false; } })() : false;
     const readOnly = reg ? reg.spec.readOnly === true : !!AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly;
     if (!refused && !readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !autoOn()) {
       const cost = costWords(agent, req.input);
-      const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + cost }; };
-      const d = await askTool({ ...io, words }, req);
+      const shown = reg?.preview ? await previewOf(reg, input) : undefined;
+      const extra = cost + (shown?.text ? ` ${redactText(shown.text)}` : '');
+      const words = (tool: string, input: unknown) => { const w = io.words?.(tool, input) ?? { text: '', more: 0 }; return { ...w, text: w.text + extra }; };
+      const media = shown?.media?.length ? shown.media : undefined;
+      const d = await askTool({ ...io, words, ask: (q) => io.ask(media ? { ...q, media } as Question : q) }, req);
       if (d.behavior !== 'allow') return d;
       if (key) askedKeys.add(key);
     }
@@ -1796,18 +1826,99 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** `<tool>:<key>` of the tool-mod calls that got a yes in this chat (`askKey`). In memory only: a reopened chat asks again. */
   const askedKeys = new Set<string>();
 
+  /** What runs when the chat closes or the server stops (`ctx.onClose`): freed tabs, holds, processes. Each runs once. */
+  const closers: Array<() => void> = [];
+  const runClosers = () => { for (const f of closers.splice(0)) { try { f(); } catch { /* one that fails must not keep the rest from running */ } } };
+
+  /**
+   * `ctx.ask`: one question to a cheap model on a quiet one-off engine of the chat's provider: no tools, read-only, none of a subagent's rows and no cap question.
+   * The model: the caller's, else for `native` the provider's `nativeSearch.model`, else `fetch.askModel`, else the provider's `small`, else the chat's own.
+   * It runs inside a tool call, so its cost is a debit of the open turn, like a helper's.
+   */
+  async function askQuiet(o: { prompt: string; model?: string; native?: 'search' }, signal: AbortSignal) {
+    const cap = chatCap();
+    const left = chatLeft();
+    if (cap > 0) {
+      if (spentOf(store.readLog(id)).unknown) throw new Error(SPEND_UNKNOWN_WORDS);
+      if (left !== undefined && left <= USD_EPSILON) throw new Error(moneyWords(Math.max(left, 0), cap));
+    }
+    const parallelCap = deps.parallel?.capWords(id);
+    if (parallelCap) throw new Error(parallelCap);
+    const cur = store.getSession(id)!;
+    const man = deps.agentTools?.loaded?.('provider').find((m) => m.id === cur.engine)?.manifest as { small?: string; nativeSearch?: { model?: string } } | undefined;
+    const want = o.model ?? (o.native ? man?.nativeSearch?.model : undefined) ?? (readSetting(store, 'fetch.askModel') || undefined) ?? man?.small;
+    const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}) };
+    if ('error' in r) throw new Error(r.error);
+    await allowProvider(r.provider);
+    const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });
+    const opts: OpenOptions & { native?: 'search' } = { cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), ...(o.native ? { native: o.native } : {}) };
+    const s = await e.open(opts);
+    const stop = () => { void s.interrupt().catch(() => {}); };
+    signal.addEventListener('abort', stop, { once: true });
+    let paid: { cost?: number; unknownCost?: boolean } = {};
+    try {
+      const res = await s.turn(o.prompt);
+      paid = res;
+      if (res.isError) throw new Error(res.text || 'The question failed.');
+      return { text: res.text, ...(res.cost !== undefined ? { costUsd: res.cost } : {}), model: r.model ?? e.id, ...((res as { sources?: unknown[] }).sources ? { raw: (res as { sources?: unknown[] }).sources } : {}) };
+    } catch (err) {
+      paid = (err as { paid?: typeof paid } | null)?.paid ?? paid;
+      throw err;
+    } finally {
+      signal.removeEventListener('abort', stop);
+      if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
+      if (paid.unknownCost) helpersUnknown = true;
+      await s.close().catch(() => {});
+    }
+  }
+
+  /** The members of a tool's ctx that need the session (`mods/types.ts` `ToolRunCtx`). */
+  const toolHooks = (signal: AbortSignal): Pick<ToolRunCtx, 'outDir' | 'ask' | 'background' | 'stopChat' | 'lastUserSeq' | 'onClose' | 'hold' | 'env'> => ({
+    outDir: outDirOf(),
+    ask: (o) => askQuiet(o, signal),
+    ...(deps.background ? { background: deps.background.forChat(id) } : {}),
+    stopChat: () => { card('', 'stop'); },
+    lastUserSeq: () => store.readLog(id).reduce((n, r) => (r.type === 'message' && (r.data as { role?: unknown; by?: unknown } | null)?.role === 'user' && (r.data as { by?: unknown }).by !== 'reins' ? r.seq : n), 0),
+    onClose: (fn) => { closers.push(fn); },
+    hold: (name, words, stop) => {
+      if (!deps.holds) return () => {};
+      const release = deps.holds.hold(id, store.getSession(id)?.title ?? id, name, words, stop);
+      closers.push(release);
+      return release;
+    },
+    env: deps.env ?? (() => process.env),
+  });
+
+  /** The whole ctx of a tool mod's call or preview. */
+  function runCtx(signal: AbortSignal): ToolRunCtx {
+    const cur = store.getSession(id)!;
+    const takes = deps.agentTools?.resultAccepts?.(cur.engine, cur.model ?? undefined) ?? [];
+    return {
+      cwd, sessionId: id, provider: cur.engine, home: dir, signal, fenced: ownFence, redact: redactText, has: (s) => !!deps.redactor?.has(s),
+      putMedia: (buf, name) => putMedia(dir, Readable.from([buf]), name, redactText), accepts: (mime) => takes.includes(mime), loaded: (kind) => deps.agentTools?.loaded?.(kind) ?? [],
+      setting: (key) => (key in SETTINGS ? readSetting(store, key as keyof typeof SETTINGS) : store.getSetting(key)),
+      ...toolHooks(signal),
+    };
+  }
+
+  /** What a tool shows under its card (`ToolDef.preview`): an image and words. A throw, or no answer in 5 s, is no preview; the card still asks. */
+  async function previewOf(t: RegisteredTool, input: Record<string, unknown>): Promise<{ text?: string; media?: Media[] } | undefined> {
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        t.preview!(input, runCtx(ac.signal)),
+        new Promise<undefined>((r) => { timer = setTimeout(() => { ac.abort(); r(undefined); }, PREVIEW_MS); }),
+      ]);
+    } catch { return undefined; } finally { clearTimeout(timer); }
+  }
+
   /** A tool mod's tool: runs at once (like the backend's tools it never touches the chat, so a playbook run does not refuse it). A throw is words the agent reads. */
   function callTool(t: RegisteredTool, args: unknown): Promise<string | { text: string; media: Media[] }> {
     const input = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
-    const cur = store.getSession(id)!;
-    const takes = deps.agentTools?.resultAccepts?.(cur.engine, cur.model ?? undefined) ?? [];
     return stoppable(async (signal) => {
       try {
-        return await t.run(input, {
-          cwd, sessionId: id, home: dir, signal, fenced: ownFence, redact: redactText, has: (s) => !!deps.redactor?.has(s),
-          putMedia: (buf, name) => putMedia(dir, Readable.from([buf]), name, redactText), accepts: (mime) => takes.includes(mime), loaded: (kind) => deps.agentTools?.loaded?.(kind) ?? [],
-          setting: (key) => (key in SETTINGS ? readSetting(store, key as keyof typeof SETTINGS) : store.getSetting(key)),
-        });
+        return await t.run(input, runCtx(signal));
       } catch (e) {
         return `Not done: ${t.spec.name} failed (${redactText(msg(e))}).`;
       }
@@ -2128,10 +2239,19 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if ('refused' in checked) return checked.refused;
     const { tasks } = checked;
     const share = left === undefined ? undefined : left / tasks.length;
+    const background = a.background === true;
+    if (background && !deps.background) return 'Not started: background work is not available here. Call again without background, or do the job in this chat.';
     const first = helperSeq;
     helperSeq += tasks.length;
-    const results = await Promise.all(tasks.map(async (t, i) => {
+    // Background: no debit, no helpersCost, no run id on the notes; the set's cost goes on its item and `bg_ended`.
+    const kids = new Set<SubagentOpened>();
+    let stopped = false;
+    let spent = 0;
+    let spentUnknown = false;
+    const rid = background ? undefined : runId;
+    const one = async (t: (typeof tasks)[number], i: number) => {
       const step = `helper-${first + i + 1}`;
+      if (background) bgSteps.add(step);
       const policy: Policy = t.files.length
         ? { ...PLAIN, guards: tasks.filter((_, j) => j !== i).flatMap((x) => x.files.flatMap(forms)), writeOnly: t.files.flatMap(forms) }
         : { mode: 'read-only', guards: [], allowShell: false };
@@ -2140,7 +2260,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       let paid: { cost?: number; unknownCost?: boolean } = {};
       try {
         child = await openSubagent({ step, title: t.name, policy: () => policy, ...(share !== undefined ? { usdRoom: () => share } : {}) });
-        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started.` }, runId);
+        kids.add(child);
+        if (stopped) throw new Error('The helpers were stopped before this one started.');
+        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started.` }, rid);
         const r = await child.session.turn(helperPrompt(t, i, tasks.length));
         text = r.text;
         paid = r;
@@ -2148,15 +2270,44 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         text = `Not finished: ${redactText(msg(e))}`;
         paid = (e as { paid?: typeof paid } | null)?.paid ?? { unknownCost: true };
       } finally {
+        if (child) kids.delete(child);
         await child?.session.close().catch(() => {});
+        bgSteps.delete(step);
       }
       // As each lands, the parent's next call is judged with the room that is really left.
-      log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) done${paid.cost === undefined ? '' : `, $${+paid.cost.toFixed(4)}`}.` }, runId);
-      if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
-      if (paid.unknownCost || paid.cost === undefined) helpersUnknown = true;
+      const doneWords = `Helper ${first + i + 1} (${redactText(t.name)}) done${paid.cost === undefined ? '' : `, $${+paid.cost.toFixed(4)}`}.`;
+      log('note', { text: doneWords }, rid);
+      if (background) {
+        bgChat.note(item.id, doneWords);   // the item's last line in the helpers list
+        spent += paid.cost ?? 0;
+        if (paid.unknownCost || paid.cost === undefined) spentUnknown = true;
+      } else {
+        if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
+        if (paid.unknownCost || paid.cost === undefined) helpersUnknown = true;
+      }
       return { t, text, cost: paid.cost };
-    }));
-    return results.map(({ t, text, cost }) => `${handbackText(t.name, 'helper', text)}\n(cost ${cost === undefined ? 'not known' : `$${+cost.toFixed(4)}`})`).join('\n\n');
+    };
+    const handback = (results: Array<{ t: { name: string }; text: string; cost: number | undefined }>) =>
+      results.map(({ t, text, cost }) => `${handbackText(t.name, 'helper', text)}\n(cost ${cost === undefined ? 'not known' : `$${+cost.toFixed(4)}`})`).join('\n\n');
+    if (!background) return handback(await Promise.all(tasks.map(one)));
+
+    const bgChat = deps.background!.forChat(id);
+    const steps = tasks.map((_, i) => `helper-${first + i + 1}`);
+    const item = bgChat.start({ kind: 'helpers', name: redactText(tasks.map((t) => t.name).join(', ')), cwd, outDir: outDirOf(), held: { stop: () => {
+      stopped = true;
+      for (const k of [...kids]) void k.session.close().catch(() => {});
+      for (const s of steps) closeQuestions('the helpers were stopped', 'tool', s);
+    } } });
+    bgFiles.set(item.id, tasks.flatMap((t) => t.files.flatMap(forms).map((g): [string, string] => [g, redactText(t.name)])));
+    for (const t of tasks) if (t.files.length) log('note', { text: `Helper ${redactText(t.name)} owns ${redactText(t.files.join(', '))} until it ends.` });
+    bgChat.note(item.id, `${tasks.length} helper${tasks.length === 1 ? '' : 's'} started.`);
+    void Promise.all(tasks.map(one)).then((results) => {
+      try { fs.appendFileSync(item.log, handback(results)); } catch { /* the wake reads this file: a full disk leaves it empty */ }
+    }).finally(() => {
+      bgFiles.delete(item.id);
+      deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : {}) });
+    });
+    return `Started ${tasks.length} helpers in the background as ${item.id}.`;
   }
 
   /** Checks everything now and sets the one `after` slot; the playbook starts when the turn ends well (see startPlain). */
@@ -2289,6 +2440,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // While it runs, message, card, /run and /resume are 409, so no turn can start between the stop and the engine closing.
   async function endSession() {
     bgHooks.abort();
+    runClosers();
+    stopBg();
     await reviewStop?.();
     await reviewing;
     closeQuestions('the session was closed', 'switch');
@@ -2323,6 +2476,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // ponytail: a RUN command in flight is waited for, as in /close; there is no cancel.
   async function shutdown() {
     bgHooks.abort();
+    runClosers();
+    stopBg();
     await reviewStop?.();
     await reviewing;
     if (busy) {

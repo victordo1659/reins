@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "search-native-chatgpt",
+  "kind": "search",
+  "version": "1.0.0",
+  "label": "OpenAI web search",
+  "description": "Web search by OpenAI's own search tool, on a ChatGPT login or an OpenAI key. Uses plan quota and takes 5 to 15 seconds. Results are checked against the real result blocks.",
+  "order": 11,
+  "format": "native",
+  "provider": "chatgpt-sub"
+}

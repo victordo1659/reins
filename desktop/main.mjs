@@ -1,6 +1,6 @@
 // Reins desktop: one window around the reins-ai server. The server's own `main` already takes `open` and `stop`,
 // so this file only decides what "open the app" means (load it in a window) and when to stop (window closed).
-import { app, BrowserWindow, Menu, nativeImage, net, Notification, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeImage, net, Notification, shell, Tray } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { URL } from 'node:url';
@@ -9,7 +9,7 @@ import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
-import { afterMain, loginItem, onBeforeQuit, onClose, readTray } from './tray.mjs';
+import { afterMain, loginItem, onBeforeQuit, onClose, quitWords, readBackground, readTray, stopHold, trayMenu, trayTip } from './tray.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
@@ -35,18 +35,36 @@ async function applyTray() {
   return on;
 }
 
+let bg = { count: 0, holds: [] }; // the last look at the background items, for the tooltip, the menu and the Quit warning
+
 function quit() {
   quitting = true;
   tray?.destroy();
   if (win) win.close(); else stop();
 }
 
+// Quit with live background items asks first: Quit stops them.
+async function askQuit() {
+  const words = quitWords((await readBackground(address, globalThis.fetch)).count);
+  if (!words) return quit();
+  const { response } = await dialog.showMessageBox({ type: 'warning', message: words, buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1 });
+  if (response === 0) quit();
+}
+
+function paintTray() {
+  tray.setToolTip(trayTip(bg.count, bg.holds));
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(bg.count, bg.holds, { open: show, quit: () => void askQuit(), stopComputer: () => void stopHold(address, 'computer', globalThis.fetch) })));
+}
+
 async function setupTray() {
   await applyTray();
   tray = new Tray(nativeImage.createFromPath(path.join(here, 'build', 'icon.png')).resize({ width: 16, height: 16 }));
-  tray.setToolTip('Reins');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open', click: show }, { label: 'Quit', click: quit }]));
+  paintTray();
   tray.on('click', show);
+  const poll = globalThis.setInterval(() => {
+    if (!tray || tray.isDestroyed()) return globalThis.clearInterval(poll);
+    void readBackground(address, globalThis.fetch).then((now) => { bg = now; if (tray && !tray.isDestroyed()) paintTray(); });
+  }, 5000);
 }
 
 // One look at the newest release; a new version is told once. No download, nothing run: a click opens the page.

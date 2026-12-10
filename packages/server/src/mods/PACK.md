@@ -6,11 +6,12 @@ Every example below was run: `packages/server/test/m3-fix-c-guide-examples.test.
 
 ## The default pack
 
-Reins core registers no block, no condition and no card. Everything you see in the palette comes from mods that ship with Reins. 26 of them say `"pack": "default"` in their `mod.json`; together they are the **default pack**:
+Reins core registers no block, no condition and no card. Everything you see in the palette comes from mods that ship with Reins. 27 of them say `"pack": "default"` in their `mod.json`; together they are the **default pack**:
 
 - 12 blocks: `phase`, `say`, `run`, `gate`, `repeat`, `if`, `verify`, `model`, `subagent`, `end`, `fork`, `playbook`.
 - 11 conditions, one folder each: `cond-approve`, `cond-attempts`, `cond-cmd`, `cond-diff`, `cond-done`, `cond-drift`, `cond-llm`, `cond-review`, `cond-same`, `cond-tests`, `cond-touches`.
 - 3 cards, one folder each: `card-guard`, `card-now`, `card-stop`.
+- 1 data mod with no code, `vibe-default`: the words on the working line.
 
 They live in `packages/server/src/mods/<id>/` and ship in the `reins-ai` package as `mods/<id>/`. They are ordinary mods: a `mod.json`, and an `index.js` that calls `activate(api)`. The only difference is two words that a built-in `mod.json` may say and yours may not (Reins refuses a user mod that says either):
 

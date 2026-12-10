@@ -85,7 +85,7 @@ describe('thinking row', () => {
   });
 
   it('says thinking… while it is the live head and thought after, with a grouped count', () => {
-    expect(text(renderRow(t(1650, 2), { ...ctx, thinking: { heads, now: 2 } }))).toBe('⌁thinking… ~1,650 tokens');
+    expect(text(renderRow(t(1650, 2), { ...ctx, thinking: { heads, now: 2 } }))).toBe(' thinking… ~1,650 tokens'); // the horse SVG has no text
     expect(text(renderRow(t(1509, 2), { ...ctx, thinking: { heads } }))).toBe('thought ~1,509 tokens');
     expect(text(renderRow(t(1509, 2), { ...ctx, thinking: { heads, now: 9 } }))).toBe('thought ~1,509 tokens');
   });

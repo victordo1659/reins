@@ -15,6 +15,8 @@ export interface Sess {
   replaySeq?: number;
   open: string[]; answers: Record<string, string>; closed: Record<string, string>;
   detached: string[]; calls: Record<number, Call>; queue: Array<{ seq: number; tool: string; ts: number }>; refill?: string;
+  /** Background items alive now (W33 D7), by id, from `bg_started` until `bg_ended`. */
+  bg?: Record<string, { name: string; command?: string; startedAt: number }>;
 }
 /** `autoApprove`: the one switch for all of Reins, from /api/state and then from live `settings` rows (never from replayed ones: their order across chats is not the user's last choice). */
 export interface State { sessions: Record<string, Sess>; replayed?: boolean; autoApprove?: boolean }
@@ -95,6 +97,14 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
       if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
       if (x.unknown === true || typeof x.cost !== 'number') n.costUnknown = true;
       n.queue = [];
+      break;
+    case 'bg_started':
+      if (typeof x.bg === 'string') n.bg = { ...s.bg, [x.bg]: { name: String(x.name ?? x.bg), ...(typeof x.command === 'string' ? { command: x.command } : {}), startedAt: row.ts } };
+      break;
+    case 'bg_ended':   // a background helper set's own spend: no turn_ended carries it (server `spentOf` counts it too)
+      if (s.bg && typeof x.bg === 'string') { const { [x.bg]: _gone, ...rest } = s.bg; n.bg = rest; }
+      if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
+      if (x.unknown === true) n.costUnknown = true;
       break;
     case 'engine_cost': if (x.unknown === true) n.costUnknown = true; break;   // a call that failed with a spend nobody knows
     case 'turn_failed': n.queue = []; break;

@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "search-native-claude",
+  "kind": "search",
+  "version": "1.0.0",
+  "label": "Claude web search",
+  "description": "Web search by Claude's own search tool, on a Claude login or an Anthropic key. Uses plan quota and takes 5 to 15 seconds. Results are checked against the real result blocks.",
+  "order": 10,
+  "format": "native",
+  "provider": "claude-sub"
+}

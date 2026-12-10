@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "computer",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Computer",
+  "description": "Look at and use this computer (Windows): the agent tool computer",
+  "main": "index.js",
+  "order": 111,
+  "provides": { "tools": ["computer"] },
+  "triggers": { "computer": ["computer", "desktop", "mouse", "click on", "notepad", "open the app", "screenshot of my screen"] }
+}

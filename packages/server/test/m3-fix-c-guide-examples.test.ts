@@ -573,7 +573,7 @@ describe('README.md and the guides name what the code has', () => {
       expect(readme, id).toContain(`| ${id} | ${m.order} | ${m.view.order} |`);
     }
   });
-  it('PACK.md counts the pack as the folders have it: 12 blocks, 11 conditions, 3 cards, all "pack": "default"; only phase and end are required', () => {
+  it('PACK.md counts the pack as the folders have it: 12 blocks, 11 conditions, 3 cards and 1 vibe data mod, all "pack": "default"; only phase and end are required', () => {
     const dirs = fs.readdirSync(new URL('../src/mods/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(new URL(`../src/mods/${d.name}/mod.json`, import.meta.url)));
     const man = dirs.map((d) => ({ id: d.name, ...JSON.parse(read(`../src/mods/${d.name}/mod.json`)) as { kind: string; pack?: string; required?: boolean } })).filter((m) => m.pack === 'default');
     expect(man.filter((m) => m.kind === 'block')).toHaveLength(12);
@@ -581,7 +581,8 @@ describe('README.md and the guides name what the code has', () => {
     expect(man.filter((m) => m.kind === 'card')).toHaveLength(3);
     expect(man.filter((m) => m.required).map((m) => m.id).sort()).toEqual(['end', 'phase']);
     const guide = read('../src/mods/PACK.md');
-    expect(guide).toContain('26 of them say');
+    expect(man.filter((m) => m.kind === 'vibe')).toHaveLength(1);   // W33: the working words, data only
+    expect(guide).toContain('27 of them say');
     for (const m of man) expect(guide.includes(`\`${m.id}\``), m.id).toBe(true);
   });
   it('the limits PACK.md states are the constants in the source', () => {

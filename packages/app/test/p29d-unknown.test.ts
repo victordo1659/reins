@@ -60,6 +60,17 @@ describe('D4 (e): the session total', () => {
     seq = 0;
     expect(sess([row('engine_cost', { unknown: true, step: 'x' }, 'r1')]).costUnknown).toBe(true);
   });
+
+  it('a background helper set\'s cost on bg_ended joins the total, and an unknown one marks it', () => {
+    seq = 0;
+    const s = sess([row('turn_ended', { text: 'a', cost: 0.01 }), row('bg_ended', { bg: 'b1', cost: 0.25 })]);
+    expect(s.cost).toBeCloseTo(0.26, 12);
+    expect(s.costUnknown).toBeUndefined();
+    seq = 0;
+    expect(sess([row('bg_ended', { bg: 'b1', cost: 0.1, unknown: true })]).costUnknown).toBe(true);
+    seq = 0;
+    expect(sess([row('bg_ended', { bg: 'b2', exit: 0 })])).toMatchObject({ cost: 0 });   // a shell item has no cost
+  });
 });
 
 describe('D4 (e): the run total and its meter', () => {

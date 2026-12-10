@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import type { EngineEvent } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import { generic, short } from '../generic.js';
+import { Horse } from '../Horse.js';
 import { Md } from '../Md.js';
 import { MediaList } from '../Media.js';
 import type { Ctx } from '../rows.js';
@@ -65,7 +66,7 @@ export const engineEvents = new Map<EngineEvent['type'], Render>([
   // the parser emits several rows per burst (a growing count, then the text when the CLI sends it): only the burst's head draws
   ['thinking', (e, row, ctx) => !ctx.thinking?.heads.has(row.seq) ? null
     : typeof e.text === 'string' ? <Reasoning e={e} live={ctx.thinking.now === row.seq} />
-    : ctx.thinking.now === row.seq ? <div className="row think"><span className="sx-wave" aria-hidden="true">⌁</span>{thinkingWords(e.tokens)}</div>
+    : ctx.thinking.now === row.seq ? <div className="row think"><Horse state="think" />{' '}{thinkingWords(e.tokens)}</div>
       : <div className="row think">thought ~{e.tokens.toLocaleString('en-US')} tokens</div>],
 ]);
 

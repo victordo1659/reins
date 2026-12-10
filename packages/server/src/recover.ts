@@ -11,7 +11,8 @@ const emptiesQueue = (r: LogRow) =>
   || (r.type === 'engine' && r.runId === undefined && data(r).type === 'card_delivered');
 
 /** The restart rules (plan 15d 3b.7 lines 1554-1564): what a crash or a stop left half-done, said in the log once. */
-export function recover(store: Store): void {
+export function recover(store: Store): number {
+  let last = 0;   // the highest background number seen: the registry goes on from it
   for (const s of store.listSessions()) {
     const rows = store.readLog(s.id);
     const add = (type: string, payload: unknown, runId?: string) => store.appendLog(s.id, { type, data: payload, ...(runId ? { runId } : {}) });
@@ -30,6 +31,15 @@ export function recover(store: Store): void {
       if (mine.some((r) => ENDED.has(r.type)) || mine.at(-1)!.type === 'run_detached') continue;
       add('run_detached', {}, rid);
     }
+
+    // W33 D3: a background item does not outlive the server; an open one is ended, so no chip stays stuck.
+    // Ids may repeat across old restarts, so started and ended rows are paired in log order.
+    const open = new Set<unknown>();
+    for (const r of rows) {
+      if (r.type === 'bg_started') { open.add(data(r).bg); last = Math.max(last, Number(/^b(\d+)$/.exec(String(data(r).bg))?.[1] ?? 0)); }
+      else if (r.type === 'bg_ended') open.delete(data(r).bg);
+    }
+    for (const bg of open) add('bg_ended', { bg, why: 'Reins stopped' });
 
     const m = lastIndex((r) => r.type === 'message' && !data(r).tags?.length);
     if (m >= 0 && !rows.slice(m + 1).some((r) => r.type === 'turn_ended' || r.type === 'turn_failed')) {
@@ -52,4 +62,5 @@ export function recover(store: Store): void {
       store.patchParallel(r.id, { phase: 'interrupted', job: { words: `The server stopped during ${r.phase}.` } });
     }
   }
+  return last;
 }

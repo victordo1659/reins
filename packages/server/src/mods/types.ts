@@ -67,6 +67,8 @@ export interface EngineHost {
   postTool?: (tool: string, input: unknown, output: string, signal: AbortSignal) => Promise<string | undefined>;
   /** Says one thing to the user in the chat (a login refreshed but not saved). None: nothing is said. */
   note?: (text: string) => void;
+  /** This chat's background items (the registry bound to its id). Set for a chat's main engine only, never a subagent's. None: no registry. */
+  background?: BgChat;
 }
 
 /** One call to a model API (spec 3.2). The wire turns the neutral request into its protocol and the stream back into events. */
@@ -229,6 +231,8 @@ export interface MemoryBackend {
 export interface ToolRunCtx {
   cwd: string;
   sessionId: string;
+  /** The chat's provider id (its engine). */
+  provider: string;
   /** This chat runs under its own fence (`reins ask --yes`): its tools skip the card, so a tool that makes lasting work must refuse. */
   fenced?: boolean;
   /** The Reins home (`<REINS_HOME>/.reins`). */
@@ -246,6 +250,33 @@ export interface ToolRunCtx {
   setting(key: string): unknown;
   /** The enabled mods of one data kind (`search`), as the loader checked and kept them. */
   loaded(kind: string): LoadedMod[];
+  /** The chat's engine spill folder (`<home>/conversations/<engine session>.out`): Read and Grep open it, the daily sweep clears it. */
+  outDir: string;
+  /**
+   * One question to a cheap model, on a quiet one-off engine of the chat's provider (no rows, no cards). `native: 'search'` adds the provider's own search tool;
+   * `raw` is then its result blocks. Its cost counts in the chat's spend. Throws the words of a spent chat cap.
+   */
+  ask(o: { prompt: string; model?: string; native?: 'search' }): Promise<{ text: string; costUsd?: number; model: string; raw?: unknown }>;
+  /** This chat's background items (J1's registry). None where the host has no registry. */
+  background?: BgChat;
+  /** Stops the chat's running turn, as its Stop button does. */
+  stopChat(): void;
+  /** The seq of the newest user message of this chat that Reins did not write itself (`by: 'reins'`); 0 when none. */
+  lastUserSeq(): number;
+  /** Runs `fn` when the chat closes or the server stops (free tabs, holds, processes). */
+  onClose(fn: () => void): void;
+  /** Takes `name` (`computer`) for this chat, shown by the chip and the tray; `stop` ends the work. Another chat holding it refuses with words. Answers the release. */
+  hold(name: string, words: string, stop: () => void): () => void;
+  /** The key-free env a shell gets (`EngineHost.shellEnv`): the browser and the computer helper start with it. */
+  env(): NodeJS.ProcessEnv;
+}
+/** One chat's view of the background registry (J1 implements it): items are started, listed and stopped by that chat's id. */
+export interface BgChat {
+  start(o: { kind: 'shell' | 'helpers'; name: string; command?: string; cwd: string; outDir: string; held?: unknown }): { id: string; log: string };
+  list(): Array<{ id: string; kind: string; name: string; state: 'running' | 'ended'; startedAt: number; endedAt?: number; exit?: number; why?: string; lastLine: string; log: string }>;
+  stop(id: string, by: 'agent' | 'person' | 'close'): boolean;
+  /** Sets the last line of a running item that has no output of its own (a helpers set). */
+  note(id: string, line: string): void;
 }
 /** One agent tool a `tool` mod brings (`api.registerTool`). Loadable by `reins_find`; in the tool list only when pinned. */
 export interface ToolDef {
@@ -253,8 +284,10 @@ export interface ToolDef {
   /** Words that bring the tool up when a message holds one. */
   triggers?: string[];
   run(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<string | { text: string; media: Media[] }>;
+  /** What the card shows with the call (a screenshot): called when a card is about to be asked. A throw or over 5 s is skipped. */
+  preview?(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<{ text?: string; media?: Media[] } | undefined>;
   /** One card per key for the rest of the chat: a yes for `<tool>:<key>` is kept. None: every call asks (unless `spec.readOnly`). */
-  askKey?(input: Record<string, unknown>): string | undefined;
+  askKey?(input: Record<string, unknown>, chat?: { sessionId: string }): string | undefined;
   /** True: this call needs no card (a list). */
   quiet?(input: Record<string, unknown>): boolean;
 }

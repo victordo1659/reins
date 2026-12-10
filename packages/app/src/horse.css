@@ -1,0 +1,58 @@
+/* The Reins horse (Horse.tsx), from docs/design/logo/anim/horse.css. Colours are the app's tokens, so the light theme follows data-theme. Units are viewBox units. */
+.horse { --head: var(--t1); --rein: var(--brand); --amber: var(--need); --a: 1.5; display: inline-block; vertical-align: middle; overflow: visible; flex: none; }
+.horse .hd { fill: var(--head); }
+.horse .rn { fill: none; stroke: var(--rein); stroke-width: 34; stroke-linecap: round; d: path("M716 646C660 700 570 728 450 764C350 795 250 830 160 860"); }
+.horse .ring { fill: none; stroke: var(--rein); stroke-width: 20; }
+.horse .halo { fill: none; stroke: var(--amber); stroke-width: 14; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.horse .spd line { stroke: var(--head); stroke-width: 12; stroke-linecap: round; opacity: 0; }
+.horse .body { transform-origin: 160px 860px; }
+.horse .ears { transform-origin: 620px 235px; }
+.horse .mane { transform-origin: 330px 310px; }
+
+/* Reduced motion is a still horse: every animation is inside no-preference. */
+@media (prefers-reduced-motion: no-preference) {
+  /* gallop: 0.6s stride, head leads, rein follows 0.09s later */
+  .gallop .body { animation: g-body .6s ease-in-out infinite; }
+  .gallop .rn { animation: g-rein .6s ease-in-out -.09s infinite; }
+  .gallop .mane { animation: g-mane .6s ease-in-out -.05s infinite; }
+  .gallop .ears { animation: g-ears .6s ease-in-out -.03s infinite; }
+  .gallop .spd line { animation: g-spd .6s linear infinite; }
+  .gallop .spd line:nth-child(2) { animation-delay: -.2s; }
+  .gallop .spd line:nth-child(3) { animation-delay: -.4s; }
+  /* think: slow nod every 2s, rein sways */
+  .think .body { animation: t-body 2s ease-in-out infinite; }
+  .think .ears { animation: t-ears 2s ease-in-out infinite; }
+  .think .rn { animation: t-rein 2s ease-in-out -.15s infinite; }
+  /* wait: lift once (0.5s) and stay up; only the halo loops */
+  .wait .body { animation: w-lift-body .5s ease-in-out forwards; }
+  .wait .ears { animation: w-lift-ears .5s ease-in-out forwards; }
+  .wait .rn { animation: w-lift-rein .5s ease-in-out forwards; }
+  .wait .halo { animation: w-halo 3s ease-out infinite; }
+}
+@keyframes g-body {
+  0%, 100% { transform: translate(calc(var(--a) * -8px), calc(var(--a) * 14px)) rotate(1.5deg); }
+  45% { transform: translate(calc(var(--a) * 22px), calc(var(--a) * -50px)) rotate(-4deg); }
+}
+@keyframes g-mane { 0%, 100% { transform: translate(calc(var(--a) * 4px), 0) rotate(-2deg); } 50% { transform: translate(calc(var(--a) * -8px), calc(var(--a) * -3px)) rotate(2.5deg); } }
+@keyframes g-ears { 0%, 100% { transform: rotate(3deg); } 45% { transform: rotate(-3deg) translateY(calc(var(--a) * -3px)); } }
+@keyframes g-rein {
+  0%, 100% { d: path("M716 646C660 700 570 728 450 764C350 795 250 830 160 860"); }
+  25% { d: path("M716 646C670 745 580 795 450 800C340 800 250 815 160 860"); }
+  50% { d: path("M716 646C655 655 560 690 450 715C340 745 250 800 160 860"); }
+  75% { d: path("M716 646C665 715 575 700 450 785C340 865 250 840 160 860"); }
+}
+@keyframes g-spd { 0% { transform: translateX(60px); opacity: 0; } 20% { opacity: .3; } 100% { transform: translateX(-90px); opacity: 0; } }
+@keyframes t-body { 0%, 100% { transform: rotate(-1deg); } 50% { transform: translateY(calc(var(--a) * 12px)) rotate(3.5deg); } }
+@keyframes t-ears { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(4deg); } }
+@keyframes t-rein {
+  0%, 100% { d: path("M716 646C660 700 570 728 450 764C350 795 250 830 160 860"); }
+  50% { d: path("M716 646C665 725 575 755 450 780C345 805 250 835 160 860"); }
+}
+/* w-lift: from rest to the 17% pose of the demo's w-body, w-ears and w-rein */
+@keyframes w-lift-body { 0% { transform: none; } 100% { transform: translateY(calc(var(--a) * -26px)) rotate(-5deg); } }
+@keyframes w-lift-ears { 0% { transform: none; } 100% { transform: translateY(calc(var(--a) * -6px)) rotate(-4deg); } }
+@keyframes w-lift-rein {
+  0% { d: path("M716 646C660 700 570 728 450 764C350 795 250 830 160 860"); }
+  100% { d: path("M716 646C690 740 600 830 450 850C320 865 240 880 160 860"); }
+}
+@keyframes w-halo { 0%, 33% { opacity: 0; transform: scale(1); } 37% { opacity: .9; } 70%, 100% { opacity: 0; transform: scale(2.6); } }

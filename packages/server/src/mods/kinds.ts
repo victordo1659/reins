@@ -280,6 +280,19 @@ registerKind({
       if (isStr(raw.defaultModel) && !ids.has(raw.defaultModel)) bad(`\`defaultModel\` \`${cap(raw.defaultModel)}\` is not in \`models\`.`);
     }
     if (!isStr(raw.defaultModel)) bad('`defaultModel` is missing.');
+    if (raw.small !== undefined && !(isStr(raw.small) && ids.has(raw.small))) bad(`\`small\` must be the id of a model in \`models\` (got ${show(raw.small)}).`);
+    if (raw.nativeSearch !== undefined) {
+      const n = raw.nativeSearch;
+      const size = isObj(n) ? JSON.stringify(n).length : 0;
+      if (!isObj(n) || !isObj(n.tool)) bad('`nativeSearch` must be { "tool": the provider\'s search tool object, "model" (optional), "usdPerCall" (optional) }.');
+      else if (size > 2048) bad('`nativeSearch` must be at most 2 KB.');
+      else {
+        const named = Object.keys(n).find((k) => !['tool', 'model', 'usdPerCall'].includes(k));
+        if (named !== undefined) bad(`\`nativeSearch\` has the key \`${cap(named)}\`; only tool, model and usdPerCall are read.`);
+        if (n.model !== undefined && !(isStr(n.model) && ids.has(n.model))) bad(`\`nativeSearch.model\` must be the id of a model in \`models\` (got ${show(n.model)}).`);
+        if (n.usdPerCall !== undefined && !money(n.usdPerCall)) bad(`\`nativeSearch.usdPerCall\` must be a number of 0 or more (got ${show(n.usdPerCall)}).`);
+      }
+    }
     return out;
   },
 });
@@ -828,7 +841,25 @@ registerKind({
 // W32: where web_search looks. Data only: one backend per mod, tried in `order` (spec D7). `{query}` and `{count}` are the only holes in the
 // address; `{key}` may be in a header or the body and is the key store's `<id>:<NAME>` value, else that env var.
 const HOLE = /\{([A-Za-z][\w-]*)\}/g;
-const SEARCH_FORMATS = ['json', 'ddg-html', 'rss'];
+const SEARCH_FORMATS = ['json', 'ddg-html', 'rss', 'native', 'mcp'];
+const MCP_INNER = ['exa-text', 'json'];
+/** The problem with an address that may hold only the `allowed` holes, or undefined. */
+function urlProblem(where: string, url: unknown, allowed: string[]): string | undefined {
+  let u: URL | undefined;
+  try { u = typeof url === 'string' && url.length <= 500 && !hasHiddenChars(url) ? new URL(url.replace(HOLE, 'x')) : undefined; } catch { /* bad address */ }
+  if (!u || u.username || u.password) return `\`${where}\` must be an https address (or http to localhost), with no user name or password.`;
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) return `\`${where}\` must be an https address (or http to localhost).`;
+  const hole = badHole(url as string, allowed);
+  return hole ? `\`${where}\` holds {${hole}}; only ${allowed.map((a) => `{${a}}`).join(' and ')} can be in the address.` : undefined;
+}
+/** The problem with a tool's `args` object (at most 2000 characters as JSON, no hidden characters, only the `allowed` holes), or undefined. */
+function argsProblem(where: string, args: unknown, allowed: string[]): string | undefined {
+  if (!isObj(args)) return `\`${where}\` must be an object.`;
+  const text = JSON.stringify(args);
+  if (text.length > 2000 || hasHiddenChars(text.replaceAll('\\n', ''))) return `\`${where}\` must be at most 2000 characters.`;
+  const hole = badHole(text, allowed);
+  return hole ? `\`${where}\` holds {${hole}}; only ${allowed.map((a) => `{${a}}`).join(' and ')} are filled.` : undefined;
+}
 /** The first `{name}` in `s` that is not in `allowed`, or undefined. */
 const badHole = (s: string, allowed: string[]): string | undefined => [...s.matchAll(HOLE)].map((m) => m[1]!).find((n) => !allowed.includes(n));
 
@@ -848,12 +879,15 @@ registerKind({
         else keys.push(k.env);
       });
     }
+    const native = raw.format === 'native';
     const url = raw.url;
-    let u: URL | undefined;
-    try { u = typeof url === 'string' && url.length <= 500 && !hasHiddenChars(url) ? new URL(url.replace(HOLE, 'x')) : undefined; } catch { /* bad address */ }
-    if (!u || u.username || u.password) bad('`url` must be an https address (or http to localhost), with no user name or password.');
-    else if (u.protocol !== 'https:' && !(u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) bad('`url` must be an https address (or http to localhost).');
-    else if (badHole(url as string, ['query', 'count'])) bad(`\`url\` holds {${badHole(url as string, ['query', 'count'])}}; only {query} and {count} can be in the address.`);
+    if (native) {
+      if (!isStr(raw.provider)) bad('`provider` must name the provider whose own search this row uses.');
+      if (url !== undefined) bad('a "native" row has no `url`; it searches through its provider.');
+    } else {
+      const checked = urlProblem('url', url, ['query', 'count']);
+      if (checked) bad(checked);
+    }
     if (raw.method !== undefined && raw.method !== 'GET' && raw.method !== 'POST') bad('`method` must be "GET" or "POST".');
     if (raw.body !== undefined) {
       if (raw.method !== 'POST') bad('`body` goes with `method` "POST".');
@@ -874,11 +908,40 @@ registerKind({
     if (usesKey && keys.length === 0) bad('`{key}` is used but `keys` lists no variable.');
     if (!SEARCH_FORMATS.includes(raw.format as string)) bad(`\`format\` must be one of ${SEARCH_FORMATS.join(', ')}.`);
     const r = raw.results;
-    if (raw.format === 'json') {
-      if (!isObj(r) || entryKeys(r, ['list', 'title', 'url', 'text']) !== undefined || !['list', 'title', 'url', 'text'].every((k) => typeof r[k] === 'string' && DOT_PATH.test(r[k] as string))) {
-        bad('`results` must be { "list", "title", "url", "text" }, each a dot path such as results.items.');
+    const resultsOk = (v: unknown) => isObj(v) && entryKeys(v, ['list', 'title', 'url', 'text']) === undefined && ['list', 'title', 'url', 'text'].every((k) => typeof v[k] === 'string' && DOT_PATH.test(v[k] as string));
+    const resultsWords = '`results` must be { "list", "title", "url", "text" }, each a dot path such as results.items.';
+    const inner = raw.inner;
+    if (raw.format === 'mcp') {
+      if (!oneLine(raw.tool, 100)) bad('`tool` must be the name of the MCP tool, one line of 1 to 100 characters.');
+      const a = argsProblem('args', raw.args, ['query', 'count']);
+      if (a) bad(a);
+      else if (!JSON.stringify(raw.args).includes('{query}')) bad('`args` must hold a {query} hole.');
+      if (!MCP_INNER.includes(inner as string)) bad(`\`inner\` must be one of ${MCP_INNER.join(', ')}.`);
+      else if (inner === 'json' ? !resultsOk(r) : r !== undefined) bad(inner === 'json' ? resultsWords : '`results` goes with `inner` "json" only.');
+    } else {
+      if (raw.tool !== undefined || raw.args !== undefined || inner !== undefined) bad('`tool`, `args` and `inner` are for the "mcp" format only.');
+      if (raw.format === 'json') {
+        if (!resultsOk(r)) bad(resultsWords);
+      } else if (r !== undefined) bad('`results` is for the "json" format only.');
+    }
+    if (raw.extract !== undefined) {
+      const x = raw.extract;
+      if (!isObj(x)) bad('`extract` must be an object: { "tool" or "url", "args", "inner", "text" }.');
+      else {
+        const unknownKey = Object.keys(x).find((k) => !['tool', 'url', 'args', 'inner', 'text'].includes(k));
+        if (unknownKey !== undefined) bad(`\`extract\` has the key \`${cap(unknownKey)}\`; only tool, url, args, inner and text are read.`);
+        else if ((x.tool === undefined) === (x.url === undefined)) bad('`extract` needs exactly one of `tool` (an MCP tool) or `url`.');
+        else {
+          if (x.tool !== undefined && !oneLine(x.tool, 100)) bad('`extract.tool` must be the name of the MCP tool, one line of 1 to 100 characters.');
+          const p = x.url !== undefined ? urlProblem('extract.url', x.url, ['url']) : undefined;
+          if (p) bad(p);
+          const a = x.args === undefined ? undefined : argsProblem('extract.args', x.args, ['url']);
+          if (a) bad(a);
+          if (x.inner !== undefined && !MCP_INNER.includes(x.inner as string)) bad(`\`extract.inner\` must be one of ${MCP_INNER.join(', ')}.`);
+          if (x.text !== undefined && !(typeof x.text === 'string' && DOT_PATH.test(x.text))) bad('`extract.text` must be a dot path such as result.content.');
+        }
       }
-    } else if (r !== undefined) bad('`results` is for the "json" format only.');
+    }
     return out;
   },
 });
@@ -906,6 +969,25 @@ registerKind({
     const hole = badHole(p, FILE_HOLES);
     if (hole !== undefined) return [...out, ...bad(`\`path\` holds {${hole}}; only {home}, {job} and {time} are filled.`)];
     if (p.split(/[\\/]/).includes('..')) return [...out, ...bad('`path` must not hold `..`.')];
+    return out;
+  },
+});
+
+// W33: the words the working line shows, by state. Data only (spec D8).
+registerKind({
+  id: 'vibe',
+  label: 'Working words', glyph: 'M4 12h3l2-6 4 12 2-6h5',
+  activate: record,
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a vibe');
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    const ph = raw.phrases;
+    if (!isObj(ph) || Object.keys(ph).length === 0) bad('`phrases` must be an object of state names, each a list of words.');
+    else for (const [state, list] of Object.entries(ph)) {
+      if (!NAME.test(state)) bad(`\`phrases\` has the state "${plain(state)}", which is not a plain name.`);
+      else if (!Array.isArray(list) || list.length < 1 || list.length > 30 || !list.every((w) => oneLine(w, 80))) bad(`\`phrases.${state}\` must be a list of 1 to 30 one-line phrases of at most 80 characters.`);
+    }
+    if (raw.everyMs !== undefined && !(typeof raw.everyMs === 'number' && Number.isFinite(raw.everyMs) && raw.everyMs >= 1000 && raw.everyMs <= 60000)) bad('`everyMs` must be a number from 1000 to 60000.');
     return out;
   },
 });

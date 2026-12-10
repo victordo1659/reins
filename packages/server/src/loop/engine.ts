@@ -23,7 +23,7 @@ import { openConversation, type StoreFs } from './store.js';
 import { readInstructions, systemPrompt } from './system.js';
 import { loneFile } from './shell-guard.js';
 import { checkInput, cutText, noTool, offered, shellToolName, toolSpecs, type Target, type ToolCtx, type ToolOut } from './tools.js';
-import type { Block, Extra, ModelRequest, Msg, ToolSpec, Usage, WireEvent } from './types.js';
+import type { Block, Extra, ModelRequest, Msg, NativeOpen, ToolSpec, Usage, WireEvent } from './types.js';
 import { MAX_CALL_MS, MAX_REPLY } from './wire-util.js';
 
 // The pairing rules moved to pairs.ts; callers and tests still import `pairUp` from here.
@@ -111,7 +111,7 @@ const plain = (text: string, denied = false): Prep => ({ text, isError: true, de
  * `unknownUsage`: the stream carried no usage, so the cost of the call is unknown. `cutOff`: the call was ended by Reins for its size or its time;
  * `blocks` then hold only that notice (never the partial), and the cost is unknown.
  */
-type Reply = { blocks: Block[]; usage: Usage; extra?: Extra; unknownUsage?: boolean; cutOff?: string };
+type Reply = { blocks: Block[]; usage: Usage; extra?: Extra; unknownUsage?: boolean; cutOff?: string; extraUsd?: number; sources?: unknown[] };
 
 const textOf = (blocks: Block[]) => blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
 
@@ -140,6 +140,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const info = p.models.find((m) => m.id === model);
   const platform = deps.platform ?? process.platform;
   const toolsOn = info?.tools !== false;
+  // ponytail: core's OpenOptions has no `native` yet, so it is read through `NativeOpen`; the session's `ask` (K1a) sets it, and the result's `sources` is typed the same way.
+  const native = (opts as OpenOptions & NativeOpen).native;
   // What this model takes as media: its own list, else the provider's, else the protocol's, else nothing (media goes as notes).
   const accepts: Accepts = info?.accepts ?? p.accepts ?? deps.protocolAccepts ?? {};
   // Base64 by sha, kept for the life of the session so a retry does not read or encode again.
@@ -352,6 +354,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       const blocks: Block[] = [];
       let usage: Usage | undefined;
       let unknownUsage = false;
+      let extraUsd: number | undefined;
       let done: Extract<WireEvent, { type: 'done' }> | undefined;
       for await (const ev of wire.call(req, p, { ...h, ...watched, heartbeat: () => { h.heartbeat?.(); arm(); } }, ac.signal)) {
         if (cut) break;
@@ -374,13 +377,14 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         } else if (ev.type === 'usage') {
           usage = ev.usage;
           unknownUsage = ev.unknown === true;
+          extraUsd = ev.extraUsd;
         } else done = ev;
       }
       if (outer.aborted) return 'cancelled';
       if (cut) return notice();
       if (stalled) return 'stalled';
       if (!done || !usage) throw new Error('the reply ended before it was complete');
-      return { blocks, usage, ...(unknownUsage ? { unknownUsage } : {}), ...(done.extra ? { extra: done.extra } : {}) };
+      return { blocks, usage, ...(unknownUsage ? { unknownUsage } : {}), ...(done.extra ? { extra: done.extra } : {}), ...(extraUsd ? { extraUsd } : {}), ...(done.sources ? { sources: done.sources } : {}) };
     } catch (e) {
       if (outer.aborted) return 'cancelled';
       if (cut) return notice();
@@ -397,9 +401,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
    * A finished call is paid for and counted, whatever happens next. Returns what it cost; undefined when that is not known, and the total is then
    * unknown for good. `unknownUsage`: the call carried no usage (or it failed after the provider began to answer), so its cost is not known.
    */
-  function charge(usage: Usage, unknownUsage = false): number | undefined {
+  function charge(usage: Usage, unknownUsage = false, extraUsd = 0): number | undefined {
     const price = priceOf(p, model);
-    const cost = price && !unknownUsage ? callCost(price, usage) : undefined;
+    const cost = price && !unknownUsage ? callCost(price, usage) + extraUsd : undefined;
     // A cost that is not a number (a usage with a NaN in it) is no cost: the total becomes unknown, never a NaN that no comparison catches.
     const spent = cost !== undefined && Number.isFinite(cost) ? cost : undefined;
     if (spent === undefined) unknownCalls++;
@@ -681,6 +685,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     let calls = 0;
     let finished = 0;
     let lastUsage: Usage | undefined;
+    /** The search result blocks of this turn's native search calls, handed to the caller on the result (spec D1's url check). */
+    const sources: unknown[] = [];
     /** The prompt size the provider reported for the last call, and the estimate of the history that call was sent (see clearOldResults). */
     let seen: { real: number; est: number } | undefined;
     let lastUnknown = false;
@@ -713,7 +719,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
      * `error`: the turn failed (an `error` event, which the session reads as a dead engine). `budget`: the turn stopped because a USD limit cannot
      * be held; that is a normal stop, so it is one `hook` event and no `error`, and the engine and its conversation stay (spec 6.3).
      */
-    const finish = (text: string, error?: string, budget = false): TurnResult => {
+    const finish = (text: string, error?: string, budget = false): TurnResult & { sources?: unknown[] } => {
       if (error) emit({ type: 'error', message: error });
       if (budget) emit({ type: 'hook', event: 'usd-stop', decision: 'stopped', reason: text });
       if (lastUsage) {
@@ -726,6 +732,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         ...costFields(),
         ...(error || budget ? { isError: true } : {}),
         ...(budget ? { budgetStop: true } : {}),
+        ...(sources.length ? { sources } : {}),
         events: turnEvents,
       };
     };
@@ -766,6 +773,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           ...(toolsOn ? { tools: [...toolSpecs(platform), ...listed()] } : {}),
           ...(effort ? { effort } : {}),
           ...(info?.maxOutput !== undefined ? { maxOutput: info.maxOutput } : {}),
+          ...(native ? { native } : {}),
         };
         const reply = await callWithRetry(req, signal, usdStop, {
           repair: true,
@@ -793,7 +801,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         lastUsage = reply.usage;
         lastUnknown = reply.unknownUsage === true;
         seen = lastUnknown ? undefined : { real: reply.usage.input + reply.usage.cacheRead + reply.usage.cacheWrite, est: sentEst };
-        const spent = charge(reply.usage, reply.unknownUsage);
+        const spent = charge(reply.usage, reply.unknownUsage, reply.extraUsd);
+        if (reply.sources) sources.push(...reply.sources);
 
         // Tool-call arguments arrive as JSON text; a block keeps them parsed when they are, as the text when they are not.
         // Keyed by the block itself: two calls with the same id (a broken provider) never share an input.
@@ -855,7 +864,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           stubUnanswered();
           return finish('');
         }
-        const ctx: ToolCtx = { reads, cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
+        const ctx: ToolCtx = { reads, cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, background: h.background, outDir, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
         // Settles when the turn is aborted: a tool that does not look at the signal (a stuck read) is no longer waited for, and its late answer is dropped.
         const aborted = new Promise<'aborted'>((ok) => {
           if (signal.aborted) ok('aborted');

@@ -1,7 +1,11 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject, type UIEvent } from 'react';
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
-import { isOpen, KNOT, knotName, knotParts, toolGroupWords, toolRuns, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
+import { Horse } from './Horse.js';
+import { isOpen, KNOT, knotName, knotParts, toolGroupWords, toolRuns, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
+import { duration } from './elapsed.js';
+import { isScheduled } from './Rail.js';
+import { phraseFor, useVibe } from './vibe.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
 import { PHASE, thinkingWords, type RunView } from './runState.js';
 import { isFresh, type Sess } from './state.js';
@@ -17,7 +21,8 @@ type BeadCtx = Ctx & { animated: Set<number> };
 function Bead({ row, ctx }: { row: Knot['beads'][number]; ctx: BeadCtx }) {
   const [fresh] = useState(() => isFresh(ctx.sess, row.seq, ctx.seenSeq) && !ctx.animated.has(row.seq));
   useEffect(() => { ctx.animated.add(row.seq); }, [row.seq, ctx.animated]);
-  return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{renderRow(row, ctx)}</li>;
+  const waiting = row.type === 'question' && ctx.sess.open.includes((row.data as { id: string }).id);
+  return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{waiting && <Horse state="wait" />}{renderRow(row, ctx)}</li>;
 }
 export function Elapsed({ since }: { since: number }): ReactNode {
   const [now, setNow] = useState(Date.now);
@@ -32,8 +37,26 @@ function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadC
   return <>{toolRuns(rows).map((g) => 'row' in g ? <Bead row={g.row} ctx={ctx} key={g.row.seq} />
     : <li className="sx-bead" key={g.tools[0]!.seq}><details className="toolrun"><summary>{toolGroupWords(g.tools)}</summary>
       <ol className="sx-toolrun">{g.tools.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}</ol></details></li>)}
-    {working && !text && !thinking && <li className="sx-bead sx-working"><span className="sx-wave" aria-hidden="true">⌁</span> {workingWords(ctx.sess.rows) ?? 'working…'}</li>}
+    {working && !text && !thinking && <WorkingLine sess={ctx.sess} />}
   </>;
+}
+const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
+/** `<phrase> · <specific> · <elapsed>` (spec D8). The phrase rotates; the plain words sit in a stable status line for screen readers. */
+function WorkingLine({ sess }: { sess: Sess }) {
+  const vibe = useVibe();
+  const now = workingNow(sess.rows);
+  const state = sess.open.length ? 'waiting' : now?.state ?? (isScheduled(sess) ? 'scheduled' : 'thinking');
+  const since = now?.since ?? sess.rows.at(-1)?.ts ?? Date.now();
+  const [tick, setTick] = useState(0);
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    const beat = setInterval(() => setClock(Date.now()), 1000);
+    // asked at each turn of the phrase, so a change of the setting takes hold at once
+    const turn = setInterval(() => { if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setTick((n) => n + 1); }, vibe?.everyMs ?? 4000);
+    return () => { clearInterval(beat); clearInterval(turn); };
+  }, [vibe?.everyMs]);
+  const line = [phraseFor(vibe, state, tick) ?? 'Working', ...(now?.specific ? [now.specific] : []), duration(Math.max(0, clock - since))].join(' · ');
+  return <li className="sx-bead sx-working"><Horse state="gallop" /> <span aria-hidden="true">{line}</span><span role="status" style={HIDDEN}>{workingWords(sess.rows) ?? 'working…'}</span></li>;
 }
 
 const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, onBlock }: {

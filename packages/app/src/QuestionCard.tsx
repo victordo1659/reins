@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import type { Question } from '@reins/server/drive.js';
+import type { Media } from '@reins/core';
 import { ApiError } from './api.js';
+import { MediaList } from './Media.js';
 import { actionsFor, detailFor, promptWords, type Action } from './questions.js';
 import type { Sess } from './state.js';
 
@@ -64,6 +66,7 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
           <div className="qprompt">{plain === q.prompt && <><span className="kind">{q.kind}</span>{' '}</>}{plain}</div>
           {detail !== null && <pre className="qdetail">{detail}</pre>}
         </>}
+      <MediaList media={(q as Question & { media?: Media[] }).media} />
       <div className="btns">{actionsFor(q.kind).map((a) => <ActionView key={a.label} a={a} send={send} disabled={busy} />)}</div>
       {err && <div className="bad" role="alert">{err}</div>}
     </section>
