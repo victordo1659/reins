@@ -20,6 +20,9 @@ const isLimit = (v: unknown): v is Limit => {
 const isSlots = (v: unknown) => isLimit(v) && Number.isInteger(v.min) && Number.isInteger(v.max) && v.min >= 1;
 const isCount = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10;
 const noControl = (s: string) => [...s].every((c) => c.charCodeAt(0) > 31 && c.charCodeAt(0) !== 127);
+const isMoney = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+/** The tools `loader.pinned` holds by default and that the one-time merge adds to a list saved before W32. */
+export const WEB_PINS = ['tool:web_search', 'tool:web_fetch'] as const;
 // ponytail: the estimate uses the provider file's measured price table, else catalog prices; both can go stale; a model with no price is refused.
 export const SETTINGS = {
   switchApprovalTokens: { default: 200_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) > 0 },
@@ -103,10 +106,38 @@ export const SETTINGS = {
     valid: (v: unknown) => Array.isArray(v) && v.length <= 200 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 400 && noControl(s)),
   },
   // W27: items always loaded in a new chat, one `<kind>:<name>` per entry (read at open only).
+  // W32: the web tools are pinned by default; `loader.webPinned` records that they were added once to a list saved before.
   'loader.pinned': {
-    default: [] as string[],
+    default: [...WEB_PINS],
     valid: (v: unknown) => Array.isArray(v) && v.length <= 20 && v.every((s) => typeof s === 'string' && s.length <= 200 && /^[^\s:]+:\S+$/.test(s) && noControl(s)),
   },
+  'loader.webPinned': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
+  // W32: one auto-approve for every chat, run and scheduled job (A1 wires the readers).
+  autoApprove: { default: false, valid: (v: unknown) => typeof v === 'boolean' },
+  // W32: the desktop app starts hidden at login and keeps running in the tray when its window is closed.
+  'desktop.tray': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  // W32 scheduler. 0 is none for each limit: no limit unless the user sets one.
+  'cron.capUsd': { default: 0, valid: isMoney },
+  'cron.dayUsd': { default: 0, valid: isMoney },
+  'cron.maxMinutes': { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
+  'cron.maxRunning': { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
+  // Each entry is `<delivery id>` or `<delivery id>:<target>`; the target is one line.
+  'cron.deliver': {
+    default: ['delivery-app', 'delivery-file'] as string[],
+    valid: (v: unknown) => Array.isArray(v) && v.length <= 20 && v.every((s) => typeof s === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,39}(:[^\r\n]{1,200})?$/.test(s) && noControl(s)),
+  },
+  // W32 fetch. `fetch.search` names the search mod to try first ('' is the default order).
+  'fetch.search': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 40 && noControl(v) },
+  'fetch.timeoutMs': { default: 30_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1000 && (v as number) <= 600_000 },
+  'fetch.maxBytes': { default: 10_485_760, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1024 },
+  'fetch.minChars': { default: 500, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
+  'fetch.browser': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 && noControl(v) },
+  // Hosts (or host:port) web_fetch may open though they are local or private, such as a dev server.
+  'fetch.allowHosts': {
+    default: [] as string[],
+    valid: (v: unknown) => Array.isArray(v) && v.length <= 50 && v.every((s) => typeof s === 'string' && /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/.test(s)),
+  },
+  'fetch.allowPrivate': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   'check.afterJob': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'check.timeoutMs': { default: 600_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 10_000 && (v as number) <= 3_600_000 },
 };
@@ -116,7 +147,22 @@ export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: 
   return SETTINGS[key].valid(v) ? (v as (typeof SETTINGS)[K]['default']) : SETTINGS[key].default;
 }
 
-export const editCap = (db: Store): number => Math.min(Math.max(readSetting(db, 'edits.maxBytes'), 65_536), 16_777_216);
+/**
+ * Once: a pin list saved before W32 gets the two web tools (as many as fit under the 20-pin cap; nothing the user saved is dropped), then
+ * `loader.webPinned` is set, so a user who removes them later keeps them out. With no saved list the default has them; only the marker is set.
+ */
+export function mergeWebPins(store: Store): void {
+  if (readSetting(store, 'loader.webPinned')) return;
+  const saved = store.getSetting('loader.pinned');
+  if (SETTINGS['loader.pinned'].valid(saved)) {
+    const list = saved as string[];
+    const add = WEB_PINS.filter((p) => !list.includes(p)).slice(0, 20 - list.length);
+    if (add.length) store.putSetting('loader.pinned', [...list, ...add]);
+  }
+  store.putSetting('loader.webPinned', true);
+}
+
+export const editCap =(db: Store): number => Math.min(Math.max(readSetting(db, 'edits.maxBytes'), 65_536), 16_777_216);
 
 /** Each whole-number memory setting: its smallest and largest value. */
 export const MEMORY_RANGES = {

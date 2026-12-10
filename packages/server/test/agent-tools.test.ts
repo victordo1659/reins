@@ -231,7 +231,7 @@ describe('the agent tools', () => {
     const out: string[] = [];
     const cwd = repoWith();
     const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-    store.updateSession('s1', { autoApprove: true });
+    store.putSetting('autoApprove', true);
     const agentTools: NonNullable<SessionDeps['agentTools']> = {
       repoOf: async (c) => c, preview: async () => ({ status: 200, body: { dirty: [] } }),
       start: async () => ({ status: 409, body: { error: 'The working tree is not clean; commit or stash first:\n M a.txt' } }),
@@ -371,7 +371,8 @@ describe('the agent tools', () => {
     expect(out[3]).toContain('old_text');
     expect(fs.readdirSync(path.join(w.dir, 'skills'))).toEqual(['my-skill']);
     expect(fs.readFileSync(path.join(w.dir, 'skills', 'my-skill', 'SKILL.md'), 'utf8')).toContain('Do it like this.');
-    expect(w.rows('note').map((r) => r.data)).toEqual([expect.objectContaining({ skill: 'my-skill', action: 'create', file: 'SKILL.md', dir: path.join(w.dir, 'skills', 'my-skill') })]);
+    // (a note about a default pin that is not installed, such as web_search before its mod, is not a skill note)
+    expect(w.rows('note').map((r) => r.data).filter((d) => (d as { skill?: string }).skill)).toEqual([expect.objectContaining({ skill: 'my-skill', action: 'create', file: 'SKILL.md', dir: path.join(w.dir, 'skills', 'my-skill') })]);
     expect(w.rows('question')).toEqual([]);
     expect(JSON.stringify(w.rows())).not.toContain(KEY);
   });

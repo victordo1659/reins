@@ -1,4 +1,4 @@
-import type { Accepts, CardType, CondType, Decision, EngineEvent, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
+import type { Accepts, AgentToolSpec, CardType, CondType, Decision, EngineEvent, Media, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
 import type { ModelRequest, WireEvent } from '../loop/types.js';
 import type { KeyStatus } from '../secrets.js';
 import type { Registry } from './registry.js';
@@ -225,6 +225,80 @@ export interface MemoryBackend {
   /** One line for the tool `name` (a bare name, no prefix) of the MCP server `server`. Answers only for a server name this backend's own `hostConfig` registers. */
   toolText?(server: string, name: string): string | undefined;
 }
+/** What a tool mod's `run` is given: the chat it runs in, and the few things it may use of Reins. */
+export interface ToolRunCtx {
+  cwd: string;
+  sessionId: string;
+  /** This chat runs under its own fence (`reins ask --yes`): its tools skip the card, so a tool that makes lasting work must refuse. */
+  fenced?: boolean;
+  /** The Reins home (`<REINS_HOME>/.reins`). */
+  home: string;
+  /** Ends on Stop. */
+  signal: AbortSignal;
+  redact(s: string): string;
+  /** Whether a text holds a saved key. */
+  has(s: string): boolean;
+  /** Keeps bytes as a file the chat can carry (a result's media). */
+  putMedia(buf: Buffer, name: string): Promise<Media>;
+  /** Whether this chat's model takes a file of this mime in a tool result. */
+  accepts(mime: string): boolean;
+  /** One setting's value now, or its default. */
+  setting(key: string): unknown;
+  /** The enabled mods of one data kind (`search`), as the loader checked and kept them. */
+  loaded(kind: string): LoadedMod[];
+}
+/** One agent tool a `tool` mod brings (`api.registerTool`). Loadable by `reins_find`; in the tool list only when pinned. */
+export interface ToolDef {
+  spec: AgentToolSpec;
+  /** Words that bring the tool up when a message holds one. */
+  triggers?: string[];
+  run(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<string | { text: string; media: Media[] }>;
+  /** One card per key for the rest of the chat: a yes for `<tool>:<key>` is kept. None: every call asks (unless `spec.readOnly`). */
+  askKey?(input: Record<string, unknown>): string | undefined;
+  /** True: this call needs no card (a list). */
+  quiet?(input: Record<string, unknown>): boolean;
+}
+/** A registered tool as the registry holds it: the def, frozen, and the id of the mod that brought it. */
+export type RegisteredTool = Readonly<ToolDef> & { readonly mod: string };
+
+/** What a delivery is told about a run (spec D5). `target` is the part after the colon of a `deliver` entry, as written. */
+export interface DeliveryJob { id: string; name: string; schedule: string; cwd: string }
+export interface DeliveryRun { status: string; text: string; costUsd?: number; sessionId?: string; at: number; endedAt?: number; why?: string; count?: number }
+/** A code delivery mod's function (`api.registerDelivery`); its `via` is the mod's own id. A throw or an ended `signal` costs only this delivery. */
+export type DeliveryFn = (job: DeliveryJob, run: DeliveryRun, target: string | undefined, signal: AbortSignal) => Promise<void> | void;
+
+/** What the server gives a scheduler: a chat it can start, read, stop and write a note in, and the clock. */
+export interface SchedulerHost {
+  /** Starts a chat for a job; answers its session id, or the words why not. */
+  startChat(job: Record<string, unknown>): Promise<{ sessionId: string } | { error: string }>;
+  /** The chat's state now: undefined when it is gone. `question` is the open question's kind and first line. */
+  chatState(id: string): { status: 'running' | 'idle' | 'waiting'; question?: { kind: string; line: string }; text?: string; costUsd?: number; failed?: boolean } | undefined;
+  stop(id: string): void;
+  note(id: string, text: string): void;
+  /** The Reins home (`<REINS_HOME>/.reins`). */
+  dir: string;
+  now(): number;
+  /** Calls `fn` every `ms` (unref'd); returns what stops it. A test injects its own. */
+  every(ms: number, fn: () => void): () => void;
+  setting(key: string): unknown;
+  /** The loaded mods, for code deliveries. */
+  mods?: Mods;
+  /** The chat log's redactor. */
+  redact?(s: string): string;
+  /** The saved-key test (for the save checks of `/api/cron`). */
+  has?(s: string): boolean;
+  /** Words when the provider, model or effort is unknown, or when `needPrice` and the model has no price. */
+  checkModel?(job: { provider?: string; model?: string; effort?: string }, needPrice: boolean): string | undefined;
+}
+/** What a scheduler factory returns: its tools join the registry like a tool mod's. `api` is what the server routes `/api/cron` to. */
+export interface Scheduler {
+  tools?: ToolDef[];
+  start(): void;
+  stop(): void;
+  api?: unknown;
+}
+export type SchedulerFactory = (host: SchedulerHost) => Scheduler;
+
 /**
  * What a code mod's default export (`activate(api)`) is given. It is built for one mod and limited to that mod's `provides`; every function
  * member throws once `activate` has settled. `core` is the curated helpers a block's own code needs later, so it stays callable.
@@ -242,6 +316,12 @@ export interface ModApi {
   registerRunner(r: Runner): () => void;
   /** Memory mods: the backend factory. Kept under the mod's id. */
   registerMemory(f: MemoryFactory): () => void;
+  /** Tool mods: one agent tool, named in `provides.tools`. Kept under its name. */
+  registerTool(t: ToolDef): () => void;
+  /** Delivery mods with code: where a finished scheduled run goes. Kept under the mod's id, which is its `via`. */
+  registerDelivery(f: DeliveryFn): () => void;
+  /** Scheduler mods: the factory the server calls once. Kept under the mod's id. */
+  registerScheduler(f: SchedulerFactory): () => void;
   /** Exactly these three, frozen. It grows only by a reviewed edit; never `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. */
   core: { checkMode: typeof checkMode; checkSkills: typeof checkSkills; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
 }
@@ -260,6 +340,8 @@ export interface Provides {
   conditions?: string[];
   /** Card mods: the card kinds. */
   cards?: string[];
+  /** Tool mods: the agent tool names. */
+  tools?: string[];
 }
 
 /** What a kind's `activate` is given. */

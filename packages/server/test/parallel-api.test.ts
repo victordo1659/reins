@@ -190,6 +190,6 @@ describe('parallel routes (M5 T7)', () => {
   it('/api/state keeps its keys', async () => {
     const w = await bootLoop();
     await make(w, folders('a'), ['a']);
-    expect(Object.keys((await w.api('GET', '/api/state')).json).sort()).toEqual(['defaultProvider', 'engines', 'groups', 'providers', 'sessions']);
+    expect(Object.keys((await w.api('GET', '/api/state')).json).sort()).toEqual(['autoApprove', 'defaultProvider', 'engines', 'groups', 'providers', 'sessions']);
   }, T);
 });

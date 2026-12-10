@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "toy-delivery-data",
+  "kind": "delivery",
+  "version": "1.0.0",
+  "label": "Toy file delivery",
+  "description": "Writes each run to a file, for tests.",
+  "order": 50,
+  "via": "file",
+  "path": "{home}/cron/output/{job}/{time}.md"
+}

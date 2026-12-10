@@ -28,7 +28,7 @@ export interface FindCtx {
   check?: { chatLeft?: number; hasCheck: boolean };
   blocks(): Array<{ id: string; label: string; description: string }>;
   /** The loadable Reins tools this chat may use. */
-  specs(): AgentToolSpec[];
+  specs(): Array<AgentToolSpec & { triggers?: string[] }>;
   mcp: { tools(): Seeing; one(serverId: string, signal: AbortSignal): Promise<Seen> };
   /** The ids loaded in this chat. */
   loaded: Set<string>;
@@ -170,7 +170,7 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
   },
   {
     kind: 'tool', label: ['Reins tool', 'Reins tools'],
-    list: (ctx) => ctx.specs().map((s) => ({ name: s.name, line: first(s.description), words: `${s.name} ${s.description}` })),
+    list: (ctx) => ctx.specs().map((s) => ({ name: s.name, line: first(s.description), words: `${s.name} ${s.description}`, ...(s.triggers && { triggers: s.triggers }) })),
     async load(ctx, item) {
       const s = ctx.specs().find((x) => x.name === item.name)!;
       return `${s.description}\n\nInput schema:\n${JSON.stringify(s.schema)}\n\n${callWords(item.id, '{...}')}`;
@@ -180,7 +180,8 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
     async pin(ctx, item) {
       const s = ctx.specs().find((x) => x.name === item.name);
       if (!s) throw gone(item);
-      return { spec: s };
+      const { triggers: _words, ...spec } = s; // the words are for the finder; the model's tool list does not carry them
+      return { spec };
     },
   },
   {

@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "toy-tool",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Toy tools",
+  "description": "Agent tools for tests: echo_a, echo_loose (a trigger word) and echo_site (one card per site).",
+  "main": "index.js",
+  "order": 100,
+  "provides": { "tools": ["echo_a", "echo_loose", "echo_site"] }
+}

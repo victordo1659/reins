@@ -1,7 +1,6 @@
 {
   "named": {
     "body": {
-      "autoApprove": false,
       "createdAt": "number",
       "cwd": "<CWD>",
       "effort": "max",
@@ -17,7 +16,6 @@
   },
   "noEngine": {
     "body": {
-      "autoApprove": false,
       "createdAt": "number",
       "cwd": "<CWD>",
       "effort": "medium",
@@ -38,7 +36,6 @@
   },
   "plain": {
     "body": {
-      "autoApprove": false,
       "createdAt": "number",
       "cwd": "<CWD>",
       "effort": "medium",

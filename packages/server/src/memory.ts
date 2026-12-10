@@ -55,6 +55,8 @@ export interface SessionMemory {
   hostConfig(host: string, cwd: string, o?: { tools?: 'core' | 'all' | 'off' }): Promise<HostConfig | undefined>;
   /** Runs one backend tool that `hostConfig` listed for an engine with no MCP client. The answer is text: a refusal too (memory off, folder not open or not answered, the route time limit). */
   callTool(cwd: string, name: string, input: unknown, signal: AbortSignal): Promise<string>;
+  /** True when the backend tool `name` saves something. */
+  writes(name: string): boolean;
   release(): void;
 }
 export interface MemoryView {
@@ -522,6 +524,8 @@ export function createMemory(o: {
       const get = backend.hostConfig.bind(backend);
       try { return await within(() => (o ? get(host, { cwd }, o) : get(host, { cwd })), ROUTE_MS); } catch { return undefined; }
     },
+
+    writes: (name) => !!backend?.writeTools.includes(name),
 
     async callTool(cwd, name, input, signal) {
       const b = backend;

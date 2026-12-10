@@ -65,7 +65,7 @@ async function setup(o: Opts = {}) {
   };
   const deps: SessionDeps = { store, makeEngine, dir: tmp(), agentTools: STUB((c) => findSkills({ home, cwd: c, sources: [] })) };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-  if (o.auto) store.updateSession('s1', { autoApprove: true });
+  if (o.auto) store.putSetting('autoApprove', true);
   const s = openSession(deps, row, true);
   const rows = () => store.readLog('s1');
   return { s, opens, approvals, sent, rows, release, cwd, home };

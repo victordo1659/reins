@@ -211,7 +211,7 @@ A block has code (`main`) or no code at all (`turn`, see Data blocks). A conditi
 
 - A block: `kinds`, `ops`, `attrs` and `events`. A data block lists exactly one kind and no ops.
 - A condition: `conditions`.
-- A card: `cards`.
+- A card: `cards`. A tool or scheduler mod: `tools` (see Tool mods).
 
 Each list holds at most **50 names**. A name starts with a letter, and holds only letters, digits, `-` and `_`. It is at most 40 characters. A name may not repeat. Any other key in `provides` is refused.
 
@@ -468,3 +468,90 @@ A tool result over 20,000 characters (not Read, which pages itself) is saved in 
 ### Pinned items
 
 Settings > Safety > More has a box, "Always loaded in a new chat", one id per line (`<kind>:<name>`, like `mcp:mcp__ledger__balance` or `skill:invoice-tidy`; at most 20). The setting is `loader.pinned`. It is read when a chat opens and never again in that chat, so the tool list and the start text keep the same bytes and the prompt cache holds. A pinned tool joins the tool list and is called by its name (it still asks, and waits for a starting server). A pinned skill, playbook or block puts its text in the start text. A pin Reins cannot resolve is left out with a note that says to use `reins_find`. A pinned tool taken from the disk cache stays as it was until the chat is reopened.
+
+## Tool mods
+
+A `tool` mod adds agent tools. It is a code mod: `provides.tools` lists the names (the usual name rules), and `activate(api)` calls `api.registerTool(def)` once for each. A tool or scheduler manifest needs a numeric `order`, like a block. A name may not be a loop tool, a built-in agent tool or start with `mcp__`. A user mod with the same id as a bundled one replaces it, but only for the tools the bundled one brought.
+
+```json
+{ "reins": 1, "id": "toy-tool", "kind": "tool", "version": "1.0.0", "label": "Toy tool",
+  "main": "index.js", "order": 100, "provides": { "tools": ["echo_site"] } }
+```
+
+```js
+export default function activate(api) {
+  api.registerTool({
+    spec: { name: 'echo_site', description: 'Echo the site back.',
+      schema: { type: 'object', properties: { site: { type: 'string' } }, additionalProperties: false } },
+    askKey: (input) => input.site,
+    run: async (input, ctx) => `site:${input.site}`,
+  });
+}
+```
+
+- `run` gives text, or `{ text, media }` (put the file with `ctx.putMedia`). A throw becomes "Not done: <tool> failed (<words>)." and costs only that call. `ctx.signal` ends when the user presses Stop.
+- A registered tool runs even while a playbook runs in the chat.
+- Approval: `spec.readOnly` never asks. `quiet(input)` true skips the card for that call (a list, say). With `askKey(input)`, one yes is kept for that key for the rest of the chat: `web_fetch` uses the site, so it asks once per site. Auto-approve (Settings > Safety) and a chat's `--yes` skip the card, as for every agent tool.
+- A registered tool is not in the tool list at open. The agent finds it with `reins_find` and loads it, and `triggers` (the def's, or the manifest's `"triggers": { "<tool>": ["word"] }`) let Reins suggest it from the words of a message. Only the user's pins put a tool in every request (see Pinned items), and each pinned tool costs its description and schema in every request, read from the prompt cache after the first. `web_search` and `web_fetch` together are about 200 tokens.
+- `fetch` is a bundled `tool` mod. It brings `web_search` and `web_fetch`, and `loader.pinned` has both by default. A list you saved before W32 gets the two added once; if you take them out later they stay out.
+
+## Search mods
+
+A `search` mod is data only: one backend for `web_search`. The agent never picks the address, so it is not under the private-address rule below.
+
+```json
+{ "reins": 1, "id": "search-brave", "kind": "search", "version": "1.0.0", "label": "Brave", "order": 10,
+  "url": "https://api.search.brave.com/res/v1/web/search?q={query}&count={count}",
+  "headers": { "X-Subscription-Token": "{key}" }, "keys": [{ "env": "BRAVE_API_KEY" }],
+  "format": "json", "results": { "list": "web.results", "title": "title", "url": "url", "text": "description" } }
+```
+
+- `url` is `https`, or `http` to `localhost` or `127.0.0.1` (your own SearXNG). Only `{query}` and `{count}` are filled in it. `method` is `GET` (default) or `POST`; `body` goes with `POST`. `{key}` goes in a header or body only, and needs `keys`: the value is the key store's `<id>:<NAME>`, else the variable `NAME`. A header or body that looks like a key is refused.
+- `format` is `json` (then `results` gives the dotted paths), `ddg-html` or `rss`.
+- Order of use: backends that have a key, by `order`, then the keyless ones: `search-ddg`, then `search-bing`. The setting `fetch.search` names one mod id to try first. A backend that fails, is limited or gives nothing passes the query to the next. After a DuckDuckGo bot check it is skipped for 10 minutes.
+- Bundled: `search-ddg`, `search-bing`, `search-searxng` (needs your own instance, tried last), `search-brave`, `search-tavily`, `search-exa`. Save a key with `PUT /api/mods/<id>/key` and `{ "key": "...", "env": "BRAVE_API_KEY" }`.
+- A query that holds a saved key is refused before it is sent.
+
+### What `web_fetch` will not open
+
+- Only `http` and `https`. The address is read with WHATWG `URL` first, so `http://2130706433/` is `127.0.0.1`.
+- Loopback, private, link-local, shared (CGNAT), multicast and unspecified addresses, IPv6 unique-local and link-local, and the IPv4-mapped forms of all of them are refused. A name is resolved in the request itself, so the address checked is the address used. Every redirect (at most 5) is checked again. The browser fallback is told the address to use for the page's host.
+- To allow a dev server, add `host` or `host:port` to `fetch.allowHosts`. `fetch.allowPrivate` allows all of them.
+- An address that holds a saved key, plain or percent-encoded, is refused before any request. Query values named like `key`, `token`, `secret`, `password`, `sig`, `auth` or `code` are shown as `***`.
+- Not checked: what the scripts of a page opened in the browser fallback load from other hosts.
+
+## Scheduler and delivery mods
+
+A `scheduler` mod is a code mod. One is in force: an enabled user mod first, then the bundled `scheduler`. `activate(api)` calls `api.registerScheduler(factory)`; the factory gets a host and returns `{ tools, start(), stop(), api }`. Its `tools` join the tool registry like a tool mod's (`provides.tools` lists them, and it needs a numeric `order` too). The server routes `/api/cron` to `api`.
+
+```js
+export default function activate(api) {
+  api.registerScheduler((host) => ({
+    start() { host.every(30000, () => { /* look for due jobs */ }); },
+    stop() {},
+    api: { id: 'toy' },
+  }));
+}
+```
+
+The host has `startChat(job)` (a new chat, answers `{ sessionId }` or `{ error }`), `chatState(id)` (running, idle or waiting, the open question, the last answer text, the cost), `stop(id)`, `note(id, text)`, `dir` (the home), `now()`, `every(ms, fn)`, `setting(key)`, and `mods` and `redact`. A run is a normal chat, so it follows the one auto-approve setting. The bundled `scheduler` is the one that comes with Reins: see "Schedule a job" in the main README.
+
+A `delivery` mod says where the end of a scheduled run goes. A job lists `deliver` entries: `"<id>"` or `"<id>:<target>"`. The id is the text before the first colon, and the target is passed on as written, so one delivery can serve many channels. Two forms:
+
+```json
+{ "reins": 1, "id": "delivery-file", "kind": "delivery", "version": "1.0.0", "label": "To a file", "order": 110,
+  "via": "file", "path": "{home}/cron/output/{job}/{time}.md" }
+```
+
+`via` is `app` (a note in the run's chat, which the app's notifications pick up) or `file` (only `{home}`, `{job}` and `{time}` are filled, no `..`, and the result must stay under `<home>/cron/output`). With code and no `via`, the mod calls `api.registerDelivery(fn)`; its id is the `via` name:
+
+```js
+export default function activate(api) {
+  api.registerDelivery(async (job, run, target, signal) => { /* send run.text to target */ });
+}
+```
+
+- `job` is `{ id, name, schedule, cwd }`. `run` is `{ status, text, costUsd, sessionId, at, endedAt, why, count }`; `text` is the last answer, redacted.
+- Delivery is at most once. Before each send the entry is written to the run's `delivered` list, so a restart never sends it again. Each send is cut at 30 seconds. A delivery that throws or hangs costs only itself and is named in the run's `why`; the next entry still runs.
+- Sends happen when a run ends (`done`, `failed`, `stopped`, `needs-you`) and on a `skipped` or `missed` row. A `skipped`, `missed` or `failed` row is sent once per streak.
+- Bundled: `delivery-app` and `delivery-file`. The default list is the setting `cron.deliver`.

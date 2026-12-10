@@ -1,0 +1,122 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { graceOf, nextAfter, parseSchedule, periodOf, wallText } from './schedule.js';
+
+export type RunStatus = 'running' | 'done' | 'failed' | 'stopped' | 'needs-you' | 'skipped' | 'missed';
+export interface Run { at: number; endedAt?: number; sessionId?: string; status: RunStatus; costUsd?: number; why?: string; count?: number; delivered?: string[] }
+export interface Job {
+  id: string; name: string; schedule: string; prompt?: string; playbook?: string; cwd: string;
+  provider?: string; model?: string; effort?: string; capUsd?: number; deliver: string[];
+  catchUp?: boolean; graceMinutes?: number; repeat?: number; paused: boolean; ended?: boolean;
+  by: 'user' | 'agent'; nextAt: number; lastFire?: string; runs: Run[];
+}
+// What a user or the agent may send; the server adds id, nextAt, runs.
+export type JobInput = Omit<Job, 'id' | 'deliver' | 'paused' | 'nextAt' | 'runs' | 'lastFire' | 'ended'> & { deliver?: string[]; paused?: boolean };
+
+const file = (dir: string): string => join(dir, 'cron', 'jobs.json');
+
+// A file that does not parse is moved aside and said so; never a silent empty list.
+export function readJobs(dir: string, now = Date.now()): { jobs: Job[]; words?: string } {
+  const f = file(dir);
+  if (!existsSync(f)) return { jobs: [] };
+  try {
+    const jobs: unknown = JSON.parse(readFileSync(f, 'utf8'));
+    if (!Array.isArray(jobs)) throw new Error('not a list');
+    return { jobs: jobs as Job[] };
+  } catch (e) {
+    const moved = `${f}.bad-${now}`;
+    renameSync(f, moved);
+    return { jobs: [], words: `The jobs file could not be read (${e instanceof Error ? e.message : String(e)}). It was moved to ${moved}.` };
+  }
+}
+
+export function writeJobs(dir: string, jobs: Job[]): void {
+  const f = file(dir);
+  mkdirSync(join(dir, 'cron'), { recursive: true });
+  const tmp = `${f}.tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(jobs, null, 2));
+  renameSync(tmp, f); // one writer per home, and the rename leaves no half file
+}
+
+const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);
+const DELIVER = /^[\w.-]+(:[^\r\n]{1,200})?$/;
+
+// The shape rules that need no server. The schedule text and the folder are the caller's to check.
+export function checkJob(raw: Record<string, unknown>, o: { has(s: string): boolean; capMax: number }): { job: JobInput } | { error: string } {
+  const no = (why: string) => ({ error: `Not saved: ${why}` });
+  for (const k of Object.keys(raw)) {
+    if (k === 'approve') return no('a job has no approve field. Runs follow Auto-approve.');
+    if (!KEYS.has(k)) return no(`\`${k}\` is not a job field.`);
+  }
+  const text = (k: string): string | undefined => (typeof raw[k] === 'string' ? (raw[k] as string) : undefined);
+  const { name, schedule, prompt, playbook, cwd } = { name: text('name'), schedule: text('schedule'), prompt: text('prompt'), playbook: text('playbook'), cwd: text('cwd') };
+  if (!name || name.length > 80 || /[\r\n]/.test(name)) return no('the name is 1 to 80 characters on one line.');
+  if (!schedule?.trim()) return no('the job needs a schedule.');
+  if (!!prompt?.trim() === !!playbook?.trim()) return no('give a prompt or a playbook, one of them.');
+  if (!cwd || !isAbsolute(cwd)) return no('the folder must be a full path.');
+  const by = raw.by === 'agent' ? 'agent' : 'user';
+  if (by === 'agent') for (const k of ['model', 'effort', 'provider']) if (raw[k] !== undefined) return no(`a job made by the agent cannot set ${k}.`);
+  let capUsd: number | undefined;
+  if (raw.capUsd !== undefined) {
+    if (typeof raw.capUsd !== 'number' || !(raw.capUsd > 0) || !Number.isFinite(raw.capUsd)) return no('the cap must be a number over 0.');
+    capUsd = by === 'agent' && o.capMax > 0 ? Math.min(raw.capUsd, o.capMax) : raw.capUsd;
+  }
+  let deliver: string[] | undefined;
+  if (raw.deliver !== undefined) {
+    if (!Array.isArray(raw.deliver) || !raw.deliver.every((d) => typeof d === 'string' && DELIVER.test(d))) return no('each delivery is `<id>` or `<id>:<target>` on one line.');
+    deliver = raw.deliver as string[];
+  }
+  for (const [k, v] of [['name', name], ['prompt', prompt], ['playbook', playbook], ['folder', cwd], ...(deliver ?? []).map((d) => ['delivery', d])]) {
+    if (v && o.has(v)) return no(`the ${k} holds a saved key.`);
+  }
+  for (const k of ['catchUp', 'paused'] as const) if (raw[k] !== undefined && typeof raw[k] !== 'boolean') return no(`${k} is true or false.`);
+  if (raw.graceMinutes !== undefined && !(typeof raw.graceMinutes === 'number' && raw.graceMinutes >= 0)) return no('graceMinutes is a number, 0 or more.');
+  if (raw.repeat !== undefined && !(Number.isInteger(raw.repeat) && (raw.repeat as number) >= 1)) return no('repeat is a whole number, 1 or more.');
+  const str = (k: string): string | undefined => (typeof raw[k] === 'string' && raw[k] ? (raw[k] as string) : undefined);
+  const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;
+  return { job: Object.fromEntries(Object.entries(job).filter(([, v]) => v !== undefined)) as unknown as JobInput };
+}
+
+export interface Decision {
+  fire: boolean;
+  row?: { status: 'missed'; count: number };
+  nextAt: number;
+  ended: boolean;
+  repeat?: number; // what is left, when the job has a repeat count
+  lastFire?: string; // the slot just fired, as wall-clock text
+}
+
+const MAX_COUNTED = 1000;
+
+// What one tick does with one job (spec D3): grace, catch-up, at most one run, a missed row.
+export function decide(job: Job, now: number): Decision {
+  const keep = { fire: false, nextAt: job.nextAt, ended: false };
+  if (job.paused || job.ended || job.nextAt > now) return keep;
+  const s = parseSchedule(job.schedule, now, true);
+  if ('error' in s) return keep;
+  const one = 'once' in s;
+  const late = now - job.nextAt;
+  const fire = late <= graceOf(job, now) || (job.catchUp ?? !one);
+  const slot = wallText(job.nextAt);
+  // A catch-up (a whole period late) must not be followed seconds later by the old rhythm: every-jobs count from the fire, cron lines skip a slot within half a period.
+  const catchUp = fire && !one && late >= periodOf(s, now);
+  let next = one ? undefined : 'every' in s ? (catchUp ? now + s.every : job.nextAt + Math.ceil((late + 1) / s.every) * s.every) : nextAfter(s, now, fire ? slot : job.lastFire);
+  if (catchUp && next !== undefined && 'cron' in s && next - now < periodOf(s, now) / 2) next = nextAfter(s, next);
+  const out: Decision = { fire, nextAt: next ?? job.nextAt, ended: next === undefined };
+  if (fire) {
+    out.lastFire = slot;
+    if (job.repeat !== undefined) {
+      out.repeat = job.repeat - 1;
+      if (out.repeat <= 0) out.ended = true;
+    }
+    return out;
+  }
+  let count = 1;
+  if ('every' in s) count = Math.min(Math.floor(late / s.every) + 1, MAX_COUNTED);
+  else if ('cron' in s) for (let c = nextAfter(s, job.nextAt, job.lastFire); c !== undefined && c <= now && count < MAX_COUNTED; c = nextAfter(s, c, job.lastFire)) count++;
+  out.row = { status: 'missed', count };
+  return out;
+}
+
+// The last 20 runs stay.
+export const addRun = (job: Job, row: Run): Job => ({ ...job, runs: [...job.runs, row].slice(-20) });

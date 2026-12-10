@@ -264,9 +264,9 @@ describe('the agent tool specs', () => {
     expect(s.description).not.toMatch(/comes? back/);
     expect(JSON.stringify({ description: s.description, schema: s.schema }).length).toBeLessThanOrEqual(1500);
   });
-  it('reins_memory says short always-on rules only; facts go to knowl_store, never both', () => {
+  it('reins_memory says short always-on rules only; facts go to the memory store tool (no backend name, no-memory-name), never both', () => {
     expect(spec('reins_memory').description).toContain('Only short always-on rules and preferences');
-    expect(spec('reins_memory').description).toContain('knowl_store');
+    expect(spec('reins_memory').description).toContain('go to the memory store tool when the chat has one, never both');
   });
   it('the descriptions of the loader are static: no number, no kind list that changes with what is installed', () => {
     for (const n of ['reins_find', 'reins_load', 'reins_call']) expect(spec(n).description, n).not.toMatch(/\d/);

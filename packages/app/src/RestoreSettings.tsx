@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Section, useSaved } from './settings/Section.js';
 import { ApiError, get, put } from './api.js';
+import { isDesktop } from './notify.js';
 
 export type RestoreValues = Record<string, unknown>;
 
@@ -30,7 +31,7 @@ export function msFromSeconds(key: string, text: string): number | undefined {
 }
 
 /** Settings > Safety, from the 7 values of the server. `save` sends one key; the server's words answer a refused value. */
-export function RestoreSettingsView({ values, home, save, saved }: { values: RestoreValues; home: string; save: (key: string, value: unknown) => void; saved?: boolean }): ReactNode {
+export function RestoreSettingsView({ values, home, save, saved, desktop }: { values: RestoreValues; home: string; save: (key: string, value: unknown) => void; saved?: boolean; desktop?: boolean }): ReactNode {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const skip = Array.isArray(values['restore.skip']) ? (values['restore.skip'] as string[]).join('\n') : '';
   const pinned = Array.isArray(values['loader.pinned']) ? (values['loader.pinned'] as string[]).join('\n') : '';
@@ -84,6 +85,12 @@ export function RestoreSettingsView({ values, home, save, saved }: { values: Res
       )}>
       {flag('restore.on', 'Take a restore point before each job')}
       {flag('check.afterJob', 'Run the check after a job that changed files')}
+      {desktop && (
+        <>
+          {flag('desktop.tray', 'Keep Reins running in the tray')}
+          <p className="hint">Starts Reins when you log in and keeps it running when you close the window, so scheduled jobs run on time.</p>
+        </>
+      )}
     </Section>
   );
 }
@@ -106,7 +113,7 @@ export function RestoreSettings({ home }: { home: string }): ReactNode {
   return (
     <>
       {problem && <p className="ferr" role="alert">{problem}</p>}
-      <RestoreSettingsView values={values} home={home} saved={saved} save={(k, v) => void save(k, v)} />
+      <RestoreSettingsView values={values} home={home} saved={saved} save={(k, v) => void save(k, v)} desktop={isDesktop(navigator.userAgent)} />
     </>
   );
 }

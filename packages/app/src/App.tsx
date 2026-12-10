@@ -15,6 +15,7 @@ import { isLoginRow, LOGIN_EVENT } from './LogIn.js';
 import { StartPanel } from './StartPanel.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
 import { MemoryPage } from './MemoryPage.js';
+import { SchedulePage } from './SchedulePage.js';
 import { Settings } from './settings/Settings.js';
 import { SECTIONS } from './settings/index.js';
 import { changesPick } from './JobChanges.js';
@@ -127,9 +128,9 @@ export function App() {
 
     async function connect() {
       try {
-        const r = await get<{ sessions: SessionView[]; defaultProvider?: string; providers?: Provider[] }>('/api/state');
+        const r = await get<{ sessions: SessionView[]; autoApprove?: boolean; defaultProvider?: string; providers?: Provider[] }>('/api/state');
         if (stopped) return;
-        commit(dropSessions(loadSessions(stRef.current, r.sessions), Object.keys(stRef.current.sessions).filter((id) => !r.sessions.some((v) => v.id === id))));
+        commit(dropSessions(loadSessions(stRef.current, r.sessions, r.autoApprove),Object.keys(stRef.current.sessions).filter((id) => !r.sessions.some((v) => v.id === id))));
         setDefaultProvider(r.defaultProvider ?? '');
         setProviders(r.providers ?? []);
         setReady(true);
@@ -180,8 +181,8 @@ export function App() {
   useEffect(() => {
     if (settings || !ready) return;
     void readKinds();
-    get<{ sessions: SessionView[]; defaultProvider?: string; providers?: Provider[] }>('/api/state').then((r) => {
-      commit(loadSessions(stRef.current, r.sessions));
+    get<{ sessions: SessionView[]; autoApprove?: boolean; defaultProvider?: string; providers?: Provider[] }>('/api/state').then((r) => {
+      commit(loadSessions(stRef.current, r.sessions, r.autoApprove));
       setDefaultProvider(r.defaultProvider ?? '');
       setProviders(r.providers ?? []);
     }).catch(() => {});
@@ -478,11 +479,13 @@ export function App() {
         <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => { if (leave()) setDoor(true); }} onError={flash} changes={changed} onChanges={setChanged} onChatChanges={(id) => { if (select(id)) setChanged(changesPick(st.sessions[id]?.rows ?? [])); }}
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
+      ) : side === 'schedule' ? (
+        <SchedulePage folders={[...new Set(openSessions.map((s) => s.cwd))]} providers={providers} onOpen={select} />
       ) : side === 'memory' ? (
         <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? (
         <Chat
-          key={sess.id} sess={sess} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
+          key={sess.id} sess={sess} autoApprove={st.autoApprove === true} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
           onTab={toTab} slot={slot} problems={probSlot} changes={changed} onChanges={setChanged}
           start={(o) => <StartPanel cwd={sess.cwd} sessionId={sess.id} pick={o.pick} />}
           restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}

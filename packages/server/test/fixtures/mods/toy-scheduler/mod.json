@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "toy-scheduler",
+  "kind": "scheduler",
+  "version": "1.0.0",
+  "label": "Toy scheduler",
+  "description": "A scheduler that does nothing, for tests.",
+  "main": "index.js",
+  "order": 100,
+  "provides": { "tools": ["toy_cron"] }
+}

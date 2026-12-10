@@ -7,7 +7,7 @@ import { fileState } from '../src/NodeWindow.js';
 
 let seq = 0;
 const row = (type: string, data: Record<string, unknown> = {}, runId: string | undefined = 'r1'): LogRow => ({ sessionId: 's', seq: ++seq, ts: seq * 1000, ...(runId ? { runId } : {}), type, data });
-const sess = (rows: LogRow[]): Sess => ({ id: 's', cwd: '/w', autoApprove: false, status: 'running', rows, lastSeq: seq, lastTs: seq * 1000, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [] });
+const sess = (rows: LogRow[]): Sess => ({ id: 's', cwd: '/w', status: 'running', rows, lastSeq: seq, lastTs: seq * 1000, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [] });
 const edit = (file: string, added: number, removed: number, more: Record<string, unknown> = {}) => row('agent_edit', { agent: 'main', file, kind: 'edit', added, removed, ...more });
 
 describe('nodeLive', () => {

@@ -1,4 +1,4 @@
-// Copies what the app runs into stage/: the built server, the UI, and the three runtime deps (same set as packages/server/pack.mjs).
+// Copies what the app runs into stage/: the built server, the UI, and the runtime deps (same set as packages/server/pack.mjs).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,14 +17,16 @@ cp('packages/app/dist', 'app');
 cp('packages/core/dist', 'node_modules/@reins/core/dist');
 cp('packages/core/package.json', 'node_modules/@reins/core/package.json');
 for (const d of ['picomatch', 'yaml']) cp(`node_modules/${d}`, `node_modules/${d}`);
-// the memory backend: a clean install of the pinned Knowl plus libsql's platform package, so the app carries no dev tree
-const pin = JSON.parse(fs.readFileSync(`${root}packages/server/package.json`, 'utf8')).dependencies['@dat999zx/knowl'];
+// the memory backend and the web readers: a clean install of the pinned Knowl plus libsql's platform package, and of the three web deps, so the app carries no dev tree
+const deps = JSON.parse(fs.readFileSync(`${root}packages/server/package.json`, 'utf8')).dependencies;
+const pin = deps['@dat999zx/knowl'];
+const web = ['@mozilla/readability', 'linkedom', 'unpdf'].map((d) => `${d}@${deps[d]}`); // the page and PDF readers, with their own deps
 const libsqlOpt = JSON.parse(fs.readFileSync(`${root}node_modules/libsql/package.json`, 'utf8')).optionalDependencies;
 const plat = Object.keys(libsqlOpt).find((n) => n.startsWith(`@libsql/${process.platform}-${process.arch}`));
 if (!plat) { console.error(`no libsql package for ${process.platform}-${process.arch}`); process.exit(1); }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-stage-'));
-const npm = spawnSync('npm', ['install', '--omit=optional', '--no-audit', '--no-fund', '--prefix', tmp, `@dat999zx/knowl@${pin}`, `${plat}@${libsqlOpt[plat]}`], { stdio: 'inherit', shell: true });
-if (npm.status !== 0) { console.error('npm install of the memory backend failed'); process.exit(1); }
+const npm = spawnSync('npm', ['install', '--omit=optional', '--no-audit', '--no-fund', '--prefix', tmp, `@dat999zx/knowl@${pin}`, `${plat}@${libsqlOpt[plat]}`, ...web], { stdio: 'inherit', shell: true });
+if (npm.status !== 0) { console.error('npm install of the memory backend and web readers failed'); process.exit(1); }
 fs.cpSync(`${tmp}/node_modules`, `${to}/node_modules`, { recursive: true });
 fs.rmSync(tmp, { recursive: true, force: true });
 cp('packages/server/THIRD-PARTY-NOTICES.md', 'THIRD-PARTY-NOTICES.md');

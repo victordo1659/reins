@@ -19,7 +19,7 @@ const files = [
   { path: 'c.js', add: 0, del: 4, was: 'removed' as const },
 ];
 const sess = (rows: object[] = []) => ({
-  id: 's1', cwd: 'D:\\p', autoApprove: false, status: 'idle', rows, lastSeq: 0, lastTs: 0, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [],
+  id: 's1', cwd: 'D:\\p', status: 'idle', rows, lastSeq: 0, lastTs: 0, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [],
 }) as any;
 const chat = (s: any, extra: object = {}) => renderToStaticMarkup(createElement(Chat, {
   sess: s, providers: [], takeRefill: (i: string) => i, tab: 'chat', onTab: () => {}, onRename: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,

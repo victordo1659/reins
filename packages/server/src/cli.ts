@@ -86,7 +86,13 @@ export async function main(argv: string[], io: Io, commandsDir = fileURLToPath(n
 const isEntry = (): boolean => {
   try { return !!process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return false; }
 };
+/** `reins cron list | head -1`: the reader closed the pipe. Every command writes through io.stdout, so one handler covers them all. */
+export function ignoreEpipe(out: NodeJS.WritableStream): void {
+  out.on('error', (e: NodeJS.ErrnoException) => { if (e.code !== 'EPIPE') throw e; });
+}
+
 if (isEntry()) {
+  ignoreEpipe(process.stdout);
   main(process.argv.slice(2), { stdout: process.stdout, stderr: process.stderr, stdin: process.stdin, env: process.env, fetch: globalThis.fetch, tty: process.stdin.isTTY === true }).then(
     (code) => { process.exitCode = code; },
     (e) => { process.stderr.write(`reins: ${e?.message ?? e}\n`); process.exitCode = 1; }

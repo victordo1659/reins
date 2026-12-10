@@ -18,7 +18,7 @@ const providers = [
   { id: 'gamma', label: 'Gamma', defaultModel: 'g1', defaultEffort: '', efforts: [], models: [{ id: 'g1', label: 'G One' }] },
 ];
 const sess = (more: object = {}) => ({
-  id: 's1', cwd: 'D:\\p', autoApprove: false, status: 'idle', rows: [], lastSeq: 0, lastTs: 0, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [],
+  id: 's1', cwd: 'D:\\p', status: 'idle', rows: [], lastSeq: 0, lastTs: 0, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [],
   engine: 'alpha', model: 'a1', effort: 'low', installed: ['alpha', 'beta'], ...more,
 }) as any;
 const render = (s: any, extra: object = {}) => renderToStaticMarkup(createElement(Chat, {

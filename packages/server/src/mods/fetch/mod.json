@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "fetch",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Web",
+  "description": "Search the web and read pages: the agent tools web_search and web_fetch",
+  "main": "index.js",
+  "order": 100,
+  "provides": { "tools": ["web_search", "web_fetch"] }
+}

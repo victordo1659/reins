@@ -36,7 +36,7 @@ function setup(mode: Mode, script: TestTurn[] = [], o: { consent?: boolean } = {
     ...(o.consent ? { consent: () => (granted ? undefined : { ...CONSENT, grant: () => { granted = true; return true; } }) } : {}),
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-  if (mode === 'auto') store.updateSession('s1', { autoApprove: true });
+  if (mode === 'auto') store.putSetting('autoApprove', true);
   const s = openSession(deps, row, true);
   const log = () => store.readLog('s1');
   const rows = (type: string) => log().filter((r) => r.type === type);

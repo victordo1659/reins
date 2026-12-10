@@ -996,6 +996,13 @@ function keyed(env: ModEnv, id: string): { auth: { style: string; keyEnv: string
   if (!auth || (auth.style !== 'bearer' && auth.style !== 'header')) return fail(409, `${id$(id)} does not use a key.`);
   return { auth: { style: auth.style, keyEnv: Array.isArray(auth.keyEnv) ? auth.keyEnv.filter((n): n is string => typeof n === 'string') : [] } };
 }
+/** The key variable names of the search mod `id` (on or off), or undefined when it is not one. */
+function searchKeys(env: ModEnv, id: string): string[] | undefined {
+  const mod = env.mods.mods.find((m) => m.id === id && m.kind === 'search');
+  if (!mod) return undefined;
+  const keys = isObj(mod.manifest) && Array.isArray(mod.manifest.keys) ? mod.manifest.keys : [];
+  return keys.flatMap((k) => (isObj(k) && typeof k.env === 'string' ? [k.env] : []));
+}
 const stateOf = (env: ModEnv, id: string, a: { auth: { style: string; keyEnv: string[] } }): KeyStatus => keyStatus({ id, auth: a.auth }, readSecrets(env.home), env.env);
 
 /** Stores the key in the secrets file (spec 8.1). The answer is the key's STATE; the value is never sent back, not even in part. */
@@ -1007,6 +1014,17 @@ export function putKey(env: ModEnv, id: unknown, b: Record<string, unknown>): Pr
   if (key.trim().length < MIN_SECRET) return Promise.resolve(fail(400, SHORT_KEY));
   if (key.length > MAX_KEY) return Promise.resolve(fail(400, `The key is longer than ${MAX_KEY} characters.`));
   return serial(env.home, async () => {
+    const names = searchKeys(env, id);
+    if (names) { // a search mod keeps each key as `<id>:<NAME>`, the way an MCP server does; `env` says which
+      const name = b.env ?? names[0];
+      if (typeof name !== 'string' || !names.includes(name)) return fail(400, `\`env\` must be one of: ${names.join(', ')}.`);
+      try {
+        setKey(env.home, `${id}:${name}`, key);
+      } catch {
+        return fail(500, 'The key could not be saved.');
+      }
+      return { status: 200, body: { ok: true, keyStatus: { state: 'set' } } };
+    }
     const a = keyed(env, id);
     if (!('auth' in a)) return a;
     try {
@@ -1068,6 +1086,15 @@ export function loginFinish(env: ModEnv, id: unknown, b: Record<string, unknown>
 export function deleteKey(env: ModEnv, id: unknown): Promise<Reply> {
   if (!isModId(id)) return Promise.resolve(fail(400, BAD_ID));
   return serial(env.home, async () => {
+    const names = searchKeys(env, id);
+    if (names) {
+      try {
+        for (const n of names) clearKey(env.home, `${id}:${n}`);
+      } catch {
+        return fail(500, 'The key could not be cleared.');
+      }
+      return { status: 200, body: { ok: true, keyStatus: { state: 'missing' } } };
+    }
     const a = keyed(env, id);
     try {
       clearKey(env.home, id); // also for a mod that is gone: its key stayed in the file

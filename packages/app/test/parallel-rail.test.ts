@@ -7,7 +7,7 @@ import type { ParallelView } from '../src/parallel.js';
 import type { Sess, State } from '../src/state.js';
 
 const sess = (id: string, o: Partial<Sess> = {}): Sess => ({
-  id, cwd: '/w', autoApprove: false, status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0,
+  id, cwd: '/w', status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0,
   open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [], explicitTitle: `title-${id}`, ...o,
 });
 const state: State = { sessions: {

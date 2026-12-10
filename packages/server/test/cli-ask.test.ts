@@ -271,7 +271,7 @@ describe('reins ask --engine --model --effort --auto and --', () => {
     const r = reins(['ask', '--auto', 'change upload'], f);
     expect(await r.done).toBe(0);
     expect(spy.created()).toMatchObject({ autoApprove: true });
-    expect(r.said.err.split('--auto: every tool runs without asking, in this folder and outside it.').length).toBe(2);
+    expect(r.said.err.split('--auto: auto-approve is now on for every chat until you turn it off.').length).toBe(2);
     expect(r.said.out).not.toContain('[y / n');
     expect(toolResults(f)).toEqual([{ error: false, text: expect.stringContaining('asked') }]);
     // without --auto the chat is not auto-approve

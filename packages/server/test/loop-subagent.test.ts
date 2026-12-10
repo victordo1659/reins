@@ -371,7 +371,7 @@ describe.each(WIRES)('a stop card during the parent\'s shell (%s)', (wire) => {
 
   it2('6, 7: while a long command runs, the stop card kills its whole tree, pauses the run with stop, and the next turn is paired (strictPairs), here and after a reload', async () => {
     const x = await boot(wire);
-    x.store.updateSession('s1', { autoApprove: true });
+    x.store.putSetting('autoApprove', true);
     const pids = path.join(x.cwd, 'pids.txt');
     const a = x.put('a.txt', 'A-BODY');
     const c = x.put('c.txt', 'C-BODY');

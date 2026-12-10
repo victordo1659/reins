@@ -1163,6 +1163,13 @@
    "enforced": true
   },
   {
+   "name": "skills",
+   "place": "attr",
+   "arg": "skills",
+   "argRequired": true,
+   "enforced": true
+  },
+  {
    "name": "read-only",
    "place": "attr",
    "argRequired": false,
@@ -1214,6 +1221,12 @@
      "label": "Mode",
      "input": "mode",
      "unset": "write"
+    },
+    {
+     "key": "skills",
+     "label": "Skills",
+     "input": "text",
+     "ph": "skill names, separated by commas"
     }
    ],
    "line": [

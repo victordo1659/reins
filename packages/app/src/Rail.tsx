@@ -8,6 +8,9 @@ const ago = (ts: number) => {
   return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
 };
 
+/** A chat a scheduled job made (its title starts `Scheduled: `): the Chats list folds these into one closed group per folder. */
+export const isScheduled = (s: Sess): boolean => title(s).startsWith('Scheduled: ');
+
 function RenameForm({ s, onRename, onDone }: { s: Sess; onRename: (t: string) => void; onDone: () => void }) {
   const [draft, setDraft] = useState(title(s));
   return (
@@ -49,7 +52,8 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
       {groups.map((g) => (
         <section key={g.cwd} className="group">
           <header title={g.cwd}><span>{g.name}</span><button className="plus" aria-label={`New chat in ${g.name}`} onClick={() => onPlus(g.cwd)}>+</button></header>
-          <ul>{g.sessions.map(item)}</ul>
+          <ul>{g.sessions.filter((s) => !isScheduled(s)).map(item)}</ul>
+          {g.sessions.some(isScheduled) && <details className="sched"><summary>Scheduled ({g.sessions.filter(isScheduled).length})</summary><ul>{g.sessions.filter(isScheduled).map(item)}</ul></details>}
         </section>
       ))}
 

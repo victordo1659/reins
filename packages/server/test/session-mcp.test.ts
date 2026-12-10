@@ -99,7 +99,7 @@ async function setup(o: Opts = {}) {
     toolWords: (_p, tool) => ({ text: `Run ${tool}`, more: 0 }),
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-  if (o.auto) store.updateSession('s1', { autoApprove: true });
+  if (o.auto) store.putSetting('autoApprove', true);
   const s = openSession(deps, row, true);
   const rows = () => store.readLog('s1');
   const notes = () => rows().filter((r) => r.type === 'note').map((r) => (r.data as { text: string }).text);

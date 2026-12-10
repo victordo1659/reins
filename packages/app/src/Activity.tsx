@@ -1,13 +1,14 @@
 import { Icon, type IconName } from './icons.js';
 import type { Theme } from './theme.js';
 
-export type Side = 'sessions' | 'playbooks' | 'agents' | 'memory';
+export type Side = 'sessions' | 'playbooks' | 'agents' | 'memory' | 'schedule';
 
 const VIEWS: Array<{ side: Side; label: string; icon: IconName }> = [
   { side: 'sessions', label: 'Chats', icon: 'chat' },
   { side: 'playbooks', label: 'Playbooks', icon: 'book' },
   { side: 'agents', label: 'Agents', icon: 'agents' },
   { side: 'memory', label: 'Memory', icon: 'mem' },
+  { side: 'schedule', label: 'Schedule', icon: 'cycle' },   // icons.tsx is not this task's file: the repeat arrow stands in for a clock
 ];
 
 // ponytail: layout only, inline, because app.css is nobody's file this wave; move both into app.css when it is open.

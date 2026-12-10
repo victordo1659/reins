@@ -8,7 +8,7 @@ import type { Sess, State } from '../src/state.js';
 import type { LogRow } from '@reins/server/store.js';
 
 const sess = (id: string, o: Partial<Sess> = {}): Sess => ({
-  id, cwd: '/w', autoApprove: false, status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0,
+  id, cwd: '/w', status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0,
   open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [], explicitTitle: `title-${id}`, ...o,
 });
 const props = { item: (s: Sess) => createElement('li', { key: s.id }, s.explicitTitle), onStopAll: () => {}, onResumeAll: () => {}, onCap: () => {}, onMerge: () => {}, onClean: () => {} };

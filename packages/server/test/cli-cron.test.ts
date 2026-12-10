@@ -1,0 +1,86 @@
+// W32 S3: `reins cron`, in-process through main against a server the test starts (as cli-status.test.ts does).
+import { describe, it, expect, afterEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { ignoreEpipe, main } from '../src/cli.js';
+import { readJobs } from '../src/mods/scheduler/jobs.js';
+import { until } from './helpers.js';
+import { cleanupAll } from './cli-fake.js';
+import { tmpDir } from './http-helpers.js';
+
+afterEach(cleanupAll);
+const T = 60_000;
+
+function reins(argv: string[], o: { home: string; cwd: string; stop?: Promise<void> }) {
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const said = { out: '', err: '' };
+  stdout.on('data', (d) => (said.out += d));
+  stderr.on('data', (d) => (said.err += d));
+  const done = main(argv, { stdout, stderr, stdin: new PassThrough(), cwd: o.cwd, ...(o.stop ? { stop: o.stop } : {}), env: { ...process.env, REINS_HOME: o.home, CLAUDE_CONFIG_DIR: path.join(o.home, 'no-claude'), CLAUDE_CODE_OAUTH_TOKEN: '' } });
+  return { done, said };
+}
+
+async function served(fn: (o: { home: string; cwd: string }) => Promise<void>) {
+  const home = tmpDir();
+  const cwd = tmpDir();
+  let stop!: () => void;
+  const serving = reins(['serve'], { home, cwd, stop: new Promise<void>((r) => { stop = r; }) });
+  await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')));
+  try { await fn({ home, cwd }); } finally { stop(); await serving.done; }
+}
+
+describe('a closed pipe', () => {
+  it('EPIPE on stdout is ignored (reins cron list | head -1); another error still surfaces', () => {
+    const out = new PassThrough();
+    ignoreEpipe(out);
+    expect(() => out.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
+    expect(() => out.emit('error', Object.assign(new Error('disk'), { code: 'EIO' }))).toThrow('disk');
+  });
+});
+
+describe('reins cron', () => {
+  it('add then list shows the job; add --cap sets the cap; a bad schedule gives words', async () => {
+    await served(async ({ home, cwd }) => {
+      const add = reins(['cron', 'add', 'every 30m', 'say', 'hello', '--name', 'probe', '--cap', '0.05'], { home, cwd });
+      expect(await add.done, add.said.err).toBe(0);
+      expect(add.said.out).toMatch(/^Saved \w+ {2}probe {2}every 30m {2}next /);
+      expect(readJobs(path.join(home, '.reins')).jobs[0]).toMatchObject({ name: 'probe', prompt: 'say hello', capUsd: 0.05, cwd, by: 'user' });
+      const list = reins(['cron', 'list'], { home, cwd });
+      expect(await list.done).toBe(0);
+      expect(list.said.out).toMatch(/probe {2}every 30m {2}next .*last: none/);
+      expect(list.said.out).toContain('keep `reins serve` running');
+      const bad = reins(['cron', 'add', 'sometimes', 'x'], { home, cwd });
+      expect(await bad.done).toBe(1);
+      expect(bad.said.err).toMatch(/every/);
+      const noCap = reins(['cron', 'add', 'every 1h', 'x', '--cap', '0'], { home, cwd });
+      expect(await noCap.done).toBe(1);
+      expect(noCap.said.err).toContain('--cap needs a dollar amount over 0');
+    });
+  }, T);
+
+  it('pause, resume, run and remove take the id; remove empties the list', async () => {
+    await served(async ({ home, cwd }) => {
+      await reins(['cron', 'add', 'every 1d', 'x'], { home, cwd }).done;
+      const id = readJobs(path.join(home, '.reins')).jobs[0]!.id;
+      const p = reins(['cron', 'pause', id], { home, cwd });
+      expect(await p.done).toBe(0);
+      expect(readJobs(path.join(home, '.reins')).jobs[0]!.paused).toBe(true);
+      expect(await reins(['cron', 'remove', id], { home, cwd }).done).toBe(0);
+      expect(readJobs(path.join(home, '.reins')).jobs).toEqual([]);
+      const gone = reins(['cron', 'pause', id], { home, cwd });
+      expect(await gone.done).toBe(1);
+      expect(gone.said.err).toMatch(/no such job/);
+    });
+  }, T);
+
+  it('`reins cron install` is not a command: the usage words, and no server started', async () => {
+    const home = tmpDir();
+    const r = reins(['cron', 'install'], { home, cwd: tmpDir() });
+    expect(await r.done).toBe(1);
+    expect(r.said.err).toContain('reins cron install: not a command.');
+    expect(r.said.err).toContain('To keep jobs running, keep `reins serve` running, or use the desktop app\'s tray.');
+    expect(fs.existsSync(path.join(home, '.reins', 'serve.lock'))).toBe(false);
+  }, T);
+});

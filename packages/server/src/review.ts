@@ -1,9 +1,8 @@
 // W31 T6: the background review of a chat (after Hermes's background_review): what is due, the chat as text, and the words the review agent gets. No session code here.
 import type { LogRow } from './store.js';
 
-/** The only Reins tools a review may call; the Knowl ones join when Knowl is on and a memory review is due. Anything else is refused. */
+/** The only Reins tools a review may call; the memory backend's chat tools join when it has some and a memory review is due. Anything else is refused. */
 export const REVIEW_TOOLS: ReadonlySet<string> = new Set(['reins_find', 'reins_load', 'reins_skill']);
-export const KNOWL_TOOLS: ReadonlySet<string> = new Set(['knowl_query', 'knowl_store', 'knowl_update']);
 /** User turns since the last review that make a memory review due (Hermes: memory.nudge_interval). The tool-call bar is the `reviewEvery` setting. */
 export const REVIEW_TURNS = 10;
 /** The newest part of the chat the review reads (about 6k tokens). */
@@ -15,12 +14,12 @@ const data = (r: LogRow) => (r.data && typeof r.data === 'object' ? r.data as Re
 const mine = (r: LogRow) => data(r).step === undefined;
 const engineRow = (r: LogRow, type: string) => r.type === 'engine' && mine(r) && data(r).type === type;
 
-/** The skill part is due by calls (or by the hard signal); the memory part by user turns, only when Knowl is on. Rows: the chat's log since the last review. */
-export function dueOf(rows: LogRow[], o: { every: number; knowl: boolean; hard: boolean }): { skill: boolean; memory: boolean } | undefined {
+/** The skill part is due by calls (or by the hard signal); the memory part by user turns, only when memory has tools. Rows: the chat's log since the last review. */
+export function dueOf(rows: LogRow[], o: { every: number; memoryOn: boolean; hard: boolean }): { skill: boolean; memory: boolean } | undefined {
   const calls = rows.filter((r) => engineRow(r, 'tool_call')).length;
   const turns = rows.filter((r) => r.type === 'message' && data(r).role === 'user' && !data(r).fromCards && !data(r).by).length;
   const skill = calls >= o.every || o.hard;
-  const memory = o.knowl && turns >= REVIEW_TURNS;
+  const memory = o.memoryOn && turns >= REVIEW_TURNS;
   return skill || memory ? { skill, memory } : undefined;
 }
 
@@ -64,15 +63,15 @@ A large job with several distinct steps that will be done again the same way, an
 Load a skill with reins_load before you patch it. old_text must be one exact part of the file.
 You may change only Reins home skills. reins_skill refuses any other. A skill from a project or another app you may only describe in your answer.`;
 
-const MEMORY = `MEMORY (Knowl)
-Check with knowl_query first. Then store 1 to 3 lasting findings with knowl_store, or knowl_update when memory already holds that subject: a user preference, a quirk or trap of this project and how it was diagnosed. Only facts a fresh session could not guess.`;
+const MEMORY = `MEMORY
+Check memory first with its search tool. Then store 1 to 3 lasting findings with its store tool, or its update tool when memory already holds that subject: a user preference, a quirk or trap of this project and how it was diagnosed. Only facts a fresh session could not guess.`;
 
 const NOT_THESE = `Do not save: a one-off fact or step of this task, what a command printed, finished work, a guess the chat never proved, thanks or filler, or any secret or key. Not a setup failure the user can fix (a missing program, an unset key); save the fix instead, if one was found. Not a claim that a tool does not work. Not an error that went away on a retry; the retry is the lesson. Not attempts that never worked: if no working way was found, save nothing. Facts about one project go to memory, not to a skill.`;
 
 /** The review agent's prompt. `canSave` false: no save is allowed, so changes are written as text. */
-export function reviewPrompt(o: { skill: boolean; memory: boolean; canSave: boolean; chat: string }): string {
+export function reviewPrompt(o: { skill: boolean; memory: boolean; memTools?: string[]; canSave: boolean; chat: string }): string {
   const parts = [
-    'You are a background reviewer. The chat below just ended a turn. Nobody is waiting for you and you cannot ask the user anything, so never ask. Your tools are only reins_find, reins_load, reins_skill' + (o.memory ? ' and the Knowl tools' : '') + '. You have no file or shell tools.',
+    'You are a background reviewer. The chat below just ended a turn. Nobody is waiting for you and you cannot ask the user anything, so never ask. Your tools are only reins_find, reins_load, reins_skill' + (o.memory ? ` and the memory tools${o.memTools?.length ? ` (${o.memTools.join(', ')})` : ''}` : '') + '. You have no file or shell tools.',
     o.skill ? SKILLS : '',
     o.memory ? MEMORY : '',
     NOT_THESE,

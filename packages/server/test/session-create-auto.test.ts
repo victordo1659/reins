@@ -12,7 +12,7 @@ const SHELL = { name: shellToolName(process.platform), input: { command: "node -
 it('a chat created with autoApprove true runs a shell command with no question', async () => {
   const w = await bootLoop([{ tools: [SHELL] }]);
   const id = await w.session({ autoApprove: true });
-  expect(w.store.getSession(id)!.autoApprove).toBe(true);
+  expect(w.store.getSetting('autoApprove')).toBe(true);   // one setting for every chat
   await w.say(id, 'run it');
   await w.settled(id, 1);
   expect(fs.existsSync(path.join(w.cwd, 'ran.txt'))).toBe(true);

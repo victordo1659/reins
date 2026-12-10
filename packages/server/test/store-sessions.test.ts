@@ -13,16 +13,15 @@ describe('sessions and the session log (3b.3)', () => {
   it('sessions round trip: create, get, list oldest first, update', () => {
     const s = openStore(':memory:');
     const a = s.createSession({ id: 'a', cwd: 'C:\\p', engine: 'claude-sub', model: 'm', effort: 'high', title: 'first' });
-    expect(a).toEqual({ id: 'a', cwd: 'C:\\p', engine: 'claude-sub', model: 'm', effort: 'high', title: 'first', autoApprove: false, createdAt: expect.any(Number), updatedAt: expect.any(Number) });
+    expect(a).toEqual({ id: 'a', cwd: 'C:\\p', engine: 'claude-sub', model: 'm', effort: 'high', title: 'first', createdAt: expect.any(Number), updatedAt: expect.any(Number) });
     s.createSession({ id: 'b', cwd: 'C:\\q', engine: 'claude-sub' });
-    expect(s.getSession('b')).toEqual(expect.objectContaining({ id: 'b', autoApprove: false }));
+    expect(s.getSession('b')).toEqual(expect.objectContaining({ id: 'b' }));
     expect(s.getSession('b')).not.toHaveProperty('model');
     expect(s.getSession('zzz')).toBeUndefined();
     expect(s.listSessions().map((x) => x.id)).toEqual(['a', 'b']);
-    s.updateSession('a', { autoApprove: true, title: 'renamed', engineSessionId: 'eng-1' });
-    expect(s.getSession('a')).toEqual(expect.objectContaining({ autoApprove: true, title: 'renamed', engineSessionId: 'eng-1' }));
-    s.updateSession('a', { autoApprove: false });
-    expect(s.getSession('a')).toEqual(expect.objectContaining({ autoApprove: false, title: 'renamed', engineSessionId: 'eng-1' }));
+    s.updateSession('a', { title: 'renamed', engineSessionId: 'eng-1' });
+    expect(s.getSession('a')).toEqual(expect.objectContaining({ title: 'renamed', engineSessionId: 'eng-1' }));
+    expect(s.getSession('a')).not.toHaveProperty('autoApprove');
     s.close();
   });
 

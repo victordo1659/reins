@@ -5,6 +5,7 @@ import type { JobQueue } from './job-queue.js';
 import { doingWords } from './parallel-wave.js';
 import type { Wave } from './parallel-wave.js';
 import type { SessionDeps } from './session.js';
+import { readSetting } from './settings.js';
 import type { LogRow, ParallelRow, Store } from './store.js';
 
 /** The rail's own sum (app/src/state.ts): turn_ended costs; a turn without a number, or an unknown cost, makes the total "at least". */
@@ -49,7 +50,7 @@ export function parallelSeam(store: Store, queue?: JobQueue, wave?: Wave): NonNu
         const name = run.tasks.find((t) => t.sessionId === id)?.name ?? id;
         const w = wave?.forTask(run, name, signal) ?? {};
         return queue.add({
-          name, signal, auto: () => run.approve === 'fence' || !!store.getSession(id)?.autoApprove,
+          name, signal, auto: () => run.approve === 'fence' || readSetting(store, 'autoApprove'),
           ...(w.files ? { files: w.files } : {}), ...(w.ready ? { ready: w.ready } : {}),
           work: async () => { slot?.(w.before ? doingWords(run.job!, name) : undefined); if (w.before) await w.before(); return work(); },
         });

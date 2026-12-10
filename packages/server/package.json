@@ -12,8 +12,11 @@
     "THIRD-PARTY-NOTICES.md"
   ],
   "bundleDependencies": [
+    "@mozilla/readability",
     "@reins/core",
+    "linkedom",
     "picomatch",
+    "unpdf",
     "yaml"
   ],
   "type": "module",
@@ -30,8 +33,11 @@
   },
   "dependencies": {
     "@dat999zx/knowl": "5.28.1",
+    "@mozilla/readability": "0.6.0",
     "@reins/core": "0.1.0",
+    "linkedom": "0.18.15",
     "picomatch": "^4.0.2",
+    "unpdf": "2.2.3",
     "yaml": "^2.7.0"
   }
 }

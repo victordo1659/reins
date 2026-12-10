@@ -1,0 +1,146 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { SchedulerHost } from '../../scheduler-host.js';
+import type { JobBook } from './api.js';
+import { deliver } from './deliver.js';
+import { addRun, decide, type Job, type Run } from './jobs.js';
+
+const CLOSED = 'Reins closed during the run';
+const live = (r: Run | undefined): r is Run => r?.status === 'running' || r?.status === 'needs-you';
+const day = (t: number) => new Date(t).toDateString();
+
+/** The daily sweep's part: files under <home>/cron/output/<job>/ older than `days` go. */
+export function pruneOutput(dir: string, now: number, days = 14): void {
+  const out = path.join(dir, 'cron', 'output');
+  for (const job of fs.existsSync(out) ? fs.readdirSync(out) : []) {
+    const d = path.join(out, job);
+    try { for (const f of fs.readdirSync(d)) if (now - fs.statSync(path.join(d, f)).mtimeMs > days * 24 * 60 * 60 * 1000) fs.rmSync(path.join(d, f), { force: true }); } catch { /* not a folder, or in use */ }
+  }
+}
+
+/** What one tick does (spec D3): watch the runs that go, then fire what is due. One tick at a time. */
+export function createRunner(host: SchedulerHost, book: JobBook) {
+  const clock = new Map<string, { at: number; waited: number }>(); // per chat, for cron.maxMinutes: time waiting on the user is not counted
+  let busy: Promise<void> | undefined;
+
+  const limit = (key: string): number => { const v = host.setting(key); return typeof v === 'number' && v > 0 ? v : 0; }; // 0 = none
+  // Changes one job as the file has it now: the page or a tool may have written since this tick began.
+  const patch = (id: string, fn: (j: Job) => Job): Job | undefined => {
+    const all = book.read();
+    const i = all.findIndex((j) => j.id === id);
+    if (i < 0) return undefined;
+    const out = fn(all[i]!);
+    all[i] = out;
+    book.write(all);
+    return out;
+  };
+  const patchRun = (id: string, at: number, change: Partial<Run>) => patch(id, (j) => ({ ...j, runs: j.runs.map((r) => (r.at === at ? { ...r, ...change } : r)) }));
+  const send = (job: Job, run: Run) => { void deliver(job, run, host, { mods: host.mods, redact: host.redact }).catch(() => undefined); }; // a delivery costs only itself
+  const end = (job: Job, run: Run, change: Partial<Run>) => {
+    const row = { ...run, ...change, endedAt: host.now() };
+    const j = patchRun(job.id, run.at, { ...change, endedAt: row.endedAt });
+    if (j) send(j, row);
+  };
+  // A row for a run that never got a chat (a skip, a miss, a failure before the start).
+  const book1 = (job: Job, move: Partial<Job>, row: Run) => {
+    const j = patch(job.id, (x) => addRun({ ...x, ...move }, row));
+    if (j) send(j, row);
+  };
+
+  function watch(): void {
+    const now = host.now();
+    const maxMs = limit('cron.maxMinutes') * 60_000;
+    for (const job of book.read()) for (const run of job.runs) {
+      const sid = run.sessionId;
+      if (!live(run) || !sid) continue; // no chat id yet: the start is still going
+      const st = host.chatState(sid);
+      if (!st) { end(job, run, { status: 'failed', why: 'The chat is gone.' }); continue; }
+      const t = clock.get(sid) ?? { at: run.at, waited: 0 };
+      if (st.status === 'waiting') t.waited += now - t.at;
+      t.at = now;
+      clock.set(sid, t);
+      if (st.status === 'idle') {
+        end(job, run, st.failed ? { status: 'failed', why: 'The model stopped with an error.', costUsd: st.costUsd } : { status: 'done', costUsd: st.costUsd });
+        clock.delete(sid);
+        continue;
+      }
+      if (st.status === 'waiting' && st.question && (st.question.kind === 'usd' || st.question.kind === 'budget')) {
+        host.stop(sid);
+        end(job, run, { status: 'stopped', why: `hit its limit (${st.question.line})`, costUsd: st.costUsd });
+        continue;
+      }
+      if (maxMs > 0 && now - run.at - t.waited > maxMs) {
+        host.stop(sid);
+        end(job, run, { status: 'stopped', why: `ran over ${limit('cron.maxMinutes')} minutes`, costUsd: st.costUsd });
+        continue;
+      }
+      if (st.status === 'waiting' && run.status !== 'needs-you') {
+        const j = patchRun(job.id, run.at, { status: 'needs-you', why: st.question?.line });
+        if (j) send(j, { ...run, status: 'needs-you', why: st.question?.line });
+      } else if (st.status === 'running' && run.status === 'needs-you') patchRun(job.id, run.at, { status: 'running', why: undefined });
+    }
+  }
+
+  // The run row goes to the file before the chat starts: a crash during a fire never fires it twice.
+  async function launch(job: Job, move: Partial<Job>): Promise<string | undefined> {
+    const now = host.now();
+    if (!fs.statSync(job.cwd, { throwIfNoEntry: false })?.isDirectory()) {
+      const why = 'The folder is gone.';
+      book1(job, move, { at: now, endedAt: now, status: 'failed', why });
+      return why;
+    }
+    const row: Run = { at: now, status: 'running' };
+    const saved = patch(job.id, (x) => addRun({ ...x, ...move }, row));
+    if (!saved) return 'No such job.';
+    let made: { sessionId: string } | { error: string };
+    try { made = await host.startChat(saved as unknown as Record<string, unknown>); } catch (e) { made = { error: e instanceof Error ? e.message : String(e) }; }
+    if ('error' in made) { end(saved, row, { status: 'failed', why: made.error }); return made.error; }
+    clock.set(made.sessionId, { at: now, waited: 0 });
+    patchRun(job.id, now, { sessionId: made.sessionId });
+    return undefined;
+  }
+
+  async function fire(): Promise<void> {
+    for (const id of book.read().map((j) => j.id)) {
+      const job = book.read().find((j) => j.id === id);
+      if (!job) continue;
+      const now = host.now();
+      const d = decide(job, now);
+      if (!d.fire && !d.row) continue;
+      const move: Partial<Job> = { nextAt: d.nextAt, ...(d.ended ? { ended: true } : {}), ...(d.lastFire !== undefined ? { lastFire: d.lastFire } : {}), ...(d.repeat !== undefined ? { repeat: d.repeat } : {}) };
+      if (d.row) { book1(job, move, { at: now, endedAt: now, status: 'missed', count: d.row.count }); continue; }
+      const skip = (why: string) => book1(job, move, { at: now, endedAt: now, status: 'skipped', why });
+      if (job.runs.some(live)) { skip('the last run is still going'); continue; }
+      const dayMax = limit('cron.dayUsd');
+      if (dayMax > 0) {
+        const spent = book.read().flatMap((j) => j.runs).filter((r) => day(r.at) === day(now)).reduce((n, r) => n + (r.costUsd ?? 0), 0);
+        if (spent >= dayMax) { skip(`today's $${dayMax} for scheduled runs is used`); continue; }
+      }
+      const most = limit('cron.maxRunning');
+      if (most > 0 && book.read().flatMap((j) => j.runs).filter(live).length >= most) continue; // waits for the next tick, still inside its grace
+      await launch(job, move);
+    }
+  }
+
+  const tick = (): Promise<void> => (busy ??= (async () => { watch(); await fire(); })().catch(() => undefined).finally(() => { busy = undefined; }));
+
+  return {
+    tick,
+    watch,
+    /** At start: a run still going whose chat is idle or gone was cut by a close. */
+    recover(): void {
+      for (const job of book.read()) for (const run of job.runs) {
+        if (!live(run)) continue;
+        const st = run.sessionId ? host.chatState(run.sessionId) : undefined;
+        if (!st || st.status === 'idle') end(job, run, { status: 'failed', why: CLOSED });
+      }
+    },
+    /** Fires one job now, outside its schedule (its next time stays). The words why not, or undefined. */
+    async runNow(id: string): Promise<string | undefined> {
+      const job = book.read().find((j) => j.id === id);
+      if (!job) return 'No such job.';
+      if (job.runs.some(live)) return 'The last run is still going.';
+      return launch(job, {});
+    },
+  };
+}

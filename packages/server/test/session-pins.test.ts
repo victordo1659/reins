@@ -70,7 +70,7 @@ async function setup(pinned: string[], slow = 0) {
   };
   store.putSetting('loader.pinned', pinned);
   store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-  store.updateSession('s1', { autoApprove: true });
+  store.putSetting('autoApprove', true);
   const s = openSession(deps, store.getSession('s1')!, true);
   const notes = () => store.readLog('s1').filter((r) => r.type === 'note').map((r) => (r.data as { text: string }).text);
   const turn = async (text = 'go') => { expect(s.message(text)).toEqual({ ok: true }); await s.idle(); };

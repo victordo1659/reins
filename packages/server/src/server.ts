@@ -21,13 +21,15 @@ import { createLiveModels } from './live-models.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
 import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
-import type { LoadedMod, MemoryFactory, Mods, Protocol, ProviderManifest, Runner, SendWithKey } from './mods/types.js';
+import type { LoadedMod, MemoryFactory, Mods, Protocol, ProtocolManifest, ProviderManifest, RegisteredTool, Runner, SendWithKey } from './mods/types.js';
 import { activeMemory, createMemory, memoryHost } from './memory.js';
+import { activeScheduler, type Scheduler, type SchedulerHost } from './scheduler-host.js';
+import { pruneOutput } from './mods/scheduler/run.js';
 import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath } from './memory-files.js';
 import { createDrafts } from './drafts.js';
 import type { DraftFail, DraftPatch, MemoryCost } from './growth-types.js';
 import type { ProviderStatus } from './run-checks.js';
-import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, usdOf, type RunSpec } from './parallel.js';
+import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, spentOf, usdOf, type RunSpec } from './parallel.js';
 import { lastEnd } from './parallel-fix.js';
 import { activeStyle } from './agents.js';
 import { chatMarkdown } from './chat-export.js';
@@ -46,9 +48,9 @@ import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { AGENT_TOOL_SPECS, TEMPLATE_NAME, savedFiles, stepsIn, type Playbook } from './agent-tools.js';
+import { AGENT_TOOL_SPECS, TEMPLATE_NAME, playbookLookup, savedFiles, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, mergeWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -97,6 +99,8 @@ export interface ServerOptions {
   memory?: 'mods' | MemoryFactory;
   /** W6: the automatic memory lane (job notes). Absent: none (tests). Needs `memory`. */
   autoMemory?: boolean;
+  /** The scheduler's clock and timer. None: the real ones (a test passes its own). */
+  schedulerClock?: { now(): number; every(ms: number, fn: () => void): () => void };
 }
 /** What holds a server open: chats at work (`running`, or `waiting` on a question) and the streams the app or a client has open. */
 export interface Active { busy: Array<{ id: string; title: string; status: 'running' | 'waiting' }>; watchers: number }
@@ -118,7 +122,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 interface Body {
@@ -318,6 +322,7 @@ function sendJson(res: http.ServerResponse, r: Reply) {
 export async function startServer(o: ServerOptions): Promise<Server> {
   const ownMods = o.mods ? undefined : await startMods({ dir: o.dir, env: {} });
   const mods = (o.mods ?? ownMods)!;
+  mergeWebPins(o.store);
   // Read again after every change in Settings > Providers (`afterModChange`); everything below reads the variable when it runs.
   let providers = providerViews(mods);
   const catalog = o.catalog;
@@ -475,10 +480,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // One job per repo (start, merge, clean). The key is claimed in the same tick as the busy check, so nothing awaits between the two.
   const jobs = new Map<string, Promise<void>>();
   const stopJobs = new AbortController();
-  // A fence run, or a run with any session on auto-approve, answers Start / Wait itself: its installs and gates do not ask (a lane job has no single owner session).
+  // A fence run, or auto-approve on, answers Start / Wait itself: its installs and gates do not ask (a lane job has no single owner session).
   const runDeps = (id: string): RunDeps => ({
     env: children, signal: stopJobs.signal, save: (p) => o.store.patchParallel(id, p),
-    job: (j) => queue.add({ ...j, signal: stopJobs.signal, auto: () => { const r = o.store.listParallel().find((x) => x.id === id); return r?.approve === 'fence' || !!r?.tasks.some((t) => o.store.getSession(t.sessionId)?.autoApprove); } }),
+    job: (j) => queue.add({ ...j, signal: stopJobs.signal, auto: () => { const r = o.store.listParallel().find((x) => x.id === id); return r?.approve === 'fence' || readSetting(o.store, 'autoApprove'); } }),
     runner: (rid) => mods.registry.get<Runner>('runner-impl', rid),
   });
   /** Claims the repo in this tick, or undefined when it is taken. The returned function releases it; `close()` waits for the promise. */
@@ -501,7 +506,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));
   const fix: FixDeps = {
     limits: () => ({ fixTries: readSetting(o.store, 'jobs.fixTries'), redirects: readSetting(o.store, 'jobs.redirects') }),
-    auto: (run, sessionId) => run.approve === 'fence' || !!o.store.getSession(sessionId)?.autoApprove,
+    auto: (run) => run.approve === 'fence' || readSetting(o.store, 'autoApprove'),
     capWords: (sessionId) => capWords(o.store, sessionId),
     redact: (s) => (o.redactor ? o.redactor.redact(s) : s),
     send: (sessionId, text) => {
@@ -590,6 +595,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return man ? guidanceOf(mods, man.protocol) : undefined;
     },
     mcpLabels: () => mcpServers().map((s) => s.label),
+    // W32: the tools of the tool mods, read from the registry on each call (a reload swaps it in place).
+    tools: () => mods.registry.list<RegisteredTool>('tool-impl'),
+    loaded: (kind) => mods.registry.list<LoadedMod>(kind),
+    // What the chat's model takes in a tool result: the model's own list, else the provider's, else the protocol's (as the loop engine reads it).
+    resultAccepts: (provider, model) => {
+      const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
+      if (!man) return [];
+      const proto = mods.registry.get<LoadedMod>('protocol', man.protocol)?.manifest as ProtocolManifest | undefined;
+      const info = man.models.find((m) => m.id === (model ?? man.defaultModel));
+      return (info?.accepts ?? man.accepts ?? proto?.accepts ?? {}).result ?? [];
+    },
     // The enabled block mods (data, so a custom block mod appears); the loader's block items and the counts line read them. Condition mods are not listed.
     blocks: () => mods.registry.list<LoadedMod>('block').map((m) => { const mf = m.manifest as { label?: string; description?: string; view?: { kind?: string } }; return { id: mf.view?.kind ?? m.id, label: mf.label ?? m.id, description: mf.description ?? '' }; }),
     templates: () => listTemplates(mods).map((t): Playbook => {
@@ -653,7 +669,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const r = s.info();
     return {
       id: r.id, cwd: r.cwd, engine: r.engine, model: r.model, effort: r.effort, title: r.title,
-      autoApprove: r.autoApprove, createdAt: r.createdAt, updatedAt: r.updatedAt, status: s.status(), open: s.open(),
+      createdAt: r.createdAt, updatedAt: r.updatedAt, status: s.status(), open: s.open(),
     };
   };
   // The picker's view of one session (spec 9.1, 9.3, 9.4): its provider's status, `provider:model`, and where it may switch.
@@ -708,8 +724,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       model: str(b.model) ? b.model : provider.defaultModel,
       effort: str(b.effort) ? b.effort : provider.defaultEffort, ...(str(b.title) ? { title: b.title } : {}),
     });
-    if (b.autoApprove === true) o.store.updateSession(row.id, { autoApprove: true });
     const s = openSession(deps, o.store.getSession(row.id)!, true);
+    if (b.autoApprove === true) s.settings({ autoApprove: true }); // writes the setting and logs the row the app listens for
     sessions.set(row.id, s);
     memory?.warm(row.cwd);
     mcp.open(row.cwd);
@@ -783,7 +799,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   /** The run's planner for one task: made on the first call, a read-only turn on every call. A refusal comes back as words. */
   function planOf(run: ReturnType<Store['listParallel']>[number], t: { name: string; dir: string; model?: string; effort?: string }, text: string, planner: string | undefined): { sessionId: string } | { error: string } {
     const fresh = o.store.listParallel().find((x) => x.id === run.id) ?? run;
-    const task = fresh.tasks.find((x) => x.name === t.name);
     let sessionId = planner;
     if (!sessionId) {
       const taken = (n: string) => fresh.tasks.some((x) => x.name === n) || !!fresh.job?.tasks.some((x) => x.name === n);
@@ -801,7 +816,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         return { error: e instanceof Error ? e.message : String(e) };
       }
     }
-    o.store.updateSession(sessionId, { autoApprove: fresh.approve === 'fence' || !!(task && o.store.getSession(task.sessionId)?.autoApprove) });
     const s = sessions.get(sessionId);
     const a = s?.message(text, [{ tag: 'read-only' }], 'reins');
     return a?.ok ? { sessionId } : { error: a?.error ?? 'The planner session is gone.' };
@@ -1403,6 +1417,19 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const r = await modsApi(req, modsRoute[1], modsRoute[2]);
       return { status: r.status, body: hide(r.body), ...(r.headers ? { headers: r.headers } : {}) };
     }
+    const cronRoute = /^\/api\/cron(?:\/(.*))?$/.exec(p);
+    if (cronRoute) {
+      const handler = scheduler?.api as ((r: { method: string; sub: string; body: Record<string, unknown> }) => Promise<Reply> | Reply) | undefined;
+      if (!handler) return fail(404, 'Not found.');
+      let body: Record<string, unknown> = {};
+      if (req.method !== 'GET' && req.method !== 'DELETE') {
+        const r = await parse(req);
+        if ('fail' in r) return r.fail;
+        body = r.b as Record<string, unknown>;
+      }
+      const r = await handler({ method: req.method ?? 'GET', sub: cronRoute[1] ?? '', body });
+      return { status: r.status, body: hide(r.body) };
+    }
     if (req.method === 'GET' && p === '/api/state') {
       void catalog?.refresh(); // never rejects; a no-op inside 4 hours
       // The live lists are asked for here (a keyed provider only with consent); the answer shows in the next state. Never rejects.
@@ -1410,7 +1437,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const used = new Set([defaultProvider()?.id, ...[...sessions.values()].map((s) => s.info().engine)]);
       for (const pr of providers) if (deps.providers!.installed(pr.id) && (!deps.providers!.facts(pr.id)?.login || used.has(pr.id))) void live.refresh(pr.id);
       // Provider and model names come from manifests and the catalog: text a mod or a provider wrote.
-      return ok(hide({ sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
+      return ok(hide({ autoApprove: readSetting(o.store, 'autoApprove'), sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
     }
     if (req.method === 'POST' && p === '/api/state/probe') { engines = await probeNow(); return ok({ engines }); }
     if (req.method === 'GET' && p === '/api/kinds') return ok(hide(servedKinds(mods))); // the faces of the blocks: core's and the mods' manifests, never code
@@ -1501,6 +1528,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         'restore.on': readSetting(o.store, 'restore.on'), 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip,
         'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
         chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'loader.pinned': readSetting(o.store, 'loader.pinned'),
+        'desktop.tray': readSetting(o.store, 'desktop.tray'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
@@ -1767,6 +1795,72 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
   }
 
+  // W32: the scheduler's host. A scheduled chat is made as `reins ask` makes one (cli/ask.ts), inside this server. No fence and no autoApprove of its own: it follows the global setting.
+  let scheduler: Scheduler | undefined;
+  const schedulerHost: SchedulerHost = {
+    dir: o.dir,
+    now: o.schedulerClock?.now ?? Date.now,
+    every: o.schedulerClock?.every ?? ((ms, fn) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); }),
+    setting: (key) => (key in SETTINGS ? readSetting(o.store, key as keyof typeof SETTINGS) : o.store.getSetting(key)),
+    mods,
+    redact,
+    has: (s) => !!o.redactor?.has(s),
+    // The strict checks of `create`, and the price test of a chat limit (a job with no model: the provider's default).
+    checkModel: (j, needPrice) => {
+      const provider = j.provider === undefined ? defaultProvider() : providers.find((p) => p.id === j.provider);
+      if (!provider) return j.provider === undefined ? 'No provider is installed. Add one in Settings > Mods.' : 'That provider is not installed.';
+      if (j.model && !describeModel(provider.id, j.model.trim(), undefined).listed) return "Unknown model for this session's provider.";
+      if (j.effort && !describeEffort(provider.id, j.effort).listed) return 'Unknown reasoning level.';
+      if (needPrice && !deps.priced!(provider.id, j.model || undefined)) return 'This model has no price, so it cannot have a cap.';
+      return undefined;
+    },
+    startChat: async (j) => {
+      const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number };
+      let file: string | undefined;
+      if (job.prompt === undefined) {
+        const named = job.playbook ?? '';
+        if (path.isAbsolute(named)) file = named;
+        else {
+          const all = deps.agentTools!.workflows(job.cwd);
+          const found = playbookLookup(named, { templates: [], workflows: all, chatLeft: undefined, hasCheck: true });
+          if ('refused' in found) return { error: found.refused };
+          file = all.find((w) => w.id === found.entry.id)?.path;
+        }
+        if (!file) return { error: 'The playbook has no file.' };
+      }
+      const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : {}), ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}) });
+      if (made.status !== 200) return { error: (made.body as { error?: string }).error ?? 'Reins could not start a chat here.' };
+      const id = (made.body as { id: string }).id;
+      const s = sessions.get(id)!;
+      s.reviewOff();
+      const cap = job.capUsd ?? (readSetting(o.store, 'cron.capUsd') || undefined);
+      if (cap) {
+        const set = s.settings({ capUsd: cap });
+        if (!set.ok) return { error: set.error };
+      }
+      const sent = file !== undefined ? s.runFile(file) : s.message(job.prompt!);
+      return sent.ok ? { sessionId: id } : { error: sent.error };
+    },
+    chatState: (id) => {
+      const s = sessions.get(id);
+      if (!s) return undefined;
+      const rows = o.store.readLog(id);
+      const q = s.open()[0];
+      const text = rows.filter((r) => r.type === 'turn_ended').map((r) => (r.data as { text?: unknown } | null)?.text).reverse().find((t): t is string => typeof t === 'string' && t.trim() !== '');
+      const last = rows.filter((r) => r.type === 'turn_ended' || r.type === 'turn_failed').at(-1);
+      const st = s.status();
+      return {
+        status: st === 'running' || st === 'waiting' ? st : 'idle',
+        ...(q ? { question: { kind: q.kind, line: redact(q.prompt.split('\n')[0]!.slice(0, 200)) } } : {}),
+        ...(text ? { text: redact(text) } : {}),
+        costUsd: spentOf(rows).usd,
+        ...(last?.type === 'turn_failed' ? { failed: true } : {}),
+      };
+    },
+    stop: (id) => { sessions.get(id)?.card('', 'stop'); },
+    note: (id, text) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type: 'note', data: { text: redact(text) } })); },
+  };
+
   // Before listen: with a fixed --port the second instance would die on EADDRINUSE instead of naming the first.
   const already = o.lockFile ? runningLock(o.lockFile) : undefined;
   if (already) throw Object.assign(new Error(`Reins is already serving on port ${already.port}.`), { running: already });
@@ -1788,6 +1882,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const d = path.join(conv, n);
       try { if (n.endsWith('.out') && Date.now() - fs.statSync(d).mtimeMs > 14 * 24 * 60 * 60 * 1000) fs.rmSync(d, { recursive: true, force: true }); } catch { /* a folder in use stays */ }
     }
+    // W32: the files a scheduled job's delivery wrote, <home>/cron/output/<job>/*, go after 14 days too.
+    pruneOutput(o.dir, Date.now());
   };
   const bootPrune = setTimeout(sweep, 10 * 60 * 1000);
   bootPrune.unref();
@@ -1798,6 +1894,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const close = () => (closing ??= (async () => {
     clearInterval(pruneTimer);
     clearTimeout(bootPrune);
+    scheduler?.stop();
     subs.clear();
     catalog?.close();
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
@@ -1834,6 +1931,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     throw e;
   }
   void catalog?.refresh(); // once at start; the disk copy is served meanwhile
+  // W32: one scheduler per server, the mod in force. It starts after boot, so the sessions it reads are open.
+  const sched = activeScheduler(mods);
+  if ('factory' in sched) {
+    scheduler = sched.factory(schedulerHost);
+    scheduler.start();
+  }
   const active = (): Active => ({
     busy: [
       ...[...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : []; }),

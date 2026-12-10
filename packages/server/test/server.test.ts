@@ -188,7 +188,8 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
     const s = await w.api('GET', '/api/state');
     const both = [{ id: 'claude-sub', ...PROBE }, { id: FAKE_PROVIDER, ...PROBE }];
     expect(s.json.engines).toEqual(expect.arrayContaining(both));
-    expect(s.json.sessions).toEqual([expect.objectContaining({ id, cwd: w.cwd, engine: FAKE_PROVIDER, model: 'fake-model', title: 't', autoApprove: false, status: 'idle' })]);
+    expect(s.json.sessions).toEqual([expect.objectContaining({ id, cwd: w.cwd, engine: FAKE_PROVIDER, model: 'fake-model', title: 't', status: 'idle' })]);
+    expect(s.json.autoApprove).toBe(false);
     expect(s.text).not.toContain('engineSessionId');
     await w.api('GET', '/api/state');
     await w.api('GET', '/api/state');

@@ -1965,6 +1965,12 @@
      "error": "USD must be an amount above 0, like 2.50. Leave it empty for no USD limit.",
      "ph": "optional",
      "check": "usd"
+    },
+    {
+     "key": "skills",
+     "label": "Skills",
+     "input": "text",
+     "ph": "skill names, separated by commas"
     }
    ],
    "line": [
@@ -2019,7 +2025,8 @@
     "model",
     "reasoning",
     "usd",
-    "mode"
+    "mode",
+    "skills"
    ],
    "sendsTurn": true
   }

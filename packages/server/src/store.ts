@@ -12,7 +12,7 @@ export type Store = ReturnType<typeof openStore>;
 
 export interface SessionRow {
   id: string; cwd: string; engine: string; model?: string; effort?: string; title?: string;
-  autoApprove: boolean; engineSessionId?: string; createdAt: number; updatedAt: number;
+  engineSessionId?: string; createdAt: number; updatedAt: number;
 }
 export interface LogRow { sessionId: string; seq: number; ts: number; runId?: string; type: string; data: unknown }
 export interface ParallelTask { name: string; sessionId: string }
@@ -49,7 +49,6 @@ const toSession = (r: any): SessionRow => ({
   ...(r.model != null ? { model: r.model } : {}),
   ...(r.effort != null ? { effort: r.effort } : {}),
   ...(r.title != null ? { title: r.title } : {}),
-  autoApprove: r.auto_approve === 1,
   ...(r.engine_session_id != null ? { engineSessionId: r.engine_session_id } : {}),
   createdAt: r.created_at, updatedAt: r.updated_at,
 });
@@ -109,7 +108,7 @@ const toAutoCall = (r: any): AutoCall => ({ at: r.at, store: r.store, ...(r.usd 
 const LEDGER_CAP = 2000;
 const USAGE_CAP = 5000;
 
-const sessionColumns = { autoApprove: 'auto_approve', title: 'title', engine: 'engine', engineSessionId: 'engine_session_id', model: 'model', effort: 'effort' } as const;
+const sessionColumns = { title: 'title', engine: 'engine', engineSessionId: 'engine_session_id', model: 'model', effort: 'effort' } as const;
 
 export const KEY_IN_IDENTITY = 'That value contains a saved key, so it was not saved.';
 /** A write whose identity field (an id, a folder, a path) holds a known key. A route answers it with a plain 400, never a 500. */
@@ -238,7 +237,7 @@ export function openStore(file: string) {
     );
     create table if not exists sessions (
       id text primary key, cwd text not null, engine text not null, model text, effort text,
-      title text, auto_approve integer not null default 0,
+      title text, auto_approve integer not null default 0,   -- ponytail: a dead column (auto-approve is one setting now); dropped at the next table rebuild
       engine_session_id text,
       created_at integer not null, updated_at integer not null
     );
@@ -394,7 +393,7 @@ export function openStore(file: string) {
       return listSessions.all().map(toSession);
     },
     /** `model: null` clears the model (the provider's default). */
-    updateSession(id: string, patch: { autoApprove?: boolean; title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {
+    updateSession(id: string, patch: { title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {
       const sets: string[] = ['updated_at = ?'];
       const vals: Array<string | number | null> = [Date.now()];
       for (const k of Object.keys(sessionColumns) as Array<keyof typeof sessionColumns>) {

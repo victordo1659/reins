@@ -344,8 +344,8 @@ describe('the restore settings route', () => {
 
 describe('loader.pinned', () => {
   const ok = SETTINGS['loader.pinned'].valid;
-  it('defaults to none and takes up to 20 ids of the form kind:name, each up to 200 characters', () => {
-    expect(SETTINGS['loader.pinned'].default).toEqual([]);
+  it('defaults to the two web tools and takes up to 20 ids of the form kind:name, each up to 200 characters', () => {
+    expect(SETTINGS['loader.pinned'].default).toEqual(['tool:web_search', 'tool:web_fetch']);
     expect(ok(['mcp:mcp__ledger__balance', 'skill:invoice-tidy'])).toBe(true);
     expect(ok(Array.from({ length: 20 }, (_, i) => `skill:s${i}`))).toBe(true);
     expect(ok([`skill:${'x'.repeat(194)}`])).toBe(true);
@@ -360,7 +360,7 @@ describe('loader.pinned', () => {
     store.putSetting('loader.pinned', ['skill:a']);
     expect(readSetting(store, 'loader.pinned')).toEqual(['skill:a']);
     store.putSetting('loader.pinned', ['nope']);
-    expect(readSetting(store, 'loader.pinned')).toEqual([]);
+    expect(readSetting(store, 'loader.pinned')).toEqual(['tool:web_search', 'tool:web_fetch']);
     store.close();
   });
 });
