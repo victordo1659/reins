@@ -256,7 +256,13 @@ export interface ToolRunCtx {
    * One question to a cheap model, on a quiet one-off engine of the chat's provider (no rows, no cards). `native: 'search'` adds the provider's own search tool;
    * `raw` is then its result blocks. Its cost counts in the chat's spend. Throws the words of a spent chat cap.
    */
-  ask(o: { prompt: string; model?: string; native?: 'search' }): Promise<{ text: string; costUsd?: number; model: string; raw?: unknown }>;
+  ask(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[] }): Promise<{ text: string; costUsd?: number; model: string; raw?: unknown }>;
+  /** Adds a paid call's cost to the open turn's spend. `undefined` marks the cost as not known. */
+  charge(usd: number | undefined): void;
+  /** Throws the words of a spent chat cap, before a paid call. */
+  capCheck(): void;
+  /** The store file of a media id, or undefined when there is none. */
+  mediaPath(sha: string): string | undefined;
   /** This chat's background items (J1's registry). None where the host has no registry. */
   background?: BgChat;
   /** Stops the chat's running turn, as its Stop button does. */
@@ -283,7 +289,9 @@ export interface ToolDef {
   spec: AgentToolSpec;
   /** Words that bring the tool up when a message holds one. */
   triggers?: string[];
-  run(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<string | { text: string; media: Media[] }>;
+  run(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<string | { text: string; media: Media[]; show?: true }>;
+  /** True: the chat shows this tool's media right after the tool bead, not inside its closed body. */
+  show?: true;
   /** What the card shows with the call (a screenshot): called when a card is about to be asked. A throw or over 5 s is skipped. */
   preview?(input: Record<string, unknown>, ctx: ToolRunCtx): Promise<{ text?: string; media?: Media[] } | undefined>;
   /** One card per key for the rest of the chat: a yes for `<tool>:<key>` is kept. None: every call asks (unless `spec.readOnly`). */
@@ -511,7 +519,7 @@ export interface ModKind {
   /** The mod's registrations in core take effect when the server starts, not live (block, condition, card). */
   startOnly?: true;
   /** The mod runs a command though its manifest has no `main`: its folder is hashed and needs trust like a code mod, and it is never imported. */
-  runs?: true;
+  runs?: true | ((manifest: Record<string, unknown>) => boolean);
   /** The command lines and env names (never values) a `runs` mod would run, one line each, for the trust prompt and the Browse detail. */
   trustLines?(manifest: Record<string, unknown>): string[];
 }

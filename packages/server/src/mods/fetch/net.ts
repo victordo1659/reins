@@ -34,9 +34,12 @@ export function isBlocked(ip: string): boolean {
 
 export interface GetOpts {
   method?: string;
-  body?: string;
+  body?: string | Buffer;
   headers?: Record<string, string>;
+  /** 0 or less arms no timer (media rows: Stop is the limit). */
   timeoutMs: number;
+  /** Ends the read with "Stopped." */
+  signal?: AbortSignal;
   maxBytes: number;
   /** `host` or `host:port` entries the user allows. */
   allowHosts: string[];
@@ -108,7 +111,7 @@ function readBody(res: http.IncomingMessage, o: GetOpts, signal: AbortSignal): P
     let size = 0, done = false;
     const end = (f: () => void) => { if (!done) { done = true; signal.removeEventListener('abort', onAbort); f(); } };
     const stop = () => { src.destroy(); res.destroy(); res.socket?.destroy(); };
-    const onAbort = () => end(() => { stop(); reject(new Error('The page took too long to answer.')); });
+    const onAbort = () => end(() => { stop(); reject(new Error(o.signal?.aborted ? 'Stopped.' : 'The page took too long to answer.')); });
     signal.addEventListener('abort', onAbort);
     if (signal.aborted) return onAbort();
     src.on('data', (c: Buffer) => {
@@ -133,8 +136,11 @@ function readBody(res: http.IncomingMessage, o: GetOpts, signal: AbortSignal): P
 /** One GET (or POST), redirects by hand. Throws plain words. */
 export async function safeGet(url: string, o: GetOpts): Promise<GetResult> {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), o.timeoutMs); // one timer for the whole read, redirects included
+  const timer = o.timeoutMs > 0 ? setTimeout(() => ctl.abort(), o.timeoutMs) : undefined; // one timer for the whole read, redirects included
+  const onStop = () => ctl.abort();
+  o.signal?.addEventListener('abort', onStop);
   try {
+    if (o.signal?.aborted) throw new Error('Stopped.');
     let cur = check(url, o);
     let method = (o.method ?? 'GET').toUpperCase();
     let body = o.body;
@@ -161,7 +167,7 @@ export async function safeGet(url: string, o: GetOpts): Promise<GetResult> {
             }).catch((e) => cb(e instanceof Error ? e : new Error(String(e))));
           }) as never,
         }, resolve);
-        req.on('error', (e) => reject(ctl.signal.aborted ? new Error('The page took too long to answer.') : e));
+        req.on('error', (e) => reject(ctl.signal.aborted ? new Error(o.signal?.aborted ? 'Stopped.' : 'The page took too long to answer.') : e));
         if (body !== undefined) req.write(body);
         req.end();
       });
@@ -184,5 +190,6 @@ export async function safeGet(url: string, o: GetOpts): Promise<GetResult> {
     }
   } finally {
     clearTimeout(timer);
+    o.signal?.removeEventListener('abort', onStop);
   }
 }

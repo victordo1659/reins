@@ -14,7 +14,7 @@ import { classify, WORDS } from '../loop/retry.js';
 import { findSkills, SKILL_NAME, type Skill, type SkillSource } from '../skills.js';
 import { modelIdsFrom } from '../loop/wire-util.js';
 import { cleanIds } from '../live-models.js';
-import { cap, kindOf, kindsInOrder, show } from './kinds.js';
+import { cap, kindOf, kindsInOrder, runsOf, show } from './kinds.js';
 import { canonMain, caseAlias, hashFiles, ICON_FILE, isModId, parseManifest, readFolder, REQUIRED_TAIL, validateMod } from './loader.js';
 import type { LoadedMod, LoginSpec, Mods, Protocol, ProviderManifest, SendWithKey } from './types.js';
 
@@ -447,7 +447,7 @@ export function skillSourcesOf(mods: Mods): SkillSource[] {
   return mods.mods.filter((m) => m.kind === 'skill-source' && m.enabled && isObj(m.manifest)).map((m) => {
     const man = m.manifest as { label?: unknown; read?: unknown; paths?: unknown };
     const paths = (Array.isArray(man.paths) ? man.paths : []).filter(isObj).map((p) => ({ path: String(p.path), ...(typeof p.dirEnv === 'string' ? { dirEnv: p.dirEnv } : {}) }));
-    return { id: m.id, ...(typeof man.label === 'string' ? { label: man.label } : {}), read: man.read === true, paths };
+    return { id: m.id, ...(typeof man.label === 'string' ? { label: man.label } : {}), read: man.read === true, paths, dir: m.dir };
   });
 }
 
@@ -996,9 +996,9 @@ function keyed(env: ModEnv, id: string): { auth: { style: string; keyEnv: string
   if (!auth || (auth.style !== 'bearer' && auth.style !== 'header')) return fail(409, `${id$(id)} does not use a key.`);
   return { auth: { style: auth.style, keyEnv: Array.isArray(auth.keyEnv) ? auth.keyEnv.filter((n): n is string => typeof n === 'string') : [] } };
 }
-/** The key variable names of the search mod `id` (on or off), or undefined when it is not one. */
-function searchKeys(env: ModEnv, id: string): string[] | undefined {
-  const mod = env.mods.mods.find((m) => m.id === id && m.kind === 'search');
+/** The key variable names of the search or media row `id` (on or off), or undefined when it is not one. */
+function rowKeys(env: ModEnv, id: string): string[] | undefined {
+  const mod = env.mods.mods.find((m) => m.id === id && (m.kind === 'search' || m.kind === 'media'));
   if (!mod) return undefined;
   const keys = isObj(mod.manifest) && Array.isArray(mod.manifest.keys) ? mod.manifest.keys : [];
   return keys.flatMap((k) => (isObj(k) && typeof k.env === 'string' ? [k.env] : []));
@@ -1014,8 +1014,8 @@ export function putKey(env: ModEnv, id: unknown, b: Record<string, unknown>): Pr
   if (key.trim().length < MIN_SECRET) return Promise.resolve(fail(400, SHORT_KEY));
   if (key.length > MAX_KEY) return Promise.resolve(fail(400, `The key is longer than ${MAX_KEY} characters.`));
   return serial(env.home, async () => {
-    const names = searchKeys(env, id);
-    if (names) { // a search mod keeps each key as `<id>:<NAME>`, the way an MCP server does; `env` says which
+    const names = rowKeys(env, id);
+    if (names) { // a search or media row keeps each key as `<id>:<NAME>`, the way an MCP server does; `env` says which
       const name = b.env ?? names[0];
       if (typeof name !== 'string' || !names.includes(name)) return fail(400, `\`env\` must be one of: ${names.join(', ')}.`);
       try {
@@ -1086,7 +1086,7 @@ export function loginFinish(env: ModEnv, id: unknown, b: Record<string, unknown>
 export function deleteKey(env: ModEnv, id: unknown): Promise<Reply> {
   if (!isModId(id)) return Promise.resolve(fail(400, BAD_ID));
   return serial(env.home, async () => {
-    const names = searchKeys(env, id);
+    const names = rowKeys(env, id);
     if (names) {
       try {
         for (const n of names) clearKey(env.home, `${id}:${n}`);
@@ -1373,7 +1373,7 @@ function checkImport(env: ModEnv, input: unknown): Checked {
     plain = u.protocol === 'http:' && !isLocalHost(u.hostname);
   } catch { /* a mod with no address sends nothing */ }
   const names = auth && auth.style !== 'none' && Array.isArray(auth.keyEnv) ? auth.keyEnv.filter((n): n is string => typeof n === 'string') : [];
-  const hasCode = raw.main !== undefined || kindOf(String(raw.kind))?.runs === true;
+  const hasCode = raw.main !== undefined || runsOf(kindOf(String(raw.kind)), raw);
   const lines = hasCode ? linesOf(raw) : [];
   const sendsKey = !!auth && auth.style !== 'none';
   // Where it goes and with what: the host (also for a keyless provider: prompts and files go there), a key Reins already holds for this id

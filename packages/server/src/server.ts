@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { parseWorkflow, printWorkflow, type EngineProbe, type Media, type Workflow } from '@reins/core';
+import { parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
@@ -127,7 +127,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'roles.map'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'roles.map', 'media.order', 'media.rows', 'media.speed'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -149,7 +149,7 @@ type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -175,6 +175,17 @@ interface Ctx {
   templateText: (id: string) => ReturnType<typeof templateText>;
   /** The ref of a stored file a client named; undefined when there is no such file. */
   mediaRef: (sha: string, name: string) => Promise<Media | undefined>;
+  /** Ends when the request closes before its answer, so a hung tool call stops with the page. */
+  signal: AbortSignal;
+}
+/** The app's own clicks (Read aloud, voice input): the media tool by name, no card, no turn. A words-only answer is a failure. */
+async function mediaTool(s: Session, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ r: Awaited<ReturnType<Session['runTool']>> } | { fail: Reply }> {
+  try {
+    return { r: await s.runTool(name, input, signal) };
+  } catch (e) {
+    const words = e instanceof Error ? e.message : 'The tool failed.';
+    return { fail: fail(/^No \S+ tool is installed\.$/.test(words) ? 409 : 500, words) };
+  }
 }
 const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise<Reply>> = {
   // A `/` message is read here, once (W23 3.2): the app and the CLI post the text as typed.
@@ -222,6 +233,20 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
       if (unknown !== undefined) return fail(400, `There is no skill "${unknown.slice(0, 64)}".`);
     }
     return fromAck(s.message(text, tags, undefined, skills, media));
+  },
+  speak: async (s, b, { signal }) => {
+    if (!str(b.text) || !b.text.trim()) return fail(400, 'text must be a non-empty string.');
+    if (b.lang !== undefined && !str(b.lang)) return fail(400, 'lang must be a string.');
+    const got = await mediaTool(s, 'speak', { text: b.text, ...(b.lang !== undefined ? { lang: b.lang } : {}) }, signal);
+    if ('fail' in got) return got.fail;
+    const media = typeof got.r === 'object' ? got.r.media[0] : undefined;
+    return media ? ok({ media }) : fail(502, typeof got.r === 'string' ? got.r : 'The tool made no sound.');
+  },
+  transcribe: async (s, b, { signal }) => {
+    if (!str(b.media) || !SHA_RULE.test(b.media)) return fail(400, 'media must be a media id.');
+    const got = await mediaTool(s, 'transcribe', { media: b.media }, signal);
+    if ('fail' in got) return got.fail;
+    return ok({ text: typeof got.r === 'string' ? got.r : got.r.text });
   },
   template: (s, b, { templateText: textOf }) => {
     const { template, task } = b;
@@ -1855,7 +1880,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (req.method === 'POST' && m[2] === 'message') { memory?.warm(cwd); void drafts.tidy(cwd, { auto: true }).catch(() => undefined); }
       if (req.method === 'POST' && Object.hasOwn(actions, m[2]!)) {
         const r = await parse(req);
-        return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact) });
+        if ('fail' in r) return r.fail;
+        const closed = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) closed.abort(); });
+        return actions[m[2]!]!(s, r.b, { signal: closed.signal, store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact) });
       }
     }
     return fail(404, 'Not found.');
