@@ -1,6 +1,6 @@
 // W33 C3: the Esc lock, through the tool and the real helper (win32 only). The helper's test door `fakeEsc` stands in for a user's
 // Esc (a key sent by a test has the injected flag, which the hook ignores on purpose).
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import os from 'node:os';
 import type { ToolDef, ToolRunCtx } from '../src/mods/types.js';
 import { createHolds } from '../src/holds.js';
@@ -33,11 +33,14 @@ const ctxOf = (id: string, seq: { user: number }): ToolRunCtx => ({
   lastUserSeq: () => seq.user,
   hold: (name: string, words: string, stop: () => void) => holds.hold(id, `chat ${id}`, name, words, stop),
 }) as unknown as ToolRunCtx;
-const move = (ctx: ToolRunCtx) => tool.run({ action: 'move', x: 300, y: 300 }, ctx) as Promise<string>;
+const move = (ctx: ToolRunCtx) => tool.run({ action: 'move', x: 300, y: 300, delivery: 'foreground' }, ctx) as Promise<string>;
 const helper = () => made[0]!;
 
 afterEach(() => { for (const f of closers.splice(0)) f(); stops.length = 0; });
-afterAll(() => helper()?.stop());
+// the move above is foreground, on purpose (it is the held action the Esc stops): the real pointer goes back at the end
+let own: { x: number; y: number } | undefined;
+beforeAll(async () => { if (win && process.env.REINS_REAL_DESKTOP === '1') { const h = (await vi.importActual<typeof import('../src/mods/computer/helper.js')>('../src/mods/computer/helper.js')).createHelper({ env: () => process.env }); const m = await h.call('mouse'); own = { x: m.x as number, y: m.y as number }; h.stop(); } });
+afterAll(async () => { if (own) await helper()?.call('move', own); helper()?.stop(); });
 
 describe.skipIf(!win || process.env.REINS_REAL_DESKTOP !== '1')('the Esc lock', () => {
   it('Esc stops the chat and refuses the next call; a wake does not lift it, a user message does', async () => {

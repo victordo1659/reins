@@ -105,7 +105,7 @@ public static class Native
             case "cursor": return Cursor((int)Num(a, "x"), (int)Num(a, "y"), Has(a, "pulse") && (bool)a["pulse"]);
             case "cursorInfo": return CursorInfo();
             case "mouse": { POINT p; GetCursorPos(out p); return D("x", p.X, "y", p.Y); }
-            case "uia": return D("done", Timed(delegate () { return Uia(Str(a, "kind"), a); }));
+            case "uia": { IntPtr was = GetForegroundWindow(); bool ok = Timed(delegate () { return Uia(Str(a, "kind"), a); }); KeepFront(was, new IntPtr(Lng(a, "hwnd"))); return D("done", ok); }
             case "post": return D("done", Post(Str(a, "kind"), a));
             case "foreground": return D("hwnd", GetForegroundWindow().ToInt64());
             case "esc": { bool p = EscHit; EscHit = false; return D("pressed", p); }
@@ -200,6 +200,25 @@ public static class Native
         try { BringWindowToTop(h); SetForegroundWindow(h); } finally { if (att) AttachThreadInput(me, other, false); }
         Thread.Sleep(60);
         return GetForegroundWindow() == h;
+    }
+
+    // UI Automation on a Win32 button (Invoke) or a RichEdit (SetValue) makes the target take the front. When that happened, the user's window goes back.
+    // Only a front window of the target's own process is put back: if the user moved on by themselves, that stays.
+    static void KeepFront(IntPtr was, IntPtr target)
+    {
+        if (was == IntPtr.Zero || !IsWindow(was)) return;
+        uint tp, np;
+        GetWindowThreadProcessId(target, out tp);
+        for (int i = 0; i < 5; i++) // the target takes the front a moment after the call returns
+        {
+            Thread.Sleep(30);
+            IntPtr now = GetForegroundWindow();
+            if (now == was) continue;
+            uint t = GetWindowThreadProcessId(now, out np), self = GetCurrentThreadId();
+            if (np != tp) return;
+            bool att = t != self && AttachThreadInput(self, t, true);
+            try { SetForegroundWindow(was); } finally { if (att) AttachThreadInput(self, t, false); }
+        }
     }
 
     // ---- screenshot ----

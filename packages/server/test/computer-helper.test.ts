@@ -8,10 +8,10 @@ import { chooseShell } from '../src/loop/shell.js';
 import { alive, until } from './helpers.js';
 import { loopTmp } from './loop-harness.js';
 import { createHelper } from '../src/mods/computer/helper.js';
+import { closeNotepad, openNotepad } from './computer-desktop.js';
 
 const win = process.platform === 'win32';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-type Win = { hwnd: number; title: string; pid: number; process: string; w: number };
 type El = { index: number; name: string; type: string; invoke: boolean; value: string | null; x: number; y: number; w: number; h: number };
 
 const helper = createHelper({ env: () => process.env });
@@ -30,19 +30,11 @@ function jpegSize(b: Buffer) {
 
 describe.skipIf(!win)('the computer helper', () => {
   it.skipIf(process.env.REINS_REAL_DESKTOP !== '1')('drives Notepad: windows, focus, type, elements, screenshot, keys', async () => {
-    const list = async () => ((await helper.call('windows')).windows as Win[]);
-    const before = new Set((await list()).map((w) => w.hwnd));
-    spawn('notepad.exe', [], { stdio: 'ignore', detached: true }).unref();
-    let np: Win | undefined;
-    for (let i = 0; i < 100 && !np; i++) {
-      await sleep(200);
-      np = (await list()).find((w) => !before.has(w.hwnd) && /notepad/i.test(w.process));
-    }
-    expect(np, 'notepad window').toBeDefined();
-    const hwnd = np!.hwnd;
+    const np = await openNotepad(helper); // its own temp file: the restored tabs of the owner are not typed into
+    const hwnd = np.hwnd;
     try {
-      expect(np!.title.length).toBeGreaterThan(0);
-      expect((await helper.call('elevated', { pid: np!.pid })).blocked).toBe(false);
+      expect(np.title.length).toBeGreaterThan(0);
+      expect((await helper.call('elevated', { pid: np.pid })).blocked).toBe(false);
       await sleep(800);
       expect((await helper.call('focus', { hwnd })).focused).toBe(true);
       // the page may hold a restored session: clear it first, then type
@@ -79,7 +71,7 @@ describe.skipIf(!win)('the computer helper', () => {
       const marked = await helper.call('mark', { jpeg: shot.jpeg, px: 20, py: 20, rx: 5, ry: 5, rw: 60, rh: 40 });
       expect(jpegSize(Buffer.from(marked.jpeg as string, 'base64')).w).toBe(size.w);
     } finally {
-      await close(hwnd, np!.pid);
+      await closeNotepad(helper, np);
     }
   }, 120_000);
 
@@ -93,21 +85,6 @@ describe.skipIf(!win)('the computer helper', () => {
       await sleep(200);
     }
     return v;
-  }
-
-  /** Alt+F4, then the "Don't save" button by Invoke when a card asks; a stuck window is ended by pid. */
-  async function close(hwnd: number, pid: number) {
-    try {
-      await helper.call('keys', { keys: 'alt+f4' });
-      await sleep(700);
-      const wins = (await helper.call('windows')).windows as Win[];
-      const dlg = wins.find((w) => w.pid === pid) ?? { hwnd };
-      const els = (await helper.call('elements', { hwnd: dlg.hwnd })).elements as El[];
-      const dont = els.find((e) => /don.?t save/i.test(e.name) && e.invoke);
-      if (dont) await helper.call('invoke', { hwnd: dlg.hwnd, index: dont.index });
-      await sleep(500);
-    } catch { /* the pid kill below is the last word */ }
-    if (alive(pid)) spawnSync('taskkill', ['/PID', String(pid), '/F'], { stdio: 'ignore' });
   }
 
   // Run bare (no holder), so only the helper's own EOF exit can end it.
