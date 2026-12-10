@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { ToolRequest } from '@reins/core';
-import { DENY_CHAT } from '../src/approve-fence.js';
+import { DENY_GIT } from '../src/approve-fence.js';
 import type { Question } from '../src/drive.js';
 import { shellToolName } from '../src/loop/tools.js';
 import { openSession } from '../src/session.js';
@@ -50,12 +50,12 @@ function chat(script: TestTurn[]) {
 }
 
 describe('approve: fence in the settings action', () => {
-  it('an off-list tool is refused with DENY_CHAT and a safe shape is answered, both by the fence', async () => {
+  it('an off-list tool is refused with DENY_GIT and a safe shape is answered, both by the fence', async () => {
     const x = chat([{ tools: [sh('npm run lint'), sh('git push origin main')] }]);
     expect(x.s.settings({ approve: 'fence' })).toEqual({ ok: true });
     x.s.message('go');
     await x.s.idle();
-    expect(x.answers().slice(-2)).toEqual([{ questionId: expect.any(String), answer: 'y', by: 'fence' }, { questionId: expect.any(String), answer: DENY_CHAT, by: 'fence' }]);
+    expect(x.answers().slice(-2)).toEqual([{ questionId: expect.any(String), answer: 'y', by: 'fence' }, { questionId: expect.any(String), answer: DENY_GIT, by: 'fence' }]);
     expect(x.open('tool')).toEqual([]);
   });
 

@@ -598,10 +598,10 @@
         "const c: Ctx = { env, w: { budget: { turns: 0, minutes: 0 } }, usd: undefined, used: [{ step: o.step, provider: p.provider, model: named, ...(o.reasoning !== undefined ? { reasoning: o.reasoning } : {}) }] };"
       ],
       "packages/server/src/run-cli.ts": [
-        "{ engine: Engine; model?: string; /** Same meaning as `fullDetail`, for this subagent's provider. */ fullDetail?: boolean } | { error: string };",
-        "const { step: _s, title: _t, asks: _a, reasoning, model: _m, ...open } = s;",
-        "const session = await made.engine.open({ ...open, ...(made.model && s.model ? { model: made.model } : {}), ...(reasoning ? { effort: reasoning } : {}), pendingCards: () => [] });",
-        "return { session, ...(made.model ? { model: made.model, label: made.model } : {}) };"
+        "{ engine: Engine; model?: string; /** The role the model came from (W34). */ role?: string; /** Same meaning as `fullDetail`, for this subagent's provider. */ fullDetail?: boolean } | { error: string };",
+        "const { step: _s, title: _t, asks: _a, reasoning, model: _m, role: _r, kind: _k, ...open } = s;",
+        "const session = await made.engine.open({ ...open, ...(made.model && (s.model || made.role) ? { model: made.model } : {}), ...(reasoning ? { effort: reasoning } : {}), pendingCards: () => [] });",
+        "return { session, ...(made.model ? { model: made.model, label: made.model } : {}), ...(made.role ? { role: made.role } : {}) };"
       ],
       "packages/server/src/server.ts": [
         "title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;",
@@ -690,7 +690,8 @@
         "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.prompt === undefined ? {} : { prompt: t.prompt }), ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });"
       ],
       "packages/server/src/cli/run.ts": [
-        "return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), fullDetail: true };"
+        "const r = resolveSubagent(env, { provider, model, effort }, on ? { ...s, model: `${on.provider}:${on.model}`, ...(s.reasoning === undefined && on.effort ? { reasoning: on.effort } : {}) } : s);",
+        "return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), ...(on ? { role: roleId! } : {}), fullDetail: true };"
       ],
       "packages/server/src/parallel-plain.ts": [
         "tasks: Array<{ name: string; prompt: string; files: []; model?: string; effort?: string; role?: string; why?: string }>;",

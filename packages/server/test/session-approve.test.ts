@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ToolRequest } from '@reins/core';
-import { DENY_OFF } from '../src/approve-fence.js';
+import { DENY_GIT, DENY_OFF } from '../src/approve-fence.js';
 import type { Question } from '../src/drive.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { openStore } from '../src/store.js';
@@ -60,9 +60,9 @@ describe('the main engine', () => {
     const x = setup([{ tools: [sh('npm run lint'), sh('git push origin main')] }], { approve: 'fence' });
     x.s.message('go');
     await x.s.idle();
-    expect(x.data('answer')).toEqual([{ questionId: expect.any(String), answer: 'y', by: 'fence' }, { questionId: expect.any(String), answer: DENY_OFF, by: 'fence' }]);
+    expect(x.data('answer')).toEqual([{ questionId: expect.any(String), answer: 'y', by: 'fence' }, { questionId: expect.any(String), answer: DENY_GIT, by: 'fence' }]);
     expect(x.open('tool')).toEqual([]);
-    expect(x.t.decisions).toEqual([{ behavior: 'allow' }, { behavior: 'deny', message: `The user said no: ${DENY_OFF.slice(2)}` }]);
+    expect(x.t.decisions).toEqual([{ behavior: 'allow' }, { behavior: 'deny', message: `The user said no: ${DENY_GIT.slice(2)}` }]);
   });
 
   it('a request with a reason (its real path is outside) is refused with the off-list words, not a card', async () => {
