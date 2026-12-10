@@ -27,7 +27,7 @@ export interface RunCliOptions {
   refuse?: (w: Workflow, resolveBlock: (name: string) => Workflow | undefined) => string | undefined;
   /** A subagent's own engine on the provider its step names (spec 10.3), or the words it cannot start with. None: the run's own engine opens it. */
   subagentEngine?: (s: SubagentOpen, io: { onApprove: (r: ToolRequest) => Promise<Decision>; onLive: (e: EngineEvent) => void }) =>
-    { engine: Engine; model?: string; /** Same meaning as `fullDetail`, for this subagent's provider. */ fullDetail?: boolean } | { error: string };
+    { engine: Engine; model?: string; /** The role the model came from (W34). */ role?: string; /** Same meaning as `fullDetail`, for this subagent's provider. */ fullDetail?: boolean } | { error: string };
   /** Approve gates and terminal judge questions without asking. Never touches guards or tool approvals. */
   yes?: boolean;
   /** Everything written to `output` passes through this (the secrets redactor). None = written as given. */
@@ -207,9 +207,9 @@ export function startRunCli(o: RunCliOptions): { done: Promise<RunCliResult>; si
       const made = o.subagentEngine!(s, { onApprove: (r) => askTool(io, r, s.asks ?? `Subagent ${s.title} (\`${s.step}\`)`, subFull), onLive: printLive });
       if (!('error' in made)) subFull = made.fullDetail;
       if ('error' in made) throw new Error(made.error);
-      const { step: _s, title: _t, asks: _a, reasoning, model: _m, ...open } = s;
-      const session = await made.engine.open({ ...open, ...(made.model && s.model ? { model: made.model } : {}), ...(reasoning ? { effort: reasoning } : {}), pendingCards: () => [] });
-      return { session, ...(made.model ? { model: made.model, label: made.model } : {}) };
+      const { step: _s, title: _t, asks: _a, reasoning, model: _m, role: _r, kind: _k, ...open } = s;
+      const session = await made.engine.open({ ...open, ...(made.model && (s.model || made.role) ? { model: made.model } : {}), ...(reasoning ? { effort: reasoning } : {}), pendingCards: () => [] });
+      return { session, ...(made.model ? { model: made.model, label: made.model } : {}), ...(made.role ? { role: made.role } : {}) };
     });
     const runOpts = runOptions(io, {
       workflow, engine, cwd, resolveBlock: loaded.resolveBlock,
@@ -268,7 +268,7 @@ export function startRunCli(o: RunCliOptions): { done: Promise<RunCliResult>; si
     if (ev.type === 'turn_started') say(`\n── ${d.step} ──`);
     else if (ev.type === 'card_queued') say(`▶ ${d.source === 'auto' ? 'auto ' : ''}${d.kind} card queued: ${d.card}`);
     else if (ev.type === 'card_delivered' && d.channel !== 'mid-turn') say(`▶ card delivered (${d.channel}): ${d.card}`);
-    else if (ev.type === 'subagent_started') say(`· ${d.step}: subagent ${d.title} ${d.resumed ? 'resumed' : 'started'} on ${d.label ?? d.model ?? "the CLI's model"}`);
+    else if (ev.type === 'subagent_started') say(`· ${d.step}: subagent ${d.title} ${d.resumed ? 'resumed' : 'started'} on ${d.role ? `${d.role} · ` : ''}${d.label ?? d.model ?? "the CLI's model"}`);
     else if (ev.type === 'subagent_result') say(`· ${d.step}: handed back its result ($${Number(d.cost ?? 0).toFixed(4)}${d.unknown === true ? UNKNOWN_MARK : ''})`);
     else if (ev.type === 'budget_warning') say(`· ${d.text}`);
     else if (ev.type === 'track_started') say(`track ${shownStep(String(d.track))} started (${d.title})`);

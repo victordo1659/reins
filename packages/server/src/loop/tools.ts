@@ -8,7 +8,7 @@ import { sniff, type Media, type Policy } from '@reins/core';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBounded, readBoundedSync, replaceFile, type Bounded } from './fileio.js';
 import { HOME_WORDS, isUnder, toRel, walkFiles, type FsLike } from './paths.js';
 import { HOME_NAMED_WORDS, namesHome, runShell } from './shell.js';
-import { fileWriteWords } from './shell-guard.js';
+import { fileWriteWords, writeTargets } from './shell-guard.js';
 import type { BgChat } from '../mods/types.js';
 import type { ToolSpec } from './types.js';
 
@@ -83,7 +83,7 @@ export interface Tool {
   /** The tool pages its own output (offset, limit), so a long result is not sent to a file. */
   pages?: true;
   /** A refusal that needs only the input (and where the Reins home, the cwd and the platform are). `shellGuard` false: the shell's write check is off. */
-  refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform; shellGuard?: boolean }): string | undefined;
+  refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform; shellGuard?: boolean; keep?: () => string[]; warned?: Set<string> }): string | undefined;
   /** Absent for a tool that cannot run. */
   run?(input: Record<string, unknown>, ctx: ToolCtx, t: Target): ToolOut | Promise<ToolOut>;
 }
@@ -238,9 +238,40 @@ const read: Tool = {
   },
 };
 
+type RefuseCtx = Parameters<NonNullable<Tool['refuse']>>[1];
+
+/** A script's text for the keep guard to scan: at most 64 KB, undefined when it cannot be read. */
+function readScript(file: string): string | undefined {
+  try {
+    return fs.readFileSync(file).subarray(0, 65536).toString('utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** The keep guard (spec D4): refuses once per `key` a write or delete of a file this process cannot read; the same call again runs. */
+function keepWords(targets: string[], c: RefuseCtx, key: string): string | undefined {
+  if (!targets.length || !c.keep || c.warned?.has(key)) return undefined;
+  const norm = (p: string) => (c.platform === 'win32' ? p.toLowerCase() : p);
+  const kept = new Set(c.keep().map(norm));
+  const hit = targets.find((p) => kept.has(norm(p)));
+  if (!hit) return undefined;
+  c.warned?.add(key);
+  const p = path.relative(c.cwd, hit).replace(/\\/g, '/');
+  return `Not run: this would overwrite (or delete) ./${p}. That file was here before this chat and Reins cannot read it to back it up, so nothing could bring it back. Move it aside first (mv ${p} ${p}.orig) or write your build somewhere else. To go ahead anyway, do the same again.`;
+}
+
+/** The Write and Edit `refuse`: the keep guard on the file path (key `<tool>:<abs path>`). */
+const keepFile = (tool: string): NonNullable<Tool['refuse']> => (input, c) => {
+  if (c.shellGuard === false || typeof input.file_path !== 'string') return undefined;
+  const abs = path.resolve(c.cwd, input.file_path);
+  return keepWords([abs], c, `${tool}:${abs}`);
+};
+
 const write: Tool = {
   name: 'Write',
   class: 'write',
+  refuse: keepFile('Write'),
   description: 'Writes a file inside the project folder, replacing it if it exists. Read an existing file first: Write refuses one you have not read. Creates the folders it needs. To change part of a file, use Edit. After a successful write do not read the file again; the result is reliable.',
   words: 'Write the file {file_path}',
   schema: {
@@ -338,6 +369,7 @@ function looseMatch(text: string, old: string, repl: string): { start: number; u
 const edit: Tool = {
   name: 'Edit',
   class: 'write',
+  refuse: keepFile('Edit'),
   description: 'Replaces text in an existing file. old_string must appear exactly once unless replace_all is true. Read the file first; Edit refuses one you have not read. Read shows each line as a number, a tab, then the text: old_string is only the text after the tab, never the number. After a successful edit do not read the file again, unless the result says old_string matched loosely.',
   words: 'Change the file {file_path}',
   schema: {
@@ -746,7 +778,15 @@ const shell = (name: string, what: string): Tool => ({
   words: 'Run a command: {command}',
   schema: shellSchema,
   path: { arg: 'workdir', optional: true },
-  refuse: (input, c) => (namesHome(input.command as string, c) ? HOME_NAMED_WORDS : c.shellGuard === false ? undefined : fileWriteWords(input.command as string)),
+  refuse: (input, c) => {
+    const command = input.command as string;
+    if (namesHome(command, c)) return HOME_NAMED_WORDS;
+    if (c.shellGuard === false) return undefined;
+    return (
+      fileWriteWords(command) ??
+      keepWords(writeTargets(command, typeof input.workdir === 'string' ? path.resolve(c.cwd, input.workdir) : c.cwd, readScript), c, command)
+    );
+  },
   // Belt and braces: the engine only finds the tool this platform offers; a call that gets here for the other one is an unknown tool.
   run: (input, ctx, t) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number; background?: boolean }, { ...ctx, cwd: t.abs }) : fail(noTool(name, ctx.platform, true))),
 });

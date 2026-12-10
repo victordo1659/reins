@@ -242,6 +242,7 @@ describe('landTask', () => {
     const w = await wave(['A']);
     commit(w.run.dir, 'f.js', fns.replace('return 0;', 'return 1;'));
     const tip = head(w.run.dir);
+    w.job.tip = tip; // the fixture moves the run branch by hand; the lane would have saved this tip (P2b)
     write(w.t('A').dir, 'f.js', fns.replace('return 0;', 'return 2;'));
     expect(await landTask(fresh(w), w.t('A'), FIN, w.d)).toBe('kept out');
     expect(w.job.notMerged).toEqual([{ name: 'A', why: 'check failed, undone' }]); // a clash goes back to the task as a fix, not dropped
@@ -255,6 +256,7 @@ describe('landTask', () => {
     const w = await wave(['A', 'B']);
     commit(w.run.dir, 'f.js', fns.replace('return 0;', 'return 1;'));
     commit(w.t('B').dir, 'f.js', fns.replace('return 0;', 'return 2;'));
+    w.job.tip = head(w.run.dir); // the fixture moves the run branch by hand; the lane would have saved this tip (P2b)
     expect(() => g(w.run.dir, 'merge', '--no-ff', '-q', '-m', 'half', w.t('B').branch)).toThrow();
     write(w.t('A').dir, 'a.txt');
     expect(await landTask(fresh(w), w.t('A'), FIN, w.d)).toBe('merged');

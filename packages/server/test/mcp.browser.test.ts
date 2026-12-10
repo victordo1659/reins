@@ -75,7 +75,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     const form = dialog.getByRole('form', { name: 'Add MCP server' });
     await form.getByLabel('Label').fill('Fake');
     await form.getByLabel('Id', { exact: true }).fill('fake');
-    await form.getByLabel('Command').fill(`"${process.execPath}" "${FAKE}"`);
+    await form.getByRole('textbox', { name: 'Command' }).fill(`"${process.execPath}" "${FAKE}"`);
     await form.getByRole('button', { name: 'Add server' }).click();
     await form.waitFor({ state: 'detached' });
     await rowOf().waitFor();

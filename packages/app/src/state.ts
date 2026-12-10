@@ -153,7 +153,12 @@ export function takeRefill(state: State, id: string, input: string): { state: St
 }
 
 export const title = (s: Sess) => s.explicitTitle || s.firstMessage || 'New chat';
-export const openQuestions = (s: Sess) => s.rows.filter((r) => r.type === 'question' && s.open.includes(d(r).id));
+/** The chat's goal: the newest `goal` row's text ('' clears it). */
+export function goalOf(s: Sess): string | undefined {
+  for (let i = s.rows.length - 1; i >= 0; i--) if (s.rows[i]!.type === 'goal') return (s.rows[i]!.data as { text?: string } | null)?.text || undefined;
+  return undefined;
+}
+export const openQuestions =(s: Sess) => s.rows.filter((r) => r.type === 'question' && s.open.includes(d(r).id));
 export const afterOf = (st: State) => Object.values(st.sessions).filter((s) => s.lastSeq > 0).map((s) => `${s.id}:${s.lastSeq}`).join(',');
 
 export function mergeOutput(rows: LogRow[]): LogRow[] {

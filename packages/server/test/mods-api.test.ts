@@ -833,8 +833,8 @@ describe('no kind label map in the app', () => {
     return t.startsWith('//') || t.startsWith('*') || t.startsWith('/*') ? '' : line.replace(/\s\/\/.*$/, '');
   }).join('\n');
   const quoted = (labels: string[], text: string) => labels.filter((l) => new RegExp(`(['"\`])${l}\\1`).test(code(text)));
-  // Providers is also the section name and the provider list's name, and providers are not an Add-ons group.
-  const labels = kindsInOrder().filter((k) => k.id !== 'provider').map((k) => k.label);
+  // Providers is also the section name and the provider list's name, and providers are not an Add-ons group. Roles is the Settings section's name (W34 O4).
+  const labels = kindsInOrder().filter((k) => k.id !== 'provider' && k.id !== 'roles').map((k) => k.label);
   const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : []));
 
   it('the matcher bites on a planted map, and ignores a comment', () => {
@@ -969,8 +969,9 @@ describe('MCP servers and hooks in the store', () => {
     expect(rows.map((c) => c.id)).toEqual(['mcp:unity-mcp', 'mcp:blender-x', 'mcp:remote', 'mcp:old', 'mcp:bad name!', 'mcp:tpl']);
     expect(rows[0]).toMatchObject({ label: 'unity-mcp', installed: false, from: 'From Claude Code', trustLines: [`Runs: ${q(UNITY)} --port 8080`] });
     expect(rows[1]!.trustLines).toEqual(['Runs: uvx blender-mcp', 'Sets: BLENDER_HOST', 'Keys sent to it: BLENDER_API_TOKEN, GH_PAT']);
-    expect(rows[2]).toMatchObject({ noAdd: true, note: 'Uses HTTP, which comes in a later wave.' });
-    expect(rows[3]).toMatchObject({ noAdd: true, note: 'Uses the old SSE transport, which is not supported.' });
+    expect(rows[2]).toMatchObject({ installed: false, trustLines: ['Talks to: https://x.test/mcp'] });
+    expect(rows[2]!.noAdd).toBeUndefined();
+    expect(rows[3]!.noAdd).toBeUndefined();
     expect(rows[4]).toMatchObject({ noAdd: true });
     expect(rows[0]!.noAdd).toBeUndefined();
     expect(JSON.stringify(list(r))).not.toContain('abcdef-token-value');
@@ -996,15 +997,15 @@ describe('MCP servers and hooks in the store', () => {
     expect(found(r).map((c) => c.id)).not.toContain('mcp:blender-x');
   });
 
-  it('Add refuses an http or sse server and a ${X} in the command, with words, and writes nothing', async () => {
+  it('Add takes an http or sse server by its address, and refuses a ${X} in the command, with words', async () => {
     const r = await room();
     claudeFile(r, SERVERS);
     const got = ((await installMods(r.env, ['mcp:remote', 'mcp:old', 'mcp:tpl', 'mcp:bad name!'])).body as Row).results as Row[];
-    expect(got.map((x) => x.ok)).toEqual([false, false, false, false]);
-    expect(got[0]!.error).toContain('later wave');
-    expect(got[1]!.error).toContain('SSE');
+    expect(got.map((x) => x.ok)).toEqual([true, true, false, false]);
     expect(got[2]!.error).toBe("This server's command uses ${X}; add it with the form.");
-    expect(fs.existsSync(path.join(r.dir, 'mods'))).toBe(false);
+    expect(manifest(r, 'remote')).toMatchObject({ kind: 'mcp-server', url: 'https://x.test/mcp' });
+    expect(manifest(r, 'old')).toMatchObject({ kind: 'mcp-server', url: 'https://x.test/sse' });
+    expect(fs.existsSync(path.join(r.dir, 'mods', 'tpl'))).toBe(false);
     expect(readSecrets(r.dir).size).toBe(0);
   });
 

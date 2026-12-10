@@ -12,7 +12,7 @@ import { Icon } from './icons.js';
 import { RunLine } from './RunLine.js';
 import { didNotStart, runView, thinkingHeads, thinkingNow } from './runState.js';
 import { TextTab } from './TextTab.js';
-import { mergeOutput, openQuestions, type Sess } from './state.js';
+import { goalOf, mergeOutput, openQuestions, type Sess } from './state.js';
 import { OptionPicker } from './OptionPicker.js';import { TitleBar } from './TitleBar.js';
 import { problemOf } from './shell.js';
 import { shareName } from './ShareWorkflow.js';
@@ -199,7 +199,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
           {restoring && <div className="rp-dock"><RestorePreview key={`${restoring.point}:${restoring.to}`} sessionId={sess.id} point={restoring.point} to={restoring.to} onClose={() => setRestoring(undefined)} /></div>}
           {noMessage && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
-          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0}
+          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0} {...(goalOf(sess) ? { goal: goalOf(sess)! } : {})}
             {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
             {...(reviseOn ? { placeholder: 'What should change?' } : noMessage && !busy && !(run.live || run.open.length > 0) ? { placeholder: 'Describe the job, for example: the discount in cart.js is wrong, fix it so the tests pass.' } : {})}
             bar={<>

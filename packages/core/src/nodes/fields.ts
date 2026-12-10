@@ -6,7 +6,7 @@ import type { RunEventType } from '../run.js';
 // empty pill's placeholder; `required`: the validator warns while it is empty, so the face says so.
 // `check`: count = a whole number, 1 or more; usd = an amount above 0 (empty means none). `unset`: the value that means absent.
 export type Field = {
-  key: string; label: string; input: 'text' | 'mono' | 'textarea' | 'number' | 'mode' | 'step' | 'model' | 'effort';
+  key: string; label: string; input: 'text' | 'mono' | 'textarea' | 'number' | 'mode' | 'step' | 'model' | 'effort' | 'role';
   error?: string; inherits?: true; ph?: string; required?: true;
   check?: 'count' | 'usd'; unset?: string;
 };
@@ -71,5 +71,6 @@ export const prompt: Field = { key: 'prompt', label: 'Prompt', input: 'textarea'
 export const mode: Field = { key: 'mode', label: 'Mode', input: 'mode', unset: 'write' };
 export const mustPrompt: Field = { ...prompt, required: true }; // phase and subagent: core warns "has no prompt"
 export const reasoning: Field = { key: 'reasoning', label: 'Reasoning', input: 'effort', inherits: true };
+export const role: Field = { key: 'role', label: 'Role', input: 'role', inherits: true };
 export const usd: Field = { key: 'usd', label: 'Budget (USD)', input: 'text', error: USD_ERROR, ph: 'optional', check: 'usd' };
 export const max: Field = { key: 'max', label: 'Max', input: 'number', check: 'count' };

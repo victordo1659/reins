@@ -9,7 +9,7 @@
   "order": 120,
   "pack": "default",
   "tracks": true,
-  "provides": { "kinds": ["subagent"], "attrs": ["model", "reasoning", "usd", "mode", "skills"] },
+  "provides": { "kinds": ["subagent"], "attrs": ["model", "role", "why", "reasoning", "usd", "mode", "skills"] },
   "view": {
     "kind": "subagent",
     "node": { "family": "phase", "variant": "Another model" },
@@ -21,6 +21,8 @@
       { "key": "prompt", "label": "Prompt", "input": "textarea", "required": true },
       { "key": "mode", "label": "Mode", "input": "mode", "unset": "write" },
       { "key": "model", "label": "Model", "input": "model", "inherits": true },
+      { "key": "role", "label": "Role", "input": "role", "inherits": true },
+      { "key": "why", "label": "Why this role", "input": "text", "ph": "optional" },
       { "key": "reasoning", "label": "Reasoning", "input": "effort", "inherits": true },
       { "key": "usd", "label": "Budget (USD)", "input": "text", "error": "USD must be an amount above 0, like 2.50. Leave it empty for no USD limit.", "ph": "optional", "check": "usd" },
       { "key": "skills", "label": "Skills", "input": "text", "ph": "skill names, separated by commas" }

@@ -1953,6 +1953,18 @@
      "inherits": true
     },
     {
+     "key": "role",
+     "label": "Role",
+     "input": "role",
+     "inherits": true
+    },
+    {
+     "key": "why",
+     "label": "Why this role",
+     "input": "text",
+     "ph": "optional"
+    },
+    {
      "key": "reasoning",
      "label": "Reasoning",
      "input": "effort",
@@ -2023,6 +2035,8 @@
    "kind": "subagent",
    "attrs": [
     "model",
+    "role",
+    "why",
     "reasoning",
     "usd",
     "mode",

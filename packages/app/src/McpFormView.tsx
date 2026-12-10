@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { ApiError, post } from './api.js';
-import { emptyMcp, mcpBody, MCP_FIELDS, type McpForm as Form } from './mcpForm.js';
+import { Dropdown } from './Dropdown.js';
+import { emptyMcp, mcpBody, MCP_FIELDS, withHoles, type McpForm as Form, type McpTransport } from './mcpForm.js';
 import { errorsByField } from './providerForm.js';
 
 const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
 const problemsOf = (e: unknown): string[] => (e instanceof ApiError && Array.isArray(e.body?.problems) ? e.body.problems : [sayErr(e)]);
 
-/** Add MCP server: a command Reins starts with a chat. A key is saved in the key store, never in the server's file. */
+/** Add MCP server: a command Reins starts with a chat, or an address it connects to. A key is saved in the key store, never in the server's file. */
 export function McpForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const [f, setF] = useState(emptyMcp);
   const [server, setServer] = useState<{ byField: Record<string, string[]>; general: string[] }>({ byField: {}, general: [] });
@@ -32,7 +33,8 @@ export function McpForm({ onDone, onCancel }: { onDone: () => void; onCancel: ()
       setBusy(false);
     }
   }
-  const text = (k: 'label' | 'id' | 'command' | 'timeout' | 'tools', name: string, ph: string) => (
+  const address = f.mode === 'address';
+  const text = (k: 'label' | 'id' | 'command' | 'url' | 'timeout' | 'tools', name: string, ph: string) => (
     <label className="ffield">{name}
       <input value={f[k]} placeholder={ph} onChange={(e) => set({ [k]: e.target.value })} />
       <Err k={k} />
@@ -44,7 +46,24 @@ export function McpForm({ onDone, onCancel }: { onDone: () => void; onCancel: ()
       {server.general.map((t) => <p key={t} className="ferr" role="alert">{t}</p>)}
       {text('label', 'Label', 'My server')}
       {text('id', 'Id', 'my-server')}
-      {text('command', 'Command', 'npx -y some-mcp-server')}
+      <fieldset className="ffield"><legend>How Reins reaches it</legend>
+        <label><input type="radio" name="mcp-mode" checked={!address} onChange={() => set({ mode: 'command' })} /> Command</label>
+        <label><input type="radio" name="mcp-mode" checked={address} onChange={() => set({ mode: 'address' })} /> Address</label>
+      </fieldset>
+      {address ? (
+        <>
+          {text('url', 'Address', 'https://mcp.example.com/mcp')}
+          <label className="ffield">Transport
+            <Dropdown label="Transport" value={f.transport} onChange={(v) => set({ transport: v as McpTransport })} options={[{ value: 'auto', label: 'Auto' }, { value: 'http', label: 'Streamable HTTP' }, { value: 'sse', label: 'SSE' }]} />
+            <Err k="transport" />
+          </label>
+          <label className="ffield">Headers (optional, one Name: value per line; use {'${NAME}'} for a key)
+            <textarea aria-label="Headers" rows={2} placeholder="Authorization: Bearer ${MY_SERVER_TOKEN}" value={f.headers}
+              onChange={(e) => set({ headers: e.target.value, keys: withHoles(f.keys, e.target.value) })} />
+            <Err k="headers" />
+          </label>
+        </>
+      ) : text('command', 'Command', 'npx -y some-mcp-server')}
       <fieldset className="ffield"><legend>Keys (saved to Reins, not to the server file)</legend>
         {f.keys.map((k, i) => (
           <div className="mrow" key={i}>
@@ -56,10 +75,12 @@ export function McpForm({ onDone, onCancel }: { onDone: () => void; onCancel: ()
         <button type="button" onClick={() => set({ keys: [...f.keys, { env: '', value: '' }] })}>Add key</button>
         <Err k="keys" />
       </fieldset>
-      <label className="ffield">Environment (optional, one NAME=value per line)
-        <textarea aria-label="Environment" rows={2} value={f.env} onChange={(e) => set({ env: e.target.value })} />
-        <Err k="env" />
-      </label>
+      {!address && (
+        <label className="ffield">Environment (optional, one NAME=value per line)
+          <textarea aria-label="Environment" rows={2} value={f.env} onChange={(e) => set({ env: e.target.value })} />
+          <Err k="env" />
+        </label>
+      )}
       {text('timeout', 'Timeout in seconds (optional)', 'no timer')}
       {text('tools', 'Only these tools (optional)', 'all tools')}
       <div className="pactions">

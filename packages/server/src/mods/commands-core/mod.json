@@ -14,6 +14,8 @@
       "call": { "action": "run", "body": { "path": "{arg}" } } },
     { "name": "model", "line": "Switch this chat's model", "category": "Chat", "arg": "model", "argRequired": true,
       "call": { "action": "settings", "body": { "model": "{arg}" } } },
+    { "name": "goal", "line": "Set a goal the agent works toward until a judge says done", "category": "Chat", "arg": "goal",
+      "call": { "action": "goal", "body": { "text": "{arg}" } } },
     { "name": "new", "line": "Start a new chat in this folder", "category": "App", "open": "new-chat" },
     { "name": "mods", "line": "Open the Marketplace", "category": "App", "open": "marketplace" },
     { "name": "help", "line": "List every command, skill and playbook", "category": "App", "open": "help" }

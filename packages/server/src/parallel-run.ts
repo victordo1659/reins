@@ -255,7 +255,9 @@ export async function tidyRun(job: ParallelJob, d: GitDeps): Promise<void> {
   await git(dir, ['clean', '-fdq'], d, { noSignal: true });
 }
 
-/** One step of the lane: merge a task into the run branch. `job` is a fresh read. 'stopped' leaves `checking` set. */
+export const MOVED_TIP_WORDS = "The main project's branch (or the run branch) moved while the run was going, so Reins stopped merging. Check it, then Merge.";
+
+/** One step of the lane: merge a task into the run branch. `job` is a fresh read. 'stopped' leaves `checking` set, or the run `failed` with the moved-branch words. */
 export async function landTask(job: ParallelJob, t: ParallelJobTask, end: string | undefined, d: RunDeps): Promise<'kept out' | 'merged' | 'stopped'> {
   const dir = job.runBranch!.dir;
   const keep = (why: string) => d.save({ job: { notMerged: [...job.notMerged, { name: t.name, why }], checking: undefined } });
@@ -266,6 +268,12 @@ export async function landTask(job: ParallelJob, t: ParallelJobTask, end: string
     if ((e as { code?: unknown }).code !== 1) throw e; // exit 1 is the answer "no"; anything else is a real failure
   }
   const before = await git(dir, ['rev-parse', 'HEAD'], d);
+  // The main branch and the run branch must be where the run left them: a task's shell shares both with this repo.
+  await checkMain(job, d);
+  if (await git(job.repo, ['rev-parse', 'HEAD'], d) !== job.head || before !== (job.tip ?? job.head)) {
+    d.save({ phase: 'failed', job: { words: MOVED_TIP_WORDS } });
+    return 'stopped';
+  }
   d.save({ job: { checking: { task: t.name, before } } }); // BEFORE the merge: a kill between the two is read back from `before`
   const r = await mergeInOrder(dir, [t], d);
   if (r.conflict) {
@@ -275,14 +283,14 @@ export async function landTask(job: ParallelJob, t: ParallelJobTask, end: string
     return 'kept out';
   }
   if (!r.merged.length) return 'stopped';
-  d.save({ job: { merged: [...job.merged, t.name] } });
+  d.save({ job: { merged: [...job.merged, t.name], tip: await git(dir, ['rev-parse', 'HEAD'], d, { noSignal: true }) } }); // the check may undo it: undoTask puts `before` back
   return 'merged';
 }
 
 /** Resets the run branch to before the merge. Not a revert: a later merge of the same branch must bring the whole branch again. */
 export async function undoTask(job: ParallelJob, t: ParallelJobTask, output: string, d: RunDeps): Promise<void> {
   await git(job.runBranch!.dir, ['reset', '--hard', '-q', job.checking!.before], d, { noSignal: true });
-  d.save({ job: { merged: job.merged.filter((n) => n !== t.name), notMerged: [...job.notMerged, { name: t.name, why: 'check failed, undone' }], failures: { ...job.failures, [t.name]: output }, checking: undefined } });
+  d.save({ job: { merged: job.merged.filter((n) => n !== t.name), notMerged: [...job.notMerged, { name: t.name, why: 'check failed, undone' }], failures: { ...job.failures, [t.name]: output }, checking: undefined, tip: job.checking!.before } });
 }
 
 /** Throws when the main folder is dirty or off its branch. Saves nothing. */

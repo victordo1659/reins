@@ -52,6 +52,17 @@ export interface OpenOptions {
   /** The per-model running totals Reins last counted for this session; undefined = not known. */
   costBaseByModel?: Record<string, number>;
   readOnly?: boolean;
+  /**
+   * The engine's done point (after the closing notes): the host may answer with a user message and the turn goes on, or undefined to end it.
+   * Not asked for an aborted turn, a cut-off reply or a budget stop. A throw counts as undefined.
+   */
+  onDone?: (text: string, signal: AbortSignal) => Promise<string | undefined>;
+  /** The paths (absolute) of files the chat must not overwrite blind; the refusing tools read it (the keep guard). */
+  keep?: () => string[];
+  /** false: the engine reads no project instruction files (a one-off judge must not be steered by a repo file). */
+  instructions?: false;
+  /** true: a failed reply call gets one try, not the table's (the first call after a switch back to the primary). */
+  oneTry?: () => boolean;
   policy: () => Policy;
   onApprove?: (req: ToolRequest) => Promise<Decision>;
   /** A card is its text, or its text and the media that ride with it (a steer with attachments). */

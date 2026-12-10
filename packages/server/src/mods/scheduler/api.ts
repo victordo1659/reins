@@ -54,7 +54,7 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     const by = req.by ?? 'user';
     if (by === 'agent' && old && old.by !== 'agent') return bad('Not saved: the agent can change only jobs it made.');
     // An update starts from what the job has; a new prompt drops the playbook and the other way round. An agent never sees or sets the model fields.
-    const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};
+    const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'role', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};
     if (req.body.prompt !== undefined) delete base.playbook;
     if (req.body.playbook !== undefined) delete base.prompt;
     const merged: Record<string, unknown> = { ...base, ...req.body, by };

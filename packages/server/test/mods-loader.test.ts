@@ -592,7 +592,7 @@ describe('fix round', () => {
     it('an unknown kind is listed with its words', async () => {
       h.writeMod('acme', provider('acme', { kind: 'gadget' }));
       const { mods } = await load();
-      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, check, command, condition, delivery, guidance, hook, mcp-server, mcp-source, memory, protocol, provider, runner, scheduler, search, skill-source, template, tool, vibe.']);
+      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, check, command, condition, delivery, goal, guidance, hook, mcp-server, mcp-source, memory, protocol, provider, roles, runner, scheduler, search, skill-source, template, tool, vibe.']);
     });
   });
 
@@ -1114,7 +1114,8 @@ describe('W24: mcp-server, hook and mcp-source kinds', () => {
   it('mcp-server: no command, a url, code, a key-looking env value, a bad key variable are refused', async () => {
     expect(await problemsOf(server({ command: undefined }))).toEqual(['`w`: `command` must be one line of 1 to 2000 characters.']);
     expect(await problemsOf(server({ command: 'a\nb' }))).toHaveLength(1);
-    expect(await problemsOf(server({ url: 'https://x.test/mcp' }))).toEqual(['`w`: HTTP servers come in a later wave; W24 runs a server by its command.']);
+    expect(await problemsOf(server({ url: 'https://x.test/mcp' }))).toEqual(['`w`: give one of `command` and `url`, not both.']);
+    expect(await problemsOf(server({ command: undefined, url: 'https://x.test/mcp' }))).toEqual([]);
     expect(await problemsOf(server({ main: 'x.js' }))).toEqual(['`w`: an MCP server mod is data only; it cannot have code (`main`).']);
     expect(await problemsOf(server({ env: { TOKEN_X: 'sk-abcdefghijklmnop' } }))).toEqual(['`w`: `env` value of TOKEN_X looks like a key. Put it in `keys`, so it is kept in the key store.']);
     expect(await problemsOf(server({ env: { 'bad name': 'x' } }))).toHaveLength(1);

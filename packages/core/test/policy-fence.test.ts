@@ -50,6 +50,16 @@ describe('Policy.inside: shell', () => {
     expect(sh('git --git-dir=D:\\x status')).toContain('D:\\x');
     expect(sh('cd .. && ls')).toContain('guard');
   });
+  it('text with spaces inside quotes is not a path (P2)', () => {
+    expect(sh('git add -A; git commit -q -m "Add GET /api/boards/:id/stats and use it" ; git log --oneline')).toBeNull();
+    expect(sh('Add-Content public/style.css ".count { color: red } /* see /api/columns/ */"', CWD, 'PowerShell')).toBeNull();
+    expect(sh("echo 'a /api/x/y b'")).toBeNull();
+    // a quoted path still counts, with or without spaces in it; so does code run from a string
+    expect(sh('cat "../other dir/x"')).toContain('guard');
+    expect(sh('cat "/api/columns/"')).toContain('guard');
+    expect(sh('bash -c "cat /etc/passwd"')).toContain('guard');
+    expect(sh('pwsh -Command "Get-Content /api/x/y"', CWD, 'PowerShell')).toContain('guard');
+  });
   it('posix cwd', () => {
     expect(sh('echo x > /dev/null', '/home/me/wt/a')).toBeNull();
     expect(sh('cd /home/me/wt/a && ls', '/home/me/wt/a')).toBeNull();

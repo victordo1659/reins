@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { canAutoLand, createWave, isWave, needMet, settled, waitsOn, waveReport } from '../src/parallel-wave.js';
-import { addWorktrees, landRun, landTask, RUN_BRANCH, undoTask } from '../src/parallel-run.js';
+import { addWorktrees, landRun, landTask, MOVED_TIP_WORDS, RUN_BRANCH, undoTask } from '../src/parallel-run.js';
 import type { ParallelJob, ParallelPhase, RunDeps } from '../src/parallel-run.js';
 import { openStore } from '../src/store.js';
 import type { ParallelRow } from '../src/store.js';
@@ -515,16 +515,14 @@ describe('auto-land', () => {
     expect(mainMerges(r)).toEqual(['parallel: merge run branch', 'init']);
   });
 
-  it('keeps the press when main moved, and Merge then lands it with a check', async () => {
+  it('stops the lane when main moved (P2b): failed with the words, no check, nothing merged', async () => {
     const r = await rig(['A'], { gate: true, fence: true });
     r.finish('A');
     fs.writeFileSync(path.join(r.repo, 'm.txt'), 'x'); g(r.repo, 'add', '-A'); g(r.repo, 'commit', '-q', '-m', 'moved');
     await r.lane();
-    expect(r.run().phase).toBe('running');
-    expect(r.lines()).toEqual(['a.txt']); // only the lane's check, in the run branch
-    await landRun({ ...r.job(), words: '' }, { A: FIN }, r.deps());
-    expect(r.run().phase).toBe('done');
-    expect(r.job().gateResult).toBe('pass');
-    expect(r.lines()).toEqual(['a.txt', 'a.txt,m.txt']); // the second check ran in the owner folder
+    expect(r.run().phase).toBe('failed');
+    expect(r.job().words).toBe(MOVED_TIP_WORDS);
+    expect(r.job().merged).toEqual([]);
+    expect(r.lines()).toEqual([]); // the lane stopped before its check
   });
 });

@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { resetFields } from '../../loop/retry.js';
+import { ProviderError } from '../../send.js';
 import { parseSse } from '../../loop/sse.js';
 import { nativeSearchOf, type Msg, type ModelRequest, type WireEvent, type WireMedia } from '../../loop/types.js';
 import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, accumulate, count, failures, given, isObj, listModelIds, merge, mergeBodies, setOwn, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
+
+/** An in-stream `error.type` as the HTTP status it stands for, so the loop classes it as it does an answer. */
+const ERROR_STATUS: Record<string, number> = { overloaded_error: 529, rate_limit_error: 429, api_error: 500, invalid_request_error: 400 };
 
 /** Thinking blocks go back only within the turn being continued (after a tool result). Confirmed against the real API in W29 T: thinking of an earlier turn may be left out (200). */
 const THINKING_ONLY_IN_THE_TURN = true;
@@ -292,7 +297,12 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
           break read;
         case 'error': {
           const e = j.error;
-          throw fail((who) => `${who} reported an error`, String(isObj(e) ? (e.message ?? 'no details') : (e ?? 'no details')));
+          // The type says what class it is (spec D2); an unknown type stays as it was (a stream cut).
+          const status = isObj(e) && typeof e.type === 'string' && Object.hasOwn(ERROR_STATUS, e.type) ? ERROR_STATUS[e.type] : undefined;
+          // The words stay ("reported an error"); only the class changes, so the error is made a ProviderError after `fail` built it.
+          const err = fail((who) => `${who} reported an error`, String(isObj(e) ? (e.message ?? 'no details') : (e ?? 'no details')));
+          if (status !== undefined) Object.assign(Object.setPrototypeOf(err, ProviderError.prototype), { status, name: 'ProviderError' });
+          throw Object.assign(err, isObj(e) ? resetFields(e) : {});
         }
         default:
           break; // ping, and any event Reins does not know

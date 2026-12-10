@@ -6,7 +6,7 @@ export type RunStatus = 'running' | 'done' | 'failed' | 'stopped' | 'needs-you' 
 export interface Run { at: number; endedAt?: number; sessionId?: string; status: RunStatus; costUsd?: number; why?: string; count?: number; delivered?: string[] }
 export interface Job {
   id: string; name: string; schedule: string; prompt?: string; playbook?: string; cwd: string;
-  provider?: string; model?: string; effort?: string; capUsd?: number; deliver: string[];
+  provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; deliver: string[];
   catchUp?: boolean; graceMinutes?: number; repeat?: number; paused: boolean; ended?: boolean;
   by: 'user' | 'agent'; nextAt: number; lastFire?: string; runs: Run[];
 }
@@ -38,7 +38,7 @@ export function writeJobs(dir: string, jobs: Job[]): void {
   renameSync(tmp, f); // one writer per home, and the rename leaves no half file
 }
 
-const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);
+const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);
 const DELIVER = /^[\w.-]+(:[^\r\n]{1,200})?$/;
 
 // The shape rules that need no server. The schedule text and the folder are the caller's to check.
@@ -56,6 +56,8 @@ export function checkJob(raw: Record<string, unknown>, o: { has(s: string): bool
   if (!cwd || !isAbsolute(cwd)) return no('the folder must be a full path.');
   const by = raw.by === 'agent' ? 'agent' : 'user';
   if (by === 'agent') for (const k of ['model', 'effort', 'provider']) if (raw[k] !== undefined) return no(`a job made by the agent cannot set ${k}.`);
+  // A role is a kind of work, not a model: an agent may name one (the map stays the user's). An unknown id falls through to the default at run time.
+  if (raw.role !== undefined && !(typeof raw.role === 'string' && /^[a-z0-9-]{1,30}$/.test(raw.role))) return no('role is a role id: lowercase letters, digits and dashes.');
   let capUsd: number | undefined;
   if (raw.capUsd !== undefined) {
     if (typeof raw.capUsd !== 'number' || !(raw.capUsd > 0) || !Number.isFinite(raw.capUsd)) return no('the cap must be a number over 0.');
@@ -73,7 +75,7 @@ export function checkJob(raw: Record<string, unknown>, o: { has(s: string): bool
   if (raw.graceMinutes !== undefined && !(typeof raw.graceMinutes === 'number' && raw.graceMinutes >= 0)) return no('graceMinutes is a number, 0 or more.');
   if (raw.repeat !== undefined && !(Number.isInteger(raw.repeat) && (raw.repeat as number) >= 1)) return no('repeat is a whole number, 1 or more.');
   const str = (k: string): string | undefined => (typeof raw[k] === 'string' && raw[k] ? (raw[k] as string) : undefined);
-  const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;
+  const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), role: str('role'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;
   return { job: Object.fromEntries(Object.entries(job).filter(([, v]) => v !== undefined)) as unknown as JobInput };
 }
 

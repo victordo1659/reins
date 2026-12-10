@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { resetFields } from '../../loop/retry.js';
 import { parseSse } from '../../loop/sse.js';
 import { nativeSearchOf, type Msg, type ModelRequest, type WireEvent, type WireMedia } from '../../loop/types.js';
 import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, failures, given, isObj, listModelIds, mergeBodies, setOwn, usageOf, type Obj } from '../../loop/wire-util.js';
@@ -138,7 +139,7 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
     const message = typeof e.message === 'string' && e.message !== '' ? e.message : undefined;
     const text = [code, message].filter(Boolean).join(': ') || 'no details';
     const status = code !== undefined && Object.hasOwn(CODE_STATUS, code) ? CODE_STATUS[code] : undefined;
-    return fail((who) => `${who} reported an error`, text, status);
+    return Object.assign(fail((who) => `${who} reported an error`, text, status), resetFields(e));
   };
 
   let finished = false;

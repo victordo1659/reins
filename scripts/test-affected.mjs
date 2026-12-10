@@ -125,9 +125,9 @@ export function parseResults(root, j) {
   const res = new Map();
   for (const r of j.testResults ?? []) {
     const k = rel(root, r.name);
-    const o = res.get(k) ?? { passed: 0, failed: 0, flaky: false };
+    const o = res.get(k) ?? { passed: 0, failed: 0, skipped: 0, flaky: false };
     for (const a of r.assertionResults ?? []) {
-      if (a.status === 'passed') { o.passed++; if (a.failureMessages?.length) o.flaky = true; } else if (a.status === 'failed') o.failed++;
+      if (a.status === 'passed') { o.passed++; if (a.failureMessages?.length) o.flaky = true; } else if (a.status === 'failed') o.failed++; else if (a.status === 'skipped' || a.status === 'pending') o.skipped++;
     }
     if (r.status === 'failed' && !o.failed) o.failed++;
     res.set(k, o);
@@ -177,6 +177,7 @@ async function main() {
       const k = rel(root, f), o = res.get(k);
       if (o && o.failed === 0 && o.passed > 0 && o.flaky) flaky.push(k); // green only after a retry: not stored, so it re-runs next time
       else if (o && o.failed === 0 && o.passed > 0) { state[k] = fp.get(k); passed++; }
+      else if (o && o.failed === 0 && o.skipped > 0) { state[k] = fp.get(k); passed++; } // an opt-in file (real desktop, real keys) that skipped every test: nothing failed, nothing ran
       else if (o && o.failed > 0) failed.push(k);
       else failed.push(`${k} (no test ran)`);
     }

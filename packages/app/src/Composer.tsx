@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Diagnostic, Media } from '@reins/core';
 import type { Item, Palette } from '@reins/server/palette.js';
-import { ApiError, get, post, sendCard, uploadMedia } from './api.js';
+import { ApiError, get, post, sendCard, setGoal, uploadMedia } from './api.js';
 import { Icon } from './icons.js';
 import { Thumb } from './Media.js';
 import { openMarketplace } from './ModStore.js';
@@ -43,7 +43,9 @@ function Rows({ rows, cur, pick, busy, more, fold }: { rows: Row[]; cur?: number
 }
 
 /** Chips (model, reasoning, auto-approve) come in as `bar`. `runLine`: the run line shows, so it has the Stop and the words say the run. */
-export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk }: { id: string; cwd: string; busy: boolean; locked?: boolean; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
+export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal }: { id: string; cwd: string; busy: boolean; locked?: boolean; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
+  /** The chat's goal (the newest `goal` row): a chip "Goal: <text>" with a clear button. */
+  goal?: string;
   /** A chip "Template: <label> [x]"; Send posts /template instead of /message. `focusAsk`: a new value focuses the box. */
   template?: { id: string; label: string }; onTemplate?: (t: undefined) => void; placeholder?: string; focusAsk?: number }) {
   const [text, setText] = useState('');
@@ -203,6 +205,14 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         <div className="dd-menu pal" role="listbox" aria-label="Commands and skills">
           {busy && picker.matches.some((i) => i.chip === 'tags') && <div className="dd-opt off hint" role="presentation">Tags start a new run; wait until the session is idle.</div>}
           <Rows rows={rows} cur={nav.length ? idx % nav.length : -1} pick={pick} busy={busy} more={expand} fold={fold} />
+        </div>
+      )}
+      {goal && (
+        <div className="chips">
+          <span className="chip tag" title={goal} style={{ display: 'inline-flex', maxWidth: '100%' }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Goal: {goal}</span>
+            <button aria-label="Clear the goal" onClick={() => void setGoal(id, 'clear').catch(fail)}>x</button>
+          </span>
         </div>
       )}
       {template && (

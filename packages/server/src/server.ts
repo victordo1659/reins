@@ -18,7 +18,9 @@ import { readSecrets, type Redactor } from './secrets.js';
 import type { Hook } from './hooks.js';
 import { createMcpPool, type McpServer } from './mcp/pool.js';
 import { createLiveModels } from './live-models.js';
+import { sharedFallback } from './fallback.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
+import { roleFor, roleModel, rolesOf, type RoleModel } from './roles.js';
 import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
 import type { LoadedMod, MemoryFactory, Mods, Protocol, ProtocolManifest, ProviderManifest, RegisteredTool, Runner, SendWithKey } from './mods/types.js';
@@ -33,12 +35,12 @@ import { createBackground, type BgItem } from './background.js';
 import { closeBrowser } from './mods/browser/launch.js';
 import { createHolds } from './holds.js';
 import { capWords, checkBody, checkSpec, folderGone, norm, openResume, parallelSeam, runOfSession, spentOf, usdOf, type RunSpec } from './parallel.js';
-import { lastEnd } from './parallel-fix.js';
+import { lastEnd, rerunWords } from './parallel-fix.js';
 import { activeStyle } from './agents.js';
 import { chatMarkdown } from './chat-export.js';
 import { parallelTimings, sessionTimings } from './timings.js';
 import { createWave, isWave, settled, waitsOn, waveReport, type FixDeps } from './parallel-wave.js';
-import { addWorktrees, cleanRun, dirtyOf, git, installAll, landRun, mergeRun, preflight, repoOf, RUN_BRANCH, saveWork, type GitDeps, type ParallelJobTask, type RunDeps } from './parallel-run.js';
+import { addWorktrees, cleanRun, dirtyOf, git, installAll, landRun, mergeRun, preflight, refreshTask, repoOf, RUN_BRANCH, saveWork, type GitDeps, type ParallelJobTask, type RunDeps } from './parallel-run.js';
 import { filesOverlap } from './job-files.js';
 import { createJobQueue } from './job-queue.js';
 import { createSampler, realCpus } from './job-machine.js';
@@ -125,7 +127,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'roles.map'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -147,7 +149,7 @@ type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -229,6 +231,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
     if ('error' in t) return fail(/^There is no/.test(t.error) ? 404 : 400, t.error);
     return fromAck(s.template({ id: template, ...t }, task));
   },
+  goal: (s, b) => (str(b.text) && (b.send === undefined || typeof b.send === 'boolean') ? fromAck(s.setGoal(b.text, b.send !== false)) : fail(400, 'text must be a string; send true or false.')),
   card: (s, b) => {
     if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, "kind must be 'steer', 'now' or 'stop'.");
     if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');
@@ -396,7 +399,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children }),
     ...(o.redactor ? { redactor: o.redactor } : {}), openCwds,
   });
-  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds });
+  const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds, roleView: (role) => {
+    const r = roleRun(role);
+    if (!r || !('model' in r)) return undefined;
+    const p = providers.find((x) => x.id === r.provider);
+    const inputPrice = p ? list(p).find((m) => m.id === r.model)?.price?.input : undefined;
+    return { model: `${r.provider}:${r.model}`, label: r.label, ...(inputPrice !== undefined ? { inputPrice } : {}) };
+  } });
   drafts.boot();
   const redact = (s: string) => (o.redactor ? o.redactor.redact(s) : s);
   // W24 MCP servers: one pool for the process, kept in step with the mods that are on and trusted (the registry holds only those) at every reload. Its keys are
@@ -408,9 +417,14 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const mcpServers = (): McpServer[] => mods.registry.ids('mcp-server').flatMap((id) => {
     const m = mods.registry.get<LoadedMod>('mcp-server', id);
     const raw = isObject(m?.manifest) ? m.manifest : undefined;
-    if (!m || !raw || typeof raw.command !== 'string') return [];
+    if (!m || !raw || (typeof raw.command !== 'string' && typeof raw.url !== 'string')) return [];
     return [{
-      id, label: labelOf(m, raw), command: raw.command,
+      id, label: labelOf(m, raw),
+      ...(typeof raw.command === 'string' ? { command: raw.command } : {}),
+      // The address, transport and headers as written, holes kept: the pool fills them when a connection opens.
+      ...(typeof raw.url === 'string' ? { url: raw.url } : {}),
+      ...(raw.transport === 'http' || raw.transport === 'sse' ? { transport: raw.transport } : {}),
+      ...(isObject(raw.headers) ? { headers: raw.headers as Record<string, string> } : {}),
       ...(isObject(raw.env) ? { env: raw.env as Record<string, string> } : {}),
       ...(Array.isArray(raw.keys) ? { keys: raw.keys.flatMap((k) => (isObject(k) && typeof k.env === 'string' ? [k.env] : [])) } : {}),
       ...(typeof raw.timeout === 'number' ? { timeout: raw.timeout } : {}),
@@ -525,6 +539,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));
   const fix: FixDeps = {
     limits: () => ({ fixTries: readSetting(o.store, 'jobs.fixTries'), redirects: readSetting(o.store, 'jobs.redirects') }),
+    stall: () => readSetting(o.store, 'jobs.stall'),
     auto: (run) => run.approve === 'fence' || readSetting(o.store, 'autoApprove'),
     capWords: (sessionId) => capWords(o.store, sessionId),
     redact: (s) => (o.redactor ? o.redactor.redact(s) : s),
@@ -549,6 +564,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const holds = createHolds();
   // W33 D3: the background registry. Its rows go in the chat like a note; an item that ends wakes its chat (below).
   const chatRow = (id: string, type: string, data: Record<string, unknown>) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type, data })); };
+  /** W34 D8: the role's words once per chat (the chat's own role and the job's can say the same thing). */
+  const noteOnce = (id: string, text: string) => { if (!o.store.readLog(id).some((r) => r.type === 'note' && (r.data as { text?: unknown } | null)?.text === text)) chatRow(id, 'note', { text }); };
   const pendingWakes = new Map<string, BgItem[]>();
   let closingNow = false;
   /** Sends what ended in this chat, as one message the chat answers. Only when the chat is idle with no open question, never as a steer; else it waits for `onIdle`. */
@@ -740,6 +757,16 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { id: p.id, label: p.label, status: statusOf(p.id), ...(consent ? { consent } : {}), models: list(p) };
   });
 
+  /** W34 D8: what a role (or, with `use`, the default role of a use) runs on. Undefined = no map or not mapped: callers do what they did before. `{ words }` = use the chat's model. */
+  const roleRun = (role: string | undefined, use?: string): RoleModel | undefined => {
+    const id = role ?? (use === undefined ? undefined : roleFor(rolesOf(mods.registry), use));
+    if (id === undefined) return undefined;
+    return roleModel(id, {
+      map: readSetting(o.store, 'roles.map'), chat: defaultProvider()?.id ?? '', installed: deps.providers!.installed,
+      usable: (p) => (statusOf(p) === 'needs-key' ? 'it has no login' : undefined), cooling: sharedFallback.cooling,
+    }, rolesOf(mods.registry).find((r) => r.id === id)?.label ?? id);
+  };
+
   function create(b: Body): Reply {
     if (!str(b.cwd) || !path.isAbsolute(b.cwd)) return fail(400, 'cwd must be an absolute path.');
     // A root (a drive, a share, `/`) is refused as text, before the filesystem is asked anything about it (a `stat` of a share root can hang).
@@ -749,7 +776,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (isNetworkForm(b.cwd)) return fail(400, NETWORK_WORDS);
     if (b.cwd.includes('\0') || !fs.statSync(b.cwd, { throwIfNoEntry: false })?.isDirectory()) return fail(400, 'cwd is not a folder.');
     if (b.engine !== undefined && !str(b.engine)) return fail(400, 'engine must be a string.');
-    const provider = b.engine === undefined ? defaultProvider() : providers.find((p) => p.id === b.engine);
+    // W34 D8: no engine and no model = nothing pinned, so the orchestrator role (when mapped and usable) picks provider, model and effort. A model or an engine in the body is a pin.
+    const chosen = b.engine === undefined && b.model === undefined ? roleRun(undefined, 'chat') : undefined;
+    const onRole = chosen && 'model' in chosen ? chosen : undefined;
+    const provider = b.engine === undefined ? (onRole ? providers.find((p) => p.id === onRole.provider) ?? defaultProvider() : defaultProvider()) : providers.find((p) => p.id === b.engine);
     // What the caller typed is quoted only when it has the shape of an id; any other text is never repeated.
     if (!provider) return fail(400, b.engine === undefined ? 'No provider is installed. Add one in Settings > Mods.' : ID_SHAPE.test(b.engine as string) ? `No provider \`${b.engine}\` is installed.` : 'That provider is not installed.');
     const tooWide = projectFolderWords(b.cwd, o.dir, o.userHome);
@@ -759,6 +789,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // The settings route's two checks, only when the caller asks (`strict`, from `reins ask --model`): the app and old chats may start from a name no list has.
     if (b.strict === true && str(b.model) && b.model !== '' && !describeModel(provider.id, b.model.trim(), undefined).listed) return fail(400, "Unknown model for this session's provider.");
     if (b.strict === true && str(b.effort) && b.effort !== '' && !describeEffort(provider.id, b.effort).listed) return fail(400, 'Unknown reasoning level.');
+    if (onRole && provider.id === onRole.provider) {
+      b.model = onRole.model;
+      if (b.effort === undefined && onRole.effort) b.effort = onRole.effort;
+    }
     if (b.sameAsLast === true && b.model === undefined) {
       const here = folderKey(b.cwd);
       const last = o.store.listSessions().filter((x) => x.engine === provider.id && folderKey(x.cwd) === here).sort((x, y) => y.updatedAt - x.updatedAt)[0];
@@ -773,6 +807,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const s = openSession(deps, o.store.getSession(row.id)!, true);
     if (b.autoApprove === true) s.settings({ autoApprove: true }); // writes the setting and logs the row the app listens for
     sessions.set(row.id, s);
+    if (chosen && 'words' in chosen) noteOnce(row.id, chosen.words);
     memory?.warm(row.cwd);
     mcp.open(row.cwd);
     void drafts.tidy(row.cwd, { auto: true }).catch(() => undefined);
@@ -835,7 +870,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const made: Array<{ name: string; sessionId: string }> = [];
     for (const t of tasks) {
       const p = picked.get(t.name);
-      const r = create({ cwd: fs.realpathSync.native(t.dir), title: `parallel: ${t.name}`, ...(p ? { engine: p.provider, model: p.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });
+      // A task with no model is not "unpinned": the orchestrator role is for the main chat, so the copy gets today's default provider.
+      const r = create({ cwd: fs.realpathSync.native(t.dir), title: `parallel: ${t.name}`, ...(p ? { engine: p.provider, model: p.model } : defaultProvider() ? { engine: defaultProvider()!.id } : {}), ...(t.effort ? { effort: t.effort } : {}) });
       if (r.status !== 200) throw Object.assign(new Error((r.body as { error?: string }).error ?? 'Cannot make the session.'), { reply: r });
       made.push({ name: t.name, sessionId: (r.body as { id: string }).id });
     }
@@ -850,14 +886,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const taken = (n: string) => fresh.tasks.some((x) => x.name === n) || !!fresh.job?.tasks.some((x) => x.name === n);
       let name = `${t.name} planner`;
       for (let n = 2; taken(name); n++) name = `${t.name} planner ${n}`;
-      const model = fresh.job?.plannerModel ?? t.model;
-      const effort = fresh.job?.plannerEffort ?? t.effort;
+      // W34 D8: the planner's model > the `planner` default role > the task's model.
+      const byRole = fresh.job?.plannerModel ? undefined : roleRun(undefined, 'planner');
+      const planRole = byRole && 'model' in byRole ? byRole : undefined;
+      const model = fresh.job?.plannerModel ?? (planRole ? `${planRole.provider}:${planRole.model}` : t.model);
+      const effort = fresh.job?.plannerEffort ?? (planRole ? planRole.effort ?? t.effort : t.effort);
       const refused = refuseModels([{ name, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }]);
       if ('reply' in refused) return { error: String((refused.reply.body as { error?: string }).error ?? 'The planner cannot start.') };
       try {
         const made = makeSessions([{ name, dir: t.dir, ...(effort ? { effort } : {}) }], refused.picked);
         o.store.patchParallel(run.id, { tasks: [...fresh.tasks, made[0]!] });
         sessionId = made[0]!.sessionId;
+        if (byRole && 'words' in byRole) noteOnce(sessionId, byRole.words);
       } catch (e) {
         return { error: e instanceof Error ? e.message : String(e) };
       }
@@ -1094,6 +1134,42 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const release = claim(job.repo)!; // nothing awaited since the busy check
     startJob(run.id, release, () => (job.runBranch ? landRun({ ...job, words: waveReport(job, unstartedOf(run)) }, ends, runDeps(run.id)) : mergeRun(job, ends, runDeps(run.id))));
     return ok({ phase: 'merging' });
+  }
+
+  /** Run one task again on a wave run (spec D1d). Its copy keeps its work and takes the run branch tip in; it gets its prompt again with the first line. */
+  async function rerunRoute(run: Run, body: unknown): Promise<Reply> {
+    const job = run.job;
+    if (!job?.runBranch) return fail(409, 'Only runs started with Run tasks at once can re-run one task.');
+    const key = (body as { task?: unknown } | undefined)?.task;
+    const t = typeof key === 'number' || (typeof key === 'string' && /^\d+$/.test(key)) ? job.tasks[Number(key) - 1] : job.tasks.find((x) => x.name === key);
+    if (!t) return fail(404, 'No such task.');
+    if (!['running', 'failed', 'done', 'interrupted'].includes(run.phase ?? '')) return fail(409, 'This run is not at a point where a task can run again.');
+    const out = job.notMerged.find((x) => x.name === t.name);
+    if (job.merged.includes(t.name)) return fail(409, `Task ${t.name} is already merged.`);
+    if (out?.why === 'no changes') return fail(409, `Task ${t.name} changed nothing, so there is nothing to run again.`);
+    const sid = run.tasks.find((x) => x.name === t.name)?.sessionId;
+    const s = sid ? sessions.get(sid) : undefined;
+    if (!s) return fail(409, 'The task session is gone.');
+    if (!taskEnded(sid!)) return fail(409, `Task ${t.name} is still running.`);
+    if (folderGone(t.dir)) return fail(409, `The worktree ${t.dir} is gone.`);
+    const release = claim(job.folder);
+    if (!release) return fail(409, CHECK_WORDS);
+    try {
+      const fix = { ...job.fix }, failures = { ...job.failures };
+      delete fix[t.name]; delete failures[t.name];
+      // A done run was landed: the main branch moved on purpose, so it is the new start the tips are checked against.
+      const head = run.phase === 'done' ? await git(job.repo, ['rev-parse', 'HEAD'], runDeps(run.id)) : job.head;
+      o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures } });
+    } catch (e) { release(); return fail(500, e instanceof Error ? e.message : String(e)); }
+    startJob(run.id, () => { release(); wave.kick(run.id); }, async () => {
+      const read = () => o.store.listParallel().find((x) => x.id === run.id)!.job!;
+      await refreshTask(read, t, stopJobs.signal, runDeps(run.id));
+      let text = t.prompt;
+      if (text === undefined) try { text = fs.readFileSync(path.join(t.dir, t.playbook), 'utf8'); } catch { text = `Do the task in ${t.playbook}.`; }
+      const a = s.runPrompt(`${rerunWords(out?.why ?? 'it did not finish')}\n\n${text}`);
+      if (!a.ok) throw new Error(`task ${t.name}: ${a.error}`);
+    });
+    return ok({ phase: 'running' });
   }
 
   async function cleanRoute(run: Run): Promise<Reply> {
@@ -1589,6 +1665,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'loader.pinned': readSetting(o.store, 'loader.pinned'),
         'desktop.tray': readSetting(o.store, 'desktop.tray'),
         'bg.wake': readSetting(o.store, 'bg.wake'), 'browser.show': readSetting(o.store, 'browser.show'), 'browser.cdpUrl': readSetting(o.store, 'browser.cdpUrl'), 'computer.cursor': readSetting(o.store, 'computer.cursor'),
+        'fallback.models': readSetting(o.store, 'fallback.models'), 'goal.judgeModel': readSetting(o.store, 'goal.judgeModel'), 'goal.stall': readSetting(o.store, 'goal.stall'), 'goal.rounds': readSetting(o.store, 'goal.rounds'), 'roles.map': readSetting(o.store, 'roles.map'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
@@ -1633,6 +1710,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (pm[2] === 'merge') return mergeRoute(run);
         if (pm[2] === 'clean') return cleanRoute(run);
         if (pm[2] === 'resume') return resumeParallel(run);
+        if (pm[2] === 'rerun') { const r = await parse(req); return 'fail' in r ? r.fail : rerunRoute(run, r.b); }
         if (pm[2] === 'forget') { o.store.deleteParallel(run.id); return ok(); }
         if (pm[2] === 'cap') {
           const r = await parse(req);
@@ -1875,7 +1953,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return undefined;
     },
     startChat: async (j) => {
-      const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; capUsd?: number };
+      const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number };
       let file: string | undefined;
       if (job.prompt === undefined) {
         const named = job.playbook ?? '';
@@ -1888,9 +1966,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         }
         if (!file) return { error: 'The playbook has no file.' };
       }
-      const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : {}), ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}) });
+      // W34 D8: job model > job role > the `jobs` default role > today. With no role mapped, `create` runs as it did.
+      const byRole = job.model || job.provider ? undefined : roleRun(job.role, 'jobs');
+      const on = byRole && 'model' in byRole ? byRole : undefined;
+      const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : on ? { engine: on.provider } : {}), ...(job.model ? { model: job.model } : on ? { model: on.model } : {}), ...(job.effort ? { effort: job.effort } : on?.effort ? { effort: on.effort } : {}) });
       if (made.status !== 200) return { error: (made.body as { error?: string }).error ?? 'Reins could not start a chat here.' };
       const id = (made.body as { id: string }).id;
+      if (byRole && 'words' in byRole) noteOnce(id, byRole.words);
       const s = sessions.get(id)!;
       s.reviewOff();
       const cap = job.capUsd ?? (readSetting(o.store, 'cron.capUsd') || undefined);

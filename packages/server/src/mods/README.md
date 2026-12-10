@@ -439,7 +439,22 @@ The agent finds skills, playbooks, MCP tools and blocks with `reins_find`, and R
 
 These kinds are data (no `main`), but they run a command, so they need trust like a code mod. Reins hashes the whole mod folder, shows the command lines and variable names (never values), and runs nothing until you trust that hash. A changed file asks again. The folder is copied to `<home>/mod-cache/<hash>`; `{dir}` in a hook command is that copy. Reins ships none of them.
 
-An `mcp-server` mod names one `command`, run in the project folder with the user's environment (no keys) plus `env` (plain values only; one that looks like a key is refused). `keys` is a list of `{ "env": "NAME" }`: each value is kept in the key store as `<id>:<NAME>` and put in that variable for the server. `timeout` (seconds, for the start and for each call), `tools` (the only tools to offer) and `triggers` are optional; with no `timeout`, a start that does not answer in 60 seconds fails with words, a call has no timer, and with no `tools` every tool is offered. `url` is refused: HTTP servers come in a later wave.
+An `mcp-server` mod names one `command`, run in the project folder with the user's environment (no keys) plus `env` (plain values only; one that looks like a key is refused). `keys` is a list of `{ "env": "NAME" }`: each value is kept in the key store as `<id>:<NAME>` and put in that variable for the server. `timeout` (seconds, for the start and for each call), `tools` (the only tools to offer) and `triggers` are optional; with no `timeout`, a start that does not answer in 60 seconds fails with words, a call has no timer, and with no `tools` every tool is offered.
+
+A server can also be at an address: give `url` instead of `command` (both together are refused). Reins talks to it over HTTP and runs no process.
+
+- `url` must be `https`. `http` is allowed only for `localhost`, `127.0.0.1` and `[::1]`. No user name or password in it, no `#` part.
+- `transport` is `http` (Streamable HTTP) or `sse` (the older event stream). With none, Reins tries `http` and falls back to `sse` once if the server answers 400, 404 or 405.
+- `headers` is a map of header names to values, at most 20, one line each. A value that looks like a key is refused. To send a key, write `${VAR}` (for example `"Authorization": "Bearer ${EXA_TOKEN}"`) and list `VAR` in `keys`. The value comes from the key store when the server starts and is never saved in the server's entry, the cache or the logs. A `${VAR}` that `keys` does not list is refused.
+- The trust prompt shows three lines for an address server: `Talks to` (the address), `Sends headers` (names only) and `Keys sent to it` (names only). Nothing runs until you trust that hash.
+- Reins does not follow redirects. A 401 or 403 stops the server with words (OAuth sign-in is not done). A server that ends its session (404) is started again at the next tool list.
+- Browse and Add read `url`, `type` and `headers` from other tools' MCP files. A header with a key in it is moved to the key store and becomes `${VAR}`.
+
+```json
+{ "reins": 1, "id": "exa", "kind": "mcp-server", "version": "1.0.0", "label": "Exa", "order": 10,
+  "url": "https://mcp.exa.ai/mcp", "transport": "http",
+  "headers": { "x-api-key": "${EXA_API_KEY}" }, "keys": [{ "env": "EXA_API_KEY" }] }
+```
 
 ```json
 { "reins": 1, "id": "github", "kind": "mcp-server", "version": "1.0.0", "label": "GitHub", "order": 10,
@@ -553,6 +568,48 @@ A `vibe` mod is data only: the words on the working line while Reins is busy ("R
 - `phrases` maps a state to 1 to 30 lines of at most 80 characters. The states are `thinking`, `reading`, `editing`, `running`, `searching`, `fetching`, `browsing`, `computer`, `helpers`, `background`, `scheduled` and `waiting` (the keys of `vibe-default`).
 - `everyMs` is how often the line changes, 1,000 to 60,000. No change happens when the system asks for reduced motion.
 - A pack with a hidden character in a line is left out and named in the mod's problems. The app shows the live detail (file name, command, host, elapsed) next to the phrase; a pack cannot change that part.
+
+## Goal mods
+
+A `goal` mod is data only: the words of `/goal` (see "Goals" in the main README). After each turn of a chat that has a goal, a cheap model is asked whether the goal is `done`, `blocked` or `continue`. Several packs can be installed; the first enabled user pack wins over the bundled `goal-default`, so to change the words you install a pack of your own with the same three keys.
+
+```json
+{ "reins": 1, "id": "goal-strict", "kind": "goal", "version": "1.0.0", "label": "Strict judge", "pack": "strict", "order": 50,
+  "judge": "You are a strict judge. ... Reply with {\"verdict\": \"done\" | \"continue\" | \"blocked\", \"missing\": \"<one sentence>\"}",
+  "user": "Goal:\n{goal}\n\nLast reply:\n{reply}\n\nTool calls:\n{calls}",
+  "continue": "[Reins goal check] Goal: {goal}\nNot done: \"{missing}\"\nTake the next step." }
+```
+
+- `judge` is the system text, `user` is the question and `continue` is the message that sends the next turn. Each is 1 to 4,000 characters, with no hidden characters.
+- The holes are `{goal}`, `{reply}` (the agent's last reply, its last 4,000 characters), `{calls}` (the tool calls since the last check) and `{missing}` (the judge's last words). Any other `{word}` is refused.
+- The judge must answer one JSON object with a `verdict` and a `missing`. An answer Reins cannot read counts as `continue` twice in a row; the third time the goal pauses.
+
+## Roles mods
+
+A `roles` mod is data only. It names kinds of work (a role holds no model): the models are set by you, in Settings > Roles or with `reins roles set <role> <provider:model> [effort]`. With no model set for a role, everything uses the chat's model as before. A `model` key in a roles mod or in a role is refused.
+
+```json
+{ "reins": 1, "id": "roles-mine", "kind": "roles", "version": "1.0.0", "label": "My roles", "pack": "mine", "order": 50,
+  "roles": [ { "id": "docs", "label": "Docs", "for": "Writing and fixing documentation.", "default": ["helpers"] } ] }
+```
+
+- `roles` is 1 to 30 entries of `id` (a to z, 0 to 9, dash, up to 30), `label`, `for` (the plain words the agent reads) and `default`. A later mod with the same `id` replaces that role.
+- `default` lists the uses this role is the default for: `chat`, `jobs`, `helpers`, `parallel`, `planner`, `goal`, `ask` and `bgreview`. A use with no mapped role keeps the chat's model.
+- Roles are set by hand only. A model you pinned (a `model` on a task, a step or a job, or the model you chose for a chat) is never overridden by a role.
+- The bundled `roles-default` has `orchestrator`, `plan`, `review`, `build`, `easy` and `judge`.
+
+### `role:` on a step, and `defaultRole`
+
+A `subagent` step in a playbook takes `role: <id>`. It opens on the model of that role. If the step also has `model:`, the model wins and the check says so. `why:` is one line that the draft card and the run row show next to the role. With the role unmapped, the step uses the chat's model.
+
+```
+## subagent review
+role: review
+why: a second pair of eyes before the merge
+> Review the change and list what is wrong.
+```
+
+A block manifest may set `defaultRole` (a role id): the role its steps use when a step names none. Reins ships none; it must be set by hand and a step's own `role:` or `model:` is stronger.
 
 ## Scheduler and delivery mods
 

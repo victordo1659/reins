@@ -18,11 +18,12 @@ export interface LogRow { sessionId: string; seq: number; ts: number; runId?: st
 export interface ParallelTask { name: string; sessionId: string }
 export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' | 'failed' | 'interrupted';
 export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }
-export interface ParallelFix { tries: number; redirects: number; limit: { tries: number; redirects: number }; state?: 'fixing' | 'planning' | 'asking'; planner?: string; direction?: string; reason?: string }
+/** `null` in `limit` is no limit. `seen`: the last `jobs.stall` normalized failures, newest last. */
+export interface ParallelFix { tries: number; redirects: number; limit: { tries: number | null; redirects: number | null }; state?: 'fixing' | 'planning' | 'asking'; planner?: string; direction?: string; reason?: string; seen?: string[] }
 export interface ParallelJob {
   repo: string; branch: string; head: string; folder: string;
   install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string;
-  runBranch?: ParallelJobTask; checking?: { task: string; before: string }; failures?: Record<string, string>;
+  runBranch?: ParallelJobTask; tip?: string; checking?: { task: string; before: string }; failures?: Record<string, string>;
   plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>;
   fix?: Record<string, ParallelFix>; flaky?: Record<string, string[]>; accepted?: Record<string, string>; halted?: boolean;
   installed?: Record<string, string>;

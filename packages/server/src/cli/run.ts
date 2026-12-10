@@ -1,7 +1,9 @@
 import path from 'node:path';
 import type { CliCommand } from '../cli-command.js';
 import { checkEnvFrom, defaultProviderOf, makeEngineFrom, providerViews } from '../engines.js';
+import { sharedFallback } from '../fallback.js';
 import { parseModel } from '../models.js';
+import { roleModel, rolesOf } from '../roles.js';
 import { missingProviderWords, resolveSubagent, runChecks } from '../run-checks.js';
 import { startRunCli } from '../run-cli.js';
 import { kindVersions } from '../drive.js';
@@ -77,9 +79,19 @@ export const command: CliCommand = {
       refuse: (w, resolveBlock) => runChecks(env, { provider, model }, w, resolveBlock),
       makeEngine: (cb) => engineOf({ provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}), settings, ...cb }),
       subagentEngine: (s, cb) => {
-        const r = resolveSubagent(env, { provider, model, effort }, s);
+        // W34 (D8): the step's own `model`, else its `role` (or its kind's default role) when the map has a model for it now, else the CLI's model.
+        const kindRole = s.kind ? (mods.registry.list('block') as Array<{ manifest?: { provides?: { kinds?: string[] }; defaultRole?: string } }>).find((m) => m.manifest?.provides?.kinds?.includes(s.kind!))?.manifest?.defaultRole : undefined;
+        const roleId = s.role ?? kindRole;
+        const roles = rolesOf(mods.registry);
+        const byRole = s.model || !roleId ? undefined : roleModel(roleId, {
+          map: readSetting(store, 'roles.map'), chat: provider, installed: env.installed, cooling: sharedFallback.cooling,
+          usable: (p) => (p !== provider && env.facts(p)?.key === 'missing' ? 'it has no key' : undefined),
+        }, roles.find((x) => x.id === roleId)?.label);
+        if (byRole && 'words' in byRole) err(byRole.words);
+        const on = byRole && !('words' in byRole) ? byRole : undefined;
+        const r = resolveSubagent(env, { provider, model, effort }, on ? { ...s, model: `${on.provider}:${on.model}`, ...(s.reasoning === undefined && on.effort ? { reasoning: on.effort } : {}) } : s);
         if ('error' in r) return r;
-        return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), fullDetail: true };
+        return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), ...(on ? { role: roleId! } : {}), fullDetail: true };
       },
     });
     const onSigint = () => h.sigint();

@@ -116,6 +116,7 @@ export const command: CliCommand = {
     '  reins parallel <tasks.txt>       (one task per line, each in its own copy of this git project)',
     '    --cap <usd>  all tasks together (default 5)',
     '  reins parallel --merge <run id>  (merge a run that waited for you)',
+    '  reins parallel --rerun <run id> <task>  (run one task that did not land again; a task number or name)',
   ],
   order: 20,
   booleans: ['yes'],
@@ -126,6 +127,23 @@ export const command: CliCommand = {
       return 1;
     }
     const mergeId = c.flags.merge;
+    const rerunId = c.flags.rerun;
+    if (rerunId !== undefined) {
+      if (rerunId === true || !rerunId || !c.pos[0]) { c.err('Give the run id and the task, like --rerun 1a2b3c4d5e6f 2 (a task number or name).'); return 1; }
+      const host = await connect(c, { start: true });
+      if (host === 'none' || host === 'dead') return 1;
+      try {
+        const since = Date.now();
+        const r = await host.call<{ error?: string }>('POST', `/api/parallel/${rerunId}/rerun`, { task: c.pos.join(' ') });
+        if (r.status !== 200) { c.err(r.json?.error ?? 'Reins could not run that task again.'); return 1; }
+        c.out('Running the task again.');
+        const code = await followRun(host, c, rerunId, { since });
+        await host.release();
+        return code;
+      } finally {
+        await host.close();
+      }
+    }
     if (mergeId === undefined && !c.pos[0]) return c.usage();
     if (mergeId !== undefined && (mergeId === true || !mergeId)) {
       c.err('Give the run id after --merge, like --merge 1a2b3c4d5e6f.');

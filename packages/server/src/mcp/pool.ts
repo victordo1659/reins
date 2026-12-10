@@ -4,14 +4,20 @@ import path from 'node:path';
 import type { Media } from '@reins/core';
 import { killTree, spawnHeld } from '../proc.js';
 import { openClient, type Answer, type Block, type Client, type Tool } from './client.js';
+import { httpPipes } from './http.js';
 
 // One process per MCP server per open folder (W24 2.3). The pool takes the enabled, trusted servers as input (`sync`) and reads no registry:
 // the caller turns mod manifests into `McpServer` and keys into `deps.key`. Chats in one folder share a process.
 export interface McpServer {
   id: string;
   label: string;
-  /** One line, run by the shell in the folder, under the holder. */
-  command: string;
+  /** One line, run by the shell in the folder, under the holder. Exactly one of `command` and `url`. */
+  command?: string;
+  /** An MCP server over HTTP (W34 D3). */
+  url?: string;
+  transport?: 'http' | 'sse';
+  /** As written, with `${VAR}` holes: they are filled when a connection opens and the filled values are never kept here (this object is JSON-ed into the fingerprint and the cache key). */
+  headers?: Record<string, string>;
   /** Plain values; the key variables come from `deps.key`. */
   env?: Record<string, string>;
   /** Names of the variables the stored keys go in. */
@@ -67,6 +73,8 @@ interface Slot {
   ac: AbortController;
   child?: ReturnType<typeof spawnHeld>['child'];
   link?: ReturnType<typeof spawnHeld>['link'];
+  /** The connection of a `url` server: it plays the child's pipes. */
+  io?: ReturnType<typeof httpPipes>;
   client?: Client;
   exited?: Promise<void>;
   starting?: Promise<void>;
@@ -81,6 +89,8 @@ interface Slot {
 const STOP_WAIT_MS = 3000;
 // ponytail: one start bound for every server; a setting if users need another
 const START_SECS = 60;
+// The same memory bound as the client's (`client.ts` MAX_LINE).
+const HTTP_MAX_LINE = 256 * 1024 * 1024;
 const NAME_OK = /^[A-Za-z0-9_-]{1,64}$/;
 
 export const toolName = (server: string, tool: string) => `mcp__${server}__${tool}`;
@@ -125,6 +135,7 @@ export function createMcpPool(deps: PoolDeps) {
     s.stopping = true;
     s.ac.abort(new Error('The server was stopped.'));
     const { child, exited } = s;
+    if (s.io) { s.io.kill(); return; }
     if (!child || !exited) return;
     try { if (s.client) s.client.close(); else child.stdin.end(); } catch { /* already closed */ }
     const t = setTimeout(() => killTree(child.pid, deps.env()), STOP_WAIT_MS);
@@ -204,7 +215,7 @@ export function createMcpPool(deps: PoolDeps) {
     const { label, timeout = START_SECS } = s.server;
     const timer = setTimeout(() => s.ac.abort(new Error(`no answer within ${timeout} s`)), timeout * 1000);
     try {
-      const client = await openClient(s.child!, s.ac.signal, { stopped: `MCP server ${label} stopped while answering.`, refused: `MCP server ${label} refused the request.` });
+      const client = await openClient((s.io ?? s.child)!, s.ac.signal, { stopped: `MCP server ${label} stopped while answering.`, refused: `MCP server ${label} refused the request.` });
       if (s.stopping) return;
       s.client = client;
       offer(s, client.tools);
@@ -229,8 +240,18 @@ export function createMcpPool(deps: PoolDeps) {
     }
     readCache(s);
     try {
+      if (server.url) {
+        // The filled headers live in this call only: never on `server`, the slot, a row or the cache.
+        const vals = new Map(keysOf(server).map((k) => [k.v, k.value!]));
+        const headers = Object.fromEntries(Object.entries(server.headers ?? {}).map(([n, v]) => [n, v.replace(/\$\{(\w+)\}/g, (m, name: string) => vals.get(name) ?? m)]));
+        const io = httpPipes({ url: server.url, ...(server.transport ? { transport: server.transport } : {}), headers, signal: s.ac.signal, maxLine: HTTP_MAX_LINE, label: server.label });
+        s.io = io;
+        s.exited = new Promise<void>((ok) => io.on('close', ok));
+        s.starting = handshake(s);
+        return s;
+      }
       const env = { ...deps.env(), ...server.env, ...Object.fromEntries(keysOf(server).map((k) => [k.v, k.value!])) };
-      const { child, link } = launch(server.command, { cwd, env });
+      const { child, link } = launch(server.command!, { cwd, env });
       s.child = child;
       s.link = link;
       s.exited = new Promise<void>((ok) => { child.once('close', ok); child.once('error', (e) => { fail(s, said(e)); ok(); }); });
@@ -241,11 +262,11 @@ export function createMcpPool(deps: PoolDeps) {
     return s;
   }
 
-  /** Starts what is missing in the folder; a failed start is tried again only with `retry` (a chat opening, not every turn). */
+  /** Starts what is missing in the folder; a failed start is tried again only with `retry` (a chat opening, not every turn). A `url` server is tried again every time: a session that ended is normal for HTTP. */
   function ensure(cwd: string, retry: boolean): void {
     for (const server of servers) {
       const old = slots.get(keyOf(cwd, server.id));
-      if (old && !(retry && old.state === 'failed') && !(old.state === 'needs-key' && keysOf(server).every((k) => k.value))) continue;
+      if (old && !((retry || server.url) && old.state === 'failed') && !(old.state === 'needs-key' && keysOf(server).every((k) => k.value))) continue;
       if (old) void halt(old);
       begin(cwd, server);
     }

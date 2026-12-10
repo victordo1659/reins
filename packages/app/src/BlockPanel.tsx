@@ -7,6 +7,7 @@ import { applyField, applyLinkMax, budgetCount, BUDGET_HINT, fieldValue, MODES, 
 import { Dropdown, type DropOption } from './Dropdown.js';
 import { OptionPicker } from './OptionPicker.js';
 import { SkillChips } from './SkillChips.js';
+import { roleOptions, useRoleData } from './settings/roles.js';
 import type { PickOption } from './usage.js';
 
 // The same rule as usdText in packages/core/src/format/print.ts (the app imports only core's types): two decimals when that loses nothing.
@@ -82,6 +83,15 @@ const INPUTS: Record<Field['input'], (p: InputProps) => JSX.Element> = {
   // the session's own catalog; a model the catalog does not list (typed in Text) stays selectable. A reasoning field is the same picker fed the levels.
   model: picker,
   effort: picker,
+  // the roles and their models come from the server (the map is the user's, set in Settings > Roles)
+  role: ({ label, value, commit }) => {
+    const d = useRoleData();
+    return (
+      <label className="bfield">{label}
+        <Dropdown label={label} value={value} options={roleOptions(d.roles, d.map, d.providers, value)} onChange={commit} />
+      </label>
+    );
+  },
 };
 
 // What a field that picks from a provider list reads: the list (the models or the levels) and, when it inherits, the session's own label.

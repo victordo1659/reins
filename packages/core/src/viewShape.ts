@@ -5,7 +5,7 @@ import type { Field, KindView, StatusState } from './nodes/fields.js';
 // every entry it is served (without), so a view that got through is still harmless in the page. Browser-safe: `import type` lines and display.ts only.
 // Each table lists every member of its type (a `Record` over the union), so a new colour or input is a compile error here until it is added.
 const COLOURS: Record<KindView['colour'], 1> = { soft: 1, hard: 1, gate: 1, loop: 1, verify: 1, hand: 1, mem: 1, mine: 1 };
-const INPUTS: Record<Field['input'], 1> = { text: 1, mono: 1, textarea: 1, number: 1, mode: 1, step: 1, model: 1, effort: 1 };
+const INPUTS: Record<Field['input'], 1> = { text: 1, mono: 1, textarea: 1, number: 1, mode: 1, step: 1, model: 1, effort: 1, role: 1 };
 const CHECKS: Record<NonNullable<Field['check']>, 1> = { count: 1, usd: 1 };
 const ICONS: Record<NonNullable<KindView['icon']>, 1> = { round: 1 };
 const SLICES: Record<NonNullable<KindView['slice']>, 1> = { opens: 1, own: 1 };

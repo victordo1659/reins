@@ -304,9 +304,9 @@ describe('jobs settings', () => {
 describe('fix and resume counts', () => {
   const keys = ['jobs.fixTries', 'jobs.redirects', 'autoResumes'] as const;
   const read = (store: ReturnType<typeof openStore>) => keys.map((k) => readSetting(store, k));
-  it('read 2, 2, 3 when nothing is stored', () => {
+  it('read null, null, 3 when nothing is stored (null is no limit)', () => {
     const store = openStore(':memory:');
-    expect(read(store)).toEqual([2, 2, 3]);
+    expect(read(store)).toEqual([null, null, 3]);
     store.close();
   });
   it('0 and 10 read back', () => {
@@ -321,7 +321,7 @@ describe('fix and resume counts', () => {
     const store = openStore(':memory:');
     for (const v of [-1, 11, 1.5, '2', { pct: 1, min: 1, max: 1 }]) {
       for (const k of keys) store.putSetting(k, v);
-      expect(read(store), JSON.stringify(v)).toEqual([2, 2, 3]);
+      expect(read(store), JSON.stringify(v)).toEqual([null, null, 3]);
     }
     store.close();
   });

@@ -6,7 +6,7 @@ CLAUDE_CODE_OAUTH_TOKEN in the host env. The token goes in the exec env only.
 """
 
 import os
-import shlex
+import tempfile
 from pathlib import Path
 from typing import override
 
@@ -20,6 +20,7 @@ NODE_SHA256 = "b8492284c76a54baf58d61668dd0e41ee0fc98adabf9503d30f05d08f55b4406"
 BENCH = "/reins-bench"
 ENV_PATH = f'export PATH="{BENCH}/node/bin:{BENCH}/npm/bin:$PATH"'
 LOGS = "/logs/agent"
+PROMPT = "/tmp/reins-prompt.txt"
 
 
 class ReinsAgent(BaseInstalledAgent):
@@ -71,10 +72,16 @@ class ReinsAgent(BaseInstalledAgent):
             "REINS_HOME": f"{BENCH}/home",
             "KNOWL_HOME": f"{BENCH}/knowl",
         }
+        # The task text goes in a file, not in the command line: the AI's own `pkill -f executable` would match it there and kill `reins ask`.
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp) / "prompt.txt"
+            local.write_text(instruction, encoding="utf-8", newline="\n")
+            await environment.upload_file(local, PROMPT)
+        await self.exec_as_root(environment, command=f"chmod a+r {PROMPT}")
         cmd = (
             f"{ENV_PATH}; cd {self.WORKDIR} && "
             "reins ask --auto --cap 1000 --engine claude-sub --model claude-sonnet-5-5 --effort medium "
-            f"-- {shlex.quote(instruction)} 2>&1 | stdbuf -oL tee {LOGS}/reins.txt"
+            f"--prompt-file {PROMPT} 2>&1 | stdbuf -oL tee {LOGS}/reins.txt"
         )
         try:
             await self.exec_as_agent(environment, command=cmd, env=env)

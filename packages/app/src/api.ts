@@ -70,7 +70,9 @@ export async function uploadMedia(file: File): Promise<Media> {
   return json as Media;
 }
 export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });
-export const answerQuestion = (id: string, questionId: string, answer: string) => post(`/api/sessions/${id}/answer`, { questionId, answer });
+/** `/goal`: `text` is the goal, 'clear' clears it. `send` false only sets it (the chat's text is not sent as a message). */
+export const setGoal = (id: string, text: string, send?: boolean) => post(`/api/sessions/${id}/goal`, { text, ...(send === undefined ? {} : { send }) });
+export const answerQuestion =(id: string, questionId: string, answer: string) => post(`/api/sessions/${id}/answer`, { questionId, answer });
 export const readBranch = (id: string) => get<{ branch?: string }>(`/api/sessions/${id}/branch`).then((r) => r.branch);
 export const readChanges = (id: string) => get<Changes>(`/api/sessions/${id}/changes`);
 export const readDiff = (id: string, file: string) => get<{ diff: string; truncated?: true }>(`/api/sessions/${id}/changes?file=${encodeURIComponent(file)}`);
