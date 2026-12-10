@@ -161,6 +161,14 @@ describe('summary', () => {
     ]);
     expect(summary(st, NOON).spentToday).toBeCloseTo(0.02);
   });
+  it('a media_spent row (Read aloud, voice input) adds to spent today', () => {
+    seq = 0;
+    const st = state([
+      created('a'), row('a', 'media_spent', { what: 'speak', cost: 0.02 }, 'r1', NOON - 1000), row('a', 'media_spent', { what: 'speak', cost: 5 }, 'r0', NOON - 86_400_000),
+      row('a', 'media_spent', { what: 'transcribe', unknown: true }, 'r1', NOON - 500),
+    ]);
+    expect(summary(st, NOON).spentToday).toBeCloseTo(0.02);
+  });
 });
 
 describe('filters', () => {

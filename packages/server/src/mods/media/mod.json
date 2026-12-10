@@ -8,5 +8,10 @@
   "main": "index.js",
   "pack": "default",
   "order": 120,
-  "provides": { "tools": ["make_image", "speak", "transcribe"] }
+  "provides": { "tools": ["make_image", "speak", "transcribe"] },
+  "triggers": {
+    "make_image": ["make an image", "make a picture", "draw", "generate an image", "logo"],
+    "speak": ["read aloud", "say it out loud", "text to speech", "voice over", "mp3 of"],
+    "transcribe": ["transcribe", "transcript", "subtitles", "captions", "speech to text"]
+  }
 }

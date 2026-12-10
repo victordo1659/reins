@@ -61,6 +61,15 @@ describe('D4 (e): the session total', () => {
     expect(sess([row('engine_cost', { unknown: true, step: 'x' }, 'r1')]).costUnknown).toBe(true);
   });
 
+  it('a media_spent row (Read aloud, voice input) joins the chat total, and an unknown one makes it "at least"', () => {
+    seq = 0;
+    const s = sess([row('turn_ended', { text: 'a', cost: 0.01 }), row('media_spent', { what: 'speak', cost: 0.02 })]);
+    expect(s.cost).toBeCloseTo(0.03, 12);
+    expect(s.costUnknown).toBeUndefined();
+    seq = 0;
+    expect(sess([row('media_spent', { what: 'transcribe', unknown: true })]).costUnknown).toBe(true);
+  });
+
   it('a background helper set\'s cost on bg_ended joins the total, and an unknown one marks it', () => {
     seq = 0;
     const s = sess([row('turn_ended', { text: 'a', cost: 0.01 }), row('bg_ended', { bg: 'b1', cost: 0.25 })]);

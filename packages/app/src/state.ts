@@ -106,6 +106,10 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
       if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
       if (x.unknown === true) n.costUnknown = true;
       break;
+    case 'media_spent':   // Read aloud or voice input: no turn carries it (server `spentOf` counts it too)
+      if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
+      if (x.unknown === true) n.costUnknown = true;
+      break;
     case 'engine_cost': if (x.unknown === true) n.costUnknown = true; break;   // a call that failed with a spend nobody knows
     case 'turn_failed': n.queue = []; break;
     case 'cards_unsent':

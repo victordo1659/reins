@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { Diagnostic, Media } from '@reins/core';
 import type { Item, Palette } from '@reins/server/palette.js';
 import { ApiError, get, post, sendCard, setGoal, uploadMedia } from './api.js';
+import { dictate, hasMic, record } from './voice.js';
 import { Icon } from './icons.js';
 import { ATTACH, attachOf, Thumb } from './Media.js';
 import { openMarketplace } from './ModStore.js';
@@ -138,6 +139,36 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     window.addEventListener(ATTACH, on);
     return () => window.removeEventListener(ATTACH, on);
   }, [noAttach]);
+
+  // Voice input: press to record, press again to stop; the text lands in the box at the cursor and waits for Send.
+  const [rec, setRec] = useState<number>();   // seconds recorded; undefined when not recording
+  const [transcribing, setTranscribing] = useState(false);
+  const mic = useRef<{ stop(): void; tick: ReturnType<typeof setInterval> }>(undefined);
+  useEffect(() => () => { clearInterval(mic.current?.tick); mic.current?.stop(); }, []);
+  const hear = async (blob: Blob) => {
+    setTranscribing(true);
+    try {
+      const said = await dictate(id, blob);
+      if (!said) return;
+      const at = box.current?.selectionStart ?? text.length;
+      setText((t) => `${t.slice(0, at)}${said}${t.slice(at)}`);
+      setCaret(at + said.length);
+    } catch (e) { fail(e); } finally { setTranscribing(false); }
+  };
+  async function toggleMic() {
+    if (mic.current) { mic.current.stop(); return; }
+    try {
+      let secs = 0;
+      const r = await record({ getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c), Recorder: MediaRecorder }, (blob) => {
+        clearInterval(mic.current?.tick);
+        mic.current = undefined;
+        setRec(undefined);
+        void hear(blob);
+      });
+      mic.current = { stop: r.stop, tick: setInterval(() => setRec(++secs), 1000) };
+      setRec(0);
+    } catch (e) { fail(e); }
+  }
 
   // text typed since the send stays
   const sent = (body: string) => { setText((t) => (t.trim() === body ? '' : t)); };
@@ -276,6 +307,11 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         {busy && <span className="t3 cnote">Goes to the AI at its next step</span>}
         {busy && text.trim() && <button className="cchip" disabled={sending} onClick={() => void card('now')}>Now</button>}
         {busy && !runLine && <button className="cchip stop" disabled={sending} onClick={() => void card('stop')}><Icon name="stop" />Stop</button>}
+        {typeof navigator !== 'undefined' && hasMic(navigator) && (
+          <button className={`cchip mic${rec !== undefined ? ' rec' : ''}`} aria-label={rec !== undefined ? 'Stop recording' : 'Record a voice message'} title={rec !== undefined ? 'Stop recording' : 'Voice input'} disabled={locked || transcribing} onClick={() => void toggleMic()}>
+            {rec !== undefined ? `● ${rec}s` : transcribing ? '…' : '🎤'}
+          </button>
+        )}
         <button className="send" aria-label="Send" title="Send" disabled={locked || sending || (!uploading && !text.trim() && !media.length)} onClick={() => void send()}><Icon name="up" /></button>
       </div>
       {notice && (

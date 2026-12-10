@@ -69,7 +69,11 @@ export async function uploadMedia(file: File): Promise<Media> {
   if (!res.ok) throw new ApiError(res.status, json?.error ?? res.statusText, json);
   return json as Media;
 }
-export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });
+/** Read aloud: the server makes the sound with the speak tool and answers its media ref. */
+export const speak = (id: string, text: string, lang?: string) => post<{ media: Media }>(`/api/sessions/${id}/speak`, { text, ...(lang ? { lang } : {}) }).then((r) => r.media);
+/** Voice input: the text of a stored recording. */
+export const transcribe = (id: string, sha: string) => post<{ text: string }>(`/api/sessions/${id}/transcribe`, { media: sha }).then((r) => r.text);
+export const sendCard =(id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });
 /** `/goal`: `text` is the goal, 'clear' clears it. `send` false only sets it (the chat's text is not sent as a message). */
 export const setGoal = (id: string, text: string, send?: boolean) => post(`/api/sessions/${id}/goal`, { text, ...(send === undefined ? {} : { send }) });
 export const answerQuestion =(id: string, questionId: string, answer: string) => post(`/api/sessions/${id}/answer`, { questionId, answer });

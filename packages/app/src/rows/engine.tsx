@@ -8,6 +8,7 @@ import { MediaList } from '../Media.js';
 import type { Ctx } from '../rows.js';
 import { thinkingWords } from '../runState.js';
 import { tokens } from '../usage.js';
+import { readAloud, stopReading } from '../voice.js';
 
 type Render = (e: any, row: LogRow, ctx: Ctx) => ReactNode;
 
@@ -40,6 +41,29 @@ function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   );
 }
 
+/** Read aloud. A second press stops; another message's press stops this one. */
+function Speaker({ id, text }: { id: string; text: string }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'playing'>('idle');
+  const [err, setErr] = useState('');
+  const press = async () => {
+    if (state === 'playing') return stopReading();
+    if (state === 'busy') return;
+    setErr('');
+    setState('busy');
+    try {
+      await readAloud(id, text, () => setState('idle'));
+      setState('playing');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      setState('idle');
+    }
+  };
+  return <>
+    <button className="chip speaker" aria-label={state === 'playing' ? 'Stop reading aloud' : 'Read aloud'} title={state === 'playing' ? 'Stop' : 'Read aloud'} disabled={state === 'busy'} onClick={() => void press()}>{state === 'busy' ? '…' : state === 'playing' ? '■' : '🔊'}</button>
+    {err && <span className="bad" role="alert"> {err}</span>}
+  </>;
+}
+
 // Open while it is the live head; after that it is the user's choice (as the tool bead's `seen`), starting collapsed.
 function Reasoning({ e, live }: { e: { tokens?: number; text: string }; live: boolean }) {
   const [mine, setMine] = useState<boolean>();
@@ -53,7 +77,7 @@ function Reasoning({ e, live }: { e: { tokens?: number; text: string }; live: bo
 }
 
 export const engineEvents = new Map<EngineEvent['type'], Render>([
-  ['text', (e) => <div className="msg agent txt"><Md text={e.text} /></div>],
+  ['text', (e, _row, ctx) => <div className="msg agent txt"><Md text={e.text} />{typeof e.text === 'string' && e.text.trim() && <Speaker id={ctx.sess.id} text={e.text} />}</div>],
   ['tool_call', (e, row, ctx) => <ToolBead e={e} row={row} ctx={ctx} />],
   ['refusal', (e) => <div className="row bad">refused: {e.reason}</div>],
   ['card_delivered', (e) => chip(e)],
