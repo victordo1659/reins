@@ -431,7 +431,7 @@ Both kinds are data only (no `main`).
 
 A `command` mod lists the `/` commands of the chat box. Each is one of two things: a `call`, the session action it runs with a body (`{ "action": "compress" }`, or `{ "action": "settings", "body": { "model": "{arg}" } }`), or an `open`, the name of a view the app opens. Give `arg` (and `argRequired`) when the command takes text; `{arg}` in a body string is filled with it, and no other `{...}` is allowed. At most one command per mod may be marked `"playbook": true`: the saved playbooks copy its call. `commands-core` is the shipped list; add another mod to add commands. Which actions and views exist is checked when the list is built, so a command that names a missing one is left out and shown as a problem by `/help`.
 
-A `skill-source` mod says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). No other forms. Remove a source mod to stop looking there. A skill folder that also holds a plain file playbook.reins.md is a playbook as well: Reins runs those steps, the agent sees it as one playbook: item, and other agents read SKILL.md as usual.
+A `skill-source` mod says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). `@mod/<folder>` is a folder inside the mod's own folder (no `..`, no backslash, no links); only a bundled `skill-source` may use it (`skills-media` ships its two skills this way), and a user mod with it is refused. No other forms. Remove a source mod to stop looking there. A skill folder that also holds a plain file playbook.reins.md is a playbook as well: Reins runs those steps, the agent sees it as one playbook: item, and other agents read SKILL.md as usual.
 
 The agent finds skills, playbooks, MCP tools and blocks with `reins_find`, and Reins suggests the ones that fit each message you send. `triggers` helps it: a list of 1 to 20 short words or phrases, each one line of at most 40 characters. When a trigger stands in your message as whole words, in order, that item is suggested. A `SKILL.md` lists them in its front matter (`triggers: [pdf, acrobat]`). A `template` mod and an `mcp-server` mod list them in the manifest (`"triggers": ["pdf"]`); a server's triggers go to each of its tools. A bad list is dropped from a skill (the skill still loads) and refused in a mod manifest. With none, only the name and description words count.
 
@@ -513,6 +513,7 @@ export default function activate(api) {
 - `fetch` is a bundled `tool` mod. It brings `web_search` and `web_fetch`, and `loader.pinned` has both by default. A list you saved before W32 gets the two added once; if you take them out later they stay out.
 - `browser`, `computer` and `reins_background` are bundled `tool` mods too. They are loadable, not pinned. See the main README.
 - `askKey(input, chat?)` gets the chat (`{ sessionId }`) as a second argument. A tool that keys on the host of the page a chat is on (the browser does) gives no key when there is no chat, so the card asks each time and never answers for a wrong site.
+- `show: true` (optional, on the def): the chat shows this tool's media right after the tool bead, with Save and Attach, not inside its closed body. `make_image` and `speak` set it, and every MCP answer's media is shown too. A browser or computer screenshot stays inside.
 - `preview` (optional, `async (input, ctx) => { text?, media? }`) builds what the approval card shows before the call runs: the computer tool shows a screenshot with the click ringed. It runs when a card is about to open. A throw, or no answer in 5 seconds, gives a card with no preview.
 
 ### What a tool run gets (`ToolRunCtx`)
@@ -526,6 +527,9 @@ Besides `signal`, `putMedia`, `setting` and `has` the ctx now has:
 - `stopChat()`: stop this chat's turn, as the Stop button does.
 - `lastUserSeq()`: the sequence number of the last message a person wrote (not a wake). A tool that locked itself (the computer after Esc) stays locked until this number grows.
 - `onClose(fn)`: run `fn` once when the chat closes or the server shuts down. The browser closes the chat's tabs this way.
+- `ask({ prompt, model?, native?, media? })` also takes `native: 'image'` and `media` (images the question carries, for an edit). `native: 'image'` forces the provider's own image tool (`nativeImage` in its mod: `{ tool, model?, usdPerCall? }`) and gives the image back in `raw`. `usdPerCall` is counted by the wire, so do not `charge` it again.
+- `charge(usd)`: add a paid call's cost to the chat's spend; `undefined` means the cost is not known. `capCheck()`: throws the words of a spent dollar cap, so call it before a paid call. Used by the `media` rows. When the user starts a tool from the app (Read aloud, voice input) there is no turn, so the cost is logged as a `media_spent` row, which the chat total and "spent today" count.
+- `mediaPath(sha)`: the file of a media id in the store (an attachment), or `undefined`. A command can read it.
 - `env()`: the environment without keys, as a shell gets, for a process the tool starts. Start long processes with `spawnHeld` so they end when Reins is killed.
 
 ## Search mods
@@ -555,6 +559,33 @@ A `search` mod is data only: one backend for `web_search`. The agent never picks
 - To allow a dev server, add `host` or `host:port` to `fetch.allowHosts`. `fetch.allowPrivate` allows all of them.
 - An address that holds a saved key, plain or percent-encoded, is refused before any request. Query values named like `key`, `token`, `secret`, `password`, `sig`, `auth` or `code` are shown as `***`.
 - Not checked: what the scripts of a page opened in the browser fallback load from other hosts.
+
+## Media mods
+
+A `media` mod is data only: one way to make an image, speak text or turn sound into text, like a `search` row. The `media` tool mod (`make_image`, `speak`, `transcribe`) tries the ready rows of its job in order. A row that fails passes the job to the next, and the answer names what failed first and which row answered.
+
+```json
+{ "reins": 1, "id": "image-openai", "kind": "media", "version": "1.0.0", "label": "OpenAI images", "order": 20,
+  "does": "image", "format": "http", "description": "Your prompt goes to OpenAI. About $0.04 an image.",
+  "url": "https://api.openai.com/v1/images/generations", "headers": { "Authorization": "Bearer {key}" }, "keys": [{ "env": "OPENAI_API_KEY" }],
+  "body": "{\"model\":\"{model}\",\"prompt\":\"{prompt}\",\"size\":\"{size}\",\"n\":1}",
+  "answer": { "type": "json", "path": "data.0.b64_json", "as": "b64" },
+  "defaults": { "model": "gpt-image-1", "size.square": "1024x1024" }, "price": { "call": 0.04 } }
+```
+
+- `does` is `image`, `speech` or `transcribe`. `format` is `native`, `http` or `command`. `label` and `description` are one line each; say what leaves the machine and to whom.
+- `native` (images only) needs `provider`. That provider's mod has `nativeImage: { tool, model?, usdPerCall? }`, checked like `nativeSearch`. The call goes to the provider's own image tool, on the plan quota. The row is ready when that provider is installed and on, in any chat, so a Claude chat can make images on the ChatGPT plan. The wire counts `usdPerCall`, so a native row is never charged twice.
+- `http` has `url` (`https`, or `http` to localhost), `method` (`POST` default), `headers`, `keys`, and one of `body` (JSON text with holes) or `form` (multipart fields). `answer` is `{ "type": "bytes" }` (the body is the file) or `{ "type": "json", "path", "as" }` with `as` one of `b64`, `dataUrl`, `text`. A path is dot steps, and a `*` step takes the first list item that has the rest (`candidates.0.content.parts.*.inlineData.data`). There is no link answer: Reins never downloads a link a provider sends back. An answer that hits the 100 MB read cap fails the row. An image row may have `edit: { body, imageItem }`: `body` holds `{images}`, which is `imageItem` (with `{mime}`, `{b64}`, `{dataUrl}`) once for each input image, joined with commas. A row with no `edit` is skipped when the agent gives `images`.
+- `command` has `program` (a name, no folder), `args` (a list of 1 to 40 strings), `output` (`file`, where `args` holds `{out}`, or `stdout`) and `ext`. There is no shell: a hole fills inside one item and never splits it, so text cannot become a command. On Windows only `.exe` and `.com` run. The row is ready when the program is on the PATH. A transcribe row may have `srt`, the args to use when timings are asked.
+- Holes. Image: `{prompt}`, `{size}`, `{model}`, `{images}`. Speech: `{text}`, `{textFile}`, `{voice}`, `{speed}`, `{percent}` (`+25%`), `{model}`, `{out}`. Transcribe: `{file}`, `{input}` (a path), `{lang}`, `{model}`, `{out}`. `{key}` goes in `headers`, `body` and `form` only. Any other hole, a value that looks like a key and a hidden character are refused. Write `--rate={percent}` as one item: a separate `-10%` would be read as an option.
+- `defaults` is a flat map of `model`, `voice`, `voice.<lang>` (`voice.vi`) and `size.square`, `size.landscape`, `size.portrait`. The setting `media.rows` (`{ "<row id>": { "voice.vi": "..." } }`) overrides it for one row.
+- `price` (optional) is `{ call, perKChars, perMinute }` in USD. A paid row is charged to the chat, and the chat's dollar cap is checked before it runs. A row with no `price` shows "cost not known". Minutes are estimated from the file size at 128 kbps.
+- Order of use: the ready rows by `order`, with the ids of the setting `media.order` first. `media.speed` (1, 0.25 to 4) is the speech speed.
+- Keys are as in `search`: the key store's `<id>:<NAME>` (`PUT /api/mods/<id>/key`), else the variable `NAME`. The runner never reads `ctx.env()`. A prompt or text that holds a saved key is refused before it is sent.
+- Trust: an `http` or `native` row needs no trust prompt. A `command` row runs a program, so it needs trust like code, in the import preview too. Bundled rows are trusted.
+- Bundled, in order: `image-native-chatgpt` (10), `image-openai` (20), `image-gemini` (21); `speech-edge` (10, `edge-tts`, free, no key), `speech-edge-uv` (11, the same through `uvx`, which fetches `edge-tts` once), `speech-openai` (20), `speech-fish` (21); `transcribe-faster-whisper` (10, local, the first use downloads the model), `transcribe-openai` (20). Edge sends the text to Microsoft's service.
+- Each call's work files go in a temp folder of its own, removed after the call. A transcript over 20,000 characters goes to the call's `outDir`.
+- `make_image` and `speak` take `path`, a file in the project to save to. It must be inside the project (the real path of its folder is checked), and it may not replace a file that is not an image (`make_image`) or a sound (`speak`).
 
 ## Vibe mods
 

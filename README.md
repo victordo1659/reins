@@ -108,6 +108,19 @@ The `computer` tool lets the agent see and use your screen: a screenshot of a wi
 - Typing is one character at a time (about 40 seconds for 1,000 characters). `computer.maxWidth` (1366) is the widest screenshot sent.
 - The first call takes about 3 seconds while the helper starts.
 
+## Images, speech and transcripts
+
+Three agent tools (loadable on request, none pinned): `make_image`, `speak` and `transcribe`. Each tries its ways in order and moves on when one fails; the answer says which one worked. The ways are mods, so you can add or reorder them: see `packages/server/src/mods/README.md`.
+
+- **Images.** First the ChatGPT plan's own image tool (no extra cost; it works from a Claude chat too), then OpenAI or Gemini if you gave a key (`OPENAI_API_KEY`, `GEMINI_API_KEY`, about $0.04 an image). An image shows in the chat with Save and Attach, and the model sees it. Give `path` to save it in the project. Edit works on the ChatGPT plan and Gemini.
+- **Speech.** Edge voices are free, with no key (`edge-tts`, or through `uvx`, which fetches it once). Microsoft's service gets the text. The voice is set for each language (Vietnamese and English in Settings > Safety > Media), and the language is guessed from the text. OpenAI and Fish are there for a key. Each reply has a Read aloud button.
+- **Transcripts.** Local faster-whisper first (free; the first use downloads the model), then OpenAI. `srt: true` gives timings. The `ffmpeg` and `subtitles` skills cover cutting, converting and burning in subtitles.
+- **Voice input.** The mic button in the chat box records, then puts the text in the box. It does not send it.
+- **MCP media.** An image or sound from an MCP tool shows in the chat at once.
+- **Cost.** A paid way is charged to the chat and the dollar cap is checked first; Read aloud and voice input show as a line in the chat. `media.order`, `media.rows` and `media.speed` are the settings. Reins never downloads a link a provider answers with.
+
+The three tools add about 370 tokens to a request once loaded, and nothing before. A made image costs about 1,600 tokens each time the model sees it.
+
 ## Auto-approve
 
 Auto-approve is one setting for all of Reins. Turn it on in any chat and it is on in every chat, every parallel task and every scheduled run, and in new chats, until you turn it off. `reins ask --auto` turns it on too, for every chat, and says so. Chats that had it on before this release start with it off. It is separate from `reins ask --yes`, which is for one job only.
