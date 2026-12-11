@@ -34,6 +34,7 @@ const list = (s: string | undefined) => (s ?? '').split(',').map((x) => x.trim()
 
 /** The files of the job as one line of text, or what is wrong with them. The line is the identity the owner approves. */
 function revision(job: Job, cwd: string): { text: string; review: ReturnType<typeof ruleReview>; preview: { file: string; sha: string } } | { problem: string } {
+  if (!cwd) return { problem: 'this run has no project folder' };
   const root = fs.realpathSync(cwd);
   const missing: string[] = [];
   const data = new Map<string, string>();

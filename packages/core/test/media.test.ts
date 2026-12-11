@@ -53,6 +53,7 @@ describe('kindOf and the sha rule', () => {
     expect(kindOf('application/octet-stream')).toBe('file');
     expect(kindOf('video/mp4')).toBe('file');
     expect(sniff(ascii('\0\0\0\x18ftypisom'))).toEqual({ mime: 'video/mp4', kind: 'file' });
+    for (const brand of ['mp42', 'mp41', 'iso2', 'avc1']) expect(sniff(ascii(`\0\0\0\x18ftyp${brand}`)).mime, brand).toBe('video/mp4');
   });
   it('every SNIFF row agrees with kindOf', () => {
     for (const r of SNIFF) expect(kindOf(r.mime)).toBe(r.kind);
