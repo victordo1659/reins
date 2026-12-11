@@ -1,8 +1,8 @@
 /* The job card (rows/point.tsx) and the restore preview (RestorePreview.tsx). Colours are tokens only (app.css). */
 .pt, .rp { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line2); background: var(--side); border-radius: 7px; padding: 8px 12px; color: var(--t1); }
-.pt-head { color: var(--t2); font-size: 12.5px; }
+.pt-head { color: var(--t2); font-size: 13.5px; }
 .pt-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.pt-tail { margin: 0; padding: 6px 8px; width: 100%; max-height: 14em; overflow: auto; font: 12px/1.5 var(--mono); color: var(--t1); background: var(--logbg); border-radius: 5px; white-space: pre-wrap; }
+.pt-tail { margin: 0; padding: 6px 8px; width: 100%; max-height: 14em; overflow: auto; font: 13px/1.5 var(--mono); color: var(--t1); background: var(--logbg); border-radius: 5px; white-space: pre-wrap; }
 .pt-set { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pt-more > summary { cursor: pointer; color: var(--t3); list-style: none; padding: 0 6px; }
 .pt-more[open] { display: inline-flex; align-items: center; gap: 6px; }

@@ -6,13 +6,13 @@
 .dd-btn:disabled { opacity: .45; cursor: default; }
 .dd-btn::after { content: ''; flex: none; width: 7px; height: 7px; border-right: 1.5px solid var(--t3); border-bottom: 1.5px solid var(--t3); transform: translateY(-2px) rotate(45deg); margin-left: 4px; }
 .dd-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dd-menu { position: fixed; z-index: 1000; box-sizing: border-box; max-height: 320px; overflow: auto; max-width: min(420px, calc(100vw - 16px)); background: var(--pop); border-radius: var(--r2); box-shadow: var(--pop-shadow); padding: 4px; color: var(--t1); font-size: 13px; }
+.dd-menu { position: fixed; z-index: 1000; box-sizing: border-box; max-height: 320px; overflow: auto; max-width: min(420px, calc(100vw - 16px)); background: var(--pop); border-radius: var(--r2); box-shadow: var(--pop-shadow); padding: 4px; color: var(--t1); font-size: 14px; }
 .dd-opt { padding: 6px 10px; border-radius: var(--r1); display: flex; justify-content: space-between; gap: 16px; cursor: pointer; }
 .dd-opt > span { min-width: 0; overflow-wrap: anywhere; }
 .dd-opt.cur, .dd-opt:hover { background: var(--sel); }
 .dd-opt.on::after { content: '\2713'; color: var(--t2); }
 .dd-opt.off { opacity: .45; cursor: default; }
-.dd-group { padding: 8px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--t3); }
+.dd-group { padding: 8px 10px 4px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--t3); }
 
 /* where a select used to sit: how wide the dropdown is in each place */
 .bpanel .dd { display: block; width: 100%; }
@@ -20,7 +20,7 @@
 .mset-field .ffield .dd { display: block; width: 100%; }
 .cchip.pick .dd-btn { min-height: 0; padding: 0; border: 0; background: none; color: inherit; gap: 4px; }
 .cchip.pick .dd-btn::after { display: none; }   /* the chip draws its own arrow */
-.dd.sx-pill .dd-btn { min-height: 0; padding: 0 6px; border-radius: 4px; font-size: 12px; line-height: 1.5; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line2); border: 0; }
+.dd.sx-pill .dd-btn { min-height: 0; padding: 0 6px; border-radius: 4px; font-size: 13px; line-height: 1.5; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line2); border: 0; }
 .dd.sx-pill { max-width: min(100%, 32ch); }
 .sx-loose .dd { pointer-events: none; }
 .dd-group { white-space: nowrap; }

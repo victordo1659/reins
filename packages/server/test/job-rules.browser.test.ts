@@ -34,7 +34,7 @@ it.skipIf(!fs.existsSync(path.join(appDir, 'index.html')) && !process.env.CI)('s
     expect((await api(`/api/sessions/${id}/run`, { path: path.join(cwd, 'flow.reins.md') })).status).toBe(200);
     const trust = await askedQuestion(store, id, 'trust');
     expect((await api(`/api/sessions/${id}/answer`, { questionId: trust.id, answer: 'y' })).status).toBe(200);
-    const page = await browser.newPage({ viewport: { width: 1080, height: 1200 } });
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await skipWelcome(page);
