@@ -120,6 +120,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   let overflow = false;
   let turn: { seq: number; replied: boolean } | undefined; // the open Discord turn
   let goneSaid = false;
+  let fresh = false; // no state.json at start: a gone chat may be replaced (the owner removed it to start over)
   let shown = '';
   let now: Status = 'connecting';
 
@@ -207,7 +208,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     while (done.length > KEEP) done.shift();
     if (!save()) return;                                                                         // 6
     const c = host.chat();                                                                       // 7
-    if (state.gone || (c && 'gone' in c)) {
+    if (state.gone || (c && 'gone' in c && !fresh)) {
       if (!state.gone) { state.gone = true; if (!save()) return; }
       if (!goneSaid) { goneSaid = true; post(`The Reins chat for this thread is gone. Remove ${id}/state.json in the Reins folder and restart to make a new one.`); }
       return;
@@ -223,10 +224,11 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     if (text.trimStart().startsWith('/')) return post(SLASH);                                    // 9
     if (Array.isArray(m.attachments) && m.attachments.length) return post(FILES);               // 10
     if (!text.trim()) return;                                                                    // 11
-    if (!c) {                                                                                    // 12
+    if (!c || 'gone' in c) {                                                                     // 12
       const r = host.openChat(cfg.cwd, 'Discord');
       if ('error' in r) { setStatus(now, 'Reins could not open the chat in the configured folder. Open the app to see why.'); return post(OPEN_FAIL); }
     }
+    for (const r of rows.splice(0)) { try { onRow(r); } catch { /* dropped */ } }   // the last turn's rows first, so its reply is not lost
     const r = host.say(text);
     if ('turn' in r) turn = { seq: r.turn, replied: false };
     else if ('busy' in r) post(BUSY);
@@ -257,8 +259,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     const no = ++readyNo;
     held = []; overflow = false; linked = false;
     if (user?.bot !== true || user.id !== cfg.bot) return die(NOT_BOT);   // before any REST call, and no dispatch is looked at
-    go();
     checking = true;
+    go();
     setStatus('checking', 'Checking the Discord thread.');
     void check(no).catch(() => undefined);
   };
@@ -280,14 +282,20 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       const token = host.key(TOKEN_ENV);
       const hasConfig = fs.existsSync(file('config.json'));
       if (!token && !hasConfig) return; // inert: no socket, no REST, no row subscription, no file
-      if (!token) return setStatus('needs-token', `Discord needs a bot token. Save it with: reins key ${id} ${TOKEN_ENV}`);
+      if (!token) return setStatus('needs-token', `Discord needs a bot token. Save it with: reins key ${id} ${TOKEN_ENV}, then restart Reins.`);
       if (!hasConfig) return setStatus('needs-config', `Discord needs ${id}/config.json in the Reins folder.`);
       let c: Config | string;
       try { c = parseConfig(fs.readFileSync(file('config.json'), 'utf8')); } catch { c = 'config.json could not be read.'; }
       if (typeof c === 'string') return setStatus('needs-config', c);
       cfg = c;
       state = { v: 2, thread: cfg.thread, cwd: cfg.cwd, done: [] };
-      if (fs.existsSync(file('state.json'))) {
+      fresh = !fs.existsSync(file('state.json'));
+      const had = host.chat();
+      if (fresh && had && !('gone' in had) && had.cwd !== cfg.cwd) {
+        dead = true;   // the folder always comes from the config (D3): never run Discord text in the old one
+        return setStatus('stopped', 'The Reins chat for this thread is in another folder. Put the old cwd back in config.json.');
+      }
+      if (!fresh) {
         let s: State | undefined;
         try { s = parseState(fs.readFileSync(file('state.json'), 'utf8')); } catch { /* damaged */ }
         if (!s) { dead = true; return setStatus('stopped', `${id}/state.json is damaged. Fix or remove it, then restart.`); }

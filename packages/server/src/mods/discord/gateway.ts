@@ -82,6 +82,7 @@ export function connectGateway(o: GatewayOpts): { stop(): Promise<void> } {
   // Drop this socket on purpose and open the next one now (a dead link, or op 7). A session resumes.
   const hangUp = () => {
     try { ws?.close(4000); } catch { /* already gone */ }
+    if (++failures >= MAX_FAILS) return giveUp('Discord could not be reached 10 times. Restart Reins to try again.'); // a server that keeps sending op 7 meets the cap
     connect();
   };
 
@@ -151,7 +152,8 @@ export function connectGateway(o: GatewayOpts): { stop(): Promise<void> } {
     const g = ++gen;
     say('connecting', session ? 'Reconnecting to Discord.' : 'Connecting to Discord.');
     let s: GatewaySocket;
-    try { s = open(session ? withQuery(session.url) : o.url); } catch { return lost(); }
+    const resumeAt = session && (session.url.startsWith('wss://') || o.url.startsWith('ws://')) ? session.url : undefined; // the token goes there in Resume
+    try { s = open(resumeAt ? withQuery(resumeAt) : o.url); } catch { return lost(); }
     ws = s;
     s.addEventListener('message', (e) => { if (g === gen) onMessage(e.data); });
     s.addEventListener('close', (e) => { if (g === gen) onClose(Number(e.code)); });

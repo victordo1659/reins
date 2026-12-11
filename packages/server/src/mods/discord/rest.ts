@@ -90,6 +90,9 @@ export function createSender(o: SenderOpts) {
   function fatal() {
     stopped = true;
     queue.length = 0;
+    ctl.abort();
+    for (const e of timers) { clearTimeout(e.t); e.done(); }
+    timers.clear();
     o.onFatal(FATAL_WORDS);
   }
 

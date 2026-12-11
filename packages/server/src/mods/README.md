@@ -665,7 +665,7 @@ Setup:
    Ids are 17 to 20 digits, `users` holds 1 to 20 ids, `cwd` is absolute. Any other key or a wrong field refuses the file, and `discord/status.json` says why.
 6. Save the token without putting it in a command line or shell history. In PowerShell:
    `[Net.NetworkCredential]::new('', (Read-Host 'Bot token' -AsSecureString)).Password | reins key discord DISCORD_BOT_TOKEN`
-   `reins key` reads the key from stdin only; it refuses a key given as an argument.
+   `reins key` reads the key from stdin only; it refuses a key given as an argument. Then restart Reins.
 
 How it behaves:
 - Each allowed message from a listed user in that thread is sent to the chat, which Reins makes in `cwd` on the first message. Text from Discord runs the same hooks and the same auto-approve setting as text typed in the app.
@@ -673,6 +673,6 @@ How it behaves:
 - While a turn runs, a new message gets a busy line and is not sent. `stop` stops a turn that came from Discord.
 - Slash commands and attachments are refused with a line. Replies are cut at 1,900 characters and 4 posts. Replies never ping anyone.
 - After Reins was offline, the thread gets one notice: messages sent meanwhile may not have run. Nothing is fetched or replayed.
-- Close the chat in the app: the next message reopens it. Delete the chat: the bridge stops sending ("gone"); remove `discord/state.json` to start a new chat. If the bot loses the thread, the status is `blocked` until the next connect.
+- Close the chat in the app: the next message reopens it. If the chat's folder is deleted, the bridge stops sending ("gone"); remove `discord/state.json` and restart to start a new chat. If the bot loses the thread, the status is `blocked` until the next connect.
 - Remove the mod in Settings, or delete its key: the bot disconnects at once.
 - The token lives only in `secrets.json`, masked everywhere else.

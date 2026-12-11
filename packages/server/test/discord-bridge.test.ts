@@ -346,7 +346,7 @@ describe('the link check (D4 step 2)', () => {
 
 describe('the notice (D4 step 4)', () => {
   it('a new READY on a bound link posts one notice; none for RESUMED; none for the first READY of a new link; no history is fetched', async () => {
-    const w = await live({ chat: { cwd: os.tmpdir(), status: 'idle' } });
+    const w = await live({ chat: { cwd: CONFIG.cwd, status: 'idle' } });
     await w.waitPosts(1);
     expect(w.posts()).toEqual([W.notice]);
     w.fd.op7(); // a resume, not a new READY
@@ -470,8 +470,27 @@ describe('routing (D5 rules 7 to 12)', () => {
     expect(w.h.says).toEqual([]);
   });
 
-  it('a gone chat is not replaced: gone is written, the line is sent once', async () => {
+  it('with no state.json (the owner removed it to start over) a gone chat is replaced: one open in the config folder, then the text', async () => {
     const w = await live({ chat: { gone: true } });
+    await w.waitPosts(1); // the notice: the link was bound
+    w.send('one');
+    await until(() => w.h.says.length === 1);
+    expect(w.h.opens).toEqual([[CONFIG.cwd, 'Discord']]);
+    expect(w.h.says).toEqual(['one']);
+    expect(w.posts()).toEqual([W.notice]);
+  });
+
+  it('with no state.json, a live chat in another folder stops the bridge: no open, no say (the folder comes from the config)', async () => {
+    const w = await setup({ chat: { cwd: path.join(os.tmpdir(), 'elsewhere'), status: 'idle' } });
+    await until(() => w.status()?.state === 'stopped');
+    expect(w.status()!.why).toContain('in another folder');
+    expect(w.fd.connections).toBe(0);
+    expect(w.h.opens).toEqual([]);
+    expect(w.h.says).toEqual([]);
+  });
+
+  it('a gone chat with state.json is not replaced: gone is written, the line is sent once', async () => {
+    const w = await live({ state: JSON.stringify({ v: 2, thread: THREAD, cwd: CONFIG.cwd, done: [] }), chat: { gone: true } });
     await w.waitPosts(1); // the notice: the link was bound
     w.send('one');
     await w.waitPosts(2);
