@@ -57,6 +57,14 @@ it.skipIf(!fs.existsSync(path.join(appDir, 'index.html')) && !process.env.CI)('s
       await expect.poll(() => video.evaluate((el) => (el as unknown as Player).videoWidth), { timeout: 8_000 }).toBeGreaterThan(1);
       await video.evaluate(async (el) => { const player = el as unknown as Player; player.muted = true; await player.play(); });
       await expect.poll(() => video.evaluate((el) => (el as unknown as Player).currentTime)).toBeGreaterThan(0);
+      expect((await video.boundingBox())!.height).toBeGreaterThan(300);   // big on the card, not a thumbnail
+      await gate.getByRole('button', { name: 'Open preview.mp4 full size' }).click();
+      const viewer = page.getByRole('dialog', { name: 'preview.mp4' });
+      await viewer.locator('video').waitFor();
+      expect((await viewer.locator('video').boundingBox())!.height).toBeGreaterThan(900);
+      if (process.env.REINS_JOB_RULES_VIEWER_SHOT) await page.screenshot({ path: process.env.REINS_JOB_RULES_VIEWER_SHOT });
+      await page.keyboard.press('Escape');
+      await viewer.waitFor({ state: 'hidden' });
     } else {
       await gate.getByRole('img', { name: preview }).waitFor({ timeout: 8_000 });
     }
