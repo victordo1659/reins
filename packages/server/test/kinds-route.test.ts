@@ -19,6 +19,8 @@ const manifest = () => JSON.parse(fs.readFileSync(path.join(FIXTURE, 'mod.json')
 const code = () => fs.readFileSync(path.join(FIXTURE, 'index.js'), 'utf8');
 // The palette order of the views (their order), as the app sorts them today.
 const BUILT_IN_ORDER = ['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'fork', 'playbook'];
+// A started server also loads the bundled block that is not in the pack (job-rules, view order 200), after them.
+const SERVED_ORDER = [...BUILT_IN_ORDER, 'job-rules'];
 
 const homes: Array<ReturnType<typeof tempHome>> = [];
 afterEach(async () => {
@@ -44,10 +46,11 @@ describe('GET /api/kinds: the built-in views', () => {
     const r = await w.api('GET', '/api/kinds');
     expect(r.status).toBe(200);
     expect(r.json.problems).toEqual([]);
-    expect(r.json.kinds.map((k: { kind: string }) => k.kind)).toEqual(BUILT_IN_ORDER);
+    expect(r.json.kinds.map((k: { kind: string }) => k.kind)).toEqual(SERVED_ORDER);
     // M3 Task 3: say, phase and end are pack mods now; their views are the `view` of their mod.json.
     const pack = packMods(PACK_DIR).filter((p) => (p.manifest as unknown as { kind?: string }).kind === 'block').map((p) => (p.manifest as unknown as { view: { order: number } }).view);
-    expect(r.json.kinds).toEqual(JSON.parse(JSON.stringify([...BUILTIN_VIEWS, ...pack].sort((a, b) => a.order - b.order))));
+    const bundled = JSON.parse(fs.readFileSync(path.join(PACK_DIR, 'job-rules', 'mod.json'), 'utf8')).view as { order: number };
+    expect(r.json.kinds).toEqual(JSON.parse(JSON.stringify([...BUILTIN_VIEWS, ...pack, bundled].sort((a, b) => a.order - b.order))));
     expect(BUILTIN_VIEWS.length + pack.length).toBe(12);   // each kind moved to the pack leaves core's list and joins the pack's: the sum stays
   });
 
@@ -90,7 +93,7 @@ describe('GET /api/kinds: a block mod', () => {
     const { kinds, problems } = await kindsOf(w);
     expect(problems).toEqual([]);
     // the toy's view order (140) is after fork's (135) and before playbook's (150)
-    expect(kinds.map((k) => k.kind)).toEqual(BUILT_IN_ORDER.flatMap((k) => (k === 'playbook' ? ['beep', k] : [k])));
+    expect(kinds.map((k) => k.kind)).toEqual([...BUILT_IN_ORDER.flatMap((k) => (k === 'playbook' ? ['beep', k] : [k])), 'job-rules']);
     const beep = kinds.find((k) => k.kind === 'beep')!;
     expect(beep).toEqual(manifest().view);
     expect('trusted' in beep).toBe(false);
@@ -145,7 +148,7 @@ describe('the builder refuses what it must not send', () => {
     const { mods, add } = await reg();
     add(view({ line: [`to${RLO}y`] }));
     const out = servedKinds(mods);
-    expect(out.kinds.map((k) => k.kind)).toEqual(BUILT_IN_ORDER);
+    expect(out.kinds.map((k) => k.kind)).toEqual(SERVED_ORDER);
     expect(out.problems).toEqual(['toy: the view holds a control, line-break or direction-changing character, so it is not served.']);
     expect(JSON.stringify(out)).not.toContain(RLO);
     mods.dispose();
@@ -158,7 +161,7 @@ describe('the builder refuses what it must not send', () => {
     add(view({ kind: `k3${RLO}` }));
     add(view({ kind: 'k4', card: { label: 'two\nlines', section: 'Flow' } }));
     const out = servedKinds(mods);
-    expect(out.kinds.map((k) => k.kind)).toEqual(BUILT_IN_ORDER);
+    expect(out.kinds.map((k) => k.kind)).toEqual(SERVED_ORDER);
     expect(out.problems).toHaveLength(4);
     expect(out.problems.some((p) => p.startsWith('k3\\u202e:'))).toBe(true);
     expect(JSON.stringify(out)).not.toMatch(/[\u202e\u200b]/);
@@ -171,7 +174,7 @@ describe('the builder refuses what it must not send', () => {
     const store = openStore(':memory:');
     const srv = await startServer({ store, dir: h.home, mods, probe: async () => PROBE, makeEngine: () => { throw new Error('never opened'); } });
     const r = await request(srv, 'GET', '/api/kinds');
-    expect(r.json.kinds.map((k: { kind: string }) => k.kind)).toEqual(BUILT_IN_ORDER);
+    expect(r.json.kinds.map((k: { kind: string }) => k.kind)).toEqual(SERVED_ORDER);
     expect(r.json.problems).toHaveLength(1);
     expect(r.text).not.toContain(RLO);
     await srv.close();
@@ -186,7 +189,7 @@ describe('the builder refuses what it must not send', () => {
     const out = servedKinds(mods);
     expect(out.kinds.filter((k) => k.kind === 'playbook')).toHaveLength(1);
     expect(out.kinds.filter((k) => k.kind === 'say')).toHaveLength(1);
-    expect(out.kinds).toHaveLength(12);
+    expect(out.kinds).toHaveLength(13);
     expect(out.problems).toEqual([]);
     mods.dispose();
   });
@@ -201,7 +204,7 @@ describe('the builder refuses what it must not send', () => {
     delete (noOrder as Record<string, unknown>).order;
     add(noOrder);
     expect(servedKinds(mods).kinds.map((k) => k.kind)).toEqual([
-      'a-early', 'phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'm-mid', 'n-mid', 'fork', 'playbook', 'z-late', 'o-none',
+      'a-early', 'phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'm-mid', 'n-mid', 'fork', 'playbook', 'job-rules', 'z-late', 'o-none',
     ]);
     mods.dispose();
   });
@@ -219,7 +222,7 @@ describe('the builder refuses what it must not send', () => {
     const { mods, add } = await reg();
     add({ kind: 'bad', order: 150, fields: [], line: [], get boom() { throw new Error('no'); } });
     const out = servedKinds(mods);
-    expect(out.kinds.map((k) => k.kind)).toEqual(BUILT_IN_ORDER);
+    expect(out.kinds.map((k) => k.kind)).toEqual(SERVED_ORDER);
     expect(out.problems).toEqual(['bad: the view could not be read as JSON, so it is not served.']);
     mods.dispose();
   });

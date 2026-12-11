@@ -1,6 +1,6 @@
 # Reins Job Rules Implementation Plan
 
-> Reviewed draft with a verified source trace: see `job-rules-plan-review.md` and `job-rules-render-trace.md`. The first slice now targets one copied mart01 excerpt, two read-only proposal workers, an explicit app preview decision, and a dedicated render operation over staged inputs. Task 0 must still prove the real adapter reads only those inputs. No implementation authorized. Lead owns verification and commits; builders leave edits uncommitted for review.
+> Reviewed draft with a verified source trace: see `job-rules-plan-review.md` and `job-rules-render-trace.md`. The first slice now targets one copied mart01 excerpt, two read-only proposal workers, an explicit app preview decision, and a dedicated render operation over staged inputs. Task 0 must still prove the real adapter reads only those inputs. Implementation authorized after the source trace. See `job-rules-render-trace.md` for the verified local build and its limits. Lead owns verification and commits; builders leave edits uncommitted for review.
 
 **Goal:** Prove that a missing reference, a missed cross-worker cue and a stale preview cannot silently reach one protected full-render route.
 

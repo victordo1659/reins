@@ -1836,7 +1836,8 @@
   "subagent",
   "end",
   "fork",
-  "playbook"
+  "playbook",
+  "job-rules"
  ],
  "registry": [
   "phase",

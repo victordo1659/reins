@@ -123,10 +123,10 @@ export function startRunCli(o: RunCliOptions): { done: Promise<RunCliResult>; si
 
   const io: DriveIo = {
     ask: (q) => {
-      if (o.yes && q.kind === 'gate') { say('  approved (--yes)'); return Promise.resolve('approve'); }
+      if (o.yes && q.kind === 'gate' && !q.human) { say('  approved (--yes)'); return Promise.resolve('approve'); }
       if (o.yes && q.kind === 'judge') { say('  yes (--yes)'); return Promise.resolve('y'); }
       // A branch's pause says whose it is, so two at once can be told apart; a tool question keeps its old words.
-      return ask(q.title && q.kind !== 'tool' ? `[${q.title}] ${q.prompt}` : q.prompt, q.kind === 'tool' && q.long && q.detail !== undefined ? q.detail : undefined);
+      return ask(q.title && q.kind !== 'tool' ? `[${q.title}] ${q.prompt}` : q.prompt, (q.kind === 'tool' || q.human) && q.long && q.detail !== undefined ? q.detail : undefined);
     },
     say,
     redact: hide,

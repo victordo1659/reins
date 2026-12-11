@@ -38,7 +38,7 @@
         "{ label: 'Approve', primary: true, answer: 'approve' },"
       ],
       "packages/server/src/run-cli.ts": [
-        "if (o.yes && q.kind === 'gate') { say('  approved (--yes)'); return Promise.resolve('approve'); }"
+        "if (o.yes && q.kind === 'gate' && !q.human) { say('  approved (--yes)'); return Promise.resolve('approve'); }"
       ],
       "packages/server/src/server.ts": [
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
@@ -387,6 +387,9 @@
   "gate": {
     "reason": "the pause and question type `gate` core raises (PauseReason, Question.kind, awaiting(track,'gate')), the 'gate' palette colour and status rule key. A pause type, not a lookup of the gate block.",
     "files": {
+      "packages/server/src/mods/job-rules/index.ts": [
+        "vm.pause({ type: 'gate', stepId: i.step, bound: now.text });"
+      ],
       "packages/app/src/icons.tsx": [
         "const GLYPH: Record<ServedView['colour'], IconName> = { soft: 'msg', hard: 'term', gate: 'hand', loop: 'cycle', verify: 'tick', mem: 'disk', mine: 'reins', hand: 'halt' };"
       ],
@@ -424,7 +427,7 @@
         "export function parseAnswer(kind: 'gate' | 'budget' | 'resume' | 'usd', a: string): Answer {",
         "if (kind === 'gate') {",
         "if (p.type === 'gate') {",
-        "const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...title });",
+        "const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...(p.bound !== undefined ? { detail: p.bound, long: true as const, human: true as const } : {}), ...title });",
         "const ans = parseAnswer('gate', a);"
       ],
       "packages/server/src/parallel.ts": [
@@ -437,7 +440,7 @@
         "kind: 'gate',"
       ],
       "packages/server/src/run-cli.ts": [
-        "if (o.yes && q.kind === 'gate') { say('  approved (--yes)'); return Promise.resolve('approve'); }"
+        "if (o.yes && q.kind === 'gate' && !q.human) { say('  approved (--yes)'); return Promise.resolve('approve'); }"
       ],
       "packages/server/src/session.ts": [
         "const detaches = open.length > 0 && open.every((p) => ['gate', 'budget', 'resume', 'switch', 'usd'].includes(p.q.kind))",
@@ -1346,6 +1349,9 @@
         "if (card.kind === 'stop') {",
         "const written = this.status === 'paused' && this.pauseReason?.type === 'stop' && this.pauseReason.text === card.text;",
         "if (!sub && result.isError && t.interruptCard?.kind !== 'stop') {"
+      ],
+      "packages/server/src/mods/job-rules/index.ts": [
+        "const halt = (vm: VmCtx, step: string, text: string) => vm.pause({ type: 'stop', stepId: step, text });"
       ],
       "packages/server/src/drive.ts": [
         "| { t: 'stop' }",

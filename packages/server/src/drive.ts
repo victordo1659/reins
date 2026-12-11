@@ -132,7 +132,8 @@ async function onPause(run: Run, io: DriveIo, p: PauseReason): Promise<boolean> 
     io.say(`⏸ gate ${p.stepId}: until ${p.cond ? printCond(p.cond) : 'you approve'}`);
     const last = lastTurnText(run.getEvents(), p.track);
     if (last) io.say(indent(last.split('\n').slice(-15).join('\n')) + '\n');
-    const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...title });
+    // A gate bound to one revision shows it in full, and only a person answers it: auto-approve, a fence and `--yes` leave it alone.
+    const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...(p.bound !== undefined ? { detail: p.bound, long: true as const, human: true as const } : {}), ...title });
     if (a === null) return false;
     const ans = parseAnswer('gate', a);
     if (ans.t === 'approve') run.approve(p.track);

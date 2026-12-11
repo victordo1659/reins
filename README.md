@@ -158,11 +158,35 @@ until: you approve
 
 Put playbooks in `<project>/.reins/workflows/` or `~/.reins/workflows/`. More in [`examples/`](https://gitlab.com/dat999zx/reins/-/tree/main/examples).
 
+### Job rules (opt-in)
+
+A `job-rules` step protects one start, such as a render, behind a preview you approved for exact files. A playbook without the step is not touched.
+
+```md
+## job-rules
+id: render
+rules: stage/rules.md, stage/timing.md
+inputs: stage/cue.json, stage/ref.png
+preview: stage/preview.mp4
+check: node tools/check.mjs
+action: node tools/render.mjs
+```
+
+All paths are plain paths inside the folder the run works in. Put the staged copy there; the step only reads files it is told about.
+
+1. Reins reads the files, runs `check` (exit 0 is the evidence, not what an agent says) and pins one line of digests: the rules, each input, the preview and the action.
+2. The approval question shows that line and only you can answer it. `reins run --yes`, auto-approve and a fence do not answer it; the terminal prints the line before it asks.
+3. Your answer is saved before anything starts. Right before `action` runs, Reins reads the files again and spends the approval. The action starts only if the line is identical.
+4. A changed or missing file, a failed check, or an answer that was already used means no start: the run says which file changed and asks again about the new line. A question left from before a restart is dead; Resume asks a fresh one for the same pinned line.
+5. If the action fails, its approval is gone. Resume asks again; it never starts the action a second time on the old answer.
+
+This is a check on the workflow, not a sandbox. It does not stop a shell, a browser or another tool from running the same command, and it cannot undo what the action already started: files that change while it runs are not caught, so stage a copy for the action to read. Only the app answers the question for a person; `reins run` supports it by typing the answer.
+
 ## The pieces
 
 | | |
 |---|---|
-| **Steps** | `phase`, `say`, `run` (a shell command), `gate`, `verify`, `if` / `else`, `repeat`, `model` (switch the model, open a USD budget), `subagent` (a step in a session of its own), `end` (stops the playbook), `fork` (runs branches at the same time), `playbook` (runs another playbook file from the `blocks/` folder, with inputs) |
+| **Steps** | `phase`, `say`, `run` (a shell command), `gate`, `verify`, `if` / `else`, `repeat`, `model` (switch the model, open a USD budget), `subagent` (a step in a session of its own), `end` (stops the playbook), `fork` (runs branches at the same time), `playbook` (runs another playbook file from the `blocks/` folder, with inputs), `job-rules` (opt-in: one preview you approve for an exact revision, then one protected action) |
 | **Conditions** | `tests`, `cmd`, `diff`, `touches`, `same`, `attempts`, `drift`, `done`, `approve`, `llm`, `review`, joined with `and` / `or` / `not` |
 | **Wires** | `next` from a `fork` starts a branch (only the fork has the `next` handle), `on-fail` goes back and retries (with a max) |
 | **Auto cards** | `## whenever <condition>` fires a `now:` or `stop:` card by itself, e.g. `whenever attempts > 3` |
