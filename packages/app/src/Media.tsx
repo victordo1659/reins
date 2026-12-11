@@ -27,6 +27,7 @@ function One({ media }: { media: Media }) {
   if (!src) return <span className="chip">{media.name}</span>;
   if (media.kind === 'image') return <a href={src} target="_blank" rel="noopener noreferrer"><img className="mimg" src={src} alt={media.name} /></a>;
   if (media.kind === 'audio') return <audio className="maudio" controls src={src} aria-label={media.name} />;
+  if (media.mime === 'video/mp4') return <video className="mimg" controls playsInline preload="metadata" src={src} aria-label={media.name} />;
   return <a className="chip mfile" href={src} target="_blank" rel="noopener noreferrer">{media.name} <span className="faint">{size(media.size)}</span></a>;
 }
 

@@ -199,6 +199,9 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .qcard .btns { margin-top: 14px; }
 .qcard .btns button:first-child { background: var(--ink); border-color: var(--ink); color: var(--on-ink); font-weight: 550; }
 .qdetail { margin-top: 6px; padding: 6px 8px; background: var(--sunk); border-radius: 4px; white-space: pre-wrap; overflow: auto; max-height: 320px; }
+.qreview { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.qreview-item { border-radius: 4px; padding: 6px 8px; background: var(--sunk); }
+.qcard video { max-height: 180px; width: auto; }
 .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
 .act { display: flex; gap: 4px; }
 .q-done { color: var(--t2); }

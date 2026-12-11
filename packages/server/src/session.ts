@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -470,7 +470,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // Keys are hidden FIRST, on the original text; a hidden character inside a key would stop the redactor from finding it once escaped.
     const show = (s: string) => showText(deps.redactor ? deps.redactor.redact(s) : s, { lines: true });
     const rid = bgCard(q) ? undefined : runId;   // a background helper's card is no run's: a run's end must not cancel it
-    log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
+    log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
     if (auto !== undefined) {
       log('answer', { questionId: q.id, answer: auto, by: 'fence' }, rid);
       return Promise.resolve(auto);
@@ -495,6 +495,23 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const outputRow = (chunk: string) => { if (chunk) log('command_output', { chunk }, runId); };
   const io: DriveIo = {
     ask,
+    reviewMedia: async ({ file, sha }) => {
+      try {
+        const root = await fs.promises.realpath(cwd);
+        const real = await fs.promises.realpath(path.resolve(root, file));
+        if (!under(real, root) || !/\.(mp4|png|jpe?g|webp|wav|mp3)$/i.test(real)) return;
+        const fh = await fs.promises.open(real, 'r');
+        try {
+          const info = await fh.stat();
+          if (!info.isFile() || info.size > 16 * 1024 * 1024) return;
+          const bytes = Buffer.alloc(info.size);
+          const { bytesRead } = await fh.read(bytes, 0, bytes.length, 0);
+          if (bytesRead !== bytes.length || createHash('sha256').update(bytes).digest('hex') !== sha) return;
+          const media = await putMedia(dir, Readable.from([bytes]), path.basename(file), redactText);
+          if (media.kind === 'image' || media.kind === 'audio' || media.mime === 'video/mp4') return media;
+        } finally { await fh.close(); }
+      } catch { /* missing or moved: the card shows that no preview could be loaded */ }
+    },
     ...(deps.redactor ? { redact: (s: string) => deps.redactor!.redact(s) } : {}),
     ...(deps.toolWords ? { words: (tool: string, input: unknown) => deps.toolWords!(store.getSession(id)!.engine, tool, input) } : {}),
     say: (text) => log('say', { text }, runId),

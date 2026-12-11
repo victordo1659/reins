@@ -44,7 +44,7 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
   useEffect(() => { if (answered === undefined && closed === undefined) ref.current?.scrollIntoView({ block: 'nearest' }); }, []);
 
   const who = q.title ? `${q.title} · ` : '';
-  if (answered !== undefined) return <div className="row q-done">{who}{q.kind === 'tool' && /^[yn]( |$)/.test(answered) ? doneWords(answered) : <>{q.kind} · answered: <code>{answered}</code></>}</div>;
+  if (answered !== undefined) return <div className="row q-done">{who}{q.kind === 'tool' && /^[yn]( |$)/.test(answered) ? doneWords(answered) : <>{q.kind} · answered: <code>{answered}</code></>}{q.review && <details><summary>Rules &amp; checks</summary><Review text={q.review} /></details>}</div>;
   if (closed !== undefined) return <div className="row q-done">{who}{q.kind} · closed: {closed}</div>;
   const detail = detailOf(q);
   const plain = promptWords(q.prompt, actionsFor(q.kind)[0]!.label);
@@ -55,7 +55,12 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
   return (
     <section className={`qcard ${q.kind}`} ref={ref} aria-label={`${q.kind} question${q.title ? `: ${q.title}` : ''}`} data-qid={q.id}>
       {q.title && <div className="qtitle">{q.title}</div>}
-      {q.plain !== undefined
+      {q.review !== undefined
+        ? <>
+          <Review text={q.review} />
+          {detail !== null && <details className="qdetails"><summary>Technical details</summary><pre className="qdetail">{detail}</pre></details>}
+        </>
+        : q.plain !== undefined
         ? <>
           <div className="qprompt">{q.plain}</div>
           {detail !== null && <details className="qdetails" open={q.long === true}><summary>Details</summary>
@@ -71,4 +76,11 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
       {err && <div className="bad" role="alert">{err}</div>}
     </section>
   );
+}
+
+function Review({ text }: { text: string }) {
+  return <div className="qreview"><strong>Rules &amp; checks</strong>{text.split('\n\n').map((part, i) => {
+    const [heading, ...lines] = part.split('\n');
+    return <div className="qreview-item" key={i}><strong>{heading}</strong>{lines.map((line, j) => <div key={j}>{line}</div>)}</div>;
+  })}</div>;
 }

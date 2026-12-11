@@ -95,6 +95,9 @@ export interface PauseReason {
    * Approving records it under the step (`vm.claim` spends it), and the snapshot carries it, so the answer is kept before whatever it allows starts.
    */
   bound?: string;
+  /** User-facing review text, separate from the approval identity. */
+  review?: string;
+  preview?: { file: string; sha: string };
   /** link-budget-used: the jump that was interrupted, and its counter key. */
   to?: number;
   linkKey?: string;
@@ -371,6 +374,9 @@ function modPause(mod: ModInfo, p: unknown, length: number, cut: (text: string) 
   if (typeof type !== 'string' || !MOD_PAUSES.includes(type)) cut(`The block "${mod.id}" paused the run with a reason it may not use (${tame(String(type), 40)}); Resume tries again`);
   const out: Record<string, unknown> = { type };
   for (const k of ['stepId', 'reason', 'text', 'linkKey', 'bound']) { const s = tame(o[k], PAUSE_TEXT_MAX); if (s !== undefined) out[k] = s; }
+  if ((type === 'gate' || type === 'stop') && typeof o.review === 'string') out.review = o.review.slice(0, 8192);
+  const preview = o.preview as PauseReason['preview'];
+  if ((type === 'gate' || type === 'stop') && typeof preview?.file === 'string' && preview.file.length <= 200 && typeof preview.sha === 'string' && /^[a-f0-9]{64}$/.test(preview.sha)) out.preview = { file: preview.file, sha: preview.sha };
   for (const k of ['limit', 'spent']) { const n = o[k]; if (typeof n === 'number' && Number.isFinite(n)) out[k] = n; }
   const to = o.to;
   if (sound(to, length)) out.to = to;

@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { NodeType, OpType, VmCtx } from '@reins/core';
 import type { ModApi } from '../types.js';
+import { ruleReview } from './review.js';
 
 interface Job { step: string; rules: string[]; inputs: string[]; preview: string; check?: string; action: string }
 
@@ -32,9 +33,10 @@ const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
 const list = (s: string | undefined) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
 /** The files of the job as one line of text, or what is wrong with them. The line is the identity the owner approves. */
-function revision(job: Job, cwd: string): { text: string } | { problem: string } {
+function revision(job: Job, cwd: string): { text: string; review: ReturnType<typeof ruleReview>; preview: { file: string; sha: string } } | { problem: string } {
   const root = fs.realpathSync(cwd);
   const missing: string[] = [];
+  const data = new Map<string, string>();
   const digest = (rel: string): string | undefined => {
     if (!/^[\x21-\x7e]+$/.test(rel) || rel.includes('=')) { missing.push(`${rel} (use plain paths without spaces or =)`); return undefined; }
     const abs = path.resolve(cwd, rel);
@@ -43,7 +45,11 @@ function revision(job: Job, cwd: string): { text: string } | { problem: string }
       const out = path.relative(root, real);
       if (!out || out.startsWith('..') || path.isAbsolute(out)) { missing.push(`${rel} (outside the job folder)`); return undefined; }
       if (!fs.statSync(real).isFile()) { missing.push(`${rel} (not a file)`); return undefined; }
-      return sha(fs.readFileSync(real));
+      const bytes = fs.readFileSync(real);
+      if ((job.rules.includes(rel) && rel.endsWith('.json')) || job.inputs.includes(rel)) {
+        if (bytes.length <= 256 * 1024) data.set(rel, bytes.toString('utf8'));
+      }
+      return sha(bytes);
     } catch {
       missing.push(rel);
       return undefined;
@@ -56,7 +62,11 @@ function revision(job: Job, cwd: string): { text: string } | { problem: string }
   const identity = sha(JSON.stringify([root, job.step, job.check, job.action, job.preview, rules, inputs, preview]));
   const text = [`job=${job.step}`, `rules=${sha(JSON.stringify(rules)).slice(0, 12)}`, ...inputs.map(([p, h]) => `${p}=${h!.slice(0, 8)}`), `preview=${preview!.slice(0, 12)}`, `action=${sha(job.action).slice(0, 8)}`, `revision=${identity}`].join(' ');
   if (text.length > BOUND_MAX) return { problem: `the revision text is ${text.length} characters, over ${BOUND_MAX}: list fewer or shorter paths` };
-  return { text };
+  try {
+    return { text, review: ruleReview(job.rules, job.inputs, job.preview, (file) => data.get(file) ?? ''), preview: { file: job.preview, sha: preview! } };
+  } catch (e) {
+    return { problem: (e as Error).message };
+  }
 }
 
 /** The names whose value is not the same in both revision texts. */
@@ -67,26 +77,27 @@ function differing(a: string, b: string): string[] {
 }
 
 /** Holds the run with the words, until Resume. The pause comes first: the event that follows saves a run that already says it waits. */
-const halt = (vm: VmCtx, step: string, text: string) => vm.pause({ type: 'stop', stepId: step, text });
-const refuse = (vm: VmCtx, step: string, why: string) => {
-  halt(vm, step, why);
+const halt = (vm: VmCtx, step: string, text: string, review?: string, preview?: { file: string; sha: string }) => vm.pause({ type: 'stop', stepId: step, text, ...(review ? { review } : {}), ...(preview ? { preview } : {}) });
+const refuse = (vm: VmCtx, step: string, why: string, review?: string, preview?: { file: string; sha: string }) => {
+  halt(vm, step, why, review, preview);
   vm.log('jobrules_refused', { step, why });
 };
 
 const ASK: OpType<{ op: 'JOBRULES_ASK' } & Job> = {
   async exec(i, vm) {
     const before = revision(i, vm.cwd);
-    if ('problem' in before) return refuse(vm, i.step, before.problem);
+    if ('problem' in before) return refuse(vm, i.step, before.problem, `Action blocked\n${before.problem}`);
+    if (before.review.blocked) return refuse(vm, i.step, 'Required rule check did not pass.', before.review.text, before.preview);
     if (i.check) {
       const r = await vm.command(i.check);
       if (!vm.running()) return;
-      if (r.exitCode !== 0) return refuse(vm, i.step, `check failed (exit ${r.exitCode}): ${i.check}`);
+      if (r.exitCode !== 0) return refuse(vm, i.step, `check failed (exit ${r.exitCode}): ${i.check}`, `Action blocked\nWorkflow check exited with ${r.exitCode}.`);
     }
     // What the check ran against must be what is shown: a file that moved meanwhile is not a checked one.
     const now = revision(i, vm.cwd);
     if ('problem' in now) return refuse(vm, i.step, now.problem);
     if (now.text !== before.text) return refuse(vm, i.step, `inputs changed while the check ran: ${differing(before.text, now.text).join(', ')}`);
-    vm.pause({ type: 'gate', stepId: i.step, bound: now.text });
+    vm.pause({ type: 'gate', stepId: i.step, bound: now.text, review: now.review.text, preview: now.preview });
     vm.log('jobrules_pinned', { step: i.step, bound: now.text });
   },
   commands: (i) => (i.check ? [i.check] : []),
