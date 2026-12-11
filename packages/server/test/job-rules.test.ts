@@ -107,6 +107,19 @@ describe('job-rules block (real server)', () => {
     expect(JSON.stringify(w.fake.requests[0]!.body.messages)).toContain('Cannot read rules from gone.json');
   }, 45_000);
 
+  it('asks about a real-sized job: three staged inputs in a stage folder are not over the revision limit', async () => {
+    const w = await bootLoop();
+    const long = flow.replace('inputs: cue.txt, ref.txt', 'inputs: stage/props_vi.json, stage/cues.json, stage/mix_vi.wav, cue.txt, ref.txt').replace('rules: rules.txt', 'rules: stage/rules.json');
+    const s = stage(w.cwd, long);
+    fs.mkdirSync(s.at('stage'));
+    for (const f of ['props_vi.json', 'cues.json', 'mix_vi.wav']) fs.writeFileSync(s.at(`stage/${f}`), f);
+    fs.writeFileSync(s.at('stage/rules.json'), JSON.stringify([{ id: 'scare', instruction: 'Show the card on the scare', appliesTo: ['Scene'] }]));
+    const id = await start(w, s.file);
+    const q = await askedQuestion(w.store, id, 'gate');
+    expect(q.detail).toMatch(/stage\/mix_vi\.wav=\S+ .*revision=[a-f0-9]{64}$/);
+    expect(refused(w, id)).toEqual([]);
+  }, 45_000);
+
   it('shows the pinned revision, starts the action once after approval, and spends the approval before it runs', async () => {
     const w = await bootLoop();
     const s = stage(w.cwd);

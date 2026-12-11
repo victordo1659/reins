@@ -27,8 +27,8 @@ declare module '@reins/core' {
   interface ModEvents { jobrules_pinned: unknown; jobrules_refused: unknown; jobrules_started: unknown; jobrules_finished: unknown }
 }
 
-/** A pause's `bound` is cut at 200 characters by core; a longer revision could not be told apart, so it is refused. */
-const BOUND_MAX = 200;
+/** A pause's `bound` is cut at 1000 characters by core (BOUND_TEXT_MAX); a longer revision could not be told apart, so it is refused. */
+const BOUND_MAX = 1000;
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 const list = (s: string | undefined) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 

@@ -366,6 +366,8 @@ const LOG_MAX = 100;
 /** The pauses a mod's op may raise: the ones the run's own answers (approve, allow more, resume) handle for any step. */
 const MOD_PAUSES: readonly string[] = ['gate', 'budget-used', 'link-budget-used', 'agent-blocked', 'stop'];
 const PAUSE_TEXT_MAX = 200;
+/** A bound gate's revision text: every pinned path and digest of a real job (a stage folder of props, cues, a mix) fits. */
+const BOUND_TEXT_MAX = 1000;
 /** How long Stop or close waits for the op of a block of the pack, or of its copy, that has not settled: a little over the 10 minutes the built-in's command is given (server `commands.ts`). */
 const BUILTIN_GRACE_MS = 11 * 60_000;
 
@@ -375,7 +377,7 @@ function modPause(mod: ModInfo, p: unknown, length: number, cut: (text: string) 
   const type = o.type;
   if (typeof type !== 'string' || !MOD_PAUSES.includes(type)) cut(`The block "${mod.id}" paused the run with a reason it may not use (${tame(String(type), 40)}); Resume tries again`);
   const out: Record<string, unknown> = { type };
-  for (const k of ['stepId', 'reason', 'text', 'linkKey', 'bound']) { const s = tame(o[k], PAUSE_TEXT_MAX); if (s !== undefined) out[k] = s; }
+  for (const k of ['stepId', 'reason', 'text', 'linkKey', 'bound']) { const s = tame(o[k], k === 'bound' ? BOUND_TEXT_MAX : PAUSE_TEXT_MAX); if (s !== undefined) out[k] = s; }
   if ((type === 'gate' || type === 'stop') && typeof o.review === 'string') out.review = o.review.slice(0, 8192);
   const preview = o.preview as PauseReason['preview'];
   if ((type === 'gate' || type === 'stop') && typeof preview?.file === 'string' && preview.file.length <= 200 && typeof preview.sha === 'string' && /^[a-f0-9]{64}$/.test(preview.sha)) out.preview = { file: preview.file, sha: preview.sha };
