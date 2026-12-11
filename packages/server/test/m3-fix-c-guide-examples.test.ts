@@ -582,7 +582,8 @@ describe('README.md and the guides name what the code has', () => {
     expect(man.filter((m) => m.required).map((m) => m.id).sort()).toEqual(['end', 'phase']);
     const guide = read('../src/mods/PACK.md');
     expect(man.filter((m) => m.kind === 'vibe')).toHaveLength(1);   // W33: the working words, data only
-    expect(guide).toContain('27 of them say');
+    expect(man).toHaveLength(29);   // 12 + 11 + 3 blocks, conditions, cards, and vibe, goal and roles data. The media mods are not in the pack: they import the server's own files (Customize copies one flat folder)
+    expect(guide).toContain('29 of them say');
     for (const m of man) expect(guide.includes(`\`${m.id}\``), m.id).toBe(true);
   });
   it('the limits PACK.md states are the constants in the source', () => {

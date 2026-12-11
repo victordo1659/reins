@@ -6,7 +6,6 @@
   "label": "Media",
   "description": "Make images, speak text and transcribe sound: the agent tools make_image, speak and transcribe",
   "main": "index.js",
-  "pack": "default",
   "order": 120,
   "provides": { "tools": ["make_image", "speak", "transcribe"] },
   "triggers": {

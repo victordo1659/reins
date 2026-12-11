@@ -1,5 +1,5 @@
 // W35 K0b1: the two routes the app's clicks use (Read aloud, voice input). They call the registered `speak` and `transcribe` tools by name and nothing else.
-// The tools here are a toy tool mod in the home; a bundled media mod is not needed.
+// The tools here are a toy tool mod in the home with the id media, which replaces the bundled media mod's tools.
 import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -18,18 +18,26 @@ const CODE = `export default function (api) {
     const m = await ctx.putMedia(Buffer.from('ID3\\u0003\\u0000\\u0000\\u0000\\u0000\\u0000\\u0000sound'), 'say.mp3');
     return { text: 'Spoke ' + input.text.length + ' chars' + (input.lang ? ' in ' + input.lang : '') + '.', media: [m] };
   });
-  t('transcribe', async (input) => 'said ' + input.media.slice(0, 4));
+  // the real runTranscribe shape: "Transcribed with <row>.<notes>", a blank line, the text; the text may hold blank lines too
+  t('transcribe', async (input) => {
+    const m = input.media;
+    if (m.startsWith('1111')) return 'Transcribed with Local Whisper. Skipped first: A: it failed.\\n\\nHello there.\\n\\nSecond part.';
+    if (m.startsWith('2222')) return 'Transcribed with Local Whisper.\\n\\n';
+    if (m.startsWith('3333')) return 'Transcribed with Local Whisper. The whole text is 30000 chars, saved to /x/t.txt; Read it for the rest.\\n\\nStart of it';
+    if (m.startsWith('4444')) return 'Transcribed words without a note.\\n\\nkept';
+    return 'said ' + m.slice(0, 4);
+  });
   t('make_image', async () => { globalThis.__k0b1_made = true; return 'made'; });
 }
 `;
 
 function homeWithTools(): string {
   const dir = tmpDir();
-  const mod = path.join(dir, 'mods', 'toy-media');
+  const mod = path.join(dir, 'mods', 'media');
   fs.mkdirSync(mod, { recursive: true });
-  fs.writeFileSync(path.join(mod, 'mod.json'), JSON.stringify({ reins: 1, id: 'toy-media', kind: 'tool', version: '1.0.0', label: 'Toy media', main: 'index.js', order: 200, provides: { tools: ['speak', 'transcribe', 'make_image'] } }));
+  fs.writeFileSync(path.join(mod, 'mod.json'), JSON.stringify({ reins: 1, id: 'media', kind: 'tool', version: '1.0.0', label: 'Toy media', main: 'index.js', order: 200, provides: { tools: ['speak', 'transcribe', 'make_image'] } }));
   fs.writeFileSync(path.join(mod, 'index.js'), CODE);
-  fs.writeFileSync(path.join(dir, 'mod-trust.json'), JSON.stringify({ 'toy-media': hashFiles(readFolder(mod, 'toy-media')) }));
+  fs.writeFileSync(path.join(dir, 'mod-trust.json'), JSON.stringify({ media: hashFiles(readFolder(mod, 'media')) }));
   return dir;
 }
 
@@ -66,8 +74,20 @@ describe('POST /api/sessions/:id/speak and /transcribe', () => {
     for (const media of [undefined, '', 'abc', '../etc/passwd', 5, 'Z'.repeat(64)]) expect((await w.post(id, 'transcribe', { media })).status, String(media)).toBe(400);
   });
 
-  it('no tool installed is 409 with the words', async () => {
-    const w = await bootLoop();
+  it('transcribe sends the transcript only: the tool note goes, the text is kept whole, a plain answer loses nothing', async () => {
+    const w = await bootLoop([], { dir: homeWithTools() });
+    const id = await w.session();
+    const said = async (p: string) => (await w.post(id, 'transcribe', { media: p.padEnd(64, '0') })).json.text;
+    expect(await said('1111')).toBe('Hello there.\n\nSecond part.');
+    expect(await said('2222')).toBe('');
+    expect(await said('3333')).toBe('Start of it');
+    expect(await said('4444')).toBe('Transcribed words without a note.\n\nkept');
+    expect(await said('abcd')).toBe('said abcd');
+  });
+  it('no tool installed (the bundled media mod turned off) is 409 with the words', async () => {
+    const dir = tmpDir();
+    fs.writeFileSync(path.join(dir, 'disabled-mods.json'), JSON.stringify(['media']));
+    const w = await bootLoop([], { dir });
     const id = await w.session();
     const a = await w.post(id, 'speak', { text: 'hello' });
     expect(a.status).toBe(409);

@@ -27,7 +27,8 @@ describe('make_image', () => {
     const f = mk({ media: bundledLoaded('image-openai') });
     const seen: Array<{ url: string; headers?: Record<string, string> }> = [];
     const r = await runMakeImage({ prompt: 'A red bicycle leaning on a yellow wall, morning light' }, f.ctx, KEYS, { ...base(), get: okGet({ data: [{ b64_json: PNG.toString('base64') }] }, seen) });
-    expect(r.text).toBe('Made a-red-bicycle-leaning-on-a.png, 64x64, with ' + (bundledRow('image-openai').label as string) + '.');
+    expect(r.text).toMatch(/^Made a-red-bicycle-leaning-on-a\.png, 64x64, with /);
+    expect(r.text).toContain(String(bundledRow('image-openai').label));
     expect(r.media).toHaveLength(1);
     expect(r.media[0]).toMatchObject({ kind: 'image', mime: 'image/png', name: 'a-red-bicycle-leaning-on-a.png' });
     expect(seen[0]!.headers?.Authorization).toBe('Bearer k-test-openai');
@@ -48,6 +49,14 @@ describe('make_image', () => {
     expect(f.asks[0]!.media).toBeUndefined();
     expect(sniff(f.store.get(r.media[0]!.sha)!.subarray(0, 64)).kind).toBe('image');
     expect(f.charges).toEqual([]); // the wire counts a native row
+  });
+  it('gives the agent a reusable reference for a follow-up edit', async () => {
+    const f = mk({ media: bundledLoaded('image-native-chatgpt'), providers: [asLoaded('provider', 'chatgpt-sub', bundledRow('chatgpt-sub'))], raw: [{ type: 'image_generation_call', result: PNG.toString('base64') }] });
+    const made = await runMakeImage({ prompt: 'A bike by a yellow wall' }, f.ctx, {}, base());
+    const ref = /To edit this image, pass its media id in images: ([a-f0-9]{64})\./.exec(made.text)?.[1];
+    expect(ref).toBe(made.media[0]!.sha);
+    await runMakeImage({ prompt: 'make the wall blue', images: [ref] }, f.ctx, {}, base());
+    expect(f.asks[1]!.media?.[0]?.sha).toBe(ref);
   });
   it('native edit sends the input image as media on the ask', async () => {
     const f = mk({ media: bundledLoaded('image-native-chatgpt'), providers: [asLoaded('provider', 'chatgpt-sub', bundledRow('chatgpt-sub'))], raw: [{ type: 'image_generation_call', result: PNG.toString('base64') }] });
@@ -144,6 +153,7 @@ describe('speak', () => {
   it('refuses a bad voice, lang and speed with words', async () => {
     const f = mk({ media: [NODE_SPEECH()] });
     await expect(runSpeak({ text: 'hi', voice: 'a b' }, f.ctx, {}, base())).rejects.toThrow(/voice is letters/);
+    for (const bad of ['--help', '-h', '-x-y', '9x']) await expect(runSpeak({ text: 'hi', voice: bad }, f.ctx, {}, base()), bad).rejects.toThrow(/voice is letters/);
     await expect(runSpeak({ text: 'hi', lang: 'English' }, f.ctx, {}, base())).rejects.toThrow(/lang is a short code/);
     await expect(runSpeak({ text: 'hi', speed: 9 }, f.ctx, {}, base())).rejects.toThrow(/speed is a number/);
   });
@@ -232,7 +242,7 @@ describe('doctor media lines', () => {
     expect(mediaLines(rows, [], none)).toEqual([
       'Images: none ready (add a key, or log in to ChatGPT)',
       'Speech: none ready (install edge-tts (pip install edge-tts) or uv)',
-      'Transcribe: none ready (install faster-whisper, or add an OpenAI key)',
+      'Transcribe: none ready (install faster-whisper, or add a key to a cloud row)',
     ]);
   });
   it('names the first ready row and the count', () => {

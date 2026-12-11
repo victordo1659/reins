@@ -147,6 +147,17 @@ describe('registerPack', () => {
     expect(NODES.has('tblock')).toBe(false);
   });
 
+  it('a tool mod that says "pack": "default" fails with its own words, not "registerTool is not a function"; the same file as a mod that is not in the pack is not read', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-corepack-'));
+    dirs.push(root);
+    const code = 'export default function activate(api) { api.registerTool({}); }\n';
+    put(root, 'ttool', { reins: 1, id: 'ttool', kind: 'tool', version: '1.0.0', label: 'T', main: 'index.js', order: 120, pack: 'default', provides: { tools: ['x'] } }, { 'index.js': code });
+    await expect(registerPack(root)).rejects.toThrow(/pack mod ttool: a tool mod cannot say "pack": "default"/);
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'ttool', 'mod.json'), 'utf8'));
+    delete manifest.pack;
+    fs.writeFileSync(path.join(root, 'ttool', 'mod.json'), JSON.stringify(manifest));
+    (await registerPack(root))();
+  });
   it('a source folder (main says index.js, the file is index.ts) is found; a folder with no code is an error', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-corepack-'));
     dirs.push(root);

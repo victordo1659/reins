@@ -187,6 +187,8 @@ async function mediaTool(s: Session, name: string, input: Record<string, unknown
     return { fail: fail(/^No \S+ tool is installed\.$/.test(words) ? 409 : 500, words) };
   }
 }
+/** The transcribe tool answers "Transcribed with <row>. <notes>", a blank line, then the text (the notes are one line: the runner collapses spaces). Voice input wants the text only; a plain answer is kept whole. */
+const plainTranscript = (s: string): string => /^Transcribed with [^\r\n]*\r?\n\r?\n/.exec(s) ? s.replace(/^[^\r\n]*\r?\n\r?\n/, '') : s;
 const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise<Reply>> = {
   // A `/` message is read here, once (W23 3.2): the app and the CLI post the text as typed.
   message: async (s, b, ctx) => {
@@ -246,7 +248,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
     if (!str(b.media) || !SHA_RULE.test(b.media)) return fail(400, 'media must be a media id.');
     const got = await mediaTool(s, 'transcribe', { media: b.media }, signal);
     if ('fail' in got) return got.fail;
-    return ok({ text: typeof got.r === 'string' ? got.r : got.r.text });
+    return ok({ text: plainTranscript(typeof got.r === 'string' ? got.r : got.r.text) });
   },
   template: (s, b, { templateText: textOf }) => {
     const { template, task } = b;

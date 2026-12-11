@@ -809,5 +809,5 @@ input.sx-num { min-width: 2.5ch; padding: 1px 6px; text-align: center; }
 .mshown { display: inline-flex; flex-direction: column; gap: 4px; }
 .mactions { display: flex; gap: 6px; }
 .speaker { margin-left: 6px; cursor: pointer; }
-.mic.rec { color: var(--bad, #c0392b); }
+.mic.rec { color: var(--bad); }
 .mfile { text-decoration: none; margin-right: 0; }

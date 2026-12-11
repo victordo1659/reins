@@ -60,6 +60,12 @@ export function blobUrl(path: string): Promise<string> {
   }
   return p;
 }
+/** Drops a cached object url and releases it, for a sound that will not play again. */
+export function forgetBlobUrl(path: string): void {
+  const p = urls.get(path);
+  urls.delete(path);
+  void p?.then((u) => URL.revokeObjectURL(u), () => {});
+}
 /** Where a stored attachment is read. */
 export const mediaPath = (sha: string) => `/api/media/${sha}`;
 /** Store a file the user picked: its bytes as the body, its name in a header. The server answers the ref. */

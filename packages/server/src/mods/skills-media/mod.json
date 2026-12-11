@@ -6,7 +6,6 @@
   "label": "Media",
   "description": "Two skills for sound and video: ffmpeg recipes, and subtitles (transcribe, save an .srt, burn it in)",
   "order": 20,
-  "pack": "default",
   "read": true,
   "paths": [{ "path": "@mod/skills" }]
 }

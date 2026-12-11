@@ -179,7 +179,10 @@ export async function safeGet(url: string, o: GetOpts): Promise<GetResult> {
         let next: string;
         try { next = new URL(loc, u).href; } catch { throw new Error('The address redirects to something that is not an address.'); }
         const nu = check(next, o);
-        if (nu.origin !== u.origin) extra = {}; // what the caller set (a search key) does not follow to another site
+        if (nu.origin !== u.origin) {
+          extra = {}; // what the caller set (a search key) does not follow to another site
+          if (body !== undefined && (res.statusCode === 307 || res.statusCode === 308)) throw new Error('The address redirects the request body to another site, so it was not sent.'); // the body may hold a key
+        }
         if (res.statusCode !== 307 && res.statusCode !== 308) { method = 'GET'; body = undefined; }
         cur = nu;
         continue;

@@ -66,6 +66,7 @@ function holesFor(row: MediaRow, job: MediaJob, env: MediaEnv): Record<string, s
   const set = env.rowSettings?.[row.id], def = row.defaults;
   // The voice: the call's > the user's per language > the row's per language > the user's > the row's.
   const voice = job.voice ?? (lang ? set?.[`voice.${lang}`] ?? def?.[`voice.${lang}`] : undefined) ?? set?.voice ?? def?.voice ?? '';
+  if (voice.startsWith('-')) throw new Error('the voice cannot start with a dash');
   const pct = Math.round((speed - 1) * 100);
   const size = job.size ?? 'square';
   return {
@@ -116,7 +117,7 @@ export async function runMedia(does: MediaDoes, job: MediaJob, env: MediaEnv): P
     } catch (e) {
       const why = env.redact(e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ');
       if (env.signal?.aborted) throw new Error('Stopped.');
-      if (RATE_LIMIT.test(why) || (row.format === 'native' && /\banswered 400\b/.test(why)) || row.format === 'command') backoff.set(row.id, now + BACKOFF_MS);
+      if (RATE_LIMIT.test(why) || (row.format === 'native' && /\banswered 400\b/.test(why))) backoff.set(row.id, now + BACKOFF_MS);
       failed.push(`${row.label}: ${why.slice(0, 200)}`);
     }
   }

@@ -41,25 +41,23 @@ function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   );
 }
 
-/** Read aloud. A second press stops; another message's press stops this one. */
+/** Read aloud. A second press stops, also while the sound is still being made; another message's press stops this one. */
 function Speaker({ id, text }: { id: string; text: string }) {
   const [state, setState] = useState<'idle' | 'busy' | 'playing'>('idle');
   const [err, setErr] = useState('');
   const press = async () => {
-    if (state === 'playing') return stopReading();
-    if (state === 'busy') return;
+    if (state !== 'idle') return stopReading();
     setErr('');
     setState('busy');
     try {
-      await readAloud(id, text, () => setState('idle'));
-      setState('playing');
+      if (await readAloud(id, text, () => setState('idle'))) setState('playing');
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
       setState('idle');
     }
   };
   return <>
-    <button className="chip speaker" aria-label={state === 'playing' ? 'Stop reading aloud' : 'Read aloud'} title={state === 'playing' ? 'Stop' : 'Read aloud'} disabled={state === 'busy'} onClick={() => void press()}>{state === 'busy' ? '…' : state === 'playing' ? '■' : '🔊'}</button>
+    <button className="chip speaker" aria-label={state !== 'idle' ? 'Stop reading aloud' : 'Read aloud'} title={state !== 'idle' ? 'Stop' : 'Read aloud'} onClick={() => void press()}>{state === 'busy' ? '…' : state === 'playing' ? '■' : '🔊'}</button>
     {err && <span className="bad" role="alert"> {err}</span>}
   </>;
 }

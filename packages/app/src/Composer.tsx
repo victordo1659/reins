@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { Diagnostic, Media } from '@reins/core';
 import type { Item, Palette } from '@reins/server/palette.js';
 import { ApiError, get, post, sendCard, setGoal, uploadMedia } from './api.js';
-import { dictate, hasMic, record } from './voice.js';
+import { dictate, hasMic, micControl } from './voice.js';
 import { Icon } from './icons.js';
 import { ATTACH, attachOf, Thumb } from './Media.js';
 import { openMarketplace } from './ModStore.js';
@@ -143,8 +143,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   // Voice input: press to record, press again to stop; the text lands in the box at the cursor and waits for Send.
   const [rec, setRec] = useState<number>();   // seconds recorded; undefined when not recording
   const [transcribing, setTranscribing] = useState(false);
-  const mic = useRef<{ stop(): void; tick: ReturnType<typeof setInterval> }>(undefined);
-  useEffect(() => () => { clearInterval(mic.current?.tick); mic.current?.stop(); }, []);
+  const tick = useRef<ReturnType<typeof setInterval>>(undefined);
   const hear = async (blob: Blob) => {
     setTranscribing(true);
     try {
@@ -155,21 +154,20 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
       setCaret(at + said.length);
     } catch (e) { fail(e); } finally { setTranscribing(false); }
   };
-  async function toggleMic() {
-    if (mic.current) { mic.current.stop(); return; }
-    try {
-      let secs = 0;
-      const r = await record({ getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c), Recorder: MediaRecorder }, (blob) => {
-        clearInterval(mic.current?.tick);
-        mic.current = undefined;
-        setRec(undefined);
-        void hear(blob);
-      });
-      mic.current = { stop: r.stop, tick: setInterval(() => setRec(++secs), 1000) };
-      setRec(0);
-    } catch (e) { fail(e); }
-  }
-
+  const hearNow = useRef(hear);
+  hearNow.current = hear;
+  // a new control on every mount (StrictMode mounts twice); the start race and the close while recording are its (voice.ts)
+  const mic = useRef<ReturnType<typeof micControl>>(undefined);
+  useEffect(() => {
+    mic.current = micControl({ getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c), Recorder: MediaRecorder }, {
+      start: () => { let secs = 0; setRec(0); tick.current = setInterval(() => setRec(++secs), 1000); },
+      end: () => { clearInterval(tick.current); setRec(undefined); },
+      blob: (b) => { void hearNow.current(b); },
+    });
+    const mine = mic.current;
+    return () => mine.close();
+  }, []);
+  const toggleMic = () => mic.current?.toggle().catch((e: unknown) => fail(e));
   // text typed since the send stays
   const sent = (body: string) => { setText((t) => (t.trim() === body ? '' : t)); };
   /** The views a `/name` item with `open` shows; the rest of the app listens for the event. */

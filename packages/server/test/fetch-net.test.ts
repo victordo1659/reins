@@ -91,6 +91,18 @@ describe('private addresses', () => {
     expect(seen['x-token']).toBeUndefined();
     expect(method).toBe('GET');
   });
+
+  it('a 307 or 308 does not carry a request body to another site', async () => {
+    for (const code of [307, 308]) {
+      let got = '';
+      const b = await serve((req, res) => { req.on('data', (d) => { got += d; }); req.on('end', () => res.end('b')); });
+      const a = await serve((req, res) => { req.resume(); res.writeHead(code, { location: `http://127.0.0.1:${b.port}/` }).end(); });
+      const allow = [`127.0.0.1:${a.port}`, `127.0.0.1:${b.port}`];
+      await expect(safeGet(`http://127.0.0.1:${a.port}/`, opts({ method: 'POST', body: '{"key":"k"}', allowHosts: allow }))).rejects.toThrow('request body to another site');
+      expect(got).toBe('');
+      expect(b.hits()).toBe(0);
+    }
+  });
 });
 
 describe('a saved key in the address', () => {

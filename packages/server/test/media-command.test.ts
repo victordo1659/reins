@@ -53,6 +53,13 @@ describe('callCommand', () => {
   it('a program that writes nothing fails', async () => {
     await expect(callCommand(row('', { args: [script('e.js', '')] }), { holes: {} }, env())).rejects.toThrow(/made nothing/);
   });
+  it('output over the cap fails the row: from stdout (the program is stopped) and from the {out} file', async () => {
+    const loud = row('', { output: 'stdout', args: [script('big.js', "setInterval(() => process.stdout.write(Buffer.alloc(1000)), 1)")] });
+    await expect(callCommand(loud, { holes: {} }, { ...env(), max: 5000 })).rejects.toThrow(/more than 100 MB/);
+    const file = row('', { args: [script('bigf.js', "require('fs').writeFileSync(process.argv[2], Buffer.alloc(6000))"), '{out}'] });
+    await expect(callCommand(file, { holes: {} }, { ...env(), max: 5000 })).rejects.toThrow(/more than 100 MB/);
+    expect((await callCommand(file, { holes: {} }, { ...env(), max: 6000 })).length).toBe(6000);
+  }, 10_000);
   it('removes the work folder after a good call and after a failure', async () => {
     const pwd = script('p.js', 'process.stdout.write(process.cwd())');
     const dirOf = (await callCommand(row('', { output: 'stdout', args: [pwd] }), { holes: {} }, env())).toString();

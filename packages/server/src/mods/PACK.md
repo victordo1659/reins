@@ -6,7 +6,7 @@ Every example below was run: `packages/server/test/m3-fix-c-guide-examples.test.
 
 ## The default pack
 
-Reins core registers no block, no condition and no card. Everything you see in the palette comes from mods that ship with Reins. 27 of them say `"pack": "default"` in their `mod.json`; together they are the **default pack**:
+Reins core registers no block, no condition and no card. Everything you see in the palette comes from mods that ship with Reins. 29 of them say `"pack": "default"` in their `mod.json`; together they are the **default pack**:
 
 - 12 blocks: `phase`, `say`, `run`, `gate`, `repeat`, `if`, `verify`, `model`, `subagent`, `end`, `fork`, `playbook`.
 - 11 conditions, one folder each: `cond-approve`, `cond-attempts`, `cond-cmd`, `cond-diff`, `cond-done`, `cond-drift`, `cond-llm`, `cond-review`, `cond-same`, `cond-tests`, `cond-touches`.

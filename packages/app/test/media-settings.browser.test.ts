@@ -4,18 +4,24 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('../src/api.js', () => ({ get: vi.fn(), put: vi.fn(), ApiError: class extends Error {} }));
 
-const { RestoreSettingsView, speedFrom, withVoice } = await import('../src/RestoreSettings.js');
+const { SpeechSettingsView, speedFrom, withVoice } = await import('../src/SpeechSettings.js');
+const { RestoreSettingsView } = await import('../src/RestoreSettings.js');
 
-describe('Settings > Safety > Media', () => {
-  it('shows speed, the two voices and the hint', () => {
+describe('Settings > Mods > Speech', () => {
+  it('shows speed and the two voices', () => {
     const values = { 'media.speed': 1.2, 'media.rows': { 'speech-edge': { 'voice.vi': 'vi-VN-NamMinhNeural' } } };
-    const html = renderToStaticMarkup(createElement(RestoreSettingsView, { values, home: '', save: () => {} }));
+    const html = renderToStaticMarkup(createElement(SpeechSettingsView, { values, save: () => {} }));
     expect(html).toContain('aria-label="Speech speed"');
     expect(html).toContain('value="1.2"');
     expect(html).toContain('aria-label="Voice (Vietnamese)"');
     expect(html).toContain('value="vi-VN-NamMinhNeural"');
     expect(html).toContain('aria-label="Voice (English)"');
-    expect(html).toContain('Rows and keys are in Mods. Edge is free and sends the text to Microsoft.');
+  });
+
+  it('is no longer on the Safety page', () => {
+    const html = renderToStaticMarkup(createElement(RestoreSettingsView, { values: {}, home: '', save: () => {} }));
+    expect(html).not.toContain('Speech speed');
+    expect(html).not.toContain('Voice (');
   });
 
   it('a speed from 0.25 to 4 is saved as a number; others are refused', () => {
@@ -25,14 +31,16 @@ describe('Settings > Safety > Media', () => {
     for (const bad of ['', 'fast', '0.1', '5', '0']) expect(speedFrom(bad)).toBeUndefined();
   });
 
-  it('a voice is saved into media.rows under the speech row, keeping other rows and voices', () => {
+  it('a voice is saved under both Edge rows (plain and uv), keeping other rows and voices', () => {
     const rows = { 'speech-edge': { 'voice.en': 'en-US-GuyNeural' }, other: { model: 'm' } };
-    expect(withVoice(rows, 'vi', ' vi-VN-HoaiMyNeural ')).toEqual({ 'speech-edge': { 'voice.en': 'en-US-GuyNeural', 'voice.vi': 'vi-VN-HoaiMyNeural' }, other: { model: 'm' } });
-    expect(withVoice({}, 'en', 'en-US-AvaMultilingualNeural')).toEqual({ 'speech-edge': { 'voice.en': 'en-US-AvaMultilingualNeural' } });
+    const v = { 'voice.vi': 'vi-VN-HoaiMyNeural' };
+    expect(withVoice(rows, 'vi', ' vi-VN-HoaiMyNeural ')).toEqual({ 'speech-edge': { 'voice.en': 'en-US-GuyNeural', ...v }, 'speech-edge-uv': v, other: { model: 'm' } });
+    const en = { 'voice.en': 'en-US-AvaMultilingualNeural' };
+    expect(withVoice({}, 'en', 'en-US-AvaMultilingualNeural')).toEqual({ 'speech-edge': en, 'speech-edge-uv': en });
   });
 
-  it('an empty voice removes it, and an empty row goes', () => {
-    expect(withVoice({ 'speech-edge': { 'voice.vi': 'x' } }, 'vi', '  ')).toEqual({});
+  it('an empty voice removes it from both rows, and an empty row goes', () => {
+    expect(withVoice({ 'speech-edge': { 'voice.vi': 'x' }, 'speech-edge-uv': { 'voice.vi': 'x' } }, 'vi', '  ')).toEqual({});
     expect(withVoice({ 'speech-edge': { 'voice.vi': 'x', 'voice.en': 'y' } }, 'vi', '')).toEqual({ 'speech-edge': { 'voice.en': 'y' } });
   });
 });

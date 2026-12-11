@@ -78,7 +78,7 @@ export function doctorMods(say: (s: string) => void, loaded: Mods): boolean {
 const MEDIA_JOBS: Array<[MediaDoes, string, string]> = [
   ['image', 'Images', 'add a key, or log in to ChatGPT'],
   ['speech', 'Speech', 'install edge-tts (pip install edge-tts) or uv'],
-  ['transcribe', 'Transcribe', 'install faster-whisper, or add an OpenAI key'],
+  ['transcribe', 'Transcribe', 'install faster-whisper, or add a key to a cloud row'],
 ];
 /** One line per media job: the first ready row and how many are ready; else what to add. Speech with no Edge row ready says how to get one. */
 export function mediaLines(media: LoadedMod[], providers: LoadedMod[], o: { key(row: { id: string }, name: string): string | undefined; which(program: string): boolean }): string[] {

@@ -18,7 +18,7 @@ export interface MediaDeps { get?: MediaGet; spawn?: typeof spawnHeld; which?: (
 const SPILL = 20_000;
 const HEAD = 2_000;
 const SIZES = ['square', 'landscape', 'portrait'];
-const VOICE = /^[A-Za-z0-9-]{1,80}$/, LANG = /^[a-z]{2,3}$/;
+const VOICE = /^[A-Za-z][A-Za-z0-9-]{0,79}$/, LANG = /^[a-z]{2,3}$/;
 const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a' };
 const extOf = (mime: string) => EXT[mime] ?? mime.split('/')[1]?.replace(/^x-/, '') ?? 'bin';
 const fail = (s: string): never => { throw new Error(s); };
@@ -147,7 +147,7 @@ export async function runMakeImage(input: Record<string, unknown>, ctx: ToolRunC
   const m = await ctx.putMedia(res.bytes, name);
   if (target) save(target, res.bytes);
   const dim = sizeOf(res.bytes);
-  return { text: `Made ${name}${dim ? `, ${dim.w}x${dim.h}` : ''}, with ${res.row.label}.${target ? ` Saved to ${to}.` : ''}${skipped(res.failed)}`, media: [m] };
+  return { text: `Made ${name}${dim ? `, ${dim.w}x${dim.h}` : ''}, with ${res.row.label}.${target ? ` Saved to ${to}.` : ''}${skipped(res.failed)} To edit this image, pass its media id in images: ${m.sha}.`, media: [m] };
 }
 
 /** The voice a row used: the call's, then the user's and the row's per language, then the plain ones (the runner's order). */

@@ -57,13 +57,23 @@ describe('runMedia', () => {
     await runMedia('speech', { text: 'hi' }, r.env);
     expect(r.urls[0]).toContain('a.example.com');
   });
-  it('a failed command row backs off', async () => {
+  it('a failed command row is not backed off: bad input must not turn a local row off for 10 minutes', async () => {
     const cmd: MediaRow = { id: 'c', label: 'C', does: 'speech', order: 1, format: 'command', description: 'x', program: process.execPath, args: ['-e', 'process.exit(3)'], output: 'stdout' };
     const r = rig([cmd, http('b', { order: 20 })]);
     const first = await runMedia('speech', { text: 'hi' }, r.env);
     expect(first.row.id).toBe('b');
     expect(first.failed[0]).toMatch(/^C: .*failed \(3\)/);
-    expect((await runMedia('speech', { text: 'hi' }, r.env)).failed[0]).toBe('C: skipped for a while after it failed');
+    expect((await runMedia('speech', { text: 'hi' }, r.env)).failed[0]).toMatch(/^C: .*failed \(3\)/);
+    expect(r.env.backoff!.has('c')).toBe(false);
+  });
+  it('a voice that starts with a dash is refused before any row runs, from a call or a saved setting', async () => {
+    const cmd: MediaRow = { id: 'c', label: 'C', does: 'speech', order: 1, format: 'command', description: 'x', program: process.execPath, args: ['-e', 'process.stdout.write("A")', '--', '--voice', '{voice}'], output: 'stdout' };
+    const r = rig([cmd]);
+    await expect(runMedia('speech', { text: 'hi', voice: '--help' }, r.env)).rejects.toThrow(/cannot start with a dash/);
+    r.env.rowSettings = { c: { voice: '-h' } };
+    await expect(runMedia('speech', { text: 'hi' }, r.env)).rejects.toThrow(/cannot start with a dash/);
+    r.env.rowSettings = { c: { voice: 'vi-VN-HoaiMyNeural' } };
+    expect((await runMedia('speech', { text: 'hi' }, r.env)).bytes.toString()).toBe('A');
   });
   it('a native row that answers 400 backs off', async () => {
     const native: MediaRow = { id: 'n', label: 'N', does: 'image', order: 1, format: 'native', description: 'x', provider: 'p' };

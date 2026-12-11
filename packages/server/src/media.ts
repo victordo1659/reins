@@ -62,7 +62,11 @@ export async function put(home: string, stream: Readable, name: string, redactAl
     else fs.renameSync(tmp, file);
     return await refFrom(file, sha, name, redactAll);
   } catch (e) {
-    out.destroy();
+    // A cut-off upload can reject before the write stream has even opened the file.
+    if (!out.closed) await new Promise<void>((resolve) => {
+      out.once('close', resolve);
+      out.destroy();
+    });
     fs.rmSync(tmp, { force: true });
     throw e;
   }
