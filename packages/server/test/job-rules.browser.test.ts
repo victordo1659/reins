@@ -42,6 +42,7 @@ it.skipIf(!fs.existsSync(path.join(appDir, 'index.html')) && !process.env.CI)('s
     const gate = page.getByRole('region', { name: /^gate question/ });
     const resume = page.getByRole('region', { name: /^resume question/ });
     await resume.getByText(/Failed: card at frame 267, hit at frame 297/).waitFor({ timeout: 8_000 });
+    expect(await page.locator('.startp').count()).toBe(0);   // a chat with a run is not a new chat: no start suggestions over it
     for (const step of ["Scene", "Sound"]) await page.getByText(step, { exact: true }).first().click();
     // Each worker got only the rules that name it, and the feed says which.
     await page.getByText(/Subagent Scene .*Rules sent \(scare, lighting\)$/).waitFor({ timeout: 8_000 });
