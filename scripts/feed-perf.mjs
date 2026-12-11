@@ -66,33 +66,43 @@ for (const n of counts.length ? counts : [50, 200]) {
   const m1 = await metrics();
   const nodes = await page.evaluate(() => document.getElementsByTagName('*').length);
 
-  // typing lag: 20 keys into the composer, each followed by a frame
-  const box = page.locator('textarea').first();
-  await box.click();
-  const typeMs = await page.evaluate(async () => {
-    const el = document.querySelector('textarea'); const t = performance.now();
-    for (let i = 0; i < 20; i++) {
-      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-      set.call(el, el.value + 'x'); el.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    }
-    return (performance.now() - t) / 20;
-  });
-  // scroll: walk the whole feed top to bottom in 40 steps, a frame each
-  const scrollMs = await page.evaluate(async () => {
-    const el = document.querySelector('.sx-feed'); const t = performance.now(); const h = el.scrollHeight;
-    for (let i = 0; i <= 40; i++) { el.scrollTop = (h * i) / 40; await new Promise((r) => requestAnimationFrame(r)); }
-    return (performance.now() - t) / 41;
-  });
-  // resize: five width changes, each followed by a frame
-  const t1 = Date.now();
-  for (const w of [1200, 1000, 1300, 900, 1440]) { await page.setViewportSize({ width: w, height: 900 }); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); }
-  const resizeMs = (Date.now() - t1) / 5;
-  const m2 = await metrics();
-  console.log(JSON.stringify({
-    turns: n, rows, nodes, mountMs, heapMB: +(m1.JSHeapUsedSize / 1048576).toFixed(1), typeMsPerKey: +typeMs.toFixed(1),
-    scrollMsPerFrame: +scrollMs.toFixed(1), resizeMsPerStep: +resizeMs.toFixed(0), layoutCount: m2.LayoutCount, layoutSec: +m2.LayoutDuration.toFixed(2), styleSec: +m2.RecalcStyleDuration.toFixed(2),
-  }));
+  const measure = async () => {
+    // typing lag: 20 keys into the composer, each followed by a frame
+    const box = page.locator('textarea').first();
+    await box.click();
+    const typeMs = await page.evaluate(async () => {
+      const el = document.querySelector('textarea'); const t = performance.now();
+      for (let i = 0; i < 20; i++) {
+        const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        set.call(el, el.value + 'x'); el.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }
+      return (performance.now() - t) / 20;
+    });
+    // scroll: walk the whole feed top to bottom in 40 steps, a frame each
+    const scrollMs = await page.evaluate(async () => {
+      const el = document.querySelector('.sx-feed'); const t = performance.now(); const h = el.scrollHeight;
+      for (let i = 0; i <= 40; i++) { el.scrollTop = (h * i) / 40; await new Promise((r) => requestAnimationFrame(r)); }
+      return (performance.now() - t) / 41;
+    });
+    // resize: five width changes, each followed by a frame
+    const t1 = Date.now();
+    for (const w of [1200, 1000, 1300, 900, 1440]) { await page.setViewportSize({ width: w, height: 900 }); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); }
+    const resizeMs = (Date.now() - t1) / 5;
+  
+    return { typeMsPerKey: +typeMs.toFixed(1), scrollMsPerFrame: +scrollMs.toFixed(1), resizeMsPerStep: +resizeMs.toFixed(0) };
+  };
+  const collapsed = await measure();
+  console.log(JSON.stringify({ state: 'collapsed', turns: n, rows, nodes, mountMs, heapMB: +(m1.JSHeapUsedSize / 1048576).toFixed(1), ...collapsed }));
+  // worst case: every knot toggle pressed open and every <details> (tool runs, outputs) open
+  const t2 = Date.now();
+  for (let k = 0; k < 6; k++) await page.evaluate(() => { document.querySelectorAll('.sx-kbtn[aria-expanded="false"]').forEach((b) => b.click()); document.querySelectorAll('details:not([open])').forEach((d) => { d.open = true; }); });
+  await page.waitForTimeout(1500);
+  const expandMs = Date.now() - t2;
+  const m3 = await metrics();
+  const nodes2 = await page.evaluate(() => document.getElementsByTagName('*').length);
+  const expanded = await measure();
+  console.log(JSON.stringify({ state: 'expanded', turns: n, nodes: nodes2, expandMs, heapMB: +(m3.JSHeapUsedSize / 1048576).toFixed(1), ...expanded }));
   await browser.close();
   await srv.close();
   store.close();
