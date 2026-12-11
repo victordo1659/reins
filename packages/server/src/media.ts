@@ -62,7 +62,8 @@ export async function put(home: string, stream: Readable, name: string, redactAl
     else fs.renameSync(tmp, file);
     return await refFrom(file, sha, name, redactAll);
   } catch (e) {
-    out.destroy();
+    // The open is async: delete only after the stream has closed, or a late open makes the file again.
+    if (!out.closed) await new Promise<void>((r) => { out.once('close', () => r()); out.destroy(); });
     fs.rmSync(tmp, { force: true });
     throw e;
   }
