@@ -2008,8 +2008,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
 
   // W36: a channel mod's host. Each channel owns at most one chat, made by `openChat` and kept in channel-chats.json; no member takes a chat id or answers a card.
-  const channels = new Map<string, { channel?: Channel; running: boolean; subs: Set<(row: LogRow) => void> }>();
-  const channelHost = (id: string, owned: Record<string, string>, run: { running: boolean; subs: Set<(row: LogRow) => void> }): ChannelHost => {
+  const channels = new Map<string, { channel?: Channel; running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> }>();
+  const channelHost = (id: string, owned: Record<string, string>, run: { running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> }): ChannelHost => {
     const chatOf = () => (owned[id] ? sessions.get(owned[id]) : undefined);
     const off = { error: 'This channel is stopped.' };
     return {
@@ -2058,7 +2058,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         chatOf()!.card('', 'stop');
         return { ok: true };
       },
-      note: (text) => { const cid = owned[id]; if (run.running && cid && sessions.has(cid)) deps.onRow?.(o.store.appendLog(cid, { type: 'note', data: { text: redact(text) } })); },
+      note: (text) => { const cid = owned[id]; if ((run.running || run.stopping) && cid && sessions.has(cid)) deps.onRow?.(o.store.appendLog(cid, { type: 'note', data: { text: redact(text) } })); },
       onRow: (fn) => {
         const f = (row: LogRow) => {
           if (!run.running || row.sessionId !== owned[id]) return;
@@ -2075,12 +2075,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const run = channels.get(id);
     if (!run?.running) return;
     run.running = false;
+    run.stopping = true;   // its own stop() may still leave one note (dropped sends); nothing else
     for (const f of run.subs) subs.delete(f);
     run.subs.clear();
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([Promise.resolve().then(() => run.channel?.stop()).catch(() => undefined), new Promise<void>((r) => { timer = setTimeout(r, 2000); })]);
-    } finally { clearTimeout(timer); }
+    } finally { clearTimeout(timer); run.stopping = false; }
   };
   /** After a reload: stop each running channel whose mod is no longer in force. */
   const dropChannels = async () => {
@@ -2172,7 +2173,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   try {
     const owned = readOwned(o.dir);
     for (const c of activeChannels(mods)) {
-      const run: { channel?: Channel; running: boolean; subs: Set<(row: LogRow) => void> } = { running: false, subs: new Set() };
+      const run: { channel?: Channel; running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> } = { running: false, subs: new Set() };
       try {
         run.channel = c.factory(channelHost(c.id, owned, run));
         channels.set(c.id, run);

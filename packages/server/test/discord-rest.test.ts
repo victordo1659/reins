@@ -39,8 +39,8 @@ describe('discord send queue', () => {
     fake.route('POST', POST, { delayMs: 150, body: { id: '1' } }, { body: { id: '2' } });
     make().send(CH, 'one', 'n1');
     sender.send(CH, 'two', 'n2');
-    await sleep(60);
-    expect(posts()).toHaveLength(1); // the second waits for the first
+    await until(() => posts().length >= 1);
+    expect(posts()).toHaveLength(1); // the second waits for the first (the reply is held 150 ms)
     await until(() => posts().length === 2);
     const [a, b] = posts();
     for (const r of [a, b]) {
@@ -81,8 +81,10 @@ describe('discord send queue', () => {
     const held = new Promise<void>((r) => { release = r; });
     fake.channel(CH, { type: 12, guild_id: '1' });
     fake.route('POST', POST, { status: 429, body: { retry_after: 2, global: true } }, {});
-    make(() => held).send(CH, 'one', 'n1');
-    await until(() => posts().length === 1);
+    let holding = false;
+    make(() => { holding = true; return held; }).send(CH, 'one', 'n1');
+    await until(() => holding); // the 429 reached the sender, not only the fake
+    expect(posts()).toHaveLength(1);
     const info = sender.getChannel(CH);
     await sleep(120);
     expect(fake.requests).toHaveLength(1); // nothing else went out

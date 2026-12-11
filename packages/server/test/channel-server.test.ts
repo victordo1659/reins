@@ -23,7 +23,7 @@ const win = process.platform === 'win32';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface Toy {
-  host: ChannelHost; started: number; stopped: number; rows: LogRow[]; thrown: number; throwInRow: boolean; hangStop: boolean;
+  host: ChannelHost; started: number; stopped: number; rows: LogRow[]; thrown: number; throwInRow: boolean; hangStop: boolean; noteOnStop?: string;
   do(name: string, ...a: unknown[]): any;
 }
 const toyNow = () => (globalThis as { __toyChannel?: Toy }).__toyChannel;
@@ -73,6 +73,19 @@ describe('the channel mod in the server', () => {
     await b.srv.close();
     expect(Date.now() - t0).toBeLessThan(4500);
     expect(b.toy().stopped).toBe(1);
+  });
+
+  it('a note the channel leaves inside its own stop() reaches the owned chat; none after', async () => {
+    const w = await boot([{ text: 'ONE' }]);
+    const id = w.open();
+    expect(w.toy().do('say', 'one')).toMatchObject({ turn: expect.any(Number) });
+    await w.settled(id, 1);
+    w.toy().noteOnStop = 'Some replies were not sent to Discord because Reins stopped.';
+    expect((await w.del('/api/mods/toy-channel')).status).toBe(200);
+    const notes = () => w.store.readLog(id).filter((r) => r.type === 'note').map((r) => (r.data as { text: string }).text);
+    expect(notes()).toContain('Some replies were not sent to Discord because Reins stopped.');
+    w.toy().do('note', 'late');
+    expect(notes()).not.toContain('late');
   });
 
   it('Remove (a reload) stops it at once and it sees no row after', async () => {
@@ -217,14 +230,14 @@ describe('the seam facts of D6', () => {
   });
 
   it('(d) an app message during the turn logs card_queued', async () => {
-    const w = await boot([{ text: 'SLOW', hangMs: 1500 }]);
+    const w = await boot([{ text: 'SLOW', hangMs: 1500 }, { text: 'AFTER' }]);
     const id = w.open();
     w.toy().do('say', 'go');
     await until(() => w.toy().do('chat').status === 'running');
     expect((await w.say(id, 'steer')).status).toBe(200);
     await until(() => w.rows(id, 'card_queued').length === 1);
     expect(w.toy().rows.some((r) => r.type === 'card_queued')).toBe(true);
-    await w.settled(id, 1);
+    await w.settled(id, 2); // the queued app message runs as its own turn once the first ends
   });
 
   it('(e) a background wake does not start while the chat is busy', async () => {

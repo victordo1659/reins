@@ -646,3 +646,33 @@ export default function activate(api) {
 - Delivery is at most once. Before each send the entry is written to the run's `delivered` list, so a restart never sends it again. Each send is cut at 30 seconds. A delivery that throws or hangs costs only itself and is named in the run's `why`; the next entry still runs.
 - Sends happen when a run ends (`done`, `failed`, `stopped`, `needs-you`) and on a `skipped` or `missed` row. A `skipped`, `missed` or `failed` row is sent once per streak.
 - Bundled: `delivery-app` and `delivery-file`. The default list is the setting `cron.deliver`.
+
+## Channel mods: Discord
+
+A `channel` mod links Reins to a chat app. The bundled `discord` mod links ONE private Discord thread you choose to ONE dedicated Reins chat in ONE folder you choose. It replies in the thread only to turns that started from a Discord message. App turns, background wakes, card details, tool arguments and error text are never sent.
+
+It does nothing until both the config file and the token exist: no connection, no request, no file except `discord/status.json`.
+
+Setup:
+1. Make a NEW bot application for Reins in the Discord developer portal. Never use Hermes' bot, never run one token in two programs, and do not change the live Hermes bot.
+2. Switch on the MESSAGE_CONTENT intent for it.
+3. Invite it to your server with only View Channel and Send Messages in Threads (no Manage Threads).
+4. Make a private thread yourself and add the bot to it. A private thread is visible to its members and to moderators: the user list below limits who drives the chat, not who reads it.
+5. Write `<Reins home>/discord/config.json` (Reins never writes it):
+   ```json
+   { "bot": "<bot user id>", "guild": "<server id>", "thread": "<private thread id>", "cwd": "E:\\sandbox\\reins-discord", "users": ["<your user id>"] }
+   ```
+   Ids are 17 to 20 digits, `users` holds 1 to 20 ids, `cwd` is absolute. Any other key or a wrong field refuses the file, and `discord/status.json` says why.
+6. Save the token without putting it in a command line or shell history. In PowerShell:
+   `[Net.NetworkCredential]::new('', (Read-Host 'Bot token' -AsSecureString)).Password | reins key discord DISCORD_BOT_TOKEN`
+   `reins key` reads the key from stdin only; it refuses a key given as an argument.
+
+How it behaves:
+- Each allowed message from a listed user in that thread is sent to the chat, which Reins makes in `cwd` on the first message. Text from Discord runs the same hooks and the same auto-approve setting as text typed in the app.
+- Approvals stay in the app. When the chat waits for you, the thread gets one line saying so and nothing about the card.
+- While a turn runs, a new message gets a busy line and is not sent. `stop` stops a turn that came from Discord.
+- Slash commands and attachments are refused with a line. Replies are cut at 1,900 characters and 4 posts. Replies never ping anyone.
+- After Reins was offline, the thread gets one notice: messages sent meanwhile may not have run. Nothing is fetched or replayed.
+- Close the chat in the app: the next message reopens it. Delete the chat: the bridge stops sending ("gone"); remove `discord/state.json` to start a new chat. If the bot loses the thread, the status is `blocked` until the next connect.
+- Remove the mod in Settings, or delete its key: the bot disconnects at once.
+- The token lives only in `secrets.json`, masked everywhere else.

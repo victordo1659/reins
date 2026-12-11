@@ -12,6 +12,7 @@ export default function activate(api) {
       },
       stop() {
         t.stopped++;
+        if (t.noteOnStop) host.note(t.noteOnStop);
         if (t.hangStop) return new Promise(() => {});
         t.off?.();
         return Promise.resolve();

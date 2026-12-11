@@ -1,10 +1,10 @@
 // W36 T7: `reins key <mod> <ENV>`, in-process through main, against a served home. The key comes from stdin only.
-// ponytail: uses the bundled search-brave for the key route; swap to toy-channel once T1 lands.
 import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { main } from '../src/cli.js';
+import { hashFiles, readFolder } from '../src/mods/loader.js';
 import { readSecrets } from '../src/secrets.js';
 import { until } from './helpers.js';
 import { cleanupAll } from './cli-fake.js';
@@ -27,8 +27,13 @@ function reins(argv: string[], o: { home: string; cwd: string; stop?: Promise<vo
   return { done, said };
 }
 
-async function served() {
+async function served(o: { toy?: boolean } = {}) {
   const home = tmpDir();
+  if (o.toy) { // the toy channel as a trusted user mod, so the key route knows a `channel` mod
+    const folder = path.join(home, '.reins', 'mods', 'toy-channel');
+    fs.cpSync(path.join(import.meta.dirname, 'fixtures', 'mods', 'toy-channel'), folder, { recursive: true });
+    fs.writeFileSync(path.join(home, '.reins', 'mod-trust.json'), JSON.stringify({ 'toy-channel': hashFiles(readFolder(folder, 'toy-channel')) }));
+  }
   let stop!: () => void;
   const serving = reins(['serve'], { home, cwd: tmpDir(), stop: new Promise<void>((r) => { stop = r; }) });
   await until(() => fs.existsSync(path.join(home, '.reins', 'serve.lock')), 40_000);
@@ -39,7 +44,7 @@ async function served() {
       const code = await r.done;
       return { code, out: r.said.out, err: r.said.err };
     },
-    saved: () => readSecrets(path.join(home, '.reins')).get('search-brave:BRAVE_API_KEY'),
+    saved: (id = 'search-brave:BRAVE_API_KEY') => readSecrets(path.join(home, '.reins')).get(id),
     async end() { stop(); await serving.done; },
   };
 }
@@ -51,6 +56,15 @@ describe('reins key', () => {
       const r = await s.run(`${KEY}\r\n`, 'key', 'search-brave', 'BRAVE_API_KEY');
       expect(r).toMatchObject({ code: 0, out: 'search-brave  key saved\n', err: '' });
       expect(s.saved()).toBe(KEY);
+    } finally { await s.end(); }
+  }, T);
+
+  it('saves the key of a channel mod: toy-channel:<ENV>', async () => {
+    const s = await served({ toy: true });
+    try {
+      const r = await s.run(`${KEY}\n`, 'key', 'toy-channel', 'X_TOKEN');
+      expect(r).toMatchObject({ code: 0, out: 'toy-channel  key saved\n', err: '' });
+      expect(s.saved('toy-channel:X_TOKEN')).toBe(KEY);
     } finally { await s.end(); }
   }, T);
 
