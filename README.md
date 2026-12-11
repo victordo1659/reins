@@ -190,9 +190,9 @@ action: node tools/render.mjs
 ]
 ```
 
-A rule check compares two nonnegative frame numbers in a JSON file listed under `inputs:`. Use an actual assembly export, for example `{"card":267,"hit":297}`. Missing or unequal numbers block the action and appear on the card. Rules without a check say **Needs review**. `appliesTo` labels scope in the UI; to send rules to workers, still name the appropriate skills on their `subagent` steps. Existing non-JSON rule files are still pinned and marked for review.
+A rule check compares two nonnegative frame numbers in a JSON file listed under `inputs:`. Use an actual assembly export, for example `{"card":267,"hit":297}`. Missing or unequal numbers block the action and appear on the card. Rules without a check say **Needs review**. To send rules to workers, add `rules: stage/rules.json` to their `subagent` steps: each worker gets only the rules whose `appliesTo` names its title (any case), and the run feed says which rule ids it got. A worker's reply is never taken as proof; the card checks the assembled files. Existing non-JSON rule files are still pinned and marked for review.
 
-All paths are plain paths inside the folder the run works in. Put the staged copy there; the step only reads files it is told about. The card shows a supported preview up to 16 MiB (including `isom` MP4), matched to the revision, and folds hashes under **Technical details**.
+All paths are plain paths inside the folder the run works in. Put the staged copy there; the step only reads files it is told about. The card shows a supported preview up to 16 MiB (including phone and ffmpeg MP4s), matched to the revision, and folds hashes under **Technical details**.
 
 1. Reins reads the files, runs `check` (exit 0 is the evidence, not what an agent says) and pins one line of digests: the rules, each input, the preview and the action.
 2. The approval question shows that line and only you can answer it. `reins run --yes`, auto-approve and a fence do not answer it; the terminal prints the line before it asks.

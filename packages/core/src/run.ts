@@ -211,6 +211,8 @@ export interface RunOptions {
   recall?: (topics: string[]) => Promise<string[]>;
   /** The text of the installed skill `name` for a step that lists it in `skills:`; undefined when there is none. */
   skillText?: (name: string) => Promise<string | undefined>;
+  /** The job rules a subagent step's `rules:` files hold for the worker named by its title: the text it is sent and the rule ids (logged on `subagent_started`). */
+  ruleText?: (files: string[], worker: string) => { text: string; ids: string[] };
   store?: (what: string, summary: string) => Promise<void>;
   diffLines?: () => Promise<number>;
   /** The project folder: passed to the engine, and guard paths are matched relative to it. */
@@ -433,6 +435,7 @@ export class Run {
   private judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
   private recall?: (topics: string[]) => Promise<string[]>;
   private skillText?: (name: string) => Promise<string | undefined>;
+  private ruleText?: RunOptions['ruleText'];
   /** `sessionId\0name` of each skill text the main line sent: a session holds it already. ponytail: not in the snapshot, so a resumed run sends a skill once more. */
   private skillsSent = new Set<string>();
   private storeFn?: (what: string, summary: string) => Promise<void>;
@@ -511,6 +514,7 @@ export class Run {
     this.judge = opts.judge;
     this.recall = opts.recall;
     this.skillText = opts.skillText;
+    this.ruleText = opts.ruleText;
     this.storeFn = opts.store;
     this.diffLines = opts.diffLines;
     this.cwd = opts.cwd;
@@ -1153,8 +1157,10 @@ export class Run {
     const s = opened.session;
     if (!this.alive(t)) { await s.close().catch(() => {}); return false; }   // a Stop while it opened sends nothing
     const rec: SubagentRecord = resumed ?? { sessionId: s.sessionId, cost: 0 };   // an unresumable old record never cost anything: cost > 0 means a reply was counted
+    const ruleFiles = (step.attrs.rules ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    const rules = !resumed && ruleFiles.length ? this.ruleText?.(ruleFiles, title) ?? { text: `[Reins · job rules]\nThis host cannot read ${ruleFiles.join(', ')}. Tell the user; do not guess the rules.`, ids: [] } : undefined;
     this.subagents[id] = rec;   // before the row below: its snapshot holds the session id, so a crash resumes it
-    this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}) }, t);
+    this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}), ...(rules?.ids.length ? { rules: rules.ids.join(', '), ruleCount: rules.ids.length } : {}) }, t);
     // A note typed with Resume (drive.ts queues it as a steer card) was meant for the subagent.
     const cards: QueuedCard[] = resumed ? (t === this.main ? this.pendingCards.splice(0) : t.notes?.splice(0) ?? []) : [];
     const notes = cards.map(textOfCard);
@@ -1164,7 +1170,7 @@ export class Run {
     try {
       const top = this.program[t.pc]?.top ?? 0;
       // A fresh session each turn (a resumed one holds the text already): every named skill.
-      const skills = resumed ? [] : await this.skillTexts(step);
+      const skills = resumed ? [] : [...await this.skillTexts(step), ...(rules?.text ? [rules.text] : [])];
       result = await this.runTurn(t, s, id, resumed ? CARRY_ON + notes.map((n) => `\n\n[Reins · a note from the user]\n${n}`).join('')
         : compileTurn(step, { workflowName: this.workflow.name, stepIndex: top, totalSteps: this.workflow.steps.length, always: this.workflow.always,
           ...(skills.length > 0 ? { skills } : {}),
@@ -1800,6 +1806,7 @@ export class Run {
       judge: opts.judge,
       recall: opts.recall,
       skillText: opts.skillText,
+      ruleText: opts.ruleText,
       store: opts.store,
       diffLines: opts.diffLines,
       cwd: opts.cwd,

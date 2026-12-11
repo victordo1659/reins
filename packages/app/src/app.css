@@ -200,7 +200,9 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .qcard .btns button:first-child { background: var(--ink); border-color: var(--ink); color: var(--on-ink); font-weight: 550; }
 .qdetail { margin-top: 6px; padding: 6px 8px; background: var(--sunk); border-radius: 4px; white-space: pre-wrap; overflow: auto; max-height: 320px; }
 .qreview { display: grid; gap: 8px; overflow-wrap: anywhere; }
-.qreview-item { border-radius: 4px; padding: 6px 8px; background: var(--sunk); }
+.qreview-item { border-radius: 4px; padding: 6px 8px; background: var(--sunk); border-left: 3px solid var(--line2); }
+.qreview-item[data-tone='ok'] { border-left-color: var(--run); } .qreview-item[data-tone='need'] { border-left-color: var(--need); } .qreview-item[data-tone='bad'] { border-left-color: var(--bad); }
+.qreview-item div[data-tone='ok'] { color: var(--run); } .qreview-item div[data-tone='need'] { color: var(--need); } .qreview-item div[data-tone='bad'] { color: var(--bad); }
 .qcard video { max-height: 180px; width: auto; }
 .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
 .act { display: flex; gap: 4px; }

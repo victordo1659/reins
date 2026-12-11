@@ -12,7 +12,7 @@ export default function activate(api: Pick<ModApi, 'registerBlock' | 'core'>): v
   // ponytail: one reply per pass (plus now-card follow-ups) and no inner steps; a pass after the subagent handed back starts a fresh one.
   const subagent: NodeType = {
     kind: 'subagent',
-    attrs: ['model', 'role', 'why', 'reasoning', 'usd', 'mode', 'skills'],
+    attrs: ['model', 'role', 'why', 'reasoning', 'usd', 'mode', 'skills', 'rules'],
     sendsTurn: true,
     heading: {
       parse(arg, step) { step.title = arg; return false; },

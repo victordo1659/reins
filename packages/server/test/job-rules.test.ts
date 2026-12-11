@@ -71,6 +71,42 @@ describe('job-rules block (real server)', () => {
     expect(s.starts()).toBe('');
   }, 45_000);
 
+  it('sends each worker the rules.json rules that apply to it, by its title, with no skill to write', async () => {
+    const w = await bootLoop([{ text: 'Scene ok.' }, { text: 'Sound ok.' }]);
+    const s = stage(w.cwd, head + [
+      '## subagent Scene\nmode: read-only\nrules: rules.json\n> Place the card.',
+      '## subagent Sound\nmode: read-only\nrules: rules.json\n> Place the hit.',
+      flow.slice(head.length),
+    ].join('\n\n'));
+    fs.writeFileSync(s.at('rules.json'), JSON.stringify([
+      { id: 'scare', instruction: 'SHOW-CARD-ON-SCARE', appliesTo: ['Scene', 'Sound'] },
+      { id: 'light', instruction: 'MATCH-REF-LIGHTING', appliesTo: ['scene'] },
+      { id: 'peaks', instruction: 'NO-HARSH-PEAKS', appliesTo: ['Sound'] },
+    ]));
+    fs.writeFileSync(s.at('cue.txt'), '{"card":267,"hit":297}');
+    fs.writeFileSync(s.at('check.cjs'), 'process.exit(1);');
+    const id = await start(w, s.file);
+    await expect.poll(() => w.fake.requests.length, { timeout: 15_000 }).toBe(2);
+    const [scene, sound] = w.fake.requests.map(r => JSON.stringify(r.body.messages));
+    expect(scene).toContain('SHOW-CARD-ON-SCARE');
+    expect(scene).toContain('MATCH-REF-LIGHTING');
+    expect(scene).not.toContain('NO-HARSH-PEAKS');
+    expect(sound).toContain('SHOW-CARD-ON-SCARE');
+    expect(sound).toContain('NO-HARSH-PEAKS');
+    expect(sound).not.toContain('MATCH-REF-LIGHTING');
+    expect(w.rows(id, 'subagent_started').map(r => (r.data as { rules?: string }).rules)).toEqual(['scare, light', 'scare, peaks']);
+    expect(s.starts()).toBe('');
+  }, 45_000);
+
+  it('tells a worker plainly when its rule file cannot be read, and logs no rules for it', async () => {
+    const w = await bootLoop([{ text: 'ok' }]);
+    const s = stage(w.cwd, head + ['## subagent Scene\nmode: read-only\nrules: gone.json\n> Place the card.', flow.slice(head.length)].join('\n\n'));
+    fs.writeFileSync(s.at('check.cjs'), 'process.exit(1);');
+    await start(w, s.file);
+    await expect.poll(() => w.fake.requests.length, { timeout: 15_000 }).toBe(1);
+    expect(JSON.stringify(w.fake.requests[0]!.body.messages)).toContain('Cannot read rules from gone.json');
+  }, 45_000);
+
   it('shows the pinned revision, starts the action once after approval, and spends the approval before it runs', async () => {
     const w = await bootLoop();
     const s = stage(w.cwd);

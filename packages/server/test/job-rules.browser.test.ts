@@ -12,7 +12,7 @@ type Player = { videoWidth: number; muted: boolean; play(): Promise<void>; curre
 afterEach(cleanup);
 
 it.skipIf(!fs.existsSync(path.join(appDir, 'index.html')) && !process.env.CI)('shows the job revision and asks again after a stale approval in the built app', async () => {
-  const { srv, store, cwd, engine, close } = await browserLoop([], { claudeSub: 'key', server: { appDir, catalogDir: path.join(tmpDir(), 'no-catalog') } });
+  const { srv, store, cwd, engine, close } = await browserLoop([{ text: 'Scene ok.' }, { text: 'Sound ok.' }], { claudeSub: 'key', server: { appDir, catalogDir: path.join(tmpDir(), 'no-catalog') } });
   const browser = await chromium.launch({ headless: true });
   try {
     const api = (url: string, body: unknown) => request(srv, 'POST', url, { body });
@@ -27,14 +27,14 @@ it.skipIf(!fs.existsSync(path.join(appDir, 'index.html')) && !process.env.CI)('s
     const preview = clip ? 'preview.mp4' : 'preview.png';
     fs.writeFileSync(path.join(cwd, preview), clip ? fs.readFileSync(clip) : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ZygAAAAASUVORK5CYII=', 'base64'));
     put('start.cjs', "require('node:fs').appendFileSync('starts.txt', 'start\\n')");
-    put('flow.reins.md', `---\nreins: 1\nname: job rules\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## job-rules\nid: render\nrules: rules.json\ninputs: cue.txt, start.cjs\npreview: ${preview}\naction: node start.cjs\n`);
+    put('flow.reins.md', `---\nreins: 1\nname: job rules\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## subagent Scene\nmode: read-only\nrules: rules.json\n> Place the card.\n\n## subagent Sound\nmode: read-only\nrules: rules.json\n> Place the hit.\n\n## job-rules\nid: render\nrules: rules.json\ninputs: cue.txt, start.cjs\npreview: ${preview}\naction: node start.cjs\n`);
     const session = await api('/api/sessions', { cwd, engine });
     expect(session.status).toBe(200);
     const id = session.json.id as string;
     expect((await api(`/api/sessions/${id}/run`, { path: path.join(cwd, 'flow.reins.md') })).status).toBe(200);
     const trust = await askedQuestion(store, id, 'trust');
     expect((await api(`/api/sessions/${id}/answer`, { questionId: trust.id, answer: 'y' })).status).toBe(200);
-    const page = await browser.newPage({ viewport: { width: 1080, height: 780 } });
+    const page = await browser.newPage({ viewport: { width: 1080, height: 1200 } });
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await skipWelcome(page);
@@ -42,6 +42,11 @@ it.skipIf(!fs.existsSync(path.join(appDir, 'index.html')) && !process.env.CI)('s
     const gate = page.getByRole('region', { name: /^gate question/ });
     const resume = page.getByRole('region', { name: /^resume question/ });
     await resume.getByText(/Failed: card at frame 267, hit at frame 297/).waitFor({ timeout: 8_000 });
+    for (const step of ["Scene", "Sound"]) await page.getByText(step, { exact: true }).first().click();
+    // Each worker got only the rules that name it, and the feed says which.
+    await page.getByText(/Subagent Scene .*Rules sent \(scare, lighting\)$/).waitFor({ timeout: 8_000 });
+    await page.getByText(/Subagent Sound .*Rules sent \(scare\)$/).waitFor({ timeout: 8_000 });
+    if (process.env.REINS_JOB_RULES_FEED_SHOT) await page.screenshot({ path: process.env.REINS_JOB_RULES_FEED_SHOT });
     expect(fs.existsSync(started)).toBe(false);
     put('cue.txt', '{"card":267,"hit":267}');
     await resume.getByRole('button', { name: 'Resume', exact: true }).click();

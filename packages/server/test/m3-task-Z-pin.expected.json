@@ -1984,6 +1984,12 @@
      "label": "Skills",
      "input": "text",
      "ph": "skill names, separated by commas"
+    },
+    {
+     "key": "rules",
+     "label": "Job rules",
+     "input": "text",
+     "ph": "rule files (rules.json); rules whose appliesTo names this worker are sent"
     }
    ],
    "line": [
@@ -2041,7 +2047,8 @@
     "reasoning",
     "usd",
     "mode",
-    "skills"
+    "skills",
+    "rules"
    ],
    "sendsTurn": true
   }

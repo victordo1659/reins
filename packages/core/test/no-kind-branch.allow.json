@@ -539,7 +539,7 @@
         "return { session: await this.engine.open({ ...open, ...(reasoning ? { effort: reasoning } : {}), pendingCards: () => [] }), ...(o.model ? { model: o.model, label: o.model } : {}), cap: 'process' };",
         "...(step.attrs.model ? { model: step.attrs.model } : {}),",
         "...(usage ? { model: usage.model } : {}),",
-        "this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}) }, t);"
+        "this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}), ...(rules?.ids.length ? { rules: rules.ids.join(', '), ruleCount: rules.ids.length } : {}) }, t);"
       ],
       "packages/core/src/validate.ts": [
         "if (s.attrs.role !== undefined && s.attrs.model !== undefined && ownsKey(s, 'model')) diagnostics.push({ severity: 'warning', message: '`model:` wins over `role:`', pos: s.pos || { line: 1, col: 1 } });",

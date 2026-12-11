@@ -35,8 +35,8 @@ const face = (...steps: Step[]) => {
 const RLO = '\u202e';
 
 describe('the app builds its kinds from the served list', () => {
-  it('starts from the setup file\'s list: the 12 built-ins, no glob', () => {
-    expect(Object.keys(KINDS)).toHaveLength(12);
+  it('starts from the setup file\'s list: the 13 built-ins (12 + the bundled job-rules block), no glob', () => {
+    expect(Object.keys(KINDS)).toHaveLength(13);
     expect(Object.getPrototypeOf(KINDS)).toBeNull();
   });
 

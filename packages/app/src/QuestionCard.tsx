@@ -78,9 +78,12 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
   );
 }
 
+/** The colour a result line (or a rule holding one) reads in: the server's words, never a worker's. */
+const toneOf = (s: string) => (/^(Failed|Missing evidence|Action blocked)/m.test(s) ? 'bad' : /^Needs review/m.test(s) ? 'need' : /^(Passed|Ready for your review)/m.test(s) ? 'ok' : undefined);
+
 function Review({ text }: { text: string }) {
   return <div className="qreview"><strong>Rules &amp; checks</strong>{text.split('\n\n').map((part, i) => {
     const [heading, ...lines] = part.split('\n');
-    return <div className="qreview-item" key={i}><strong>{heading}</strong>{lines.map((line, j) => <div key={j}>{line}</div>)}</div>;
+    return <div className="qreview-item" data-tone={toneOf(part)} key={i}><strong>{heading}</strong>{lines.map((line, j) => <div key={j} data-tone={toneOf(line)}>{line}</div>)}</div>;
   })}</div>;
 }

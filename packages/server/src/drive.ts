@@ -6,6 +6,7 @@ import {
   type RunOptions, type ToolRequest, type Workflow,
 } from '@reins/core';
 import { runCommand } from './commands.js';
+import { workerRulesIn } from './mods/job-rules/review.js';
 import type { Mods } from './mods/types.js';
 import { readSkill, type Skill } from './skills.js';
 import { shownStep } from './trackKey.js';
@@ -277,6 +278,8 @@ export function runOptions(io: DriveIo, o: {
       const r = await readSkill(s, undefined, skills?.redact ? { redact: skills.redact } : {});
       return r.error ? undefined : r.text;
     },
+    // ponytail: the rule format is the job-rules mod's; a second rule format would make this a mod hook.
+    ruleText: (files, worker) => workerRulesIn(cwd, files, worker),
     commandRunner: async (cmd) => {
       io.say(`$ ${cmd}`);
       let r: Awaited<ReturnType<typeof runCommand>>;
