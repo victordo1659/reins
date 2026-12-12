@@ -16,7 +16,7 @@ export const ROW_CLASSES: readonly string[] = ['sx-sub', 'faint'];
 /** The event types core logs: a mod's row never covers one of these. (Not a `Record<keyof RunEvents, 1>`: other files merge their own names into that interface; a test pins this list to its source.) */
 export const CORE_EVENTS: Record<string, 1> = {
   run_started: 1, run_paused: 1, run_resumed: 1, run_stopped: 1, run_finished: 1, turn_started: 1, turn_ended: 1, step_started: 1, command_result: 1,
-  tool_call: 1, refusal: 1, card_queued: 1, card_delivered: 1, gate_approved: 1,
+  tool_call: 1, refusal: 1, card_queued: 1, card_delivered: 1, gate_approved: 1, gate_claimed: 1,
   link_jump: 1, link_budget_exceeded: 1, budget_warning: 1, engine_cost: 1, budget_reached: 1,
   subagent_started: 1, subagent_result: 1, hook: 1, judge: 1, track_started: 1, track_ended: 1,
 };
