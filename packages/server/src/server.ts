@@ -1712,14 +1712,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
     if (p === '/api/restore/settings' && req.method === 'GET') {
       const rs = readRestore(o.store);
-      return ok({
-        'restore.on': readSetting(o.store, 'restore.on'), 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip,
-        'check.afterJob': readSetting(o.store, 'check.afterJob'), 'check.timeoutMs': readSetting(o.store, 'check.timeoutMs'),
-        chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'loader.pinned': readSetting(o.store, 'loader.pinned'),
-        'desktop.tray': readSetting(o.store, 'desktop.tray'),
-        'bg.wake': readSetting(o.store, 'bg.wake'), 'browser.show': readSetting(o.store, 'browser.show'), 'browser.cdpUrl': readSetting(o.store, 'browser.cdpUrl'), 'computer.cursor': readSetting(o.store, 'computer.cursor'),
-        'fallback.models': readSetting(o.store, 'fallback.models'), 'goal.judgeModel': readSetting(o.store, 'goal.judgeModel'), 'goal.stall': readSetting(o.store, 'goal.stall'), 'goal.rounds': readSetting(o.store, 'goal.rounds'), 'parallel.fixRounds': readSetting(o.store, 'parallel.fixRounds'), 'roles.map': readSetting(o.store, 'roles.map'),
-      });
+      // The same list the PUT takes, so a page that saves one key on top of this answer never drops another.
+      const all = Object.fromEntries(RESTORE_KEYS.map((k) => [k, readSetting(o.store, k)]));
+      return ok({ ...all, 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
       const r = await parse(req);
