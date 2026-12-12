@@ -136,9 +136,9 @@ export async function ensureExclude(cwd: string, git: Git): Promise<void> {
 
 /**
  * Applies every op to a fresh read of each file inside its queue, checks, then writes. Any op that fails: nothing is written. `ops` is whatever the
- * agent sent (checked here). A hard cap refuses a write only when the file grows past its budget, so an over-budget file can still be merged down.
+ * agent sent (checked here). `dry` runs every check and answers "Would save", but writes nothing. A hard cap refuses a write only when the file grows past its budget, so an over-budget file can still be merged down.
  */
-export async function applyBatch(o: { dir: string; cwd: string; ops: unknown; has: (s: string) => boolean; budgets: Budgets; hardCap: boolean; git: Git }): Promise<{ answer: string; changes: Change[] } | { refused: string }> {
+export async function applyBatch(o: { dir: string; cwd: string; ops: unknown; has: (s: string) => boolean; budgets: Budgets; hardCap: boolean; git: Git; dry?: boolean }): Promise<{ answer: string; changes: Change[] } | { refused: string }> {
   const checked = shaped(o.ops);
   if (!checked) return { refused: WORDS.shape };
   const ops: Op[] = checked;
@@ -186,6 +186,11 @@ export async function applyBatch(o: { dir: string; cwd: string; ops: unknown; ha
       const budget = o.budgets[t];
       if (o.hardCap && budget > 0 && tokens > budget && tokens > d.before) return { refused: WORDS.hard(t, tokens, budget) };
     }
+    const n = changes.length;
+    const names = { user: 'About you', project: 'This project' };
+    const sizes = targets.map((t) => `${names[t]}: ${sizeWords(next[t].tokens, o.budgets[t])}.`).join(' ');
+    const count = `${n} ${n === 1 ? 'change' : 'changes'}.${already ? ` ${already} already there.` : ''} ${sizes}`;
+    if (o.dry) return { answer: `Would save ${count}`, changes };
     const done: Doc[] = [];
     for (const t of targets) {
       const d = docs[t];
@@ -202,11 +207,7 @@ export async function applyBatch(o: { dir: string; cwd: string; ops: unknown; ha
     }
     const created = docs.project !== undefined && docs.project.orig === undefined && done.includes(docs.project);
     if (created) await ensureExclude(o.cwd, o.git);
-    const n = changes.length;
-    const names = { user: 'About you', project: 'This project' };
-    const sizes = targets.map((t) => `${names[t]}: ${sizeWords(next[t].tokens, o.budgets[t])}.`).join(' ');
-    const answer = `Saved ${n} ${n === 1 ? 'change' : 'changes'}.${already ? ` ${already} already there.` : ''} ${sizes} They are in your instructions from the next chat; follow them now.`;
-    return { answer, changes };
+    return { answer: `Saved ${count} They are in your instructions from the next chat; follow them now.`, changes };
   }
   return inQueues(0);
 }

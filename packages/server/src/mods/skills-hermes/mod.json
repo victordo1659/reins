@@ -7,5 +7,5 @@
   "description": "Skills from Hermes' folder, offered on Browse; Add copies one into Reins",
   "order": 40,
   "read": false,
-  "paths": [{ "path": "~/AppData/Local/hermes/skills" }, { "path": "~/.local/share/hermes/skills" }]
+  "paths": [{ "path": "~/AppData/Local/hermes/skills", "dirEnv": "HERMES_HOME" },{ "path": "~/.local/share/hermes/skills" }]
 }
