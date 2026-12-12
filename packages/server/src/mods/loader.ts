@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { questionRefusal } from '../questions/index.js';
 import { ABSENT_KINDS, NODES, RETIRED_KINDS, checkMode, checkSkills, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, relPath, turnInstr } from '@reins/core';
 import type { NodeType } from '@reins/core';
-import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, show } from './kinds.js';
+import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, runsOf, show } from './kinds.js';
 import { Registry } from './registry.js';
 import { retiredKinds } from './retired.js';
 import type { Carried, DeliveryFn, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredTool, Runner, SchedulerFactory, ToolDef } from './types.js';
@@ -573,7 +573,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
   const list = (f: Found, id: string, kind: string, problems: Problem[]): LoadedMod => {
     listed.add(f);
     const mod: LoadedMod = {
-      id, kind, source: f.source, dir: f.dir, enabled: true, hasCode: f.raw?.main !== undefined || kindOf(kind)?.runs === true,
+      id, kind, source: f.source, dir: f.dir, enabled: true, hasCode: f.raw?.main !== undefined || runsOf(kindOf(kind), f.raw),
       trusted: f.source === 'bundled', problems, manifest: f.raw,
       ...(required.has(id) ? { required: true as const } : {}),
       ...(f.source === 'bundled' && f.raw?.pack === 'default' ? { pack: 'default' as const } : {}),
@@ -636,7 +636,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
       }
       let raw = f.raw!;
       let files: Bytes[] | undefined;
-      const runs = kind.runs === true; // a command, not an import: hashed and trusted like code, published, never imported
+      const runs = runsOf(kind, raw); // a command, not an import: hashed and trusted like code, published, never imported
       const imports = raw.main !== undefined;
       if (f.source === 'user' && (imports || runs)) {
         // One snapshot: the manifest, the hash, `main` and the cache copy all come from these buffers.

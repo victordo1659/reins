@@ -12,7 +12,7 @@ import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, t
 import { WORDS, type Change } from './memory-files.js';
 import { USD_EPSILON } from './loop/cost.js';
 import { spentOf } from './parallel.js';
-import { put as putMedia } from './media.js';
+import { pathOf, put as putMedia } from './media.js';
 import { SETTINGS, contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
 import { lookOf, slugOf, type AgentStyleData } from './agents.js';
 import { editOf } from './edits.js';
@@ -2033,12 +2033,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const closers: Array<() => void> = [];
   const runClosers = () => { for (const f of closers.splice(0)) { try { f(); } catch { /* one that fails must not keep the rest from running */ } } };
 
-  /**
-   * `ctx.ask`: one question to a cheap model on a quiet one-off engine of the chat's provider: no tools, read-only, none of a subagent's rows and no cap question.
-   * The model: the caller's, else for `native` the provider's `nativeSearch.model`, else `fetch.askModel`, else the provider's `small`, else the chat's own.
-   * It runs inside a tool call, so its cost is a debit of the open turn, like a helper's.
-   */
-  async function askQuiet(o: { prompt: string; model?: string; native?: 'search'; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {
+  /** Throws the cap words when a paid call may not start (the chat's cap, an unknown spend under a cap, the parallel run's cap). It never asks the user: `capCheck` (above) is the one that does. */
+  function quietCapCheck(): void {
     const cap = chatCap();
     const left = chatLeft();
     if (cap > 0) {
@@ -2047,11 +2043,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     const parallelCap = deps.parallel?.capWords(id);
     if (parallelCap) throw new Error(parallelCap);
+  }
+
+  /**
+   * `ctx.ask`: one question to a cheap model on a quiet one-off engine of the chat's provider: no tools, read-only, none of a subagent's rows and no cap question.
+   * The model: the caller's, else for `native` the provider's `nativeSearch.model`, else `fetch.askModel`, else the provider's `small`, else the chat's own.
+   * It runs inside a tool call, so its cost is a debit of the open turn, like a helper's.
+   */
+  async function askQuiet(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[]; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {
+    quietCapCheck();
     const cur = store.getSession(id)!;
     const man = deps.agentTools?.loaded?.('provider').find((m) => m.id === cur.engine)?.manifest as { small?: string; nativeSearch?: { model?: string } } | undefined;
     // W34 (D8): the caller's model > `fetch.askModel` (never for the goal judge) > the `ask` (or `goal`) role > the provider's small one.
     const askModel = o.judge ? undefined : readSetting(store, 'fetch.askModel') || undefined;
-    const named = o.model ?? (o.native ? man?.nativeSearch?.model : undefined) ?? askModel;
+    const named = o.model ?? (o.native === 'search' ? man?.nativeSearch?.model : undefined) ?? askModel;
     const byRole = named ? undefined : roleUse(o.judge ? 'goal' : 'ask');
     const want = named ?? (byRole ? onRole(byRole) : undefined) ?? man?.small;
     const effort0 = o.effort ?? byRole?.effort;
@@ -2060,13 +2065,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     await allowProvider(r.provider);
     const effort = 'effort' in r ? r.effort : undefined;
     const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });
-    const opts: OpenOptions & { native?: 'search' } = { cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), ...(o.native ? { native: o.native } : {}), ...(o.instructions === false ? { instructions: false as const } : {}) };
+    const opts: OpenOptions & { native?: 'search' | 'image' } = { cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), ...(o.native ? { native: o.native } : {}), ...(o.instructions === false ? { instructions: false as const } : {}) };
     const s = await e.open(opts);
     const stop = () => { void s.interrupt().catch(() => {}); };
     signal.addEventListener('abort', stop, { once: true });
     let paid: { cost?: number; unknownCost?: boolean } = {};
     try {
-      const res = await s.turn(o.prompt);
+      const res = await s.turn(o.prompt, o.media);
       paid = res;
       if (res.isError) throw new Error(res.text || 'The question failed.');
       return { text: res.text, ...(res.cost !== undefined ? { costUsd: res.cost } : {}), model: r.model ?? e.id, ...((res as { sources?: unknown[] }).sources ? { raw: (res as { sources?: unknown[] }).sources } : {}) };
@@ -2082,9 +2087,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** The members of a tool's ctx that need the session (`mods/types.ts` `ToolRunCtx`). */
-  const toolHooks = (signal: AbortSignal): Pick<ToolRunCtx, 'outDir' | 'ask' | 'background' | 'stopChat' | 'lastUserSeq' | 'onClose' | 'hold' | 'env'> => ({
+  const toolHooks = (signal: AbortSignal): Pick<ToolRunCtx, 'outDir' | 'ask' | 'charge' | 'capCheck' | 'background' | 'stopChat' | 'lastUserSeq' | 'onClose' | 'hold' | 'env'> => ({
     outDir: outDirOf(),
     ask: (o) => askQuiet(o, signal),
+    // Like a helper's cost: part of the open turn's spend. undefined: the price is not known.
+    charge: (usd) => { if (usd === undefined) helpersUnknown = true; else { debit += usd; helpersCost += usd; } },
+    capCheck: quietCapCheck,
     ...(deps.background ? { background: deps.background.forChat(id) } : {}),
     stopChat: () => { card('', 'stop'); },
     lastUserSeq: () => store.readLog(id).reduce((n, r) => (r.type === 'message' && (r.data as { role?: unknown; by?: unknown } | null)?.role === 'user' && (r.data as { by?: unknown }).by !== 'reins' ? r.seq : n), 0),
@@ -2104,7 +2112,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const takes = deps.agentTools?.resultAccepts?.(cur.engine, cur.model ?? undefined) ?? [];
     return {
       cwd, sessionId: id, provider: cur.engine, home: dir, signal, fenced: ownFence, redact: redactText, has: (s) => !!deps.redactor?.has(s),
-      putMedia: (buf, name) => putMedia(dir, Readable.from([buf]), name, redactText), accepts: (mime) => takes.includes(mime), loaded: (kind) => deps.agentTools?.loaded?.(kind) ?? [],
+      putMedia: (buf, name) => putMedia(dir, Readable.from([buf]), name, redactText),
+      mediaPath: (sha) => { const p = pathOf(dir, sha); return p && fs.existsSync(p) ? p : undefined; },
+      accepts: (mime) => takes.includes(mime), loaded: (kind) => deps.agentTools?.loaded?.(kind) ?? [],
       setting: (key) => (key in SETTINGS ? readSetting(store, key as keyof typeof SETTINGS) : store.getSetting(key)),
       ...toolHooks(signal),
     };
@@ -2123,15 +2133,32 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** A tool mod's tool: runs at once (like the backend's tools it never touches the chat, so a playbook run does not refuse it). A throw is words the agent reads. */
-  function callTool(t: RegisteredTool, args: unknown): Promise<string | { text: string; media: Media[] }> {
+  function callTool(t: RegisteredTool, args: unknown): Promise<string | { text: string; media: Media[]; show?: true }> {
     const input = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
     return stoppable(async (signal) => {
       try {
-        return await t.run(input, runCtx(signal));
+        const r = await t.run(input, runCtx(signal));
+        return t.show && typeof r === 'object' ? { ...r, show: true as const } : r;   // the engine carries `show` onto the tool_result (K0b2)
       } catch (e) {
         return `Not done: ${t.spec.name} failed (${redactText(msg(e))}).`;
       }
     });
+  }
+
+  /**
+   * The app's own click (Read aloud, voice input): the registered tool `name` runs with no card and no turn, on `signal`. Its cost is summed here, not into
+   * the next turn; a cost that is not 0, or is unknown, is a `media_spent` row (`spentOf` counts it). A throw is the caller's.
+   */
+  async function runTool(name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<string | { text: string; media: Media[] }> {
+    const t = registered(name);
+    if (!t) throw new Error(`No ${name} tool is installed.`);
+    let cost = 0;
+    let unknown = false;
+    try {
+      return await t.run(input, { ...runCtx(signal), charge: (usd) => { if (usd === undefined) unknown = true; else cost += usd; } });
+    } finally {
+      if (cost > 0 || unknown) log('media_spent', { what: name, ...(cost > 0 ? { cost } : {}), ...(unknown ? { unknown: true } : {}) });
+    }
   }
 
   /** The agent tools that need the chat idle, by name (the loader, the memory tool and MCP tools answer before the busy check). */
@@ -2142,7 +2169,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
 
   /** The agent's tool call. It runs only after a yes for that tool, and uses the yes up. Every refusal is plain words the agent reads and falls back on. */
-  async function agentCall(outer: string, outerArgs: unknown): Promise<string | { text: string; media: Media[] }> {
+  async function agentCall(outer: string, outerArgs: unknown): Promise<string | { text: string; media: Media[]; show?: true }> {
     const un = unwrap(outer, outerArgs);
     if (un !== undefined && 'refuse' in un) return approved.delete(outer) ? un.refuse : NOT_APPROVED_WORDS;
     const { name, input: args } = un ?? { name: outer, input: outerArgs };
@@ -2384,8 +2411,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** An MCP tool of `hostConfig`: through the pool's client. A Stop aborts the wait and the client tells the server to cancel; the process stays up for the other chats. A failure throws, and the engine reports it as the result. */
-  const callMcp = (name: string, args: unknown): Promise<{ text: string; media: Media[] }> =>
-    stoppable((signal) => deps.mcp!.call(cwd, name, args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, signal));
+  const callMcp = (name: string, args: unknown): Promise<{ text: string; media: Media[]; show: true }> =>
+    stoppable(async (signal) => ({ ...(await deps.mcp!.call(cwd, name, args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, signal)), show: true as const }));
 
   /** The memory tool: the whole input is checked in code (a field next to `ops` is a refusal too), then one batch, then one memory row of what changed. */
   async function callMemory(args: unknown): Promise<string> {
@@ -2731,7 +2758,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     status: () => status,
     /** The questions open now (what the CLI's status and the chat view show). */
     open: () => [...pending.values()].map(({ q }) => ({ id: q.id, kind: q.kind, prompt: q.prompt, ...(q.plain !== undefined ? { plain: q.plain } : {}) })),
-    message, setGoal, card, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
+    runTool, message, setGoal, card, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
     /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
     question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),
     /** Spec 9.4: `ok`, `missing` or `gone`, with the words, for the state the UI reads. */

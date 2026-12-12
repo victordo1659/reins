@@ -32,7 +32,7 @@ describe('markdown in the chat', () => {
 
   it('plain text keeps its words; the agent text, its reasoning and a subagent result draw it', () => {
     expect(md('just words here')).toContain('just words here');
-    expect(renderToStaticMarkup(renderRow(row('engine', { type: 'text', text: '**hi**' }), ctx))).toContain('<div class="msg agent txt"><div class="md"><p><strong>hi</strong></p></div></div>');
+    expect(renderToStaticMarkup(renderRow(row('engine', { type: 'text', text: '**hi**' }), ctx))).toContain('<div class="msg agent txt"><div class="md"><p><strong>hi</strong></p></div><button class="chip speaker"');
     expect(renderToStaticMarkup(renderRow(row('engine', { type: 'thinking', tokens: 3, text: 'a `b`' }), { ...ctx, thinking: { heads: new Set([1]), now: 1 } } as never))).toContain('<code>b</code>');
     expect(renderToStaticMarkup(renderRow(row('subagent_result', { title: 't', text: '# Plan\n- x' }), ctx))).toContain('<h1>Plan</h1>');
     expect(renderToStaticMarkup(renderRow(row('subagent_result', { title: 't' }), ctx))).toContain('handed back');   // an old row with no text

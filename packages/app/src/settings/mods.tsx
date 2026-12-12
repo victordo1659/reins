@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ImportPanel } from '../ImportSummary.js';
 import { ModStore } from '../ModStore.js';
 import { ExportMine } from '../ShareWorkflow.js';
+import { SpeechSettings } from '../SpeechSettings.js';
 import { Section } from './Section.js';
 import type { SectionProps } from './index.js';
 
@@ -21,6 +22,7 @@ export function ModsBody({ mods }: SectionProps) {
       {said && <p className="pmsg" role="status">{said}</p>}
       {importing && <ImportPanel onCancel={() => setImporting(false)} onDone={(m) => { setImporting(false); done(m); }} />}
       {customizing !== undefined && <ImportPanel initial={customizing} onCancel={() => setCustomizing(undefined)} onDone={(m) => { setCustomizing(undefined); done(m); }} />}
+      <SpeechSettings />
       <ModStore mods={mods} customize={setCustomizing} />
     </Section>
   );

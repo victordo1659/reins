@@ -37,8 +37,12 @@ const WORDS: Record<Media['kind'], { noun: string; user: string; result: string 
 };
 
 type Where = 'user' | 'result';
-const note = (m: Media, where: Where): string =>
-  `[The ${where === 'user' ? 'user attached' : 'tool returned'} ${WORDS[m.kind].noun}, ${m.name} (${m.mime}, ${sizeWords(m.size)}). ${WORDS[m.kind][where]}]`;
+const note = (m: Media, where: Where): string => {
+  const head = `[The ${where === 'user' ? 'user attached' : 'tool returned'} ${WORDS[m.kind].noun}, ${m.name} (${m.mime}, ${sizeWords(m.size)})`;
+  // A sound the user attached carries its media id, so a transcribe tool can take it. Core names no tool.
+  if (m.kind === 'audio' && where === 'user') return `${head}, media id ${m.sha}. You cannot hear it. Ask the user what it says, or transcribe it by its media id if you have a tool for that.]`;
+  return `${head}. ${WORDS[m.kind][where]}]`;
+};
 
 /** Every media in the messages, in a request: how many go out as data, so the engine can tell what a provider took. */
 export async function forWire(messages: Msg[], accepts: Accepts, io: WireIO): Promise<{ msgs: Msg[]; sent: Set<string> }> {

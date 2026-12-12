@@ -1,0 +1,16 @@
+{
+  "reins": 1,
+  "id": "media",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Media",
+  "description": "Make images, speak text and transcribe sound: the agent tools make_image, speak and transcribe",
+  "main": "index.js",
+  "order": 120,
+  "provides": { "tools": ["make_image", "speak", "transcribe"] },
+  "triggers": {
+    "make_image": ["make an image", "make a picture", "draw", "generate an image", "logo"],
+    "speak": ["read aloud", "say it out loud", "text to speech", "voice over", "mp3 of"],
+    "transcribe": ["transcribe", "transcript", "subtitles", "captions", "speech to text"]
+  }
+}

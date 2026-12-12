@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { Diagnostic, Media } from '@reins/core';
 import type { Item, Palette } from '@reins/server/palette.js';
 import { ApiError, get, post, sendCard, setGoal, uploadMedia } from './api.js';
+import { dictate, hasMic, micControl } from './voice.js';
 import { Icon } from './icons.js';
-import { Thumb } from './Media.js';
+import { ATTACH, attachOf, Thumb } from './Media.js';
 import { openMarketplace } from './ModStore.js';
 import './chips.css';
 import { NEW_CHAT, chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, pushRecent, readRecent, recentKey, rowsOf, walkable, writeRecent, type Chip, type Row } from './palette.js';
@@ -129,6 +130,44 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     }
   };
 
+  // a shown media's Attach button: the ref joins the chips, or the refusal shows
+  useEffect(() => {
+    const on = (ev: Event) => {
+      const r = attachOf(noAttach, (ev as CustomEvent<Media>).detail);
+      if ('error' in r) flash(r.error); else setMedia((all) => [...all, r.media]);
+    };
+    window.addEventListener(ATTACH, on);
+    return () => window.removeEventListener(ATTACH, on);
+  }, [noAttach]);
+
+  // Voice input: press to record, press again to stop; the text lands in the box at the cursor and waits for Send.
+  const [rec, setRec] = useState<number>();   // seconds recorded; undefined when not recording
+  const [transcribing, setTranscribing] = useState(false);
+  const tick = useRef<ReturnType<typeof setInterval>>(undefined);
+  const hear = async (blob: Blob) => {
+    setTranscribing(true);
+    try {
+      const said = await dictate(id, blob);
+      if (!said) return;
+      const at = box.current?.selectionStart ?? text.length;
+      setText((t) => `${t.slice(0, at)}${said}${t.slice(at)}`);
+      setCaret(at + said.length);
+    } catch (e) { fail(e); } finally { setTranscribing(false); }
+  };
+  const hearNow = useRef(hear);
+  hearNow.current = hear;
+  // a new control on every mount (StrictMode mounts twice); the start race and the close while recording are its (voice.ts)
+  const mic = useRef<ReturnType<typeof micControl>>(undefined);
+  useEffect(() => {
+    mic.current = micControl({ getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c), Recorder: MediaRecorder }, {
+      start: () => { let secs = 0; setRec(0); tick.current = setInterval(() => setRec(++secs), 1000); },
+      end: () => { clearInterval(tick.current); setRec(undefined); },
+      blob: (b) => { void hearNow.current(b); },
+    });
+    const mine = mic.current;
+    return () => mine.close();
+  }, []);
+  const toggleMic = () => mic.current?.toggle().catch((e: unknown) => fail(e));
   // text typed since the send stays
   const sent = (body: string) => { setText((t) => (t.trim() === body ? '' : t)); };
   /** The views a `/name` item with `open` shows; the rest of the app listens for the event. */
@@ -266,6 +305,11 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         {busy && <span className="t3 cnote">Goes to the AI at its next step</span>}
         {busy && text.trim() && <button className="cchip" disabled={sending} onClick={() => void card('now')}>Now</button>}
         {busy && !runLine && <button className="cchip stop" disabled={sending} onClick={() => void card('stop')}><Icon name="stop" />Stop</button>}
+        {typeof navigator !== 'undefined' && hasMic(navigator) && (
+          <button className={`cchip mic${rec !== undefined ? ' rec' : ''}`} aria-label={rec !== undefined ? 'Stop recording' : 'Record a voice message'} title={rec !== undefined ? 'Stop recording' : 'Voice input'} disabled={locked || transcribing} onClick={() => void toggleMic()}>
+            {rec !== undefined ? `● ${rec}s` : transcribing ? '…' : '🎤'}
+          </button>
+        )}
         <button className="send" aria-label="Send" title="Send" disabled={locked || sending || (!uploading && !text.trim() && !media.length)} onClick={() => void send()}><Icon name="up" /></button>
       </div>
       {notice && (

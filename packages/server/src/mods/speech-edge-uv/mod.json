@@ -1,0 +1,16 @@
+{
+  "reins": 1,
+  "id": "speech-edge-uv",
+  "kind": "media",
+  "version": "1.0.0",
+  "label": "Edge voices (through uv)",
+  "description": "Speaks text with edge-tts run by uvx. Free, no key. The first use makes uv fetch edge-tts once from the internet. Your text goes to Microsoft's speech service. Needs uv on your PATH. Checked 2026-12.",
+  "does": "speech",
+  "order": 11,
+  "format": "command",
+  "program": "uvx",
+  "args": ["edge-tts", "--voice", "{voice}", "--rate={percent}", "-f", "{textFile}", "--write-media", "{out}"],
+  "output": "file",
+  "ext": "mp3",
+  "defaults": { "voice": "en-US-AvaMultilingualNeural", "voice.en": "en-US-AvaMultilingualNeural", "voice.vi": "vi-VN-HoaiMyNeural" }
+}

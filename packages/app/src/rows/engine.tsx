@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import type { EngineEvent } from '@reins/core';
+import type { EngineEvent, Media } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import { generic, short } from '../generic.js';
 import { Horse } from '../Horse.js';
@@ -8,6 +8,7 @@ import { MediaList } from '../Media.js';
 import type { Ctx } from '../rows.js';
 import { thinkingWords } from '../runState.js';
 import { tokens } from '../usage.js';
+import { readAloud, stopReading } from '../voice.js';
 
 type Render = (e: any, row: LogRow, ctx: Ctx) => ReactNode;
 
@@ -16,19 +17,49 @@ const pretty = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, nu
 const summary = (i: any) => short(i?.command ?? i?.file_path ?? i?.path ?? i?.pattern ?? i?.description ?? i ?? '', 100);
 
 // ponytail: tool timing is the gap between the call row and its result row, as logged; a result after its turn ended loses its call (state.ts:72-74).
+/** A shown call's media (and every sound) sit outside the closed bead; the rest stays inside. */
+export const splitMedia = (call?: { media?: Media[]; show?: true }) => {
+  const all = call?.media ?? [];
+  const shown = (m: Media) => call?.show === true || m.kind === 'audio';
+  return { out: all.filter(shown), inside: all.filter((m) => !shown(m)) };
+};
+
 function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   const [seen, setSeen] = useState(false);
   const call = ctx.sess.calls[row.seq];
+  const { out, inside } = splitMedia(call);
   return (
-    <details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
+    <><details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
       <summary><b>{e.tool}</b> {typeof e.plain === 'string' && <span className="sx-plain">{e.plain}</span>} {typeof e.plain !== 'string' && <span className="arg">{summary(e.input)}</span>}<span className="sx-took">
         {call?.refused !== undefined ? '✗ blocked' : call && 'result' in call ? `✓ ${((call.ms ?? 0) / 1000).toFixed(1)} s`
           : ctx.running ? <span className="sx-spin" role="img" aria-label="running" /> : null}
       </span></summary>
-      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{call && 'result' in call && <pre className="result">{pretty(call.result)}</pre>}{call?.media && <MediaList media={call.media} />}
+      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{call && 'result' in call && <pre className="result">{pretty(call.result)}</pre>}{inside.length > 0 && <MediaList media={inside} />}
         {call?.refused !== undefined && <div className="bad">blocked: {call.refused}</div>}</>}
     </details>
+    {out.length > 0 && <MediaList media={out} actions />}</>
   );
+}
+
+/** Read aloud. A second press stops, also while the sound is still being made; another message's press stops this one. */
+function Speaker({ id, text }: { id: string; text: string }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'playing'>('idle');
+  const [err, setErr] = useState('');
+  const press = async () => {
+    if (state !== 'idle') return stopReading();
+    setErr('');
+    setState('busy');
+    try {
+      if (await readAloud(id, text, () => setState('idle'))) setState('playing');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      setState('idle');
+    }
+  };
+  return <>
+    <button className="chip speaker" aria-label={state !== 'idle' ? 'Stop reading aloud' : 'Read aloud'} title={state !== 'idle' ? 'Stop' : 'Read aloud'} onClick={() => void press()}>{state === 'busy' ? '…' : state === 'playing' ? '■' : '🔊'}</button>
+    {err && <span className="bad" role="alert"> {err}</span>}
+  </>;
 }
 
 // Open while it is the live head; after that it is the user's choice (as the tool bead's `seen`), starting collapsed.
@@ -44,7 +75,7 @@ function Reasoning({ e, live }: { e: { tokens?: number; text: string }; live: bo
 }
 
 export const engineEvents = new Map<EngineEvent['type'], Render>([
-  ['text', (e) => <div className="msg agent txt"><Md text={e.text} /></div>],
+  ['text', (e, _row, ctx) => <div className="msg agent txt"><Md text={e.text} />{typeof e.text === 'string' && e.text.trim() && <Speaker id={ctx.sess.id} text={e.text} />}</div>],
   ['tool_call', (e, row, ctx) => <ToolBead e={e} row={row} ctx={ctx} />],
   ['refusal', (e) => <div className="row bad">refused: {e.reason}</div>],
   ['card_delivered', (e) => chip(e)],

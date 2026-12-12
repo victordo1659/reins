@@ -52,7 +52,7 @@ describe('forWire', () => {
     const { msgs, sent } = await forWire([user(PNG, OGG, ZIP)], {}, io());
     const t = msgs[0]!.blocks.map((b) => (b.type === 'text' ? b.text : ''));
     expect(t[1]).toBe('[The user attached an image, shot.png (image/png, 240 KB). This model cannot see images here. Ask the user what it shows if you need it.]');
-    expect(t[2]).toBe('[The user attached a sound, memo.m4a (audio/ogg, 2.1 MB). You cannot hear it. Ask the user what it says if you need it.]');
+    expect(t[2]).toBe(`[The user attached a sound, memo.m4a (audio/ogg, 2.1 MB), media id ${OGG.sha}. You cannot hear it. Ask the user what it says, or transcribe it by its media id if you have a tool for that.]`);
     expect(t[3]).toContain('The user attached a file, data.zip (application/zip, 3.0 MB). This model cannot read it here. It is not in the project folder.');
     expect(sent.size).toBe(0);
   });

@@ -21,6 +21,8 @@ export interface SkillSource {
   label?: string;
   read: boolean;
   paths: Array<{ path: string; dirEnv?: string }>;
+  /** The source mod's own folder: what a bundled `@mod/x` path is under. No `dir` skips such a path. */
+  dir?: string;
 }
 
 export interface Skill {
@@ -169,8 +171,14 @@ export function findSkills(o: { home: string; cwd: string; sources: SkillSource[
   for (const src of [...o.sources.filter((s) => s.read), ...(o.browse ? o.sources.filter((s) => !s.read) : [])]) {
     for (const p of src.paths) {
       const far = p.path.startsWith('~/');
+      const inMod = p.path.startsWith('@mod/');
       let root: string;
-      if (far) {
+      if (inMod) {
+        if (!src.dir) continue;
+        const base = real(src.dir);
+        root = real(path.resolve(base, p.path.slice(5)));
+        if (!isUnder(root, base)) continue;
+      } else if (far) {
         const moved = p.dirEnv ? env[p.dirEnv] : undefined;
         const home = envHome(env);
         if (!moved && !home) continue;

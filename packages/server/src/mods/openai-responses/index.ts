@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { resetFields } from '../../loop/retry.js';
 import { parseSse } from '../../loop/sse.js';
-import { nativeSearchOf, type Msg, type ModelRequest, type WireEvent, type WireMedia } from '../../loop/types.js';
+import { nativeImageOf, nativeSearchOf, type Msg, type ModelRequest, type WireEvent, type WireMedia } from '../../loop/types.js';
 import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, failures, given, isObj, listModelIds, mergeBodies, setOwn, usageOf, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
 
@@ -79,6 +79,11 @@ function requestBody(req: ModelRequest, p: ProviderManifest): Obj {
     if (!ns) throw new Error('This provider has no native search.');
     tools.push(ns.tool);
   }
+  const ni = req.native === 'image' ? nativeImageOf(p) : undefined;
+  if (req.native === 'image') {
+    if (!ni) throw new Error('This provider has no native image tool.');
+    tools.push(ni.tool);
+  }
   if (tools.length) base.tools = tools;
   const body = mergeBodies(base, p, req.model, req.effort);
   // Reins keeps the conversation, so the server stores nothing and the encrypted reasoning must come back in the stream: a manifest cannot change these.
@@ -90,6 +95,8 @@ function requestBody(req: ModelRequest, p: ProviderManifest): Obj {
     setOwn(body, 'tool_choice', 'auto');
     setOwn(body, 'parallel_tool_calls', true);
   }
+  // An image ask forces the image tool: the call is for the picture, not for talk.
+  if (ni) setOwn(body, 'tool_choice', { type: ni.tool.type });
   return setOwn(body, 'stream', true);
 }
 
@@ -114,6 +121,7 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
   let extraSize = 0;
   let summary: string | undefined; // the summary part the latest thinking text belongs to
   const searchCalls: Obj[] = []; // the `web_search_call` items: the price counts them, the caller checks urls against their sources
+  const imageCalls: Obj[] = []; // the `image_generation_call` items of an image ask (`partial_image` events are not listed in the switch, so they are skipped)
 
   const callAt = (at: unknown): Call | undefined => {
     if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) return undefined;
@@ -194,6 +202,8 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
             extraSize += JSON.stringify(item).length;
             if (extraSize > MAX_EXTRA) throw fail((who) => `${who} sent more extra fields than Reins keeps.`);
             searchCalls.push(item);
+          } else if (item.type === 'image_generation_call') {
+            imageCalls.push(item); // whole, not counted in extraSize: it holds the picture as base64 (2 to 3 MB)
           } else if (item.type === 'message' && typeof item.phase === 'string' && item.phase !== '') setOwn(messageExtra, 'phase', item.phase);
           break;
         case 'response.completed':
@@ -225,9 +235,11 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
   }
   // No usage, or one without both counters, is not accounting: the cost is unknown, not 0. An explicit 0 is a count.
   const counted = usage !== undefined && given(usage.input_tokens) && given(usage.output_tokens);
-  const perCall = req.native ? nativeSearchOf(p)?.usdPerCall ?? 0 : 0;
-  yield { type: 'usage', usage: usageOf(usage), ...(counted ? {} : { unknown: true as const }), ...(searchCalls.length * perCall > 0 ? { extraUsd: searchCalls.length * perCall } : {}) };
-  yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}), ...(req.native && searchCalls.length ? { sources: searchCalls } : {}) };
+  const image = req.native === 'image';
+  const perCall = req.native ? (image ? nativeImageOf(p) : nativeSearchOf(p))?.usdPerCall ?? 0 : 0;
+  const native = image ? imageCalls : searchCalls;
+  yield { type: 'usage', usage: usageOf(usage), ...(counted ? {} : { unknown: true as const }), ...(native.length * perCall > 0 ? { extraUsd: native.length * perCall } : {}) };
+  yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}), ...(req.native && native.length ? { sources: native } : {}) };
 }
 
 const listRequest = (p: ProviderManifest) => ({ manifest: p, url: p.modelsUrl ?? `${p.baseUrl.replace(/\/+$/, '')}/models`, headers: { accept: 'application/json' } });

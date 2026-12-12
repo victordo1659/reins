@@ -139,7 +139,7 @@ export function summary(st: State, now: number): { need: number; running: number
       if (r.ts < midnight) continue;
       if (r.type === 'run_finished') t.doneToday++;
       else if (r.type === 'turn_ended' && typeof data(r).cost === 'number') t.spentToday += data(r).cost;
-      else if (r.type === 'bg_ended' && typeof data(r).cost === 'number') t.spentToday += data(r).cost;
+      else if ((r.type === 'bg_ended' || r.type === 'media_spent') && typeof data(r).cost === 'number') t.spentToday += data(r).cost;
       else if (r.type === 'auto_spent'&& typeof data(r).usd === 'number') t.spentToday += data(r).usd;
     }
   }

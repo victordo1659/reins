@@ -42,7 +42,7 @@
       ],
       "packages/server/src/server.ts": [
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
-        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown;"
+        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown;"
       ],
       "packages/server/src/session.ts": [
         "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {",
@@ -304,9 +304,6 @@
       "packages/server/src/mods/anthropic-messages/index.ts": [
         "yield { type: 'done', ...(stop ? { stop } : {}), ...(unknownBlocks.length ? { extra: { [UNKNOWN]: unknownBlocks } } : {}), ...(sources.length ? { sources } : {}) };"
       ],
-      "packages/server/src/mods/openai-responses/index.ts": [
-        "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}), ...(req.native && searchCalls.length ? { sources: searchCalls } : {}) };"
-      ],
       "packages/app/src/rows/goal_check.tsx": [
         "if (d.verdict === 'done') return 'Goal check: done.';"
       ],
@@ -314,6 +311,9 @@
         "export type Verdict = { verdict: 'done' | 'continue' | 'blocked'; missing: string };",
         "const VERDICTS = ['done', 'continue', 'blocked'];",
         "} else if (typeof j.done === 'boolean') return { verdict: j.done ? 'done' : 'continue', missing };"
+      ],
+      "packages/server/src/mods/openai-responses/index.ts": [
+        "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}), ...(req.native && native.length ? { sources: native } : {}) };"
       ]
     }
   },
@@ -381,6 +381,14 @@
       ],
       "packages/server/src/mcp/http.ts": [
         "stdin: { write: (s: string) => { void send(s.trim()); return true; }, end: kill, on: () => undefined },"
+      ],
+      "packages/app/src/Composer.tsx": [
+        "end: () => { clearInterval(tick.current); setRec(undefined); },"
+      ],
+      "packages/app/src/voice.ts": [
+        "let playing: { audio: { pause(): void }; end: () => void } | undefined;",
+        "export async function readAloud(sessionId: string, text: string, end: () => void, make: (src: string) => HTMLAudioElement = (src) => new Audio(src)): Promise<boolean> {",
+        "const me = { audio, end: done };"
       ]
     }
   },
@@ -555,7 +563,8 @@
       ],
       "packages/server/src/loop/types.ts": [
         "model: string;",
-        "export interface NativeSearch { tool: Record<string, unknown>; model?: string; usdPerCall?: number }"
+        "export interface NativeSearch { tool: Record<string, unknown>; model?: string; usdPerCall?: number }",
+        "export interface NativeImage { tool: Record<string, unknown>; model?: string; usdPerCall?: number }"
       ],
       "packages/server/src/loop/wire-util.ts": [
         "export function mergeBodies(base: Obj, p: ProviderManifest, model: string, effort: string | undefined): Obj {",
@@ -578,7 +587,7 @@
       "packages/server/src/mods/types.ts": [
         "model?: string;",
         "checkModel?(job: { provider?: string; model?: string; effort?: string }, needPrice: boolean): string | undefined;",
-        "ask(o: { prompt: string; model?: string; native?: 'search' }): Promise<{ text: string; costUsd?: number; model: string; raw?: unknown }>;"
+        "ask(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[] }): Promise<{ text: string; costUsd?: number; model: string; raw?: unknown }>;"
       ],
       "packages/server/src/parallel.ts": [
         "function modelWords(name: string, model: unknown, effort: unknown): string | undefined {",
@@ -656,12 +665,12 @@
         "const picked = fallback.pick({ provider: cur.provider, model: cur.modelId }, why, resetMs, !was, list, (p) => !providerRefusal(p));",
         "const fellFrom = was ?? { provider: row.engine, model: row.model ?? '', ...(row.effort ? { effort: row.effort } : {}) };",
         "tried.push(`${modelName({ provider: cur.provider, model: cur.modelId })} (${why})`);",
-        "async function askQuiet(o: { prompt: string; model?: string; native?: 'search'; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {",
         "const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want, ...(effort0 ? { reasoning: effort0 } : {}) }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}), ...(o.effort ? { effort: o.effort } : {}) };",
         "const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });",
         "const taskRole = (role: string | undefined) => { const r = roleRun(role ?? roleFor(roleList(), 'parallel')); return r ? { model: onRole(r), ...(r.effort ? { effort: r.effort } : {}) } : undefined; };",
         "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(x.role ? { role: x.role } : {}), ...(x.why ? { why: x.why } : {}), ...(x.model ? { model: x.model } : !taskRole(x.role) && own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(!x.model && taskRole(x.role) ? {} : own.effort ? { effort: own.effort } : {}) }));",
-        "...(t.model ? { model: t.model } : {}),"
+        "...(t.model ? { model: t.model } : {}),",
+        "async function askQuiet(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[]; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {"
       ],
       "packages/server/src/settings.ts": [
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
@@ -727,8 +736,11 @@
         "let got: { text: string; model: string };"
       ],
       "packages/server/src/mods/kinds.ts": [
-        "if (!isObj(n) || !isObj(n.tool)) bad('`nativeSearch` must be { \"tool\": the provider\\'s search tool object, \"model\" (optional), \"usdPerCall\" (optional) }.');",
-        "const named = Object.keys(n).find((k) => !['tool', 'model', 'usdPerCall'].includes(k));"
+        "const named = Object.keys(n).find((k) => !['tool', 'model', 'usdPerCall'].includes(k));",
+        "if (!isObj(n) || !isObj(n.tool)) bad(`\\`${field}\\` must be { \"tool\": the provider's ${noun} tool object, \"model\" (optional), \"usdPerCall\" (optional) }.`);",
+        "image: ['prompt', 'size', 'model', 'images'],",
+        "speech: ['text', 'textFile', 'voice', 'speed', 'percent', 'model', 'out'],",
+        "transcribe: ['file', 'input', 'lang', 'model', 'out'],"
       ],
       "packages/app/src/DraftPlaybook.tsx": [
         "type RoleStep = { role?: string; why?: string; model?: { model: string; label: string; inputPrice?: number } };"
@@ -767,6 +779,13 @@
         "export type RoleModel = { provider: string; model: string; effort?: string; label: string } | { words: string };",
         "map: RoleMap; chat: string; installed(provider: string): boolean; usable(provider: string): string | undefined; cooling(provider: string, model: string): boolean;",
         "return { provider: p.provider, model: p.model, ...(m.effort ? { effort: m.effort } : {}), label };"
+      ],
+      "packages/server/src/mods/media/index.ts": [
+        "const mod = ctx.loaded('provider').find((l) => l.id === row.provider)?.manifest as { nativeImage?: { model?: string }; small?: string } | undefined;",
+        "const r = await ctx.ask({ prompt: `Make one image. ${prompt} Size: ${size}.`, model: `${row.provider}:${model}`, native: 'image', ...(media.length ? { media } : {}) });"
+      ],
+      "packages/server/src/mods/media/run.ts": [
+        "prompt: job.prompt ?? '', text: job.text ?? '', size: valueOf(row, env, `size.${size}`) ?? size, model: valueOf(row, env, 'model') ?? '',"
       ]
     }
   },
@@ -782,9 +801,6 @@
       "packages/app/src/agents.ts": [
         "export function panelOf(s: Sess, now: number): AgentPanel {",
         "export function summary(st: State, now: number): { need: number; running: number; doneToday: number; spentToday: number } {"
-      ],
-      "packages/app/src/api.ts": [
-        "export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
       ],
       "packages/app/src/Chat.tsx": [
         "const thinking = useMemo(() => { const now = thinkingNow(sess.rows); return { heads: thinkingHeads(sess.rows), ...(busy && now ? { now: now.seq } : {}) }; }, [sess]);"
@@ -885,6 +901,13 @@
       ],
       "packages/server/src/fallback.ts": [
         "export function createFallback(o: { now?: () => number }): Fallback {"
+      ],
+      "packages/app/src/api.ts": [
+        "export const sendCard =(id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
+      ],
+      "packages/server/src/mods/media/index.ts": [
+        "export interface MediaDeps { get?: MediaGet; spawn?: typeof spawnHeld; which?: (program: string) => boolean; backoff?: Map<string, number>; now?: () => number }",
+        "...(deps.now ? { now: deps.now } : {}),"
       ]
     }
   },
@@ -1232,6 +1255,11 @@
       ],
       "packages/server/src/mods/computer/index.ts": [
         "run: exec,"
+      ],
+      "packages/server/src/mods/media/index.ts": [
+        "run: (input, ctx) => runMakeImage(input, ctx, api.env),",
+        "run: (input, ctx) => runSpeak(input, ctx, api.env),",
+        "run: (input, ctx) => runTranscribe(input, ctx, api.env),"
       ]
     }
   },
@@ -1299,9 +1327,6 @@
       "packages/app/src/AgentBoard.tsx": [
         "{r.actions.includes('halt') &&<button className=\"rlbtn stop\" aria-label=\"Stop\" title=\"Stop\" disabled={busy} onClick={onStop}><Icon name=\"stop\" /></button>}",
         "onStop={() => { setBusy(r.key); (r.bg ? stopBackground(r.bg) : sendCard(r.sessionId, 'stop')).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />"
-      ],
-      "packages/app/src/api.ts": [
-        "export const sendCard = (id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
       ],
       "packages/app/src/Composer.tsx": [
         "const card = (kind: 'now' | 'stop') => {",
@@ -1465,6 +1490,12 @@
       ],
       "packages/server/src/mods/types.ts": [
         "hold(name: string, words: string, stop: () => void): () => void;"
+      ],
+      "packages/app/src/api.ts": [
+        "export const sendCard =(id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
+      ],
+      "packages/app/src/voice.ts": [
+        "return { stop: () => r.stop() };"
       ]
     }
   },
