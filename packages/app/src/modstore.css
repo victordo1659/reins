@@ -31,7 +31,7 @@
 
 .mlist { overflow: auto; padding: 6px 8px; min-width: 0; }
 .mlist ul { list-style: none; margin: 0; padding: 0; }
-.mlist .sec { margin: 0; padding: 12px 10px 6px; font-size: 11px; font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .06em; }
+.mlist .sec { margin: 0; padding: 12px 10px 6px; font-size: 12px; font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .06em; }
 .mrow { display: flex; align-items: center; gap: 8px; padding-right: 10px; border-radius: var(--r2); }
 .mrow:hover { background: var(--hover); }
 .mrow.sel { background: var(--sel); }
@@ -39,7 +39,7 @@
 .mtext { min-width: 0; display: flex; flex-direction: column; }
 .mname { font-weight: 600; }
 .mdesc { color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mpill { white-space: nowrap; font-size: 11px; padding: 1px 7px; border-radius: 99px; border: .5px solid var(--line2); color: var(--t3); font-weight: 500; }
+.mpill { white-space: nowrap; font-size: 12px; padding: 1px 7px; border-radius: 99px; border: .5px solid var(--line2); color: var(--t3); font-weight: 500; }
 .mpill.ok { color: var(--run); border-color: color-mix(in srgb, var(--run) 40%, transparent); }
 .mpill.warn { color: var(--need); border-color: color-mix(in srgb, var(--need) 40%, transparent); }
 
@@ -55,9 +55,9 @@
 
 .mdetail { border-left: .5px solid var(--line); overflow: auto; padding: 18px; background: var(--side); min-width: 0; }
 .mdetail h3 { margin: 12px 0 2px; font-size: 16px; }
-.mdetail .meta { color: var(--t3); font-size: 12px; }
+.mdetail .meta { color: var(--t3); font-size: 13px; }
 .mdetail p { color: var(--t2); }
-.mdetail dl { display: grid; align-items: center; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 14px 0; font-size: 12px; }
+.mdetail dl { display: grid; align-items: center; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 14px 0; font-size: 13px; }
 .mdetail dt { color: var(--t3); }
 .mdetail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .mdetail .mproblems { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -66,4 +66,4 @@
 
 .mfoot { display: flex; gap: 8px; margin: 0; padding: 10px 16px; border-top: .5px solid var(--line); }
 .mdetail .mlines { grid-column: 1 / -1; }
-.mdetail .mline { display: block; font-size: 11px; color: var(--t2); }
+.mdetail .mline { display: block; font-size: 12px; color: var(--t2); }

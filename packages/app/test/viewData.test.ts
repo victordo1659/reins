@@ -8,7 +8,8 @@ import { fill } from '../src/template.js';
 
 const HEAD_FRESH: Record<string, unknown> = {
   phase: {}, say: {}, run: { attrs: { cmd: 'npm test' } }, gate: { cond: { t: 'approve' } }, repeat: { attrs: { max: '3' }, cond: { t: 'tests' } },
-  if: { cond: { t: 'approve' } }, verify: {}, model: {}, subagent: {}, end: {}, fork: {}, playbook: {},   // fork and playbook: pack blocks added in M3 (Tasks 9 and 10), not ones of HEAD's
+  if: { cond: { t: 'approve' } }, verify: {}, model: {}, subagent: {}, end: {}, fork: {}, playbook: {},
+  'job-rules': { attrs: { rules: 'rules.md', inputs: 'input.txt', preview: 'preview.txt', action: 'node run.mjs' } },   // a bundled block that is not in the default pack   // fork and playbook: pack blocks added in M3 (Tasks 9 and 10), not ones of HEAD's
 };
 
 describe('built-in fresh', () => {

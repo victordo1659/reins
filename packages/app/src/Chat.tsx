@@ -59,6 +59,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   const [restoring, setRestoring] = useState<{ point: string; to: 'before' | 'undo' }>();
   const [revise, setRevise] = useState<{ after: number }>(); // Revise was pressed: the box asks what should change until the next message
   const noMessage = !sess.rows.some((r) => r.type === 'message'); // no message yet: the start panel and the job placeholder show
+  const untouched = noMessage && !sess.rows.some((r) => r.type === 'run_started'); // nothing has happened yet: the start suggestions show
   const jobs = useMemo(() => jobsOf(sess.rows), [sess.rows]);
   const rows = useMemo(() => mergeOutput(sess.rows), [sess.rows]);
   const busy = sess.status === 'running' || sess.status === 'waiting';
@@ -198,7 +199,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
           {fresh && <button className="pill" onClick={() => { setStick(true); setFresh(false); log.current!.scrollTop = log.current!.scrollHeight; }}>Jump to live ↓</button>}
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
           {restoring && <div className="rp-dock"><RestorePreview key={`${restoring.point}:${restoring.to}`} sessionId={sess.id} point={restoring.point} to={restoring.to} onClose={() => setRestoring(undefined)} /></div>}
-          {noMessage && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
+          {untouched && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
           <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0} {...(goalOf(sess) ? { goal: goalOf(sess)! } : {})}
             {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
             {...(reviseOn ? { placeholder: 'What should change?' } : noMessage && !busy && !(run.live || run.open.length > 0) ? { placeholder: 'Describe the job, for example: the discount in cart.js is wrong, fix it so the tests pass.' } : {})}

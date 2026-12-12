@@ -38,7 +38,7 @@
         "{ label: 'Approve', primary: true, answer: 'approve' },"
       ],
       "packages/server/src/run-cli.ts": [
-        "if (o.yes && q.kind === 'gate') { say('  approved (--yes)'); return Promise.resolve('approve'); }"
+        "if (o.yes && q.kind === 'gate' && !q.human) { say('  approved (--yes)'); return Promise.resolve('approve'); }"
       ],
       "packages/server/src/server.ts": [
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
@@ -395,6 +395,9 @@
   "gate": {
     "reason": "the pause and question type `gate` core raises (PauseReason, Question.kind, awaiting(track,'gate')), the 'gate' palette colour and status rule key. A pause type, not a lookup of the gate block.",
     "files": {
+      "packages/server/src/mods/job-rules/index.ts": [
+        "vm.pause({ type: 'gate', stepId: i.step, bound: now.text, review: now.review.text, preview: now.preview });"
+      ],
       "packages/app/src/icons.tsx": [
         "const GLYPH: Record<ServedView['colour'], IconName> = { soft: 'msg', hard: 'term', gate: 'hand', loop: 'cycle', verify: 'tick', mem: 'disk', mine: 'reins', hand: 'halt' };"
       ],
@@ -420,7 +423,9 @@
         "t.policy = { ...t.policy, pendingGate: gate.stepId ?? 'gate' };",
         "gate.stepId ?? 'gate',",
         "const f = this.awaiting(track, 'gate');",
-        "const cr = t.changeRequest as { note?: unknown; gate?: unknown } | undefined;"
+        "const cr = t.changeRequest as { note?: unknown; gate?: unknown } | undefined;",
+        "if ((type === 'gate' || type === 'stop') && typeof o.review === 'string') out.review = o.review.slice(0, 8192);",
+        "if ((type === 'gate' || type === 'stop') && typeof preview?.file === 'string' && preview.file.length <= 200 && typeof preview.sha === 'string' && /^[a-f0-9]{64}$/.test(preview.sha)) out.preview = { file: preview.file, sha: preview.sha };"
       ],
       "packages/core/src/viewShape.ts": [
         "const COLOURS: Record<KindView['colour'], 1> = { soft: 1, hard: 1, gate: 1, loop: 1, verify: 1, hand: 1, mem: 1, mine: 1 };",
@@ -432,8 +437,8 @@
         "export function parseAnswer(kind: 'gate' | 'budget' | 'resume' | 'usd', a: string): Answer {",
         "if (kind === 'gate') {",
         "if (p.type === 'gate') {",
-        "const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...title });",
-        "const ans = parseAnswer('gate', a);"
+        "const ans = parseAnswer('gate', a);",
+        "const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...(p.bound !== undefined ? { detail: p.bound, long: true as const, human: true as const } : {}), ...review, ...title });"
       ],
       "packages/server/src/parallel.ts": [
         "for (const k of ['install', 'gate', 'gateRetry'] as const) if (o[k] !== undefined && !text(o[k])) return { error: `${k} must be a non-empty string.` };",
@@ -445,7 +450,7 @@
         "kind: 'gate',"
       ],
       "packages/server/src/run-cli.ts": [
-        "if (o.yes && q.kind === 'gate') { say('  approved (--yes)'); return Promise.resolve('approve'); }"
+        "if (o.yes && q.kind === 'gate' && !q.human) { say('  approved (--yes)'); return Promise.resolve('approve'); }"
       ],
       "packages/server/src/session.ts": [
         "const detaches = open.length > 0 && open.every((p) => ['gate', 'budget', 'resume', 'switch', 'usd'].includes(p.q.kind))",
@@ -542,7 +547,7 @@
         "return { session: await this.engine.open({ ...open, ...(reasoning ? { effort: reasoning } : {}), pendingCards: () => [] }), ...(o.model ? { model: o.model, label: o.model } : {}), cap: 'process' };",
         "...(step.attrs.model ? { model: step.attrs.model } : {}),",
         "...(usage ? { model: usage.model } : {}),",
-        "this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}) }, t);"
+        "this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}), ...(rules?.ids.length ? { rules: rules.ids.join(', '), ruleCount: rules.ids.length } : {}) }, t);"
       ],
       "packages/core/src/validate.ts": [
         "if (s.attrs.role !== undefined && s.attrs.model !== undefined && ownsKey(s, 'model')) diagnostics.push({ severity: 'warning', message: '`model:` wins over `role:`', pos: s.pos || { line: 1, col: 1 } });",
@@ -1093,10 +1098,25 @@
         "if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;",
         "function callSkill(args: unknown, by?: 'review'): string {",
         "log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });",
-        "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), ...(byRole ? { role: byRole } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {"
+        "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), ...(byRole ? { role: byRole } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {",
+        "log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);"
       ],
       "packages/server/src/settings.ts": [
         "review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },"
+      ],
+      "packages/core/src/run.ts": [
+        "review?: string;"
+      ],
+      "packages/server/src/drive.ts": [
+        "review?: string;",
+        "const review = p.review ? { review: p.review + (p.preview && io.reviewMedia && !preview ? '\\nPreview unavailable. Check the staged file before approving.' : ''), ...(preview ? { media: [preview] } : {}) } : {};"
+      ],
+      "packages/server/src/mods/job-rules/index.ts": [
+        "function revision(job: Job, cwd: string): { text: string; review: ReturnType<typeof ruleReview>; preview: { file: string; sha: string } } | { problem: string } {",
+        "return { text, review: ruleReview(job.rules, job.inputs, job.preview, (file) => data.get(file) ?? ''), preview: { file: job.preview, sha: preview! } };",
+        "const halt = (vm: VmCtx, step: string, text: string, review?: string, preview?: { file: string; sha: string }) => vm.pause({ type: 'stop', stepId: step, text, ...(review ? { review } : {}), ...(preview ? { preview } : {}) });",
+        "const refuse = (vm: VmCtx, step: string, why: string, review?: string, preview?: { file: string; sha: string }) => {",
+        "vm.pause({ type: 'gate', stepId: i.step, bound: now.text, review: now.review.text, preview: now.preview });"
       ]
     }
   },
@@ -1370,7 +1390,12 @@
         "if (!sub && result.isError && t.interruptCard?.kind !== 'stop' && this.guardUsd(t, result)) {",
         "if (card.kind === 'stop') {",
         "const written = this.status === 'paused' && this.pauseReason?.type === 'stop' && this.pauseReason.text === card.text;",
-        "if (!sub && result.isError && t.interruptCard?.kind !== 'stop') {"
+        "if (!sub && result.isError && t.interruptCard?.kind !== 'stop') {",
+        "if ((type === 'gate' || type === 'stop') && typeof o.review === 'string') out.review = o.review.slice(0, 8192);",
+        "if ((type === 'gate' || type === 'stop') && typeof preview?.file === 'string' && preview.file.length <= 200 && typeof preview.sha === 'string' && /^[a-f0-9]{64}$/.test(preview.sha)) out.preview = { file: preview.file, sha: preview.sha };"
+      ],
+      "packages/server/src/mods/job-rules/index.ts": [
+        "const halt = (vm: VmCtx, step: string, text: string, review?: string, preview?: { file: string; sha: string }) => vm.pause({ type: 'stop', stepId: step, text, ...(review ? { review } : {}), ...(preview ? { preview } : {}) });"
       ],
       "packages/server/src/drive.ts": [
         "| { t: 'stop' }",
@@ -1384,7 +1409,7 @@
         "if (p.type === 'agent-blocked' || p.type === 'stop') {",
         "io.say(p.type === 'stop' ? (p.stepId ? `⏸ ${p.stepId}: ${p.text}` : `⏹ stopped by a card: ${p.text}`) : `⏸ the agent is blocked: ${p.reason}`);",
         "else if (ans.t === 'stop') await run.stop();",
-        "const a = await io.ask({ id: questionId(), kind: 'resume', prompt: 'resume [note] / stop', ...title, ...(p.type === 'stop' && !p.stepId ? { human: true as const } : {}) });"
+        "const a = await io.ask({ id: questionId(), kind: 'resume', prompt: 'resume [note] / stop', ...title, ...review, ...(p.review || (p.type === 'stop' && !p.stepId) ? { human: true as const } : {}) });"
       ],
       "packages/server/src/loop/engine.ts": [
         "how: { repair?: boolean; again?: () => Promise<'ok' | 'cancelled' | { stop: string } | undefined> } = {},",

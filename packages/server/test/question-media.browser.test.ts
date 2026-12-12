@@ -43,9 +43,15 @@ describe.skipIf(skip)('the approval card with an image (W33 K1b)', () => {
     const up = await fetch(new URL('/api/media', srv.url), { method: 'POST', headers: { ...auth, 'x-name': 'shot.png' }, body: GREEN_PNG() });
     const media = await up.json() as { sha: string };
     expect(up.status).toBe(200);
-    store.appendLog(id, { type: 'question', data: { id: 'q1', kind: 'tool', prompt: '? Allow browser: open  [y / n <reason>]', detail: '{}', plain: 'Opens a page.', media: [media] } });
+    const note = await (await fetch(new URL('/api/media', srv.url), { method: 'POST', headers: { ...auth, 'x-name': 'notes.txt' }, body: 'line one of the notes\nline two' })).json() as { sha: string; mime: string };
+    expect(note.mime).toBe('text/plain');
+    const pdf = await (await fetch(new URL('/api/media', srv.url), { method: 'POST', headers: { ...auth, 'x-name': 'brief.pdf' }, body: '%PDF-1.4\n%%EOF\n' })).json() as { sha: string; mime: string };
+    expect(pdf.mime).toBe('application/pdf');
+    store.appendLog(id, { type: 'question', data: { id: 'q1', kind: 'tool', prompt: '? Allow browser: open  [y / n <reason>]', detail: '{}', plain: 'Opens a page.', media: [media, note, pdf] } });
 
     const page: Page = await (await browser.newContext({ viewport: { width: 900, height: 700 } })).newPage();
+    const refused: string[] = [];
+    page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) refused.push(m.text()); });
     await skipWelcome(page);
     page.setDefaultTimeout(W);
     await page.goto(srv.url);
@@ -57,6 +63,26 @@ describe.skipIf(skip)('the approval card with an image (W33 K1b)', () => {
     await img.waitFor();
     expect(await img.getAttribute('src')).toMatch(/^blob:/);
     expect(await img.evaluate((e) => (e as unknown as { naturalWidth: number }).naturalWidth)).toBeGreaterThan(0);
+    // Media opens big: a click shows it in a viewer that fills the window; Escape closes it.
+    await card.getByRole('button', { name: 'Open shot.png full size' }).click();
+    const viewer = page.getByRole('dialog', { name: 'shot.png' });
+    await viewer.waitFor();
+    const big = await viewer.locator('img').boundingBox();
+    expect(big!.width).toBeGreaterThan(600);
+    expect(await viewer.getByRole('button', { name: 'Fullscreen' }).count()).toBe(1);
+    await page.keyboard.press('Escape');
+    await viewer.waitFor({ state: 'hidden' });
+    // A text file opens as text in the same viewer, not as a download.
+    await card.getByRole('button', { name: 'Open notes.txt full size' }).click();
+    const text = page.getByRole('dialog', { name: 'notes.txt' });
+    await text.getByText('line two', { exact: false }).waitFor();
+    await page.keyboard.press('Escape');
+    // A PDF opens in the browser's own viewer inside the same window (the page policy lets a blob frame load).
+    await card.getByRole('button', { name: 'Open brief.pdf full size' }).click();
+    await page.getByRole('dialog', { name: 'brief.pdf' }).locator('iframe').waitFor();
+    await page.waitForTimeout(500);
+    expect(refused).toEqual([]);
+    await page.keyboard.press('Escape');
     await card.getByRole('button', { name: 'Allow', exact: true }).waitFor();
   }, T);
 });

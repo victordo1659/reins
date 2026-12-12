@@ -22,7 +22,7 @@ function Bead({ row, ctx }: { row: Knot['beads'][number]; ctx: BeadCtx }) {
   const [fresh] = useState(() => isFresh(ctx.sess, row.seq, ctx.seenSeq) && !ctx.animated.has(row.seq));
   useEffect(() => { ctx.animated.add(row.seq); }, [row.seq, ctx.animated]);
   const waiting = row.type === 'question' && ctx.sess.open.includes((row.data as { id: string }).id);
-  return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{waiting && <Horse state="wait" />}{renderRow(row, ctx)}</li>;
+  return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{waiting && <div className="row waitline"><Horse state="wait" /> Waiting for your answer</div>}{renderRow(row, ctx)}</li>;
 }
 export function Elapsed({ since }: { since: number }): ReactNode {
   const [now, setNow] = useState(Date.now);

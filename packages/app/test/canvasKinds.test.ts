@@ -113,7 +113,7 @@ describe('fresh', () => {
   });
   // the generic loops above (`fresh`, `line`, `card`, `fields only name keys the kind owns`, nodes-registry) iterate KINDS, so this kind is covered by them once the entry exists
   it('subagent: its fields are in tab order, and a title, a model and a slice print and read back', () => {
-    expect(KINDS.subagent.fields.map((f) => f.key)).toEqual(['title', 'prompt', 'mode', 'model', 'role', 'why', 'reasoning', 'usd', 'skills']);
+    expect(KINDS.subagent.fields.map((f) => f.key)).toEqual(['title', 'prompt', 'mode', 'model', 'role', 'why', 'reasoning', 'usd', 'skills', 'rules']);
     expect(KINDS.subagent.fields.find((f) => f.key === 'model')!.inherits).toBe(true);
     expect(KINDS.model.fields.find((f) => f.key === 'model')!.inherits).toBeUndefined();
     for (const k of ['subagent', 'model'] as const) {
@@ -131,7 +131,7 @@ describe('fresh', () => {
   });
 
   it('subagent: the panel labels, the Budget (USD) refusal words, the face line and the palette card are exactly the plan\'s', () => {
-    expect(KINDS.subagent.fields.map((f) => f.label)).toEqual(['Title', 'Prompt', 'Mode', 'Model', 'Role', 'Why this role', 'Reasoning', 'Budget (USD)', 'Skills']);
+    expect(KINDS.subagent.fields.map((f) => f.label)).toEqual(['Title', 'Prompt', 'Mode', 'Model', 'Role', 'Why this role', 'Reasoning', 'Budget (USD)', 'Skills', 'Job rules']);
     expect(KINDS.subagent.fields.find((f) => f.key === 'usd')!.error).toBe(BUDGET_ERRORS.usd);
     expect(KINDS.subagent.line).toEqual(['subagent', { field: 'title' }, 'on', { field: 'model' }, { field: 'reasoning' }, { field: 'mode' }, 'USD', { field: 'usd' }, { field: 'prompt' }]);
     expect(KINDS.subagent.card).toEqual({ label: 'subagent', section: 'Flow' });

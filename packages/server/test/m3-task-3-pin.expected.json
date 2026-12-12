@@ -1188,7 +1188,8 @@
   "subagent",
   "end",
   "fork",
-  "playbook"
+  "playbook",
+  "job-rules"
  ],
  "views": [
   {

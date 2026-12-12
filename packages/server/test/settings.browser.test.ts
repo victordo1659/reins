@@ -1,5 +1,5 @@
 // W9 V1: the Settings page in the built app against a real server, the real loader, the fake memory backend and a fake provider in a temp catalog.
-// The viewport is 900 x 700. The first case runs before any provider is added (the size checks need a fresh home). No network, no real key.
+// The viewport is 900 x 760 (the text grew 1 px in Dec 2026; 700 left Safety 13 px short). The first case runs before any provider is added (the size checks need a fresh home). No network, no real key.
 import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -60,7 +60,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       await fake.close();
       try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
     });
-    const page: Page = await (await browser.newContext({ viewport: { width: 900, height: 700 } })).newPage();
+    const page: Page = await (await browser.newContext({ viewport: { width: 900, height: 760 } })).newPage();
     await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];

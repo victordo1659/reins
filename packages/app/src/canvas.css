@@ -1,7 +1,7 @@
 /* A node of the canvas (NodeFace.tsx). Colours are tokens only (app.css); the keyframes and --spin are app.css's. */
 .cv-node { position: absolute; width: 252px; --sw: 252px; }
 .cv-face { position: relative; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 252px; height: 80px; padding: 0 14px; border-radius: 12px; cursor: default;
-  background: var(--raised); box-shadow: var(--hi), 0 0 0 1px var(--line2); color: var(--t1); font: 13px var(--font); }
+  background: var(--raised); box-shadow: var(--hi), 0 0 0 1px var(--line2); color: var(--t1); font: 14px var(--font); }
 .cv-face:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; }
 .cv-face.sx-sel { box-shadow: var(--hi), 0 0 0 2px var(--c, var(--t2)); }
 .cv-tile { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 11px; color: var(--c, var(--t2));
@@ -9,11 +9,11 @@
 .cv-tile .ico { width: 20px; height: 20px; }
 .cv-txt { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .cv-fam { font-weight: 600; color: var(--c, var(--t2)); }
-.cv-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; }
-.cv-sub { font-size: 11.5px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cv-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
+.cv-sub { font-size: 12.5px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-start { --c: var(--brand); }
 /* the model disc: a round tile under Start; the wires leave from its diamond (DISC in Wires.tsx is the place of that diamond) */
-.cv-disc { position: absolute; left: 50%; top: 150px; width: 120px; margin-left: -60px; padding-top: 64px; text-align: center; white-space: nowrap; font-size: 11px; line-height: 1.3; color: var(--t2); }
+.cv-disc { position: absolute; left: 50%; top: 150px; width: 120px; margin-left: -60px; padding-top: 64px; text-align: center; white-space: nowrap; font-size: 12px; line-height: 1.3; color: var(--t2); }
 .cv-disc::before { content: attr(data-l); position: absolute; top: 0; left: 50%; display: grid; place-items: center; box-sizing: border-box; width: 56px; height: 56px; margin-left: -28px; border-radius: 50%; font-size: 20px; font-weight: 700; color: var(--mine); background: var(--raised);
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--mine) 60%, var(--line2)); }
 .cv-disc::after { content: ''; position: absolute; top: -7px; left: 50%; box-sizing: border-box; width: 10px; height: 10px; margin-left: -5px; border-radius: 3px; transform: rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
@@ -22,7 +22,7 @@
 .cv-wire[data-wk='disc'].sx-on { opacity: 1; }
 .cv-face[data-never] { opacity: .55; }
 .cv-face[data-loose] { opacity: .55; }
-.cv-face .sx-st { position: absolute; right: 12px; top: 8px; display: flex; gap: 4px; font-size: 11px; }
+.cv-face .sx-st { position: absolute; right: 12px; top: 8px; display: flex; gap: 4px; font-size: 12px; }
 
 /* ports: 12 px dots on the edge, a + beside the ones that can start a branch */
 .cv-port { position: absolute; width: 12px; height: 12px; padding: 0; border: 0; border-radius: 50%; background: var(--raised); box-shadow: 0 0 0 1.5px var(--t3); cursor: crosshair; }

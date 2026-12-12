@@ -9,7 +9,7 @@
   "order": 120,
   "pack": "default",
   "tracks": true,
-  "provides": { "kinds": ["subagent"], "attrs": ["model", "role", "why", "reasoning", "usd", "mode", "skills"] },
+  "provides": { "kinds": ["subagent"], "attrs": ["model", "role", "why", "reasoning", "usd", "mode", "skills", "rules"] },
   "view": {
     "kind": "subagent",
     "node": { "family": "phase", "variant": "Another model" },
@@ -25,7 +25,8 @@
       { "key": "why", "label": "Why this role", "input": "text", "ph": "optional" },
       { "key": "reasoning", "label": "Reasoning", "input": "effort", "inherits": true },
       { "key": "usd", "label": "Budget (USD)", "input": "text", "error": "USD must be an amount above 0, like 2.50. Leave it empty for no USD limit.", "ph": "optional", "check": "usd" },
-      { "key": "skills", "label": "Skills", "input": "text", "ph": "skill names, separated by commas" }
+      { "key": "skills", "label": "Skills", "input": "text", "ph": "skill names, separated by commas" },
+      { "key": "rules", "label": "Job rules", "input": "text", "ph": "rule files (rules.json); rules whose appliesTo names this worker are sent" }
     ],
     "line": ["subagent", { "field": "title" }, "on", { "field": "model" }, { "field": "reasoning" }, { "field": "mode" }, "USD", { "field": "usd" }, { "field": "prompt" }],
     "cards": true,
@@ -34,7 +35,7 @@
     "coreRows": ["subagent_started", "subagent_result"],
     "rows": {
       "subagent_started": {
-        "text": "Subagent {title} {resumed?'resumed'|'started'} on {label|model|'the session model'}.",
+        "text": "Subagent {title} {resumed?'resumed'|'started'} on {label|model|'the session model'}.{ruleCount?' Rules sent ('}{rules}{ruleCount?')'}",
         "className": "sx-sub"
       },
       "subagent_result": {

@@ -27,7 +27,8 @@ describe('fields.ts', () => {
 const nodesDir = new URL('../../core/src/nodes/', import.meta.url);
 const viewFiles = () => readdirSync(nodesDir).filter((f) => f.endsWith('.view.ts'));
 // M3: a kind of the default pack has its view in its mod.json, not in a core file; every other kind keeps its <kind>.view.ts in core.
-const packKinds = new Set(packMods(PACK_DIR).flatMap((p) => (p.manifest as { provides?: { kinds?: string[] } }).provides?.kinds ?? []));
+// A bundled block outside the default pack (job-rules) also keeps its view in its mod.json.
+const packKinds = new Set([...packMods(PACK_DIR).flatMap((p) => (p.manifest as { provides?: { kinds?: string[] } }).provides?.kinds ?? []), 'job-rules']);
 const inCore = () => [...NODES.keys()].filter((k) => !packKinds.has(k));
 const css = () => ['app.css', 'menu.css'].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')).join('\n');
 

@@ -1,0 +1,37 @@
+{
+  "reins": 1,
+  "id": "job-rules",
+  "kind": "block",
+  "version": "1.0.0",
+  "label": "Job rules",
+  "description": "One preview you approve for an exact revision of the rules and inputs, then one protected action that starts only if nothing changed",
+  "main": "index.js",
+  "order": 200,
+  "provides": {
+    "kinds": ["job-rules"],
+    "ops": ["JOBRULES_ASK", "JOBRULES_RUN"],
+    "attrs": ["rules", "inputs", "preview", "check", "action"],
+    "events": ["jobrules_pinned", "jobrules_refused", "jobrules_started", "jobrules_finished"]
+  },
+  "view": {
+    "kind": "job-rules",
+    "order": 200,
+    "colour": "gate",
+    "fields": [
+      { "key": "rules", "label": "Rule files", "input": "mono" },
+      { "key": "inputs", "label": "Inputs", "input": "mono" },
+      { "key": "preview", "label": "Preview file", "input": "mono" },
+      { "key": "check", "label": "Check command", "input": "mono" },
+      { "key": "action", "label": "Protected action", "input": "mono" }
+    ],
+    "line": ["job rules", { "field": "action" }],
+    "card": { "label": "job rules", "section": "Flow" },
+    "fresh": { "attrs": { "rules": "rules.md", "inputs": "input.txt", "preview": "preview.txt", "action": "node run.mjs" } },
+    "hidden": ["jobrules_refused"],
+    "rows": {
+      "jobrules_pinned": { "text": "Rules & checks ready for review", "className": "sx-sub" },
+      "jobrules_started": { "text": "Started the approved action", "className": "sx-sub" },
+      "jobrules_finished": { "text": "The action ended (exit {exitCode})", "className": "sx-sub" }
+    }
+  }
+}
