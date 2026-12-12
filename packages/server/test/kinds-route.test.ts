@@ -49,9 +49,8 @@ describe('GET /api/kinds: the built-in views', () => {
     expect(r.json.kinds.map((k: { kind: string }) => k.kind)).toEqual(SERVED_ORDER);
     // M3 Task 3: say, phase and end are pack mods now; their views are the `view` of their mod.json.
     const pack = packMods(PACK_DIR).filter((p) => (p.manifest as unknown as { kind?: string }).kind === 'block').map((p) => (p.manifest as unknown as { view: { order: number } }).view);
-    const bundled = JSON.parse(fs.readFileSync(path.join(PACK_DIR, 'job-rules', 'mod.json'), 'utf8')).view as { order: number };
-    expect(r.json.kinds).toEqual(JSON.parse(JSON.stringify([...BUILTIN_VIEWS, ...pack, bundled].sort((a, b) => a.order - b.order))));
-    expect(BUILTIN_VIEWS.length + pack.length).toBe(12);   // each kind moved to the pack leaves core's list and joins the pack's: the sum stays
+    expect(r.json.kinds).toEqual(JSON.parse(JSON.stringify([...BUILTIN_VIEWS, ...pack].sort((a, b) => a.order - b.order))));
+    expect(BUILTIN_VIEWS.length + pack.length).toBe(13);   // each kind moved to the pack leaves core's list and joins the pack's: the sum stays
   });
 
   it('needs the token like every other route', async () => {
