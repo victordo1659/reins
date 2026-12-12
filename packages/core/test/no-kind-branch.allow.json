@@ -387,9 +387,6 @@
   "gate": {
     "reason": "the pause and question type `gate` core raises (PauseReason, Question.kind, awaiting(track,'gate')), the 'gate' palette colour and status rule key. A pause type, not a lookup of the gate block.",
     "files": {
-      "packages/server/src/mods/job-rules/index.ts": [
-        "vm.pause({ type: 'gate', stepId: i.step, bound: now.text, review: now.review.text, preview: now.preview });"
-      ],
       "packages/app/src/icons.tsx": [
         "const GLYPH: Record<ServedView['colour'], IconName> = { soft: 'msg', hard: 'term', gate: 'hand', loop: 'cycle', verify: 'tick', mem: 'disk', mine: 'reins', hand: 'halt' };"
       ],
@@ -1087,13 +1084,6 @@
       "packages/server/src/drive.ts": [
         "review?: string;",
         "const review = p.review ? { review: p.review + (p.preview && io.reviewMedia && !preview ? '\\nPreview unavailable. Check the staged file before approving.' : ''), ...(preview ? { media: [preview] } : {}) } : {};"
-      ],
-      "packages/server/src/mods/job-rules/index.ts": [
-        "function revision(job: Job, cwd: string): { text: string; review: ReturnType<typeof ruleReview>; preview: { file: string; sha: string } } | { problem: string } {",
-        "return { text, review: ruleReview(job.rules, job.inputs, job.preview, (file) => data.get(file) ?? ''), preview: { file: job.preview, sha: preview! } };",
-        "const halt = (vm: VmCtx, step: string, text: string, review?: string, preview?: { file: string; sha: string }) => vm.pause({ type: 'stop', stepId: step, text, ...(review ? { review } : {}), ...(preview ? { preview } : {}) });",
-        "const refuse = (vm: VmCtx, step: string, why: string, review?: string, preview?: { file: string; sha: string }) => {",
-        "vm.pause({ type: 'gate', stepId: i.step, bound: now.text, review: now.review.text, preview: now.preview });"
       ]
     }
   },
@@ -1368,9 +1358,6 @@
         "if (!sub && result.isError && t.interruptCard?.kind !== 'stop') {",
         "if ((type === 'gate' || type === 'stop') && typeof o.review === 'string') out.review = o.review.slice(0, 8192);",
         "if ((type === 'gate' || type === 'stop') && typeof preview?.file === 'string' && preview.file.length <= 200 && typeof preview.sha === 'string' && /^[a-f0-9]{64}$/.test(preview.sha)) out.preview = { file: preview.file, sha: preview.sha };"
-      ],
-      "packages/server/src/mods/job-rules/index.ts": [
-        "const halt = (vm: VmCtx, step: string, text: string, review?: string, preview?: { file: string; sha: string }) => vm.pause({ type: 'stop', stepId: step, text, ...(review ? { review } : {}), ...(preview ? { preview } : {}) });"
       ],
       "packages/server/src/drive.ts": [
         "| { t: 'stop' }",
