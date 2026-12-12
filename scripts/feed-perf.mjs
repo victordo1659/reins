@@ -89,7 +89,7 @@ for (const n of counts.length ? counts : [50, 200]) {
     const t1 = Date.now();
     for (const w of [1200, 1000, 1300, 900, 1440]) { await page.setViewportSize({ width: w, height: 900 }); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); }
     const resizeMs = (Date.now() - t1) / 5;
-  
+
     return { typeMsPerKey: +typeMs.toFixed(1), scrollMsPerFrame: +scrollMs.toFixed(1), resizeMsPerStep: +resizeMs.toFixed(0) };
   };
   const collapsed = await measure();

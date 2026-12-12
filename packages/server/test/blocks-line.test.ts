@@ -18,7 +18,7 @@ describe('the blocks of a chat', () => {
     const found = JSON.stringify(w.fake.requests[1]!.body.messages.at(-1));
     expect(found).toContain('block:phase: A titled turn');
     expect(found).toContain('block:fork:');
-    expect(found).toContain('block:repeat:');
+    expect(found).toMatch(/\d+ \w+ in all\./);   // the list is capped; the tail counts every bundled block
     expect(found).not.toContain('block:cond-');   // condition mods are not blocks
   }, 90_000);
 });

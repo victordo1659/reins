@@ -42,7 +42,7 @@
       ],
       "packages/server/src/server.ts": [
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
-        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown;"
+        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown;"
       ],
       "packages/server/src/session.ts": [
         "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {",
@@ -314,6 +314,14 @@
       ],
       "packages/server/src/mods/openai-responses/index.ts": [
         "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}), ...(req.native && native.length ? { sources: native } : {}) };"
+      ],
+      "packages/server/src/mods/discord/bridge.ts": [
+        "type State = { v: 2; thread: string; cwd: string; gone?: true; done: string[] };",
+        "return { v: 2, thread: s.thread, cwd: s.cwd, ...(s.gone ? { gone: true as const } : {}), done: [...s.done].sort(byId).slice(-KEEP) };",
+        "state = { v: 2, thread: cfg.thread, cwd: cfg.cwd, done: [] };"
+      ],
+      "packages/server/src/mods/discord/rest.ts": [
+        "const timers = new Set<{ t: ReturnType<typeof setTimeout>; done: () => void }>();"
       ]
     }
   },
@@ -660,7 +668,6 @@
         "log('settings', { model: to, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: '' } : {}), ...(fell !== undefined ? { fellFrom: fell } : {}) });",
         "function fellFromOf(): { provider: string; model: string; effort?: string } | undefined {",
         "if (d && 'fellFrom' in d) return (d.fellFrom as { provider: string; model: string; effort?: string } | null) ?? undefined;",
-        "res = await judgeGoal({ goal, reply, calls, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, judge: true, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });",
         "const modelName = (m: { provider: string; model: string }) => `${m.model || 'the default model'} (${m.provider})`;",
         "const onRole = (r: { provider: string; model: string }) => `${r.provider}:${r.model}`;",
         "const r = resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: cur.effort ?? undefined }, byRole ? { ...o, model: onRole(byRole), ...(o.reasoning === undefined && byRole.effort ? { reasoning: byRole.effort } : {}) } : o);",
@@ -675,7 +682,8 @@
         "const taskRole = (role: string | undefined) => { const r = roleRun(role ?? roleFor(roleList(), 'parallel')); return r ? { model: onRole(r), ...(r.effort ? { effort: r.effort } : {}) } : undefined; };",
         "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(x.role ? { role: x.role } : {}), ...(x.why ? { why: x.why } : {}), ...(x.model ? { model: x.model } : !taskRole(x.role) && own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(!x.model && taskRole(x.role) ? {} : own.effort ? { effort: own.effort } : {}) }));",
         "...(t.model ? { model: t.model } : {}),",
-        "async function askQuiet(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[]; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {"
+        "async function askQuiet(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[]; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {",
+        "res = await judgeGoal({ goal, reply, calls, facts, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, judge: true, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });"
       ],
       "packages/server/src/settings.ts": [
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
@@ -876,7 +884,8 @@
       ],
       "packages/server/src/server.ts": [
         "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
-        "now: o.schedulerClock?.now ?? Date.now,"
+        "now: o.schedulerClock?.now ?? Date.now,",
+        "now: Date.now,"
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",
@@ -964,8 +973,8 @@
         "export const openRunOn = <T extends { phase?: string; job?: { repo: string } }>(runs: T[], repo: string): T | undefined =>",
         "const stopped = () => { d.save({ phase: 'failed', job: { words: 'Stopped before the tasks started.' } }); };",
         "phase: (rid) => runById(rid)?.phase,",
-        "o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures } });",
-        "return ok({ phase: 'running' });"
+        "return ok({ phase: 'running' });",
+        "o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures, capped } });"
       ],
       "packages/server/src/store.ts": [
         "export type ParallelPatch = { phase?: ParallelPhase; tasks?: ParallelTask[]; job?: Partial<ParallelJob> };",
@@ -1205,7 +1214,8 @@
         "function planOf(run: ReturnType<Store['listParallel']>[number], t: { name: string; dir: string; model?: string; effort?: string }, text: string, planner: string | undefined): { sessionId: string } | { error: string } {",
         "const unstarted = (run: Run, t: Run['tasks'][number]): ParallelJobTask | undefined => {",
         "function stopRun(run: Run): { stopped: string[]; idle: string[] } {",
-        "async function rerunRoute(run: Run, body: unknown): Promise<Reply> {"
+        "async function rerunRoute(run: Run, body: unknown): Promise<Reply> {",
+        "const channelHost = (id: string, owned: Record<string, string>, run: { running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> }): ChannelHost => {"
       ],
       "packages/server/src/parallel-wave.ts": [
         "export function waitsOn(run: ParallelRow, name: string, endOf: (sessionId: string) => string | undefined): string[] {",
@@ -1218,7 +1228,9 @@
         "const sendDirection = (run: ParallelRow, t: ParallelJobTask, sid: string, text: string, d: RunDeps) => {",
         "const askOwner = (run: ParallelRow, t: ParallelJobTask, sid: string) => {",
         "const moveOf = (run: ParallelRow, d: RunDeps): { task: string; go(): Promise<void> } | undefined => {",
-        "const startPlanner = async (run: ParallelRow, t: ParallelJobTask, lim: { tries: number | null; redirects: number | null }, d: RunDeps) => {"
+        "const startPlanner = async (run: ParallelRow, t: ParallelJobTask, lim: { tries: number | null; redirects: number | null }, d: RunDeps) => {",
+        "gaveUp?(run: ParallelRow, task: string, note: string): void;",
+        "const note = capNote({ run: id, task: name, why, failure: j.failures?.[name] ?? '', rounds });"
       ],
       "packages/app/src/notify.ts": [
         "const failedOf = (run?: ParallelView) => new Set(run?.job?.notMerged.filter((n) => n.why.startsWith('failed')).map((n) => n.name));"
@@ -1280,6 +1292,9 @@
         "run: (input, ctx) => runMakeImage(input, ctx, api.env),",
         "run: (input, ctx) => runSpeak(input, ctx, api.env),",
         "run: (input, ctx) => runTranscribe(input, ctx, api.env),"
+      ],
+      "packages/server/src/parallel-fix.ts": [
+        "export function capNote(o: { run: string; task: string; why: string; failure: string; rounds: number }): string {"
       ]
     }
   },
@@ -1338,6 +1353,9 @@
       ],
       "packages/server/src/cli-terminal.ts": [
         "} else if (r.type === 'say' || r.type === 'note') {"
+      ],
+      "packages/server/src/server.ts": [
+        "say: (text) => {"
       ]
     }
   },
@@ -1450,7 +1468,9 @@
         "if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');",
         "if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);",
         "if (pm[2] === 'stop') return ok(stopRun(run));",
-        "stop: (id) => { sessions.get(id)?.card('', 'stop'); },"
+        "stop: (id) => { sessions.get(id)?.card('', 'stop'); },",
+        "stop: () => {",
+        "chatOf()!.card('', 'stop');"
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",
@@ -1521,6 +1541,9 @@
       ],
       "packages/app/src/voice.ts": [
         "return { stop: () => r.stop() };"
+      ],
+      "packages/server/src/mods/discord/bridge.ts": [
+        "if (text.trim() === 'stop') {                                                                // 8"
       ]
     }
   },
