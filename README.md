@@ -59,6 +59,8 @@ reins cron pause|resume|remove|run <id>
 
 `add` also takes `--playbook <id or file>` (instead of the prompt), `--model`, `--engine`, `--effort` and `--deliver`.
 
+Switching from Hermes: `reins import hermes --dry-run`, then without `--dry-run` (run it once).
+
 ## Web search and pages
 
 The agent has two tools in every new chat:
