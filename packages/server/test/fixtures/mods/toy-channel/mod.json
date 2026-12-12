@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "toy-channel",
+  "kind": "channel",
+  "version": "1.0.0",
+  "label": "Toy channel",
+  "description": "A channel that records what it sees, for tests.",
+  "main": "index.js",
+  "order": 100,
+  "keys": [{ "env": "X_TOKEN" }]
+}

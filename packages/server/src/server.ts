@@ -25,6 +25,7 @@ import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
 import type { LoadedMod, MemoryFactory, Mods, Protocol, ProtocolManifest, ProviderManifest, RegisteredTool, Runner, SendWithKey } from './mods/types.js';
 import { activeMemory, createMemory, memoryHost } from './memory.js';
+import { activeChannels, readOwned, writeOwned, type Channel, type ChannelHost } from './channel-host.js';
 import { activeScheduler, type Scheduler, type SchedulerHost } from './scheduler-host.js';
 import { pruneOutput } from './mods/scheduler/run.js';
 import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath } from './memory-files.js';
@@ -476,7 +477,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   void syncMcp();
   // A reload (an Add, a Remove, a switch, a trust) can change the set: stop what is gone or changed. The old method comes back at close.
   const reloadMods = mods.reload;
-  if (reloadMods) mods.reload = async () => { const problems = await reloadMods.call(mods); await syncMcp(); return problems; };
+  if (reloadMods) mods.reload = async () => { const problems = await reloadMods.call(mods); await syncMcp(); await dropChannels(); return problems; };
   // The folders a chat opened a server in: released when no open chat is left in one (as memory stops what no open chat uses).
   const mcpFolders = new Set<string>();
   const mcp: NonNullable<SessionDeps['mcp']> = {
@@ -1342,7 +1343,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     else if (req.method === 'POST' && id !== undefined && action === 'trust') reply = (await given((b) => trustMod(env, id, b))) as Reply;
     else if (req.method === 'POST' && id !== undefined && action === 'reinstall') reply = await reinstallMod(env, id);
     else if (req.method === 'PUT' && id !== undefined && action === 'key') reply = (await given((b) => putKey(env, id, b))) as Reply;
-    else if (req.method === 'DELETE' && id !== undefined && action === 'key') reply = await deleteKey(env, id);
+    else if (req.method === 'DELETE' && id !== undefined && action === 'key') {
+      reply = await deleteKey(env, id);
+      if (reply.status === 200) await stopChannel(id); // a channel without its key stops at once; a new key applies at the next start
+    }
     else if (req.method === 'POST' && id !== undefined && action === 'login') reply = (await given((b) => (b.code === undefined ? loginStart(env, id) : loginFinish(env, id, b)))) as Reply;
     else if (req.method === 'POST' && id !== undefined && action === 'consent') reply = (await given((b) => setConsent(env, id, b))) as Reply;
     else if (req.method === 'DELETE' && id !== undefined && action === 'consent') reply = await revokeConsent(env, id);
@@ -2055,6 +2059,88 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     note: (id, text) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type: 'note', data: { text: redact(text) } })); },
   };
 
+  // W36: a channel mod's host. Each channel owns at most one chat, made by `openChat` and kept in channel-chats.json; no member takes a chat id or answers a card.
+  const channels = new Map<string, { channel?: Channel; running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> }>();
+  const channelHost = (id: string, owned: Record<string, string>, run: { running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> }): ChannelHost => {
+    const chatOf = () => (owned[id] ? sessions.get(owned[id]) : undefined);
+    const off = { error: 'This channel is stopped.' };
+    return {
+      dir: o.dir,
+      now: Date.now,
+      key: (name) => readSecrets(o.dir).get(`${id}:${name}`),
+      redact,
+      chat: () => {
+        if (!owned[id]) return undefined;
+        const s = sessions.get(owned[id]);
+        return s ? { cwd: s.info().cwd, status: s.status() } : { gone: true };
+      },
+      openChat: (cwd, title) => {
+        if (!run.running) return off;
+        if (chatOf()) return { error: 'This channel already has a chat.' };
+        const made = create({ cwd, title, sameAsLast: true });
+        if (made.status !== 200) return { error: (made.body as { error?: string }).error ?? 'Reins could not start a chat here.' };
+        owned[id] = (made.body as { id: string }).id;
+        try {
+          writeOwned(o.dir, owned);
+        } catch {
+          delete owned[id];
+          return { error: 'Reins could not save the chat for this channel.' };
+        }
+        return { ok: true };
+      },
+      say: (text) => {
+        const s = chatOf();
+        if (!run.running) return off;
+        if (!s) return { error: 'There is no chat.' };
+        const st = s.status();
+        if (st !== 'idle' && st !== 'closed') return { busy: true };
+        let turn: number | undefined; // the user `message` row the session logs inside this call
+        const watch = (row: LogRow) => { if (turn === undefined && row.sessionId === s.id && row.type === 'message' && (row.data as { role?: unknown } | null)?.role === 'user') turn = row.seq; };
+        subs.add(watch);
+        let sent: ReturnType<typeof s.message>;
+        try { sent = s.message(text); } finally { subs.delete(watch); }
+        if (!sent.ok) return { error: sent.error };
+        return turn === undefined ? { error: 'The message was not logged.' } : { turn };
+      },
+      stop: () => {
+        const st = chatOf()?.status();
+        if (!run.running) return off;
+        if (st === 'waiting') return { error: 'The chat is waiting for an answer.' };
+        if (st !== 'running') return { error: 'Nothing is running.' };
+        chatOf()!.card('', 'stop');
+        return { ok: true };
+      },
+      note: (text) => { const cid = owned[id]; if ((run.running || run.stopping) && cid && sessions.has(cid)) deps.onRow?.(o.store.appendLog(cid, { type: 'note', data: { text: redact(text) } })); },
+      onRow: (fn) => {
+        const f = (row: LogRow) => {
+          if (!run.running || row.sessionId !== owned[id]) return;
+          try { fn(row); } catch { /* a throw costs only the mod, never the chat's turn */ }
+        };
+        run.subs.add(f);
+        subs.add(f);
+        return () => { run.subs.delete(f); subs.delete(f); };
+      },
+    };
+  };
+  /** Stops a running channel at once; `stop()` is waited for at most 2 s. Nothing it still holds sees a row after this. */
+  const stopChannel = async (id: string) => {
+    const run = channels.get(id);
+    if (!run?.running) return;
+    run.running = false;
+    run.stopping = true;   // its own stop() may still leave one note (dropped sends); nothing else
+    for (const f of run.subs) subs.delete(f);
+    run.subs.clear();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([Promise.resolve().then(() => run.channel?.stop()).catch(() => undefined), new Promise<void>((r) => { timer = setTimeout(r, 2000); })]);
+    } finally { clearTimeout(timer); run.stopping = false; }
+  };
+  /** After a reload: stop each running channel whose mod is no longer in force. */
+  const dropChannels = async () => {
+    const live = new Set(activeChannels(mods).map((c) => c.id));
+    await Promise.all([...channels.keys()].filter((id) => !live.has(id)).map(stopChannel));
+  };
+
   // Before listen: with a fixed --port the second instance would die on EADDRINUSE instead of naming the first.
   const already = o.lockFile ? runningLock(o.lockFile) : undefined;
   if (already) throw Object.assign(new Error(`Reins is already serving on port ${already.port}.`), { running: already });
@@ -2089,6 +2175,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     clearInterval(pruneTimer);
     clearTimeout(bootPrune);
     scheduler?.stop();
+    await Promise.all([...channels.keys()].map(stopChannel));
     subs.clear();
     closingNow = true;   // before `stopAll`: an item stopped here wakes nobody
     background.stopAll('Reins closed');
@@ -2133,6 +2220,26 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   if ('factory' in sched) {
     scheduler = sched.factory(schedulerHost);
     scheduler.start();
+  }
+  // W36: each active channel mod starts after the scheduler. A damaged channel-chats.json starts none; a factory or `start` that throws costs only that channel.
+  try {
+    const owned = readOwned(o.dir);
+    for (const c of activeChannels(mods)) {
+      const run: { channel?: Channel; running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> } = { running: false, subs: new Set() };
+      try {
+        run.channel = c.factory(channelHost(c.id, owned, run));
+        channels.set(c.id, run);
+        run.running = true;
+        run.channel.start();
+      } catch {
+        run.running = false;
+        for (const f of run.subs) subs.delete(f);
+        run.subs.clear();
+        mods.problems.push(`The chat channel \`${c.id}\` could not start.`);
+      }
+    }
+  } catch (e) {
+    mods.problems.push(`${(e as Error).message} No chat channel started. Fix or remove the file, then restart.`);
   }
   const active = (): Active => ({
     busy: [

@@ -996,9 +996,9 @@ function keyed(env: ModEnv, id: string): { auth: { style: string; keyEnv: string
   if (!auth || (auth.style !== 'bearer' && auth.style !== 'header')) return fail(409, `${id$(id)} does not use a key.`);
   return { auth: { style: auth.style, keyEnv: Array.isArray(auth.keyEnv) ? auth.keyEnv.filter((n): n is string => typeof n === 'string') : [] } };
 }
-/** The key variable names of the search or media row `id` (on or off), or undefined when it is not one. */
+/** The key variable names of the search, media or channel row `id` (on or off), or undefined when it is not one. */
 function rowKeys(env: ModEnv, id: string): string[] | undefined {
-  const mod = env.mods.mods.find((m) => m.id === id && (m.kind === 'search' || m.kind === 'media'));
+  const mod = env.mods.mods.find((m) => m.id === id && (m.kind === 'search' || m.kind === 'media' || m.kind === 'channel'));
   if (!mod) return undefined;
   const keys = isObj(mod.manifest) && Array.isArray(mod.manifest.keys) ? mod.manifest.keys : [];
   return keys.flatMap((k) => (isObj(k) && typeof k.env === 'string' ? [k.env] : []));

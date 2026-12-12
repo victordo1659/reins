@@ -1,6 +1,7 @@
 import type { Accepts, AgentToolSpec, CardType, CondType, Decision, EngineEvent, Media, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
 import type { ModelRequest, WireEvent } from '../loop/types.js';
 import type { KeyStatus } from '../secrets.js';
+import type { LogRow } from '../store.js';
 import type { Registry } from './registry.js';
 
 export type ModSource = 'bundled' | 'user';
@@ -340,6 +341,34 @@ export interface Scheduler {
 }
 export type SchedulerFactory = (host: SchedulerHost) => Scheduler;
 
+/** What the server gives a channel mod: one chat of its own (made by `openChat`), never a chat id and never a card answer (W36 D1). */
+export interface ChannelHost {
+  /** The Reins home (`<REINS_HOME>/.reins`). */
+  dir: string;
+  now(): number;
+  /** A key of this mod from the key store (`<mod id>:<name>`), never an env var. */
+  key(name: string): string | undefined;
+  redact(s: string): string;
+  /** The owned chat: undefined (none made), `{ gone: true }` (made, no longer in the server), or its folder and status. */
+  chat(): { gone: true } | { cwd: string; status: 'idle' | 'running' | 'waiting' | 'closed' } | undefined;
+  /** Makes the owned chat in `cwd`. No auto-approve, no pin. Refused while the owned chat exists. */
+  openChat(cwd: string, title: string): { ok: true } | { error: string };
+  /** Sends plain text to the owned chat when it is idle or closed: the seq of the user `message` row it logged. Never a slash command. */
+  say(text: string): { turn: number } | { busy: true } | { error: string };
+  /** Stops the running turn of the owned chat. Refused while it waits for an answer. */
+  stop(): { ok: true } | { error: string };
+  /** A redacted note in the owned chat. */
+  note(text: string): void;
+  /** Calls `fn` with each row of the owned chat; a throw is dropped. Returns the remover. */
+  onRow(fn: (row: LogRow) => void): () => void;
+}
+/** What a channel factory returns. `stop` is waited for at most 2 s. */
+export interface Channel {
+  start(): void;
+  stop(): Promise<void>;
+}
+export type ChannelFactory = (host: ChannelHost) => Channel;
+
 /**
  * What a code mod's default export (`activate(api)`) is given. It is built for one mod and limited to that mod's `provides`; every function
  * member throws once `activate` has settled. `core` is the curated helpers a block's own code needs later, so it stays callable.
@@ -363,6 +392,8 @@ export interface ModApi {
   registerDelivery(f: DeliveryFn): () => void;
   /** Scheduler mods: the factory the server calls once. Kept under the mod's id. */
   registerScheduler(f: SchedulerFactory): () => void;
+  /** Channel mods: the factory the server calls once. Kept under the mod's id. */
+  registerChannel(f: ChannelFactory): () => void;
   /** Exactly these three, frozen. It grows only by a reviewed edit; never `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. */
   core: { checkMode: typeof checkMode; checkSkills: typeof checkSkills; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
 }

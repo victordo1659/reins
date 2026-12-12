@@ -8,7 +8,7 @@ import type { NodeType } from '@reins/core';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, runsOf, show } from './kinds.js';
 import { Registry } from './registry.js';
 import { retiredKinds } from './retired.js';
-import type { Carried, DeliveryFn, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredTool, Runner, SchedulerFactory, ToolDef } from './types.js';
+import type { Carried, ChannelFactory, DeliveryFn, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredTool, Runner, SchedulerFactory, ToolDef } from './types.js';
 
 for (const [k, w] of Object.entries(retiredKinds)) RETIRED_KINDS.set(k, w);
 
@@ -509,6 +509,11 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
       if (kindId !== 'scheduler') throw new Error(`\`registerScheduler\` is for scheduler mods; this is a ${kindId} mod.`);
       if (typeof f !== 'function') throw new Error('registerScheduler needs a function.');
       return registry.register('scheduler-impl', String(raw.id), f);
+    }),
+    registerChannel: live((f: ChannelFactory) => {
+      if (kindId !== 'channel') throw new Error(`\`registerChannel\` is for channel mods; this is a ${kindId} mod.`);
+      if (typeof f !== 'function') throw new Error('registerChannel needs a function.');
+      return registry.register('channel-impl', String(raw.id), f);
     }),
     // A tool name need not be the mod's id (one mod may bring several), so the own-name rule of `mayShadow` is the mod's `provides.tools` here.
     registerTool: live((t: ToolDef) => {

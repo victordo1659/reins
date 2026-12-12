@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "discord-loopback",
+  "kind": "channel",
+  "version": "1.0.0",
+  "label": "Discord loopback",
+  "description": "The Discord bridge pointed at a fake Discord on 127.0.0.1, for tests.",
+  "main": "index.js",
+  "order": 100,
+  "keys": [{ "env": "DISCORD_BOT_TOKEN" }]
+}
