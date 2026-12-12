@@ -28,6 +28,9 @@ export const SNIFF: Array<{ mime: string; kind: MediaKind; magic: Array<[number,
   { mime: 'audio/ogg', kind: 'audio', magic: [[0, codes('OggS')]] },
   { mime: 'audio/flac', kind: 'audio', magic: [[0, codes('fLaC')]] },
   { mime: 'audio/mp4', kind: 'audio', magic: [[4, codes('ftyp')], [8, codes('M4A ')]] },
+  // ponytail: video webm and mkv share this head and will show as a player; add a video kind when a user asks.
+  { mime: 'audio/webm', kind: 'audio', magic: [[0, [0x1a, 0x45, 0xdf, 0xa3]]] },
+  ...['isom', 'iso2', 'mp41', 'mp42', 'avc1'].map((brand) => ({ mime: 'video/mp4', kind: 'file' as const, magic: [[4, codes('ftyp')], [8, codes(brand)]] as Array<[number, number[]]> })),
 ];
 
 /** The kind a mime has, or undefined for a mime Reins never makes. The plain text and unknown-binary mimes are files. */

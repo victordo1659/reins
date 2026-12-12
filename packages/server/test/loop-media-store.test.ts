@@ -69,7 +69,7 @@ describe('the conversation file keeps media refs', () => {
     ['a sha that breaks the rule', { ...png, sha: '../../etc/passwd' }],
     ['an upper case sha', { ...png, sha: 'A'.repeat(64) }],
     ['a mime that disagrees with its kind', { ...png, kind: 'audio' }],
-    ['a mime Reins never makes', { ...png, mime: 'video/mp4', kind: 'file' }],
+    ['a mime Reins never makes', { ...png, mime: 'video/x-msvideo', kind: 'file' }],
     ['a size that is not a number', { ...png, size: '9' }],
     ['a negative token count', { ...png, tokens: -1 }],
   ])('a media block with %s is a damaged line', (_why, bad) => {

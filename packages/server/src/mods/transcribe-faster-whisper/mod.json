@@ -1,0 +1,16 @@
+{
+  "reins": 1,
+  "id": "transcribe-faster-whisper",
+  "kind": "media",
+  "version": "1.0.0",
+  "label": "Local Whisper (faster-whisper)",
+  "description": "Turns speech into text on this computer with Python's faster-whisper. Nothing leaves it, free. The first use downloads the model. The model loads on each call, so it is slower than a kept model. Needs python with faster-whisper. Checked 2026-12.",
+  "does": "transcribe",
+  "order": 10,
+  "format": "command",
+  "program": "python",
+  "args": ["-I", "-c", "import sys;sys.stdout.reconfigure(encoding='utf-8');from faster_whisper import WhisperModel;a=sys.argv;m=WhisperModel(a[2],device='cpu',compute_type='int8');s,_=m.transcribe(a[1],language=(a[3] if len(a)>3 and a[3] else None));print(' '.join(x.text.strip() for x in s))", "{input}", "{model}", "{lang}"],
+  "srt": ["-I", "-c", "import sys;sys.stdout.reconfigure(encoding='utf-8');from faster_whisper import WhisperModel;a=sys.argv;m=WhisperModel(a[2],device='cpu',compute_type='int8');s,_=m.transcribe(a[1],language=(a[3] if len(a)>3 and a[3] else None));t=lambda x:'%02d:%02d:%02d,%03d'%(x//3600,x//60%60,x%60,int(x%1*1000));print('\\n\\n'.join('%d\\n%s --> %s\\n%s'%(i,t(x.start),t(x.end),x.text.strip()) for i,x in enumerate(s,1)))", "{input}", "{model}", "{lang}"],
+  "output": "stdout",
+  "defaults": { "model": "base" }
+}

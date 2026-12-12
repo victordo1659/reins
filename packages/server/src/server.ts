@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { parseWorkflow, printWorkflow, type EngineProbe, type Media, type Workflow } from '@reins/core';
+import { parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
@@ -25,6 +25,7 @@ import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
 import type { LoadedMod, MemoryFactory, Mods, Protocol, ProtocolManifest, ProviderManifest, RegisteredTool, Runner, SendWithKey } from './mods/types.js';
 import { activeMemory, createMemory, memoryHost } from './memory.js';
+import { activeChannels, readOwned, writeOwned, type Channel, type ChannelHost } from './channel-host.js';
 import { activeScheduler, type Scheduler, type SchedulerHost } from './scheduler-host.js';
 import { pruneOutput } from './mods/scheduler/run.js';
 import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath } from './memory-files.js';
@@ -127,7 +128,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'roles.map'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -149,7 +150,7 @@ type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -175,7 +176,20 @@ interface Ctx {
   templateText: (id: string) => ReturnType<typeof templateText>;
   /** The ref of a stored file a client named; undefined when there is no such file. */
   mediaRef: (sha: string, name: string) => Promise<Media | undefined>;
+  /** Ends when the request closes before its answer, so a hung tool call stops with the page. */
+  signal: AbortSignal;
 }
+/** The app's own clicks (Read aloud, voice input): the media tool by name, no card, no turn. A words-only answer is a failure. */
+async function mediaTool(s: Session, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ r: Awaited<ReturnType<Session['runTool']>> } | { fail: Reply }> {
+  try {
+    return { r: await s.runTool(name, input, signal) };
+  } catch (e) {
+    const words = e instanceof Error ? e.message : 'The tool failed.';
+    return { fail: fail(/^No \S+ tool is installed\.$/.test(words) ? 409 : 500, words) };
+  }
+}
+/** The transcribe tool answers "Transcribed with <row>. <notes>", a blank line, then the text (the notes are one line: the runner collapses spaces). Voice input wants the text only; a plain answer is kept whole. */
+const plainTranscript = (s: string): string => /^Transcribed with [^\r\n]*\r?\n\r?\n/.exec(s) ? s.replace(/^[^\r\n]*\r?\n\r?\n/, '') : s;
 const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise<Reply>> = {
   // A `/` message is read here, once (W23 3.2): the app and the CLI post the text as typed.
   message: async (s, b, ctx) => {
@@ -222,6 +236,20 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
       if (unknown !== undefined) return fail(400, `There is no skill "${unknown.slice(0, 64)}".`);
     }
     return fromAck(s.message(text, tags, undefined, skills, media));
+  },
+  speak: async (s, b, { signal }) => {
+    if (!str(b.text) || !b.text.trim()) return fail(400, 'text must be a non-empty string.');
+    if (b.lang !== undefined && !str(b.lang)) return fail(400, 'lang must be a string.');
+    const got = await mediaTool(s, 'speak', { text: b.text, ...(b.lang !== undefined ? { lang: b.lang } : {}) }, signal);
+    if ('fail' in got) return got.fail;
+    const media = typeof got.r === 'object' ? got.r.media[0] : undefined;
+    return media ? ok({ media }) : fail(502, typeof got.r === 'string' ? got.r : 'The tool made no sound.');
+  },
+  transcribe: async (s, b, { signal }) => {
+    if (!str(b.media) || !SHA_RULE.test(b.media)) return fail(400, 'media must be a media id.');
+    const got = await mediaTool(s, 'transcribe', { media: b.media }, signal);
+    if ('fail' in got) return got.fail;
+    return ok({ text: plainTranscript(typeof got.r === 'string' ? got.r : got.r.text) });
   },
   template: (s, b, { templateText: textOf }) => {
     const { template, task } = b;
@@ -318,7 +346,7 @@ const TYPES: Record<string, string> = {
 };
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   'Referrer-Policy': 'no-referrer',
 };
 
@@ -449,7 +477,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   void syncMcp();
   // A reload (an Add, a Remove, a switch, a trust) can change the set: stop what is gone or changed. The old method comes back at close.
   const reloadMods = mods.reload;
-  if (reloadMods) mods.reload = async () => { const problems = await reloadMods.call(mods); await syncMcp(); return problems; };
+  if (reloadMods) mods.reload = async () => { const problems = await reloadMods.call(mods); await syncMcp(); await dropChannels(); return problems; };
   // The folders a chat opened a server in: released when no open chat is left in one (as memory stops what no open chat uses).
   const mcpFolders = new Set<string>();
   const mcp: NonNullable<SessionDeps['mcp']> = {
@@ -540,6 +568,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const fix: FixDeps = {
     limits: () => ({ fixTries: readSetting(o.store, 'jobs.fixTries'), redirects: readSetting(o.store, 'jobs.redirects') }),
     stall: () => readSetting(o.store, 'jobs.stall'),
+    rounds: () => readSetting(o.store, 'parallel.fixRounds'),
+    gaveUp: (run, _task, note) => {
+      const owner = run.job?.owner;
+      if (!owner || closingNow || !sessions.has(owner)) return;
+      pendingCaps.set(owner, [...(pendingCaps.get(owner) ?? []), note]);
+      flushCaps(owner);
+    },
     auto: (run) => run.approve === 'fence' || readSetting(o.store, 'autoApprove'),
     capWords: (sessionId) => capWords(o.store, sessionId),
     redact: (s) => (o.redactor ? o.redactor.redact(s) : s),
@@ -579,6 +614,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const ack = s.message(redact(wakeText(list, (i) => background.tail(i.id, 2000), (i) => { try { return fs.readFileSync(i.log, 'utf8'); } catch { return ''; } })), [], 'reins');
     if (!ack.ok) chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended, but the chat could not take the message: ${ack.error}` });
   };
+  /** The notes of copies the fix loop gave up on, per owner chat. Sent as one message when the chat is idle, like a background wake. */
+  const pendingCaps = new Map<string, string[]>();
+  const flushCaps = (id: string) => {
+    const list = pendingCaps.get(id);
+    if (!list?.length || closingNow) return;
+    const s = sessions.get(id);
+    if (!s || s.status() === 'closed') { pendingCaps.delete(id); return; }
+    if (s.status() !== 'idle' || s.open().length) return;
+    pendingCaps.delete(id);
+    const ack = s.message(redact(list.join('\n\n')), [], 'reins');
+    if (!ack.ok) chatRow(id, 'note', { text: `A parallel copy needs a decision, but the chat could not take the message: ${ack.error}` });
+  };
   const background = createBackground({
     log: chatRow,
     onEnd: (item) => {
@@ -590,7 +637,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     },
     maxMinutes: () => readSetting(o.store, 'bg.maxMinutes') as number,
   });
-  const deps: SessionDeps = { holds, background, onIdle: flushWakes, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { holds, background, onIdle: (id) => { flushWakes(id); flushCaps(id); }, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
   deps.mcp = mcp;
   deps.hooks = hookList;
@@ -649,7 +696,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   deps.agentTools = {
     repoOf: async (cwd) => { const r = await repoFor(cwd); return 'repo' in r ? r.repo : undefined; },
     preview: (cwd, spec) => previewRun({ cwd, spec }),
-    start: (cwd, spec) => startRun({ cwd, spec }),
+    start: (cwd, spec, owner) => startRun({ cwd, spec, ...(owner ? { owner } : {}) }),
     stopRun: (rid) => { const r = runById(rid); if (r) stopRun(r); },
     openRunOn: (repo) => openRunOn(o.store.listParallel(), repo)?.id,
     phase: (rid) => runById(rid)?.phase,
@@ -1040,7 +1087,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       o.store.createParallel({
         id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',
         job: {
-          repo, branch: head.branch, head: head.head, folder,
+          repo, branch: head.branch, head: head.head, folder, ...(str(b.owner) && sessions.has(b.owner) ? { owner: b.owner } : {}),
           ...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.gateWeight ? { gateWeight: spec.gateWeight } : {}), ...(spec.reports ? { reports: spec.reports } : {}),
           ...(spec.plannerModel ? { plannerModel: spec.plannerModel } : {}), ...(spec.plannerEffort ? { plannerEffort: spec.plannerEffort } : {}), ...(spec.runner ? { runner: spec.runner } : {}), ...(spec.expectFail ? { expectFail: spec.expectFail } : {}),
           tasks: [], words: '', merged: [], notMerged: [], gateResult: 'not run',
@@ -1141,6 +1188,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const job = run.job;
     if (!job?.runBranch) return fail(409, 'Only runs started with Run tasks at once can re-run one task.');
     const key = (body as { task?: unknown } | undefined)?.task;
+    const hint = (body as { hint?: unknown } | undefined)?.hint;
+    if (hint !== undefined && (typeof hint !== 'string' || hint.length > 4000)) return fail(400, 'hint must be text of at most 4000 characters.');
+    if (typeof hint === 'string' && o.redactor?.has(hint)) return fail(400, KEY_IN_IDENTITY);
     const t = typeof key === 'number' || (typeof key === 'string' && /^\d+$/.test(key)) ? job.tasks[Number(key) - 1] : job.tasks.find((x) => x.name === key);
     if (!t) return fail(404, 'No such task.');
     if (!['running', 'failed', 'done', 'interrupted'].includes(run.phase ?? '')) return fail(409, 'This run is not at a point where a task can run again.');
@@ -1155,18 +1205,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const release = claim(job.folder);
     if (!release) return fail(409, CHECK_WORDS);
     try {
-      const fix = { ...job.fix }, failures = { ...job.failures };
-      delete fix[t.name]; delete failures[t.name];
+      const fix = { ...job.fix }, failures = { ...job.failures }, capped = { ...job.capped };
+      delete fix[t.name]; delete failures[t.name]; delete capped[t.name];
       // A done run was landed: the main branch moved on purpose, so it is the new start the tips are checked against.
       const head = run.phase === 'done' ? await git(job.repo, ['rev-parse', 'HEAD'], runDeps(run.id)) : job.head;
-      o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures } });
+      o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures, capped } });
     } catch (e) { release(); return fail(500, e instanceof Error ? e.message : String(e)); }
     startJob(run.id, () => { release(); wave.kick(run.id); }, async () => {
       const read = () => o.store.listParallel().find((x) => x.id === run.id)!.job!;
       await refreshTask(read, t, stopJobs.signal, runDeps(run.id));
       let text = t.prompt;
       if (text === undefined) try { text = fs.readFileSync(path.join(t.dir, t.playbook), 'utf8'); } catch { text = `Do the task in ${t.playbook}.`; }
-      const a = s.runPrompt(`${rerunWords(out?.why ?? 'it did not finish')}\n\n${text}`);
+      const a = s.runPrompt(`${rerunWords(out?.why ?? 'it did not finish', hint || undefined)}\n\n${text}`);
       if (!a.ok) throw new Error(`task ${t.name}: ${a.error}`);
     });
     return ok({ phase: 'running' });
@@ -1293,7 +1343,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     else if (req.method === 'POST' && id !== undefined && action === 'trust') reply = (await given((b) => trustMod(env, id, b))) as Reply;
     else if (req.method === 'POST' && id !== undefined && action === 'reinstall') reply = await reinstallMod(env, id);
     else if (req.method === 'PUT' && id !== undefined && action === 'key') reply = (await given((b) => putKey(env, id, b))) as Reply;
-    else if (req.method === 'DELETE' && id !== undefined && action === 'key') reply = await deleteKey(env, id);
+    else if (req.method === 'DELETE' && id !== undefined && action === 'key') {
+      reply = await deleteKey(env, id);
+      if (reply.status === 200) await stopChannel(id); // a channel without its key stops at once; a new key applies at the next start
+    }
     else if (req.method === 'POST' && id !== undefined && action === 'login') reply = (await given((b) => (b.code === undefined ? loginStart(env, id) : loginFinish(env, id, b)))) as Reply;
     else if (req.method === 'POST' && id !== undefined && action === 'consent') reply = (await given((b) => setConsent(env, id, b))) as Reply;
     else if (req.method === 'DELETE' && id !== undefined && action === 'consent') reply = await revokeConsent(env, id);
@@ -1665,7 +1718,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         chatCapUsd: readSetting(o.store, 'chatCapUsd'), 'loader.pinned': readSetting(o.store, 'loader.pinned'),
         'desktop.tray': readSetting(o.store, 'desktop.tray'),
         'bg.wake': readSetting(o.store, 'bg.wake'), 'browser.show': readSetting(o.store, 'browser.show'), 'browser.cdpUrl': readSetting(o.store, 'browser.cdpUrl'), 'computer.cursor': readSetting(o.store, 'computer.cursor'),
-        'fallback.models': readSetting(o.store, 'fallback.models'), 'goal.judgeModel': readSetting(o.store, 'goal.judgeModel'), 'goal.stall': readSetting(o.store, 'goal.stall'), 'goal.rounds': readSetting(o.store, 'goal.rounds'), 'roles.map': readSetting(o.store, 'roles.map'),
+        'fallback.models': readSetting(o.store, 'fallback.models'), 'goal.judgeModel': readSetting(o.store, 'goal.judgeModel'), 'goal.stall': readSetting(o.store, 'goal.stall'), 'goal.rounds': readSetting(o.store, 'goal.rounds'), 'parallel.fixRounds': readSetting(o.store, 'parallel.fixRounds'), 'roles.map': readSetting(o.store, 'roles.map'),
       });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
@@ -1855,7 +1908,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (req.method === 'POST' && m[2] === 'message') { memory?.warm(cwd); void drafts.tidy(cwd, { auto: true }).catch(() => undefined); }
       if (req.method === 'POST' && Object.hasOwn(actions, m[2]!)) {
         const r = await parse(req);
-        return 'fail' in r ? r.fail : actions[m[2]!]!(s, r.b, { store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact) });
+        if ('fail' in r) return r.fail;
+        const closed = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) closed.abort(); });
+        return actions[m[2]!]!(s, r.b, { signal: closed.signal, store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact) });
       }
     }
     return fail(404, 'Not found.');
@@ -2003,6 +2059,88 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     note: (id, text) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type: 'note', data: { text: redact(text) } })); },
   };
 
+  // W36: a channel mod's host. Each channel owns at most one chat, made by `openChat` and kept in channel-chats.json; no member takes a chat id or answers a card.
+  const channels = new Map<string, { channel?: Channel; running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> }>();
+  const channelHost = (id: string, owned: Record<string, string>, run: { running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> }): ChannelHost => {
+    const chatOf = () => (owned[id] ? sessions.get(owned[id]) : undefined);
+    const off = { error: 'This channel is stopped.' };
+    return {
+      dir: o.dir,
+      now: Date.now,
+      key: (name) => readSecrets(o.dir).get(`${id}:${name}`),
+      redact,
+      chat: () => {
+        if (!owned[id]) return undefined;
+        const s = sessions.get(owned[id]);
+        return s ? { cwd: s.info().cwd, status: s.status() } : { gone: true };
+      },
+      openChat: (cwd, title) => {
+        if (!run.running) return off;
+        if (chatOf()) return { error: 'This channel already has a chat.' };
+        const made = create({ cwd, title, sameAsLast: true });
+        if (made.status !== 200) return { error: (made.body as { error?: string }).error ?? 'Reins could not start a chat here.' };
+        owned[id] = (made.body as { id: string }).id;
+        try {
+          writeOwned(o.dir, owned);
+        } catch {
+          delete owned[id];
+          return { error: 'Reins could not save the chat for this channel.' };
+        }
+        return { ok: true };
+      },
+      say: (text) => {
+        const s = chatOf();
+        if (!run.running) return off;
+        if (!s) return { error: 'There is no chat.' };
+        const st = s.status();
+        if (st !== 'idle' && st !== 'closed') return { busy: true };
+        let turn: number | undefined; // the user `message` row the session logs inside this call
+        const watch = (row: LogRow) => { if (turn === undefined && row.sessionId === s.id && row.type === 'message' && (row.data as { role?: unknown } | null)?.role === 'user') turn = row.seq; };
+        subs.add(watch);
+        let sent: ReturnType<typeof s.message>;
+        try { sent = s.message(text); } finally { subs.delete(watch); }
+        if (!sent.ok) return { error: sent.error };
+        return turn === undefined ? { error: 'The message was not logged.' } : { turn };
+      },
+      stop: () => {
+        const st = chatOf()?.status();
+        if (!run.running) return off;
+        if (st === 'waiting') return { error: 'The chat is waiting for an answer.' };
+        if (st !== 'running') return { error: 'Nothing is running.' };
+        chatOf()!.card('', 'stop');
+        return { ok: true };
+      },
+      note: (text) => { const cid = owned[id]; if ((run.running || run.stopping) && cid && sessions.has(cid)) deps.onRow?.(o.store.appendLog(cid, { type: 'note', data: { text: redact(text) } })); },
+      onRow: (fn) => {
+        const f = (row: LogRow) => {
+          if (!run.running || row.sessionId !== owned[id]) return;
+          try { fn(row); } catch { /* a throw costs only the mod, never the chat's turn */ }
+        };
+        run.subs.add(f);
+        subs.add(f);
+        return () => { run.subs.delete(f); subs.delete(f); };
+      },
+    };
+  };
+  /** Stops a running channel at once; `stop()` is waited for at most 2 s. Nothing it still holds sees a row after this. */
+  const stopChannel = async (id: string) => {
+    const run = channels.get(id);
+    if (!run?.running) return;
+    run.running = false;
+    run.stopping = true;   // its own stop() may still leave one note (dropped sends); nothing else
+    for (const f of run.subs) subs.delete(f);
+    run.subs.clear();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([Promise.resolve().then(() => run.channel?.stop()).catch(() => undefined), new Promise<void>((r) => { timer = setTimeout(r, 2000); })]);
+    } finally { clearTimeout(timer); run.stopping = false; }
+  };
+  /** After a reload: stop each running channel whose mod is no longer in force. */
+  const dropChannels = async () => {
+    const live = new Set(activeChannels(mods).map((c) => c.id));
+    await Promise.all([...channels.keys()].filter((id) => !live.has(id)).map(stopChannel));
+  };
+
   // Before listen: with a fixed --port the second instance would die on EADDRINUSE instead of naming the first.
   const already = o.lockFile ? runningLock(o.lockFile) : undefined;
   if (already) throw Object.assign(new Error(`Reins is already serving on port ${already.port}.`), { running: already });
@@ -2037,6 +2175,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     clearInterval(pruneTimer);
     clearTimeout(bootPrune);
     scheduler?.stop();
+    await Promise.all([...channels.keys()].map(stopChannel));
     subs.clear();
     closingNow = true;   // before `stopAll`: an item stopped here wakes nobody
     background.stopAll('Reins closed');
@@ -2081,6 +2220,26 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   if ('factory' in sched) {
     scheduler = sched.factory(schedulerHost);
     scheduler.start();
+  }
+  // W36: each active channel mod starts after the scheduler. A damaged channel-chats.json starts none; a factory or `start` that throws costs only that channel.
+  try {
+    const owned = readOwned(o.dir);
+    for (const c of activeChannels(mods)) {
+      const run: { channel?: Channel; running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> } = { running: false, subs: new Set() };
+      try {
+        run.channel = c.factory(channelHost(c.id, owned, run));
+        channels.set(c.id, run);
+        run.running = true;
+        run.channel.start();
+      } catch {
+        run.running = false;
+        for (const f of run.subs) subs.delete(f);
+        run.subs.clear();
+        mods.problems.push(`The chat channel \`${c.id}\` could not start.`);
+      }
+    }
+  } catch (e) {
+    mods.problems.push(`${(e as Error).message} No chat channel started. Fix or remove the file, then restart.`);
   }
   const active = (): Active => ({
     busy: [

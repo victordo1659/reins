@@ -410,7 +410,7 @@ describe('Q14: the registry after start', () => {
       conds: [...CONDS.keys()],
       cards: [...CARDS.keys()],
     });
-    expect([...NODES.keys()]).toEqual(['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'fork', 'playbook']);
+    expect([...NODES.keys()]).toEqual(['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'fork', 'job-rules', 'playbook']);
     expect([...CONDS.keys()]).toEqual(['approve', 'tests', 'cmd', 'llm', 'review', 'done', 'diff', 'touches', 'attempts', 'same', 'drift']);
     expect([...CARDS.keys()]).toEqual(['guard', 'now', 'stop']);
   });

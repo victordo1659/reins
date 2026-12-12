@@ -556,7 +556,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       run: async () => {
         try {
           const got = await opts.onAgentTool!(c.name, input);
-          return typeof got === 'string' ? { text: got } : { text: got.text, ...(got.media?.length ? { media: got.media } : {}) };
+          // `show` rides on the answer (K0a1 adds it to the onAgentTool type; read here through a cast until then).
+          return typeof got === 'string' ? { text: got } : { text: got.text, ...(got.media?.length ? { media: got.media } : {}), ...((got as { show?: true }).show === true ? { show: true as const } : {}) };
         } catch (e) {
           return { text: `${c.name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
         }
@@ -939,13 +940,13 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           }
         };
         /** The result enters the conversation and the events once, redacted and capped (spec 8.3 choke point 3). A refusal also says so as events. */
-        const settle = (c: Call, text: string, isError: boolean, denied = false, media?: Media[]) => {
+        const settle = (c: Call, text: string, isError: boolean, denied = false, media?: Media[], show?: true) => {
           const shown = spill(c, text) ?? cutText(red, redAll, text);
           if (denied) {
             emit({ type: 'refusal', reason: shown });
             emit({ type: 'hook', event: 'pre-tool', tool: c.name, decision: 'deny', reason: shown });
           }
-          emit({ type: 'tool_result', tool: c.name, output: shown, id: c.id, ...(isError ? { error: true as const } : {}), ...(media?.length ? { media } : {}) });
+          emit({ type: 'tool_result', tool: c.name, output: shown, id: c.id, ...(isError ? { error: true as const } : {}), ...(media?.length ? { media } : {}), ...(show && media?.length ? { show } : {}) });
           results.push(resultBlock(c.id, shown, isError, media));
         };
         /**
@@ -1019,7 +1020,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
               if (!out) continue;
               const text = h.postTool ? await postHook(c, out) : out.text;
               if (text === undefined) break;
-              settle(c, text, out.isError === true, false, out.media);
+              settle(c, text, out.isError === true, false, out.media, out.show);
             }
           }
         } else {
@@ -1062,7 +1063,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
               if (!out) break;
               const text = h.postTool ? await postHook(asked[i]!, out) : out.text;
               if (text === undefined) break;
-              settle(asked[i]!, text, out.isError === true, false, out.media);
+              settle(asked[i]!, text, out.isError === true, false, out.media, out.show);
             } else settle(asked[i]!, r.text, true, r.denied);
           }
         }

@@ -1,0 +1,58 @@
+{
+  "jobs": [
+    {
+      "id": "fx0000000001",
+      "name": "fixture install watcher",
+      "prompt": "Check the made-up install and report. Then stop.",
+      "skills": ["fixture-skill"],
+      "skill": "fixture-skill",
+      "model": null,
+      "provider": null,
+      "base_url": null,
+      "script": null,
+      "no_agent": false,
+      "monitor_script": null,
+      "monitor_url": null,
+      "monitor_state": null,
+      "schedule": { "kind": "interval", "minutes": 10, "display": "every 10m" },
+      "schedule_display": "every 10m",
+      "repeat": { "times": 48, "completed": 15 },
+      "enabled": false,
+      "state": "paused",
+      "paused_at": "2026-10-01T10:00:00Z",
+      "paused_reason": null,
+      "created_at": "2026-10-01T09:00:00Z",
+      "next_run_at": null,
+      "last_run_at": "2026-10-01T09:50:00Z",
+      "last_status": "ok",
+      "last_error": null,
+      "last_delivery_status": null,
+      "last_delivery_error": null,
+      "last_failure": null,
+      "failure_streak": 0,
+      "fire_claim": null,
+      "last_dispatch": null,
+      "origin": null,
+      "deliver": "local",
+      "context_from": ["self"],
+      "workdir": null,
+      "enabled_toolsets": null
+    },
+    {
+      "id": "fx0000000002",
+      "name": "fixture script job",
+      "prompt": "Made-up prompt.",
+      "script": "run.sh",
+      "schedule": { "kind": "interval", "minutes": 5 },
+      "enabled": true
+    },
+    {
+      "id": "fx0000000003",
+      "name": "fixture cron-kind job",
+      "prompt": "Made-up prompt.",
+      "schedule": { "kind": "cron", "expr": "0 9 * * *" },
+      "enabled": true
+    }
+  ],
+  "updated_at": "2026-10-01T10:00:00Z"
+}

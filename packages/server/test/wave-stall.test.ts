@@ -58,6 +58,7 @@ async function start(reason: 'same' | 'changing', fixes: LoopTurn[], settings: R
   const turns = [...fixes, ...fixes, ...fixes, TURNS, TURNS, TURNS, TURNS, TURNS, TURNS];
   const w = await bootLoop(turns, { dir: tmpDir() });
   w.store.putSetting('jobs.ceiling', { pct: 0, min: 4, max: 4 });
+  w.store.putSetting('parallel.fixRounds', 0);   // F2: these tests are about the stall rule alone, so the cap is off
   for (const [k, v] of Object.entries(settings)) w.store.putSetting(k, v);
   const R = repoWith(reason);
   const r = await w.api('POST', '/api/parallel/start', { body: { cwd: R.repo, spec: { title: 'T', gate: R.gate, tasks: [{ name: 'A', playbook: 'a.reins.md', files: ['bad.txt'] }] } } });

@@ -19,6 +19,8 @@ export function registerKind(k: ModKind): () => void {
 
 export const kindOf = (id: string) => KINDS.get<ModKind>('kind', id);
 export const kindIds = () => KINDS.ids('kind');
+/** Whether this manifest runs a command (`ModKind.runs`: true, or the kind's answer for this manifest). The loader, the list and the import preview all ask here. */
+export const runsOf = (kind: ModKind | undefined, raw: Record<string, unknown> | undefined): boolean => (typeof kind?.runs === 'function' ? !!raw && kind.runs(raw) : kind?.runs === true);
 
 /** Kinds in `after` order: a kind comes after every kind it names. Unknown names are ignored. */
 export function kindsInOrder(): ModKind[] {
@@ -281,16 +283,17 @@ registerKind({
     }
     if (!isStr(raw.defaultModel)) bad('`defaultModel` is missing.');
     if (raw.small !== undefined && !(isStr(raw.small) && ids.has(raw.small))) bad(`\`small\` must be the id of a model in \`models\` (got ${show(raw.small)}).`);
-    if (raw.nativeSearch !== undefined) {
-      const n = raw.nativeSearch;
+    for (const [field, noun] of [['nativeSearch', 'search'], ['nativeImage', 'image']] as const) {
+      const n = raw[field];
+      if (n === undefined) continue;
       const size = isObj(n) ? JSON.stringify(n).length : 0;
-      if (!isObj(n) || !isObj(n.tool)) bad('`nativeSearch` must be { "tool": the provider\'s search tool object, "model" (optional), "usdPerCall" (optional) }.');
-      else if (size > 2048) bad('`nativeSearch` must be at most 2 KB.');
+      if (!isObj(n) || !isObj(n.tool)) bad(`\`${field}\` must be { "tool": the provider's ${noun} tool object, "model" (optional), "usdPerCall" (optional) }.`);
+      else if (size > 2048) bad(`\`${field}\` must be at most 2 KB.`);
       else {
         const named = Object.keys(n).find((k) => !['tool', 'model', 'usdPerCall'].includes(k));
-        if (named !== undefined) bad(`\`nativeSearch\` has the key \`${cap(named)}\`; only tool, model and usdPerCall are read.`);
-        if (n.model !== undefined && !(isStr(n.model) && ids.has(n.model))) bad(`\`nativeSearch.model\` must be the id of a model in \`models\` (got ${show(n.model)}).`);
-        if (n.usdPerCall !== undefined && !money(n.usdPerCall)) bad(`\`nativeSearch.usdPerCall\` must be a number of 0 or more (got ${show(n.usdPerCall)}).`);
+        if (named !== undefined) bad(`\`${field}\` has the key \`${cap(named)}\`; only tool, model and usdPerCall are read.`);
+        if (n.model !== undefined && !(isStr(n.model) && ids.has(n.model))) bad(`\`${field}.model\` must be the id of a model in \`models\` (got ${show(n.model)}).`);
+        if (n.usdPerCall !== undefined && !money(n.usdPerCall)) bad(`\`${field}.usdPerCall\` must be a number of 0 or more (got ${show(n.usdPerCall)}).`);
       }
     }
     return out;
@@ -680,9 +683,10 @@ const ACTION_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 const argOnly = (v: unknown): boolean =>
   typeof v === 'string' ? !/[{}]/.test(v.replaceAll('{arg}', '')) : Array.isArray(v) ? v.every(argOnly) : isObj(v) ? Object.values(v).every(argOnly) : true;
 const SKILL_HOME_PATH = /^~\/[^\\]+$/;
+const MOD_PATH = /^@mod\/[^\\/][^\\]*$/;
 
 /** The `paths` list of a source kind: each one is in the project or under the home folder, with `dirEnv` for the latter. Adds to `out`. */
-function sourcePaths(raw: Record<string, unknown>, id: string, out: Problem[], noun: string, inProject: string, underHome: string): Problem[] {
+function sourcePaths(raw: Record<string, unknown>, id: string, out: Problem[], noun: string, inProject: string, underHome: string, modPaths = false): Problem[] {
   const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
   const paths = raw.paths;
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 8) return [...out, `\`${id}\`: \`paths\` must be a list of 1 to 8 ${noun}s.`];
@@ -690,7 +694,9 @@ function sourcePaths(raw: Record<string, unknown>, id: string, out: Problem[], n
     const at = `path ${i + 1}:`;
     if (!isObj(p)) return bad(`${at} must be an object.`);
     const far = typeof p.path === 'string' && p.path.startsWith('~/');
-    const good = oneLine(p.path, 200) && (far ? SKILL_HOME_PATH.test(p.path) && !p.path.split('/').includes('..') : insidePath(p.path));
+    // `@mod/<folder>` is a folder of the mod itself: only a bundled skill-source may say so (`modPaths`), with no `..` and no backslash.
+    const own = typeof p.path === 'string' && p.path.startsWith('@mod/');
+    const good = oneLine(p.path, 200) && (own ? modPaths && MOD_PATH.test(p.path) && !p.path.split('/').includes('..') : far ? SKILL_HOME_PATH.test(p.path) && !p.path.split('/').includes('..') : insidePath(p.path));
     if (!good) bad(`${at} \`path\` must be a ${noun} in the project (such as ${inProject}) or under the home folder (such as ${underHome}), with no \`..\`.`);
     if (p.dirEnv !== undefined && !(far && typeof p.dirEnv === 'string' && ENV_NAME.test(p.dirEnv))) bad(`${at} \`dirEnv\` must be an environment variable name, and goes with a ~/ path.`);
     if (p.key !== undefined && !(typeof p.key === 'string' && /^[A-Za-z_][\w-]{0,63}$/.test(p.key))) bad(`${at} \`key\` must be a name such as mcpServers.`);
@@ -740,10 +746,10 @@ registerKind({
   id: 'skill-source',
   label: 'Skill folders', glyph: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   activate: record,
-  validate(raw, { id }) {
+  validate(raw, { id, source }) {
     const out = dataOnly(raw, id, 'a skill-folder');
     if (typeof raw.read !== 'boolean') out.push(`\`${id}\`: \`read\` must be true or false.`);
-    return sourcePaths(raw, id, out, 'folder', '.agents/skills', '~/.claude/skills');
+    return sourcePaths(raw, id, out, 'folder', '.agents/skills', '~/.claude/skills', source === 'bundled');
   },
 });
 
@@ -969,6 +975,155 @@ registerKind({
   },
 });
 
+// W35: where images, speech and transcripts come from. Data only: one row per mod, tried in `order` (spec D1). A row is native (the provider's own
+// image tool), http (a request with holes, like `search`) or a command (a program with a list of args; it needs trust like code).
+const MEDIA_DOES = ['image', 'speech', 'transcribe'];
+const MEDIA_FORMATS = ['native', 'http', 'command'];
+const MEDIA_HOLES: Record<string, string[]> = {
+  image: ['prompt', 'size', 'model', 'images'],
+  speech: ['text', 'textFile', 'voice', 'speed', 'percent', 'model', 'out'],
+  transcribe: ['file', 'input', 'lang', 'model', 'out'],
+};
+const MEDIA_DEFAULT_KEY = /^(model|voice|voice\.[a-z]{2,3}|size\.(square|landscape|portrait))$/;
+/** A path into an answer: dot steps, and a `*` step takes the first list item that has the rest. */
+const ANSWER_PATH = /^([A-Za-z0-9_$-]+|\*)(\.([A-Za-z0-9_$-]+|\*))*$/;
+const PROGRAM = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$/;
+const MEDIA_HTTP_ONLY = ['url', 'method', 'headers', 'body', 'form', 'answer', 'edit', 'keys'];
+const MEDIA_COMMAND_ONLY = ['program', 'args', 'output', 'ext', 'srt'];
+
+/** The problem with a list of args: 1 to 40 one-line strings of at most 2000 characters, only the `allowed` holes, and no other `{` or `}`. */
+function listProblem(where: string, list: unknown, allowed: string[]): string | undefined {
+  if (!Array.isArray(list) || list.length < 1 || list.length > 40) return `\`${where}\` must be a list of 1 to 40 text items.`;
+  for (const item of list) {
+    if (typeof item !== 'string' || item.length > 2000 || hasHiddenChars(item.replaceAll('\n', ''))) return `\`${where}\` items must be text of at most 2000 characters.`;
+    const hole = badHole(item, allowed);
+    if (hole) return `\`${where}\` holds {${plain(hole)}}; only ${allowed.map((a) => `{${a}}`).join(', ')} are filled.`;
+    if (/[{}]/.test(item.replace(HOLE, ''))) return `\`${where}\` holds a { or } that is not a hole.`;
+  }
+  return undefined;
+}
+
+registerKind({
+  id: 'media',
+  label: 'Images, speech and transcripts', glyph: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM4 16l5-5 4 4 3-3 4 4M15.5 8.5h.01',
+  activate: record,
+  runs: (m) => m.format === 'command',
+  trustLines: (m) => [`Runs: ${[m.program, ...(Array.isArray(m.args) ? m.args : [])].map(String).join(' ')}`],
+  validate(raw, { id }) {
+    const out = dataOnly(raw, id, 'a media row');
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    const does = typeof raw.does === 'string' && MEDIA_DOES.includes(raw.does) ? raw.does : undefined;
+    if (!does) bad(`\`does\` must be one of ${MEDIA_DOES.join(', ')}.`);
+    if (!MEDIA_FORMATS.includes(raw.format as string)) bad(`\`format\` must be one of ${MEDIA_FORMATS.join(', ')}.`);
+    if (!oneLine(raw.label, 100)) bad('`label` must be one line of 1 to 100 characters.');
+    if (!oneLine(raw.description, 400)) bad('`description` must be one line of 1 to 400 characters: what leaves this computer, and to whom.');
+    const holes = does ? MEDIA_HOLES[does]! : [];
+    const format = raw.format;
+    // Fields of one format only.
+    for (const k of format === 'http' ? [] : MEDIA_HTTP_ONLY) if (raw[k] !== undefined) bad(`\`${k}\` is for the "http" format only.`);
+    for (const k of format === 'command' ? [] : MEDIA_COMMAND_ONLY) if (raw[k] !== undefined) bad(`\`${k}\` is for the "command" format only.`);
+    if (format !== 'native' && raw.provider !== undefined) bad('`provider` is for the "native" format only.');
+
+    if (format === 'native') {
+      if (does !== 'image') bad('a "native" row makes images only.');
+      if (!isStr(raw.provider)) bad('`provider` must name the provider whose own image tool this row uses.');
+    }
+
+    if (format === 'http') {
+      const keys: string[] = [];
+      if (raw.keys !== undefined) {
+        if (!Array.isArray(raw.keys)) bad('`keys` must be a list.');
+        else raw.keys.forEach((k, i) => {
+          if (!isObj(k) || typeof k.env !== 'string' || !ENV_NAME.test(k.env)) bad(`key ${i + 1}: \`env\` must be a variable name.`);
+          else if (keys.includes(k.env)) bad(`key ${i + 1}: \`env\` ${k.env} is listed twice.`);
+          else keys.push(k.env);
+        });
+      }
+      const u = urlProblem('url', raw.url, holes);
+      if (u) bad(u);
+      if (raw.method !== undefined && raw.method !== 'GET' && raw.method !== 'POST') bad('`method` must be "GET" or "POST".');
+      if ((raw.body === undefined) === (raw.form === undefined)) bad('give exactly one of `body` and `form`.');
+      const bodyOf = (where: string, v: unknown) => {
+        if (typeof v !== 'string' || v.length > 4000 || hasHiddenChars(v.replaceAll('\n', ''))) return bad(`\`${where}\` must be text of at most 4000 characters.`);
+        const hole = badHole(v, [...holes, 'key']);
+        if (hole) bad(`\`${where}\` holds {${plain(hole)}}; only ${[...holes, 'key'].map((a) => `{${a}}`).join(', ')} are filled.`);
+        else if (LOOKS_LIKE_KEY.test(v.trim())) bad(`\`${where}\` holds what looks like a key. Keys go in the key field of the mod, never in the file.`);
+      };
+      if (raw.body !== undefined) bodyOf('body', raw.body);
+      if (raw.form !== undefined) {
+        if (!isObj(raw.form) || Object.keys(raw.form).length < 1 || Object.keys(raw.form).length > MAX_LISTED) bad(`\`form\` must be an object of 1 to ${MAX_LISTED} text fields.`);
+        else for (const [name, v] of Object.entries(raw.form)) bodyOf(`form.${cap(name)}`, v);
+      }
+      if (raw.headers !== undefined) {
+        if (!isObj(raw.headers)) bad('`headers` must be an object of text values.');
+        else for (const [name, v] of Object.entries(raw.headers)) {
+          if (!HEADER_TOKEN.test(name)) bad(`\`headers\` has the name "${plain(name)}", which is not a valid header name.`);
+          else if (typeof v !== 'string' || v.length > 500 || /[\r\n\0]/.test(v) || hasHiddenChars(v)) bad(`\`headers.${cap(name)}\` must be one line of text.`);
+          else if (badHole(v, ['key'])) bad(`\`headers.${cap(name)}\` holds {${plain(badHole(v, ['key'])!)}}; only {key} is filled.`);
+          else if (LOOKS_LIKE_KEY.test(v.replaceAll('{key}', '').trim())) bad(`\`headers.${cap(name)}\` holds what looks like a key. Keys go in the key field of the mod, never in the file.`);
+        }
+      }
+      const usesKey = [raw.body, ...(isObj(raw.form) ? Object.values(raw.form) : []), ...(isObj(raw.headers) ? Object.values(raw.headers) : [])].some((s) => typeof s === 'string' && s.includes('{key}'));
+      if (usesKey && keys.length === 0) bad('`{key}` is used but `keys` lists no variable.');
+      const a = raw.answer;
+      if (!isObj(a)) bad('`answer` must be { "type": "bytes" } or { "type": "json", "path", "as" }.');
+      else if (a.type === 'bytes') {
+        if (Object.keys(a).length > 1) bad('a "bytes" answer has no other field.');
+      } else if (a.type === 'json') {
+        if (!(typeof a.path === 'string' && a.path.length <= 200 && ANSWER_PATH.test(a.path))) bad('`answer.path` must be a dot path such as data.0.b64_json; a `*` step takes the first list item that has the rest.');
+        if (!['b64', 'dataUrl', 'text'].includes(a.as as string)) bad('`answer.as` must be one of b64, dataUrl, text.');
+        const extra = Object.keys(a).find((k) => !['type', 'path', 'as'].includes(k));
+        if (extra !== undefined) bad(`\`answer\` has the key \`${cap(extra)}\`; only type, path and as are read.`);
+      } else bad('`answer.type` must be "bytes" or "json" (a link in an answer is never downloaded).');
+      if (raw.edit !== undefined) {
+        const e = raw.edit;
+        if (does !== 'image') bad('`edit` is for image rows only.');
+        else if (!isObj(e)) bad('`edit` must be { "body", "imageItem" }.');
+        else {
+          const extra = Object.keys(e).find((k) => !['body', 'imageItem'].includes(k));
+          if (extra !== undefined) bad(`\`edit\` has the key \`${cap(extra)}\`; only body and imageItem are read.`);
+          bodyOf('edit.body', e.body);
+          if (typeof e.body === 'string' && !e.body.includes('{images}')) bad('`edit.body` must hold {images}.');
+          const item = e.imageItem;
+          const holeOf = typeof item === 'string' ? badHole(item, ['mime', 'b64', 'dataUrl']) : undefined;
+          if (typeof item !== 'string' || item.length > 2000 || hasHiddenChars(item.replaceAll('\n', ''))) bad('`edit.imageItem` must be text of at most 2000 characters.');
+          else if (holeOf) bad(`\`edit.imageItem\` holds {${plain(holeOf)}}; only {mime}, {b64} and {dataUrl} are filled.`);
+        }
+      }
+    }
+
+    if (format === 'command') {
+      if (!(typeof raw.program === 'string' && PROGRAM.test(raw.program))) bad('`program` must be a program name such as edge-tts, with no folder in it.');
+      const a = listProblem('args', raw.args, holes);
+      if (a) bad(a);
+      if (raw.output !== 'file' && raw.output !== 'stdout') bad('`output` must be "file" or "stdout".');
+      else if (raw.output === 'file' && !(holes.includes('out') && Array.isArray(raw.args) && raw.args.some((x) => typeof x === 'string' && x.includes('{out}')))) bad('a "file" output needs {out} in `args` (speech and transcribe rows only).');
+      if (raw.ext !== undefined && !(typeof raw.ext === 'string' && /^[a-z0-9]{1,5}$/.test(raw.ext))) bad('`ext` must be a file extension such as mp3.');
+      if (raw.srt !== undefined) {
+        const s = does === 'transcribe' ? listProblem('srt', raw.srt, holes) : '`srt` is for transcribe rows only.';
+        if (s) bad(s);
+      }
+    }
+
+    if (raw.defaults !== undefined) {
+      const d = raw.defaults;
+      if (!isObj(d) || Object.keys(d).length > 20) bad('`defaults` must be an object of at most 20 text values.');
+      else for (const [k, v] of Object.entries(d)) {
+        if (!MEDIA_DEFAULT_KEY.test(k)) bad(`\`defaults\` has the name "${plain(k)}"; use model, voice, voice.<lang> or size.square, size.landscape, size.portrait.`);
+        else if (!oneLine(v, 400)) bad(`\`defaults.${k}\` must be one line of 1 to 400 characters.`);
+      }
+    }
+    if (raw.price !== undefined) {
+      const p = raw.price;
+      const extra = isObj(p) ? Object.keys(p).find((k) => !['call', 'perKChars', 'perMinute'].includes(k)) : undefined;
+      if (!isObj(p) || Object.keys(p).length < 1) bad('`price` must be { "call", "perKChars" or "perMinute" } in USD.');
+      else if (extra !== undefined) bad(`\`price\` has the key \`${cap(extra)}\`; only call, perKChars and perMinute are read.`);
+      else for (const [k, v] of Object.entries(p)) if (!(typeof v === 'number' && Number.isFinite(v) && v >= 0)) bad(`\`price.${k}\` must be a number of 0 or more (got ${show(v)}).`);
+    }
+    return out;
+  },
+});
+
 // W32: where a finished scheduled run goes (spec D5). Data (`via` "app" or "file", with its fields) or code (`main`, which calls `api.registerDelivery`;
 // its `via` is the mod's own id, so `deliver: ["<id>:<target>"]` reaches it).
 const VIA = ['app', 'file'];
@@ -1017,7 +1172,7 @@ registerKind({
 
 // W34: the judge's words for /goal (spec D5). Data only; each text may hold only these holes.
 const GOAL_TEXTS = ['judge', 'user', 'continue'];
-const GOAL_HOLES = ['goal', 'reply', 'calls', 'missing'];
+const GOAL_HOLES = ['goal', 'reply', 'calls', 'facts', 'missing'];
 registerKind({
   id: 'goal',
   label: 'Goal words', glyph: 'M12 3v18M12 5l7 3-7 3M5 21h14',
@@ -1069,6 +1224,31 @@ registerKind({
         bad(`\`roles[${i}].default\` must be a list of uses: ${ROLE_USES.join(', ')}.`);
       }
     });
+    return out;
+  },
+});
+
+// W36: a channel mod takes messages for one chat of its own from another service. Code only: no `provides`, so no agent tool and nothing in a prompt.
+registerKind({
+  id: 'channel',
+  label: 'Chat channels', glyph: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
+  activate: record,
+  trustLines: () => ['It runs one chat of its own in a folder you choose, takes messages for it from another service, and sends that chat\'s replies back.'],
+  validate(raw, { id }) {
+    const out = [...codeProblems(raw, id)];
+    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+    if (raw.provides !== undefined) bad('a channel mod adds no tools.');
+    if (raw.keys !== undefined) {
+      if (!Array.isArray(raw.keys) || raw.keys.length < 1 || raw.keys.length > 4) bad('`keys` must be a list of 1 to 4 entries.');
+      else {
+        const seen: string[] = [];
+        raw.keys.forEach((k, i) => {
+          if (!isObj(k) || typeof k.env !== 'string' || !ENV_NAME.test(k.env)) bad(`key ${i + 1}: \`env\` must be a variable name.`);
+          else if (seen.includes(k.env)) bad(`key ${i + 1}: \`env\` ${k.env} is listed twice.`);
+          else seen.push(k.env);
+        });
+      }
+    }
     return out;
   },
 });

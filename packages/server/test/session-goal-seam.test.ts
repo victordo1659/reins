@@ -16,6 +16,7 @@ vi.mock('../src/goal.js', () => ({
   stalled: () => judge.stalled,
   fingerprint: async () => 'print',
   oneLine: (s: string) => s,
+  factsOf: () => [],
 }));
 
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';

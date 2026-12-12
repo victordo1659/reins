@@ -76,6 +76,13 @@
       ]
     },
     {
+      "kind": "job-rules",
+      "ops": [
+        "JOBRULES_ASK",
+        "JOBRULES_RUN"
+      ]
+    },
+    {
       "kind": "playbook",
       "ops": [
         "PLAYBOOK",

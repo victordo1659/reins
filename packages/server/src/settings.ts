@@ -66,6 +66,8 @@ export const SETTINGS = {
   'jobs.redirects': { default: null as number | null, valid: (v: unknown) => v === null || isCount(v) },
   // W34: the same normalized fix failure this many times in a row ends a task as stalled. 0 is off.
   'jobs.stall': { default: 3, valid: isCount },
+  // W34 F2: most fix rounds one parallel copy gets before the main chat decides. 0 is no cap. `jobs.fixTries`, when set, wins.
+  'parallel.fixRounds': { default: 3, valid: isCount },
   // W34 fallback: an ordered list of `provider:model` (a bare model is the chat's provider); empty is no fallback.
   'fallback.models': {
     default: [] as string[],
@@ -162,6 +164,18 @@ export const SETTINGS = {
   'fetch.allowPrivate': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   // W33 fetch: the order of the search rows (ids first), the cheap reader's model (`provider:model` or a bare id; '' = the provider's small one), the digest of a long page.
   'fetch.searchOrder': { default: [] as string[], valid: (v: unknown) => Array.isArray(v) && v.length <= 40 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 80 && noControl(s)) },
+  // W35 media: row ids tried first, per-row hole values (`voice`, `voice.vi`, `model`...), the speech speed factor.
+  'media.order': { default: [] as string[], valid: (v: unknown) => Array.isArray(v) && v.length <= 40 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 80 && noControl(s)) },
+  'media.rows': {
+    default: {} as Record<string, Record<string, string>>,
+    valid: (v: unknown) => {
+      if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+      const rows = Object.entries(v);
+      return rows.length <= 50 && rows.every(([id, vals]) => id.length >= 1 && id.length <= 80 && noControl(id) && typeof vals === 'object' && vals !== null && !Array.isArray(vals)
+        && Object.entries(vals).every(([k, x]) => /^[A-Za-z][A-Za-z0-9.]{0,39}$/.test(k) && typeof x === 'string' && x.length >= 1 && x.length <= 400 && noControl(x)));
+    },
+  },
+  'media.speed': { default: 1, valid: (v: unknown) => typeof v === 'number' && v >= 0.25 && v <= 4 },
   'fetch.askModel': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 200 && noControl(v) },
   'fetch.digest': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // W33 background work: a finished item wakes its chat; 0 minutes = no limit on a background command.

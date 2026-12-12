@@ -1,12 +1,12 @@
 /* The node's live window (NodeWindow.tsx), inside the Inspector. Tokens only; the agent's dot takes its colour from its row. */
 .cv-window { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line2); }
 .cv-window .cw-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
-.cv-window .cw-mem { flex: none; white-space: nowrap; color: var(--mem); font-size: 11px; font-variant-numeric: tabular-nums; border: 1px solid var(--line2); border-radius: 9px; padding: 0 7px; }
+.cv-window .cw-mem { flex: none; white-space: nowrap; color: var(--mem); font-size: 12px; font-variant-numeric: tabular-nums; border: 1px solid var(--line2); border-radius: 9px; padding: 0 7px; }
 .cv-window .grow { flex: 1; }
 .cv-window .cw-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--t3); }
-.cv-window .cw-state, .cv-window .cw-faint, .cv-window .cw-cost { color: var(--t3); font-size: 11px; }
-.cv-window .cw-time { color: var(--run); font-size: 11px; font-variant-numeric: tabular-nums; }
-.cv-window .cw-lines { display: grid; gap: 2px; font-family: var(--mono, monospace); font-size: 11px; }
+.cv-window .cw-state, .cv-window .cw-faint, .cv-window .cw-cost { color: var(--t3); font-size: 12px; }
+.cv-window .cw-time { color: var(--run); font-size: 12px; font-variant-numeric: tabular-nums; }
+.cv-window .cw-lines { display: grid; gap: 2px; font-family: var(--mono, monospace); font-size: 12px; }
 .cv-window .cw-lines .old { color: var(--t3); }
 .cv-window .cw-lines .cur { color: var(--t1); }
 .cv-window .cw-lines div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

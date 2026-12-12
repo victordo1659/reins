@@ -1,0 +1,19 @@
+{
+  "reins": 1,
+  "id": "image-openai",
+  "kind": "media",
+  "version": "1.0.0",
+  "label": "OpenAI images",
+  "description": "Makes images with the OpenAI Images API. Your prompt goes to OpenAI. Needs an OpenAI key and costs about $0.04 an image. Makes new images only, no edit. Shape not run live, checked 2026-12.",
+  "does": "image",
+  "order": 20,
+  "format": "http",
+  "url": "https://api.openai.com/v1/images/generations",
+  "method": "POST",
+  "headers": { "Authorization": "Bearer {key}", "Content-Type": "application/json" },
+  "keys": [{ "env": "OPENAI_API_KEY" }],
+  "body": "{\"model\":\"{model}\",\"prompt\":\"{prompt}\",\"size\":\"{size}\",\"n\":1}",
+  "answer": { "type": "json", "path": "data.0.b64_json", "as": "b64" },
+  "defaults": { "model": "gpt-image-1", "size.square": "1024x1024", "size.landscape": "1536x1024", "size.portrait": "1024x1536" },
+  "price": { "call": 0.04 }
+}

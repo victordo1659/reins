@@ -1,3 +1,4 @@
 # The bench files run in Linux containers and WSL: a CRLF in a script or a test.sh breaks them (ad interpreter: /bin/bash^M).
 bench/programbench/** text eol=lf
 bench/public/harbor/** text eol=lf
+bench/public/*.sh text eol=lf

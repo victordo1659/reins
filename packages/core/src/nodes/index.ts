@@ -121,6 +121,13 @@ export interface VmCtx {
   /** Live: the run is still `running`; check after every await. */
   running(): boolean;
   log(type: RunEventType, data: unknown): void;
+  /** The run's folder (empty when the host gave none). */
+  readonly cwd: string;
+  /**
+   * Spends the approval a `bound` gate pause got at this step and returns the revision it was given for (undefined: none). The approval is gone afterwards,
+   * and the run is saved (an event) before this returns, so a start that follows can never use one answer twice. The caller compares the revision.
+   */
+  claim(step: string): string | undefined;
   /** Judges a condition; the eval context is built when this is called. */
   judge(c: Cond): Promise<boolean>;
   /** Sets the run `paused` with this reason; logs nothing, so the op decides what to log. */

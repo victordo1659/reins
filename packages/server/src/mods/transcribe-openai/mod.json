@@ -1,0 +1,19 @@
+{
+  "reins": 1,
+  "id": "transcribe-openai",
+  "kind": "media",
+  "version": "1.0.0",
+  "label": "OpenAI transcription",
+  "description": "Turns speech into text with the OpenAI transcription API. The sound file goes to OpenAI. Needs an OpenAI key and costs about $0.003 a minute. Files over 25 MB are refused by OpenAI. Shape not run live, checked 2026-12.",
+  "does": "transcribe",
+  "order": 20,
+  "format": "http",
+  "url": "https://api.openai.com/v1/audio/transcriptions",
+  "method": "POST",
+  "headers": { "Authorization": "Bearer {key}" },
+  "keys": [{ "env": "OPENAI_API_KEY" }],
+  "form": { "file": "{file}", "model": "{model}", "response_format": "json" },
+  "answer": { "type": "json", "path": "text", "as": "text" },
+  "defaults": { "model": "gpt-4o-mini-transcribe" },
+  "price": { "perMinute": 0.003 }
+}

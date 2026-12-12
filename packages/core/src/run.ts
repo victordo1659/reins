@@ -90,6 +90,14 @@ export interface PauseReason {
   spendKey?: string;
   reason?: string;
   text?: string;
+  /**
+   * gate: the exact revision this approval is about (a block's text; the host shows it with the question and asks a person, never `--yes` or auto-approve).
+   * Approving records it under the step (`vm.claim` spends it), and the snapshot carries it, so the answer is kept before whatever it allows starts.
+   */
+  bound?: string;
+  /** User-facing review text, separate from the approval identity. */
+  review?: string;
+  preview?: { file: string; sha: string };
   /** link-budget-used: the jump that was interrupted, and its counter key. */
   to?: number;
   linkKey?: string;
@@ -118,6 +126,7 @@ export interface RunEvents {
   card_queued: unknown;
   card_delivered: unknown;
   gate_approved: unknown;
+  gate_claimed: unknown;
   link_jump: unknown;
   link_budget_exceeded: unknown;
   budget_warning: unknown;
@@ -202,6 +211,8 @@ export interface RunOptions {
   recall?: (topics: string[]) => Promise<string[]>;
   /** The text of the installed skill `name` for a step that lists it in `skills:`; undefined when there is none. */
   skillText?: (name: string) => Promise<string | undefined>;
+  /** The job rules a subagent step's `rules:` files hold for the worker named by its title: the text it is sent and the rule ids (logged on `subagent_started`). */
+  ruleText?: (files: string[], worker: string) => { text: string; ids: string[] };
   store?: (what: string, summary: string) => Promise<void>;
   diffLines?: () => Promise<number>;
   /** The project folder: passed to the engine, and guard paths are matched relative to it. */
@@ -327,6 +338,8 @@ export interface RunSnapshot {
   handback?: string[];
   /** A change request that a USD pause cut off, with the gate it came from. */
   changeRequest?: { note: string; gate: PauseReason };
+  /** Approvals of a `bound` gate not yet spent, by step id. Written only while there is one. */
+  approved?: Record<string, string>;
   /** Written only when a track exists or has existed (a group is live or a result was kept); a run with none writes exactly the keys above. */
   tracks?: TrackSnap[];
   groups?: GroupSnap[];
@@ -353,6 +366,8 @@ const LOG_MAX = 100;
 /** The pauses a mod's op may raise: the ones the run's own answers (approve, allow more, resume) handle for any step. */
 const MOD_PAUSES: readonly string[] = ['gate', 'budget-used', 'link-budget-used', 'agent-blocked', 'stop'];
 const PAUSE_TEXT_MAX = 200;
+/** A bound gate's revision text: every pinned path and digest of a real job (a stage folder of props, cues, a mix) fits. */
+const BOUND_TEXT_MAX = 1000;
 /** How long Stop or close waits for the op of a block of the pack, or of its copy, that has not settled: a little over the 10 minutes the built-in's command is given (server `commands.ts`). */
 const BUILTIN_GRACE_MS = 11 * 60_000;
 
@@ -362,7 +377,10 @@ function modPause(mod: ModInfo, p: unknown, length: number, cut: (text: string) 
   const type = o.type;
   if (typeof type !== 'string' || !MOD_PAUSES.includes(type)) cut(`The block "${mod.id}" paused the run with a reason it may not use (${tame(String(type), 40)}); Resume tries again`);
   const out: Record<string, unknown> = { type };
-  for (const k of ['stepId', 'reason', 'text', 'linkKey']) { const s = tame(o[k], PAUSE_TEXT_MAX); if (s !== undefined) out[k] = s; }
+  for (const k of ['stepId', 'reason', 'text', 'linkKey', 'bound']) { const s = tame(o[k], k === 'bound' ? BOUND_TEXT_MAX : PAUSE_TEXT_MAX); if (s !== undefined) out[k] = s; }
+  if ((type === 'gate' || type === 'stop') && typeof o.review === 'string') out.review = o.review.slice(0, 8192);
+  const preview = o.preview as PauseReason['preview'];
+  if ((type === 'gate' || type === 'stop') && typeof preview?.file === 'string' && preview.file.length <= 200 && typeof preview.sha === 'string' && /^[a-f0-9]{64}$/.test(preview.sha)) out.preview = { file: preview.file, sha: preview.sha };
   for (const k of ['limit', 'spent']) { const n = o[k]; if (typeof n === 'number' && Number.isFinite(n)) out[k] = n; }
   const to = o.to;
   if (sound(to, length)) out.to = to;
@@ -419,6 +437,7 @@ export class Run {
   private judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
   private recall?: (topics: string[]) => Promise<string[]>;
   private skillText?: (name: string) => Promise<string | undefined>;
+  private ruleText?: RunOptions['ruleText'];
   /** `sessionId\0name` of each skill text the main line sent: a session holds it already. ponytail: not in the snapshot, so a resumed run sends a skill once more. */
   private skillsSent = new Set<string>();
   private storeFn?: (what: string, summary: string) => Promise<void>;
@@ -432,6 +451,8 @@ export class Run {
   private capped = false;
   /** A change request at a gate that a USD pause cut off: sent again by the next `step`, then the gate asks again. */
   private changeRequest?: { note: string; gate: PauseReason };
+  /** The approvals of `bound` gates, by step id, until a block claims them. */
+  private approvals = new Map<string, string>();
   private switchModel?: (model: string, step: string) => Promise<SwitchOutcome>;
   private setReasoning?: (level: string, step: string) => void;
   private runCost = 0;
@@ -495,6 +516,7 @@ export class Run {
     this.judge = opts.judge;
     this.recall = opts.recall;
     this.skillText = opts.skillText;
+    this.ruleText = opts.ruleText;
     this.storeFn = opts.store;
     this.diffLines = opts.diffLines;
     this.cwd = opts.cwd;
@@ -1070,6 +1092,8 @@ export class Run {
       goto: (i) => { t.pc = i; },
       running: () => this.alive(t),
       log: (type, data) => this.logEvent(type, data, t),
+      cwd: this.cwd ?? '',
+      claim: (step) => this.claim(step, t),
       judge: (c) => this.judgeCond(c, false, t),
       pause: (p) => this.pauseTrack(t, p),
       setRecall: (ctx) => { t.recall = ctx; },
@@ -1135,8 +1159,10 @@ export class Run {
     const s = opened.session;
     if (!this.alive(t)) { await s.close().catch(() => {}); return false; }   // a Stop while it opened sends nothing
     const rec: SubagentRecord = resumed ?? { sessionId: s.sessionId, cost: 0 };   // an unresumable old record never cost anything: cost > 0 means a reply was counted
+    const ruleFiles = (step.attrs.rules ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    const rules = !resumed && ruleFiles.length ? this.ruleText?.(ruleFiles, title) ?? { text: `[Reins · job rules]\nThis host cannot read ${ruleFiles.join(', ')}. Tell the user; do not guess the rules.`, ids: [] } : undefined;
     this.subagents[id] = rec;   // before the row below: its snapshot holds the session id, so a crash resumes it
-    this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}) }, t);
+    this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}), ...(rules?.ids.length ? { rules: rules.ids.join(', '), ruleCount: rules.ids.length } : {}) }, t);
     // A note typed with Resume (drive.ts queues it as a steer card) was meant for the subagent.
     const cards: QueuedCard[] = resumed ? (t === this.main ? this.pendingCards.splice(0) : t.notes?.splice(0) ?? []) : [];
     const notes = cards.map(textOfCard);
@@ -1146,7 +1172,7 @@ export class Run {
     try {
       const top = this.program[t.pc]?.top ?? 0;
       // A fresh session each turn (a resumed one holds the text already): every named skill.
-      const skills = resumed ? [] : await this.skillTexts(step);
+      const skills = resumed ? [] : [...await this.skillTexts(step), ...(rules?.text ? [rules.text] : [])];
       result = await this.runTurn(t, s, id, resumed ? CARRY_ON + notes.map((n) => `\n\n[Reins · a note from the user]\n${n}`).join('')
         : compileTurn(step, { workflowName: this.workflow.name, stepIndex: top, totalSteps: this.workflow.steps.length, always: this.workflow.always,
           ...(skills.length > 0 ? { skills } : {}),
@@ -1460,9 +1486,20 @@ export class Run {
   approve(track?: string) {
     const f = this.awaiting(track, 'gate');
     if (!f) return;
+    // A `bound` gate keeps its answer before the event: the app saves a snapshot on every event, so the approval is on disk before the run moves on.
+    if (f.p.bound !== undefined && f.p.stepId !== undefined) this.approvals.set(f.p.stepId, f.p.bound);
     this.unpause(f.t);
-    this.logEvent('gate_approved', {}, f.t);
-    f.t.pc++;
+    if (f.p.bound !== undefined) f.t.pc++;
+    this.logEvent('gate_approved', f.p.bound !== undefined ? { bound: f.p.bound } : {}, f.t);
+    if (f.p.bound === undefined) f.t.pc++;
+  }
+
+  /** Spends the approval of a `bound` gate and returns the revision it was given for (none: no approval). The event saves the run before the caller starts anything. */
+  private claim(step: string, t: Track): string | undefined {
+    const bound = this.approvals.get(step);
+    this.approvals.delete(step);
+    this.logEvent('gate_claimed', { step, ...(bound !== undefined ? { bound } : {}) }, t);
+    return bound;
   }
 
   /** Allow `n` more at a loop or link budget pause: the run's own, or with a key that track's. */
@@ -1636,6 +1673,7 @@ export class Run {
       ...(Object.keys(this.subagents).length ? { subagents: structuredClone(this.subagents) } : {}),
       ...(this.handback.length ? { handback: [...this.handback] } : {}),
       ...(this.changeRequest ? { changeRequest: structuredClone(this.changeRequest) } : {}),
+      ...(this.approvals.size ? { approved: Object.fromEntries(this.approvals) } : {}),
       ...this.trackSnap(),
     };
   }
@@ -1711,6 +1749,7 @@ export class Run {
     const isObj = (x: unknown) => typeof x === 'object' && x !== null && !Array.isArray(x);
     if (s.kinds !== undefined && (!isObj(s.kinds) || Object.values(s.kinds).some((v) => typeof v !== 'string'))) bad('kinds is not a map of kind to version');
     if (s.ended !== undefined && (!Array.isArray(s.ended) || s.ended.some((e) => !isObj(e) || typeof e.key !== 'string' || typeof e.text !== 'string'))) bad('ended is not a list of results');
+    if (s.approved !== undefined && (!isObj(s.approved) || Object.values(s.approved).some((v) => typeof v !== 'string'))) bad('approved is not a map of step to revision');
     if (s.usdSpent !== undefined && (!isObj(s.usdSpent) || Object.values(s.usdSpent).some((v) => typeof v !== 'number' || !Number.isFinite(v) || v < 0))) bad('usdSpent is not a map of amounts');
     if (s.usdExtra !== undefined && (!isObj(s.usdExtra) || Object.values(s.usdExtra).some((v) => typeof v !== 'number' || !Number.isFinite(v)))) bad('usdExtra is not a map of amounts');
     if (s.tracks !== undefined && !Array.isArray(s.tracks)) bad('tracks is not a list');
@@ -1769,6 +1808,7 @@ export class Run {
       judge: opts.judge,
       recall: opts.recall,
       skillText: opts.skillText,
+      ruleText: opts.ruleText,
       store: opts.store,
       diffLines: opts.diffLines,
       cwd: opts.cwd,
@@ -1817,6 +1857,7 @@ export class Run {
     if (snapshot.subagents) run.subagents = Object.assign(Object.create(null), structuredClone(snapshot.subagents));
     if (snapshot.handback) run.handback = [...snapshot.handback];
     if (snapshot.changeRequest) run.changeRequest = structuredClone(snapshot.changeRequest);
+    if (snapshot.approved) run.approvals = new Map(Object.entries(snapshot.approved));
     // A track that was running when the run was saved (a detach leaves them so) runs again; a paused one keeps its pause; an ended one is no track.
     for (const s of [...(snapshot.tracks ?? [])].sort((a, b) => a.order - b.order)) run.tracks.set(s.key, run.unsnapTrack(s));
     for (const g of snapshot.groups ?? []) {

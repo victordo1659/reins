@@ -5,10 +5,10 @@ import { pathToFileURL } from 'node:url';
 import { questionRefusal } from '../questions/index.js';
 import { ABSENT_KINDS, NODES, RETIRED_KINDS, checkMode, checkSkills, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, relPath, turnInstr } from '@reins/core';
 import type { NodeType } from '@reins/core';
-import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, show } from './kinds.js';
+import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, runsOf, show } from './kinds.js';
 import { Registry } from './registry.js';
 import { retiredKinds } from './retired.js';
-import type { Carried, DeliveryFn, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredTool, Runner, SchedulerFactory, ToolDef } from './types.js';
+import type { Carried, ChannelFactory, DeliveryFn, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredTool, Runner, SchedulerFactory, ToolDef } from './types.js';
 
 for (const [k, w] of Object.entries(retiredKinds)) RETIRED_KINDS.set(k, w);
 
@@ -510,6 +510,11 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
       if (typeof f !== 'function') throw new Error('registerScheduler needs a function.');
       return registry.register('scheduler-impl', String(raw.id), f);
     }),
+    registerChannel: live((f: ChannelFactory) => {
+      if (kindId !== 'channel') throw new Error(`\`registerChannel\` is for channel mods; this is a ${kindId} mod.`);
+      if (typeof f !== 'function') throw new Error('registerChannel needs a function.');
+      return registry.register('channel-impl', String(raw.id), f);
+    }),
     // A tool name need not be the mod's id (one mod may bring several), so the own-name rule of `mayShadow` is the mod's `provides.tools` here.
     registerTool: live((t: ToolDef) => {
       if (kindId !== 'tool' && kindId !== 'scheduler') throw new Error(`\`registerTool\` is for tool and scheduler mods; this is a ${kindId} mod.`);
@@ -573,7 +578,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
   const list = (f: Found, id: string, kind: string, problems: Problem[]): LoadedMod => {
     listed.add(f);
     const mod: LoadedMod = {
-      id, kind, source: f.source, dir: f.dir, enabled: true, hasCode: f.raw?.main !== undefined || kindOf(kind)?.runs === true,
+      id, kind, source: f.source, dir: f.dir, enabled: true, hasCode: f.raw?.main !== undefined || runsOf(kindOf(kind), f.raw),
       trusted: f.source === 'bundled', problems, manifest: f.raw,
       ...(required.has(id) ? { required: true as const } : {}),
       ...(f.source === 'bundled' && f.raw?.pack === 'default' ? { pack: 'default' as const } : {}),
@@ -636,7 +641,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
       }
       let raw = f.raw!;
       let files: Bytes[] | undefined;
-      const runs = kind.runs === true; // a command, not an import: hashed and trusted like code, published, never imported
+      const runs = runsOf(kind, raw); // a command, not an import: hashed and trusted like code, published, never imported
       const imports = raw.main !== undefined;
       if (f.source === 'user' && (imports || runs)) {
         // One snapshot: the manifest, the hash, `main` and the cache copy all come from these buffers.

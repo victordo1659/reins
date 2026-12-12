@@ -1,0 +1,19 @@
+{
+  "reins": 1,
+  "id": "speech-openai",
+  "kind": "media",
+  "version": "1.0.0",
+  "label": "OpenAI speech",
+  "description": "Speaks text with the OpenAI speech API. Your text goes to OpenAI. Needs an OpenAI key and costs about $0.015 per 1,000 characters. Shape not run live, checked 2026-12.",
+  "does": "speech",
+  "order": 20,
+  "format": "http",
+  "url": "https://api.openai.com/v1/audio/speech",
+  "method": "POST",
+  "headers": { "Authorization": "Bearer {key}", "Content-Type": "application/json" },
+  "keys": [{ "env": "OPENAI_API_KEY" }],
+  "body": "{\"model\":\"{model}\",\"input\":\"{text}\",\"voice\":\"{voice}\",\"speed\":{speed},\"response_format\":\"mp3\"}",
+  "answer": { "type": "bytes" },
+  "defaults": { "model": "tts-1", "voice": "alloy" },
+  "price": { "perKChars": 0.015 }
+}

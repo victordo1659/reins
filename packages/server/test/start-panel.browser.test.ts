@@ -60,7 +60,7 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
     return dir;
   };
 
-  it('memory off: the front door and a fresh chat make no console error and no 4xx answer; templates show, Fix failing tests waits for a check', async () => {
+  it('memory off: the front door and a fresh chat make no console error and no 4xx answer; only the chips that work now show', async () => {
     const w = await world();
     const { page } = w;
     await page.goto(w.srv.url);
@@ -68,35 +68,22 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
     await w.chat(w.cwd);   // a folder with no test command
     const panel = page.locator('.startp');
     await panel.waitFor();
-    await panel.getByText('What should the AI do?', { exact: false }).waitFor();
-    for (const label of ['Fix failing tests', 'Add a feature', 'Explain this project']) await panel.getByRole('button', { name: label, exact: true }).waitFor();
+    for (const label of ['Add a feature', 'Explain this project']) await panel.getByRole('button', { name: label, exact: true }).waitFor();
     expect(await panel.getByRole('button', { name: 'Blank playbook' }).count()).toBe(0);   // Blank is for New playbook
-    const fix = panel.getByRole('button', { name: 'Fix failing tests', exact: true });
-    expect(await fix.isDisabled()).toBe(true);
-    expect(await fix.getAttribute('title')).toBe('Set a check first: this template runs the tests.');
-    expect(await panel.getByRole('button', { name: 'Add a feature', exact: true }).isDisabled()).toBe(false);
-    await panel.getByText('No test command found.', { exact: true }).waitFor();
-    await panel.getByRole('button', { name: 'Set one' }).waitFor();
+    expect(await panel.getByRole('button', { name: 'Fix failing tests', exact: true }).count()).toBe(0);   // waits for a check: not offered, not a dead button
+    expect(await panel.innerText()).not.toMatch(/What should the AI do|No test command found|Set one/);   // one quiet row of chips, no noise
     expect(await panel.getByRole('button', { name: 'Keep notes here' }).count()).toBe(0);   // memory is off: no question
     await page.screenshot({ path: path.join(SHOTS, 'start-panel-01-no-check.png') });
     expect(w.errors).toEqual([]);
     expect(w.bad).toEqual([]);
   }, T);
 
-  it('picking a template and sending starts a run with that template; Set one saves a command and Fix failing tests then works', async () => {
+  it('picking a template and sending starts a run with that template; the panel is gone once a message exists', async () => {
     const w = await world();
     const { page } = w;
     const id = await w.chat(w.cwd);
     const panel = page.locator('.startp');
     await panel.waitFor();
-    // Set one: type a command, Enter; the line and the template follow
-    await panel.getByRole('button', { name: 'Set one' }).click();
-    await panel.getByRole('textbox', { name: 'Test command' }).fill('node -e 0');
-    await panel.getByRole('textbox', { name: 'Test command' }).press('Enter');
-    await panel.getByText('Check after each job: node -e 0', { exact: true }).waitFor();
-    const fix = panel.getByRole('button', { name: 'Fix failing tests', exact: true });
-    await expect.poll(() => panel.getByRole('button', { name: 'Fix failing tests', exact: true }).isDisabled()).toBe(false);
-    expect(await fix.isDisabled()).toBe(false);
     // pick Explain this project: a chip shows, the box is focused; Send goes to the template
     await panel.getByRole('button', { name: 'Explain this project', exact: true }).click();
     await page.locator('.chip.tag', { hasText: 'Template: Explain this project' }).waitFor();
@@ -118,41 +105,15 @@ describe.skipIf(skip)('start panel (W5 6.2)', () => {
     expect(w.bad).toEqual([]);
   }, T);
 
-  it('a found check: Use it saves it, Change edits it, No check says so; the saved command is what the server holds', async () => {
+  it('a saved check offers Fix failing tests', async () => {
     const w = await world();
     const { page } = w;
     const a = project();
-    await w.chat(a);
-    const panel = page.locator('.startp');
-    await panel.getByText('Check after each job: npm test (package.json has a test script)', { exact: true }).waitFor();
-    expect(await panel.getByRole('button', { name: 'Fix failing tests', exact: true }).isDisabled()).toBe(true);   // found is not saved
-    await page.screenshot({ path: path.join(SHOTS, 'start-panel-04-found.png') });
-    await panel.getByRole('button', { name: 'Use it' }).click();
-    await panel.getByText('Check after each job: npm test', { exact: true }).waitFor();
-    await panel.getByRole('button', { name: 'Change' }).waitFor();
-    expect(await panel.getByRole('button', { name: 'Use it' }).count()).toBe(0);
-    const saved = await request(w.srv, 'GET', `/api/check?cwd=${encodeURIComponent(a)}`);
-    expect(saved.json.saved.command).toBe('npm test');
-    await expect.poll(() => panel.getByRole('button', { name: 'Fix failing tests', exact: true }).isDisabled()).toBe(false);
-    // Change
-    await panel.getByRole('button', { name: 'Change' }).click();
-    const input = panel.getByRole('textbox', { name: 'Test command' });
-    expect(await input.inputValue()).toBe('npm test');
-    await input.fill('node -e 1');
-    await input.press('Enter');
-    await panel.getByText('Check after each job: node -e 1', { exact: true }).waitFor();
-    expect((await request(w.srv, 'GET', `/api/check?cwd=${encodeURIComponent(a)}`)).json.saved.command).toBe('node -e 1');
-    // No check, in another folder
-    const b = project();
-    await w.chat(b);
-    await panel.getByRole('button', { name: 'No check' }).click();
-    await panel.getByText('No check after each job.', { exact: true }).waitFor();
-    expect(await panel.getByRole('button', { name: 'Fix failing tests', exact: true }).isDisabled()).toBe(true);
-    const none = await request(w.srv, 'GET', `/api/check?cwd=${encodeURIComponent(b)}`);
-    expect(none.json.saved?.command).toBeUndefined();
-    expect(none.json.saved).toBeDefined();
-    expect(w.errors).toEqual([]);
-    expect(w.bad).toEqual([]);
+    await w.chat(a);   // the folder is open: the server takes a check for it
+    expect(await page.locator('.startp').getByRole('button', { name: 'Fix failing tests', exact: true }).count()).toBe(0);
+    expect((await request(w.srv, 'PUT', '/api/check', { body: { cwd: a, command: 'npm test' } })).status).toBe(200);
+    await w.chat(a);   // a new chat there reads it
+    await page.locator('.startp').getByRole('button', { name: 'Fix failing tests', exact: true }).waitFor();
   }, T);
 
   it('the memory folder question shows when the backend would create a folder; Keep notes here answers it once and it goes', async () => {

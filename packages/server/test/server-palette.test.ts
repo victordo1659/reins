@@ -46,7 +46,7 @@ describe('GET /api/palette', () => {
     expect(names(b, 'Playbooks')).toContain('ship-it');
     expect(names(a, 'Playbooks')).toContain('template-explain');
     expect(names(a, 'Chat')).toEqual(expect.arrayContaining(['stop', 'compress']));
-    expect(names(a, 'Skills')).toEqual(['release-notes']);
+    expect(names(a, 'Skills')).toEqual(['release-notes', 'ffmpeg', 'subtitles']);   // the home's, then the two bundled media skills
     expect(names(a, 'Tags').length).toBeGreaterThan(0);
     const cats = [...new Set(a.items.map((i) => i.category))];
     expect(cats.indexOf('Chat')).toBeLessThan(cats.indexOf('Playbooks'));

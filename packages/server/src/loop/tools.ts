@@ -68,6 +68,8 @@ export interface ToolOut {
   isError?: boolean;
   /** Files the tool returns (an image, a PDF): refs of stored bytes; the text stays in `text`. */
   media?: Media[];
+  /** True: the chat shows this answer's media right after the tool bead (the tool event carries it). */
+  show?: true;
 }
 
 export interface Tool {
@@ -207,7 +209,7 @@ const read: Tool = {
     if (got === 'notfile') return fail(`${shown} is not a regular file, so Reins does not open it.`);
     const buf = got.buf;
     const type = sniff(buf.subarray(0, BINARY_PEEK));
-    const sendable = type.kind === 'image' || type.mime === 'application/pdf';
+    const sendable = type.kind === 'image' || type.kind === 'audio' || type.mime === 'application/pdf';
     const homed = homeGuard(ctx.home)(got.st);
     if (homed !== 'ok') return fail(homed === 'home' ? HOME_WORDS : HOME_UNKNOWN_WORDS);
     // Recorded before any refusal below: a file Read will not show (binary, too big) must still be replaceable by Write.

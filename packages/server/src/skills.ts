@@ -21,6 +21,8 @@ export interface SkillSource {
   label?: string;
   read: boolean;
   paths: Array<{ path: string; dirEnv?: string }>;
+  /** The source mod's own folder: what a bundled `@mod/x` path is under. No `dir` skips such a path. */
+  dir?: string;
 }
 
 export interface Skill {
@@ -153,7 +155,7 @@ function scan(root: string, links: boolean): string[] {
  * A name already taken makes the later one `shadowedBy` the first; it stays in the list. Read on each call; never throws.
  */
 /** `browse`: also scan the sources the agent does not read (other apps' folders, shown on Browse). They can hold hundreds of skills
- * (3.4 s a call on a machine with Hermes' set), so only the Marketplace list asks for them; the agent, the palette and a message never do. */
+ * (about 160 ms a call on a machine with Hermes' set), so only the Marketplace list asks for them; the agent, the palette and a message never do. */
 export function findSkills(o: { home: string; cwd: string; sources: SkillSource[]; env?: NodeJS.ProcessEnv; browse?: boolean }): Skill[] {
   const env = o.env ?? process.env;
   const out: Skill[] = [];
@@ -169,8 +171,14 @@ export function findSkills(o: { home: string; cwd: string; sources: SkillSource[
   for (const src of [...o.sources.filter((s) => s.read), ...(o.browse ? o.sources.filter((s) => !s.read) : [])]) {
     for (const p of src.paths) {
       const far = p.path.startsWith('~/');
+      const inMod = p.path.startsWith('@mod/');
       let root: string;
-      if (far) {
+      if (inMod) {
+        if (!src.dir) continue;
+        const base = real(src.dir);
+        root = real(path.resolve(base, p.path.slice(5)));
+        if (!isUnder(root, base)) continue;
+      } else if (far) {
         const moved = p.dirEnv ? env[p.dirEnv] : undefined;
         const home = envHome(env);
         if (!moved && !home) continue;

@@ -38,8 +38,8 @@ export interface ModelRequest {
   tools?: ToolSpec[];
   effort?: string;
   maxOutput?: number;
-  /** `search`: the wire adds the provider's own search tool (`nativeSearch.tool`) to this call. */
-  native?: 'search';
+  /** `search` or `image`: the wire adds the provider's own search tool (`nativeSearch.tool`) or image tool (`nativeImage.tool`) to this call. */
+  native?: 'search' | 'image';
 }
 
 /** A provider manifest's `nativeSearch` (checked by the provider kind): the raw server-side search tool, a model that overrides `small` for it, the price of one call. */
@@ -49,7 +49,13 @@ export interface NativeSearch { tool: Record<string, unknown>; model?: string; u
 export const nativeSearchOf = (p: object): NativeSearch | undefined => (p as { nativeSearch?: NativeSearch }).nativeSearch;
 
 /** The open options the loop engine reads beyond core's `OpenOptions`: `native` goes on every request of that engine (the one-off `ask` engine). */
-export interface NativeOpen { native?: 'search' }
+export interface NativeOpen { native?: 'search' | 'image' }
+
+/** A provider manifest's `nativeImage` (checked by the provider kind): the raw server-side image tool, a model that overrides `small` for it, the price of one call. */
+export interface NativeImage { tool: Record<string, unknown>; model?: string; usdPerCall?: number }
+
+/** The `nativeImage` of a provider manifest, or undefined (the kind already checked its shape). */
+export const nativeImageOf = (p: object): NativeImage | undefined => (p as { nativeImage?: NativeImage }).nativeImage;
 
 /** Tokens of one model call. `input` excludes cache reads and writes (spec 4.7); `reasoning` is part of `output`. */
 export interface Usage {

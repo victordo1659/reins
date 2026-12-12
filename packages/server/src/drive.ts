@@ -2,10 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   printCond, showText, usdText,
-  type Cond, type Decision, type Engine, type EngineSession, type PauseReason, type Run, type RunEventRecord,
+  type Cond, type Decision, type Engine, type EngineSession, type Media, type PauseReason, type Run, type RunEventRecord,
   type RunOptions, type ToolRequest, type Workflow,
 } from '@reins/core';
 import { runCommand } from './commands.js';
+import { workerRulesIn } from './mods/job-rules/review.js';
 import type { Mods } from './mods/types.js';
 import { readSkill, type Skill } from './skills.js';
 import { shownStep } from './trackKey.js';
@@ -19,9 +20,12 @@ export interface Question { id: string; kind: 'gate' | 'budget' | 'resume' | 'to
   long?: true;
   /** One plain sentence for a person: what the tool would do (G12). The prompt line is unchanged for the terminal. */
   plain?: string;
+  review?: string;
+  media?: Media[];
   /** Never answered by auto-approve or a fence. */
   human?: true }
 export interface DriveIo {
+  reviewMedia?: (preview: NonNullable<PauseReason['preview']>) => Promise<Media | undefined>;
   ask(q: Question): Promise<string | null>; say(line: string): void; write(chunk: string): void;
   /** The run is over (stopped, done, or the driver is leaving): settles every question of this run that is still open with `null`, a tool question as a denial. Without it a Stop with a judge question open never lets the run close. */
   cancel?(why: string): void;
@@ -128,11 +132,15 @@ export async function driveRun(run: Run, io: DriveIo, save: () => void): Promise
 /** Answer a pause: the run's own, or (`p.track`) one track's, whose answers carry its key. Returns false when the asker went away (the run stays saved). */
 async function onPause(run: Run, io: DriveIo, p: PauseReason): Promise<boolean> {
   const title = p.title ? { title: p.title } : {};
+  const preview = p.preview && io.reviewMedia ? await io.reviewMedia(p.preview) : undefined;
+  const review = p.review ? { review: p.review + (p.preview && io.reviewMedia && !preview ? '\nPreview unavailable. Check the staged file before approving.' : ''), ...(preview ? { media: [preview] } : {}) } : {};
   if (p.type === 'gate') {
     io.say(`⏸ gate ${p.stepId}: until ${p.cond ? printCond(p.cond) : 'you approve'}`);
     const last = lastTurnText(run.getEvents(), p.track);
     if (last) io.say(indent(last.split('\n').slice(-15).join('\n')) + '\n');
-    const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...title });
+    // A gate bound to one revision shows it in full, and only a person answers it: auto-approve, a fence and `--yes` leave it alone.
+    if (p.review && !io.reviewMedia) io.say(showText(io.redact?.(p.review) ?? p.review, { lines: true }));
+    const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...(p.bound !== undefined ? { detail: p.bound, long: true as const, human: true as const } : {}), ...review, ...title });
     if (a === null) return false;
     const ans = parseAnswer('gate', a);
     if (ans.t === 'approve') run.approve(p.track);
@@ -177,7 +185,8 @@ async function onPause(run: Run, io: DriveIo, p: PauseReason): Promise<boolean> 
   }
   if (p.type === 'agent-blocked' || p.type === 'stop') {
     io.say(p.type === 'stop' ? (p.stepId ? `⏸ ${p.stepId}: ${p.text}` : `⏹ stopped by a card: ${p.text}`) : `⏸ the agent is blocked: ${p.reason}`);
-    const a = await io.ask({ id: questionId(), kind: 'resume', prompt: 'resume [note] / stop', ...title, ...(p.type === 'stop' && !p.stepId ? { human: true as const } : {}) });
+    if (p.review && !io.reviewMedia) io.say(showText(io.redact?.(p.review) ?? p.review, { lines: true }));
+    const a = await io.ask({ id: questionId(), kind: 'resume', prompt: 'resume [note] / stop', ...title, ...review, ...(p.review || (p.type === 'stop' && !p.stepId) ? { human: true as const } : {}) });
     if (a === null) return false;
     const ans = parseAnswer('resume', a);
     if (ans.t === 'resume') run.resume(p.track, ans.note || undefined);   // the run's own line queues the note as a steer card; a track carries it in its next turn
@@ -269,6 +278,8 @@ export function runOptions(io: DriveIo, o: {
       const r = await readSkill(s, undefined, skills?.redact ? { redact: skills.redact } : {});
       return r.error ? undefined : r.text;
     },
+    // ponytail: the rule format is the job-rules mod's; a second rule format would make this a mod hook.
+    ruleText: (files, worker) => workerRulesIn(cwd, files, worker),
     commandRunner: async (cmd) => {
       io.say(`$ ${cmd}`);
       let r: Awaited<ReturnType<typeof runCommand>>;

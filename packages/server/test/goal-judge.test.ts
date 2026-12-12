@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fingerprint, judgeGoal, oneLine, stalled, type GoalPack } from '../src/goal.js';
+import { factsOf, fingerprint, judgeGoal, oneLine, stalled, type GoalPack } from '../src/goal.js';
 
 const PACK: GoalPack = { judge: 'JUDGE', user: 'G=[{goal}] R=[{reply}] C=[{calls}]', continue: 'c' };
 const judge = (answer: string, o: { reply?: string; calls?: string[] } = {}) => {
@@ -40,6 +40,22 @@ describe('judgeGoal', () => {
     expect(p).not.toContain('HEAD');
     expect(p).toContain('C=[Write: a\nBash: b]');
     expect(p).toContain('G=[ship it]');
+  });
+});
+
+describe('factsOf (F3)', () => {
+  it('keeps notes, hook reasons and refusals, trimmed; drops goal notes and other rows', () => {
+    const f = factsOf([
+      { type: 'note', data: { text: 'Goal paused: x' } }, { type: 'note', data: { text: 'Background b1 ended.' } },
+      { type: 'engine', data: { type: 'hook', event: 'keep-guard', decision: 'changed', reason: 'gone\nmore' } },
+      { type: 'engine', data: { type: 'refusal', reason: 'no' } }, { type: 'engine', data: { type: 'text', text: 'hi' } }, { type: 'message', data: { text: 'hey' } },
+    ]);
+    expect(f).toEqual(['Background b1 ended.', 'keep-guard changed: gone', 'refusal: no']);
+  });
+  it('a pack without {facts} still gets them, after its text', async () => {
+    const asked: string[] = [];
+    await judgeGoal({ goal: 'g', reply: 'it is here', calls: [], facts: ['keep-guard changed: gone'], pack: PACK, ask: async (p) => { asked.push(p); return '{"verdict":"done"}'; } });
+    expect(asked[0]).toContain('keep-guard changed: gone');
   });
 });
 

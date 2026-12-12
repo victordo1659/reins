@@ -326,7 +326,8 @@ describe('the agent tools', () => {
     await plain.say('hello');
     const n = (s: string | undefined) => Number(/(\d+) playbooks?/.exec(s ?? '')?.[1]);
     expect(n(w.engines[0]!.opens[0]!.skills)).toBe(n(plain.engines[0]!.opens[0]!.skills) + 1);
-    expect(w.engines[0]!.opens[0]!.skills).not.toMatch(/\d+ skills?/);
+    const k = (s: string | undefined) => Number(/(\d+) skills?/.exec(s ?? '')?.[1]);   // the bundled media skills count in both; the playbook adds none
+    expect(k(w.engines[0]!.opens[0]!.skills)).toBe(k(plain.engines[0]!.opens[0]!.skills));
     // a skill with disable-model-invocation is no playbook for the agent
     const hidden = await world([[turn(step('reins_run_playbook', { name: 'csv' }))]], { auto: true, home: { ...home, 'skills/csv/SKILL.md': skill('disable-model-invocation: true\n') } });
     await hidden.say('make the sales report');

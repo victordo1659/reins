@@ -14,6 +14,30 @@ const row = (type: string, data: unknown = null, runId?: string): LogRow =>
   ({ sessionId: 's', seq: ++seq, ts: 0, type, data, ...(runId ? { runId } : {}) });
 const usage = (used: number) => row('engine', { type: 'usage', model: 'm', used, window: 1_000_000 });
 
+describe('media settings', () => {
+  const ok = (k: string, v: unknown) => (SETTINGS as Record<string, { valid: (v: unknown) => boolean }>)[k]!.valid(v);
+  it('media.order is a list of ids', () => {
+    expect(ok('media.order', ['speech-edge'])).toBe(true);
+    expect(ok('media.order', [1])).toBe(false);
+    expect(ok('media.order', 'x')).toBe(false);
+  });
+  it('media.rows maps a row id to one line values', () => {
+    expect(ok('media.rows', { 'speech-edge': { voice: 'a', 'voice.vi': 'b' } })).toBe(true);
+    expect(ok('media.rows', { 'speech-edge': { voice: 'a\nb' } })).toBe(false);
+    expect(ok('media.rows', { 'speech-edge': { voice: '' } })).toBe(false);
+    expect(ok('media.rows', { 'speech-edge': 'x' })).toBe(false);
+    expect(ok('media.rows', [])).toBe(false);
+    expect(ok('media.rows', Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`r${i}`, { voice: 'a' }])))).toBe(false);
+  });
+  it('media.speed is 0.25 to 4', () => {
+    expect(ok('media.speed', 1)).toBe(true);
+    expect(ok('media.speed', 0.25)).toBe(true);
+    expect(ok('media.speed', 0.1)).toBe(false);
+    expect(ok('media.speed', 5)).toBe(false);
+    expect(ok('media.speed', '1')).toBe(false);
+  });
+});
+
 describe('readSetting', () => {
   it('reads the default, a stored value, and falls back on an invalid one', () => {
     const store = openStore(':memory:');

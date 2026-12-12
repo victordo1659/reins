@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "discord",
+  "kind": "channel",
+  "version": "1.0.0",
+  "label": "Discord",
+  "description": "Links one private Discord thread you choose to one Reins chat in a folder you choose",
+  "main": "index.js",
+  "order": 100,
+  "keys": [{ "env": "DISCORD_BOT_TOKEN" }]
+}

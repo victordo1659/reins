@@ -59,6 +59,8 @@ reins cron pause|resume|remove|run <id>
 
 `add` also takes `--playbook <id or file>` (instead of the prompt), `--model`, `--engine`, `--effort` and `--deliver`.
 
+Switching from Hermes: `reins import hermes --dry-run`, then without `--dry-run` (run it once).
+
 ## Web search and pages
 
 The agent has two tools in every new chat:
@@ -107,6 +109,19 @@ The `computer` tool lets the agent see and use your screen: a screenshot of a wi
 - Esc stops it. Esc ends the running action and the chat's turn, and the agent cannot act again until you write a new message (a wake does not count). If Esc does not reach Reins, the tray icon has a Stop item while the computer is held. Use it when an administrator window or the UAC prompt has focus: Windows does not let a normal program send input to those windows (UIPI), so Reins refuses the call and says so. Run Reins as administrator to act on them.
 - Typing is one character at a time (about 40 seconds for 1,000 characters). `computer.maxWidth` (1366) is the widest screenshot sent.
 - The first call takes about 3 seconds while the helper starts.
+
+## Images, speech and transcripts
+
+Three agent tools (loadable on request, none pinned): `make_image`, `speak` and `transcribe`. Each tries its ways in order and moves on when one fails; the answer says which one worked. The ways are mods, so you can add or reorder them: see `packages/server/src/mods/README.md`.
+
+- **Images.** First the ChatGPT plan's own image tool (no extra cost; it works from a Claude chat too), then OpenAI or Gemini if you gave a key (`OPENAI_API_KEY`, `GEMINI_API_KEY`, about $0.04 an image). An image shows in the chat with Save and Attach, and the model sees it. Give `path` to save it in the project. Edit works on the ChatGPT plan and Gemini.
+- **Speech.** Edge voices are free, with no key (`edge-tts`, or through `uvx`, which fetches it once). Microsoft's service gets the text. The voice is set for each language (Vietnamese and English in Settings > Safety > Media), and the language is guessed from the text. OpenAI and Fish are there for a key. Each reply has a Read aloud button.
+- **Transcripts.** Local faster-whisper first (free; the first use downloads the model), then OpenAI. `srt: true` gives timings. The `ffmpeg` and `subtitles` skills cover cutting, converting and burning in subtitles.
+- **Voice input.** The mic button in the chat box records, then puts the text in the box. It does not send it.
+- **MCP media.** An image or sound from an MCP tool shows in the chat at once.
+- **Cost.** A paid way is charged to the chat and the dollar cap is checked first; Read aloud and voice input show as a line in the chat. `media.order`, `media.rows` and `media.speed` are the settings. Reins never downloads a link a provider answers with.
+
+The three tools add about 370 tokens to a request once loaded, and nothing before. A made image costs about 1,600 tokens each time the model sees it.
 
 ## Auto-approve
 
@@ -158,11 +173,55 @@ until: you approve
 
 Put playbooks in `<project>/.reins/workflows/` or `~/.reins/workflows/`. More in [`examples/`](https://gitlab.com/dat999zx/reins/-/tree/main/examples).
 
+### Job rules (opt-in)
+
+A `job-rules` step protects one start, such as a render, behind a preview you approved for exact files. A playbook without the step is not touched.
+
+```md
+## job-rules
+id: render
+rules: stage/rules.json
+inputs: stage/cue.json, stage/ref.png
+preview: stage/preview.mp4
+check: node tools/check.mjs
+action: node tools/render.mjs
+```
+
+`stage/rules.json` is a list of rules with a stable `id`, a readable `instruction` and `appliesTo` labels:
+
+```json
+[
+  {
+    "id": "scare-card",
+    "instruction": "Show the rule when the scare happens",
+    "appliesTo": ["Scene", "Sound"],
+    "check": { "file": "stage/cue.json", "fields": ["card", "hit"] }
+  },
+  {
+    "id": "lighting",
+    "instruction": "Match the reference lighting",
+    "appliesTo": ["Scene"]
+  }
+]
+```
+
+A rule check compares two nonnegative frame numbers in a JSON file listed under `inputs:`. Use an actual assembly export, for example `{"card":267,"hit":297}`. A list check matches times across two input files: `"check": {"each": {"file": "stage/props_vi.json", "list": "mcards", "at": "start"}, "near": {"file": "stage/cues.json", "where": {"kind": "state"}, "at": "start"}, "fps": 30, "within": 1}` passes when every card time has a sound cue within one frame (`list` names a key of the file's object, or leave it out when the file is the list; `where` keeps only items with those exact values; `fps` turns seconds into frames). Missing or unmatched numbers block the action and appear on the card. Rules without a check say **Needs review**. To send rules to workers, add `rules: stage/rules.json` to their `subagent` steps: each worker gets only the rules whose `appliesTo` names its title (any case), and the run feed says which rule ids it got. A worker's reply is never taken as proof; the card checks the assembled files. Existing non-JSON rule files are still pinned and marked for review.
+
+All paths are plain paths inside the folder the run works in. Put the staged copy there; the step only reads files it is told about. The card shows a supported preview up to 16 MiB (including phone and ffmpeg MP4s), matched to the revision, and folds hashes under **Technical details**.
+
+1. Reins reads the files, runs `check` (exit 0 is the evidence, not what an agent says) and pins one line of digests: the rules, each input, the preview and the action.
+2. The approval question shows that line and only you can answer it. `reins run --yes`, auto-approve and a fence do not answer it; the terminal prints the line before it asks.
+3. Your answer is saved before anything starts. Right before `action` runs, Reins reads the files again and spends the approval. The action starts only if the line is identical.
+4. A changed or missing file, a failed check, or an answer that was already used means no start: the run says which file changed and asks again about the new line. A question left from before a restart is dead; Resume asks a fresh one for the same pinned line.
+5. If the action fails, its approval is gone. Resume asks again; it never starts the action a second time on the old answer.
+
+This is a check on the workflow, not a sandbox. It does not stop a shell, a browser or another tool from running the same command, and it cannot undo what the action already started: files that change while it runs are not caught, so stage a copy for the action to read. Only the app answers the question for a person; `reins run` supports it by typing the answer.
+
 ## The pieces
 
 | | |
 |---|---|
-| **Steps** | `phase`, `say`, `run` (a shell command), `gate`, `verify`, `if` / `else`, `repeat`, `model` (switch the model, open a USD budget), `subagent` (a step in a session of its own), `end` (stops the playbook), `fork` (runs branches at the same time), `playbook` (runs another playbook file from the `blocks/` folder, with inputs) |
+| **Steps** | `phase`, `say`, `run` (a shell command), `gate`, `verify`, `if` / `else`, `repeat`, `model` (switch the model, open a USD budget), `subagent` (a step in a session of its own), `end` (stops the playbook), `fork` (runs branches at the same time), `playbook` (runs another playbook file from the `blocks/` folder, with inputs), `job-rules` (opt-in: one preview you approve for an exact revision, then one protected action) |
 | **Conditions** | `tests`, `cmd`, `diff`, `touches`, `same`, `attempts`, `drift`, `done`, `approve`, `llm`, `review`, joined with `and` / `or` / `not` |
 | **Wires** | `next` from a `fork` starts a branch (only the fork has the `next` handle), `on-fail` goes back and retries (with a max) |
 | **Auto cards** | `## whenever <condition>` fires a `now:` or `stop:` card by itself, e.g. `whenever attempts > 3` |

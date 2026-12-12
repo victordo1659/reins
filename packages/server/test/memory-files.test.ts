@@ -21,8 +21,8 @@ const redact = (s: string) => s.replace(/sk-[a-z0-9]+/g, '***');
 const has = (s: string) => /sk-[a-z0-9]+/.test(s);
 const budgets = { user: 500, project: 1000 };
 const noGit = async () => { throw new Error('not a git repository'); };
-const run = (m: ReturnType<typeof mk>, ops: unknown, o: { budgets?: { user: number; project: number }; hardCap?: boolean; git?: (cwd: string, args: string[]) => Promise<string> } = {}) =>
-  applyBatch({ dir: m.dir, cwd: m.cwd, ops, has, budgets: o.budgets ?? budgets, hardCap: o.hardCap ?? false, git: o.git ?? noGit });
+const run = (m: ReturnType<typeof mk>, ops: unknown, o: { budgets?: { user: number; project: number }; hardCap?: boolean; dry?: boolean; git?: (cwd: string, args: string[]) => Promise<string> } = {}) =>
+  applyBatch({ dir: m.dir, cwd: m.cwd, ops, has, budgets: o.budgets ?? budgets, hardCap: o.hardCap ?? false, git: o.git ?? noGit, dry: o.dry });
 const rd = (p: string) => fs.readFileSync(p, 'utf8');
 const lines = (p: string) => rd(p).split(/\r?\n/);
 
@@ -206,6 +206,53 @@ describe('applyBatch', () => {
     const r = await run(m, [{ op: 'add', target: 'project', text: 'x' }]);
     expect(r).toHaveProperty('refused');
     expect(fs.readdirSync(out)).toEqual([]);
+  });
+});
+
+describe('applyBatch dry run', () => {
+  const adds = ['One.', 'Two.', 'Three.'].map((text) => ({ op: 'add', target: 'user', text }));
+
+  it('creates no file and lists 3 adds', async () => {
+    const m = mk();
+    const r = await run(m, adds, { dry: true });
+    expect(fs.existsSync(userPath(m.dir))).toBe(false);
+    expect(r).toMatchObject({ answer: expect.stringMatching(/^Would save 3 changes\. About you: \d+ of 500 tokens\.$/) });
+    expect((r as { changes: unknown[] }).changes).toHaveLength(3);
+  });
+
+  it('does not call ensureExclude or create the project file', async () => {
+    const m = mk();
+    let called = 0;
+    await run(m, [{ op: 'add', target: 'project', text: 'Tests are in test/.' }], { dry: true, git: async () => { called++; return ''; } });
+    expect(called).toBe(0);
+    expect(fs.existsSync(projectPath(m.cwd))).toBe(false);
+  });
+
+  it('says how many are already there', async () => {
+    const m = mk();
+    await run(m, [adds[0]]);
+    const before = rd(userPath(m.dir));
+    const r = await run(m, adds, { dry: true });
+    expect((r as { answer: string }).answer).toMatch(/^Would save 2 changes\. 1 already there\. /);
+    expect(rd(userPath(m.dir))).toBe(before);
+  });
+
+  it('refuses a key with the same words as a real run', async () => {
+    const m = mk();
+    const ops = [{ op: 'add', target: 'user', text: 'token sk-abc123' }];
+    expect(await run(m, ops, { dry: true })).toEqual({ refused: WORDS.key });
+    expect(await run(m, ops)).toEqual({ refused: WORDS.key });
+  });
+
+  it('a real run after a dry run gives the same changes, and a second real run adds 0', async () => {
+    const m = mk();
+    const dry = await run(m, adds, { dry: true }) as { changes: unknown[] };
+    const real = await run(m, adds) as { changes: unknown[]; answer: string };
+    expect(real.changes).toEqual(dry.changes);
+    expect(real.answer).toMatch(/^Saved 3 changes\./);
+    const again = await run(m, adds) as { changes: unknown[]; answer: string };
+    expect(again.changes).toHaveLength(0);
+    expect(again.answer).toMatch(/^Saved 0 changes\. 3 already there\./);
   });
 });
 
