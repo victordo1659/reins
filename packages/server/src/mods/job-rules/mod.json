@@ -6,7 +6,7 @@
   "label": "Job rules",
   "description": "One preview you approve for an exact revision of the rules and inputs, then one protected action that starts only if nothing changed",
   "main": "index.js",
-  "order": 200,
+  "order": 138,
   "pack": "default",
   "provides": {
     "kinds": ["job-rules"],
