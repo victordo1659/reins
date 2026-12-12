@@ -31,9 +31,10 @@ const NO_HOME = 'No Hermes folder found; give --from <dir>.';
 
 /** The Hermes folder: `from`, then HERMES_HOME, then the parent of the first `~/` path that exists (the paths of the skills-hermes mod). */
 export function hermesHome(o: { from?: string; env: NodeJS.ProcessEnv; paths: string[] }): { dir: string } | { error: string } {
-  if (o.from) return { dir: o.from };
+  const there = (dir: string) => { try { return fs.statSync(dir).isDirectory(); } catch { return false; } };
+  if (o.from) return there(o.from) ? { dir: o.from } : { error: NO_HOME };
   const set = o.env.HERMES_HOME?.trim();
-  if (set) return { dir: set };
+  if (set) return there(set) ? { dir: set } : { error: NO_HOME };
   const home = envHome(o.env);
   if (home) {
     for (const p of o.paths) {
@@ -126,7 +127,7 @@ export function mapJob(raw: unknown, o: { folder?: string }): { name: string; bo
   if (!isEmpty(d)) {
     if (d === 'local') body.deliver = ['delivery-file'];
     else if (d === 'origin') return skip(SKIP.origin);
-    else return skip(skipDeliver(String(d)));
+    else return skip(skipDeliver(String(d).split(':')[0]!));
   }
 
   const cwd = str(j.workdir).trim() || o.folder;

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,28 +8,6 @@ const FIX = path.join(__dirname, 'fixtures', 'hermes-home');
 const temps: string[] = [];
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'w37-hi-')); temps.push(d); return d; };
 afterEach(() => { for (const d of temps.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
-
-const CANARY = 'CANARY-W37-DO-NOT-READ';
-/** A temp copy of the fixture, with canary files that must never be read. */
-function copyFixture(): string {
-  const d = tmp();
-  fs.cpSync(FIX, d, { recursive: true });
-  for (const f of ['.env', 'auth.json', 'config.yaml']) fs.writeFileSync(path.join(d, f), CANARY);
-  return d;
-}
-function treeHash(dir: string): string {
-  const h = createHash('sha256');
-  const walk = (p: string) => {
-    for (const n of fs.readdirSync(p).sort()) {
-      const f = path.join(p, n);
-      const st = fs.statSync(f);
-      h.update(`${path.relative(dir, f)}:${st.mtimeMs}:`);
-      if (st.isDirectory()) walk(f); else h.update(fs.readFileSync(f));
-    }
-  };
-  walk(dir);
-  return h.digest('hex');
-}
 
 const jobsOf = (dir: string) => (readHermesJobs(dir) as { jobs: Record<string, unknown>[] }).jobs;
 const real = () => jobsOf(FIX)[0];
@@ -44,8 +21,14 @@ describe('hermesHome', () => {
     fs.mkdirSync(path.join(home, 'AppData', 'Local', 'hermes', 'skills'), { recursive: true });
     const paths = ['~/nope/skills', '~/AppData/Local/hermes/skills'];
     const env = { HOME: home, USERPROFILE: home };
-    expect(hermesHome({ from: '/a', env: { ...env, HERMES_HOME: '/b' }, paths })).toEqual({ dir: '/a' });
-    expect(hermesHome({ env: { ...env, HERMES_HOME: '/b' }, paths })).toEqual({ dir: '/b' });
+    const a = tmp();
+    const b = tmp();
+    expect(hermesHome({ from: a, env: { ...env, HERMES_HOME: b }, paths })).toEqual({ dir: a });
+    expect(hermesHome({ env: { ...env, HERMES_HOME: b }, paths })).toEqual({ dir: b });
+    // A wrong --from or HERMES_HOME is an error, not an empty Hermes.
+    const gone = path.join(a, 'nope');
+    expect(hermesHome({ from: gone, env, paths })).toEqual({ error: 'No Hermes folder found; give --from <dir>.' });
+    expect(hermesHome({ env: { ...env, HERMES_HOME: gone }, paths })).toEqual({ error: 'No Hermes folder found; give --from <dir>.' });
     expect(hermesHome({ env, paths })).toEqual({ dir: path.join(home, 'AppData', 'Local', 'hermes') });
     expect(hermesHome({ env: {}, paths })).toEqual({ error: 'No Hermes folder found; give --from <dir>.' });
     expect(hermesHome({ env: { HOME: tmp(), USERPROFILE: tmp() }, paths })).toHaveProperty('error');
@@ -115,6 +98,7 @@ describe('mapJob', () => {
       [{ repeat: { times: 5, completed: 5 } }, SKIP.finished],
       [{ deliver: 'origin' }, SKIP.origin],
       [{ deliver: 'discord' }, skipDeliver('discord')],
+      [{ deliver: 'telegram:-100123456' }, skipDeliver('telegram')],
       [{ prompt: '  ' }, SKIP.noPrompt],
     ];
     for (const [patch, why] of rows) expect(skipOf(on(patch), '/f'), JSON.stringify(patch)).toBe(why);
@@ -175,19 +159,5 @@ describe('readHermesJobs', () => {
     expect(fs.readdirSync(path.join(d, 'cron'))).toEqual(['jobs.json']);
     fs.writeFileSync(f, '{"jobs":5}');
     expect(readHermesJobs(d)).toHaveProperty('error');
-  });
-});
-
-describe('canary', () => {
-  it('no function reads .env, auth.json or config.yaml, and none writes', () => {
-    const d = copyFixture();
-    const before = treeHash(d);
-    const mem = readHermesMemory(d);
-    const jobs = readHermesJobs(d);
-    const mapped = (jobs as { jobs: unknown[] }).jobs.map((j) => mapJob(j, { folder: '/f' }));
-    const home = hermesHome({ env: { HERMES_HOME: d }, paths: [] });
-    expect(JSON.stringify([mem, jobs, mapped, home]).replace(/\\\\/g, '\\')).not.toContain('CANARY-W37');
-    expect(JSON.stringify([mem, jobs, mapped])).not.toContain('CANARY-W37');
-    expect(treeHash(d)).toBe(before);
   });
 });

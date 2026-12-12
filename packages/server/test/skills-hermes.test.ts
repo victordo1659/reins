@@ -45,6 +45,7 @@ describe('skills-hermes', () => {
 
   it('skips .archive and a skill nested in node_modules', () => {
     const names = list(true, false).map((s) => s.name);
+    expect(names).toHaveLength(7);
     expect(names).not.toContain('old-skill');
     expect(names).not.toContain('nested-x');
   });
@@ -58,6 +59,7 @@ describe('skills-hermes', () => {
 
   it('path 2 does not double the list', () => {
     const got = list(true, false);
+    expect(got).toHaveLength(7);
     expect(new Set(got.map((s) => s.dir)).size).toBe(got.length);
   });
 

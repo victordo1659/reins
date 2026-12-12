@@ -4,7 +4,6 @@ import path from 'node:path';
 import type { CliCommand, CliCtx } from '../cli-command.js';
 import { connect, type Host } from '../cli-host.js';
 import { hermesHome, mapJob, readHermesJobs, readHermesMemory, sameJob } from '../hermes-import.js';
-import { envHome, loginPath } from '../login.js';
 import { applyBatch, userPath } from '../memory-files.js';
 import { findSkills } from '../skills.js';
 
@@ -15,21 +14,11 @@ const BUDGET = 500;
 const CUT = 100;
 
 type Path = { path: string; dirEnv?: string };
-const same = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
-
-const real = (p: string) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-
-/** The skills folder the server reads: the first manifest path that exists, resolved with this env as the server's env would be. */
-function skillsFolder(paths: Path[], env: NodeJS.ProcessEnv): string | undefined {
-  const home = envHome(env);
-  for (const p of paths) {
-    if (!p.path.startsWith('~/') || (!home && !(p.dirEnv && env[p.dirEnv]))) continue;
-    const dir = loginPath({ path: p.path, ...(p.dirEnv ? { dirEnv: p.dirEnv } : {}) } as Parameters<typeof loginPath>[0], p.dirEnv ? env[p.dirEnv] : undefined, home);
-    try { if (fs.statSync(dir).isDirectory()) return dir; } catch { /* not there */ }
-  }
-  return undefined;
-}
-
+const real = (p: string) => {
+  let r: string;
+  try { r = fs.realpathSync(p); } catch { r = path.resolve(p); }
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+};
 export const command: CliCommand = {
   name: 'import',
   usage: [
@@ -51,8 +40,13 @@ export const command: CliCommand = {
     const manifest = bundled?.manifest as Record<string, unknown> | undefined;
     if (!manifest) { c.err(`The ${ID} mod is not installed.`); return 1; }
     const paths = (Array.isArray(manifest.paths) ? manifest.paths : []) as Path[];
-    const found = hermesHome({ ...(typeof c.flags.from === 'string' ? { from: c.flags.from } : {}), env: c.io.env, paths: paths.map((p) => p.path) });
+    const where = { env: c.io.env, paths: paths.map((p) => p.path) };
+    const from = typeof c.flags.from === 'string' ? path.resolve(c.cwd, c.flags.from) : undefined;
+    const found = hermesHome({ ...(from ? { from } : {}), ...where });
     if ('error' in found) { c.err(found.error); return 1; }
+    // The server reads skills from HERMES_HOME (or the default folder), not from --from.
+    const usual = from ? hermesHome(where) : undefined;
+    if (usual && 'dir' in usual && real(usual.dir) !== real(found.dir)) c.out(`Skills are read from ${path.join(usual.dir, 'skills')}; set HERMES_HOME for the server to change it.`);
 
     let host: Host | undefined;
     if (!dry) {
@@ -61,7 +55,7 @@ export const command: CliCommand = {
       host = h;
     }
     try {
-      const a = await skills(c, host, manifest, paths, found.dir);
+      const a = await skills(c, host, manifest, paths);
       const m = await memory(c, dry, found.dir);
       const b = await cron(c, host, found.dir);
       const failed = a || m.failed || b;
@@ -78,10 +72,8 @@ export const command: CliCommand = {
 
 // Each step prints its own lines and returns true when it failed or the server refused something.
 
-async function skills(c: CliCtx, host: Host | undefined, manifest: Record<string, unknown>, paths: Path[], home: string): Promise<boolean> {
+async function skills(c: CliCtx, host: Host | undefined, manifest: Record<string, unknown>, paths: Path[]): Promise<boolean> {
   try {
-    const at = skillsFolder(paths, c.io.env);
-    if (at && !same(at, real(path.join(home, 'skills')))) c.out(`Skills are read from ${at}; set HERMES_HOME for the server to change it.`);
     if (!host) {
       const all = findSkills({ home: c.dir, cwd: c.cwd, sources: [{ id: ID, read: true, paths }], env: c.io.env }).filter((s) => s.source === ID);
       c.out(`Skills: ${all.length} found, read in place.`);
@@ -97,7 +89,12 @@ async function skills(c: CliCtx, host: Host | undefined, manifest: Record<string
       replaceBuiltin: true,
       newOnly: true,
     });
-    if (r.status === 409 && /own copy/.test(r.json?.error ?? '')) { c.out('Skills: already on.'); return false; }
+    if (r.status === 409 && /own copy/.test(r.json?.error ?? '')) {
+      const own = c.mods.mods.find((m) => m.id === ID && m.source !== 'bundled');
+      if (own && (own.manifest as { read?: unknown }).read !== true) { c.err('Skills: your own copy has read off; remove it first.'); return true; }
+      c.out('Skills: already on.');
+      return false;
+    }
     if (r.status >= 300) { c.err(`Skills: ${r.json?.error ?? `the server answered ${r.status}.`}`); return true; }
     c.out('Skills: on, read in place.');
     for (const p of r.json?.problems ?? []) c.out(`  ${p}`);
@@ -114,7 +111,7 @@ async function memory(c: CliCtx, dry: boolean, home: string): Promise<{ failed: 
     for (const n of got.notes) c.out(`Memory: ${n}`);
     const ops = [];
     const texts: string[] = [];
-    for (const text of [...got.user, ...got.memory]) {
+    for (const text of new Set([...got.user, ...got.memory])) {
       if (c.redactor.has(text)) c.out('  skip: holds a saved key');
       else { texts.push(text); ops.push({ op: 'add', target: 'user', text }); }
     }
@@ -179,6 +176,7 @@ async function budgetLine(c: CliCtx, host: Host | undefined, tokens: number | un
   if (host) {
     const r = await host.call<{ core?: { userTokens?: number } }>('GET', '/api/memory?lines=0').catch(() => undefined);
     const t = r?.json?.core?.userTokens;
+    if (t === 0) return undefined; // 0 is no budget
     if (typeof t === 'number' && t > 0) budget = t;
   }
   return n > budget ? `Next: USER.md is about ${n.toLocaleString('en-US')} tokens, over the ${budget.toLocaleString('en-US')} budget. Raise it in Settings > Memory to about 1,500, or every chat will ask the agent to merge entries.` : undefined;

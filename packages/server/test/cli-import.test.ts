@@ -156,6 +156,75 @@ describe('reins import hermes', () => {
     expect(r.said.out).toContain('Memory: nothing to add.');
   }, T);
 
+  it('a wrong --from or HERMES_HOME exits 1; a relative --from is read from the command folder', async () => {
+    const s = setup();
+    const gone = reins(['import', 'hermes', '--dry-run', '--from', path.join(s.cwd, 'nope')], s);
+    expect(await gone.done).toBe(1);
+    expect(gone.said.err).toContain('No Hermes folder found');
+    const badEnv = reins(['import', 'hermes', '--dry-run'], { ...s, hermes: path.join(s.cwd, 'nope') });
+    expect(await badEnv.done).toBe(1);
+    fs.cpSync(s.hermes, path.join(s.cwd, 'h'), { recursive: true });
+    const rel = reins(['import', 'hermes', '--dry-run', '--from', 'h', '--folder', s.cwd], s);
+    expect(await rel.done, rel.said.err).toBe(0);
+    expect(rel.said.out).toContain('Memory: Would save 7 changes.');
+  }, T);
+
+  it('--from the same folder by another path (a junction): no mismatch line', async () => {
+    const s = setup();
+    const link = path.join(tmpDir(), 'link');
+    fs.symlinkSync(s.hermes, link, 'junction');
+    const r = reins(['import', 'hermes', '--dry-run', '--from', s.hermes, '--folder', s.cwd], { ...s, hermes: link });
+    expect(await r.done, r.said.err).toBe(0);
+    expect(r.said.out).toContain('Memory: Would save 7 changes.');
+    expect(r.said.out).not.toContain('Skills are read from');
+  }, T);
+
+  it('the same entry in USER.md and MEMORY.md is listed once', async () => {
+    const s = setup();
+    fs.appendFileSync(path.join(s.hermes, 'memories', 'MEMORY.md'), '\n§\nThe user likes short answers.\n');
+    const r = reins(['import', 'hermes', '--dry-run', '--folder', s.cwd], s);
+    expect(await r.done, r.said.err).toBe(0);
+    expect(count(r.said.out, 'add: The user likes short answers.')).toBe(1);
+  }, T);
+
+  it('the server refusing a job: exit 1 and skip: with its words', async () => {
+    const s = setup();
+    await served(s, async () => {
+      const r = reins(['import', 'hermes', '--folder', s.home], s);
+      expect(await r.done).toBe(1);
+      expect(r.said.out).toMatch(/fixture job on: skip: \S/);
+      expect(readJobs(s.reins).jobs).toHaveLength(0);
+    });
+  }, T);
+
+  it('an own copy of the mod with read off is not "already on"', async () => {
+    const s = setup();
+    await served(s, async () => {
+      const first = reins(['import', 'hermes', '--folder', s.cwd], s);
+      expect(await first.done, first.said.err).toBe(0);
+      const file = path.join(s.reins, 'mods', 'skills-hermes', 'mod.json');
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), read: false }));
+      const second = reins(['import', 'hermes', '--folder', s.cwd], s);
+      expect(await second.done).toBe(1);
+      expect(second.said.out).not.toContain('Skills: already on.');
+      expect(second.said.err).toContain('read off');
+    });
+  }, T);
+
+  it('the Next line follows the server budget: none at 5000, none at 0 (no budget)', async () => {
+    const s = setup();
+    await served(s, async () => {
+      const lock = JSON.parse(fs.readFileSync(path.join(s.reins, 'serve.lock'), 'utf8')) as { port: number; token: string };
+      for (const value of [5000, 0]) {
+        const put = await fetch(`http://127.0.0.1:${lock.port}/api/memory/settings`, { method: 'PUT', headers: { authorization: `Bearer ${lock.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'memory.userTokens', value }) });
+        expect(put.status).toBe(200);
+        const r = reins(['import', 'hermes', '--folder', s.cwd], s);
+        expect(await r.done, r.said.err).toBe(0);
+        expect(r.said.out, String(value)).not.toContain('Next:');
+      }
+    });
+  }, T);
+
   it('no Hermes folder: exits 1 with the words', async () => {
     const s = setup();
     const r = reins(['import', 'hermes', '--dry-run'], { home: s.home, cwd: s.cwd });

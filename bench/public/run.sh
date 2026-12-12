@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One Terminal-Bench 2.1 task, one harness, on the Claude subscription. Run inside the GitLabCI WSL distro:
-#   wsl -d GitLabCI -- bash -c 'mountpoint -q /mnt/e || mount -t drvfs E: /mnt/e; exec bash /mnt/e/coding/reins-wt-w28/bench/public/run.sh build-cython-ext reins'
+#   wsl -d GitLabCI -- bash -c 'mountpoint -q /mnt/e || mount -t drvfs E: /mnt/e; exec bash /mnt/e/<repo>/bench/public/run.sh build-cython-ext reins'
 # Needs bench/public/dist/reins-ai-*.tgz for "reins" (node bench/public/bundle.mjs on the host).
 set -uo pipefail
 task=${1:?usage: run.sh <task> <reins|claude-code|hermes>}

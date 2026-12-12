@@ -155,7 +155,7 @@ function scan(root: string, links: boolean): string[] {
  * A name already taken makes the later one `shadowedBy` the first; it stays in the list. Read on each call; never throws.
  */
 /** `browse`: also scan the sources the agent does not read (other apps' folders, shown on Browse). They can hold hundreds of skills
- * (3.4 s a call on a machine with Hermes' set), so only the Marketplace list asks for them; the agent, the palette and a message never do. */
+ * (about 160 ms a call on a machine with Hermes' set), so only the Marketplace list asks for them; the agent, the palette and a message never do. */
 export function findSkills(o: { home: string; cwd: string; sources: SkillSource[]; env?: NodeJS.ProcessEnv; browse?: boolean }): Skill[] {
   const env = o.env ?? process.env;
   const out: Skill[] = [];

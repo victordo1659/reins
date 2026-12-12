@@ -2,8 +2,9 @@
 # W37 bench: 3 passes x 3 tasks x 3 harnesses = 27 trials. The harness order rotates left each pass.
 # Run in the same WSL distro as run.sh. DRY=1 prints the trials and runs nothing.
 set -uo pipefail
+unset MULT   # no multiplier: the bench runs at the real time limits
 here=$(cd "$(dirname "$0")" && pwd)
-run=${RUN:-$here/run.sh}
+run=$here/run.sh
 out=${W37_OUT:-$HOME/jobs-w37}
 tasks=(build-cython-ext build-pov-ray fix-ocaml-gc)
 harnesses=(reins hermes claude-code)
