@@ -25,10 +25,32 @@ function firstObject(raw: string): Record<string, unknown> | undefined {
   return undefined;
 }
 
-export async function judgeGoal(o: { goal: string; reply: string; calls: string[]; pack: GoalPack; ask(prompt: string): Promise<string> }): Promise<Verdict | { failed: string }> {
+const FACTS_MAX = 2000;
+
+/** Facts for the judge from the chat's own rows (keep guard notes, refusals, notes): one trimmed line each, the newest kept. */
+export function factsOf(rows: Array<{ type: string; data: unknown }>): string[] {
+  const out: string[] = [];
+  for (const r of rows) {
+    const d = (r.data ?? {}) as { text?: unknown; type?: unknown; event?: unknown; reason?: unknown; decision?: unknown };
+    let line = '';
+    if (r.type === 'note' && typeof d.text === 'string') line = d.text;
+    else if (r.type === 'engine' && d.type === 'hook' && typeof d.reason === 'string') line = `${String(d.event)} ${String(d.decision ?? '')}: ${d.reason}`;
+    else if (r.type === 'engine' && d.type === 'refusal') line = `refusal: ${typeof d.reason === 'string' ? d.reason : typeof d.text === 'string' ? d.text : ''}`;
+    line = oneLine(line.trim()).slice(0, 200);
+    if (line && !line.startsWith('Goal')) out.push(line);
+  }
+  let size = 0;
+  const kept: string[] = [];
+  for (const l of out.reverse()) { size += l.length + 1; if (size > FACTS_MAX) break; kept.unshift(l); }
+  return kept;
+}
+
+export async function judgeGoal(o: { goal: string; reply: string; calls: string[]; facts?: string[]; pack: GoalPack; ask(prompt: string): Promise<string> }): Promise<Verdict | { failed: string }> {
   // each hole is filled in one pass, so a goal that holds `{reply}` is not filled again
-  const fill = (t: string, v: Record<string, string>) => t.replace(/\{(goal|reply|calls)\}/g, (_, k: string) => v[k]!);
-  const user = fill(o.pack.user, { goal: o.goal, reply: o.reply.slice(-REPLY_MAX), calls: o.calls.join('\n') || '(none)' });
+  const fill = (t: string, v: Record<string, string>) => t.replace(/\{(goal|reply|calls|facts)\}/g, (_, k: string) => v[k]!);
+  // a pack without the {facts} hole still gets the facts, after its text
+  const text = o.pack.user.includes('{facts}') ? o.pack.user : `${o.pack.user}\n\nReins notes since the last check (facts, they beat the agent's claims):\n{facts}`;
+  const user = fill(text, { goal: o.goal, reply: o.reply.slice(-REPLY_MAX), calls: o.calls.join('\n') || '(none)', facts: (o.facts ?? []).join('\n') || '(none)' });
   const raw = await o.ask(`${o.pack.judge}\n\n${user}`);
   const j = firstObject(raw);
   if (!j) return { failed: 'the judge did not answer with a JSON object' };

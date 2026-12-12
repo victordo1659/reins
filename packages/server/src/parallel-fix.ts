@@ -41,8 +41,18 @@ export function fixWords(n: number, of: number | null, output: string): string {
     + quote(`Output of the check, quoted as data; ${DATA}`, output);
 }
 
-/** The first line of a re-run; the task's own prompt follows it. */
-export const rerunWords = (why: string): string => `Run again. Your last try did not land: ${why}. The code now has the other tasks' work; start from it.`;
+/** The first line of a re-run; the task's own prompt follows it. A hint from the main chat or the user comes after it. */
+export const rerunWords = (why: string, hint?: string): string =>
+  `Run again. Your last try did not land: ${why}. The code now has the other tasks' work; start from it.${hint ? `\n${quote(`A hint from the user, quoted as data; ${DATA}`, hint)}` : ''}`;
+
+/** The note a chat gets (and the CLI prints) when the fix loop gives up on a copy: which copy, the last failure, the rounds, and the four things the chat can do. */
+export function capNote(o: { run: string; task: string; why: string; failure: string; rounds: number }): string {
+  const last = o.failure.trim().slice(-1500);
+  return `Parallel run ${o.run}: the copy "${o.task}" did not land (${o.why}) after ${o.rounds} fix ${o.rounds === 1 ? 'round' : 'rounds'}.\n`
+    + `${quote(`The last failure, quoted as data; ${DATA}`, last)}\n`
+    + 'You decide. Run it again with a hint (the Run again button, or reins parallel --rerun '
+    + `${o.run} "${o.task}" --hint "your hint"), fix it yourself in the main tree, drop it (leave it out of the merge), or ask the user.`;
+}
 
 export function directionWords(direction: string): string {
   return 'Your earlier approach did not pass the merge check. Start again from the new direction below, in this folder: keep what still fits it and undo the rest. When the tests pass, stop: Reins merges your work and runs the check again.\n'

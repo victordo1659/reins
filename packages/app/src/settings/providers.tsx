@@ -88,6 +88,8 @@ function FallbackSettings() {
       {number('goal.stall', 'Checks with no change before a pause')}
       {number('goal.rounds', 'Most goal rounds')}
       <p className="hint">0 means off for the pause and no limit for the rounds.</p>
+      {number('parallel.fixRounds', 'Fix rounds per parallel copy')}
+      <p className="hint">After this many fix rounds a parallel copy stops and your chat decides what to do. 0 means no cap.</p>
     </fieldset>
   );
 }

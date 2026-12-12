@@ -3,7 +3,7 @@ import { filesOverlap } from './job-files.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseAnswer } from './drive.js';
-import { directionWords, fixWords, normFailure, parseDirection, plannerWords, tail } from './parallel-fix.js';
+import { capNote, directionWords, fixWords, normFailure, parseDirection, plannerWords, tail } from './parallel-fix.js';
 import { autoLand, catchUp, checkIn, git, landTask, last20, refreshTask, tidyRun, undoTask } from './parallel-run.js';
 import type { ParallelJob, ParallelJobTask, RunDeps } from './parallel-run.js';
 import type { RunSpec } from './parallel.js';
@@ -73,6 +73,10 @@ export interface FixDeps {
   limits(): { fixTries: number | null; redirects: number | null };
   /** `jobs.stall`: the same failure this many times in a row ends the task. 0 or none: never. Default 3. */
   stall?(): number;
+  /** `parallel.fixRounds`: fix rounds one copy gets when `jobs.fixTries` is not set. 0 or none: no cap. Default 3. */
+  rounds?(): number;
+  /** A copy the loop gave up on (cap or stall): the run's owner chat is told. */
+  gaveUp?(run: ParallelRow, task: string, note: string): void;
   auto(run: ParallelRow, sessionId: string): boolean;
   capWords(sessionId: string): string | undefined;
   redact(text: string): string;
@@ -106,6 +110,16 @@ export function createWave(o: {
     d.save({ job: { notMerged: [...j.notMerged.filter((x) => x.name !== name), { name, why }], ...(f ? { fix: { ...j.fix, [name]: { ...f, state: undefined } } } : {}) } });
   };
 
+  /** The loop gives up on the copy: failed, the note saved for the CLI, the owner chat told once (the task leaves the loop, so no second call). */
+  const giveUp = (id: string, name: string, why: string, d: RunDeps) => {
+    const j = rowOf(id)!.job!;
+    const rounds = j.fix?.[name]?.tries ?? 0;
+    failTask(id, name, why, d);
+    const note = capNote({ run: id, task: name, why, failure: j.failures?.[name] ?? '', rounds });
+    d.save({ job: { capped: { ...j.capped, [name]: note } } });
+    o.fix?.gaveUp?.(rowOf(id)!, name, note);
+  };
+
   // ponytail: a card lost to a restart or an owner chat is asked again at the next kick or Resume all, not at once.
   const asking = new Set<string>();           // session ids with a card open
   const answers = new Map<string, string>();  // card answers the lane has not taken
@@ -134,7 +148,7 @@ export function createWave(o: {
     const f = cur.fix?.[t.name];
     const redirect = (f?.redirects ?? 0) + 1;
     const s = await seenWith(f, cur.failures?.[t.name] ?? '', t, d);
-    if (s.stalled) { failTask(id, t.name, 'failed: stalled', d); return; }
+    if (s.stalled) { giveUp(id, t.name, 'failed: stalled', d); return; }
     const p = fx.plan(run, t, fx.redact(plannerWords({ task: t.name, playbook: tail(playbook), diff: tail(diff), output: cur.failures?.[t.name] ?? '', redirect, of: lim.redirects })), f?.planner);
     if ('error' in p) { failTask(id, t.name, `failed: ${p.error}`, d); return; }
     d.save({ job: { fix: { ...cur.fix, [t.name]: { tries: f?.tries ?? 0, ...f, redirects: redirect, limit: lim, state: 'planning', planner: p.sessionId, seen: s.seen } } } });
@@ -190,18 +204,20 @@ export function createWave(o: {
       }
       if (out?.why !== 'check failed, undone' || f?.state) continue;
       if (job.halted || fx.capWords(sid)) continue;
-      const lim = f?.limit ?? { tries: fx.limits().fixTries, redirects: fx.limits().redirects };
+      // `jobs.fixTries` set: as before. Not set: the cap (`parallel.fixRounds`), and with no redirect limit set either, no planner: the main chat decides.
+      const set = fx.limits(), cap = set.fixTries === null ? fx.rounds?.() ?? 0 : 0;
+      const lim = f?.limit ?? { tries: set.fixTries ?? (cap > 0 ? cap : null), redirects: set.redirects };
       if (lim.tries === 0 && lim.redirects === 0) continue;
       if (lim.tries === null || (f?.tries ?? 0) < lim.tries) return step(t.name, async () => {
         const tries = (f?.tries ?? 0) + 1;
         const s = await seenWith(f, job.failures?.[t.name] ?? '', t, d);
-        if (s.stalled) { failTask(id, t.name, 'failed: stalled', d); return; }
+        if (s.stalled) { giveUp(id, t.name, 'failed: stalled', d); return; }
         d.save({ job: { fix: { ...job.fix, [t.name]: { ...f, tries, redirects: f?.redirects ?? 0, limit: lim, state: 'fixing', seen: s.seen } }, notMerged: job.notMerged.filter((x) => x.name !== t.name) } });
         const w = fx.send(sid, fx.redact(fixWords(tries, lim.tries, job.failures?.[t.name] ?? '')));
         if (w) failTask(id, t.name, `failed: ${w}`, d);
       });
-      if (lim.redirects === null || (f?.redirects ?? 0) < lim.redirects) return step(t.name, () => startPlanner(run, t, lim, d));
-      return step(t.name, async () => { failTask(id, t.name, 'failed', d); });
+      if (lim.redirects === null ? cap === 0 : (f?.redirects ?? 0) < lim.redirects) return step(t.name, () => startPlanner(run, t, lim, d));
+      return step(t.name, async () => { giveUp(id, t.name, cap > 0 ? `failed: stopped after ${lim.tries} fix rounds` : 'failed', d); });
     }
     return undefined;
   };
