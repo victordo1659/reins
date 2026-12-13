@@ -108,7 +108,7 @@ export const SETTINGS = {
   'memory.storeRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // Memory (W4): the tidy pass. Numbers are read through readMemory, which clamps.
   // W14: the budgets of the two memory files in tokens (0 = none) and whether a write that would pass one is refused. Read through readMemory.
-  'memory.userTokens': { default: 500, valid: Number.isInteger },
+  'memory.userTokens': { default: 1500, valid: Number.isInteger },
   'memory.projectTokens': { default: 1000, valid: Number.isInteger },
   'memory.hardCap': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.curator': { default: true, valid: (v: unknown) => typeof v === 'boolean' },

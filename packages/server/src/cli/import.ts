@@ -5,12 +5,13 @@ import type { CliCommand, CliCtx } from '../cli-command.js';
 import { connect, type Host } from '../cli-host.js';
 import { hermesHome, mapJob, readHermesJobs, readHermesMemory, sameJob } from '../hermes-import.js';
 import { applyBatch, userPath } from '../memory-files.js';
+import { SETTINGS } from '../settings.js';
 import { findSkills } from '../skills.js';
 
 const ID = 'skills-hermes';
 const DESCRIPTION = 'Skills from Hermes\' folder, read by the agent in place';
 const ONCE = 'Run this once. Entries you edit later come back on a re-run.';
-const BUDGET = 500;
+const BUDGET = SETTINGS['memory.userTokens'].default;
 const CUT = 100;
 
 type Path = { path: string; dirEnv?: string };
@@ -166,7 +167,7 @@ async function cron(c: CliCtx, host: Host | undefined, home: string): Promise<bo
   }
 }
 
-/** The line about the USER.md budget, only when the file is over it. The real run asks the server for its setting; else 500. */
+/** The line about the USER.md budget, only when the file is over it. The real run asks the server for its setting; else the default. */
 async function budgetLine(c: CliCtx, host: Host | undefined, tokens: number | undefined): Promise<string | undefined> {
   let n = tokens;
   if (n === undefined) {
@@ -179,5 +180,5 @@ async function budgetLine(c: CliCtx, host: Host | undefined, tokens: number | un
     if (t === 0) return undefined; // 0 is no budget
     if (typeof t === 'number' && t > 0) budget = t;
   }
-  return n > budget ? `Next: USER.md is about ${n.toLocaleString('en-US')} tokens, over the ${budget.toLocaleString('en-US')} budget. Raise it in Settings > Memory to about 1,500, or every chat will ask the agent to merge entries.` : undefined;
+  return n > budget ? `Next: USER.md is about ${n.toLocaleString('en-US')} tokens, over the ${budget.toLocaleString('en-US')} budget. Raise it in Settings > Memory to about ${(Math.ceil((n * 1.5) / 500) * 500).toLocaleString('en-US')}, or every chat will ask the agent to merge entries.` : undefined;
 }

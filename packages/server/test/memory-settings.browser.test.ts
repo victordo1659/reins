@@ -104,7 +104,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     const files = mem.getByRole('group', { name: 'Memory files', exact: true });
     await files.getByText('About you (every project)', { exact: true }).waitFor();
     await files.getByText('This project', { exact: true }).waitFor();
-    await files.getByText('0 of 500 tokens', { exact: true }).waitFor();
+    await files.getByText('0 of 1,500 tokens', { exact: true }).waitFor();
     await files.getByText('0 of 1,000 tokens', { exact: true }).waitFor();
     await files.getByRole('checkbox', { name: 'Hold the files to their budget' }).waitFor();
     expect(await files.getByRole('combobox', { name: 'Folder' }).count()).toBe(0);

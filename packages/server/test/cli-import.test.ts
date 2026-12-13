@@ -89,8 +89,7 @@ describe('reins import hermes', () => {
     expect(r.said.out).toMatch(/fixture job on: add \(every 10m, folder /);
     expect(r.said.out).not.toContain('Skills are read from');
     const lines = r.said.out.trim().split('\n');
-    expect(lines.at(-2)).toBe('Run this once. Entries you edit later come back on a re-run.');
-    expect(lines.at(-1)).toMatch(/^Next: USER\.md is about [\d,]+ tokens, over the 500 budget\. Raise it in Settings > Memory to about 1,500/);
+    expect(lines.at(-1)).toBe('Run this once. Entries you edit later come back on a re-run.');   // under the 1,500 default: no Next line
     expect(treeHash(s.hermes)).toBe(beforeHermes);
   }, T);
 
@@ -110,7 +109,7 @@ describe('reins import hermes', () => {
       expect(jobs[0]).toMatchObject({ name: 'fixture job on', paused: true, schedule: 'every 10m', cwd: s.cwd });
       expect(first.said.out).toContain('skip: off in Hermes');
       expect(first.said.out).toContain('Imported jobs are paused. Resume one with reins cron resume <id>.');
-      expect(first.said.out.trim().split('\n').at(-1)).toMatch(/^Next: USER\.md is about/);
+      expect(first.said.out).not.toContain('Next:');   // under the 1,500 default
 
       const jobsFile = fs.readFileSync(path.join(s.reins, 'cron', 'jobs.json'));
       const userBytes = fs.readFileSync(path.join(s.reins, 'USER.md'));
@@ -211,16 +210,17 @@ describe('reins import hermes', () => {
     });
   }, T);
 
-  it('the Next line follows the server budget: none at 5000, none at 0 (no budget)', async () => {
+  it('the Next line follows the server budget: over 500 it says so, none at 5000, none at 0 (no budget)', async () => {
     const s = setup();
     await served(s, async () => {
       const lock = JSON.parse(fs.readFileSync(path.join(s.reins, 'serve.lock'), 'utf8')) as { port: number; token: string };
-      for (const value of [5000, 0]) {
+      for (const value of [500, 5000, 0]) {
         const put = await fetch(`http://127.0.0.1:${lock.port}/api/memory/settings`, { method: 'PUT', headers: { authorization: `Bearer ${lock.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'memory.userTokens', value }) });
         expect(put.status).toBe(200);
         const r = reins(['import', 'hermes', '--folder', s.cwd], s);
         expect(await r.done, r.said.err).toBe(0);
-        expect(r.said.out, String(value)).not.toContain('Next:');
+        if (value === 500) expect(r.said.out.trim().split('\n').at(-1)).toMatch(/^Next: USER\.md is about [\d,]+ tokens, over the 500 budget\. Raise it in Settings > Memory to about [\d,]+, or every chat/);
+        else expect(r.said.out, String(value)).not.toContain('Next:');
       }
     });
   }, T);
