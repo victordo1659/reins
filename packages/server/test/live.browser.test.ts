@@ -18,7 +18,7 @@ const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 
-const T = 120_000;
+const T = 300_000;   // the whole e2e takes about 110 s on a Windows laptop; 120 s failed by timing alone
 const W = 15_000;
 const many = (n: number, t: LoopTurn): LoopTurn[] => Array.from({ length: n }, () => t);
 // The plan phase thinks, then answers; the build phase answers; H is a plan phase that runs a command, which asks the user (a held tool question).
