@@ -7,5 +7,6 @@
   "description": "Links one private Discord thread you choose to one Reins chat in a folder you choose",
   "main": "index.js",
   "order": 100,
+  "provides": { "tools": ["discord_read", "discord_send", "discord_thread", "discord_react", "discord_channels"] },
   "keys": [{ "env": "DISCORD_BOT_TOKEN" }]
 }

@@ -5,12 +5,11 @@ import type { LogRow } from '../../store.js';
 import type { ChannelHost } from '../types.js';
 import type { Links } from './links.js';
 import { answered, appLine, card, clip, failedLine, goalLine, labelOf, Live, statusLine, steerLine, wakeLine } from './render.js';
-import { isFail, type Result, type Sender } from './rest.js';
+import { isFail, MAX_UPLOAD, type Result, type Sender } from './rest.js';
 
 const EDIT_MS = 1500;
 const STATUS_MS = 10_000;
 const TYPING_MS = 8000;
-const MAX_UPLOAD = 20 * 1024 * 1024; // Discord's per-file limit (w39-discord-facts.md)
 const MAX_CATCH_UP = 30;
 const MAX_HISTORY_PAIRS = 10;
 const MAX_HISTORY_MESSAGES = 10;

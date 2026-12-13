@@ -12,7 +12,8 @@ import { handleInteraction, registerCommands, type InteractionCtx } from './inte
 import { KEEP_DONE, legacyConfig, Links, loadState, saveState, type State } from './links.js';
 import { makeOutbound } from './outbound.js';
 import { clip } from './render.js';
-import { createSender, isFail, type ChannelInfo, type Result, type Sender } from './rest.js';
+import { createSender, isFail, type ChannelInfo, type Permit, type Result, type Sender } from './rest.js';
+import { DISCONNECTED, UNLINKED, type DiscordToolAccess } from './tools.js';
 
 const GATEWAY = 'wss://gateway.discord.gg/?v=10&encoding=json';
 const CDN_HOSTS = ['cdn.discordapp.com', 'media.discordapp.net'];
@@ -82,7 +83,7 @@ const sees = (allow: unknown) => (bits(allow) & VIEW_CHANNEL) !== 0n;
 const isPrivate = (c: ChannelInfo, guild: string) => c.type === 0 && c.guild_id === guild
   && !!c.permission_overwrites?.some((o) => o.id === guild && o.type === 0 && sees(o.deny));
 
-export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channel {
+export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channel & { tools(): DiscordToolAccess | undefined } {
   const id = o.id ?? 'discord';
   const folder = path.join(host.dir, id);
   const file = (n: string) => path.join(folder, n);
@@ -96,6 +97,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   let ctx: InteractionCtx;
   let appId: string | undefined;      // from READY
   let dead = false;                   // stopped for good: nothing is taken or sent
+  let gatewayReady = false;
   let legacy = false;
   let shown = '';
   let now: Status = 'connecting';
@@ -222,6 +224,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       if (dead) return { ok: false };
       const ok = r.status === 200 && isPrivate(r, cfg.guild);
       if (checkNo.get(channel) === no) { // a newer check decides otherwise
+        if (typeof r.name === 'string') names.set(channel, r.name);
         const linked = links.cwdOf(channel) !== undefined;
         if (ok) {
           passed.add(channel);
@@ -547,6 +550,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   };
   const onState = (s: GatewayState, words: string) => {
     if (dead) return;
+    gatewayReady = s === 'ready';
     if (s === 'stopped') return die(words);
     if (failed.size) return;
     if (s === 'connecting') setStatus('connecting', words);
@@ -569,7 +573,11 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   const onForbidden = (channel: string, code: number | undefined) => {
     if (dead) return;
     const linked = links.cwdOf(channel) !== undefined;
-    if (code === 10003) return linked ? unlink(channel) : unbind(channel);
+    if (code === 10003) {
+      parents.delete(channel);
+      names.delete(channel);
+      return linked ? unlink(channel) : unbind(channel);
+    }
     if (linked) {
       if (failed.has(channel)) return;
       passed.delete(channel);
@@ -597,15 +605,62 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     const no = (): Promise<Result> => Promise.resolve({ status: 0, message: 'This channel is blocked.' });
     return {
       ...s,
-      post: (to, body) => (shutFor(to) ? no() : s.post(to, body)),
+      post: (to, body, permit) => (shutFor(to) ? no() : s.post(to, body, permit)),
       send: (to, content, nonce) => { if (!shutFor(to)) s.send(to, content, nonce); },
       edit: (to, message, body) => (shutFor(to) ? no() : s.edit(to, message, body)),
-      upload: (to, name, bytes, content) => (shutFor(to) ? no() : s.upload(to, name, bytes, content)),
+      upload: (to, name, bytes, content, permit) => (shutFor(to) ? no() : s.upload(to, name, bytes, content, permit)),
       typing: (to) => { if (!shutFor(to)) s.typing(to); },
     };
   }
 
+  const connected = () => !dead && gatewayReady;
+  const cleared = (channel: string) => links.cwdOf(channel) !== undefined && passed.has(channel) && !checks.has(channel);
+  const toolPermit = (signal: AbortSignal, to?: string, parent?: string): Permit => () => {
+    if (!connected()) return DISCONNECTED;
+    if (signal.aborted) return 'Stopped.';
+    if (to && (!cleared(parent ?? to) || blockedThreads.has(to) || (parent && parents.get(to) !== parent))) return UNLINKED;
+    return undefined;
+  };
+
+  async function toolTarget(to: string, channelOnly: boolean, signal: AbortSignal): Promise<Permit | string> {
+    const online = toolPermit(signal);
+    const stopped = online();
+    if (stopped) return stopped;
+    let parent: string | undefined;
+    if (links.cwdOf(to) === undefined) {
+      if (channelOnly) return UNLINKED;
+      const info = await sender.getChannel(to, online);
+      const disconnected = online();
+      if (disconnected) return disconnected;
+      if (info.status !== 200 || info.guild_id !== cfg.guild || ![10, 11, 12].includes(info.type ?? 0) || !info.parent_id || !cleared(info.parent_id)) return UNLINKED;
+      parent = info.parent_id;
+      parents.set(to, parent);
+      if (typeof info.name === 'string') names.set(to, info.name);
+    }
+    const permit = toolPermit(signal, to, parent);
+    return permit() ?? permit;
+  }
+
+  const toolThreads = (channel: string) => {
+    const known = new Map(threadsIn(channel).map(([id, binding]) => [id, names.get(id) || binding.name || id]));
+    for (const [id, parent] of parents) if (parent === channel) known.set(id, names.get(id) || known.get(id) || id);
+    return known;
+  };
+
   return {
+    tools() {
+      if (!connected()) return undefined;
+      return {
+        host, sender, guild: cfg.guild, target: toolTarget, permit: toolPermit,
+        channels: () => links.channels().filter(([id]) => cleared(id)).map(([id, { cwd }]) => ({ id, name: names.get(id) || id, folder: cwd })),
+        threads: toolThreads,
+        chatTitle(channel: string, thread: string) {
+          const b = links.bindingOf(thread);
+          return b?.channel === channel && !b.gone ? host.chat(b.chat)?.title : undefined;
+        },
+        rememberThread(thread: string, channel: string, name: string) { parents.set(thread, channel); names.set(thread, name); },
+      };
+    },
     start() {
       const token = host.key(TOKEN_ENV);
       const hasConfig = fs.existsSync(file('config.json'));

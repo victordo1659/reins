@@ -41,13 +41,15 @@ export const isFail = (r: Result): r is Fail => 'status' in r;
 
 export type Overwrite = { id: string; type: number; allow?: string; deny?: string };
 export type ChannelInfo = { status: number; code?: number; type?: number; guild_id?: string; parent_id?: string; permission_overwrites?: Overwrite[] };
+export type Permit = () => string | undefined;
+export const MAX_UPLOAD = 20 * 1024 * 1024;
 
 export type Sender = ReturnType<typeof createSender>;
 
 type Body = Record<string, unknown>;
 /** `quiet`: a nicety (typing). One try, and a failure says nothing: no drop note, no blocked channel. */
-type Item = { channel: string; method: 'POST' | 'PATCH'; path: string; body: Body | FormData | undefined; quiet?: boolean; done: (r: Result) => void };
-type Outcome = { kind: 'ok' | 'temp' | 'bad' | 'forbidden' | 'fatal' | 'stopped'; status: number; code?: number; message: string; body?: any };
+type Item = { channel: string; method: 'GET' | 'POST' | 'PATCH' | 'PUT'; path: string; body: Body | FormData | undefined; quiet?: boolean; permit?: Permit; done: (r: Outcome) => void };
+type Outcome = { kind: 'ok' | 'temp' | 'bad' | 'forbidden' | 'fatal' | 'stopped' | 'skipped'; status: number; code?: number; message: string; body?: any };
 
 const quiet = (body: Body): Body => ({ ...body, allowed_mentions: { parse: [] } });
 /** A message as it goes out: no pings, no embeds. */
@@ -101,12 +103,14 @@ export function createSender(o: SenderOpts) {
   }
 
   // One request with the shared retry rules, behind the gate.
-  async function request(method: string, path: string, body?: unknown, single = false): Promise<Outcome> {
+  async function request(method: string, path: string, body?: unknown, single = false, permit?: Permit): Promise<Outcome> {
     const max = single ? 1 : MAX_TRIES;
     let tries = 0;
     for (;;) {
       await gate;
       if (stopped) return STOPPED;
+      const why = permit?.();
+      if (why) return { kind: 'skipped', status: 0, message: why };
       tries++;
       const { res, out } = await once(method, path, body); // a network error is handled like a 5xx
       if (stopped) return STOPPED;
@@ -157,7 +161,7 @@ export function createSender(o: SenderOpts) {
   }
 
   /** Stop every timer and fetch, answer what waits and hand it back. */
-  function halt(why: Fail): Item[] {
+  function halt(why: Outcome): Item[] {
     stopped = true;
     const waiting = queue.splice(0);
     ctl.abort();
@@ -168,7 +172,7 @@ export function createSender(o: SenderOpts) {
   }
 
   function fatal() {
-    halt({ status: 401, message: FATAL_WORDS });
+    halt({ kind: 'fatal', status: 401, message: FATAL_WORDS });
     o.onFatal(FATAL_WORDS);
   }
 
@@ -179,16 +183,16 @@ export function createSender(o: SenderOpts) {
       while (queue.length && !stopped) {
         const it = queue[0];
         inflight = true;
-        const r = await request(it.method, it.path, it.body, it.quiet);
+        const r = await request(it.method, it.path, it.body, it.quiet, it.permit);
         inflight = false;
         if (r.kind === 'stopped') return; // halt() already answered this item
         if (r.kind === 'fatal') return fatal(); // still queued, so halt() answers it
         queue.shift();
-        it.done(result(r));
-        if (it.quiet) continue;
+        it.done(r);
+        if (it.quiet || it.method === 'GET' || r.kind === 'skipped') continue;
         if (r.code === UNKNOWN_MESSAGE || r.code === ARCHIVED_THREAD) continue;
         if (r.kind === 'forbidden') {
-          for (let i = queue.length - 1; i >= 0; i--) if (queue[i].channel === it.channel) queue.splice(i, 1)[0].done(fail(r));
+          for (let i = queue.length - 1; i >= 0; i--) if (queue[i].channel === it.channel) queue.splice(i, 1)[0].done(r);
           o.onForbidden(it.channel, r.code);
         } else if (r.kind === 'bad') o.onDrop(`A reply could not be sent to Discord (${r.status}${r.message ? ': ' + r.message : ''}). It is in this chat.`, it.channel);
         else if (r.kind === 'temp') o.onDrop(TEMP_WORDS, it.channel);
@@ -196,21 +200,24 @@ export function createSender(o: SenderOpts) {
     } finally { pumping = false; inflight = false; }
   }
 
-  function enqueue(channel: string, method: Item['method'], path: string, body: Item['body'], nicety = false): Promise<Result> {
-    if (stopped) return Promise.resolve(fail(STOPPED));
+  function queueRequest(channel: string, method: Item['method'], path: string, body?: Item['body'], permit?: Permit, nicety = false): Promise<Outcome> {
+    if (stopped) return Promise.resolve(STOPPED);
     return new Promise((done) => {
-      queue.push({ channel, method, path, body, done, ...(nicety ? { quiet: true } : {}) });
+      queue.push({ channel, method, path, body, done, permit, ...(nicety ? { quiet: true } : {}) });
       // the oldest waiting item goes first; the one being sent is not waiting (ponytail: it is never cut mid-send)
       if (queue.length - (inflight ? 1 : 0) > MAX_WAITING) {
         const [old] = queue.splice(inflight ? 1 : 0, 1);
-        old.done({ status: 0, message: TEMP_WORDS });
-        if (!old.quiet) o.onDrop(TEMP_WORDS, old.channel);
+        old.done({ kind: 'temp', status: 0, message: TEMP_WORDS });
+        if (!old.quiet && old.method !== 'GET') o.onDrop(TEMP_WORDS, old.channel);
       }
       void pump();
     });
   }
+  const enqueue = async (...args: Parameters<typeof queueRequest>): Promise<Result> => result(await queueRequest(...args));
+  const get = (channel: string, path: string, permit?: Permit) =>
+    permit ? queueRequest(channel, 'GET', path, undefined, permit) : call('GET', path);
 
-  const post = (channel: string, body: Body) => enqueue(channel, 'POST', `/channels/${channel}/messages`, withNonce(body));
+  const post = (channel: string, body: Body, permit?: Permit) => enqueue(channel, 'POST', `/channels/${channel}/messages`, withNonce(body), permit);
   const newThread = async (path: string, body: Body) => result(await call('POST', path, quiet(body)));
 
   return {
@@ -219,19 +226,25 @@ export function createSender(o: SenderOpts) {
     send(channel: string, content: string, nonce: string): void { void post(channel, { content, nonce }); },
     edit: (channel: string, message: string, body: Body) => enqueue(channel, 'PATCH', `/channels/${channel}/messages/${message}`, msg(body)),
     /** One file in one message; `content` is its text. */
-    upload(channel: string, name: string, bytes: Uint8Array, content: string): Promise<Result> {
+    upload(channel: string, name: string, bytes: Uint8Array, content: string, permit?: Permit): Promise<Result> {
       const form = new FormData();
       form.set('payload_json', JSON.stringify(withNonce({ content })));
       form.set('files[0]', new Blob([new Uint8Array(bytes)]), name);
-      return enqueue(channel, 'POST', `/channels/${channel}/messages`, form);
+      return enqueue(channel, 'POST', `/channels/${channel}/messages`, form, permit);
     },
     /** Discord shows "is typing" for about 10 s. One waiting per channel is enough. */
     typing(channel: string): void {
       const path = `/channels/${channel}/typing`;
-      if (!queue.some((it) => it.path === path)) void enqueue(channel, 'POST', path, undefined, true);
+      if (!queue.some((it) => it.path === path)) void enqueue(channel, 'POST', path, undefined, undefined, true);
     },
     /** A public thread. `type: 11` always: Discord's default without a message is a private one. */
-    thread: (channel: string, name: string) => newThread(`/channels/${channel}/threads`, { name: name.slice(0, 100), type: 11 }),
+    thread(channel: string, name: string, permit?: Permit) {
+      const path = `/channels/${channel}/threads`;
+      const body = { name: name.slice(0, 100), type: 11 };
+      return permit ? enqueue(channel, 'POST', path, quiet(body), permit) : newThread(path, body);
+    },
+    react: (channel: string, message: string, emoji: string, permit: Permit) =>
+      enqueue(channel, 'PUT', `/channels/${channel}/messages/${message}/reactions/${encodeURIComponent(emoji)}/@me`, undefined, permit),
     threadFrom: (channel: string, message: string, name: string) => newThread(`/channels/${channel}/messages/${message}/threads`, { name: name.slice(0, 100) }),
     async join(thread: string): Promise<Result> { return result(await call('PUT', `/channels/${thread}/thread-members/@me`)); },
     /** Replaces the guild's whole command set. */
@@ -243,17 +256,25 @@ export function createSender(o: SenderOpts) {
       const r = await call('GET', `/channels/${channel}/messages?after=${after}&limit=50`);
       return r.kind === 'ok' && Array.isArray(r.body) ? r.body : undefined;
     },
+    async recentMessages(channel: string, limit: number, permit: Permit): Promise<any[] | Fail> {
+      const r = await get(channel, `/channels/${channel}/messages?limit=${limit}`, permit);
+      return r.kind === 'ok' && Array.isArray(r.body) ? r.body : fail(r);
+    },
+    async archivedThreads(channel: string, limit: number, permit: Permit): Promise<any[]> {
+      const r = await get(channel, `/channels/${channel}/threads/archived/public?limit=${limit}`, permit);
+      return r.kind === 'ok' && Array.isArray(r.body?.threads) ? r.body.threads : [];
+    },
     /** A member's server nickname, if they have one and Discord says. */
-    async nickname(guild: string, user: string): Promise<string | undefined> {
-      const r = await call('GET', `/guilds/${guild}/members/${user}`);
+    async nickname(guild: string, user: string, scope?: { channel: string; permit: Permit }): Promise<string | undefined> {
+      const r = await get(scope?.channel ?? '', `/guilds/${guild}/members/${user}`, scope?.permit);
       return r.kind === 'ok' && typeof r.body?.nick === 'string' ? r.body.nick : undefined;
     },
     /** GET /channels/{id}. `status` is 0 when Discord was not reached. */
-    async getChannel(id: string): Promise<ChannelInfo> {
-      const r = await call('GET', `/channels/${id}`);
+    async getChannel(id: string, permit?: Permit): Promise<ChannelInfo & { name?: string }> {
+      const r = await get(id, `/channels/${id}`, permit);
       if (r.kind !== 'ok') return { status: r.status, ...(r.code === undefined ? {} : { code: r.code }) };
-      const { type, guild_id, parent_id, permission_overwrites } = r.body ?? {};
-      return { status: r.status, type, guild_id, parent_id, permission_overwrites };
+      const { type, guild_id, parent_id, permission_overwrites, name } = r.body ?? {};
+      return { status: r.status, type, guild_id, parent_id, permission_overwrites, name };
     },
 
     /** The first answer to an interaction. A message in it (types 4 and 7) gets no embeds. */
@@ -268,8 +289,8 @@ export function createSender(o: SenderOpts) {
 
     async stop(): Promise<void> {
       if (stopped) return;
-      const waiting = halt(fail(STOPPED));
-      for (const channel of new Set(waiting.filter((it) => !it.quiet).map((it) => it.channel))) o.onDrop(STOP_WORDS, channel);
+      const waiting = halt(STOPPED);
+      for (const channel of new Set(waiting.filter((it) => !it.quiet && it.method !== 'GET').map((it) => it.channel))) o.onDrop(STOP_WORDS, channel);
     },
   };
 }

@@ -227,7 +227,7 @@ describe('act', () => {
   });
 
   it('an app message sent while act(message) resolves its media is not one of our seqs', async () => {
-    const w = await boot([{ text: 'ONE' }, { text: 'TWO' }]);
+    const w = await boot([{ text: 'ONE', delayMs: 300 }, { text: 'TWO' }]); // the app's turn must outlast the 400 ms read
     const id = await w.session();
     const file = await w.api('POST', '/api/media', { raw: 'x'.repeat(20_000), headers: { 'x-name': 'big.txt', 'content-type': 'text/plain' } });
     expect(file.status).toBe(200);
@@ -368,9 +368,10 @@ describe('rows, notes and keys', () => {
 describe('the channel manifest', () => {
   const base = { reins: 1, id: 'c', kind: 'channel', version: '1', label: 'C', main: 'index.js', order: 1 };
   const problems = (over: object) => kindOf('channel')!.validate({ ...base, ...over }, { id: 'c', registry: new Registry() }).join(' ');
-  it('provides.tools is refused; keys are 1 to 4 names; code is needed; the trust line says what it can do', () => {
+  it('validates optional tool declarations, keys and code, and describes channel access in the trust line', () => {
     expect(problems({})).toBe('');
-    expect(problems({ provides: { tools: ['x'] } })).toContain('a channel mod adds no tools');
+    expect(problems({ provides: { tools: ['x'] } })).toBe('');
+    expect(problems({ provides: { tools: ['reins_find'] } })).toContain('Reins already has');
     expect(problems({ keys: [{ env: 'A_KEY' }] })).toBe('');
     expect(problems({ keys: [] })).toContain('1 to 4');
     expect(problems({ keys: ['A', 'B', 'C', 'D', 'E'].map((env) => ({ env })) })).toContain('1 to 4');

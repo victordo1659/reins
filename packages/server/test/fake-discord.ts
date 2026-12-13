@@ -16,6 +16,7 @@ export type FakeChannel = { type?: number; guild_id?: string; status?: number; d
 /** The `application.id` of every READY. */
 export const APP_ID = '900000000000000001';
 export type FakeUser = { id: string; bot?: boolean; username?: string };
+type HistoryMessage = { id: string; channel_id: string } & Record<string, unknown>;
 
 export type FakeDiscordOpts = {
   /** Send op 10 Hello on connect (default true). */
@@ -39,6 +40,8 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
   const conns: Conn[] = [];
   const sent: Array<{ s: number; t: string; d: unknown }> = []; // every dispatch, for replay on Resume
   const channels = new Map<string, FakeChannel>();
+  const history = new Map<string, HistoryMessage[]>();
+  const clientCloses: Array<{ conn: number; code: number | undefined }> = [];
   const routes = new Map<string, RestReply[]>();
   const waiters: Array<() => void> = [];
   const upgrades: Array<{ url: string; headers: Record<string, string> }> = [];
@@ -81,6 +84,7 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
 
   const onClientFrame = (c: Conn, opcode: number, payload: Buffer, masked: boolean) => {
     if (opcode === 8) { // close: echo it and end
+      clientCloses.push({ conn: c.id, code: payload.length >= 2 ? payload.readUInt16BE(0) : undefined });
       write(c, frameOut(8, payload.subarray(0, 2)));
       c.open = false; c.sock.end();
       return;
@@ -152,7 +156,7 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
   }
 
   /** The answer of an unscripted request. */
-  function defaultReply(method: string, path: string, body: any): RestReply {
+  function defaultReply(method: string, path: string, body: any, query: URLSearchParams): RestReply {
     let m: RegExpExecArray | null;
     if (method === 'GET' && (m = /^\/channels\/(\d+)$/.exec(path)) && channels.has(m[1])) {
       const ch = channels.get(m[1])!;
@@ -169,7 +173,12 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
       channels.set(id, thread);
       return { status: 201, body: { id, name: body?.name, ...thread } };
     }
-    if (method === 'GET' && /^\/channels\/\d+\/messages$/.test(path)) return { body: [] }; // nothing newer
+    if (method === 'GET' && (m = /^\/channels\/(\d+)\/messages$/.exec(path))) {
+      const after = BigInt(query.get('after') ?? '0');
+      const limit = Number(query.get('limit') ?? 50);
+      const newer = (history.get(m[1]) ?? []).filter((message) => BigInt(message.id) > after);
+      return { body: newer.sort((a, b) => (BigInt(a.id) > BigInt(b.id) ? -1 : 1)).slice(0, limit) };
+    }
     if (method === 'PUT' && /^\/channels\/\d+\/thread-members\/@me$/.test(path)) return { status: 204 };
     if (method === 'PUT' && /^\/applications\/\d+\/guilds\/\d+\/commands$/.test(path)) return { body };
     if (method === 'POST' && /^\/interactions\/[^/]+\/[^/]+\/callback$/.test(path)) return { status: 204 };
@@ -191,7 +200,7 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
     let reply: RestReply | undefined;
     const q = routes.get(`${rec.method} ${path}`);
     if (q?.length) reply = q.length > 1 ? q.shift() : q[0]; // the last scripted reply sticks
-    else reply = defaultReply(rec.method, path, body);
+    else reply = defaultReply(rec.method, path, body, url.searchParams);
     if (reply?.delayMs) await new Promise((r) => setTimeout(r, reply!.delayMs));
     const data = reply?.code === undefined ? reply?.body : { message: 'Error', ...(reply.body as object | undefined), code: reply.code };
     const payload = typeof data === 'string' || Buffer.isBuffer(data) ? data : JSON.stringify(data ?? {});
@@ -207,7 +216,7 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
     /** ws:// URL for the gateway and http:// base for REST; pass these to makeDiscord(host, overrides). */
     gatewayUrl: `ws://127.0.0.1:${port}/?v=10&encoding=json`,
     apiUrl: `http://127.0.0.1:${port}/api/v10`,
-    frames, requests, upgrades,
+    frames, requests, upgrades, clientCloses,
     get connections() { return conns.length; },
     get openConnections() { return conns.filter((c) => c.open).length; },
 
@@ -259,6 +268,12 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
     // -- REST script --
     /** GET /channels/{id} answers this (default type 12). */
     channel(id: string, c: FakeChannel) { channels.set(id, c); },
+    /** Put a message in REST history without delivering it over the gateway. */
+    rememberMessage(message: HistoryMessage) {
+      const messages = history.get(message.channel_id) ?? [];
+      messages.push(message);
+      history.set(message.channel_id, messages);
+    },
     /** Queue replies for `METHOD /path` (without /api/v10); the last one sticks. */
     route(method: string, path: string, ...replies: RestReply[]) { routes.set(`${method} ${path}`, replies); },
     /** A file on the fake CDN, shaped like a message attachment. `route('GET', path, ...)` can script it (a redirect, say). */

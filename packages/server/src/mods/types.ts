@@ -287,7 +287,7 @@ export interface BgChat {
   /** Sets the last line of a running item that has no output of its own (a helpers set). */
   note(id: string, line: string): void;
 }
-/** One agent tool a `tool` mod brings (`api.registerTool`). Loadable by `reins_find`; in the tool list only when pinned. */
+/** One agent tool a mod brings (`api.registerTool`). Loadable by `reins_find`; in the tool list only when pinned. */
 export interface ToolDef {
   spec: AgentToolSpec;
   /** Words that bring the tool up when a message holds one. */
@@ -420,7 +420,7 @@ export interface ModApi {
   registerRunner(r: Runner): () => void;
   /** Memory mods: the backend factory. Kept under the mod's id. */
   registerMemory(f: MemoryFactory): () => void;
-  /** Tool mods: one agent tool, named in `provides.tools`. Kept under its name. */
+  /** Tool, scheduler and channel mods: one agent tool, named in `provides.tools`. Kept under its name. */
   registerTool(t: ToolDef): () => void;
   /** Delivery mods with code: where a finished scheduled run goes. Kept under the mod's id, which is its `via`. */
   registerDelivery(f: DeliveryFn): () => void;

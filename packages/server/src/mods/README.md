@@ -707,3 +707,15 @@ How it behaves:
 - Close the chat in the app: the next message reopens it. If the chat's folder is deleted, the bridge stops sending ("gone"); remove `discord/state.json` and restart to start a new chat. If the bot loses the thread, the status is `blocked` until the next connect.
 - Remove the mod in Settings, or delete its key: the bot disconnects at once.
 - The token lives only in `secrets.json`, masked everywhere else.
+
+### Agent tools
+
+With the bot connected, use `reins_find` to find the Discord tools. They work in channels linked with `/project` and in their threads.
+
+- `discord_channels` lists linked channels, their project folders and up to 20 recent threads per channel. It includes a bound chat's title when available.
+- `discord_read` reads up to 50 recent messages with their author, time and attachment names. The bot needs Read Message History.
+- `discord_send` posts text and optional files using paths relative to the current chat's folder. Files can be up to 20 MiB each. A send uses at most 10 Discord messages of up to 1,900 characters each.
+- `discord_thread` starts a public thread in a linked channel and posts its first message. Reins binds a chat when an allowed user later talks there.
+- `discord_react` adds a single Unicode emoji. The bot needs Add Reactions to start a new reaction.
+
+Reading and listing are read-only. Sending, starting a thread and reacting use the standard tool approval flow and respect the global auto-approve setting. Reins redacts message text and suppresses all mentions in its posts.
