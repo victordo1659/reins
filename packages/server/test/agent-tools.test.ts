@@ -88,7 +88,7 @@ async function world(scripts: ScriptedTurn[][], o: RepoOpts & { redactor?: Redac
   const say = async (text: string) => {
     const n = ends();
     expect((await api('POST', `/api/sessions/${id}/message`, { text })).status).toBe(200);
-    await until(() => ends() > n && idle(), 30_000);
+    await until(() => ends() > n && idle(), 60_000);   // as inPhase: a turn that opens a git run takes 30 s+ on a busy Windows laptop
   };
   const run = () => store.listParallel()[0];
   const inPhase = (...p: string[]) => until(() => p.includes(run()?.phase ?? ''), 60_000);
@@ -157,7 +157,7 @@ describe('the agent tools', () => {
       expect(e.opens[0]!.onAgentTool).toBeUndefined();
       expect(e.opens[0]!.guidance).toBeUndefined();
     }
-  });
+  }, 240_000);   // three chats, each a git repo: about 160 s on a busy Windows laptop
 
   it('4: overlap, count and no files are refused in words and start nothing', async () => {
     const tasks = five();

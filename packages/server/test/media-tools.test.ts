@@ -114,6 +114,19 @@ describe('make_image', () => {
     }
     expect(fs.readdirSync(out)).toEqual([]);
   });
+  it('checks the folder again when it saves: a folder swapped for a link while the provider worked gets nothing', async () => {
+    const f = mk({ media: bundledLoaded('image-openai') });
+    const out = path.join(path.dirname(f.cwd), 'outside');
+    fs.mkdirSync(out);
+    fs.mkdirSync(path.join(f.cwd, 'art'));
+    const get: MediaDeps['get'] = async (...a) => {
+      fs.rmSync(path.join(f.cwd, 'art'), { recursive: true });
+      fs.symlinkSync(out, path.join(f.cwd, 'art'), 'junction');   // another process, during the slow call
+      return openaiImage()!(...a);
+    };
+    await expect(runMakeImage({ prompt: 'a cat', path: 'art/cat.png' }, f.ctx, KEYS, { ...base(), get })).rejects.toThrow(/inside the project/);
+    expect(fs.readdirSync(out)).toEqual([]);
+  });
   it('slugs the first six words', () => {
     expect(slugOf('A red bicycle leaning on a yellow wall, morning light', 'image')).toBe('a-red-bicycle-leaning-on-a');
     expect(slugOf('Xin chào, đẹp quá!', 'image')).toBe('xin-chao-dep-qua');

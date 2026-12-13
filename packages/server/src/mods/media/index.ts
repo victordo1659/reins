@@ -85,7 +85,8 @@ function saveTarget(ctx: ToolRunCtx, rel: string, kind: MediaKind): string {
   }
   return abs;
 }
-const save = (abs: string, bytes: Buffer) => { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, bytes); };
+/** Checked again here: the first check ran before the slow provider call, and the folder can change meanwhile. */
+const save = (ctx: ToolRunCtx, rel: string, kind: MediaKind, bytes: Buffer) => { const abs = saveTarget(ctx, rel, kind); fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, bytes); };
 
 /** Width and height of a png, gif or jpeg; undefined for the rest (`ponytail:` webp when someone asks). */
 export function sizeOf(b: Buffer): { w: number; h: number } | undefined {
@@ -145,7 +146,7 @@ export async function runMakeImage(input: Record<string, unknown>, ctx: ToolRunC
   if (type.kind !== 'image') fail(`${res.row.label} did not give an image.`);
   const name = `${slugOf(prompt, 'image')}.${extOf(type.mime)}`;
   const m = await ctx.putMedia(res.bytes, name);
-  if (target) save(target, res.bytes);
+  if (target) save(ctx, to!, 'image', res.bytes);
   const dim = sizeOf(res.bytes);
   return { text: `Made ${name}${dim ? `, ${dim.w}x${dim.h}` : ''}, with ${res.row.label}.${target ? ` Saved to ${to}.` : ''}${skipped(res.failed)} To edit this image, pass its media id in images: ${m.sha}.`, media: [m] };
 }
@@ -169,7 +170,7 @@ export async function runSpeak(input: Record<string, unknown>, ctx: ToolRunCtx, 
   if (type.kind !== 'audio') fail(`${res.row.label} did not give a sound.`);
   const name = `${slugOf(text, 'speech')}.${extOf(type.mime)}`;
   const m = await ctx.putMedia(res.bytes, name);
-  if (target) save(target, res.bytes);
+  if (target) save(ctx, to!, 'audio', res.bytes);
   const used = voiceUsed(res.row, ctx, voice, lang);
   return { text: `Spoke ${text.length} chars with ${res.row.label}${used ? `, voice ${used}` : ''}.${target ? ` Saved to ${to}.` : ''}${skipped(res.failed)}`, media: [m] };
 }

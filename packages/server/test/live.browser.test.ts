@@ -18,7 +18,7 @@ const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 
-const T = 120_000;
+const T = 300_000;   // the whole e2e takes about 110 s on a Windows laptop; 120 s failed by timing alone
 const W = 15_000;
 const many = (n: number, t: LoopTurn): LoopTurn[] => Array.from({ length: n }, () => t);
 // The plan phase thinks, then answers; the build phase answers; H is a plan phase that runs a command, which asks the user (a held tool question).
@@ -69,6 +69,7 @@ describe.skipIf(skip)('live run e2e', () => {
     const folders = [folderB];   // the chooser answers folder A (the chat's own folder, once it is known) and then this one
     const w = await browserLoop([
       P, B, P, B, H, ...many(4, P), ...many(4, B),
+      { on: 'You are a background reviewer', text: 'ONE' },   // the review after the synthetic chat's turn; its prompt quotes the chat, so it goes ahead of the ping replies
       { on: 'ping', text: 'ONE' }, { on: 'ping', text: 'ONE', usage: USAGE },     // the synthetic chat's, then the model switch's
       { on: 'Do it.', text: 'ONE' }, { on: 'Do it.', text: 'ONE', usage: USAGE }, // the `other` playbook, then the `models` one (over its $0.01 slice)
       { on: 'Look around.', text: 'RESEARCH', usage: USAGE }, { on: 'Use it.', text: 'ONE' },

@@ -110,8 +110,10 @@ export const keyEnvNames = (mods: Mods): string[] =>
 export const redactEnvNames = (mods: Mods): string[] => {
   const names = new Set<string>(keyEnvNames(mods));
   for (const m of mods.mods) {
-    const list = (m.manifest as { auth?: { keyEnv?: unknown } } | undefined)?.auth?.keyEnv;
-    if (Array.isArray(list)) for (const n of list) if (typeof n === 'string' && n !== '' && n.length <= 200) names.add(n);
+    const man = m.manifest as { auth?: { keyEnv?: unknown }; keys?: unknown } | undefined;
+    // Search and media mods name their keys in `keys: [{ env }]`: hidden the same way (a child never sees a value the redactor holds).
+    const rows = Array.isArray(man?.keys) ? man.keys.map((k) => (k as { env?: unknown } | null)?.env) : [];
+    for (const n of [...(Array.isArray(man?.auth?.keyEnv) ? man.auth.keyEnv : []), ...rows]) if (typeof n === 'string' && n !== '' && n.length <= 200) names.add(n);
   }
   return [...names];
 };

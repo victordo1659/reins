@@ -78,7 +78,8 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
     // 1. Memory: the notes list, no report yet, no Undo; Tidy now hides the three old notes at once (no draft, no tick list)
     await page.goto(srv.url);
     await page.getByRole('main', { name: 'Agents' }).waitFor();
-    await press(page.getByRole('button', { name: 'Memory', exact: true }));
+    // a click, not a key: the welcome can open late and take the focus, and only an action runs its dismisser (the tidy keys below are the test)
+    await page.getByRole('button', { name: 'Memory', exact: true }).click();
     await tidyNow.waitFor();
     await option('Old note 3').waitFor();
     expect(await page.getByRole('tablist').count()).toBe(0);

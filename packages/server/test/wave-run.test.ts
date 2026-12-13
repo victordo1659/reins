@@ -152,7 +152,7 @@ describe('the queue seam', () => {
     const id = await begin(w, R, spec(R, [{ name: 'C', files: ['c/**'] }, { name: 'A', files: ['x/**'] }, { name: 'B', files: ['x/**'] }], { gate: R.gate }));
     const b = sid(w, id, 'B');
     await finish(w, id, 'C', ['c.txt', 'x']);
-    await until(() => row(w, id).job!.checking?.task === 'C', 30_000);
+    await until(() => row(w, id).job!.checking?.task === 'C' && row(w, id).job!.merged.includes('C'), 30_000);   // checking is saved before the merge; wait for C to be merged and held in its check
     await finish(w, id, 'A', ['a.txt', 'x']);
     expect(row(w, id).job!.merged).toEqual(['C']);
     expect(hasTrust(w, b)).toBe(false);
