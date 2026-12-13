@@ -207,6 +207,32 @@ action: node tools/render.mjs
 
 A rule check compares two nonnegative frame numbers in a JSON file listed under `inputs:`. Use an actual assembly export, for example `{"card":267,"hit":297}`. A list check matches times across two input files: `"check": {"each": {"file": "stage/props_vi.json", "list": "mcards", "at": "start"}, "near": {"file": "stage/cues.json", "where": {"kind": "state"}, "at": "start"}, "fps": 30, "within": 1}` passes when every card time has a sound cue within one frame (`list` names a key of the file's object, or leave it out when the file is the list; `where` keeps only items with those exact values; `fps` turns seconds into frames). Missing or unmatched numbers block the action and appear on the card. Rules without a check say **Needs review**. To send rules to workers, add `rules: stage/rules.json` to their `subagent` steps: each worker gets only the rules whose `appliesTo` names its title (any case), and the run feed says which rule ids it got. A worker's reply is never taken as proof; the card checks the assembled files. Existing non-JSON rule files are still pinned and marked for review.
 
+A sound rule is checked on the rendered file itself. This one listens to the preview's final mix:
+
+```json
+{
+  "id": "not-silent",
+  "instruction": "There is sound when each rule card shows",
+  "appliesTo": ["Sound", "chat"],
+  "check": { "heard": "stage/preview.mp4", "cues": { "file": "stage/cues.json", "where": { "kind": "state" }, "at": "start" }, "fps": 30, "within": 3, "floor": -45 }
+}
+```
+
+**On the final mix, `heard` only catches near silence.** Voice and music at the cue keep the level up, so a missing effect still passes. To check that each effect is really there, point `heard` at the effects stem, the sound-effects track the render mixes in, and list it under `inputs:` like any other file (`inputs: stage/cues.json, stage/sfx_vi.wav`). There a missing effect is silence and fails:
+
+```json
+{
+  "id": "card-whoosh",
+  "instruction": "Each rule card has its whoosh",
+  "appliesTo": ["Sound", "chat"],
+  "check": { "heard": "stage/sfx_vi.wav", "cues": { "file": "stage/cues.json", "where": { "kind": "state" }, "at": "start" }, "fps": 30, "within": 3 }
+}
+```
+
+`heard` names one of the step's `inputs:` or its `preview:`, any audio or video ffmpeg reads. For each cue, Reins measures a short window around it (`within` frames either side at `fps`) with ffmpeg: the loudest moment must reach `floor` (dBFS, -90 to 0, default -45). Cue times are in seconds, as for `each`; at most 300 per check. The file's name must be plain ASCII without spaces, like every path in the step. ffmpeg must be on PATH; without it the check says `Missing evidence: ffmpeg not found.` and the action does not start.
+
+Project rules: put a `rules.json` list in `.reins/` of the chat's folder. Rules with `"chat"` in `appliesTo` go to every chat there, `"helper"` to its helpers. A step can name the same file in `rules:`.
+
 All paths are plain paths inside the folder the run works in. Put the staged copy there; the step only reads files it is told about. The card shows a supported preview up to 16 MiB (including phone and ffmpeg MP4s), matched to the revision, and folds hashes under **Technical details**.
 
 1. Reins reads the files, runs `check` (exit 0 is the evidence, not what an agent says) and pins one line of digests: the rules, each input, the preview and the action.
