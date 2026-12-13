@@ -121,7 +121,7 @@ async function setup(o: Setup = {}) {
   stops.push(() => ch.stop());
   const read = (f: string) => { try { return JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8')); } catch { return undefined; } };
   const t = {
-    dir, folder, h, fd, ch,
+    dir, folder, h, host, fd, ch,
     status: () => read('status.json') as { state: string; why: string } | undefined,
     state: () => read('state.json') as { v: number; done: string[] } | undefined,
     links: () => read('links.json') as { channels: Record<string, unknown>; threads: Record<string, { chat: string; gone?: true }> },
@@ -222,6 +222,22 @@ describe('threads are chats (D4, D6)', () => {
     expect(w.h.opens).toEqual([[CWD, 'Look at this']]);
     expect(w.links().threads[m.id]!.chat).toBe('c1');
     expect(w.fd.requestsFor('PUT', /thread-members/).map((r) => r.path)).toContain(`/channels/${m.id}/thread-members/@me`);
+  });
+
+  it('accepts both bot user and bot integration role mentions in a linked channel', async () => {
+    const w = await live();
+    const otherRole = '600000000000000007';
+    w.fd.dispatch('GUILD_CREATE', { id: GUILD, roles: [
+      { id: ROLE, name: 'Bot role', managed: true, tags: { bot_id: BOT } },
+      { id: otherRole, name: 'Other integration', managed: true, tags: { bot_id: OTHER } },
+    ] });
+    w.send(`<@&${otherRole}> ignore this`, { channel_id: CHANNEL, mention_roles: [otherRole] });
+    w.send(`<@${BOT}> user mention`, AT);
+    await w.acts(1);
+    w.send(`hello <@&${ROLE}> role mention`, { channel_id: CHANNEL, mention_roles: [ROLE] });
+    await w.acts(2);
+    expect(w.texts()).toEqual(['[ann] user mention', '[ann] hello role mention']);
+    expect(w.h.opens).toEqual([[CWD, 'user mention'], [CWD, 'hello role mention']]);
   });
 
   it('an unlinked channel, a DM, another guild, another user, a bot: nothing', async () => {
@@ -453,6 +469,19 @@ describe('restarts and the token', () => {
     a.fd.op9(false);
     await a.waitPost(W.notice);
     expect(a.posts(THREAD)).toEqual([W.notice]);
+  });
+
+  it('redacts a bridge post after cutting through a fixture value', async () => {
+    const w = await live({ links: bound() });
+    w.h.chats.add('c9');
+    const marker = 'fixture-fragment';
+    const redact = w.host.redact;
+    vi.spyOn(w.host, 'redact').mockImplementation((s) => redact(s).replace(/fixture-fragment\b/g, '[hidden]'));
+    const prefix = 'x'.repeat(1900 - marker.length);
+    w.h.actResult = { ok: false, status: 400, error: `${prefix}${marker}Suffix` };
+    w.send('trigger bridge post');
+    const post = await w.fd.waitRequest((r) => r.method === 'POST' && r.path === `/channels/${THREAD}/messages` && r.body.content?.startsWith(prefix));
+    expect(post.body.content.slice(prefix.length)).toBe('[hidden]');
   });
 
   it('the token is in no file, REST body or status; words are redacted', async () => {

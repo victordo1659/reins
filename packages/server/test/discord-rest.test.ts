@@ -39,8 +39,8 @@ const until = async (f: () => boolean, ms = 3000) => { const t = Date.now(); whi
 describe('discord send queue', () => {
   it('every POST carries the auth, no mentions, no embeds and an enforced nonce, one at a time and in order', async () => {
     fake.route('POST', POST, { delayMs: 150, body: { id: '1' } }, { body: { id: '2' } });
-    make().send(CH, 'one', 'n1');
-    sender.send(CH, 'two', 'n2');
+    void make().post(CH, { content: 'one', nonce: 'n1' });
+    void sender.post(CH, { content: 'two', nonce: 'n2' });
     await until(() => posts().length >= 1);
     expect(posts()).toHaveLength(1); // the second waits for the first (the reply is held 150 ms)
     await until(() => posts().length === 2);
@@ -56,22 +56,22 @@ describe('discord send queue', () => {
 
   it('an empty bucket waits Reset-After before the next send', async () => {
     fake.route('POST', POST, { headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset-after': '2.5' } }, {});
-    make().send(CH, 'one', 'n1');
-    sender.send(CH, 'two', 'n2');
+    void make().post(CH, { content: 'one', nonce: 'n1' });
+    void sender.post(CH, { content: 'two', nonce: 'n2' });
     await until(() => posts().length === 2);
     expect(waits).toEqual([2500]);
   });
 
   it('a 429 waits retry_after (capped), then tries again; three 429s drop the item', async () => {
     fake.route('POST', POST, { status: 429, body: { retry_after: 1.5, global: false } }, {});
-    make().send(CH, 'one', 'n1');
+    void make().post(CH, { content: 'one', nonce: 'n1' });
     await until(() => posts().length === 2);
     expect(waits).toEqual([1500]);
     expect(drops).toEqual([]);
 
     fake.requests.length = 0; waits.length = 0;
     fake.route('POST', POST, { status: 429, body: { retry_after: 500 } });
-    sender.send(CH, 'two', 'n2');
+    void sender.post(CH, { content: 'two', nonce: 'n2' });
     await until(() => drops.length === 1);
     expect(posts()).toHaveLength(3);
     expect(waits).toEqual([60000, 60000]);
@@ -84,7 +84,7 @@ describe('discord send queue', () => {
     fake.channel(CH, { type: 12, guild_id: '1' });
     fake.route('POST', POST, { status: 429, body: { retry_after: 2, global: true } }, {});
     let holding = false;
-    make(() => { holding = true; return held; }).send(CH, 'one', 'n1');
+    void make(() => { holding = true; return held; }).post(CH, { content: 'one', nonce: 'n1' });
     await until(() => holding); // the 429 reached the sender, not only the fake
     expect(posts()).toHaveLength(1);
     const info = sender.getChannel(CH);
@@ -97,7 +97,7 @@ describe('discord send queue', () => {
 
   it('a 500 then a 200 sends again with the same nonce; three 500s drop with the temporary words', async () => {
     fake.route('POST', POST, { status: 500, body: { message: 'boom' } }, {});
-    make().send(CH, 'one', 'n1');
+    void make().post(CH, { content: 'one', nonce: 'n1' });
     await until(() => posts().length === 2);
     expect(posts().map((r) => r.body.nonce)).toEqual(['n1', 'n1']);
     expect(waits).toEqual([1000]);
@@ -105,7 +105,7 @@ describe('discord send queue', () => {
 
     fake.requests.length = 0; waits.length = 0;
     fake.route('POST', POST, { status: 500 });
-    sender.send(CH, 'two', 'n2');
+    void sender.post(CH, { content: 'two', nonce: 'n2' });
     await until(() => drops.length === 1);
     expect(posts()).toHaveLength(3);
     expect(waits).toEqual([1000, 4000]);
@@ -116,9 +116,9 @@ describe('discord send queue', () => {
     for (const status of [403, 404]) {
       fake.requests.length = 0; forbidden.length = 0;
       fake.route('POST', POST, { status, delayMs: 100, body: { message: 'Missing Access' } });
-      make().send(CH, 'one', 'n1');
-      sender.send(CH, 'two', 'n2');
-      sender.send(CH, 'three', 'n3');
+      void make().post(CH, { content: 'one', nonce: 'n1' });
+      void sender.post(CH, { content: 'two', nonce: 'n2' });
+      void sender.post(CH, { content: 'three', nonce: 'n3' });
       await until(() => forbidden.length === 1);
       await sleep(100);
       expect(posts()).toHaveLength(1);
@@ -130,10 +130,10 @@ describe('discord send queue', () => {
 
   it('a 401 is fatal and the queue stops', async () => {
     fake.route('POST', POST, { status: 401, delayMs: 100, body: { message: '401: Unauthorized' } });
-    make().send(CH, 'one', 'n1');
-    sender.send(CH, 'two', 'n2');
+    void make().post(CH, { content: 'one', nonce: 'n1' });
+    void sender.post(CH, { content: 'two', nonce: 'n2' });
     await until(() => fatals.length === 1);
-    sender.send(CH, 'three', 'n3');
+    void sender.post(CH, { content: 'three', nonce: 'n3' });
     await sleep(100);
     expect(posts()).toHaveLength(1);
     expect(fatals).toEqual(['Discord refused the bot token.']);
@@ -142,7 +142,7 @@ describe('discord send queue', () => {
 
   it('a 400 drops the item with redacted words', async () => {
     fake.route('POST', POST, { status: 400, body: { message: 'bad SECRET value' } });
-    make().send(CH, 'one', 'n1');
+    void make().post(CH, { content: 'one', nonce: 'n1' });
     await until(() => drops.length === 1);
     expect(drops[0]).toContain('400');
     expect(drops[0]).toContain('[hidden]');
@@ -152,8 +152,8 @@ describe('discord send queue', () => {
 
   it('more than 50 waiting drops the oldest with a note', async () => {
     fake.route('POST', POST, { delayMs: 300 }, {});
-    make().send(CH, 'first', 'n0'); // in flight
-    for (let i = 1; i <= 51; i++) sender.send(CH, `m${i}`, `n${i}`);
+    void make().post(CH, { content: 'first', nonce: 'n0' }); // in flight
+    for (let i = 1; i <= 51; i++) void sender.post(CH, { content: `m${i}`, nonce: `n${i}` });
     expect(drops).toEqual([TEMP]);
     await until(() => posts().length === 51, 6000);
     const nonces = posts().map((r) => r.body.nonce);
@@ -179,13 +179,13 @@ describe('discord send queue', () => {
 
   it('after stop() nothing is sent and the waiting items give one note', async () => {
     fake.route('POST', POST, { delayMs: 200 });
-    make().send(CH, 'one', 'n1');
-    sender.send(CH, 'two', 'n2');
-    sender.send(CH, 'three', 'n3');
+    void make().post(CH, { content: 'one', nonce: 'n1' });
+    void sender.post(CH, { content: 'two', nonce: 'n2' });
+    void sender.post(CH, { content: 'three', nonce: 'n3' });
     await until(() => posts().length === 1);
     await sender.stop();
     expect(drops).toEqual(['Some replies were not sent to Discord because Reins stopped.']);
-    sender.send(CH, 'four', 'n4');
+    void sender.post(CH, { content: 'four', nonce: 'n4' });
     await sleep(350);
     expect(posts()).toHaveLength(1);
     expect(drops).toHaveLength(1);
@@ -206,7 +206,7 @@ describe('discord interaction lane', () => {
     fake.channel(CH, { type: 0, guild_id: '1' });
     fake.route('POST', POST, { status: 429, body: { retry_after: 5, global: false } }, {});
     fake.route('GET', `/channels/${CH}`, { headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset-after': '5' }, body: { type: 0 } });
-    make(undefined, { after: undefined }).send(CH, 'one', 'n1'); // real timers
+    void make(undefined, { after: undefined }).post(CH, { content: 'one', nonce: 'n1' }); // real timers
     await until(() => posts().length === 1);
     await sender.getChannel(CH); // empties the bucket: the gate is set
     void sender.getChannel(CH);
@@ -266,6 +266,7 @@ describe('discord verbs and outcomes', () => {
   it('post returns the id; post and edit carry no mentions and no embeds', async () => {
     fake.route('POST', POST, { body: { id: MSG } });
     expect(await make().post(CH, { content: 'hi', allowed_mentions: { parse: ['everyone'] } })).toEqual({ id: MSG });
+    expect(sender).not.toHaveProperty('send');
     expect(await sender.edit(CH, MSG, { content: 'ho', components: [] })).toEqual({ id: MSG });
     const [p, e] = fake.requests;
     expect(p.body).toEqual({ content: 'hi', flags: 4, allowed_mentions: NONE, nonce: expect.any(String), enforce_nonce: true });

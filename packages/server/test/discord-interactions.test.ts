@@ -197,8 +197,15 @@ describe('commands', () => {
     await run(THREAD, 'resume', { chat: CHAT2 });
     expect(said()).toBe('This thread already has a chat. Start a new thread for another.');
     links.unbind('300000000000000001');
+    const bind = ctx.bind;
+    let joinsAtBind: number | undefined;
+    ctx.bind = (thread, id, channel) => {
+      joinsAtBind = fake.requestsFor('PUT', new RegExp(`^/channels/${FREE}/thread-members/@me$`)).length;
+      return bind(thread, id, channel);
+    };
     await run(FREE, 'resume', { chat: CHAT2 });
     expect(said()).toBe('Done.');
+    expect(joinsAtBind).toBe(1);
     expect(links.bindingOf(FREE)).toMatchObject({ chat: CHAT2, channel: CHANNEL });
     links.unbind(FREE);
     await run(FREE, 'resume', { chat: 'dddddddddddd' }); // a chat of another folder

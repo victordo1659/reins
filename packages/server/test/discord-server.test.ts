@@ -194,6 +194,43 @@ describe('the Discord bridge in the real server', () => {
     await w.waitContent(THREAD, /\| fake:m2 \| Reasoning: High \|/, 'PATCH');
   });
 
+  it('refuses /resume and bound commands while a linked channel privacy check is in flight', async () => {
+    const fetchDiscord = globalThis.fetch;
+    let hold = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!hold || init?.method !== 'GET' || !String(input).endsWith(`/channels/${CHANNEL}`)) return fetchDiscord(input, init);
+      hold = false;
+      const response = await fetchDiscord(input, init);
+      await gate;
+      return response;
+    });
+    const w = await boot();
+    const id = await w.project();
+    expect((await w.command(CHANNEL, 'resume', 'chat', id)).body.content).toBe('Done.');
+    const thread = Object.keys(w.bindings())[0]!;
+    const spare = await w.session({ title: 'Another chat' });
+    const threads = w.fd.requestsFor('POST', /\/threads$/).length;
+    const channel = { id: CHANNEL, type: 0, guild_id: GUILD, permission_overwrites: [] };
+    const before = w.fd.requests.length;
+    try {
+      hold = true;
+      w.fd.channel(CHANNEL, channel);
+      w.fd.dispatch('CHANNEL_UPDATE', channel);
+      await w.fd.waitRequest((r) => w.fd.requests.indexOf(r) >= before && r.method === 'GET' && r.path === `/channels/${CHANNEL}`);
+      const resumed = await w.command(CHANNEL, 'resume', 'chat', spare);
+      const model = await w.command(thread, 'model', 'model', `${FAKE_PROVIDER}:m2`);
+      const unavailable = 'Use this in a thread of a linked channel. Link a channel with /project.';
+      expect(w.status()?.state).toBe('ready');
+      expect.soft(resumed.body.content).toBe(unavailable);
+      expect.soft(model.body.content).toBe(unavailable);
+      expect(w.fd.requestsFor('POST', /\/threads$/)).toHaveLength(threads);
+    } finally {
+      release();
+    }
+  });
+
   it('updates a bound thread when the app flips global auto-approve in an unbound chat', async () => {
     const w = await boot();
     const bound = await w.project();
@@ -404,6 +441,7 @@ describe('the Discord bridge in the real server', () => {
         'app while offline',
         'Sent in Discord while Reins was offline:\n[Al] first offline\n[Al] second offline',
       ]);
+      expect(w.fd.requestsFor('POST', /^\/channels\/\d+\/messages$/).some((r) => r.body.content?.includes('Sent in Discord while Reins was offline'))).toBe(false);
     } finally {
       await restarted.stop();
     }

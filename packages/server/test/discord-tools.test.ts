@@ -45,10 +45,11 @@ async function setup(bound = false) {
   fd.channel(THREAD, { type: 11, guild_id: GUILD, parent_id: CHANNEL });
   const redact = (s: string) => s.replaceAll('private-value', '[redacted]');
   const chat = { id: 'chat', title: 'A chat private-value', cwd, provider: 'p', model: 'm', status: 'idle', goal: '', spentUsd: 0 };
+  const notes: string[] = [];
   const host = {
     dir: home, now: Date.now, key: () => 'fake', redact, autoApprove: () => false,
     chats: () => [chat], chat: () => chat, rows: () => [], commands: () => [], items: () => [], questions: () => [],
-    onRow: () => () => {}, note: () => {},
+    onRow: () => () => {}, note: (_id: string, words: string) => { notes.push(words); },
   } as unknown as ChannelHost;
   const defs = new Map<string, ToolDef>();
   let factory!: ChannelFactory;
@@ -68,7 +69,7 @@ async function setup(bound = false) {
     await fd.waitFrame(2);
     await vi.waitFor(async () => { expect(await call('channels')).toContain('Project room'); }, { timeout: 8000 });
   };
-  return { fd, call, connect, bridge, defs, cwd, home };
+  return { fd, call, connect, bridge, defs, cwd, home, notes };
 }
 
 describe('Discord agent tools', () => {
@@ -144,6 +145,18 @@ describe('Discord agent tools', () => {
     w.fd.route('PUT', route, { status: 204 });
     expect(await w.call('react', { channel_id: THREAD, message_id: MESSAGE, emoji })).toBe('Reaction added.');
     expect(w.fd.requests).toContainEqual(expect.objectContaining({ method: 'PUT', path: route }));
+  });
+
+  it('returns a reaction 403 without blocking later posts or writing a refusal note', async () => {
+    const w = await setup(true);
+    await w.connect();
+    const emoji = '👍';
+    const route = `${messages(CHANNEL)}/${MESSAGE}/reactions/${encodeURIComponent(emoji)}/@me`;
+    w.fd.route('PUT', route, { status: 403, code: 50013, body: { message: 'Missing Permissions' } });
+    expect(await w.call('react', { channel_id: CHANNEL, message_id: MESSAGE, emoji })).toBe('Missing Permissions');
+    await w.call('send', { channel_id: CHANNEL, text: 'still posting' });
+    expect.soft(w.notes).toEqual([]);
+    expect(w.fd.requestsFor('POST', new RegExp(`^${messages(CHANNEL)}$`))).toContainEqual(expect.objectContaining({ body: expect.objectContaining({ content: 'still posting' }) }));
   });
 
   it('lists names, folders, and recent thread ids with their bound chat titles', async () => {

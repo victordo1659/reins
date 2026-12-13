@@ -16,8 +16,8 @@ export interface InteractionCtx {
   links: Links;
   /** state.json's `commands` sha and its save (false: the bridge stopped). */
   commandsSha(): string | undefined; saveCommandsSha(sha: string): boolean;
-  linkedCwd(channelId: string): string | undefined;              // a linked channel that is not blocked
-  boundChat(threadId: string): string | undefined;               // bound, not gone, not blocked
+  linkedCwd(channelId: string): string | undefined;              // a linked channel cleared by its privacy check
+  boundChat(threadId: string): string | undefined;               // a live binding whose thread and channel are cleared
   parentOf(threadId: string): Promise<string | undefined>;       // cached parent_id
   checkPrivate(channelId: string): Promise<{ ok: true; who: string } | { ok: false }>;
   makeThread(channelId: string, name: string): Promise<string | undefined>;   // type 11, then joins
@@ -104,6 +104,7 @@ async function resume(ctx: InteractionCtx, d: Interaction, id: string): Promise<
   if (already) return already;
   const thread = home.channel === d.channel_id ? await ctx.makeThread(home.channel, clip(ctx.host.redact(chat.title), 100) || 'Chat') : d.channel_id;
   if (!thread) return NO_THREAD;
+  if (home.channel !== d.channel_id) await ctx.sender.join(thread);
   return ctx.bind(thread, id, home.channel) ? DONE : taken() ?? UNWRITTEN;
 }
 

@@ -112,6 +112,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   const parents = new Map<string, string>();    // thread or channel -> parent_id ('' none)
   const names = new Map<string, string>();      // thread -> name
   const roles = new Map<string, string>();      // role -> name
+  let botRole: string | undefined;
   const nicks = new Map<string, string>();      // user -> server nickname ('' none)
   const opening = new Set<string>();            // app chats whose thread is being made
   let seen = '';                                // the command set last registered or waiting to be
@@ -156,7 +157,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   const saveLinks = () => written(() => links.save());
   const keep = () => written(() => saveState(folder, state));
 
-  const post = (channel: string, text: string) => { if (!dead) void sender.post(channel, { content: clip(host.redact(text), 1900) }); };
+  const post = (channel: string, text: string) => { if (!dead) void sender.post(channel, { content: host.redact(clip(host.redact(text), 1900)) }); };
 
   const notePosts = (threads: Array<[string, { chat: string }]>, words: string) => { for (const [, b] of threads) host.note(b.chat, words); };
   const threadsIn = (channel: string) => links.threads().filter(([, b]) => b.channel === channel);
@@ -319,7 +320,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     clip(host.redact(String(nick || user?.global_name || user?.username || '')).replace(/[[\]\r\n]/g, '').trim(), 40) || 'someone';
   const signed = (name: string, text: string) => `[${name}] ${text}`.trim();
   /** The text without the bot's own mention. */
-  const unmention = (text: string) => text.replace(new RegExp(`<@!?${cfg.bot}>[ \\t]*`, 'g'), '').trim();
+  const unmention = (text: string) => text.replace(new RegExp(`<@(?:!?${cfg.bot}${botRole ? `|&${botRole}` : ''})>[ \\t]*`, 'g'), '').trim();
   const usable = (m: any) => m.author?.bot !== true && !m.webhook_id && (m.type === 0 || m.type === 19) && cfg.users.includes(m.author?.id);
 
   async function take(m: any, text: string) {
@@ -438,7 +439,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     const linked = links.cwdOf(at) !== undefined;
     const content = String(m.content ?? '');
     // in a project channel only a mention of the bot starts a chat; in a thread none is needed
-    if (linked && !(Array.isArray(m.mentions) && m.mentions.some((u: any) => u?.id === cfg.bot)) && !new RegExp(`^\\s*<@!?${cfg.bot}>`).test(content)) return;
+    const mentionsRole = botRole !== undefined && Array.isArray(m.mention_roles) && m.mention_roles.includes(botRole);
+    if (linked && !mentionsRole && !(Array.isArray(m.mentions) && m.mentions.some((u: any) => u?.id === cfg.bot)) && !new RegExp(`^\\s*<@!?${cfg.bot}>`).test(content)) return;
     const text = unmention(content);
     if (!text && !(Array.isArray(m.attachments) && m.attachments.length)) return;                  // 11
     if (typeof m.member?.nick === 'string') nicks.set(m.author.id, m.member.nick);
@@ -519,7 +521,11 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       case 'MESSAGE_CREATE': incoming(d); return;
       case 'GUILD_CREATE':
         if (d.id !== cfg.guild) return;
-        for (const r of d.roles ?? []) roles.set(r.id, String(r.name));
+        botRole = undefined;
+        for (const r of d.roles ?? []) {
+          roles.set(r.id, String(r.name));
+          if (r.tags?.bot_id === cfg.bot && typeof r.id === 'string' && SNOWFLAKE.test(r.id)) botRole = r.id;
+        }
         for (const th of d.threads ?? []) {
           parents.set(th.id, th.parent_id ?? '');
           names.set(th.id, String(th.name ?? ''));
@@ -606,7 +612,6 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     return {
       ...s,
       post: (to, body, permit) => (shutFor(to) ? no() : s.post(to, body, permit)),
-      send: (to, content, nonce) => { if (!shutFor(to)) s.send(to, content, nonce); },
       edit: (to, message, body) => (shutFor(to) ? no() : s.edit(to, message, body)),
       upload: (to, name, bytes, content, permit) => (shutFor(to) ? no() : s.upload(to, name, bytes, content, permit)),
       typing: (to) => { if (!shutFor(to)) s.typing(to); },
@@ -691,10 +696,10 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
         appId: () => appId,
         commandsSha: () => state.commands,
         saveCommandsSha: (sha) => { if (dead) return false; state.commands = sha; return keep(); },
-        linkedCwd: (channel) => (failed.has(channel) ? undefined : links.cwdOf(channel)),
+        linkedCwd: (channel) => (passed.has(channel) ? links.cwdOf(channel) : undefined),
         boundChat: (thread) => {
           const b = links.bindingOf(thread);
-          return b && !b.gone && !failed.has(b.channel) && !blockedThreads.has(thread) ? b.chat : undefined;
+          return b && !b.gone && passed.has(b.channel) && !blockedThreads.has(thread) ? b.chat : undefined;
         },
         parentOf,
         checkPrivate,

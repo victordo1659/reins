@@ -47,7 +47,7 @@ export const MAX_UPLOAD = 20 * 1024 * 1024;
 export type Sender = ReturnType<typeof createSender>;
 
 type Body = Record<string, unknown>;
-/** `quiet`: a nicety (typing). One try, and a failure says nothing: no drop note, no blocked channel. */
+/** `quiet`: a nicety (typing or a reaction). One try, no drop note, no blocked channel. */
 type Item = { channel: string; method: 'GET' | 'POST' | 'PATCH' | 'PUT'; path: string; body: Body | FormData | undefined; quiet?: boolean; permit?: Permit; done: (r: Outcome) => void };
 type Outcome = { kind: 'ok' | 'temp' | 'bad' | 'forbidden' | 'fatal' | 'stopped' | 'skipped'; status: number; code?: number; message: string; body?: any };
 
@@ -222,8 +222,6 @@ export function createSender(o: SenderOpts) {
 
   return {
     post,
-    /** `post` with the caller's nonce, for a caller that wants no answer. */
-    send(channel: string, content: string, nonce: string): void { void post(channel, { content, nonce }); },
     edit: (channel: string, message: string, body: Body) => enqueue(channel, 'PATCH', `/channels/${channel}/messages/${message}`, msg(body)),
     /** One file in one message; `content` is its text. */
     upload(channel: string, name: string, bytes: Uint8Array, content: string, permit?: Permit): Promise<Result> {
@@ -244,7 +242,7 @@ export function createSender(o: SenderOpts) {
       return permit ? enqueue(channel, 'POST', path, quiet(body), permit) : newThread(path, body);
     },
     react: (channel: string, message: string, emoji: string, permit: Permit) =>
-      enqueue(channel, 'PUT', `/channels/${channel}/messages/${message}/reactions/${encodeURIComponent(emoji)}/@me`, undefined, permit),
+      enqueue(channel, 'PUT', `/channels/${channel}/messages/${message}/reactions/${encodeURIComponent(emoji)}/@me`, undefined, permit, true),
     threadFrom: (channel: string, message: string, name: string) => newThread(`/channels/${channel}/messages/${message}/threads`, { name: name.slice(0, 100) }),
     async join(thread: string): Promise<Result> { return result(await call('PUT', `/channels/${thread}/thread-members/@me`)); },
     /** Replaces the guild's whole command set. */
