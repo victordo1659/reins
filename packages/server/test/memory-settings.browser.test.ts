@@ -81,9 +81,9 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     expect(await sw.isChecked()).toBe(true);
     await mem.getByText('Fake memory . ready').waitFor();
     await mem.locator('summary.mset-bhead').click();   // W9: the program block is folded while it is ready
-    expect(await mem.getByRole('spinbutton', { name: 'Tokens per reply', exact: true }).inputValue()).toBe('1200');
-    expect(await mem.getByRole('spinbutton', { name: 'Notes per reply' }).inputValue()).toBe('3');
-    expect(await mem.getByRole('spinbutton', { name: 'Standing tokens' }).inputValue()).toBe('500');
+    expect(await mem.getByRole('spinbutton', { name: 'Tokens per reply', exact: true }).inputValue()).toBe('2000');
+    expect(await mem.getByRole('spinbutton', { name: 'Notes per reply' }).inputValue()).toBe('5');
+    expect(await mem.getByRole('spinbutton', { name: 'Standing tokens' }).inputValue()).toBe('1000');
     expect(await mem.getByRole('checkbox', { name: 'Write a note when a playbook finishes well' }).isChecked()).toBe(true);
     expect(await chosen(mem.getByRole('combobox', { name: 'Mode' }))).toBe('a');
     expect(await mem.getByRole('checkbox', { name: 'Extra' }).isChecked()).toBe(false);
@@ -104,8 +104,8 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     const files = mem.getByRole('group', { name: 'Memory files', exact: true });
     await files.getByText('About you (every project)', { exact: true }).waitFor();
     await files.getByText('This project', { exact: true }).waitFor();
-    await files.getByText('0 of 1,500 tokens', { exact: true }).waitFor();
-    await files.getByText('0 of 1,000 tokens', { exact: true }).waitFor();
+    await files.getByText('0 of 2,000 tokens', { exact: true }).waitFor();
+    await files.getByText('0 of 3,000 tokens', { exact: true }).waitFor();
     await files.getByRole('checkbox', { name: 'Hold the files to their budget' }).waitFor();
     expect(await files.getByRole('combobox', { name: 'Folder' }).count()).toBe(0);
     expect(await mem.locator('fieldset > legend').allInnerTexts()).toContain('Memory files');
@@ -116,8 +116,8 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await turn.fill('5000');
     await turn.blur();
     await mem.getByText('memory.turnTokens takes a whole number from 0 to 4000.').waitFor();
-    await vi.waitFor(async () => expect(await turn.inputValue()).toBe('1200'));
-    expect((await view()).core.turnTokens).toBe(1200);
+    await vi.waitFor(async () => expect(await turn.inputValue()).toBe('2000'));
+    expect((await view()).core.turnTokens).toBe(2000);
     await turn.fill('900');
     await turn.blur();
     await vi.waitFor(async () => expect((await view()).core.turnTokens).toBe(900));
@@ -197,7 +197,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await budget.waitFor();
     await page.evaluate('new Promise((r) => requestAnimationFrame(() => r(0)))');
     expect(await mem.getByText(/^Notes sent in open sessions/).count()).toBe(0);   // no tokens sent yet: no line
-    expect(await budget.inputValue()).toBe('1000');
+    expect(await budget.inputValue()).toBe('3000');
     await budget.fill('10');
     await budget.blur();
     await vi.waitFor(async () => expect((await view()).core.projectTokens).toBe(10));

@@ -89,7 +89,7 @@ describe('reins import hermes', () => {
     expect(r.said.out).toMatch(/fixture job on: add \(every 10m, folder /);
     expect(r.said.out).not.toContain('Skills are read from');
     const lines = r.said.out.trim().split('\n');
-    expect(lines.at(-1)).toBe('Run this once. Entries you edit later come back on a re-run.');   // under the 1,500 default: no Next line
+    expect(lines.at(-1)).toBe('Run this once. Entries you edit later come back on a re-run.');   // under the 2,000 default: no Next line
     expect(treeHash(s.hermes)).toBe(beforeHermes);
   }, T);
 
@@ -109,7 +109,7 @@ describe('reins import hermes', () => {
       expect(jobs[0]).toMatchObject({ name: 'fixture job on', paused: true, schedule: 'every 10m', cwd: s.cwd });
       expect(first.said.out).toContain('skip: off in Hermes');
       expect(first.said.out).toContain('Imported jobs are paused. Resume one with reins cron resume <id>.');
-      expect(first.said.out).not.toContain('Next:');   // under the 1,500 default
+      expect(first.said.out).not.toContain('Next:');   // under the 2,000 default
 
       const jobsFile = fs.readFileSync(path.join(s.reins, 'cron', 'jobs.json'));
       const userBytes = fs.readFileSync(path.join(s.reins, 'USER.md'));

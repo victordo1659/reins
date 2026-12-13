@@ -110,6 +110,7 @@ describe('turns', () => {
 
   it('6: the budgets cut the standing tier at a line end and stop adding recalled lines', async () => {
     const { mem, fake } = make();
+    store.putSetting('memory.alwaysTokens', 500);   // 2,000 chars: the cut under test, not the default
     fake.packText = Array.from({ length: 60 }, (_, i) => `- [alpha] Line ${i}: ${'x'.repeat(20)}`).join('\n');
     expect(fake.packText.length).toBeGreaterThan(2000);
     const out = await mem.beforeTurn(turn());

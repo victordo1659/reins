@@ -391,7 +391,7 @@ describe('loader.pinned', () => {
 
 describe('memory file settings (W14)', () => {
   it('the budgets and the hard cap have their defaults, and a budget takes any whole number from 0', () => {
-    expect([SETTINGS['memory.userTokens'].default, SETTINGS['memory.projectTokens'].default, SETTINGS['memory.hardCap'].default]).toEqual([1500, 1000, false]);
+    expect([SETTINGS['memory.userTokens'].default, SETTINGS['memory.projectTokens'].default, SETTINGS['memory.hardCap'].default]).toEqual([2000, 3000, false]);
     expect(SETTINGS['memory.hardCap'].valid('no')).toBe(false);
     expect(SETTINGS['memory.userTokens'].valid(0)).toBe(true);
   });
