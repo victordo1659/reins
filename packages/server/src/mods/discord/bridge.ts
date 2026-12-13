@@ -1,6 +1,41 @@
-// W39: a stub until the bridge is rewritten against the wide channel host (task T7a). It reads nothing and opens nothing.
+// The Discord bridge (W39 D2 to D4, D6, D11 to D13): linked channels are project folders, every thread is a chat.
+// Nothing here reads an env var or a URL from config. The only URLs are the constants and the test overrides.
+// The interaction side is interactions.ts; what the chats say back is outbound.ts.
+import fs from 'node:fs';
+import path from 'node:path';
+import { Readable } from 'node:stream';
 import type { Channel, ChannelHost } from '../types.js';
-import type { GatewayOpts } from './gateway.js';
+import { connectGateway, type GatewayOpts, type GatewaySocket, type GatewayState, type GatewayUser } from './gateway.js';
+import { handleInteraction, registerCommands, type InteractionCtx } from './interactions.js';
+import { KEEP_DONE, legacyConfig, Links, loadState, saveState, type State } from './links.js';
+import { clip } from './render.js';
+import { createSender, isFail, type ChannelInfo, type Result, type Sender } from './rest.js';
+
+const GATEWAY = 'wss://gateway.discord.gg/?v=10&encoding=json';
+const CDN_HOSTS = ['cdn.discordapp.com', 'media.discordapp.net'];
+const TOKEN_ENV = 'DISCORD_BOT_TOKEN';
+const MAX_HELD = 20;
+const MAX_FILES = 10;
+const MAX_FILE = 25 * 1024 * 1024;
+const FETCH_MS = 60_000;
+const VIEW_CHANNEL = 1024n;
+
+const ID = /^\d{17,20}$/;
+const SNOWFLAKE = /^\d{1,20}$/;
+const CONFIG_KEYS = ['bot', 'guild', 'users', 'thread', 'cwd']; // the last two are W36's, ignored (D11)
+
+const CONNECTED = 'Connected to Discord.';
+const NOT_BOT = 'This token is not the bot named in config.json.';
+const NOT_PRIVATE = 'A linked channel is no longer private. Reins stopped posting there.';
+const NOT_REACHED = 'Reins could not reach Discord to check the thread. It checks again on the next connect or restart.';
+const LINK_FIRST = 'Link a channel with /project.';
+const NOTICE = 'Messages sent while Reins was disconnected may not have run. Resend as needed.';
+const GONE = 'This chat is no longer in Reins. Start a new thread for a new chat.';
+const REFUSED = "Discord refused posts to this chat's thread. Fix the bot's access; Reins checks again on its next connect.";
+const NO_CHAT = 'Reins could not start a chat in that folder: ';
+
+type Status = 'needs-config' | 'needs-token' | 'connecting' | 'ready' | 'blocked' | 'stopped';
+type Config = { bot: string; guild: string; users: string[] };
 
 /** Test only: what `makeDiscord` lets a fixture under `test/` change. No config field or env var reaches any of these. */
 export type DiscordOverrides = {
@@ -8,6 +43,8 @@ export type DiscordOverrides = {
   id?: string;
   gateway?: string;
   api?: string;
+  /** An origin attachments may come from instead of Discord's two CDN hosts. */
+  cdn?: string;
   open?: GatewayOpts['open'];
   fetch?: typeof fetch;
   /** The gateway's timers, and the sender's waits. */
@@ -16,6 +53,436 @@ export type DiscordOverrides = {
   rand?: () => number;
 };
 
-export function makeDiscord(_host: ChannelHost, _o: DiscordOverrides = {}): Channel {
-  return { start() {}, async stop() {} };
+function parseConfig(c: any): Config | string {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return 'config.json must be one JSON object.';
+  if (Object.keys(c).some((k) => !CONFIG_KEYS.includes(k))) return 'config.json has a key Reins does not know.';
+  for (const k of ['bot', 'guild']) if (typeof c[k] !== 'string' || !ID.test(c[k])) return `config.json: "${k}" must be a Discord id (17 to 20 digits).`;
+  if (!Array.isArray(c.users) || c.users.length < 1 || c.users.length > 20 || c.users.some((u: unknown) => typeof u !== 'string' || !ID.test(u))) {
+    return 'config.json: "users" must be 1 to 20 Discord ids.';
+  }
+  return { bot: c.bot, guild: c.guild, users: c.users };
+}
+
+const bits = (s: unknown) => (typeof s === 'string' && SNOWFLAKE.test(s) ? BigInt(s) : 0n);
+const sees = (allow: unknown) => (bits(allow) & VIEW_CHANNEL) !== 0n;
+/** A text channel of the server where @everyone is denied View Channel (D4). */
+const isPrivate = (c: ChannelInfo, guild: string) => c.type === 0 && c.guild_id === guild
+  && !!c.permission_overwrites?.some((o) => o.id === guild && o.type === 0 && sees(o.deny));
+
+export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channel {
+  const id = o.id ?? 'discord';
+  const folder = path.join(host.dir, id);
+  const file = (n: string) => path.join(folder, n);
+
+  let cfg!: Config;
+  let links!: Links;
+  let state!: State;
+  let sender: Sender;                 // what posts go through: shut for a channel that is not cleared
+  let raw: Sender | undefined;
+  let gw: ReturnType<typeof connectGateway> | undefined;
+  let ctx: InteractionCtx;
+  let appId: string | undefined;      // from READY
+  let dead = false;                   // stopped for good: nothing is taken or sent
+  let legacy = false;
+  let shown = '';
+  let now: Status = 'connecting';
+  const halt = new AbortController(); // attachment downloads
+
+  const passed = new Set<string>();             // linked channels whose last privacy check passed: the only ones posted to
+  const failed = new Map<string, string>();     // linked channel -> why it is blocked
+  const blockedThreads = new Set<string>();     // a 403 in a thread
+  const checks = new Map<string, Promise<unknown>>(); // a privacy check in flight: messages wait for it
+  const held = new Map<string, number>();       // how many wait, per channel
+  const chains = new Map<string, Promise<void>>();
+  const parents = new Map<string, string>();    // thread or channel -> parent_id ('' none)
+  const names = new Map<string, string>();      // thread -> name
+  const roles = new Map<string, string>();      // role -> name
+  const reconnect = new Set<string>();          // threads owed the reconnect notice
+
+  // ponytail: a no-op until outbound.ts (T8) is wired here. `bound` posts the status line and the open cards of a thread.
+  const out = { fromDiscord(_chat: string, _seqs: number[]): void {}, bound(_thread: string): void {}, stop(): void {} };
+
+  const setStatus = (s: Status, why: string) => {
+    now = s;
+    const text = host.redact(why);
+    if (shown === s + text) return;
+    shown = s + text;
+    try {
+      fs.mkdirSync(folder, { recursive: true });
+      const tmp = `${file('status.json')}.tmp-${process.pid}`;
+      fs.writeFileSync(tmp, JSON.stringify({ state: s, why: text, at: host.now() }));
+      fs.renameSync(tmp, file('status.json'));
+    } catch { /* a status that cannot be written costs nothing else */ }
+  };
+  const healthy = () => setStatus('ready', legacy && !links.channels().length ? LINK_FIRST : CONNECTED);
+
+  async function shut() {
+    halt.abort();
+    out.stop();
+    await Promise.all([gw?.stop(), raw?.stop()]);
+  }
+  function die(words: string) {
+    if (dead) return;
+    dead = true;
+    setStatus('stopped', words);
+    void shut().catch(() => undefined);
+  }
+  const written = (write: () => void): boolean => {
+    if (dead) return false;
+    try { write(); return true; } catch (e) { die((e as Error).message); return false; }
+  };
+  const saveLinks = () => written(() => links.save());
+  const keep = () => written(() => saveState(folder, state));
+
+  const post = (channel: string, text: string) => { if (!dead) void sender.post(channel, { content: clip(host.redact(text), 1900) }); };
+
+  const notePosts = (threads: Array<[string, { chat: string }]>, words: string) => { for (const [, b] of threads) host.note(b.chat, words); };
+  const threadsIn = (channel: string) => links.threads().filter(([, b]) => b.channel === channel);
+
+  // ---- links ----
+  const unbind = (thread: string) => {
+    reconnect.delete(thread);
+    blockedThreads.delete(thread);
+    if (!links.bindingOf(thread)) return;
+    links.unbind(thread);
+    saveLinks();
+  };
+  const unlink = (channel: string) => {
+    for (const t of links.unlink(channel)) { reconnect.delete(t); blockedThreads.delete(t); }
+    passed.delete(channel);
+    const was = failed.delete(channel);
+    if (saveLinks() && was && !failed.size) healthy();
+  };
+  const bind = (thread: string, chat: string, channel: string): boolean => {
+    if (dead || !links.bind(thread, chat, channel) || !saveLinks()) return false;
+    out.bound(thread);
+    return true;
+  };
+
+  // ---- the privacy check (D4) ----
+  const whoSees = (c: ChannelInfo) => {
+    const can = (c.permission_overwrites ?? []).filter((w) => w.id !== cfg.guild && sees(w.allow));
+    const list = can.filter((w) => w.type === 0).map((w) => roles.get(w.id) ?? 'a role');
+    const members = can.filter((w) => w.type === 1).length;
+    if (members) list.push(`${members} ${members === 1 ? 'member' : 'members'}`);
+    return host.redact(list.length ? `${list.join(', ')} and server admins` : 'server admins');
+  };
+  const checkNo = new Map<string, number>();
+  function checkPrivate(channel: string): Promise<{ ok: true; who: string } | { ok: false }> {
+    const no = (checkNo.get(channel) ?? 0) + 1;
+    checkNo.set(channel, no);
+    const run = (async (): Promise<{ ok: true; who: string } | { ok: false }> => {
+      const r = await sender.getChannel(channel);
+      if (dead) return { ok: false };
+      const ok = r.status === 200 && isPrivate(r, cfg.guild);
+      if (checkNo.get(channel) === no) { // a newer check decides otherwise
+        const linked = links.cwdOf(channel) !== undefined;
+        if (ok) {
+          passed.add(channel);
+          if (failed.delete(channel) && !failed.size) healthy();
+        } else if (linked && r.code === 10003) unlink(channel);
+        else if (linked) {
+          const why = r.status === 200 ? NOT_PRIVATE : NOT_REACHED;
+          passed.delete(channel);
+          failed.set(channel, why);
+          setStatus('blocked', why);
+        }
+      }
+      return ok ? { ok: true, who: whoSees(r) } : { ok: false };
+    })().finally(() => { if (checks.get(channel) === run) { checks.delete(channel); held.delete(channel); } });
+    checks.set(channel, run);
+    return run;
+  }
+
+  async function parentOf(thread: string): Promise<string | undefined> {
+    const known = parents.get(thread);
+    if (known !== undefined) return known || undefined;
+    const r = await sender.getChannel(thread);
+    if (r.status !== 200) return undefined; // asked again next time
+    parents.set(thread, r.parent_id ?? '');
+    return r.parent_id ?? undefined;
+  }
+
+  const joinThread = (thread: string, channel: string, name: string) => {
+    parents.set(thread, channel);
+    names.set(thread, name);
+    return sender.join(thread);
+  };
+  async function makeThread(channel: string, name: string): Promise<string | undefined> {
+    const title = host.redact(name);
+    const r = await sender.thread(channel, title);
+    if (isFail(r)) return undefined;
+    await joinThread(r.id, channel, title);
+    return r.id;
+  }
+
+  // ---- attachments (D6 rule 9) ----
+  const allowed = (url: string) => {
+    try {
+      const u = new URL(url);
+      if (o.cdn) return u.origin === new URL(o.cdn).origin;
+      return u.protocol === 'https:' && CDN_HOSTS.includes(u.host) && !u.username && !u.password;
+    } catch { return false; }
+  };
+  /** The stored ref, or why the file was not taken. */
+  async function takeFile(a: any, name: string): Promise<{ sha: string; name: string } | { why: string }> {
+    const tooBig = { why: 'it is over 25 MB.' };
+    if (typeof a?.url !== 'string' || !allowed(a.url)) return { why: 'it is not a Discord file.' };
+    if (Number(a.size) > MAX_FILE) return tooBig;
+    let over = false;
+    const gone = new AbortController();
+    try {
+      const res = await (o.fetch ?? fetch)(a.url, { redirect: 'error', signal: AbortSignal.any([halt.signal, gone.signal, AbortSignal.timeout(FETCH_MS)]) });
+      if (!res.ok || !res.body) return { why: 'it could not be downloaded.' };
+      const body = res.body;
+      const capped = async function* () {
+        let size = 0;
+        for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
+          size += chunk.length;
+          if (size > MAX_FILE) { over = true; throw new Error('over'); }
+          yield chunk;
+        }
+      };
+      const r = await host.putMedia(Readable.from(capped(), { objectMode: false }), name);
+      if (over) return tooBig;
+      return 'error' in r ? { why: r.error } : { sha: r.sha, name: r.name };
+    } catch {
+      return over ? tooBig : { why: 'it could not be downloaded.' };
+    } finally { gone.abort(); }
+  }
+
+  // ---- inbound: one message to at most one chat action (D6) ----
+  const newest = (a: string, b: string) => BigInt(a) < BigInt(b);
+  async function take(m: any) {
+    if (dead) return;
+    const at: string = m.channel_id;
+    const channel = links.cwdOf(at) !== undefined ? at : links.bindingOf(at)?.channel ?? await parentOf(at);
+    if (!channel || links.cwdOf(channel) === undefined) return;                                    // 4
+    while (checks.has(channel)) await checks.get(channel); // a newer check can start while one is waited for
+    const cwd = links.cwdOf(channel);
+    if (dead || cwd === undefined || !passed.has(channel) || blockedThreads.has(at)) return;
+    const done = state.done;
+    if (done.includes(m.id) || (done.length >= KEEP_DONE && newest(m.id, done[0]!))) return;       // 5
+    done.push(m.id);
+    done.sort((a, b) => (newest(a, b) ? -1 : 1));
+    while (done.length > KEEP_DONE) done.shift();
+    if (!keep()) return;                                                                           // 6: written before anything runs
+    const text: string = typeof m.content === 'string' ? m.content : '';
+    let thread = at;
+    if (at === channel) {
+      const name = clip(host.redact(text.trim().split('\n')[0]!.trim()), 80) || 'Chat';
+      const r: Result = await sender.threadFrom(channel, m.id, name);
+      if (isFail(r)) return post(channel, NO_CHAT + r.message);
+      thread = r.id;
+      await joinThread(thread, channel, name);
+      if (dead) return;
+    }
+    let b = links.bindingOf(thread);
+    if (b && (b.gone || !host.chat(b.chat))) {                                                     // 7
+      if (b.gone) return;
+      links.setGone(thread);
+      if (saveLinks()) post(thread, GONE);
+      return;
+    }
+    if (!b) {                                                                                      // 8
+      const r = host.open(cwd, clip(names.get(thread) || 'Chat', 100));
+      if ('error' in r) return post(thread, NO_CHAT + r.error);
+      if (!bind(thread, r.id, channel)) return;
+      b = links.bindingOf(thread)!;
+    }
+    const chat = b.chat;
+    const files: any[] = Array.isArray(m.attachments) ? m.attachments : [];
+    const media: Array<{ sha: string; name: string }> = [];
+    for (const [i, a] of files.entries()) {                                                        // 9
+      const name = typeof a?.filename === 'string' && a.filename ? a.filename : 'file';
+      const r = i < MAX_FILES ? await takeFile(a, name) : { why: `only ${MAX_FILES} files are taken.` };
+      if (dead) return;
+      if ('why' in r) return post(thread, `Reins could not take the file ${clip(name, 100)}: ${r.why}`);
+      media.push(r);
+    }
+    if (reconnect.delete(thread)) post(thread, NOTICE);                                            // 10
+    const r = await host.act(chat, 'message', { text, ...(media.length ? { media } : {}) });       // 12
+    if (!r.ok) return post(thread, r.error);
+    out.fromDiscord(chat, r.seqs);
+  }
+
+  /** Rules 1 to 3 and 11, then one at a time per thread or channel. */
+  function incoming(m: any) {
+    if (m.author?.bot === true || m.webhook_id || (m.type !== 0 && m.type !== 19)) return;         // 1
+    if (m.guild_id !== cfg.guild) return;                                                          // 2
+    if (!cfg.users.includes(m.author?.id)) return;                                                 // 3
+    if (typeof m.id !== 'string' || !SNOWFLAKE.test(m.id) || typeof m.channel_id !== 'string' || !SNOWFLAKE.test(m.channel_id)) return;
+    if (!String(m.content ?? '').trim() && !(Array.isArray(m.attachments) && m.attachments.length)) return; // 11
+    const at: string = m.channel_id;
+    const linked = links.cwdOf(at) !== undefined;
+    const wait = linked ? at : links.bindingOf(at)?.channel ?? parents.get(at);
+    if (wait && checks.has(wait)) {
+      const n = held.get(wait) ?? 0;
+      if (n >= MAX_HELD) return;
+      held.set(wait, n + 1);
+    }
+    // A message in the linked channel itself becomes a thread with the message's id: what is said there next waits for it.
+    const key = linked ? m.id : at;
+    const run = (chains.get(key) ?? Promise.resolve()).then(() => take(m)).catch(() => undefined);
+    chains.set(key, run);
+    void run.then(() => { if (chains.get(key) === run) chains.delete(key); });
+  }
+
+  // ---- D3: the gateway ----
+  const onReady = (user: GatewayUser, go: () => void) => {
+    if (dead) return;
+    if (user?.bot !== true || user.id !== cfg.bot) return die(NOT_BOT);   // before any REST call, and no dispatch is looked at
+    blockedThreads.clear();
+    reconnect.clear();
+    for (const [t] of links.threads()) reconnect.add(t);
+    healthy();
+    for (const [channel] of links.channels()) {
+      // after the check: the status line and the open cards of each of its threads
+      void checkPrivate(channel).then((r) => { if (r.ok && !dead) for (const [t] of threadsIn(channel)) out.bound(t); }).catch(() => undefined);
+    }
+    go(); // nothing is held in the gateway: interactions never wait, messages wait for their channel's check
+    void registerCommands(ctx, host.commands()).catch(() => undefined);
+  };
+  const onDispatch = (t: string, d: any) => {
+    if (dead || !d || typeof d !== 'object') return;
+    switch (t) {
+      case 'INTERACTION_CREATE': void handleInteraction(ctx, d).catch(() => undefined); return;
+      case 'MESSAGE_CREATE': incoming(d); return;
+      case 'GUILD_CREATE':
+        if (d.id !== cfg.guild) return;
+        for (const r of d.roles ?? []) roles.set(r.id, String(r.name));
+        for (const th of d.threads ?? []) { parents.set(th.id, th.parent_id ?? ''); names.set(th.id, String(th.name ?? '')); }
+        return;
+      case 'THREAD_CREATE':
+        if (d.guild_id !== cfg.guild || typeof d.id !== 'string') return;
+        parents.set(d.id, d.parent_id ?? '');
+        names.set(d.id, String(d.name ?? ''));
+        if (links.cwdOf(d.parent_id) !== undefined) void sender.join(d.id);
+        return;
+      case 'THREAD_DELETE': unbind(d.id); parents.delete(d.id); names.delete(d.id); return;
+      case 'CHANNEL_DELETE': if (links.cwdOf(d.id) !== undefined) unlink(d.id); return;
+      case 'CHANNEL_UPDATE':
+        if (links.cwdOf(d.id) === undefined) return;
+        if (!isPrivate(d, cfg.guild)) passed.delete(d.id); // shut at once; the check says why
+        void checkPrivate(d.id).catch(() => undefined);
+        return;
+    }
+  };
+  const onState = (s: GatewayState, words: string) => {
+    if (dead) return;
+    if (s === 'stopped') return die(words);
+    if (failed.size) return;
+    if (s === 'connecting') setStatus('connecting', words);
+    else if (s === 'ready') healthy();
+  };
+  // gateway.ts hands on only the READY user; the application id is read off the same frame, before the gateway reads it.
+  const open = (url: string): GatewaySocket => {
+    const ws = o.open ? o.open(url) : (new WebSocket(url) as unknown as GatewaySocket);
+    ws.addEventListener('message', (e) => {
+      if (typeof e.data !== 'string' || !e.data.includes('"READY"')) return;
+      try {
+        const f = JSON.parse(e.data);
+        if (f.op === 0 && f.t === 'READY') appId = f.d?.application?.id;
+      } catch { /* the gateway drops it too */ }
+    });
+    return ws;
+  };
+
+  // ---- D13: what the sender says was refused ----
+  const onForbidden = (channel: string, code: number | undefined) => {
+    if (dead) return;
+    const linked = links.cwdOf(channel) !== undefined;
+    if (code === 10003) return linked ? unlink(channel) : unbind(channel);
+    if (linked) {
+      if (failed.has(channel)) return;
+      passed.delete(channel);
+      failed.set(channel, REFUSED);
+      setStatus('blocked', REFUSED);
+      notePosts(threadsIn(channel), REFUSED);
+    } else if (!blockedThreads.has(channel)) {
+      blockedThreads.add(channel);
+      const b = links.bindingOf(channel);
+      if (b) host.note(b.chat, REFUSED);
+    }
+  };
+  const onDrop = (words: string, channel: string) => {
+    if (words.includes('(413')) return; // a file too big has its own line in the thread (D10)
+    const b = links.bindingOf(channel);
+    if (b) host.note(b.chat, words);
+  };
+
+  /** Posts are refused for a thread Discord refused, and for a channel (and its threads) not cleared by its check. */
+  function guard(s: Sender): Sender {
+    const shutFor = (to: string) => {
+      const channel = links.cwdOf(to) !== undefined ? to : links.bindingOf(to)?.channel;
+      return blockedThreads.has(to) || (channel !== undefined && !passed.has(channel));
+    };
+    const no = (): Promise<Result> => Promise.resolve({ status: 0, message: 'This channel is blocked.' });
+    return {
+      ...s,
+      post: (to, body) => (shutFor(to) ? no() : s.post(to, body)),
+      send: (to, content, nonce) => { if (!shutFor(to)) s.send(to, content, nonce); },
+      edit: (to, message, body) => (shutFor(to) ? no() : s.edit(to, message, body)),
+      upload: (to, name, bytes, content) => (shutFor(to) ? no() : s.upload(to, name, bytes, content)),
+    };
+  }
+
+  return {
+    start() {
+      const token = host.key(TOKEN_ENV);
+      const hasConfig = fs.existsSync(file('config.json'));
+      if (!token && !hasConfig) return; // inert: no socket, no REST, no row subscription, no file
+      if (!token) return setStatus('needs-token', `Discord needs a bot token. Save it with: reins key ${id} ${TOKEN_ENV}, then restart Reins.`);
+      if (!hasConfig) return setStatus('needs-config', `Discord needs ${id}/config.json in the Reins folder.`);
+      let json: unknown;
+      try { json = JSON.parse(fs.readFileSync(file('config.json'), 'utf8')); } catch { return setStatus('needs-config', 'config.json is not valid JSON.'); }
+      const c = parseConfig(json);
+      if (typeof c === 'string') return setStatus('needs-config', c);
+      cfg = c;
+      legacy = legacyConfig(json);
+      try {
+        links = Links.load(folder);
+        state = loadState(folder);
+      } catch (e) {
+        dead = true;
+        return setStatus('stopped', (e as Error).message);
+      }
+      raw = createSender({ token, api: o.api, fetch: o.fetch, after: o.wait, redact: host.redact, onDrop, onFatal: die, onForbidden });
+      sender = guard(raw);
+      ctx = {
+        host, sender, cfg, links,
+        appId: () => appId,
+        commandsSha: () => state.commands,
+        saveCommandsSha: (sha) => { if (dead) return false; state.commands = sha; return keep(); },
+        linkedCwd: (channel) => (failed.has(channel) ? undefined : links.cwdOf(channel)),
+        boundChat: (thread) => {
+          const b = links.bindingOf(thread);
+          return b && !b.gone && !failed.has(b.channel) && !blockedThreads.has(thread) ? b.chat : undefined;
+        },
+        parentOf,
+        checkPrivate,
+        makeThread,
+        bind,
+        link: (channel, cwd) => {
+          if (dead) return false;
+          links.link(channel, cwd);
+          if (!saveLinks()) return false;
+          if (!failed.size) healthy();
+          return true;
+        },
+        fromDiscord: (chat, seqs) => out.fromDiscord(chat, seqs),
+        setStatus: (words) => { if (!dead) setStatus(now, words); },
+      };
+      setStatus('connecting', 'Connecting to Discord.');
+      gw = connectGateway({ token, url: o.gateway ?? GATEWAY, open, after: o.after, rand: o.rand, onReady, onDispatch, onState });
+    },
+    async stop() {
+      if (gw && !dead) setStatus('stopped', 'Stopped.');
+      dead = true;
+      await shut();
+    },
+    changed() {
+      if (!dead && appId) void registerCommands(ctx, host.commands()).catch(() => undefined);
+    },
+  };
 }

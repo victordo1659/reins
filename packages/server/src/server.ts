@@ -1275,17 +1275,20 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }));
     return ok({ workflows: [...plain, ...skilled] });
   }
+  /** The command mods' commands, by `order`, each with its mod's id. */
+  function commandList(): Array<Command & { mod: string }> {
+    const order = (m: LoadedMod) => { const n = (m.manifest as { order?: unknown }).order; return typeof n === 'number' ? n : 100; };
+    return mods.mods.filter((m) => m.kind === 'command' && m.enabled).sort((a, b) => order(a) - order(b)).flatMap((m) => {
+      const list = (m.manifest as { commands?: unknown }).commands;
+      return Array.isArray(list) ? list.filter(isObject).map((c) => ({ ...c, mod: m.id }) as unknown as Command & { mod: string }) : [];
+    });
+  }
   /** The / and # items of a folder (W23 3.2): command mods, its saved playbooks, the templates, its skills, the tags. */
   function palette(cwd: string): Palette {
     const wf = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string }> }).workflows ?? [];
     const asPlaybook = new Set(skillPlaybooks(cwd).map((s) => s.name));
-    const order = (m: LoadedMod) => { const n = (m.manifest as { order?: unknown }).order; return typeof n === 'number' ? n : 100; };
-    const commands = mods.mods.filter((m) => m.kind === 'command' && m.enabled).sort((a, b) => order(a) - order(b)).flatMap((m) => {
-      const list = (m.manifest as { commands?: unknown }).commands;
-      return Array.isArray(list) ? list.filter(isObject).map((c) => ({ ...c, mod: m.id }) as unknown as Command & { mod: string }) : [];
-    });
     return buildPalette({
-      commands,
+      commands: commandList(),
       playbooks: wf.map((w) => ({ name: w.name, path: w.path })),
       templates: listTemplates(mods).filter((t) => !t.broken).map((t) => { const line = t.description.replace(/\s+/g, ' ').trim().slice(0, 120); return { id: t.id, ...(line ? { line } : {}) }; }),
       skills: skillsFor(cwd).filter((s) => !asPlaybook.has(s.name)).map((s) => ({ name: s.name, description: s.description })),
@@ -2102,7 +2105,26 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const q = o.store.readLog(id).find((r) => r.type === 'question' && (r.data as Question).id === body.questionId)?.data as Question | undefined;
     return q && (q.kind === 'usd' || (q.kind === 'gate' && q.human)) ? fail(403, APP_ONLY) : undefined;
   };
-  const channelAct = async (id: string, action: string, body: Record<string, unknown>): Promise<ChannelAck> => {
+  /** Choices for one arg of a chat's command: its models, its reasoning levels, or (the playbook command) the folder's playbooks. */
+  const channelSuggest = (id: string, arg: string, typed: string): Array<{ label: string; value: string }> => {
+    const s = sessions.get(id);
+    if (!s) return [];
+    const { cwd, engine } = s.info();
+    let all: Array<{ label: string; value: string }> = [];
+    if (arg === 'model') all = groups().flatMap((g) => g.models.map((m) => ({ label: `${g.id}:${m.id}`, value: `${g.id}:${m.id}` })));
+    else if (arg === 'effort') all = (providers.find((p) => p.id === engine)?.efforts ?? []).map((e) => ({ label: e.label, value: e.id }));
+    else if (commandList().some((c) => c.playbook === true && c.arg === arg)) all = ((workflows(cwd).body as { workflows?: Array<{ path: string; name: string }> }).workflows ?? []).map((w) => ({ label: w.name, value: w.path }));
+    const t = typed.toLowerCase();
+    return hide(all.filter((c) => c.label.toLowerCase().includes(t) || c.value.toLowerCase().includes(t)).slice(0, 25));
+  };
+  /** The logged `question` rows of what is open now: `s.open()` alone has no `human` and no `detail`. */
+  const channelQuestions = (id: string): Array<Record<string, unknown>> => {
+    const open = sessions.get(id)?.open() ?? [];
+    if (!open.length) return [];
+    const asked = o.store.readLog(id).filter((r) => r.type === 'question').map((r) => r.data as Record<string, unknown>);
+    return hide(asked.filter((d) => open.some((q) => q.id === d.id)));
+  };
+  const channelAct = async(id: string, action: string, body: Record<string, unknown>): Promise<ChannelAck> => {
     const no = (r: Reply): ChannelAck => ({ ok: false, status: r.status, error: hide((r.body as { error: string }).error) });
     const s = sessions.get(id);
     if (!s) return no(fail(404, 'No such session.'));
@@ -2162,12 +2184,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         }
       },
       act: async (chatId, action, body) => (live.running ? channelAct(chatId, action, body) : { ok: false, status: 409, error: off }),
-      commands: () => [],
-      items: () => [],
-      suggest: () => [],
-      questions: () => [],
-      putMedia: async () => ({ error: 'Not ready.' }),
-      readMedia: () => Promise.reject(new Error('Not ready.')),
+      commands: () => hide(commandList().map(({ mod: _, ...c }) => c as Command)),
+      items: (cwd) => (path.isAbsolute(cwd) ? hide(palette(cwd).items.filter((i) => i.chip !== 'tags')) : []),
+      suggest: channelSuggest,
+      questions: channelQuestions,
+      putMedia: async (bytes, name) => {
+        if (!live.running) return { error: off };
+        try {
+          const m = await putMedia(o.dir, bytes, name, redact);
+          return { sha: m.sha, name: m.name, size: m.size, mime: m.mime };
+        } catch { return { error: 'The file could not be stored.' }; } // an fs error names a folder
+      },
+      readMedia: (sha) => readMedia(o.dir, sha),
       note: (chatId, text) => { if ((live.running || live.stopping) && sessions.has(chatId)) deps.onRow?.(o.store.appendLog(chatId, { type: 'note', data: { text: redact(text) } })); },
       onRow: (fn) => {
         const f = (row: LogRow) => {

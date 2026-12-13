@@ -652,7 +652,8 @@
         "const planRole = byRole && 'model' in byRole ? byRole : undefined;",
         "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number };",
         "const on = byRole && 'model' in byRole ? byRole : undefined;",
-        "const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : on ? { engine: on.provider } : {}), ...(job.model ? { model: job.model } : on ? { model: on.model } : {}), ...(job.effort ? { effort: job.effort } : on?.effort ? { effort: on.effort } : {}) });"
+        "const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : on ? { engine: on.provider } : {}), ...(job.model ? { model: job.model } : on ? { model: on.model } : {}), ...(job.effort ? { effort: job.effort } : on?.effort ? { effort: on.effort } : {}) });",
+        "if (arg === 'model') all = groups().flatMap((g) => g.models.map((m) => ({ label: `${g.id}:${m.id}`, value: `${g.id}:${m.id}` })));"
       ],
       "packages/server/src/session.ts": [
         "interface Chose { model: string; label?: string }",
