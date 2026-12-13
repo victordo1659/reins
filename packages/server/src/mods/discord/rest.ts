@@ -1,14 +1,20 @@
-// Discord REST: one serial send queue for the bot (spec D7). Nothing here reads a URL from config or env.
+// Discord REST (spec D5, D10, D13): one serial send queue for messages, and a direct lane for interactions.
+// Nothing here reads a URL from config or env.
 // The token goes only into the Authorization header and is never put in a word handed to a callback.
+import { randomBytes } from 'node:crypto';
+
 const API = 'https://discord.com/api/v10';
 const MAX_WAITING = 50;
 const MAX_TRIES = 3;
 const RETRY_AFTER_CAP_MS = 60_000;
 const BACKOFF_MS = [1000, 4000];
+const LANE_DEADLINE_MS = 2500; // an interaction must be answered within 3 s of arriving
+const TOKEN_LIFE_MS = 15 * 60_000;
+const UNKNOWN_MESSAGE = 10008;
+const ARCHIVED_THREAD = 50083;
 
 const TEMP_WORDS = 'A reply could not be sent to Discord. It is in this chat.';
 const STOP_WORDS = 'Some replies were not sent to Discord because Reins stopped.';
-const FORBIDDEN_WORDS = "Discord refused replies to this thread. Fix the bot's access; Reins checks again on its next connect or restart.";
 const FATAL_WORDS = 'Discord refused the bot token.';
 
 export type SenderOpts = {
@@ -18,20 +24,42 @@ export type SenderOpts = {
   fetch?: typeof fetch;
   /** Wait `ms`. Tests pass a fake clock; the default is a timer that `stop()` cancels. */
   after?: (ms: number) => Promise<void>;
+  now?: () => number;
   redact: (s: string) => string;
-  onDrop: (words: string) => void;
+  /** A message, edit or file that will not be sent, and the channel or thread it was for. */
+  onDrop: (words: string, channel: string) => void;
   onFatal: (words: string) => void;
-  onForbidden: (words: string) => void;
+  /** A 403 or 404 in the queue: what waited for this channel is gone. `code` is Discord's JSON code. */
+  onForbidden: (channel: string, code: number | undefined) => void;
 };
 
-export type ChannelInfo = { status: number; type?: number; guild_id?: string };
+/** `status` is 0 when Discord was not reached or nothing was sent. */
+export type Fail = { status: number; code?: number; message: string };
+/** `id` is what Discord made or changed; '' when it answers with no body. */
+export type Result = { id: string } | Fail;
+export const isFail = (r: Result): r is Fail => 'status' in r;
 
-type Item = { channel: string; content: string; nonce: string };
-type Outcome = { kind: 'ok' | 'temp' | 'bad' | 'forbidden' | 'fatal' | 'stopped'; status: number; message: string; body?: any };
+export type Overwrite = { id: string; type: number; allow?: string; deny?: string };
+export type ChannelInfo = { status: number; code?: number; type?: number; guild_id?: string; parent_id?: string; permission_overwrites?: Overwrite[] };
+
+export type Sender = ReturnType<typeof createSender>;
+
+type Body = Record<string, unknown>;
+type Item = { channel: string; method: 'POST' | 'PATCH'; path: string; body: Body | FormData; done: (r: Result) => void };
+type Outcome = { kind: 'ok' | 'temp' | 'bad' | 'forbidden' | 'fatal' | 'stopped'; status: number; code?: number; message: string; body?: any };
+
+const quiet = (body: Body): Body => ({ ...body, allowed_mentions: { parse: [] } });
+/** A message as it goes out: no pings, no embeds. */
+const msg = (body: Body): Body => quiet({ ...body, flags: (Number(body.flags) || 0) | 4 });
+const withNonce = (body: Body): Body => ({ ...msg(body), nonce: body.nonce ?? randomBytes(12).toString('hex'), enforce_nonce: true });
+const fail = (r: Fail): Fail => ({ status: r.status, ...(r.code === undefined ? {} : { code: r.code }), message: r.message });
+const result = (r: Outcome): Result => (r.kind === 'ok' ? { id: String(r.body?.id ?? '') } : fail(r));
+const STOPPED: Outcome = { kind: 'stopped', status: 0, message: '' };
 
 export function createSender(o: SenderOpts) {
   const base = o.api ?? API;
   const doFetch = o.fetch ?? fetch;
+  const now = o.now ?? Date.now;
   const timers = new Set<{ t: ReturnType<typeof setTimeout>; done: () => void }>();
   const after = o.after ?? ((ms: number) => new Promise<void>((done) => {
     const e = { t: setTimeout(() => { timers.delete(e); done(); }, ms), done };
@@ -39,60 +67,104 @@ export function createSender(o: SenderOpts) {
   }));
   const ctl = new AbortController();
   const queue: Item[] = [];
+  const arrived = new Map<string, number>(); // interaction token -> when its callback was asked for
   let stopped = false;
   let pumping = false;
   let inflight = false;
-  let gate: Promise<void> = Promise.resolve(); // a global 429 or an empty bucket holds every request behind it
+  let gate: Promise<void> = Promise.resolve(); // a global 429 or an empty bucket holds every request behind it (not the lane)
 
   const num = (v: string | null | undefined) => { const n = Number(v); return v != null && v !== '' && Number.isFinite(n) ? n : undefined; };
+  const retryAfterMs = (res: Response | undefined, data: any) => (num(data?.retry_after) ?? num(res?.headers.get('retry-after')) ?? 1) * 1000;
 
-  // One request with the shared auth and retry rules. Never throws.
+  // One fetch with the shared auth. Never throws; no `res` is a network error.
+  async function once(method: string, path: string, body?: unknown) {
+    const form = body instanceof FormData; // fetch names the boundary itself
+    let res: Response | undefined;
+    try {
+      res = await doFetch(base + path, {
+        method,
+        signal: ctl.signal,
+        headers: { Authorization: `Bot ${o.token}`, 'User-Agent': 'DiscordBot (https://reins.local, 1)', ...(form ? {} : { 'Content-Type': 'application/json' }) },
+        body: body === undefined ? undefined : form ? body : JSON.stringify(body),
+      });
+    } catch { /* see above */ }
+    let data: any;
+    if (res) { try { data = await res.json(); } catch { /* no json body */ } }
+    const out: Omit<Outcome, 'kind'> = {
+      status: res?.status ?? 0,
+      ...(typeof data?.code === 'number' ? { code: data.code } : {}),
+      message: o.redact(String(data?.message ?? '')).slice(0, 200),
+      body: data,
+    };
+    return { res, out };
+  }
+
+  // One request with the shared retry rules, behind the gate.
   async function request(method: string, path: string, body?: unknown): Promise<Outcome> {
     let tries = 0;
     for (;;) {
       await gate;
-      if (stopped) return { kind: 'stopped', status: 0, message: '' };
+      if (stopped) return STOPPED;
       tries++;
-      let res: Response | undefined;
-      try {
-        res = await doFetch(base + path, {
-          method,
-          signal: ctl.signal,
-          headers: { Authorization: `Bot ${o.token}`, 'Content-Type': 'application/json', 'User-Agent': 'DiscordBot (https://reins.local, 1)' },
-          body: body === undefined ? undefined : JSON.stringify(body),
-        });
-      } catch { /* a network error is handled like a 5xx */ }
-      if (stopped) return { kind: 'stopped', status: 0, message: '' };
-      const status = res?.status ?? 0;
-      let data: any;
-      if (res) { try { data = await res.json(); } catch { /* no json body */ } }
-      const message = o.redact(String(data?.message ?? '')).slice(0, 200);
-      if (res && status >= 200 && status < 300) {
-        const reset = num(res.headers.get('x-ratelimit-reset-after'));
-        if (res.headers.get('x-ratelimit-remaining') === '0' && reset !== undefined) gate = after(Math.min(reset * 1000, RETRY_AFTER_CAP_MS));
-        return { kind: 'ok', status, message, body: data };
+      const { res, out } = await once(method, path, body); // a network error is handled like a 5xx
+      if (stopped) return STOPPED;
+      const { status, code } = out;
+      if (status >= 200 && status < 300) {
+        const reset = num(res!.headers.get('x-ratelimit-reset-after'));
+        if (res!.headers.get('x-ratelimit-remaining') === '0' && reset !== undefined) gate = after(Math.min(reset * 1000, RETRY_AFTER_CAP_MS));
+        return { kind: 'ok', ...out };
       }
-      if (status === 401) return { kind: 'fatal', status, message };
-      if (status === 403 || status === 404) return { kind: 'forbidden', status, message };
+      if (status === 401) return { kind: 'fatal', ...out };
+      // a deleted message and an archived thread are the caller's business: the channel is fine
+      if (code === UNKNOWN_MESSAGE || code === ARCHIVED_THREAD) return { kind: 'bad', ...out };
+      if (status === 403 || status === 404) return { kind: 'forbidden', ...out };
       if (status === 429) {
-        const wait = Math.min((num(data?.retry_after) ?? num(res?.headers.get('retry-after')) ?? 1) * 1000, RETRY_AFTER_CAP_MS);
-        if (tries >= MAX_TRIES) return { kind: 'temp', status, message };
-        if (data?.global) gate = after(wait); else await after(wait);
+        const wait = Math.min(retryAfterMs(res, out.body), RETRY_AFTER_CAP_MS);
+        if (tries >= MAX_TRIES) return { kind: 'temp', ...out };
+        if (out.body?.global) gate = after(wait); else await after(wait);
         continue;
       }
-      if (status >= 400 && status < 500) return { kind: 'bad', status, message };
+      if (status >= 400 && status < 500) return { kind: 'bad', ...out };
       // 5xx or no answer: again after 1 s and 4 s, same body (same nonce)
-      if (tries >= MAX_TRIES) return { kind: 'temp', status, message };
+      if (tries >= MAX_TRIES) return { kind: 'temp', ...out };
       await after(BACKOFF_MS[tries - 1]);
     }
   }
 
-  function fatal() {
+  // The interaction lane (D5): outside the pump and the gate. A 401 or 404 here is about that interaction's token.
+  async function direct(method: string, path: string, body: Body, token: string): Promise<Result> {
+    const deadline = (arrived.get(token) ?? now()) + LANE_DEADLINE_MS;
+    for (let first = true; ; first = false) {
+      if (stopped) return fail(STOPPED);
+      const { res, out } = await once(method, path, body);
+      if (out.status >= 200 && out.status < 300) return { id: String(out.body?.id ?? '') };
+      if (!first || out.status !== 429) return fail(out);
+      const wait = retryAfterMs(res, out.body);
+      if (now() + wait > deadline) return fail(out);
+      await after(wait);
+    }
+  }
+
+  /** A call outside the pump that stops the sender on a 401. */
+  async function call(method: string, path: string, body?: unknown): Promise<Outcome> {
+    const r = await request(method, path, body);
+    if (r.kind === 'fatal' && !stopped) fatal();
+    return r;
+  }
+
+  /** Stop every timer and fetch, answer what waits and hand it back. */
+  function halt(why: Fail): Item[] {
     stopped = true;
-    queue.length = 0;
+    const waiting = queue.splice(0);
     ctl.abort();
     for (const e of timers) { clearTimeout(e.t); e.done(); }
     timers.clear();
+    for (const it of waiting) it.done(why);
+    return waiting;
+  }
+
+  function fatal() {
+    halt({ status: 401, message: FATAL_WORDS });
     o.onFatal(FATAL_WORDS);
   }
 
@@ -103,44 +175,81 @@ export function createSender(o: SenderOpts) {
       while (queue.length && !stopped) {
         const it = queue[0];
         inflight = true;
-        const r = await request('POST', `/channels/${it.channel}/messages`, {
-          content: it.content, allowed_mentions: { parse: [] }, flags: 4, nonce: it.nonce, enforce_nonce: true,
-        });
+        const r = await request(it.method, it.path, it.body);
         inflight = false;
-        if (r.kind === 'stopped') return; // stop() already counted this item
+        if (r.kind === 'stopped') return; // halt() already answered this item
+        if (r.kind === 'fatal') return fatal(); // still queued, so halt() answers it
         queue.shift();
-        if (r.kind === 'fatal') return fatal();
-        if (r.kind === 'forbidden') { queue.length = 0; o.onForbidden(FORBIDDEN_WORDS); }
-        else if (r.kind === 'bad') o.onDrop(`A reply could not be sent to Discord (${r.status}${r.message ? ': ' + r.message : ''}). It is in this chat.`);
-        else if (r.kind === 'temp') o.onDrop(TEMP_WORDS);
+        it.done(result(r));
+        if (r.code === UNKNOWN_MESSAGE || r.code === ARCHIVED_THREAD) continue;
+        if (r.kind === 'forbidden') {
+          for (let i = queue.length - 1; i >= 0; i--) if (queue[i].channel === it.channel) queue.splice(i, 1)[0].done(fail(r));
+          o.onForbidden(it.channel, r.code);
+        } else if (r.kind === 'bad') o.onDrop(`A reply could not be sent to Discord (${r.status}${r.message ? ': ' + r.message : ''}). It is in this chat.`, it.channel);
+        else if (r.kind === 'temp') o.onDrop(TEMP_WORDS, it.channel);
       }
     } finally { pumping = false; inflight = false; }
   }
 
-  return {
-    send(channel: string, content: string, nonce: string): void {
-      if (stopped) return;
-      queue.push({ channel, content, nonce });
+  function enqueue(channel: string, method: Item['method'], path: string, body: Item['body']): Promise<Result> {
+    if (stopped) return Promise.resolve(fail(STOPPED));
+    return new Promise((done) => {
+      queue.push({ channel, method, path, body, done });
       // the oldest waiting item goes first; the one being sent is not waiting (ponytail: it is never cut mid-send)
-      if (queue.length - (inflight ? 1 : 0) > MAX_WAITING) { queue.splice(inflight ? 1 : 0, 1); o.onDrop(TEMP_WORDS); }
+      if (queue.length - (inflight ? 1 : 0) > MAX_WAITING) {
+        const [old] = queue.splice(inflight ? 1 : 0, 1);
+        old.done({ status: 0, message: TEMP_WORDS });
+        o.onDrop(TEMP_WORDS, old.channel);
+      }
       void pump();
+    });
+  }
+
+  const post = (channel: string, body: Body) => enqueue(channel, 'POST', `/channels/${channel}/messages`, withNonce(body));
+  const newThread = async (path: string, body: Body) => result(await call('POST', path, quiet(body)));
+
+  return {
+    post,
+    /** `post` with the caller's nonce, for a caller that wants no answer. */
+    send(channel: string, content: string, nonce: string): void { void post(channel, { content, nonce }); },
+    edit: (channel: string, message: string, body: Body) => enqueue(channel, 'PATCH', `/channels/${channel}/messages/${message}`, msg(body)),
+    /** One file in one message; `content` is its text. */
+    upload(channel: string, name: string, bytes: Uint8Array, content: string): Promise<Result> {
+      const form = new FormData();
+      form.set('payload_json', JSON.stringify(withNonce({ content })));
+      form.set('files[0]', new Blob([new Uint8Array(bytes)]), name);
+      return enqueue(channel, 'POST', `/channels/${channel}/messages`, form);
     },
-    /** GET /channels/{id} for the link check (D4 step 2). `status` is 0 when Discord was not reached. */
+    /** A public thread. `type: 11` always: Discord's default without a message is a private one. */
+    thread: (channel: string, name: string) => newThread(`/channels/${channel}/threads`, { name: name.slice(0, 100), type: 11 }),
+    threadFrom: (channel: string, message: string, name: string) => newThread(`/channels/${channel}/messages/${message}/threads`, { name: name.slice(0, 100) }),
+    async join(thread: string): Promise<Result> { return result(await call('PUT', `/channels/${thread}/thread-members/@me`)); },
+    /** Replaces the guild's whole command set. */
+    async putCommands(app: string, guild: string, list: unknown[]): Promise<Result> {
+      return result(await call('PUT', `/applications/${app}/guilds/${guild}/commands`, list));
+    },
+    /** GET /channels/{id}. `status` is 0 when Discord was not reached. */
     async getChannel(id: string): Promise<ChannelInfo> {
-      const r = await request('GET', `/channels/${id}`);
-      if (r.kind === 'fatal' && !stopped) fatal();
-      if (r.kind !== 'ok') return { status: r.status };
-      return { status: r.status, type: r.body?.type, guild_id: r.body?.guild_id };
+      const r = await call('GET', `/channels/${id}`);
+      if (r.kind !== 'ok') return { status: r.status, ...(r.code === undefined ? {} : { code: r.code }) };
+      const { type, guild_id, parent_id, permission_overwrites } = r.body ?? {};
+      return { status: r.status, type, guild_id, parent_id, permission_overwrites };
     },
+
+    /** The first answer to an interaction. A message in it (types 4 and 7) gets no embeds. */
+    callback(id: string, token: string, body: { type: number; data?: Body }): Promise<Result> {
+      for (const [k, at] of arrived) if (now() - at > TOKEN_LIFE_MS) arrived.delete(k);
+      arrived.set(token, now());
+      const data = body.data ?? {};
+      return direct('POST', `/interactions/${id}/${token}/callback`, { type: body.type, data: body.type === 4 || body.type === 7 ? msg(data) : quiet(data) }, token);
+    },
+    editOriginal: (app: string, token: string, body: Body) => direct('PATCH', `/webhooks/${app}/${token}/messages/@original`, msg(body), token),
+    followup: (app: string, token: string, body: Body) => direct('POST', `/webhooks/${app}/${token}`, msg(body), token),
+
     async stop(): Promise<void> {
       if (stopped) return;
-      stopped = true;
-      const waiting = queue.length;
-      queue.length = 0;
-      ctl.abort();
-      for (const e of timers) { clearTimeout(e.t); e.done(); }
-      timers.clear();
-      if (waiting) o.onDrop(STOP_WORDS);
+      const waiting = halt(fail(STOPPED));
+      for (const channel of new Set(waiting.map((it) => it.channel))) o.onDrop(STOP_WORDS, channel);
     },
   };
 }

@@ -1,0 +1,144 @@
+// What the Discord bot says (W39 spec D7 to D9, D14). Pure: plain strings from plain data.
+// Redaction is the caller's: redact what goes in (a cut can split a key in two) and again what comes out.
+import { QUESTIONS, type QuestionAction } from '../../questions/index.js';
+import type { ChannelChat } from '../types.js';
+
+const MAX = 1900;
+const MAX_PARTS = 10;
+const REST = 'The rest is in the Reins app.';
+
+/** At most `n` characters, never half a surrogate pair. */
+export function clip(s: string, n: number): string {
+  if (s.length <= n) return s;
+  const last = s.charCodeAt(n - 1);
+  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? n - 1 : n);
+}
+const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/** The live message of a turn: what was appended so far, as message-sized parts. */
+export class Live {
+  private buf = '';
+
+  private push(line: string): void {
+    const clean = line.replace(/\r\n/g, '\n').replace(/^\s*\n|\s+$/g, '');
+    if (clean) this.buf += this.buf ? `\n${clean}` : clean;
+  }
+  text(s: string): void { this.push(s); }
+  tool(line: string): void { this.push(`- ${clip(flat(line), 300)}`); }
+  say(s: string): void { this.push(s); }
+  note(s: string): void { this.push(`Note: ${s}`); }
+
+  /**
+   * Every part so far, not only the new ones: cut at line ends, each at most 1,900. Appending changes only the last part and adds parts,
+   * so the caller posts the parts it has not sent and edits those that differ. ponytail: fixed cap of 10 parts.
+   */
+  take(): string[] {
+    const parts: string[] = [];
+    let rest = this.buf;
+    while (rest && parts.length < MAX_PARTS) {
+      // The last part keeps room for the line that says there is more.
+      const max = parts.length === MAX_PARTS - 1 ? MAX - REST.length - 1 : MAX;
+      let part = rest;
+      if (rest.length > max) {
+        const nl = rest.lastIndexOf('\n', max);
+        part = nl > 0 ? rest.slice(0, nl) : clip(rest, max);
+        rest = rest.slice(nl > 0 ? nl + 1 : part.length);
+      } else rest = '';
+      if (part.trim()) parts.push(part);
+    }
+    if (rest.trim()) parts[parts.length - 1] += `\n${REST}`;
+    return parts;
+  }
+}
+
+const STATUS: Record<ChannelChat['status'], string> = { idle: 'Idle', running: 'Working', waiting: 'Waiting for an answer', closed: 'Closed' };
+
+export function statusLine(chat: ChannelChat, autoApprove: boolean): string {
+  return clip([
+    flat(chat.title),
+    `${chat.provider}:${chat.model}`,
+    `Reasoning: ${chat.effortLabel || chat.effort || 'default'}`,
+    `Goal: ${clip(flat(chat.goal), 60) || 'none'}`,
+    STATUS[chat.status],
+    `Spent: $${chat.spentUsd.toFixed(2)}${chat.spentUnknown ? '+' : ''}`,
+    `Auto-approve: ${autoApprove ? 'on' : 'off'} (all chats)`,
+  ].join(' | '), MAX);
+}
+
+const actionsOf = (kind: unknown): readonly QuestionAction[] => QUESTIONS.find((c) => c.kind === kind)?.actions ?? [];
+
+/** What the button of an action sends. null: it needs typed text, so it is answered in the app. */
+function sends(a: QuestionAction): string | null {
+  if (!a.field) return a.answer;
+  if (a.field.empty !== undefined) return a.field.empty;
+  return a.field.initial !== undefined ? a.answer.split('{text}').join(a.field.initial) : null;
+}
+
+/** The answer of button `index` of a question of `kind`. null: "Request changes in the app"; undefined: no such button. */
+export function answerOf(kind: string, index: number): string | null | undefined {
+  const a = actionsOf(kind)[index];
+  return a ? sends(a) : undefined;
+}
+
+/** The line for a question only the app may answer (the seam refuses it too), else undefined. */
+export function appOnly(question: Record<string, unknown>): string | undefined {
+  const what = question.kind === 'usd' ? 'a spending limit' : question.kind === 'gate' && question.human === true ? 'a bound approval' : undefined;
+  return what && `Reins is waiting for an answer in the app: ${what}.`;
+}
+
+export interface Button { type: 2; style: 1 | 2; label: string; custom_id: string }
+export interface Card { content: string; components: Array<{ type: 1; components: Button[] }> }
+
+const ID = '([A-Za-z0-9_-]{1,40})';
+const CUSTOM = new RegExp(`^q:${ID}:${ID}:(\\d)$`);
+
+export function parseCustomId(id: unknown): { chat: string; question: string; index: number } | undefined {
+  const m = typeof id === 'string' ? CUSTOM.exec(id) : null;
+  return m ? { chat: m[1]!, question: m[2]!, index: Number(m[3]) } : undefined;
+}
+
+function detailBlock(question: Record<string, unknown>): string {
+  let detail = typeof question.detail === 'string' ? question.detail : '';
+  if (QUESTIONS.find((c) => c.kind === question.kind)?.detail === 'json') {
+    try { detail = JSON.stringify(JSON.parse(detail), null, 2); } catch { /* shown as it came */ }
+  }
+  if (!detail.trim() || detail === '{}') return '';
+  return `\n\`\`\`\n${clip(detail.replace(/`/g, "'"), 600)}\n\`\`\``;
+}
+
+/** A logged `question` row's data as a message with buttons, or the app-only line. */
+export function card(question: Record<string, unknown>, chatId: string): Card | string {
+  const only = appOnly(question);
+  if (only) return only;
+  const tool = question.kind === 'tool';
+  const line = String((tool && question.plain) || question.prompt || '');
+  const content = `${tool ? 'Approval needed' : 'Reins asks'}: ${clip(line, 1200)}${detailBlock(question)}`;
+  const buttons: Button[] = [];
+  actionsOf(question.kind).forEach((a, i) => {
+    const custom_id = `q:${chatId}:${String(question.id)}:${i}`;
+    if (!parseCustomId(custom_id)) return; // an id that would not read back gets no button
+    const sent = sends(a);
+    const label = sent === null ? `${a.label} in the app` : a.field && a.field.empty === undefined ? `${a.label} ${a.field.initial}` : a.label;
+    buttons.push({ type: 2, style: a.primary ? 1 : 2, label, custom_id });
+  });
+  return { content, components: buttons.length ? [{ type: 1, components: buttons }] : [] };
+}
+
+const HOW = { discord: 'Answered in Discord', app: 'Answered in the app', auto: 'Answered automatically', closed: 'Closed' };
+
+/** The last line of a settled card. For `closed`, `label` is why. */
+export function answered(how: keyof typeof HOW, label: string): string {
+  return clip(`${HOW[how]}: ${label}`, 300);
+}
+
+const word = (s: string) => s.split(' ')[0];
+
+export function labelOf(kind: string, answer: string): string {
+  return actionsOf(kind).find((a) => word(a.answer) === word(answer))?.label ?? clip(flat(answer), 50);
+}
+
+export const appLine = (text: string) => clip(`App: ${text}`, MAX);
+export const steerLine = (card: string) => clip(`App (steer): ${card}`, MAX);
+export const wakeLine = (text: string) => `Reins woke this chat: ${clip(text.split('\n')[0]!.trim(), 200)}`;
+export const goalLine = (text: string) => (text ? `Goal set: ${clip(flat(text), 200)}` : 'Goal cleared.');
+export const failedLine = (error: string) => `The turn failed: ${clip(error, 300)}`;

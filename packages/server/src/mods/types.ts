@@ -1,5 +1,7 @@
 import type { Accepts, AgentToolSpec, CardType, CondType, Decision, EngineEvent, Media, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
+import type { Readable } from 'node:stream';
 import type { ModelRequest, WireEvent } from '../loop/types.js';
+import type { Command, Item } from '../palette.js';
 import type { KeyStatus } from '../secrets.js';
 import type { LogRow } from '../store.js';
 import type { Registry } from './registry.js';
@@ -341,7 +343,20 @@ export interface Scheduler {
 }
 export type SchedulerFactory = (host: SchedulerHost) => Scheduler;
 
-/** What the server gives a channel mod: one chat of its own (made by `openChat`), never a chat id and never a card answer (W36 D1). */
+export type ChannelStatus = 'idle' | 'running' | 'waiting' | 'closed';
+/** One chat as a channel mod sees it. */
+export interface ChannelChat {
+  id: string; cwd: string; title: string; status: ChannelStatus; updatedAt: number;
+  provider: string; model: string; effort?: string; effortLabel?: string;
+  /** The current goal ('' none), from the newest `goal` row. */
+  goal: string;
+  /** spentOf(rows): dollars and whether some spend is unknown. */
+  spentUsd: number; spentUnknown: boolean;
+}
+export interface ChannelProject { cwd: string; name: string; chats: number; last: number }
+/** ok with the seqs of the rows this call caused in the chat (user `message` without `by`, `card_queued`, `answer`), or the route's status and words. */
+export type ChannelAck = { ok: true; seqs: number[] } | { ok: false; status: number; error: string };
+/** What the server gives a channel mod: the chats as the app has them, through the app's own actions (W39 D1). */
 export interface ChannelHost {
   /** The Reins home (`<REINS_HOME>/.reins`). */
   dir: string;
@@ -349,23 +364,38 @@ export interface ChannelHost {
   /** A key of this mod from the key store (`<mod id>:<name>`), never an env var. */
   key(name: string): string | undefined;
   redact(s: string): string;
-  /** The owned chat: undefined (none made), `{ gone: true }` (made, no longer in the server), or its folder and status. */
-  chat(): { gone: true } | { cwd: string; status: 'idle' | 'running' | 'waiting' | 'closed' } | undefined;
-  /** Makes the owned chat in `cwd`. No auto-approve, no pin. Refused while the owned chat exists. */
-  openChat(cwd: string, title: string): { ok: true } | { error: string };
-  /** Sends plain text to the owned chat when it is idle or closed: the seq of the user `message` row it logged. Never a slash command. */
-  say(text: string): { turn: number } | { busy: true } | { error: string };
-  /** Stops the running turn of the owned chat. Refused while it waits for an answer. */
-  stop(): { ok: true } | { error: string };
-  /** A redacted note in the owned chat. */
-  note(text: string): void;
-  /** Calls `fn` with each row of the owned chat; a throw is dropped. Returns the remover. */
+  /** The global auto-approve setting (W32). */
+  autoApprove(): boolean;
+  /** Newest first. */
+  chats(): ChannelChat[];
+  /** undefined: the chat is gone. */
+  chat(id: string): ChannelChat | undefined;
+  /** The distinct folders of the known chats, newest first. */
+  projects(): ChannelProject[];
+  /** A new chat in `cwd`, which must be one of projects(). No auto-approve, no pin. */
+  open(cwd: string, title: string): { id: string } | { error: string };
+  /** The app's session action, as POST /api/sessions/:id/:action runs it. A spending limit and the answer to a USD card or a bound gate are refused: those are the app's. */
+  act(id: string, action: string, body: Record<string, unknown>): Promise<ChannelAck>;
+  /** The command mods' commands, in order. */
+  commands(): Command[];
+  /** The folder's palette items, no tags. */
+  items(cwd: string): Item[];
+  /** At most 25 for an arg of a chat: 'model', 'effort', and the arg of the `playbook: true` command (the folder's playbooks, value = path); else []. */
+  suggest(id: string, arg: string, typed: string): Array<{ label: string; value: string }>;
+  /** The open questions of a chat, as the data of their logged `question` rows (with `human`, `detail`). */
+  questions(id: string): Array<Record<string, unknown>>;
+  putMedia(bytes: Readable, name: string): Promise<{ sha: string; name: string; size: number; mime: string } | { error: string }>;
+  readMedia(sha: string): Promise<Buffer>;
+  /** A redacted note in a chat. */
+  note(id: string, text: string): void;
+  /** Calls `fn` with each row of every chat; a throw is dropped. Returns the remover. */
   onRow(fn: (row: LogRow) => void): () => void;
 }
-/** What a channel factory returns. `stop` is waited for at most 2 s. */
+/** What a channel factory returns. `stop` is waited for at most 2 s; `changed` runs after a mod reload. */
 export interface Channel {
   start(): void;
   stop(): Promise<void>;
+  changed?(): void;
 }
 export type ChannelFactory = (host: ChannelHost) => Channel;
 

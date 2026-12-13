@@ -1228,12 +1228,12 @@ registerKind({
   },
 });
 
-// W36: a channel mod takes messages for one chat of its own from another service. Code only: no `provides`, so no agent tool and nothing in a prompt.
+// W36, widened by W39: a channel mod reads and drives the chats from another service. Code only: no `provides`, so no agent tool and nothing in a prompt.
 registerKind({
   id: 'channel',
   label: 'Chat channels', glyph: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
   activate: record,
-  trustLines: () => ['It runs one chat of its own in a folder you choose, takes messages for it from another service, and sends that chat\'s replies back.'],
+  trustLines: () => ['It can read and drive every Reins chat: it takes messages and commands for them from another service and sends their rows back.'],
   validate(raw, { id }) {
     const out = [...codeProblems(raw, id)];
     const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };

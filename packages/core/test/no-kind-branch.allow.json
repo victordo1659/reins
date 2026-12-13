@@ -315,13 +315,16 @@
       "packages/server/src/mods/openai-responses/index.ts": [
         "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}), ...(req.native && native.length ? { sources: native } : {}) };"
       ],
-      "packages/server/src/mods/discord/bridge.ts": [
-        "type State = { v: 2; thread: string; cwd: string; gone?: true; done: string[] };",
-        "return { v: 2, thread: s.thread, cwd: s.cwd, ...(s.gone ? { gone: true as const } : {}), done: [...s.done].sort(byId).slice(-KEEP) };",
-        "state = { v: 2, thread: cfg.thread, cwd: cfg.cwd, done: [] };"
-      ],
       "packages/server/src/mods/discord/rest.ts": [
-        "const timers = new Set<{ t: ReturnType<typeof setTimeout>; done: () => void }>();"
+        "const timers = new Set<{ t: ReturnType<typeof setTimeout>; done: () => void }>();",
+        "type Item = { channel: string; method: 'POST' | 'PATCH'; path: string; body: Body | FormData; done: (r: Result) => void };"
+      ],
+      "packages/server/src/mods/discord/links.ts": [
+        "export type State = { v: 3; done: string[]; commands?: string };",
+        "const newest = (done: string[]) =>",
+        "if (j === undefined || (obj(j) && j.v === 2)) return { v: 3, done: [] };",
+        "return { v: 3, done: newest(j.done as string[]), ...(j.commands === undefined ? {} : { commands: j.commands }) };",
+        "write(path.join(folder, 'state.json'), { ...state, done: newest(state.done) }, stateWords(folder, 'could not be written. Check the Reins folder, then restart.'));"
       ]
     }
   },
@@ -465,7 +468,8 @@
       ],
       "packages/server/src/server.ts": [
         "...(spec.install ? { install: spec.install } : {}), ...(spec.gate ? { gate: spec.gate } : {}), ...(spec.gateRetry ? { gateRetry: spec.gateRetry } : {}), ...(spec.gateWeight ? { gateWeight: spec.gateWeight } : {}), ...(spec.reports ? { reports: spec.reports } : {}),",
-        "ask: (sessionId, q) => sessions.get(sessionId)?.question({ kind: 'gate', ...q }) ?? Promise.resolve(null),"
+        "ask: (sessionId, q) => sessions.get(sessionId)?.question({ kind: 'gate', ...q }) ?? Promise.resolve(null),",
+        "return q && (q.kind === 'usd' || (q.kind === 'gate' && q.human)) ? fail(403, APP_ONLY) : undefined;"
       ],
       "packages/server/src/store.ts": [
         "install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string;"
@@ -477,6 +481,9 @@
         "title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string;",
         "...(o.check !== undefined ? { gate: o.check } : {}),",
         "...(o.check !== undefined ? { gate: o.check } : {}),"
+      ],
+      "packages/server/src/mods/discord/render.ts": [
+        "const what = question.kind === 'usd' ? 'a spending limit' : question.kind === 'gate' && question.human === true ? 'a bound approval' : undefined;"
       ]
     }
   },
@@ -597,7 +604,8 @@
       "packages/server/src/mods/types.ts": [
         "model?: string;",
         "checkModel?(job: { provider?: string; model?: string; effort?: string }, needPrice: boolean): string | undefined;",
-        "ask(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[] }): Promise<{ text: string; costUsd?: number; model: string; raw?: unknown }>;"
+        "ask(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[] }): Promise<{ text: string; costUsd?: number; model: string; raw?: unknown }>;",
+        "provider: string; model: string; effort?: string; effortLabel?: string;"
       ],
       "packages/server/src/parallel.ts": [
         "function modelWords(name: string, model: unknown, effort: unknown): string | undefined {",
@@ -624,6 +632,7 @@
       ],
       "packages/server/src/server.ts": [
         "title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;",
+        "provider: r.engine, model: r.model ?? providers.find((p) => p.id === r.engine)?.defaultModel ?? '',",
         "let named: { provider: string; model: string } | undefined;",
         "...(model !== undefined ? { model: named ? named.model : model, ...(named ? { provider: named.provider } : {}), ...target } : {}),",
         "id: r.id, cwd: r.cwd, engine: r.engine, model: r.model, effort: r.effort, title: r.title,",
@@ -796,6 +805,9 @@
       ],
       "packages/server/src/mods/media/run.ts": [
         "prompt: job.prompt ?? '', text: job.text ?? '', size: valueOf(row, env, `size.${size}`) ?? size, model: valueOf(row, env, 'model') ?? '',"
+      ],
+      "packages/server/src/mods/discord/commands.ts": [
+        "const auto = c.arg === 'model' || c.arg === 'effort' || c.playbook === true;"
       ]
     }
   },
@@ -919,6 +931,9 @@
       "packages/server/src/mods/media/index.ts": [
         "export interface MediaDeps { get?: MediaGet; spawn?: typeof spawnHeld; which?: (program: string) => boolean; backoff?: Map<string, number>; now?: () => number }",
         "...(deps.now ? { now: deps.now } : {}),"
+      ],
+      "packages/server/src/mods/discord/rest.ts": [
+        "now?: () => number;"
       ]
     }
   },
@@ -1204,8 +1219,7 @@
         "function planOf(run: ReturnType<Store['listParallel']>[number], t: { name: string; dir: string; model?: string; effort?: string }, text: string, planner: string | undefined): { sessionId: string } | { error: string } {",
         "const unstarted = (run: Run, t: Run['tasks'][number]): ParallelJobTask | undefined => {",
         "function stopRun(run: Run): { stopped: string[]; idle: string[] } {",
-        "async function rerunRoute(run: Run, body: unknown): Promise<Reply> {",
-        "const channelHost = (id: string, owned: Record<string, string>, run: { running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> }): ChannelHost => {"
+        "async function rerunRoute(run: Run, body: unknown): Promise<Reply> {"
       ],
       "packages/server/src/parallel-wave.ts": [
         "export function waitsOn(run: ParallelRow, name: string, endOf: (sessionId: string) => string | undefined): string[] {",
@@ -1343,9 +1357,6 @@
       ],
       "packages/server/src/cli-terminal.ts": [
         "} else if (r.type === 'say' || r.type === 'note') {"
-      ],
-      "packages/server/src/server.ts": [
-        "say: (text) => {"
       ]
     }
   },
@@ -1455,9 +1466,7 @@
         "if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');",
         "if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);",
         "if (pm[2] === 'stop') return ok(stopRun(run));",
-        "stop: (id) => { sessions.get(id)?.card('', 'stop'); },",
-        "stop: () => {",
-        "chatOf()!.card('', 'stop');"
+        "stop: (id) => { sessions.get(id)?.card('', 'stop'); },"
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",
@@ -1528,9 +1537,6 @@
       ],
       "packages/app/src/voice.ts": [
         "return { stop: () => r.stop() };"
-      ],
-      "packages/server/src/mods/discord/bridge.ts": [
-        "if (text.trim() === 'stop') {                                                                // 8"
       ]
     }
   },

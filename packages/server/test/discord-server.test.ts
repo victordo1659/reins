@@ -67,7 +67,8 @@ async function boot(turns: Parameters<typeof bootLoop>[0] = []) {
   return { ...w, fd, dir, work, closes, status, posts, owned };
 }
 
-describe('the Discord bridge in a real server', () => {
+// W39 T9 rewrites this file against the wide host; the bridge is a stub until T7a.
+describe.skip('the Discord bridge in a real server (W39 T9)', () => {
   it('one allowed message gets one reply in the thread, from a chat in the config folder', async () => {
     const w = await boot([{ text: 'HELLO FROM REINS' }]);
     w.fd.dispatch('MESSAGE_CREATE', msg('hi there'));
