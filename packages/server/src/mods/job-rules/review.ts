@@ -23,20 +23,20 @@ function parseRules(file: string, read: (file: string) => string, ids = new Set<
 }
 
 /** What one worker is told: the rules whose appliesTo names it (any case), as a short brief, and their ids. A bad file is told, never skipped silently. */
-export function workerRules(files: string[], worker: string, read: (file: string) => string): { text: string; ids: string[] } {
+export function workerRules(files: string[], worker: string, read: (file: string) => string): { text: string; ids: string[]; error?: string } {
   const ids = new Set<string>();
   const mine: Rule[] = [];
   try {
     for (const file of files) mine.push(...parseRules(file, read, ids).filter((r) => r.appliesTo.some((a) => a.toLowerCase() === worker.toLowerCase())));
   } catch (e) {
-    return { text: `[Reins · job rules]\n${(e as Error).message} Tell the user; do not guess the rules.`, ids: [] };
+    return { text: `[Reins · job rules]\n${(e as Error).message} Tell the user; do not guess the rules.`, ids: [], error: (e as Error).message };
   }
   if (!mine.length) return { text: '', ids: [] };
   return { text: `[Reins · job rules for ${worker}]\nFollow these rules. Your reply is not proof: the owner checks the assembled result.\n${mine.map((r) => `- ${r.id}: ${r.instruction}`).join('\n')}`, ids: mine.map((r) => r.id) };
 }
 
 /** workerRules over files read from the project folder: a path outside it, a link out of it or a file over 256 KB is unreadable. */
-export function workerRulesIn(cwd: string, files: string[], worker: string): { text: string; ids: string[] } {
+export function workerRulesIn(cwd: string, files: string[], worker: string): { text: string; ids: string[]; error?: string } {
   const root = fs.realpathSync(cwd);
   return workerRules(files, worker, (rel) => {
     const real = fs.realpathSync(path.resolve(root, rel));

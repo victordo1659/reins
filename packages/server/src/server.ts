@@ -50,6 +50,7 @@ import type { MachineSample } from './job-limits.js';
 import { ENDED, recover } from './recover.js';
 import { loadWorkflow } from './run-cli.js';
 import { kindVersions } from './drive.js';
+import { projectRules } from './mods/job-rules/project.js';
 import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
@@ -693,6 +694,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
     return man ? guidanceOf(mods, man.protocol, 'work') : undefined;
   };
+  // ponytail: the rule format is the job-rules mod's (as drive.ts:281); a second format would make this a mod hook.
+  deps.projectRules = (cwd, worker) => { const r = projectRules(cwd, worker); return { ...r, text: redact(r.text) }; };
   deps.agentTools = {
     repoOf: async (cwd) => { const r = await repoFor(cwd); return 'repo' in r ? r.repo : undefined; },
     preview: (cwd, spec) => previewRun({ cwd, spec }),
