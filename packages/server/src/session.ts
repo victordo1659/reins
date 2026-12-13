@@ -2715,6 +2715,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   // While it runs, message, card, /run and /resume are 409, so no turn can start between the stop and the engine closing.
   async function endSession() {
+    if (busy) stopping = true;   // at once: a turn or run that ends during the awaits below must already see the session closing
     bgHooks.abort();
     runClosers();
     stopBg();
@@ -2751,6 +2752,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // flight, is stopped first, or the run would go on with the next step.
   // ponytail: a RUN command in flight is waited for, as in /close; there is no cancel.
   async function shutdown() {
+    if (busy) stopping = true;   // at once: a turn or run that ends during the awaits below must already see the session closing
     bgHooks.abort();
     runClosers();
     stopBg();
