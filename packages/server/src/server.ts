@@ -2171,6 +2171,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       autoApprove: () => !!readSetting(o.store, 'autoApprove'),
       chats: () => [...sessions.values()].map(channelChat).sort((a, b) => b.updatedAt - a.updatedAt),
       chat: (chatId) => { const s = sessions.get(chatId); return s ? channelChat(s) : undefined; },
+      rows: (chatId, after) => (sessions.has(chatId) ? hide(o.store.readLog(chatId, after)) : []),
       projects: channelProjects,
       open: (cwd, title) => {
         if (!live.running) return { error: off };

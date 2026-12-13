@@ -45,7 +45,8 @@ export type ChannelInfo = { status: number; code?: number; type?: number; guild_
 export type Sender = ReturnType<typeof createSender>;
 
 type Body = Record<string, unknown>;
-type Item = { channel: string; method: 'POST' | 'PATCH'; path: string; body: Body | FormData; done: (r: Result) => void };
+/** `quiet`: a nicety (typing, a rename). One try, and a failure says nothing: no drop note, no blocked channel. */
+type Item = { channel: string; method: 'POST' | 'PATCH'; path: string; body: Body | FormData | undefined; quiet?: boolean; done: (r: Result) => void };
 type Outcome = { kind: 'ok' | 'temp' | 'bad' | 'forbidden' | 'fatal' | 'stopped'; status: number; code?: number; message: string; body?: any };
 
 const quiet = (body: Body): Body => ({ ...body, allowed_mentions: { parse: [] } });
@@ -100,7 +101,8 @@ export function createSender(o: SenderOpts) {
   }
 
   // One request with the shared retry rules, behind the gate.
-  async function request(method: string, path: string, body?: unknown): Promise<Outcome> {
+  async function request(method: string, path: string, body?: unknown, single = false): Promise<Outcome> {
+    const max = single ? 1 : MAX_TRIES;
     let tries = 0;
     for (;;) {
       await gate;
@@ -111,7 +113,8 @@ export function createSender(o: SenderOpts) {
       const { status, code } = out;
       if (status >= 200 && status < 300) {
         const reset = num(res!.headers.get('x-ratelimit-reset-after'));
-        if (res!.headers.get('x-ratelimit-remaining') === '0' && reset !== undefined) gate = after(Math.min(reset * 1000, RETRY_AFTER_CAP_MS));
+        // a nicety's own empty bucket (renames: minutes) holds nothing else back
+        if (!single && res!.headers.get('x-ratelimit-remaining') === '0' && reset !== undefined) gate = after(Math.min(reset * 1000, RETRY_AFTER_CAP_MS));
         return { kind: 'ok', ...out };
       }
       if (status === 401) return { kind: 'fatal', ...out };
@@ -120,13 +123,14 @@ export function createSender(o: SenderOpts) {
       if (status === 403 || status === 404) return { kind: 'forbidden', ...out };
       if (status === 429) {
         const wait = Math.min(retryAfterMs(res, out.body), RETRY_AFTER_CAP_MS);
-        if (tries >= MAX_TRIES) return { kind: 'temp', ...out };
-        if (out.body?.global) gate = after(wait); else await after(wait);
+        if (out.body?.global) gate = after(wait);
+        if (tries >= max) return { kind: 'temp', ...out };
+        if (!out.body?.global) await after(wait);
         continue;
       }
       if (status >= 400 && status < 500) return { kind: 'bad', ...out };
       // 5xx or no answer: again after 1 s and 4 s, same body (same nonce)
-      if (tries >= MAX_TRIES) return { kind: 'temp', ...out };
+      if (tries >= max) return { kind: 'temp', ...out };
       await after(BACKOFF_MS[tries - 1]);
     }
   }
@@ -175,12 +179,13 @@ export function createSender(o: SenderOpts) {
       while (queue.length && !stopped) {
         const it = queue[0];
         inflight = true;
-        const r = await request(it.method, it.path, it.body);
+        const r = await request(it.method, it.path, it.body, it.quiet);
         inflight = false;
         if (r.kind === 'stopped') return; // halt() already answered this item
         if (r.kind === 'fatal') return fatal(); // still queued, so halt() answers it
         queue.shift();
         it.done(result(r));
+        if (it.quiet) continue;
         if (r.code === UNKNOWN_MESSAGE || r.code === ARCHIVED_THREAD) continue;
         if (r.kind === 'forbidden') {
           for (let i = queue.length - 1; i >= 0; i--) if (queue[i].channel === it.channel) queue.splice(i, 1)[0].done(fail(r));
@@ -191,15 +196,15 @@ export function createSender(o: SenderOpts) {
     } finally { pumping = false; inflight = false; }
   }
 
-  function enqueue(channel: string, method: Item['method'], path: string, body: Item['body']): Promise<Result> {
+  function enqueue(channel: string, method: Item['method'], path: string, body: Item['body'], nicety = false): Promise<Result> {
     if (stopped) return Promise.resolve(fail(STOPPED));
     return new Promise((done) => {
-      queue.push({ channel, method, path, body, done });
+      queue.push({ channel, method, path, body, done, ...(nicety ? { quiet: true } : {}) });
       // the oldest waiting item goes first; the one being sent is not waiting (ponytail: it is never cut mid-send)
       if (queue.length - (inflight ? 1 : 0) > MAX_WAITING) {
         const [old] = queue.splice(inflight ? 1 : 0, 1);
         old.done({ status: 0, message: TEMP_WORDS });
-        o.onDrop(TEMP_WORDS, old.channel);
+        if (!old.quiet) o.onDrop(TEMP_WORDS, old.channel);
       }
       void pump();
     });
@@ -220,6 +225,12 @@ export function createSender(o: SenderOpts) {
       form.set('files[0]', new Blob([new Uint8Array(bytes)]), name);
       return enqueue(channel, 'POST', `/channels/${channel}/messages`, form);
     },
+    /** Discord shows "is typing" for about 10 s. One waiting per channel is enough. */
+    typing(channel: string): void {
+      const path = `/channels/${channel}/typing`;
+      if (!queue.some((it) => it.path === path)) void enqueue(channel, 'POST', path, undefined, true);
+    },
+    rename: (thread: string, name: string) => enqueue(thread, 'PATCH', `/channels/${thread}`, quiet({ name: name.slice(0, 100) }), true),
     /** A public thread. `type: 11` always: Discord's default without a message is a private one. */
     thread: (channel: string, name: string) => newThread(`/channels/${channel}/threads`, { name: name.slice(0, 100), type: 11 }),
     threadFrom: (channel: string, message: string, name: string) => newThread(`/channels/${channel}/messages/${message}/threads`, { name: name.slice(0, 100) }),
@@ -249,7 +260,7 @@ export function createSender(o: SenderOpts) {
     async stop(): Promise<void> {
       if (stopped) return;
       const waiting = halt(fail(STOPPED));
-      for (const channel of new Set(waiting.map((it) => it.channel))) o.onDrop(STOP_WORDS, channel);
+      for (const channel of new Set(waiting.filter((it) => !it.quiet).map((it) => it.channel))) o.onDrop(STOP_WORDS, channel);
     },
   };
 }

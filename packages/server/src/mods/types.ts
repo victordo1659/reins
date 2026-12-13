@@ -370,6 +370,8 @@ export interface ChannelHost {
   chats(): ChannelChat[];
   /** undefined: the chat is gone. */
   chat(id: string): ChannelChat | undefined;
+  /** The chat's logged rows after seq `after`, redacted: what `onRow` gave or would have given. A gone chat has none. */
+  rows(id: string, after?: number): LogRow[];
   /** The distinct folders of the known chats, newest first. */
   projects(): ChannelProject[];
   /** A new chat in `cwd`, which must be one of projects(). No auto-approve, no pin. */

@@ -317,7 +317,7 @@
       ],
       "packages/server/src/mods/discord/rest.ts": [
         "const timers = new Set<{ t: ReturnType<typeof setTimeout>; done: () => void }>();",
-        "type Item = { channel: string; method: 'POST' | 'PATCH'; path: string; body: Body | FormData; done: (r: Result) => void };"
+        "type Item = { channel: string; method: 'POST' | 'PATCH'; path: string; body: Body | FormData | undefined; quiet?: boolean; done: (r: Result) => void };"
       ],
       "packages/server/src/mods/discord/links.ts": [
         "export type State = { v: 3; done: string[]; commands?: string };",
@@ -935,6 +935,9 @@
       ],
       "packages/server/src/mods/discord/rest.ts": [
         "now?: () => number;"
+      ],
+      "packages/server/src/mods/discord/outbound.ts": [
+        "now?: () => number;"
       ]
     }
   },
@@ -1358,6 +1361,11 @@
       ],
       "packages/server/src/cli-terminal.ts": [
         "} else if (r.type === 'say' || r.type === 'note') {"
+      ],
+      "packages/server/src/mods/discord/outbound.ts": [
+        "case 'say':",
+        "if ((row.type === 'engine' && d.type === 'text') || row.type === 'say') p.said.push(R(d.text));",
+        "case 'card_queued': case 'say': case 'goal': case 'turn_failed': return true;"
       ]
     }
   },

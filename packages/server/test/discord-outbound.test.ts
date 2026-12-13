@@ -1,0 +1,545 @@
+// W39 T8: what the chats say back, against a scripted ChannelHost, a fake clock and the fake Discord on 127.0.0.1.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { LogRow } from '../src/store.js';
+import type { ChannelChat, ChannelHost } from '../src/mods/types.js';
+import { makeDiscord } from '../src/mods/discord/bridge.js';
+import { Links } from '../src/mods/discord/links.js';
+import { makeOutbound } from '../src/mods/discord/outbound.js';
+import { createSender } from '../src/mods/discord/rest.js';
+import { startFakeDiscord, type FakeDiscord, type RestRequest } from './fake-discord.js';
+import { cleanup, tmpDir } from './http-helpers.js';
+import { until } from './helpers.js';
+
+vi.setConfig({ testTimeout: 30_000 });
+
+const CH = '300000000000000003';
+const T1 = '310000000000000001';
+const T2 = '310000000000000002';
+const KEY = 'sk-SECRET0123456789abcdef';
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const stops: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const s of stops.splice(0).reverse()) await s();
+  await cleanup();
+});
+
+function clock() {
+  let t = 1_000_000;
+  const q: Array<{ at: number; fn: () => void }> = [];
+  return {
+    now: () => t,
+    after: (ms: number, fn: () => void) => {
+      const e = { at: t + ms, fn };
+      q.push(e);
+      return () => { const i = q.indexOf(e); if (i >= 0) q.splice(i, 1); };
+    },
+    /** Runs what is due within `ms`, in order; `settle` after each. */
+    async advance(ms: number, settle: () => Promise<void>) {
+      const end = t + ms;
+      for (;;) {
+        await settle();
+        const e = q.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (!e) break;
+        q.splice(q.indexOf(e), 1);
+        t = e.at;
+        e.fn();
+      }
+      t = end;
+    },
+  };
+}
+
+function scripted(dir: string) {
+  const logs = new Map<string, LogRow[]>();
+  const subs = new Set<(row: LogRow) => void>();
+  const chats = new Map<string, ChannelChat>();
+  const open = new Map<string, Array<Record<string, unknown>>>();
+  const media = new Map<string, Buffer>();
+  const s = { logs, chats, open, media, auto: false, notes: [] as Array<[string, string]> };
+  const chat = (id: string, over: Partial<ChannelChat> = {}) => {
+    const c: ChannelChat = { id, cwd: 'E:\\proj', title: `Title ${id}`, status: 'idle', updatedAt: 0, provider: 'fake', model: 'm1', goal: '', spentUsd: 0, spentUnknown: false, ...chats.get(id), ...over };
+    chats.set(id, c);
+    return c;
+  };
+  const log = (id: string, type: string, data: Record<string, unknown>): number => {
+    const rows = logs.get(id) ?? [];
+    logs.set(id, rows);
+    const row: LogRow = { sessionId: id, seq: rows.length + 1, ts: 0, type, data };
+    rows.push(row);
+    for (const f of subs) f(row);
+    return row.seq;
+  };
+  const host: ChannelHost = {
+    dir, now: Date.now,
+    key: (name) => (name === 'DISCORD_BOT_TOKEN' ? 'tok.token' : undefined),
+    redact: (x) => x.split(KEY).join('[hidden]'),
+    autoApprove: () => s.auto,
+    chats: () => [...chats.values()],
+    chat: (id) => chats.get(id),
+    rows: (id, after = 0) => (logs.get(id) ?? []).filter((r) => r.seq > after),
+    projects: () => [], open: () => ({ error: 'no' }),
+    act: async (id, _action, body) => ({ ok: true, seqs: [log(id, 'message', { role: 'user', text: body.text as string })] }),
+    commands: () => [], items: () => [], suggest: () => [],
+    questions: (id) => open.get(id) ?? [],
+    putMedia: async () => ({ error: 'no' }),
+    readMedia: async (sha) => media.get(sha)!,
+    note: (id, text) => { s.notes.push([id, text]); log(id, 'note', { text }); },
+    onRow: (fn) => { subs.add(fn); return () => { subs.delete(fn); }; },
+  };
+  return { ...s, s, host, chat, log, subs };
+}
+
+async function setup(o: { threads?: string[]; bind?: boolean; before?: (h: ReturnType<typeof scripted>) => void } = {}) {
+  const dir = tmpDir();
+  const h = scripted(dir);
+  const fd = await startFakeDiscord();
+  stops.push(() => fd.stop());
+  const time = clock();
+  const settle = async () => {
+    let n = -1;
+    while (n !== fd.requests.length) { n = fd.requests.length; await sleep(40); }
+  };
+  const folder = path.join(dir, 'discord');
+  const threads = o.threads ?? [T1];
+  const chatOf = (thread: string) => `c${thread.slice(-1)}`;
+  const forbidden: Array<[string, number | undefined]> = [];
+  const drops: string[] = [];
+  const make = () => {
+    const links = Links.load(folder);
+    const sender = createSender({
+      token: 'tok.token', api: fd.apiUrl, redact: h.host.redact, after: async () => {},
+      onDrop: (w) => drops.push(w), onFatal: () => {}, onForbidden: (c, code) => forbidden.push([c, code]),
+    });
+    const out = makeOutbound({ host: h.host, sender, links, save: () => links.save(), now: time.now, after: time.after });
+    const off = h.host.onRow(out.onRow);
+    const stop = async () => { off(); out.stop(); await sender.stop(); };
+    stops.push(stop);
+    return { links, sender, out, stop };
+  };
+  const first = make();
+  first.links.link(CH, 'E:\\proj');
+  for (const t of threads) h.chat(chatOf(t));
+  o.before?.(h);
+  if (o.bind !== false) for (const t of threads) { first.links.bind(t, chatOf(t), CH); first.out.bound(t); }
+  first.links.save();
+
+  const posted = (to = T1) => fd.requests.filter((r) => r.method === 'POST' && r.path === `/channels/${to}/messages`);
+  const edits = (to = T1) => fd.requests.filter((r) => r.method === 'PATCH' && r.path.startsWith(`/channels/${to}/messages/`));
+  const idOf = (r: RestRequest) => String(1001 + fd.requests.indexOf(r));
+  const isStatus = (c: unknown) => String(c).includes('| Auto-approve: ');
+  const contentOf = (r: RestRequest) => String((r.body.payload ?? r.body).content);
+  /** The thread as it reads now, status line left out. */
+  const read = (to = T1) => posted(to)
+    .filter((r) => !isStatus(contentOf(r)))
+    .map((r) => String(edits(to).filter((e) => e.path.endsWith(`/${idOf(r)}`)).at(-1)?.body.content ?? contentOf(r)));
+  const statusLines = (to = T1) => [...posted(to), ...edits(to)].sort((a, b) => fd.requests.indexOf(a) - fd.requests.indexOf(b))
+    .map(contentOf).filter(isStatus);
+  const run = (ms = 0) => time.advance(ms, settle);
+  await run();
+  return { ...h, fd, run, settle, make, posted, edits, read, statusLines, contentOf, forbidden, drops, folder, ...first };
+}
+
+const user = (text: string, over: Record<string, unknown> = {}) => ({ role: 'user', text, ...over });
+const eng = (type: string, over: Record<string, unknown>) => ({ type, ...over });
+
+describe('the mirror (D7)', () => {
+  it('an app message and steer show; what Discord sent does not', async () => {
+    const w = await setup();
+    w.log('c1', 'message', user('from the app'));
+    w.out.fromDiscord('c1', [w.log('c1', 'message', user('from discord'))]);
+    w.log('c1', 'card_queued', { card: 'hurry' });
+    await w.run();
+    expect(w.read()).toEqual(['App: from the app', 'App (steer): hurry']);
+  });
+
+  it('an app card sent while idle shows; the merge of a Discord steer does not', async () => {
+    const w = await setup();
+    w.log('c1', 'message', user('idle card', { fromCards: true }));
+    w.out.fromDiscord('c1', [w.log('c1', 'card_queued', { card: 'steer' })]);
+    w.log('c1', 'turn_ended', { text: '' });                                  // the real order: the turn ends, then the merge
+    w.log('c1', 'message', user('steer', { fromCards: true }));
+    w.log('c1', 'status', { status: 'idle' });
+    w.log('c1', 'message', user('another card', { fromCards: true }));
+    await w.run();
+    expect(w.read()).toEqual(['App: idle card', 'App: another card']);
+  });
+
+  it('two rounds and a tool call are one message, edited at most once per 1.5 s; thinking never shows', async () => {
+    const w = await setup();
+    w.log('c1', 'engine', eng('thinking', { text: 'SECRET THOUGHT' }));
+    w.log('c1', 'engine', eng('text', { text: 'first' }));
+    await w.run();
+    w.log('c1', 'engine', eng('tool_call', { tool: 'Bash', plain: 'Run the tests' }));
+    w.log('c1', 'engine', eng('tool_result', { text: 'RAW OUTPUT' }));
+    await w.run(1000);
+    expect(w.edits()).toEqual([]);                                            // still inside the 1.5 s
+    w.log('c1', 'engine', eng('text', { text: 'second' }));
+    w.log('c1', 'status', { status: 'idle' });
+    await w.run(500);
+    expect(w.read()).toEqual(['first\n- Run the tests\nsecond']);
+    expect(w.edits().filter((e) => !String(e.body.content).includes('Auto-approve'))).toHaveLength(1);
+    expect(w.fd.requests.map((r) => r.raw).join()).not.toMatch(/SECRET THOUGHT|RAW OUTPUT/);
+  });
+
+  it('5,000 characters become three messages cut at line ends', async () => {
+    const w = await setup();
+    const line = 'x'.repeat(99);
+    w.log('c1', 'engine', eng('text', { text: Array(50).fill(line).join('\n') }));
+    await w.run();
+    const parts = w.read();
+    expect(parts).toHaveLength(3);
+    for (const p of parts) { expect(p.length).toBeLessThanOrEqual(1900); expect(p.split('\n').every((l) => l === line)).toBe(true); }
+  });
+
+  it('turn_ended speaks only when no text came; a failure is redacted and cut; a wake shows its line, then its reply', async () => {
+    const w = await setup();
+    w.log('c1', 'engine', eng('text', { text: 'said' }));
+    w.log('c1', 'turn_ended', { text: 'said' });
+    w.log('c1', 'status', { status: 'idle' });
+    w.log('c1', 'turn_ended', { text: 'only at the end' });
+    w.log('c1', 'status', { status: 'idle' });
+    w.log('c1', 'turn_failed', { error: `bad ${KEY} ${'e'.repeat(400)}` });
+    w.log('c1', 'message', user('job b1 ended\nmore', { by: 'reins' }));
+    w.log('c1', 'engine', eng('text', { text: 'woken reply' }));
+    await w.run();
+    const [a, b, failed, ...rest] = w.read();
+    expect([a, b]).toEqual(['said', 'only at the end']);
+    expect(failed).toMatch(/^The turn failed: bad \[hidden\] e+$/);
+    expect(failed!.length).toBe('The turn failed: '.length + 300);
+    expect(rest).toEqual(['Reins woke this chat: job b1 ended', 'woken reply']);
+  });
+
+  it('a note the bridge wrote itself is not posted back', async () => {
+    const w = await setup();
+    w.log('c1', 'note', { text: 'A reply could not be sent to Discord (400). It is in this chat.' });
+    w.log('c1', 'note', { text: 'Model set to m2.' });
+    await w.run();
+    expect(w.read()).toEqual(['Note: Model set to m2.']);
+  });
+});
+
+describe('cards (D8)', () => {
+  const q = (id: string, over: Record<string, unknown> = {}) => ({ id, kind: 'tool', prompt: 'Bash', plain: 'Run ls', ...over });
+  const ask = (w: Awaited<ReturnType<typeof setup>>, question: Record<string, unknown>) => {
+    w.open.set('c1', [question]);
+    w.log('c1', 'question', question);
+  };
+
+  it('a question answered in the same call posts nothing', async () => {
+    const w = await setup();
+    ask(w, q('aaaaaaaaaaaa'));
+    w.open.set('c1', []);
+    w.log('c1', 'answer', { questionId: 'aaaaaaaaaaaa', answer: 'y' });
+    await w.run();
+    expect(w.read()).toEqual([]);
+    expect(w.edits().filter((e) => e.body.components)).toEqual([]);
+  });
+
+  it('a held question is a card; the answer edits it with who answered and drops the buttons', async () => {
+    const w = await setup();
+    const ids = ['aaaaaaaaaaa1', 'aaaaaaaaaaa2', 'aaaaaaaaaaa3'];
+    for (const id of ids) { ask(w, q(id)); await w.run(); }
+    expect(w.posted().filter((r) => r.body.components)).toHaveLength(3);
+    w.log('c1', 'answer', { questionId: ids[0], answer: 'y' });
+    w.out.fromDiscord('c1', [w.log('c1', 'answer', { questionId: ids[1], answer: 'n' })]);
+    w.log('c1', 'answer', { questionId: ids[2], answer: 'y', by: 'auto' });
+    await w.run();
+    expect(w.read().map((c) => c.split('\n').at(-1))).toEqual(['Answered in the app: Allow', 'Answered in Discord: Deny', 'Answered automatically: Allow']);
+    expect(w.edits().filter((e) => e.body.components).map((e) => e.body.components)).toEqual([[], [], []]);
+  });
+
+  it('a spending limit is one app-only line; open cards are posted when a thread is bound again', async () => {
+    const w = await setup();
+    ask(w, q('bbbbbbbbbbbb', { kind: 'usd', prompt: 'raise' }));
+    await w.run();
+    expect(w.read()).toEqual(['Reins is waiting for an answer in the app: a spending limit.']);
+    await w.stop();
+    const again = w.make();
+    again.out.bound(T1);
+    await w.run();
+    expect(w.read()).toHaveLength(2);
+  });
+});
+
+describe('the status line, goals and errors (D9, D13)', () => {
+  it('goal rows post and change the status line, at most once per 10 s', async () => {
+    const w = await setup();
+    expect(w.statusLines()).toHaveLength(1);
+    w.chat('c1', { goal: 'ship it' });
+    w.log('c1', 'goal', { text: 'ship it' });
+    await w.run(9000);
+    expect(w.statusLines()).toHaveLength(1);
+    w.chat('c1', { goal: '' });
+    w.log('c1', 'goal', { text: '' });
+    w.chat('c1', { goal: 'later' });
+    await w.run(1000);
+    expect(w.read()).toEqual(['Goal set: ship it', 'Goal cleared.']);
+    expect(w.statusLines()).toHaveLength(2);
+    expect(w.statusLines()[1]).toContain('Goal: later');
+  });
+
+  it('the auto-approve switch flipped in a chat with no thread edits every bound status line', async () => {
+    const w = await setup({ threads: [T1, T2] });
+    w.s.auto = true;
+    w.log('elsewhere', 'settings', { autoApprove: true });
+    await w.run(10_000);
+    for (const t of [T1, T2]) expect(w.statusLines(t).at(-1)).toContain('Auto-approve: on (all chats)');
+  });
+
+  it('10008 on the status line posts a new one and keeps its id; 50083 skips', async () => {
+    const w = await setup();
+    const old = w.links.bindingOf(T1)!.status!;
+    w.fd.route('PATCH', `/channels/${T1}/messages/${old}`, { status: 404, code: 10008 });
+    w.chat('c1', { title: 'new title' });
+    w.log('c1', 'status', { status: 'idle' });
+    await w.run(10_000);
+    const now = w.links.bindingOf(T1)!.status!;
+    expect(now).not.toBe(old);
+    expect(Links.load(w.folder).bindingOf(T1)!.status).toBe(now);
+    w.fd.route('PATCH', `/channels/${T1}/messages/${now}`, { status: 400, code: 50083 });
+    w.chat('c1', { title: 'archived' });
+    w.log('c1', 'status', { status: 'idle' });
+    await w.run(10_000);
+    expect(w.posted()).toHaveLength(2);
+    expect(w.drops).toEqual([]);
+    expect(w.forbidden).toEqual([]);
+  });
+
+  it('10008 on the live message posts the rest as a new one', async () => {
+    const w = await setup();
+    w.log('c1', 'engine', eng('text', { text: 'one' }));
+    await w.run();
+    w.fd.route('PATCH', `/channels/${T1}/messages/${String(1001 + w.fd.requests.indexOf(w.posted().at(-1)!))}`, { status: 404, code: 10008 });
+    w.log('c1', 'engine', eng('text', { text: 'two' }));
+    await w.run(1500);
+    expect(w.posted().at(-1)!.body.content).toBe('one\ntwo');
+  });
+});
+
+describe('files (D10)', () => {
+  it('app images and shown tool media upload; one too big, or refused with 413, is a line', async () => {
+    const w = await setup();
+    w.media.set('s1', Buffer.from('abc'));
+    w.media.set('s2', Buffer.from('de'));
+    w.log('c1', 'message', user('', { media: [{ sha: 's1', name: 'a.png', size: 3 }] }));
+    w.log('c1', 'engine', eng('tool_result', { show: true, media: [{ sha: 's2', name: 'b.png', size: 2 }] }));
+    w.log('c1', 'engine', eng('tool_result', { media: [{ sha: 's2', name: 'hidden.png', size: 2 }] }));
+    w.log('c1', 'engine', eng('tool_result', { show: true, media: [{ sha: 's9', name: 'huge.bin', size: 21 * 1024 * 1024 }] }));
+    await w.run();
+    expect(w.posted().flatMap((r) => r.body.files ?? [])).toEqual([{ name: 'a.png', size: 3 }, { name: 'b.png', size: 2 }]);
+    expect(w.read()).toContain('The file huge.bin (21.0 MB) is too big for Discord. It is in the Reins app.');
+    w.fd.route('POST', `/channels/${T1}/messages`, { status: 413 }, {});
+    w.log('c1', 'engine', eng('tool_result', { show: true, media: [{ sha: 's1', name: 'c.png', size: 3 }] }));
+    await w.run();
+    expect(w.read()).toContain('The file c.png (0.0 MB) is too big for Discord. It is in the Reins app.');
+  });
+
+  it('a key is masked in every POST, PATCH and file name', async () => {
+    const w = await setup({ before: (h) => { h.chat('c1', { title: `t ${KEY}`, goal: KEY }); } });
+    w.media.set('s1', Buffer.from('abc'));
+    w.log('c1', 'message', user(`m ${KEY}`, { media: [{ sha: 's1', name: `${KEY}.png`, size: 3 }] }));
+    w.log('c1', 'engine', eng('text', { text: `a ${KEY}` }));
+    await w.run();
+    w.log('c1', 'engine', eng('text', { text: `b ${KEY}` }));
+    w.log('c1', 'settings', { title: `n ${KEY}` });
+    const question = { id: 'cccccccccccc', kind: 'tool', prompt: `p ${KEY}`, detail: KEY };
+    w.open.set('c1', [question]);
+    w.log('c1', 'question', question);
+    await w.run(1500);
+    w.log('c1', 'answer', { questionId: 'cccccccccccc', answer: `y ${KEY}` });
+    await w.run(20_000);
+    expect(w.fd.requests.filter((r) => r.method === 'PATCH').length).toBeGreaterThan(2);
+    for (const r of w.fd.requests) expect(r.raw).not.toContain(KEY);
+  });
+});
+
+describe('typing', () => {
+  const typings = (w: Awaited<ReturnType<typeof setup>>) => w.fd.requestsFor('POST', /\/typing$/).length;
+
+  it('is on while the chat runs, again every 8 s, and stops when it is not running', async () => {
+    const w = await setup();
+    for (const status of ['idle', 'waiting', 'closed'] as const) {
+      w.chat('c1', { status: 'running' });
+      w.log('c1', 'status', { status: 'running' });
+      const k = typings(w);
+      await w.run();
+      expect(typings(w)).toBe(k + 1);
+      await w.run(16_000);
+      expect(typings(w)).toBe(k + 3);
+      w.chat('c1', { status });
+      w.log('c1', 'status', { status });
+      await w.run(20_000);
+      expect(typings(w)).toBe(k + 3);
+    }
+  });
+
+  it('a failure says nothing and blocks nothing', async () => {
+    const w = await setup();
+    w.fd.route('POST', `/channels/${T1}/typing`, { status: 403, code: 50013 });
+    w.chat('c1', { status: 'running' });
+    w.log('c1', 'status', { status: 'running' });
+    await w.run();
+    w.log('c1', 'message', user('still here'));
+    await w.run();
+    expect(w.read()).toEqual(['App: still here']);
+    expect(w.forbidden).toEqual([]);
+    expect(w.drops).toEqual([]);
+  });
+});
+
+describe('a renamed chat renames its thread', () => {
+  const names = (w: Awaited<ReturnType<typeof setup>>) => w.fd.requestsFor('PATCH', /^\/channels\/\d+$/).map((r) => r.body.name);
+
+  it('cut to 100, at most once per 10 s, the last one wins', async () => {
+    const w = await setup();
+    w.log('c1', 'settings', { title: 'n'.repeat(150) });
+    await w.run();
+    w.log('c1', 'settings', { title: 'two' });
+    w.log('c1', 'settings', { title: 'three' });
+    await w.run(9000);
+    expect(names(w)).toEqual(['n'.repeat(100)]);
+    await w.run(1000);
+    expect(names(w)).toEqual(['n'.repeat(100), 'three']);
+  });
+
+  it('a 429 neither holds the messages back nor loses the name', async () => {
+    const w = await setup();
+    w.fd.route('PATCH', `/channels/${T1}`, { status: 429, body: { retry_after: 600 } }, {});
+    w.log('c1', 'settings', { title: 'new' });
+    await w.run();
+    w.log('c1', 'message', user('after'));
+    await w.run();
+    expect(w.read()).toEqual(['App: after']);
+    await w.run(60_000);
+    expect(names(w)).toEqual(['new', 'new']);
+  });
+});
+
+describe('history of a newly bound thread', () => {
+  const past = (h: ReturnType<typeof scripted>, pairs: number) => {
+    for (let i = 1; i <= pairs; i++) {
+      h.log('c1', 'message', user(`q${i}`));
+      h.log('c1', 'engine', eng('thinking', { text: 'THOUGHT' }));
+      h.log('c1', 'engine', eng('tool_call', { tool: 'Bash' }));
+      h.log('c1', 'engine', eng('tool_result', { text: 'RAW' }));
+      h.log('c1', 'engine', eng('text', { text: `a${i}` }));
+      h.log('c1', 'turn_ended', { text: `a${i}` });
+    }
+  };
+
+  it('posts the last pairs that fit in 10 messages, then the status line; no thinking, no tools', async () => {
+    const w = await setup({ before: (h) => past(h, 12) });
+    const bodies = w.posted().map(w.contentOf);
+    expect(bodies.slice(0, -1)).toEqual([8, 9, 10, 11, 12].flatMap((i) => [`App: q${i}`, `a${i}`]));
+    expect(bodies.at(-1)).toContain('| Auto-approve: ');
+    expect(w.links.bindingOf(T1)!.seq).toBe(72);
+    w.log('c1', 'message', user('new'));
+    await w.run();
+    expect(w.read().at(-1)).toBe('App: new');
+    expect(w.read()).toHaveLength(11);
+  });
+
+  it('one long reply is cut to 1,900 per message and 10 messages', async () => {
+    const w = await setup({ before: (h) => { h.log('c1', 'message', user('q')); h.log('c1', 'turn_ended', { text: Array(300).fill('y'.repeat(99)).join('\n') }); } });
+    const parts = w.read();
+    expect(parts).toHaveLength(10);
+    expect(Math.max(...parts.map((p) => p.length))).toBeLessThanOrEqual(1900);
+  });
+});
+
+describe('catching up after being offline', () => {
+  it('mirrors the rows after the saved seq, once', async () => {
+    const w = await setup();
+    w.log('c1', 'message', user('seen'));
+    await w.run();
+    await w.stop();
+    w.log('c1', 'message', user('while off'));
+    w.log('c1', 'engine', eng('text', { text: 'reply while off' }));
+    w.log('c1', 'status', { status: 'idle' });
+    const again = w.make();
+    expect(again.links.bindingOf(T1)!.seq).toBe(1);
+    w.log('c1', 'note', { text: 'before the thread is checked' });             // read from the log, not mirrored early
+    again.out.bound(T1);
+    await w.run(20_000);
+    again.out.bound(T1);
+    await w.run(20_000);
+    expect(w.read()).toEqual(['App: seen', 'App: while off', 'reply while off', 'Note: before the thread is checked']);
+  });
+
+  it('over 30 rows: one line for the earlier ones, then the last 30', async () => {
+    const w = await setup();
+    await w.stop();
+    for (let i = 1; i <= 40; i++) w.log('c1', 'goal', { text: `g${i}` });
+    w.make().out.bound(T1);
+    await w.run();
+    const got = w.read();
+    expect(got[0]).toBe('Earlier activity is in the Reins app.');
+    expect(got.slice(1)).toEqual(Array.from({ length: 30 }, (_, i) => `Goal set: g${i + 11}`));
+  });
+
+  it('two threads of 30 rows each lose none to the send queue', async () => {
+    const w = await setup({ threads: [T1, T2] });
+    await w.stop();
+    for (const c of ['c1', 'c2']) for (let i = 0; i < 30; i++) w.log(c, 'goal', { text: `g${i}` });
+    const again = w.make();
+    again.out.bound(T1);
+    again.out.bound(T2);
+    await w.run();
+    for (const t of [T1, T2]) expect(w.read(t)).toHaveLength(30);
+    expect(w.drops.filter((d) => d.startsWith('A reply'))).toEqual([]);
+  });
+});
+
+describe('through the bridge', () => {
+  const GUILD = '200000000000000002';
+  const BOT = '100000000000000001';
+
+  async function live() {
+    const dir = tmpDir();
+    const folder = path.join(dir, 'discord');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'config.json'), JSON.stringify({ bot: BOT, guild: GUILD, users: ['400000000000000004'] }));
+    fs.writeFileSync(path.join(folder, 'links.json'), JSON.stringify({ v: 1, channels: { [CH]: { cwd: 'E:\\proj' } }, threads: { [T1]: { chat: 'c1', channel: CH }, [T2]: { chat: 'c2', channel: CH } } }));
+    const h = scripted(dir);
+    h.chat('c1');
+    h.chat('c2');
+    const fd: FakeDiscord = await startFakeDiscord({ user: { id: BOT } });
+    fd.channel(CH, { type: 0, guild_id: GUILD, permission_overwrites: [{ id: GUILD, type: 0, deny: '1024' }] });
+    stops.push(() => fd.stop());
+    const ch = makeDiscord(h.host, { gateway: fd.gatewayUrl, api: fd.apiUrl, wait: async () => {}, rand: () => 0 });
+    stops.push(() => ch.stop());
+    ch.start();
+    const posts = (to: string) => fd.requestsFor('POST', new RegExp(`^/channels/${to}/messages$`)).map((r) => String(r.body.content));
+    await until(() => posts(T1).length > 0 && posts(T2).length > 0, 8000);   // both status lines: bound at READY
+    return { ...h, fd, ch, posts };
+  }
+
+  it('rows reach their thread; 50001 blocks one thread with one note; 10003 unbinds; stop unsubscribes', async () => {
+    const w = await live();
+    w.log('c1', 'message', user('hello'));
+    await until(() => w.posts(T1).includes('App: hello'), 8000);
+    w.fd.route('POST', `/channels/${T1}/messages`, { status: 403, code: 50001 });
+    w.log('c1', 'message', user('refused'));
+    await until(() => w.s.notes.length === 1, 8000);
+    w.log('c1', 'message', user('dropped'));
+    w.log('c2', 'message', user('other thread'));
+    await until(() => w.posts(T2).includes('App: other thread'), 8000);
+    await sleep(100);
+    expect(w.s.notes).toHaveLength(1);
+    expect(w.posts(T1)).not.toContain('App: dropped');
+    w.fd.route('POST', `/channels/${T2}/messages`, { status: 404, code: 10003 });
+    w.log('c2', 'message', user('gone'));
+    await until(() => w.subs.size > 0 && w.posts(T2).includes('App: gone'), 8000);
+    await sleep(100);
+    const k = w.fd.requests.length;
+    w.log('c2', 'message', user('unbound'));
+    await sleep(100);
+    expect(w.fd.requests.length).toBe(k);
+    const subscribed = w.subs.size;
+    await w.ch.stop();
+    expect(w.subs.size).toBe(subscribed - 1); // outbound's; the interaction side keeps its own until the server drops it
+  });
+});

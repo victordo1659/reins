@@ -56,7 +56,8 @@ function scripted(dir: string, token: string | undefined) {
     redact: (s) => (token ? s.split(token).join('[hidden]') : s),
     autoApprove: () => false,
     chats: () => [],
-    chat: (id) => (h.chats.has(id) ? ({ id, cwd: CWD } as ChannelChat) : undefined),
+    chat: (id) => (h.chats.has(id) ? { id, cwd: CWD, title: 't', status: 'idle', updatedAt: 0, provider: 'p', model: 'm', goal: '', spentUsd: 0, spentUnknown: false } satisfies ChannelChat : undefined),
+    rows: () => [],
     projects: () => [],
     open: (cwd, title) => {
       h.opens.push([cwd, title]);
@@ -122,7 +123,7 @@ async function setup(o: Setup = {}) {
     status: () => read('status.json') as { state: string; why: string } | undefined,
     state: () => read('state.json') as { v: number; done: string[] } | undefined,
     links: () => read('links.json') as { channels: Record<string, unknown>; threads: Record<string, { chat: string; gone?: true }> },
-    posts: (to?: string) => fd.requestsFor('POST', /\/messages$/).filter((r) => !to || r.path === `/channels/${to}/messages`).map((r) => r.body.content as string),
+    posts: (to?: string) => fd.requestsFor('POST', /\/messages$/).filter((r) => !to || r.path === `/channels/${to}/messages`).map((r) => r.body.content as string).filter((c) => !c.includes('| Auto-approve: ')), // status lines are outbound's own tests
     texts: () => h.acts.map((a) => a.body.text as string),
     send: (content: string, over: Record<string, unknown> = {}) => {
       const m = { id: mid(), channel_id: THREAD, guild_id: GUILD, type: 0, content, author: { id: USER }, attachments: [], ...over };

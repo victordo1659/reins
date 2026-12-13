@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export type ChannelLink = { cwd: string };
-export type Binding = { chat: string; channel: string; status?: string; gone?: true };
+/** `seq`: the last row of the chat mirrored to the thread; none until the thread has had its history. */
+export type Binding = { chat: string; channel: string; status?: string; gone?: true; seq?: number };
 export type State = { v: 3; done: string[]; commands?: string };
 
 /** How many taken message ids state.json keeps. */
@@ -60,7 +61,9 @@ export class Links {
       if (!obj(t) || typeof t.chat !== 'string' || typeof t.channel !== 'string') throw bad();
       if (t.status !== undefined && typeof t.status !== 'string') throw bad();
       if (t.gone !== undefined && t.gone !== true) throw bad();
+      if (t.seq !== undefined && !(Number.isSafeInteger(t.seq) && (t.seq as number) >= 0)) throw bad();
       if (!links.bind(id, t.chat, t.channel)) throw bad();
+      if (t.seq !== undefined) links.setSeq(id, t.seq as number);
       if (t.status !== undefined) links.setStatusMessage(id, t.status);
       if (t.gone) links.setGone(id);
     }
@@ -102,6 +105,11 @@ export class Links {
   setStatusMessage(thread: string, message: string): void {
     const b = this.thrs.get(thread);
     if (b) b.status = message;
+  }
+
+  setSeq(thread: string, seq: number): void {
+    const b = this.thrs.get(thread);
+    if (b) b.seq = seq;
   }
 
   /** The thread's chat is no longer in Reins. The binding is kept. */

@@ -76,6 +76,20 @@ describe('commands and items', () => {
   });
 });
 
+describe('rows', () => {
+  it('rows(chat, after) gives the logged rows; a rename is a settings row with the title (T8 reads both)', async () => {
+    const w = await boot();
+    const id = await w.session();
+    expect(await w.host().act(id, 'settings', { title: 'renamed' })).toMatchObject({ ok: true });
+    const rows = w.host().rows(id);
+    const last = rows.at(-1)!;
+    expect(last).toMatchObject({ type: 'settings', data: { title: 'renamed' } });
+    expect(w.host().rows(id, last.seq)).toEqual([]);
+    expect(w.host().rows(id, last.seq - 1)).toEqual([last]);
+    expect(w.host().rows('000000000000')).toEqual([]);
+  });
+});
+
 describe('suggest', () => {
   it('model: provider:model of installed providers, filtered, at most 25; effort: the chat provider levels; other args none', async () => {
     const models = ['fake-model', ...Array.from({ length: 30 }, (_, i) => `gp-${i}`)];

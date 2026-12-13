@@ -8,6 +8,7 @@ import type { Channel, ChannelHost } from '../types.js';
 import { connectGateway, type GatewayOpts, type GatewaySocket, type GatewayState, type GatewayUser } from './gateway.js';
 import { handleInteraction, registerCommands, type InteractionCtx } from './interactions.js';
 import { KEEP_DONE, legacyConfig, Links, loadState, saveState, type State } from './links.js';
+import { makeOutbound } from './outbound.js';
 import { clip } from './render.js';
 import { createSender, isFail, type ChannelInfo, type Result, type Sender } from './rest.js';
 
@@ -99,8 +100,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   const roles = new Map<string, string>();      // role -> name
   const reconnect = new Set<string>();          // threads owed the reconnect notice
 
-  // ponytail: a no-op until outbound.ts (T8) is wired here. `bound` posts the status line and the open cards of a thread.
-  const out = { fromDiscord(_chat: string, _seqs: number[]): void {}, bound(_thread: string): void {}, stop(): void {} };
+  let out: ReturnType<typeof makeOutbound> | undefined; // what the chats say back
+  let offRows: (() => void) | undefined;
 
   const setStatus = (s: Status, why: string) => {
     now = s;
@@ -118,7 +119,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
 
   async function shut() {
     halt.abort();
-    out.stop();
+    offRows?.();
+    out?.stop();
     await Promise.all([gw?.stop(), raw?.stop()]);
   }
   function die(words: string) {
@@ -155,7 +157,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   };
   const bind = (thread: string, chat: string, channel: string): boolean => {
     if (dead || !links.bind(thread, chat, channel) || !saveLinks()) return false;
-    out.bound(thread);
+    out?.bound(thread);
     return true;
   };
 
@@ -179,7 +181,10 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
         const linked = links.cwdOf(channel) !== undefined;
         if (ok) {
           passed.add(channel);
-          if (failed.delete(channel) && !failed.size) healthy();
+          if (failed.delete(channel)) {
+            if (!failed.size) healthy();
+            for (const [t] of threadsIn(channel)) out?.bound(t); // what was missed while it was blocked
+          }
         } else if (linked && r.code === 10003) unlink(channel);
         else if (linked) {
           const why = r.status === 200 ? NOT_PRIVATE : NOT_REACHED;
@@ -303,7 +308,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     if (reconnect.delete(thread)) post(thread, NOTICE);                                            // 10
     const r = await host.act(chat, 'message', { text, ...(media.length ? { media } : {}) });       // 12
     if (!r.ok) return post(thread, r.error);
-    out.fromDiscord(chat, r.seqs);
+    out?.fromDiscord(chat, r.seqs);
   }
 
   /** Rules 1 to 3 and 11, then one at a time per thread or channel. */
@@ -338,7 +343,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     healthy();
     for (const [channel] of links.channels()) {
       // after the check: the status line and the open cards of each of its threads
-      void checkPrivate(channel).then((r) => { if (r.ok && !dead) for (const [t] of threadsIn(channel)) out.bound(t); }).catch(() => undefined);
+      void checkPrivate(channel).then((r) => { if (r.ok && !dead) for (const [t] of threadsIn(channel)) out?.bound(t); }).catch(() => undefined);
     }
     go(); // nothing is held in the gateway: interactions never wait, messages wait for their channel's check
     void registerCommands(ctx, host.commands()).catch(() => undefined);
@@ -412,11 +417,11 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   };
 
   /** Posts are refused for a thread Discord refused, and for a channel (and its threads) not cleared by its check. */
+  const shutFor = (to: string) => {
+    const channel = links.cwdOf(to) !== undefined ? to : links.bindingOf(to)?.channel;
+    return blockedThreads.has(to) || (channel !== undefined && !passed.has(channel));
+  };
   function guard(s: Sender): Sender {
-    const shutFor = (to: string) => {
-      const channel = links.cwdOf(to) !== undefined ? to : links.bindingOf(to)?.channel;
-      return blockedThreads.has(to) || (channel !== undefined && !passed.has(channel));
-    };
     const no = (): Promise<Result> => Promise.resolve({ status: 0, message: 'This channel is blocked.' });
     return {
       ...s,
@@ -424,6 +429,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       send: (to, content, nonce) => { if (!shutFor(to)) s.send(to, content, nonce); },
       edit: (to, message, body) => (shutFor(to) ? no() : s.edit(to, message, body)),
       upload: (to, name, bytes, content) => (shutFor(to) ? no() : s.upload(to, name, bytes, content)),
+      typing: (to) => { if (!shutFor(to)) s.typing(to); },
+      rename: (to, name) => (shutFor(to) ? no() : s.rename(to, name)),
     };
   }
 
@@ -449,6 +456,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       }
       raw = createSender({ token, api: o.api, fetch: o.fetch, after: o.wait, redact: host.redact, onDrop, onFatal: die, onForbidden });
       sender = guard(raw);
+      out = makeOutbound({ host, sender, links, save: () => void saveLinks(), blocked: shutFor });
+      offRows = host.onRow(out.onRow);
       ctx = {
         host, sender, cfg, links,
         appId: () => appId,
@@ -470,7 +479,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
           if (!failed.size) healthy();
           return true;
         },
-        fromDiscord: (chat, seqs) => out.fromDiscord(chat, seqs),
+        fromDiscord: (chat, seqs) => out?.fromDiscord(chat, seqs),
         setStatus: (words) => { if (!dead) setStatus(now, words); },
       };
       setStatus('connecting', 'Connecting to Discord.');
