@@ -352,6 +352,8 @@ export interface ChannelChat {
   goal: string;
   /** spentOf(rows): dollars and whether some spend is unknown. */
   spentUsd: number; spentUnknown: boolean;
+  /** A parallel run's own task session, which the app lists under its run and not as a chat. */
+  task?: true;
 }
 export interface ChannelProject { cwd: string; name: string; chats: number; last: number }
 /** ok with the seqs of the rows this call caused in the chat (user `message` without `by`, `card_queued`, `answer`), or the route's status and words. */

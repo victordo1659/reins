@@ -6,7 +6,8 @@ import path from 'node:path';
 
 export type ChannelLink = { cwd: string };
 /** `seq`: the last row of the chat mirrored to the thread; none until the thread has had its history. */
-export type Binding = { chat: string; channel: string; status?: string; gone?: true; seq?: number };
+/** `name`: the thread's name as Discord last had it. `last`: the newest Discord message the bridge handled there. */
+export type Binding = { chat: string; channel: string; status?: string; gone?: true; seq?: number; name?: string; last?: string };
 export type State = { v: 3; done: string[]; commands?: string };
 
 /** How many taken message ids state.json keeps. */
@@ -62,7 +63,11 @@ export class Links {
       if (t.status !== undefined && typeof t.status !== 'string') throw bad();
       if (t.gone !== undefined && t.gone !== true) throw bad();
       if (t.seq !== undefined && !(Number.isSafeInteger(t.seq) && (t.seq as number) >= 0)) throw bad();
+      if (t.name !== undefined && typeof t.name !== 'string') throw bad();
+      if (t.last !== undefined && !(typeof t.last === 'string' && /^\d{1,20}$/.test(t.last))) throw bad();
       if (!links.bind(id, t.chat, t.channel)) throw bad();
+      if (t.name !== undefined) links.setName(id, t.name as string);
+      if (t.last !== undefined) links.setLast(id, t.last as string);
       if (t.seq !== undefined) links.setSeq(id, t.seq as number);
       if (t.status !== undefined) links.setStatusMessage(id, t.status);
       if (t.gone) links.setGone(id);
@@ -110,6 +115,17 @@ export class Links {
   setSeq(thread: string, seq: number): void {
     const b = this.thrs.get(thread);
     if (b) b.seq = seq;
+  }
+
+  setName(thread: string, name: string): void {
+    const b = this.thrs.get(thread);
+    if (b) b.name = name;
+  }
+
+  /** Only ever forward. */
+  setLast(thread: string, message: string): void {
+    const b = this.thrs.get(thread);
+    if (b && (b.last === undefined || BigInt(message) > BigInt(b.last))) b.last = message;
   }
 
   /** The thread's chat is no longer in Reins. The binding is kept. */

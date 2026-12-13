@@ -169,6 +169,7 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
       channels.set(id, thread);
       return { status: 201, body: { id, name: body?.name, ...thread } };
     }
+    if (method === 'GET' && /^\/channels\/\d+\/messages$/.test(path)) return { body: [] }; // nothing newer
     if (method === 'PUT' && /^\/channels\/\d+\/thread-members\/@me$/.test(path)) return { status: 204 };
     if (method === 'PUT' && /^\/applications\/\d+\/guilds\/\d+\/commands$/.test(path)) return { body };
     if (method === 'POST' && /^\/interactions\/[^/]+\/[^/]+\/callback$/.test(path)) return { status: 204 };

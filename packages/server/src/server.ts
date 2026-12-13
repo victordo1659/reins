@@ -2075,7 +2075,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // W39 D1: a channel mod's host. It gives the mod the chats as the app has them, through the app's own actions; no member names a folder of the mod's own.
   type Running = { channel?: Channel; running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> };
   const channels = new Map<string, Running>();
-  const channelChat = (s: Session): ChannelChat => {
+  /** The sessions the parallel runs own: what the app's chat list leaves out (`groupedIds`, app/src/parallel.ts). */
+  const taskSessions = () => new Set(o.store.listParallel().flatMap((r) => r.tasks.map((t) => t.sessionId)));
+  const channelChat = (s: Session, tasks = taskSessions()): ChannelChat => {
     const r = s.info();
     // ponytail: the whole log is read for each chat at each call; keep the goal and the spend in the store when there are thousands of chats.
     const rows = o.store.readLog(s.id);
@@ -2086,6 +2088,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       provider: r.engine, model: r.model ?? providers.find((p) => p.id === r.engine)?.defaultModel ?? '',
       ...(r.effort ? { effort: r.effort, effortLabel: describeEffort(r.engine, r.effort).label } : {}),
       goal: str(goal) ? goal : '', spentUsd: spent.usd, spentUnknown: spent.unknown,
+      ...(tasks.has(s.id) ? { task: true as const } : {}),
     });
   };
   const channelProjects = (): ChannelProject[] => {
@@ -2169,7 +2172,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       key: (name) => readSecrets(o.dir).get(`${id}:${name}`),
       redact,
       autoApprove: () => !!readSetting(o.store, 'autoApprove'),
-      chats: () => [...sessions.values()].map(channelChat).sort((a, b) => b.updatedAt - a.updatedAt),
+      chats: () => { const tasks = taskSessions(); return [...sessions.values()].map((s) => channelChat(s, tasks)).sort((a, b) => b.updatedAt - a.updatedAt); },
       chat: (chatId) => { const s = sessions.get(chatId); return s ? channelChat(s) : undefined; },
       rows: (chatId, after) => (sessions.has(chatId) ? hide(o.store.readLog(chatId, after)) : []),
       projects: channelProjects,

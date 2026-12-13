@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import type { Command } from '../../palette.js';
 import type { ChannelHost } from '../types.js';
-import { commandSet, commandText } from './commands.js';
+import { commandsFor, commandText, discordName } from './commands.js';
 import type { Links } from './links.js';
 import { answerOf, appOnly, clip, parseCustomId } from './render.js';
 import { isFail, type Sender } from './rest.js';
@@ -134,7 +134,13 @@ async function command(ctx: InteractionCtx, d: Interaction): Promise<string> {
     const r = await act(ctx, chat, 'settings', { autoApprove: auto });
     return r.ok ? `Auto-approve is ${auto ? 'on' : 'off'} for every Reins chat.` : r.error;
   }
-  const text = name === 'use' ? commandText(value('item').replace(/^\//, ''), value('text')) : commandText(name, str(options[0]?.value));
+  // a playbook's or skill's own command: back from Discord's spelling to the palette's
+  const item = () => {
+    const cwd = ctx.host.chat(chat)?.cwd;
+    if (cwd === undefined || ctx.host.commands().some((c) => c.name === name)) return name;
+    return ctx.host.items(cwd).find((i) => i.chip !== 'tags' && discordName(i.name) === name)?.name ?? name;
+  };
+  const text = name === 'use' ? commandText(value('item').replace(/^\//, ''), value('text')) : commandText(item(), str(options[0]?.value));
   const r = await act(ctx, chat, 'message', { text });
   return r.ok ? DONE : r.error;
 }
@@ -222,7 +228,7 @@ export async function registerCommands(ctx: InteractionCtx, registry: Command[])
     watch(ctx.host); // the bridge calls this at READY, before any card can be pressed
     const app = ctx.appId();
     if (app === undefined) return;
-    const set = commandSet(registry, app, ctx.cfg.guild);
+    const set = commandsFor(ctx.host, ctx.links, registry, app, ctx.cfg.guild);
     if (set.skipped.length) ctx.setStatus(words(ctx, set.skipped.map((s) => `The command /${s.name} is not in Discord: ${s.why}.`).join(' ')));
     if (set.sha === ctx.commandsSha()) return;
     const r = await ctx.sender.putCommands(app, ctx.cfg.guild, set.list);

@@ -1,6 +1,8 @@
 // The guild command set, built from the command registry (W39 spec D5). Pure: it sends nothing.
 import { createHash } from 'node:crypto';
-import type { Command } from '../../palette.js';
+import type { Command, Item } from '../../palette.js';
+import type { ChannelHost } from '../types.js';
+import type { Links } from './links.js';
 import { clip } from './render.js';
 
 export interface CommandOption {
@@ -37,8 +39,24 @@ function fromRegistry(c: Command): DiscordCommand {
   return command(c.name, c.line || c.name, [option(name, `The ${c.arg || name}`, c.argRequired === true, auto ? { autocomplete: true } : undefined)]);
 }
 
-/** The extras first, then `registry` in its order. `sha` covers the application, the server and the set: any change registers again. */
-export function commandSet(registry: Command[], appId: string, guild: string): CommandSet {
+/** A palette name as Discord takes it: the name rule, by replacing and cutting. */
+export const discordName = (name: string) => Array.from(name.toLowerCase().replace(/[^-_\p{L}\p{N}]/gu, '-')).slice(0, 32).join('');
+
+/** The palette items that get a command of their own: the linked folders' playbooks and templates, then their skills by name. */
+export function ownItems(folders: Item[][]): Item[] {
+  const all = folders.flat();
+  const skills = all.filter((i) => i.chip === 'skills').sort((a, b) => a.name.localeCompare(b.name));
+  return [...all.filter((i) => i.category === 'Playbooks' && !i.chip), ...skills];
+}
+
+function fromItem(name: string, i: Item): DiscordCommand {
+  if (i.arg !== undefined) return fromRegistry({ ...i, name });
+  // a skill needs its task; a saved playbook takes no text
+  return command(name, i.line || i.name, i.chip === 'skills' ? [option('text', 'The task', true)] : undefined);
+}
+
+/** The extras first, then `registry` in its order, then `items` while there is room (the rest stay reachable by /use). `sha` covers the application, the server and the set: any change registers again. */
+export function commandSet(registry: Command[], appId: string, guild: string, items: Item[] = []): CommandSet {
   const list = [...EXTRAS];
   const skipped: CommandSet['skipped'] = [];
   const seen = new Set<string>();
@@ -52,7 +70,20 @@ export function commandSet(registry: Command[], appId: string, guild: string): C
     if (why) skipped.push({ name: c.name, why });
     else list.push(fromRegistry(c));
   }
+  const names = new Set([...seen, ...list.map((c) => c.name)]);
+  for (const i of items) {
+    const name = discordName(i.name);
+    if (list.length >= MAX || !name || names.has(name)) continue;
+    names.add(name);
+    list.push(fromItem(name, i));
+  }
   return { list, skipped, sha: createHash('sha1').update(appId + guild + JSON.stringify(list)).digest('hex') };
+}
+
+/** The set as it should be now: the registry, and what the linked folders have. */
+export function commandsFor(host: Pick<ChannelHost, 'items'>, links: Pick<Links, 'channels'>, registry: Command[], appId: string, guild: string): CommandSet {
+  const folders = [...new Set(links.channels().map(([, c]) => c.cwd))].map((cwd) => { try { return host.items(cwd); } catch { return []; } });
+  return commandSet(registry, appId, guild, ownItems(folders));
 }
 
 /** The message the app would have sent for a command. */

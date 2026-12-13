@@ -351,7 +351,7 @@ describe('files (D10)', () => {
     await w.run(1500);
     w.log('c1', 'answer', { questionId: 'cccccccccccc', answer: `y ${KEY}` });
     await w.run(20_000);
-    expect(w.fd.requests.filter((r) => r.method === 'PATCH').length).toBeGreaterThan(2);
+    expect(w.fd.requests.filter((r) => r.method === 'PATCH').length).toBeGreaterThan(1);
     for (const r of w.fd.requests) expect(r.raw).not.toContain(KEY);
   });
 });
@@ -387,34 +387,6 @@ describe('typing', () => {
     expect(w.read()).toEqual(['App: still here']);
     expect(w.forbidden).toEqual([]);
     expect(w.drops).toEqual([]);
-  });
-});
-
-describe('a renamed chat renames its thread', () => {
-  const names = (w: Awaited<ReturnType<typeof setup>>) => w.fd.requestsFor('PATCH', /^\/channels\/\d+$/).map((r) => r.body.name);
-
-  it('cut to 100, at most once per 10 s, the last one wins', async () => {
-    const w = await setup();
-    w.log('c1', 'settings', { title: 'n'.repeat(150) });
-    await w.run();
-    w.log('c1', 'settings', { title: 'two' });
-    w.log('c1', 'settings', { title: 'three' });
-    await w.run(9000);
-    expect(names(w)).toEqual(['n'.repeat(100)]);
-    await w.run(1000);
-    expect(names(w)).toEqual(['n'.repeat(100), 'three']);
-  });
-
-  it('a 429 neither holds the messages back nor loses the name', async () => {
-    const w = await setup();
-    w.fd.route('PATCH', `/channels/${T1}`, { status: 429, body: { retry_after: 600 } }, {});
-    w.log('c1', 'settings', { title: 'new' });
-    await w.run();
-    w.log('c1', 'message', user('after'));
-    await w.run();
-    expect(w.read()).toEqual(['App: after']);
-    await w.run(60_000);
-    expect(names(w)).toEqual(['new', 'new']);
   });
 });
 
@@ -540,6 +512,6 @@ describe('through the bridge', () => {
     expect(w.fd.requests.length).toBe(k);
     const subscribed = w.subs.size;
     await w.ch.stop();
-    expect(w.subs.size).toBe(subscribed - 1); // outbound's; the interaction side keeps its own until the server drops it
+    expect(w.subs.size).toBe(subscribed - 2); // outbound's and the app-chat watcher's; the interaction side keeps its own until the server drops it
   });
 });

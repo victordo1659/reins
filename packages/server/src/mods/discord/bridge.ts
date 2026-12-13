@@ -4,7 +4,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import type { LogRow } from '../../store.js';
 import type { Channel, ChannelHost } from '../types.js';
+import { commandsFor } from './commands.js';
 import { connectGateway, type GatewayOpts, type GatewaySocket, type GatewayState, type GatewayUser } from './gateway.js';
 import { handleInteraction, registerCommands, type InteractionCtx } from './interactions.js';
 import { KEEP_DONE, legacyConfig, Links, loadState, saveState, type State } from './links.js';
@@ -20,6 +22,12 @@ const MAX_FILES = 10;
 const MAX_FILE = 25 * 1024 * 1024;
 const FETCH_MS = 60_000;
 const VIEW_CHANNEL = 1024n;
+const PAGE = 50;            // Discord's page of messages, and the most one offline batch carries
+const MAX_PAGES = 10;
+const DEBOUNCE_MS = 5000;
+const POLL_MS = 30_000;
+/** A `/name` message: a command the server reads, so no name is put in front of it. */
+const COMMAND = /^\/[^\s/]+(\s|$)/;
 
 const ID = /^\d{17,20}$/;
 const SNOWFLAKE = /^\d{1,20}$/;
@@ -34,6 +42,7 @@ const NOTICE = 'Messages sent while Reins was disconnected may not have run. Res
 const GONE = 'This chat is no longer in Reins. Start a new thread for a new chat.';
 const REFUSED = "Discord refused posts to this chat's thread. Fix the bot's access; Reins checks again on its next connect.";
 const NO_CHAT = 'Reins could not start a chat in that folder: ';
+const OFFLINE = 'Sent in Discord while Reins was offline:';
 
 type Status = 'needs-config' | 'needs-token' | 'connecting' | 'ready' | 'blocked' | 'stopped';
 type Config = { bot: string; guild: string; users: string[] };
@@ -52,6 +61,9 @@ export type DiscordOverrides = {
   after?: GatewayOpts['after'];
   wait?: (ms: number) => Promise<void>;
   rand?: () => number;
+  /** How long a palette change settles before the commands are registered, and how often the files are looked at. */
+  debounceMs?: number;
+  pollMs?: number;
 };
 
 function parseConfig(c: any): Config | string {
@@ -98,7 +110,11 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   const parents = new Map<string, string>();    // thread or channel -> parent_id ('' none)
   const names = new Map<string, string>();      // thread -> name
   const roles = new Map<string, string>();      // role -> name
-  const reconnect = new Set<string>();          // threads owed the reconnect notice
+  const nicks = new Map<string, string>();      // user -> server nickname ('' none)
+  const opening = new Set<string>();            // app chats whose thread is being made
+  let seen = '';                                // the command set last registered or waiting to be
+  let registerTimer: NodeJS.Timeout | undefined;
+  let pollTimer: NodeJS.Timeout | undefined;
 
   let out: ReturnType<typeof makeOutbound> | undefined; // what the chats say back
   let offRows: (() => void) | undefined;
@@ -119,6 +135,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
 
   async function shut() {
     halt.abort();
+    clearTimeout(registerTimer);
+    clearInterval(pollTimer);
     offRows?.();
     out?.stop();
     await Promise.all([gw?.stop(), raw?.stop()]);
@@ -141,22 +159,48 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   const notePosts = (threads: Array<[string, { chat: string }]>, words: string) => { for (const [, b] of threads) host.note(b.chat, words); };
   const threadsIn = (channel: string) => links.threads().filter(([, b]) => b.channel === channel);
 
+  // ---- the command set ----
+  const setSha = () => commandsFor(host, links, host.commands(), appId ?? '', cfg.guild).sha;
+  const register = () => {
+    if (dead || !appId) return;
+    seen = setSha();
+    void registerCommands(ctx, host.commands()).catch(() => undefined);
+  };
+  const registerSoon = () => {
+    clearTimeout(registerTimer);
+    registerTimer = setTimeout(register, o.debounceMs ?? DEBOUNCE_MS);
+  };
+  // ponytail: skills and playbook files announce nothing, so the set is built again every 30 s; watch the folders if that ever costs
+  const poll = () => {
+    if (dead || !appId) return;
+    try {
+      const sha = setSha();
+      if (sha === seen) return;
+      seen = sha;
+      registerSoon();
+    } catch { /* looked at again next time */ }
+  };
+
   // ---- links ----
   const unbind = (thread: string) => {
-    reconnect.delete(thread);
     blockedThreads.delete(thread);
     if (!links.bindingOf(thread)) return;
     links.unbind(thread);
     saveLinks();
   };
   const unlink = (channel: string) => {
-    for (const t of links.unlink(channel)) { reconnect.delete(t); blockedThreads.delete(t); }
+    for (const t of links.unlink(channel)) blockedThreads.delete(t);
+    registerSoon();
     passed.delete(channel);
     const was = failed.delete(channel);
     if (saveLinks() && was && !failed.size) healthy();
   };
+  const threadName = (s: string) => clip(host.redact(s).trim(), 100).trim();
   const bind = (thread: string, chat: string, channel: string): boolean => {
-    if (dead || !links.bind(thread, chat, channel) || !saveLinks()) return false;
+    if (dead || !links.bind(thread, chat, channel)) return false;
+    const name = threadName(names.get(thread) ?? '');
+    if (name) links.setName(thread, name);
+    if (!saveLinks()) return false;
     out?.bound(thread);
     return true;
   };
@@ -183,7 +227,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
           passed.add(channel);
           if (failed.delete(channel)) {
             if (!failed.size) healthy();
-            for (const [t] of threadsIn(channel)) out?.bound(t); // what was missed while it was blocked
+            for (const [t] of threadsIn(channel)) { out?.bound(t); void chain(t, () => catchUp(t, channel)); } // what was missed while it was blocked
           }
         } else if (linked && r.code === 10003) unlink(channel);
         else if (linked) {
@@ -257,8 +301,25 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   }
 
   // ---- inbound: one message to at most one chat action (D6) ----
-  const newest = (a: string, b: string) => BigInt(a) < BigInt(b);
-  async function take(m: any) {
+  const older = (a: string, b: string) => BigInt(a) < BigInt(b);
+  const taken = (mid: string) => state.done.includes(mid) || (state.done.length >= KEEP_DONE && older(mid, state.done[0]!));
+  /** Written before anything runs; false: the bridge stopped. */
+  const mark = (mids: string[]) => {
+    const done = state.done;
+    done.push(...mids);
+    done.sort((a, b) => (older(a, b) ? -1 : 1));
+    while (done.length > KEEP_DONE) done.shift();
+    return keep();
+  };
+  /** Who said it: the server nickname, else the global name, else the username. */
+  const who = (user: any, nick: string | undefined) =>
+    clip(host.redact(String(nick || user?.global_name || user?.username || '')).replace(/[[\]\r\n]/g, '').trim(), 40) || 'someone';
+  const signed = (name: string, text: string) => `[${name}] ${text}`.trim();
+  /** The text without the bot's own mention. */
+  const unmention = (text: string) => text.replace(new RegExp(`<@!?${cfg.bot}>[ \\t]*`, 'g'), '').trim();
+  const usable = (m: any) => m.author?.bot !== true && !m.webhook_id && (m.type === 0 || m.type === 19) && cfg.users.includes(m.author?.id);
+
+  async function take(m: any, text: string) {
     if (dead) return;
     const at: string = m.channel_id;
     const channel = links.cwdOf(at) !== undefined ? at : links.bindingOf(at)?.channel ?? await parentOf(at);
@@ -266,16 +327,11 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     while (checks.has(channel)) await checks.get(channel); // a newer check can start while one is waited for
     const cwd = links.cwdOf(channel);
     if (dead || cwd === undefined || !passed.has(channel) || blockedThreads.has(at)) return;
-    const done = state.done;
-    if (done.includes(m.id) || (done.length >= KEEP_DONE && newest(m.id, done[0]!))) return;       // 5
-    done.push(m.id);
-    done.sort((a, b) => (newest(a, b) ? -1 : 1));
-    while (done.length > KEEP_DONE) done.shift();
-    if (!keep()) return;                                                                           // 6: written before anything runs
-    const text: string = typeof m.content === 'string' ? m.content : '';
+    if (taken(m.id)) return;                                                                       // 5
+    if (!mark([m.id])) return;                                                                     // 6
     let thread = at;
     if (at === channel) {
-      const name = clip(host.redact(text.trim().split('\n')[0]!.trim()), 80) || 'Chat';
+      const name = clip(host.redact(text.split('\n')[0]!.trim()), 80).trim() || 'Chat';
       const r: Result = await sender.threadFrom(channel, m.id, name);
       if (isFail(r)) return post(channel, NO_CHAT + r.message);
       thread = r.id;
@@ -295,6 +351,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       if (!bind(thread, r.id, channel)) return;
       b = links.bindingOf(thread)!;
     }
+    links.setLast(thread, m.id);
+    if (!saveLinks()) return;
     const chat = b.chat;
     const files: any[] = Array.isArray(m.attachments) ? m.attachments : [];
     const media: Array<{ sha: string; name: string }> = [];
@@ -305,21 +363,82 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       if ('why' in r) return post(thread, `Reins could not take the file ${clip(name, 100)}: ${r.why}`);
       media.push(r);
     }
-    if (reconnect.delete(thread)) post(thread, NOTICE);                                            // 10
-    const r = await host.act(chat, 'message', { text, ...(media.length ? { media } : {}) });       // 12
+    await say(thread, chat, COMMAND.test(text) ? text : signed(who(m.author, m.member?.nick), text), media); // 12
+  }
+
+  async function say(thread: string, chat: string, text: string, media: Array<{ sha: string; name: string }>) {
+    const r = await host.act(chat, 'message', { text, ...(media.length ? { media } : {}) });
     if (!r.ok) return post(thread, r.error);
     out?.fromDiscord(chat, r.seqs);
   }
 
-  /** Rules 1 to 3 and 11, then one at a time per thread or channel. */
+  /** What was said in a bound thread since the last message handled there, sent as one message: one turn (D6 rule 10). */
+  async function catchUp(thread: string, channel: string) {
+    while (checks.has(channel)) await checks.get(channel);
+    const b = links.bindingOf(thread);
+    if (dead || !b || b.gone || !passed.has(channel) || blockedThreads.has(thread) || !host.chat(b.chat)) return;
+    const found: any[] = [];
+    let after = b.last ?? thread; // a thread with nothing handled yet: from its start
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const r = await sender.messages(thread, after);
+      if (dead) return;
+      if (!r) return post(thread, NOTICE);
+      const good = r.filter((m) => typeof m?.id === 'string' && SNOWFLAKE.test(m.id));
+      found.push(...good);
+      after = good.reduce((a, m) => (older(a, m.id) ? m.id : a), after);
+      if (r.length < PAGE) break;
+    }
+    if (!found.length) return;
+    // ponytail: the newest 50 of them; older ones stay in Discord
+    const said = found.filter((m) => usable(m) && !taken(m.id)).sort((x, y) => (older(x.id, y.id) ? -1 : 1)).slice(-PAGE);
+    links.setLast(thread, after);
+    if (!saveLinks() || !said.length || !mark(said.map((m) => m.id))) return;
+    const lines: string[] = [];
+    const media: Array<{ sha: string; name: string }> = [];
+    for (const m of said) {
+      let text = unmention(String(m.content ?? ''));
+      for (const a of Array.isArray(m.attachments) ? m.attachments : []) {
+        const name = typeof a?.filename === 'string' && a.filename ? a.filename : 'file';
+        const r = media.length < MAX_FILES ? await takeFile(a, name) : { why: `only ${MAX_FILES} files are taken.` };
+        if (dead) return;
+        if ('why' in r) {
+          post(thread, `Reins could not take the file ${clip(name, 100)}: ${r.why}`);
+          text = `${text} (file not taken: ${clip(name, 100)})`.trim();
+        } else {
+          media.push(r);
+          text = `${text} (file: ${clip(name, 100)})`.trim();
+        }
+      }
+      if (!text) continue;
+      // a message read over REST carries no member, so the nickname is asked for once
+      if (!nicks.has(m.author.id)) nicks.set(m.author.id, (await sender.nickname(cfg.guild, m.author.id)) ?? '');
+      lines.push(signed(who(m.author, nicks.get(m.author.id)), clip(text, 4000)));
+    }
+    if (dead || !lines.length) return;
+    await say(thread, b.chat, [OFFLINE, ...lines].join('\n'), media);
+  }
+
+  /** One at a time per thread or channel. */
+  function chain(key: string, job: () => Promise<unknown>) {
+    const run: Promise<void> = (chains.get(key) ?? Promise.resolve()).then(async () => { await job(); }).catch(() => undefined);
+    chains.set(key, run);
+    void run.then(() => { if (chains.get(key) === run) chains.delete(key); });
+  }
+
+  /** Rules 1 to 3 and 11 and the mention, then in turn. */
   function incoming(m: any) {
     if (m.author?.bot === true || m.webhook_id || (m.type !== 0 && m.type !== 19)) return;         // 1
     if (m.guild_id !== cfg.guild) return;                                                          // 2
     if (!cfg.users.includes(m.author?.id)) return;                                                 // 3
     if (typeof m.id !== 'string' || !SNOWFLAKE.test(m.id) || typeof m.channel_id !== 'string' || !SNOWFLAKE.test(m.channel_id)) return;
-    if (!String(m.content ?? '').trim() && !(Array.isArray(m.attachments) && m.attachments.length)) return; // 11
     const at: string = m.channel_id;
     const linked = links.cwdOf(at) !== undefined;
+    const content = String(m.content ?? '');
+    // in a project channel only a mention of the bot starts a chat; in a thread none is needed
+    if (linked && !(Array.isArray(m.mentions) && m.mentions.some((u: any) => u?.id === cfg.bot)) && !new RegExp(`^\\s*<@!?${cfg.bot}>`).test(content)) return;
+    const text = unmention(content);
+    if (!text && !(Array.isArray(m.attachments) && m.attachments.length)) return;                  // 11
+    if (typeof m.member?.nick === 'string') nicks.set(m.author.id, m.member.nick);
     const wait = linked ? at : links.bindingOf(at)?.channel ?? parents.get(at);
     if (wait && checks.has(wait)) {
       const n = held.get(wait) ?? 0;
@@ -327,10 +446,51 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       held.set(wait, n + 1);
     }
     // A message in the linked channel itself becomes a thread with the message's id: what is said there next waits for it.
-    const key = linked ? m.id : at;
-    const run = (chains.get(key) ?? Promise.resolve()).then(() => take(m)).catch(() => undefined);
-    chains.set(key, run);
-    void run.then(() => { if (chains.get(key) === run) chains.delete(key); });
+    chain(linked ? m.id : at, () => take(m, text));
+  }
+
+  // ---- what the app does, shown in Discord ----
+  const sameFolder = (p: string) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  /** The first message or run of a chat of a linked folder gets it a thread. Older chats come by /resume. */
+  async function offer(chatId: string, seq: number) {
+    if (dead || opening.has(chatId) || links.threadOf(chatId) !== undefined) return;
+    const chat = host.chat(chatId);
+    if (!chat || chat.task) return;
+    const rows = host.rows(chatId);
+    if (rows.some((r) => r.seq < seq && starts(r))) return;
+    const folder = sameFolder(chat.cwd);
+    const channel = links.channels().find(([, c]) => sameFolder(c.cwd) === folder)?.[0];
+    if (channel === undefined) return;
+    opening.add(chatId);
+    try {
+      while (checks.has(channel)) await checks.get(channel);
+      if (dead || !passed.has(channel) || links.threadOf(chatId) !== undefined) return;
+      // the app's own name for a chat: its title, else its first message
+      const first = rows.find((r) => r.type === 'message' && starts(r))?.data as { text?: unknown } | undefined;
+      const said = typeof first?.text === 'string' ? first.text.trim().split('\n')[0]! : '';
+      const thread = await makeThread(channel, threadName(chat.title) || clip(host.redact(said), 80).trim() || 'New chat');
+      if (thread) bind(thread, chatId, channel);
+    } finally { opening.delete(chatId); }
+  }
+  /** A user's message, or (a scheduled playbook has none) the chat starting to work. */
+  const starts = (row: LogRow) => {
+    const d = row.data as { role?: unknown; status?: unknown } | null | undefined;
+    return (row.type === 'message' && d?.role === 'user') || (row.type === 'status' && d?.status === 'running');
+  };
+  // a turn of the event loop later: a chat Discord made is bound by then
+  const appRow = (row: LogRow) => { if (starts(row)) setImmediate(() => void offer(row.sessionId, row.seq).catch(() => undefined)); };
+
+  /** A thread renamed in Discord renames its chat. An update that keeps the name (an archive) does not. */
+  function renamed(thread: string, raw: unknown) {
+    const b = links.bindingOf(thread);
+    if (!b || typeof raw !== 'string' || !passed.has(b.channel)) return;
+    const name = threadName(raw);
+    const was = b.name;
+    if (!name || was === name) return;
+    links.setName(thread, name);
+    if (!saveLinks() || was === undefined || b.gone) return;
+    const chat = host.chat(b.chat);
+    if (chat && threadName(chat.title) !== name) void host.act(b.chat, 'settings', { title: name }).catch(() => undefined);
   }
 
   // ---- D3: the gateway ----
@@ -338,15 +498,16 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     if (dead) return;
     if (user?.bot !== true || user.id !== cfg.bot) return die(NOT_BOT);   // before any REST call, and no dispatch is looked at
     blockedThreads.clear();
-    reconnect.clear();
-    for (const [t] of links.threads()) reconnect.add(t);
     healthy();
     for (const [channel] of links.channels()) {
       // after the check: the status line and the open cards of each of its threads
       void checkPrivate(channel).then((r) => { if (r.ok && !dead) for (const [t] of threadsIn(channel)) out?.bound(t); }).catch(() => undefined);
     }
+    // ahead of anything that arrives from now on, in each thread's own turn
+    for (const [t, b] of links.threads()) chain(t, () => catchUp(t, b.channel));
     go(); // nothing is held in the gateway: interactions never wait, messages wait for their channel's check
-    void registerCommands(ctx, host.commands()).catch(() => undefined);
+    register();
+    pollTimer ??= setInterval(poll, o.pollMs ?? POLL_MS);
   };
   const onDispatch = (t: string, d: any) => {
     if (dead || !d || typeof d !== 'object') return;
@@ -356,7 +517,18 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       case 'GUILD_CREATE':
         if (d.id !== cfg.guild) return;
         for (const r of d.roles ?? []) roles.set(r.id, String(r.name));
-        for (const th of d.threads ?? []) { parents.set(th.id, th.parent_id ?? ''); names.set(th.id, String(th.name ?? '')); }
+        for (const th of d.threads ?? []) {
+          parents.set(th.id, th.parent_id ?? '');
+          names.set(th.id, String(th.name ?? ''));
+          // a binding with no name yet learns it, so that the next rename is seen
+          const b = links.bindingOf(th.id);
+          if (b && b.name === undefined && threadName(String(th.name ?? ''))) { links.setName(th.id, threadName(String(th.name))); saveLinks(); }
+        }
+        return;
+      case 'THREAD_UPDATE':
+        if (d.guild_id !== cfg.guild || typeof d.id !== 'string') return;
+        if (typeof d.name === 'string') names.set(d.id, d.name);
+        renamed(d.id, d.name);
         return;
       case 'THREAD_CREATE':
         if (d.guild_id !== cfg.guild || typeof d.id !== 'string') return;
@@ -430,7 +602,6 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       edit: (to, message, body) => (shutFor(to) ? no() : s.edit(to, message, body)),
       upload: (to, name, bytes, content) => (shutFor(to) ? no() : s.upload(to, name, bytes, content)),
       typing: (to) => { if (!shutFor(to)) s.typing(to); },
-      rename: (to, name) => (shutFor(to) ? no() : s.rename(to, name)),
     };
   }
 
@@ -457,7 +628,9 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       raw = createSender({ token, api: o.api, fetch: o.fetch, after: o.wait, redact: host.redact, onDrop, onFatal: die, onForbidden });
       sender = guard(raw);
       out = makeOutbound({ host, sender, links, save: () => void saveLinks(), blocked: shutFor });
-      offRows = host.onRow(out.onRow);
+      const offOut = host.onRow(out.onRow);
+      const offApp = host.onRow(appRow);
+      offRows = () => { offOut(); offApp(); };
       ctx = {
         host, sender, cfg, links,
         appId: () => appId,
@@ -477,6 +650,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
           links.link(channel, cwd);
           if (!saveLinks()) return false;
           if (!failed.size) healthy();
+          registerSoon();
           return true;
         },
         fromDiscord: (chat, seqs) => out?.fromDiscord(chat, seqs),
@@ -491,7 +665,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       await shut();
     },
     changed() {
-      if (!dead && appId) void registerCommands(ctx, host.commands()).catch(() => undefined);
+      if (!dead && appId) registerSoon();
     },
   };
 }

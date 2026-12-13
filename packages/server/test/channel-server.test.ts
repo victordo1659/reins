@@ -146,6 +146,16 @@ describe('the chats, projects and open', () => {
     ]);
   });
 
+  it('a parallel run\'s task session is marked, so a channel can leave it out', async () => {
+    const w = await boot();
+    const plain = await w.session();
+    const task = await w.session();
+    w.store.createParallel({ id: 'abcabcabcabc', title: 'run', tasks: [{ name: 't', sessionId: task }] });
+    expect(w.host().chat(task)!.task).toBe(true);
+    expect(w.host().chat(plain)).not.toHaveProperty('task');
+    expect(w.host().chats().filter((c) => c.task).map((c) => c.id)).toEqual([task]);
+  });
+
   it('open refuses a folder that is not a project; in a project it makes a chat with no auto-approve', async () => {
     const w = await boot();
     expect(w.host().open(w.cwd, 'Thread')).toEqual({ error: PICK });

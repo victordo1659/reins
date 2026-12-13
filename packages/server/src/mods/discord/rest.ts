@@ -45,7 +45,7 @@ export type ChannelInfo = { status: number; code?: number; type?: number; guild_
 export type Sender = ReturnType<typeof createSender>;
 
 type Body = Record<string, unknown>;
-/** `quiet`: a nicety (typing, a rename). One try, and a failure says nothing: no drop note, no blocked channel. */
+/** `quiet`: a nicety (typing). One try, and a failure says nothing: no drop note, no blocked channel. */
 type Item = { channel: string; method: 'POST' | 'PATCH'; path: string; body: Body | FormData | undefined; quiet?: boolean; done: (r: Result) => void };
 type Outcome = { kind: 'ok' | 'temp' | 'bad' | 'forbidden' | 'fatal' | 'stopped'; status: number; code?: number; message: string; body?: any };
 
@@ -113,7 +113,7 @@ export function createSender(o: SenderOpts) {
       const { status, code } = out;
       if (status >= 200 && status < 300) {
         const reset = num(res!.headers.get('x-ratelimit-reset-after'));
-        // a nicety's own empty bucket (renames: minutes) holds nothing else back
+        // a nicety's own empty bucket holds nothing else back
         if (!single && res!.headers.get('x-ratelimit-remaining') === '0' && reset !== undefined) gate = after(Math.min(reset * 1000, RETRY_AFTER_CAP_MS));
         return { kind: 'ok', ...out };
       }
@@ -230,7 +230,6 @@ export function createSender(o: SenderOpts) {
       const path = `/channels/${channel}/typing`;
       if (!queue.some((it) => it.path === path)) void enqueue(channel, 'POST', path, undefined, true);
     },
-    rename: (thread: string, name: string) => enqueue(thread, 'PATCH', `/channels/${thread}`, quiet({ name: name.slice(0, 100) }), true),
     /** A public thread. `type: 11` always: Discord's default without a message is a private one. */
     thread: (channel: string, name: string) => newThread(`/channels/${channel}/threads`, { name: name.slice(0, 100), type: 11 }),
     threadFrom: (channel: string, message: string, name: string) => newThread(`/channels/${channel}/messages/${message}/threads`, { name: name.slice(0, 100) }),
@@ -238,6 +237,16 @@ export function createSender(o: SenderOpts) {
     /** Replaces the guild's whole command set. */
     async putCommands(app: string, guild: string, list: unknown[]): Promise<Result> {
       return result(await call('PUT', `/applications/${app}/guilds/${guild}/commands`, list));
+    },
+    /** Up to 50 messages newer than `after`; undefined: Discord did not give them. */
+    async messages(channel: string, after: string): Promise<any[] | undefined> {
+      const r = await call('GET', `/channels/${channel}/messages?after=${after}&limit=50`);
+      return r.kind === 'ok' && Array.isArray(r.body) ? r.body : undefined;
+    },
+    /** A member's server nickname, if they have one and Discord says. */
+    async nickname(guild: string, user: string): Promise<string | undefined> {
+      const r = await call('GET', `/guilds/${guild}/members/${user}`);
+      return r.kind === 'ok' && typeof r.body?.nick === 'string' ? r.body.nick : undefined;
     },
     /** GET /channels/{id}. `status` is 0 when Discord was not reached. */
     async getChannel(id: string): Promise<ChannelInfo> {

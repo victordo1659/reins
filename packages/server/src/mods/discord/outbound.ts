@@ -1,5 +1,5 @@
 // What the chats say back in their threads (W39 D7 to D10, D13): the mirror, the live message, cards, the status line, files,
-// the typing indicator, the thread's name, the history of a newly bound thread and what was missed while the bridge was off.
+// the typing indicator, the history of a newly bound thread and what was missed while the bridge was off.
 // Every input is redacted before it is cut, and every body again as it goes out.
 import type { LogRow } from '../../store.js';
 import type { ChannelHost } from '../types.js';
@@ -9,8 +9,6 @@ import { isFail, type Result, type Sender } from './rest.js';
 
 const EDIT_MS = 1500;
 const STATUS_MS = 10_000;
-const RENAME_MS = 10_000;
-const RENAME_RETRY_MS = 60_000;
 const TYPING_MS = 8000;
 const MAX_UPLOAD = 20 * 1024 * 1024; // Discord's per-file limit (w39-discord-facts.md)
 const MAX_CATCH_UP = 30;
@@ -33,7 +31,6 @@ type Thread = {
   replaying: boolean;
   statusAt: number; statusSent: string; statusTimer?: () => void; writing: boolean; again: boolean;
   typing?: () => void;
-  name: string; renameAt: number; renameTimer?: () => void;
 };
 
 export interface OutboundOpts {
@@ -177,7 +174,7 @@ export function makeOutbound(o: OutboundOpts) {
     if (t.again) { t.again = false; status(t); }
   }
 
-  // ---- typing and the thread's name ----
+  // ---- typing ----
   function typing(t: Thread, on: boolean): void {
     if (!on) { t.typing?.(); t.typing = undefined; return; }
     if (t.typing) return;
@@ -189,21 +186,6 @@ export function makeOutbound(o: OutboundOpts) {
     };
     beat();
   }
-  function renameSoon(t: Thread, wait: number): void {
-    t.renameTimer ??= later(wait, () => {
-      t.renameTimer = undefined;
-      if (!bindingFor(t)) return;
-      t.renameAt = now();
-      void sender.rename(t.id, t.name).then((r) => { if (isFail(r) && r.status === 429 && !stopped) renameSoon(t, RENAME_RETRY_MS); });
-    });
-  }
-  function rename(t: Thread, title: unknown): void {
-    const name = clip(R(title).trim(), 100);
-    if (!name) return;
-    t.name = name; // the last one wins
-    renameSoon(t, t.renameAt + RENAME_MS - now());
-  }
-
   // ---- one row (D7) ----
   /** What a row says about the turn, whether or not it is shown. */
   function note(t: Thread, row: LogRow): void {
@@ -257,8 +239,7 @@ export function makeOutbound(o: OutboundOpts) {
       case 'goal':
         void post(t, goalLine(R(d.text)));
         return status(t);
-      case 'settings':
-        if (d.title !== undefined) rename(t, d.title);
+      case 'settings': // a new title shows in the status line; the thread keeps its name
         return status(t);
       case 'question':
         return ask(t, str(d.id));
@@ -317,7 +298,7 @@ export function makeOutbound(o: OutboundOpts) {
     t.replaying = true; // one status line, after the rows
     for (const row of rows) {
       if (row.seq >= from) handle(t, row);
-      else { note(t, row); if (row.type === 'settings' && data(row).title !== undefined) rename(t, data(row).title); }
+      else note(t, row);
     }
     t.replaying = false;
     flush(t);
@@ -334,7 +315,7 @@ export function makeOutbound(o: OutboundOpts) {
     const t: Thread = {
       id, chat: b.chat, stream: newStream(), cardQueued: false, engineText: false, lastNote: '', behind: false, replaying: false,
       cards: old && old.chat === b.chat ? old.cards : new Map(),
-      statusAt: -Infinity, statusSent: '', writing: false, again: false, name: '', renameAt: -Infinity,
+      statusAt: -Infinity, statusSent: '', writing: false, again: false,
     };
     threads.set(id, t);
     const fresh = b.seq === undefined;

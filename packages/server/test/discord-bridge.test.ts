@@ -27,6 +27,8 @@ const OTHER = '400000000000000005';
 const ROLE = '600000000000000006';
 const TOKEN = 'tok.BOTTOKEN0123456789abcdefXYZ';
 const CWD = 'E:\\proj';
+/** A message in the linked channel that mentions the bot. */
+const AT = { channel_id: CHANNEL, mentions: [{ id: BOT }] };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const PRIVATE = { type: 0, guild_id: GUILD, permission_overwrites: [{ id: GUILD, type: 0, deny: '1024' }, { id: ROLE, type: 0, allow: '1024' }, { id: USER, type: 1, allow: '1024' }] };
 const PUBLIC = { type: 0, guild_id: GUILD, permission_overwrites: [] };
@@ -115,7 +117,7 @@ async function setup(o: Setup = {}) {
   fd.channel(CHANNEL, o.channel ?? PRIVATE);
   fd.channel(THREAD, { type: 11, guild_id: GUILD, parent_id: CHANNEL });
   stops.push(() => fd.stop());
-  const ch: Channel = makeDiscord(host, { gateway: fd.gatewayUrl, api: fd.apiUrl, cdn: `http://127.0.0.1:${fd.port}`, wait: async () => {}, rand: () => 0, ...o.over });
+  const ch: Channel = makeDiscord(host, { debounceMs: 10, gateway: fd.gatewayUrl, api: fd.apiUrl, cdn: `http://127.0.0.1:${fd.port}`, wait: async () => {}, rand: () => 0, ...o.over });
   stops.push(() => ch.stop());
   const read = (f: string) => { try { return JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8')); } catch { return undefined; } };
   const t = {
@@ -126,7 +128,7 @@ async function setup(o: Setup = {}) {
     posts: (to?: string) => fd.requestsFor('POST', /\/messages$/).filter((r) => !to || r.path === `/channels/${to}/messages`).map((r) => r.body.content as string).filter((c) => !c.includes('| Auto-approve: ')), // status lines are outbound's own tests
     texts: () => h.acts.map((a) => a.body.text as string),
     send: (content: string, over: Record<string, unknown> = {}) => {
-      const m = { id: mid(), channel_id: THREAD, guild_id: GUILD, type: 0, content, author: { id: USER }, attachments: [], ...over };
+      const m = { id: mid(), channel_id: THREAD, guild_id: GUILD, type: 0, content, author: { id: USER, username: 'ann' }, attachments: [], ...over };
       fd.dispatch('MESSAGE_CREATE', m);
       return m;
     },
@@ -138,7 +140,7 @@ async function setup(o: Setup = {}) {
     waitPost: (text: string) => until(() => t.posts().includes(text), 8000),
     waitStatus: (why: string) => until(() => t.status()?.why === why, 8000),
     /** After ignored events: an allowed message that must be the only new one to reach a chat. */
-    sentinel: async () => { const k = h.acts.length; t.send('SENT'); await t.acts(k + 1); await sleep(50); expect(t.texts().slice(k)).toEqual(['SENT']); },
+    sentinel: async () => { const k = h.acts.length; t.send('SENT'); await t.acts(k + 1); await sleep(50); expect(t.texts().slice(k)).toEqual(['[ann] SENT']); },
     /** READY seen and the linked channel checked. */
     live: async () => {
       await until(() => spies.registers.length > 0, 8000);
@@ -190,6 +192,9 @@ describe('start (D2, D3, D11)', () => {
     const ctx = spies.registers[0] as InteractionCtx;
     expect(ctx.appId()).toBe('900000000000000001');
     w.ch.changed!();
+    w.ch.changed!(); // debounced
+    await until(() => spies.registers.length === 2, 8000);
+    await sleep(50);
     expect(spies.registers).toHaveLength(2);
   });
 });
@@ -204,13 +209,13 @@ describe('threads are chats (D4, D6)', () => {
     w.send('three', { channel_id: '320000000000000001' });
     await w.acts(3);
     expect(w.h.opens).toEqual([[CWD, 'Fix the bug']]);
-    expect(w.h.acts.map((a) => [a.id, a.action, a.body.text])).toEqual([['c1', 'message', 'one'], ['c1', 'message', 'two'], ['c1', 'message', 'three']]);
+    expect(w.h.acts.map((a) => [a.id, a.action, a.body.text])).toEqual([['c1', 'message', '[ann] one'], ['c1', 'message', '[ann] two'], ['c1', 'message', '[ann] three']]);
     expect(w.links().threads['320000000000000001']!.chat).toBe('c1');
   });
 
   it('a message in the linked channel makes a thread from it and runs there', async () => {
     const w = await live();
-    const m = w.send('Look at this\nplease', { channel_id: CHANNEL });
+    const m = w.send(`<@${BOT}> Look at this\nplease`, AT);
     await w.acts(1);
     const made = w.fd.requestsFor('POST', /\/threads$/);
     expect(made.map((r) => [r.path, r.body.name])).toEqual([[`/channels/${CHANNEL}/messages/${m.id}/threads`, 'Look at this']]);
@@ -231,7 +236,7 @@ describe('threads are chats (D4, D6)', () => {
     w.send('a pin', { type: 6 });
     await w.sentinel();
     expect(w.h.opens).toEqual([]);
-    expect(w.posts()).toEqual([W.notice]);
+    expect(w.posts()).toEqual([]);
     expect(w.fd.requestsFor('POST', /\/threads$/)).toEqual([]);
   });
 
@@ -248,7 +253,7 @@ describe('threads are chats (D4, D6)', () => {
     w.send('a again', { id: late });
     await w.acts(2);
     await w.sentinel();
-    expect(w.texts()).toEqual(['b', 'a', 'SENT']);
+    expect(w.texts()).toEqual(['[ann] b', '[ann] a', '[ann] SENT']);
     expect(written).toBe(true);
   });
 
@@ -294,7 +299,7 @@ describe('the privacy check and channel events (D3, D4, D13)', () => {
     await until(() => spies.handle.length === 1, 400);
     expect(w.h.acts).toEqual([]);
     await w.acts(2);
-    expect(w.texts()).toEqual(['held one', 'held two']);
+    expect(w.texts()).toEqual(['[ann] held one', '[ann] held two']);
   });
 
   it('a public channel drops the held messages, posts nothing and says so; no more than 20 are held', async () => {
@@ -363,12 +368,14 @@ describe('the privacy check and channel events (D3, D4, D13)', () => {
     const w = await live({ links: bound() });
     w.h.chats.add('c9');
     w.fd.route('POST', `/channels/${THREAD}/messages`, { status: 403, code: 50001 });
-    w.send('first');                       // the reconnect notice meets the 403
+    w.h.actResult = { ok: false, status: 409, error: 'busy' };
+    w.send('first');                       // the refusal's words meet the 403
     await until(() => w.h.notes.length === 1, 8000);
     expect(w.h.notes).toEqual([['c9', W.refused]]);
     w.send('second');
     await sleep(150);
-    expect(w.texts()).toEqual(['first']);
+    expect(w.texts()).toEqual(['[ann] first']);
+    w.h.actResult = undefined;
     w.thread('320000000000000006', 'other');
     w.send('other thread', { channel_id: '320000000000000006' });
     await w.acts(2);
@@ -376,6 +383,7 @@ describe('the privacy check and channel events (D3, D4, D13)', () => {
     const u = await live({ links: bound() });
     u.h.chats.add('c9');
     u.fd.route('POST', `/channels/${THREAD}/messages`, { status: 404, code: 10003 });
+    u.h.actResult = { ok: false, status: 409, error: 'busy' };
     u.send('first');
     await until(() => !u.links().threads[THREAD], 8000);
   });
@@ -389,7 +397,7 @@ describe('attachments (D6 rule 9)', () => {
     w.send('', { attachments: [w.fd.attachment('a.png', Buffer.from('aaa')), w.fd.attachment('b.txt', Buffer.from('bbbb'))] });
     await w.acts(1);
     expect(w.h.files).toEqual([{ name: 'a.png', size: 3 }, { name: 'b.txt', size: 4 }]);
-    expect(w.h.acts[0]!.body).toEqual({ text: '', media: [{ sha: 'sha1', name: 'a.png' }, { sha: 'sha2', name: 'b.txt' }] });
+    expect(w.h.acts[0]!.body).toEqual({ text: '[ann]', media: [{ sha: 'sha1', name: 'a.png' }, { sha: 'sha2', name: 'b.txt' }] });
   });
 
   it('another host is refused, and the message is not sent', async () => {
@@ -408,7 +416,7 @@ describe('attachments (D6 rule 9)', () => {
     for (const url of ['http://cdn.discordapp.com/x', 'https://evil.example/x', 'https://cdn.discordapp.com:8443/x', 'https://u@cdn.discordapp.com/x']) w.send('no', { attachments: [{ filename: 'n', url }] });
     w.send('yes', { attachments: [{ filename: 'y', url: 'https://media.discordapp.net/x' }] });
     await w.acts(1);
-    expect(w.texts()).toEqual(['yes']);
+    expect(w.texts()).toEqual(['[ann] yes']);
     expect(asked.filter((u) => u.includes('discordapp.'))).toEqual(['https://media.discordapp.net/x']);
   });
 
@@ -435,35 +443,23 @@ describe('attachments (D6 rule 9)', () => {
 });
 
 describe('restarts and the token', () => {
-  it('a bound thread gets the reconnect notice once after a fresh READY, none after RESUMED', async () => {
-    const w = await live({ links: bound() });
-    w.h.chats.add('c9');
-    w.send('one');
-    w.send('two');
-    await w.acts(2);
-    await w.waitPost(W.notice);
-    await sleep(100);
-    expect(w.posts(THREAD)).toEqual([W.notice]);
-    w.fd.op7();
-    await w.fd.waitFrame(6);
-    await sleep(100);
-    w.send('three');
-    await w.acts(3);
-    expect(w.posts(THREAD)).toEqual([W.notice]);
-    w.fd.op9(false);
-    await w.fd.waitFrame(2, 2, 8000);
-    await until(() => spies.registers.length === 2, 8000);
-    w.send('four');
-    await w.acts(4);
-    await until(() => w.posts(THREAD).length === 2, 8000);
-    expect(w.posts(THREAD)).toEqual([W.notice, W.notice]);
+  it('the reconnect notice is posted only when Discord does not give what was missed', async () => {
+    const a = await live({ links: bound() });
+    a.h.chats.add('c9');
+    a.send('one');
+    await a.acts(1);
+    expect(a.posts(THREAD)).toEqual([]);
+    a.fd.route('GET', `/channels/${THREAD}/messages`, { status: 403, code: 50001 });
+    a.fd.op9(false);
+    await a.waitPost(W.notice);
+    expect(a.posts(THREAD)).toEqual([W.notice]);
   });
 
   it('the token is in no file, REST body or status; words are redacted', async () => {
     const w = await live({ links: bound() });
     w.h.chats.add('c9');
     w.h.actResult = { ok: false, status: 400, error: `bad ${TOKEN}` };
-    w.send(`my token is ${TOKEN}`, { channel_id: CHANNEL });
+    w.send(`<@${BOT}> my token is ${TOKEN}`, AT);
     await w.waitPost('bad [hidden]');
     for (const f of fs.readdirSync(w.folder)) expect(fs.readFileSync(path.join(w.folder, f), 'utf8')).not.toContain(TOKEN);
     for (const r of w.fd.requests) expect(r.raw + r.path).not.toContain(TOKEN);
