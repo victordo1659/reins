@@ -203,9 +203,15 @@ export const shellEnvFrom = (mods: Mods, env: NodeJS.ProcessEnv, holdsSecret: (t
   const clean = childEnv(env, knownKeyEnvNames(mods));
   // One check over all values first: each check reads the keys and stats the login files, and git alone starts several children a turn
   // (one check per variable froze the server for seconds). Only when something is found is each value checked on its own.
-  const values = Object.values(clean).filter((v): v is string => v !== undefined);
-  if (!holdsSecret(values.join('\n\u0000\n'))) return clean;
-  for (const [k, v] of Object.entries(clean)) if (v !== undefined && holdsSecret(v)) delete clean[k];
+  // Halves the ones that hold a key until each is found: a few checks, not one per variable, when one does.
+  const drop = (keys: string[]): void => {
+    if (!keys.length || !holdsSecret(keys.map((k) => clean[k]).join('\n\u0000\n'))) return;
+    if (keys.length === 1) { delete clean[keys[0]!]; return; }
+    const half = keys.length >> 1;
+    drop(keys.slice(0, half));
+    drop(keys.slice(half));
+  };
+  drop(Object.keys(clean).filter((k) => clean[k] !== undefined));
   return clean;
 };
 
