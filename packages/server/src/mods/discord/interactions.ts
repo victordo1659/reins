@@ -272,7 +272,9 @@ export async function handleTypedCommand(ctx: InteractionCtx, place: Place, user
       }
     }
     const matches = find(value);
-    if (value && matches.length === 1) value = matches[0]!.value;
+    // an exact name wins over longer matches ("high" also finds "Extra high")
+    const exact = matches.filter((c) => [c.label, c.value].some((x) => x.toLowerCase() === value.toLowerCase()));
+    if (value && (matches.length === 1 || exact.length === 1)) value = (matches.length === 1 ? matches[0] : exact[0])!.value;
     else {
       const notice = value && !matches.length ? `No match for \`${value}\`.\n` : '';
       return postPicker(ctx, place, user, name, option, notice ? find('') : matches, text, notice, !value);

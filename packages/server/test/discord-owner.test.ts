@@ -86,7 +86,7 @@ async function setup(o: Setup = {}) {
       { name: 'model', line: 'Switch models', category: 'Chat', arg: 'model', argRequired: true },
     ],
     items: () => items,
-    suggest: (_id, arg, typed) => arg === 'model' ? ['p:haiku', 'p:sonnet', 'q:sonnet'].filter((m) => m.includes(typed.toLowerCase())).map((m) => ({ label: m, value: m })) : [],
+    suggest: (_id, arg, typed) => arg === 'model' ? ['p:haiku', 'p:sonnet', 'p:sonnet-big', 'q:sonnet'].filter((m) => m.includes(typed.toLowerCase())).map((m) => ({ label: m, value: m })) : [],
     questions: () => [],
     putMedia: async () => ({ error: 'no' }),
     readMedia: async () => Buffer.alloc(0),
@@ -342,7 +342,7 @@ describe('T12 typed commands and pickers', () => {
   it('posts autocomplete options, refuses other users and values, and updates the card once', async () => {
     const w = await setup({ bound: true });
     const auto = await callback(w, input(w, 4, { name: 'model', options: [{ name: 'model', value: '', focused: true }] }));
-    expect(auto.body.data.choices.map((c: { value: string }) => c.value)).toEqual(['p:haiku', 'p:sonnet', 'q:sonnet']);
+    expect(auto.body.data.choices.map((c: { value: string }) => c.value)).toEqual(['p:haiku', 'p:sonnet', 'p:sonnet-big', 'q:sonnet']);
     w.send('/model');
     const first = await picker(w);
     // two providers: the provider first, then the same card becomes that provider's models
@@ -353,7 +353,7 @@ describe('T12 typed commands and pickers', () => {
     const card = { body: step.body.data } as RestRequest;
     const menu = select(card);
     expect(menu.placeholder).toBe('Pick a p model');
-    expect(menu.options.map((o: { value: string }) => o.value)).toEqual(['p:haiku', 'p:sonnet']);
+    expect(menu.options.map((o: { value: string }) => o.value)).toEqual(['p:haiku', 'p:sonnet', 'p:sonnet-big']);
     expect(cancel(card)).toMatchObject({ type: 2, label: 'Cancel' });
     expect(w.texts()).toEqual([]);
     const wrong = await callback(w, press(w, menu.custom_id, 'p:haiku', USER2));
@@ -410,13 +410,17 @@ describe('T12 typed commands and pickers', () => {
     w.send('/model HAIKU');
     await w.acted(1);
     expect(w.texts()).toEqual(['/model p:haiku']);
+    // an exact name wins over a longer one that contains it
+    w.send('/model P:SONNET');
+    await w.acted(2);
+    expect(w.texts()).toEqual(['/model p:haiku', '/model p:sonnet']);
     w.send('/model sonnet');
     const ambiguous = await picker(w);
-    expect(select(ambiguous).options.map((o: { value: string }) => o.value)).toEqual(['p:sonnet', 'q:sonnet']);
+    expect(select(ambiguous).options.map((o: { value: string }) => o.value)).toEqual(['p:sonnet', 'p:sonnet-big', 'q:sonnet']);
     w.send('/model missing');
     const missing = await post(w, (r) => r.body.content.startsWith('No match for `missing`.'));
-    expect(select(missing).options).toHaveLength(3);
-    expect(w.texts()).toHaveLength(1);
+    expect(select(missing).options).toHaveLength(4);
+    expect(w.texts()).toHaveLength(2);
   });
 
   it('links a private channel that is not linked yet with a typed /project and its picker, and stays quiet in a public one', async () => {
