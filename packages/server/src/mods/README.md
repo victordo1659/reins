@@ -685,7 +685,7 @@ The bundled `discord` channel mod links a private Discord text channel to a Rein
 ### Set up the bot
 
 1. Create a new bot application for Reins in the Discord Developer Portal and enable the **Message Content Intent** (`MESSAGE_CONTENT`). Never use Hermes' bot or run the same token in two programs.
-2. Invite the bot to your server with the `bot` and `applications.commands` scopes. Give it **View Channel**, **Send Messages**, **Send Messages in Threads**, **Create Public Threads**, **Attach Files**, and **Read Message History** (for catch-up and agent reads). Grant **Add Reactions** if agents should be able to start new reactions. The bridge needs no Administrator, Manage Threads, Manage Messages, or Create Private Threads permission.
+2. Invite the bot to your server with the `bot` and `applications.commands` scopes and the **Administrator** permission (tick everything; the bot needs nothing special). The smallest set that works is View Channel, Send Messages, Send Messages in Threads, Create Public Threads, Attach Files, Read Message History and Add Reactions.
 3. Make a private text channel. Deny **View Channel** to `@everyone` in that channel's permissions, then allow it for the bot's role and the roles or members who should see the chat. Threads inherit the channel's visibility. Anyone who can view the channel can read its public threads, including server admins. The Reins user list below controls who can send messages to Reins, run commands, and answer cards.
 4. Write `<Reins home>/discord/config.json`:
 
