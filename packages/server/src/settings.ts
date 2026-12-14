@@ -102,7 +102,7 @@ export const SETTINGS = {
   'memory.alwaysTokens': { default: 1000, valid: Number.isInteger },
   'memory.turnTokens': { default: 2000, valid: Number.isInteger },
   'memory.recallItems': { default: 5, valid: Number.isInteger },
-  'memory.timeoutMs': { default: 3000, valid: Number.isInteger },   // Knowl recall takes 0.5 to 2 s on Windows even when empty
+  'memory.timeoutMs': { default: 10_000, valid: Number.isInteger },   // Knowl recall takes 0.5 to 2 s on Windows even when empty
   'memory.idleMinutes': { default: 30, valid: Number.isInteger },
   'memory.maxProjects': { default: 4, valid: Number.isInteger },
   'memory.storeRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },

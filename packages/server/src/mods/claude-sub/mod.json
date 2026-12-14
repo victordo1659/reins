@@ -41,7 +41,7 @@
   "dropOldThinking": true,
   "systemFirst": "You are Claude Code, Anthropic's official CLI for Claude.",
   "instructions": ["AGENTS.md", "CLAUDE.md"],
-  "body": { "cache_control": { "type": "ephemeral" }, "thinking": { "type": "adaptive" } },
+  "body": { "cache_control": { "type": "ephemeral" }, "thinking": { "type": "adaptive", "display": "summarized" } },
   "defaultModel": "claude-sonnet-5-5",
   "small": "claude-haiku-5-5",
   "nativeSearch": { "tool": { "type": "web_search_20250305", "name": "web_search", "max_uses": 3 }, "usdPerCall": 0 },

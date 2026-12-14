@@ -174,7 +174,7 @@ describe('turns', () => {
     a.fake.slow.set('start', 3000);
     const late = vi.fn();
     const p = a.mem.beforeTurn(turn({ late }));
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(await p).toContain('cold note');
     expect(late).not.toHaveBeenCalled();
     vi.useRealTimers();
@@ -224,7 +224,7 @@ describe('turns', () => {
     expect(late).not.toHaveBeenCalled();
     a.fake.hang.add('recall');
     const p = a.mem.beforeTurn(turn({ late, fresh: false, text: 'again' }));
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(await p).toBe('again');
     expect(late).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
@@ -235,7 +235,7 @@ describe('turns', () => {
     const a = make();
     a.fake.hang.add('recall');
     let p = a.mem.beforeTurn(turn());
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(await p).toBe(TEXT);
     expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory was slow to answer, so this reply went without it.' })]);
 
