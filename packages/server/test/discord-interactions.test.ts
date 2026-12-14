@@ -88,6 +88,7 @@ beforeEach(async () => {
     saveCommandsSha: (s) => { sha = s; return true; },
     linkedCwd: (c) => links.cwdOf(c),
     boundChat: (t) => links.bindingOf(t)?.chat,
+    typedAllowed: (c, parent) => links.cwdOf(parent ?? c) !== undefined,
     parentOf: async (t) => (t === THREAD || t === FREE ? CHANNEL : undefined),
     checkPrivate: async () => priv,
     makeThread: async (c, name) => { threads.push([c, name]); return `30000000000000000${threads.length}`; },
@@ -219,7 +220,7 @@ describe('commands', () => {
     await run(THREAD, 'new');
     expect(threads).toEqual([[CHANNEL, 'New chat'], [CHANNEL, 'New chat']]);
     await run(THREAD, 'help');
-    expect(said()).toBe('Type / to see every command.');
+    expect(said()).toContain('/help');
     await run(THREAD, 'mods');
     expect(said()).toBe('Open Add-ons in the Reins app.');
     expect(acts).toEqual([]);

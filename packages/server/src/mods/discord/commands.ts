@@ -91,3 +91,9 @@ export function commandText(name: string, value?: string): string {
   const v = value?.trim();
   return v ? `/${name} ${v}` : `/${name}`;
 }
+
+/** A leading slash word. A second slash in the word belongs to an ordinary message, such as a path. */
+export function typedCommand(content: string): { name: string; args: string } | undefined {
+  const match = /^\/([^\s/]+)(?=\s|$)/u.exec(content);
+  return match ? { name: match[1]!, args: content.slice(match[0].length).trim() } : undefined;
+}

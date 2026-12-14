@@ -6,9 +6,9 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import type { LogRow } from '../../store.js';
 import type { Channel, ChannelHost } from '../types.js';
-import { commandsFor } from './commands.js';
+import { commandsFor, typedCommand } from './commands.js';
 import { connectGateway, type GatewayOpts, type GatewaySocket, type GatewayState, type GatewayUser } from './gateway.js';
-import { handleInteraction, registerCommands, type InteractionCtx } from './interactions.js';
+import { handleInteraction, handleTypedCommand, registerCommands, type InteractionCtx } from './interactions.js';
 import { KEEP_DONE, legacyConfig, Links, loadState, saveState, type State } from './links.js';
 import { makeOutbound } from './outbound.js';
 import { clip } from './render.js';
@@ -27,8 +27,6 @@ const PAGE = 50;            // Discord's page of messages, and the most one offl
 const MAX_PAGES = 10;
 const DEBOUNCE_MS = 5000;
 const POLL_MS = 30_000;
-/** A `/name` message: a command the server reads, so no name is put in front of it. */
-const COMMAND = /^\/[^\s/]+(\s|$)/;
 
 const ID = /^\d{17,20}$/;
 const SNOWFLAKE = /^\d{1,20}$/;
@@ -323,16 +321,24 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   const unmention = (text: string) => text.replace(new RegExp(`<@(?:!?${cfg.bot}${botRole ? `|&${botRole}` : ''})>[ \\t]*`, 'g'), '').trim();
   const usable = (m: any) => m.author?.bot !== true && !m.webhook_id && (m.type === 0 || m.type === 19) && cfg.users.includes(m.author?.id);
 
-  async function take(m: any, text: string) {
+  async function take(m: any, text: string, typed: ReturnType<typeof typedCommand>) {
     if (dead) return;
     const at: string = m.channel_id;
     const channel = links.cwdOf(at) !== undefined ? at : links.bindingOf(at)?.channel ?? await parentOf(at);
     if (!channel || links.cwdOf(channel) === undefined) return;                                    // 4
+    if (typed && !ctx.typedAllowed(at, channel)) return;
     while (checks.has(channel)) await checks.get(channel); // a newer check can start while one is waited for
     const cwd = links.cwdOf(channel);
     if (dead || cwd === undefined || !passed.has(channel) || blockedThreads.has(at)) return;
     if (taken(m.id)) return;                                                                       // 5
     if (!mark([m.id])) return;                                                                     // 6
+    if (typed) {
+      if (links.bindingOf(at)) {
+        links.setLast(at, m.id);
+        if (!saveLinks()) return;
+      }
+      return handleTypedCommand(ctx, { channel: at, parent: channel }, m.author.id, typed);
+    }
     let thread = at;
     if (at === channel) {
       const name = clip(host.redact(text.split('\n')[0]!.trim()), 80).trim() || 'Chat';
@@ -367,7 +373,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       if ('why' in r) return post(thread, `Reins could not take the file ${clip(name, 100)}: ${r.why}`);
       media.push(r);
     }
-    await say(thread, chat, COMMAND.test(text) ? text : signed(who(m.author, m.member?.nick), text), media); // 12
+    await say(thread, chat, signed(who(m.author, m.member?.nick), text), media); // 12
   }
 
   async function say(thread: string, chat: string, text: string, media: Array<{ sha: string; name: string }>) {
@@ -400,6 +406,11 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     const lines: string[] = [];
     const media: Array<{ sha: string; name: string }> = [];
     for (const m of said) {
+      const typed = typedCommand(String(m.content ?? ''));
+      if (typed) {
+        await handleTypedCommand(ctx, { channel: thread, parent: channel }, m.author.id, typed);
+        continue;
+      }
       let text = unmention(String(m.content ?? ''));
       for (const a of Array.isArray(m.attachments) ? m.attachments : []) {
         const name = typeof a?.filename === 'string' && a.filename ? a.filename : 'file';
@@ -438,20 +449,22 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     const at: string = m.channel_id;
     const linked = links.cwdOf(at) !== undefined;
     const content = String(m.content ?? '');
+    const typed = typedCommand(content);
     // in a project channel only a mention of the bot starts a chat; in a thread none is needed
     const mentionsRole = botRole !== undefined && Array.isArray(m.mention_roles) && m.mention_roles.includes(botRole);
-    if (linked && !mentionsRole && !(Array.isArray(m.mentions) && m.mentions.some((u: any) => u?.id === cfg.bot)) && !new RegExp(`^\\s*<@!?${cfg.bot}>`).test(content)) return;
+    if (linked && !typed && !mentionsRole && !(Array.isArray(m.mentions) && m.mentions.some((u: any) => u?.id === cfg.bot)) && !new RegExp(`^\\s*<@!?${cfg.bot}>`).test(content)) return;
     const text = unmention(content);
     if (!text && !(Array.isArray(m.attachments) && m.attachments.length)) return;                  // 11
     if (typeof m.member?.nick === 'string') nicks.set(m.author.id, m.member.nick);
     const wait = linked ? at : links.bindingOf(at)?.channel ?? parents.get(at);
     if (wait && checks.has(wait)) {
+      if (typed) return;
       const n = held.get(wait) ?? 0;
       if (n >= MAX_HELD) return;
       held.set(wait, n + 1);
     }
     // A message in the linked channel itself becomes a thread with the message's id: what is said there next waits for it.
-    chain(linked ? m.id : at, () => take(m, text));
+    chain(linked && !typed ? m.id : at, () => take(m, text, typed));
   }
 
   // ---- what the app does, shown in Discord ----
@@ -700,6 +713,10 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
         boundChat: (thread) => {
           const b = links.bindingOf(thread);
           return b && !b.gone && passed.has(b.channel) && !blockedThreads.has(thread) ? b.chat : undefined;
+        },
+        typedAllowed: (channel, parent) => {
+          const home = links.cwdOf(channel) !== undefined ? channel : links.bindingOf(channel)?.channel ?? parents.get(channel) ?? parent;
+          return !dead && !!home && cleared(home) && !blockedThreads.has(channel);
         },
         parentOf,
         checkPrivate,

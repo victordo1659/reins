@@ -276,9 +276,9 @@ export function createSender(o: SenderOpts) {
     },
 
     /** The first answer to an interaction. A message in it (types 4 and 7) gets no embeds. */
-    callback(id: string, token: string, body: { type: number; data?: Body }): Promise<Result> {
+    callback(id: string, token: string, body: { type: number; data?: Body }, elapsed = 0): Promise<Result> {
       for (const [k, at] of arrived) if (now() - at > TOKEN_LIFE_MS) arrived.delete(k);
-      arrived.set(token, now());
+      arrived.set(token, now() - elapsed);
       const data = body.data ?? {};
       return direct('POST', `/interactions/${id}/${token}/callback`, { type: body.type, data: body.type === 4 || body.type === 7 ? msg(data) : quiet(data) }, token);
     },
