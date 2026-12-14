@@ -309,7 +309,8 @@ export function makeOutbound(o: OutboundOpts) {
     else replay(t, rows);
     links.setSeq(id, last);
     o.save();
-    void announceModel(t);
+    // once, when the thread is first bound: a restart (seq saved) does not post it again
+    if (fresh) void announceModel(t);
     openCards(t);
     typing(t, host.chat(t.chat)?.status === 'running');
     return t.lastPost;

@@ -14,6 +14,8 @@ export function clip(s: string, n: number): string {
   return s.slice(0, last >= 0xd800 && last <= 0xdbff ? n - 1 : n);
 }
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** Plain text shown as is: a `_` or `*` in a command must not start italics that run into the next block. */
+export const plainMd = (s: string) => s.replace(/[\\*_~`|>]/g, '\\$&');
 
 /** The live message of a turn: what was appended so far, as message-sized parts. */
 /** The opening line of a code block left open at the end of `s` ("```ts"), else undefined. */
@@ -53,7 +55,7 @@ export class Live {
   }
   text(s: string): void { this.push(tables(s)); }
   /** `-# ` is Discord's small grey line: tools and notes stay quiet next to the reply. */
-  tool(line: string): void { this.push(`-# 🔧 ${clip(flat(line), 300)}`); }
+  tool(line: string): void { this.push(`-# 🔧 ${plainMd(clip(flat(line), 300))}`); }
   say(s: string): void { this.push(tables(s)); }
   note(s: string): void { this.push(`-# Note: ${flat(s)}`); }
 
@@ -137,7 +139,7 @@ export function card(question: Record<string, unknown>, chatId: string): Card | 
   if (only) return only;
   const tool = question.kind === 'tool';
   const line = String((tool && question.plain) || question.prompt || '');
-  const content = `${tool ? 'Approval needed' : 'Reins asks'}: ${clip(line, 1200)}${detailBlock(question)}`;
+  const content = `${tool ? 'Approval needed' : 'Reins asks'}: ${tool ? plainMd(clip(line, 1200)) : clip(line, 1200)}${detailBlock(question)}`;
   const buttons: Button[] = [];
   actionsOf(question.kind).forEach((a, i) => {
     const custom_id = `q:${chatId}:${String(question.id)}:${i}`;
