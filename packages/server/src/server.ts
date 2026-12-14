@@ -2114,7 +2114,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (!s) return [];
     const { cwd, engine } = s.info();
     let all: Array<{ label: string; value: string }> = [];
-    if (arg === 'model') all = groups().flatMap((g) => g.models.map((m) => ({ label: `${g.id}:${m.id}`, value: `${g.id}:${m.id}` })));
+    if (arg === 'model') all = groups().flatMap((g) => g.models.map((m) => ({ label: `${m.label || m.id} (${g.label || g.id})`, value: `${g.id}:${m.id}` })));
     else if (arg === 'effort') all = (providers.find((p) => p.id === engine)?.efforts ?? []).map((e) => ({ label: e.label, value: e.id }));
     else if (commandList().some((c) => c.playbook === true && c.arg === arg)) all = ((workflows(cwd).body as { workflows?: Array<{ path: string; name: string }> }).workflows ?? []).map((w) => ({ label: w.name, value: w.path }));
     const t = typed.toLowerCase();

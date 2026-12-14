@@ -100,8 +100,8 @@ describe('suggest', () => {
     const id = await w.session();
     const gp = w.host().suggest(id, 'model', `${FAKE_PROVIDER}:GP`);
     expect(gp).toHaveLength(25);
-    expect(gp[0]).toEqual({ label: `${FAKE_PROVIDER}:gp-0`, value: `${FAKE_PROVIDER}:gp-0` });
-    expect(w.host().suggest(id, 'model', 'gp-29')).toEqual([{ label: `${FAKE_PROVIDER}:gp-29`, value: `${FAKE_PROVIDER}:gp-29` }]);
+    expect(gp[0]).toEqual({ label: 'gp-0 (Fake)', value: `${FAKE_PROVIDER}:gp-0` });
+    expect(w.host().suggest(id, 'model', 'gp-29')).toEqual([{ label: 'gp-29 (Fake)', value: `${FAKE_PROVIDER}:gp-29` }]);
     expect(w.host().suggest(id, 'effort', '')).toEqual([{ label: 'Low', value: 'low' }, { label: 'High', value: 'high' }]);
     expect(w.host().suggest(id, 'effort', 'hi')).toEqual([{ label: 'High', value: 'high' }]);
     expect(w.host().suggest(id, 'task', '')).toEqual([]);
