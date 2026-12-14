@@ -122,9 +122,9 @@ describe('reins_memory through a chat', () => {
     await (await w.chat()).say('save');
     const r = await w.api('GET', `/api/memory/files?cwd=${encodeURIComponent(w.cwd)}`);
     expect(r.status).toBe(200);
-    expect(r.json.user).toMatchObject({ path: userPath(w.dir), budget: 500 });
+    expect(r.json.user).toMatchObject({ path: userPath(w.dir), budget: 2000 });
     expect(r.json.user.tokens).toBeGreaterThan(0);
-    expect(r.json.project).toMatchObject({ path: projectPath(w.cwd), budget: 1000 });
+    expect(r.json.project).toMatchObject({ path: projectPath(w.cwd), budget: 3000 });
     expect(r.json.hardCap).toBe(false);
   });
 });

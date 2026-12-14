@@ -16,6 +16,34 @@ export function clip(s: string, n: number): string {
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /** The live message of a turn: what was appended so far, as message-sized parts. */
+/** The opening line of a code block left open at the end of `s` ("```ts"), else undefined. */
+function fenceOpen(s: string): string | undefined {
+  let open: string | undefined;
+  for (const line of s.split('\n')) if (/^\s*```/.test(line)) open = open === undefined ? line.trim() : undefined;
+  return open;
+}
+
+const cells = (row: string) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+
+/** Discord shows no markdown tables: each one becomes a bold header line and one bullet per row (code blocks untouched). */
+export function tables(s: string): string {
+  const lines = s.split('\n');
+  const out: string[] = [];
+  let code = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^\s*```/.test(line)) code = !code;
+    if (!code && /^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] ?? '')) {
+      out.push(`**${cells(line).join(' · ')}**`);
+      i++;
+      while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1]!)) out.push(`- ${cells(lines[++i]!).join(' · ')}`);
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 export class Live {
   private buf = '';
 
@@ -23,10 +51,11 @@ export class Live {
     const clean = line.replace(/\r\n/g, '\n').replace(/^\s*\n|\s+$/g, '');
     if (clean) this.buf += this.buf ? `\n${clean}` : clean;
   }
-  text(s: string): void { this.push(s); }
-  tool(line: string): void { this.push(`- ${clip(flat(line), 300)}`); }
-  say(s: string): void { this.push(s); }
-  note(s: string): void { this.push(`Note: ${s}`); }
+  text(s: string): void { this.push(tables(s)); }
+  /** `-# ` is Discord's small grey line: tools and notes stay quiet next to the reply. */
+  tool(line: string): void { this.push(`-# 🔧 ${clip(flat(line), 300)}`); }
+  say(s: string): void { this.push(tables(s)); }
+  note(s: string): void { this.push(`-# Note: ${flat(s)}`); }
 
   /**
    * Every part so far, not only the new ones: cut at line ends, each at most 1,900. Appending changes only the last part and adds parts,
@@ -44,6 +73,9 @@ export class Live {
         part = nl > 0 ? rest.slice(0, nl) : clip(rest, max);
         rest = rest.slice(nl > 0 ? nl + 1 : part.length);
       } else rest = '';
+      // a cut inside a code block: close it here and open it again in the next part
+      const open = fenceOpen(part);
+      if (open !== undefined && rest) { part += '\n```'; rest = `${open}\n${rest}`; }
       if (part.trim()) parts.push(part);
     }
     if (rest.trim()) parts[parts.length - 1] += `\n${REST}`;

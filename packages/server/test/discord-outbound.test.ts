@@ -177,7 +177,7 @@ describe('the mirror (D7)', () => {
     w.log('c1', 'engine', eng('text', { text: 'second' }));
     w.log('c1', 'status', { status: 'idle' });
     await w.run(500);
-    expect(w.read()).toEqual(['first\n- Run the tests\nsecond']);
+    expect(w.read()).toEqual(['first\n-# 🔧 Run the tests\nsecond']);
     expect(w.edits()).toHaveLength(1);
     expect(w.fd.requests.map((r) => r.raw).join()).not.toMatch(/SECRET THOUGHT|RAW OUTPUT/);
   });
@@ -215,7 +215,7 @@ describe('the mirror (D7)', () => {
     w.log('c1', 'note', { text: 'A reply could not be sent to Discord (400). It is in this chat.' });
     w.log('c1', 'note', { text: 'Model set to m2.' });
     await w.run();
-    expect(w.read()).toEqual(['Note: Model set to m2.']);
+    expect(w.read()).toEqual(['-# Note: Model set to m2.']);
   });
 });
 
@@ -430,7 +430,7 @@ describe('catching up after being offline', () => {
     await w.run(20_000);
     again.out.bound(T1);
     await w.run(20_000);
-    expect(w.read()).toEqual(['App: seen', 'App: while off', 'reply while off', 'Note: before the thread is checked']);
+    expect(w.read()).toEqual(['App: seen', 'App: while off', 'reply while off', '-# Note: before the thread is checked']);
   });
 
   it('over 30 rows: one line for the earlier ones, then the last 30', async () => {

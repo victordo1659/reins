@@ -487,7 +487,7 @@ export function createMemory(o: {
       } catch (e) {
         if (e instanceof Aborted || t.signal.aborted) return t.text;
         if (e instanceof Late) t.late?.();
-        emit(e instanceof Late ? { skipped: starting ? 'Memory is starting.' : 'Memory was still starting, so this reply went without it.' } : { error: why(e, c.timeoutMs) });
+        emit(e instanceof Late ? { skipped: starting ? 'Memory is starting.' : 'Memory was slow to answer, so this reply went without it.' } : { error: why(e, c.timeoutMs) });
         return t.text;
       }
     },

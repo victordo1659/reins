@@ -13,7 +13,7 @@ const field = (k: string) => k.slice('memory.'.length) as keyof ReturnType<typeo
 
 describe('readMemory', () => {
   it('an empty store reads as the defaults', () => {
-    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 1000, turnTokens: 2000, recallItems: 5, timeoutMs: 1500, idleMinutes: 30, maxProjects: 4, storeRuns: true, userTokens: 2000, projectTokens: 3000, hardCap: false, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, storeChats: true, askFolder: false });
+    expect(readMemory(fake())).toEqual({ on: true, scope: 'project', alwaysTokens: 1000, turnTokens: 2000, recallItems: 5, timeoutMs: 3000, idleMinutes: 30, maxProjects: 4, storeRuns: true, userTokens: 2000, projectTokens: 3000, hardCap: false, curator: true, staleDays: 14, hideDays: 30, notUseful: 2, tidyHours: 24, storeChats: true, askFolder: false });
   });
 
   it('readMemory reads storeChats and askFolder with their defaults', () => {

@@ -201,7 +201,7 @@ describe('turns', () => {
     a.fake.slow.set('start', 5000);
     const late = vi.fn();
     const p = a.mem.beforeTurn(turn({ late, fresh: false }));
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(3000);
     expect(await p).toBe(TEXT);
     expect(late).toHaveBeenCalledTimes(1);
     expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory is starting.' })]);
@@ -219,7 +219,7 @@ describe('turns', () => {
     expect(late).not.toHaveBeenCalled();
     a.fake.hang.add('recall');
     const p = a.mem.beforeTurn(turn({ late, fresh: false, text: 'again' }));
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(3000);
     expect(await p).toBe('again');
     expect(late).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
@@ -230,15 +230,15 @@ describe('turns', () => {
     const a = make();
     a.fake.hang.add('recall');
     let p = a.mem.beforeTurn(turn());
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(3000);
     expect(await p).toBe(TEXT);
-    expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory was still starting, so this reply went without it.' })]);
+    expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory was slow to answer, so this reply went without it.' })]);
 
     logged.length = 0;
     const b = make();
     b.fake.hang.add('start');
     p = b.mem.beforeTurn(turn({ fresh: false }));
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(3000);
     // no cold allowance after the first message: a hung start is gone at the usual deadline
     expect(await p).toBe(TEXT);
     expect(memRows()).toEqual([expect.objectContaining({ skipped: 'Memory is starting.' })]);

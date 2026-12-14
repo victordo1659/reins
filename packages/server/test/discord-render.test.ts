@@ -1,6 +1,6 @@
 // What the Discord bot says (W39 spec D7 to D9, D14). Pure: no Discord, no server.
 import { describe, expect, it } from 'vitest';
-import {
+import { tables,
   answered, answerOf, appLine, appOnly, card, failedLine, goalLine, labelOf, Live, parseCustomId, modelLine, steerLine, wakeLine,
 } from '../src/mods/discord/render.js';
 
@@ -25,7 +25,19 @@ describe('Live', () => {
     live.say('Said.');
     live.note('A note.');
     live.text('');
-    expect(live.take()).toEqual(['Looking.\n- Read a.txt and more\nDone.\nSaid.\nNote: A note.']);
+    expect(live.take()).toEqual(['Looking.\n-# 🔧 Read a.txt and more\nDone.\nSaid.\n-# Note: A note.']);
+  });
+
+  it('turns a table into a list and keeps a code block whole across parts', () => {
+    expect(tables('Hi\n| A | B |\n|---|:--|\n| 1 | 2 |\n| 3 | 4 |\nBye')).toBe('Hi\n**A · B**\n- 1 · 2\n- 3 · 4\nBye');
+    expect(tables('```\n| A | B |\n|---|---|\n```')).toBe('```\n| A | B |\n|---|---|\n```');
+    const live = new Live();
+    live.text(['```ts', ...Array.from({ length: 40 }, (_, i) => `const x${i} = ${'1'.repeat(80)};`), '```'].join('\n'));
+    const parts = live.take();
+    expect(parts.length).toBe(2);
+    expect(parts[0]!.endsWith('\n```')).toBe(true);
+    expect(parts[1]!.startsWith('```ts\n')).toBe(true);
+    expect(parts.every((p) => p.length <= 2000)).toBe(true);
   });
 
   it('cuts at a line end, never over 1,900, and keeps earlier parts as they were', () => {
