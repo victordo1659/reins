@@ -51,18 +51,11 @@ export class Live {
   }
 }
 
-const STATUS: Record<ChannelChat['status'], string> = { idle: 'Idle', running: 'Working', waiting: 'Waiting for an answer', closed: 'Closed' };
-
-export function statusLine(chat: ChannelChat, autoApprove: boolean): string {
-  return clip([
-    flat(chat.title),
-    `${chat.provider}:${chat.model}`,
-    `Reasoning: ${chat.effortLabel || chat.effort || 'default'}`,
-    `Goal: ${clip(flat(chat.goal), 60) || 'none'}`,
-    STATUS[chat.status],
-    `Spent: $${chat.spentUsd.toFixed(2)}${chat.spentUnknown ? '+' : ''}`,
-    `Auto-approve: ${autoApprove ? 'on' : 'off'} (all chats)`,
-  ].join(' | '), MAX);
+export function modelLine(chat: Pick<ChannelChat, 'provider' | 'model' | 'effortLabel' | 'effort'>): string {
+  const prefix = `${chat.provider}:`;
+  const name = flat(chat.model.startsWith(prefix) ? chat.model.slice(prefix.length) : chat.model);
+  const effort = flat(chat.effortLabel || chat.effort || '');
+  return `Model: ${name}${effort ? ` · Reasoning: ${effort}` : ''}`;
 }
 
 const actionsOf = (kind: unknown): readonly QuestionAction[] => QUESTIONS.find((c) => c.kind === kind)?.actions ?? [];

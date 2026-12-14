@@ -125,7 +125,7 @@ async function setup(o: Setup = {}) {
     status: () => read('status.json') as { state: string; why: string } | undefined,
     state: () => read('state.json') as { v: number; done: string[] } | undefined,
     links: () => read('links.json') as { channels: Record<string, unknown>; threads: Record<string, { chat: string; gone?: true }> },
-    posts: (to?: string) => fd.requestsFor('POST', /\/messages$/).filter((r) => !to || r.path === `/channels/${to}/messages`).map((r) => r.body.content as string).filter((c) => !c.includes('| Auto-approve: ')), // status lines are outbound's own tests
+    posts: (to?: string) => fd.requestsFor('POST', /\/messages$/).filter((r) => !to || r.path === `/channels/${to}/messages`).map((r) => r.body.content as string).filter((c) => !c.startsWith('Model: ')), // model lines are outbound's own tests
     texts: () => h.acts.map((a) => a.body.text as string),
     send: (content: string, over: Record<string, unknown> = {}) => {
       const m = { id: mid(), channel_id: THREAD, guild_id: GUILD, type: 0, content, author: { id: USER, username: 'ann' }, attachments: [], ...over };

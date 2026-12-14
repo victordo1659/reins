@@ -44,7 +44,7 @@ const shell = (command: string, background = false) => ({
 
 type AppSession = { id: string; cwd: string; model?: string; title?: string };
 type AppState = { sessions: AppSession[]; autoApprove: boolean };
-type Bindings = Record<string, { chat: string; name?: string; status?: string }>;
+type Bindings = Record<string, { chat: string; name?: string }>;
 
 async function boot(turns: Parameters<typeof bootLoop>[0] = [], { legacy = false, efforts = false } = {}) {
   const fd = await startFakeDiscord({ user: { id: BOT } });
@@ -181,17 +181,17 @@ describe('the Discord bridge in the real server', () => {
     expect(w.posts().map((r) => r.body.content)).not.toContain('App: [Alice] hello from Discord');
   });
 
-  it('changes the model from Discord and edits the thread status after an app effort change', async () => {
+  it('posts model and effort changes from Discord and the app', async () => {
     const w = await boot([{ text: 'READY' }], { efforts: true });
     await w.project();
     const { id } = await w.startThread();
     await w.settled(id, 1);
-    const status = await w.waitContent(THREAD, /\| Reasoning: /, 'POST');
-    expect(status.body.content).not.toContain('Reasoning: High');
+    await w.waitContent(THREAD, /^Model: fake-model(?:$| )/, 'POST');
     expect((await w.command(THREAD, 'model', 'model', `${FAKE_PROVIDER}:m2`)).body.content).toBe('Done.');
     expect((await w.state()).sessions.find((s) => s.id === id)).toMatchObject({ model: 'm2' });
+    await w.waitContent(THREAD, /^Model: m2(?:$| )/, 'POST');
     expect((await w.post(id, 'settings', { effort: 'high' })).status).toBe(200);
-    await w.waitContent(THREAD, /\| fake:m2 \| Reasoning: High \|/, 'PATCH');
+    await w.waitContent(THREAD, 'Model: m2 · Reasoning: High', 'POST');
   });
 
   it('refuses /resume and bound commands while a linked channel privacy check is in flight', async () => {
@@ -231,18 +231,18 @@ describe('the Discord bridge in the real server', () => {
     }
   });
 
-  it('updates a bound thread when the app flips global auto-approve in an unbound chat', async () => {
+  it('leaves the bound thread alone when the app flips global auto-approve in an unbound chat', async () => {
     const w = await boot();
     const bound = await w.project();
     const resumed = await w.command(CHANNEL, 'resume', 'chat', bound);
     expect(resumed.body.content).toBe('Done.');
     const thread = Object.entries(w.bindings()).find(([, b]) => b.chat === bound)![0];
-    await w.waitContent(thread, /\| Idle \| .*Auto-approve: off \(all chats\)$/, 'POST');
+    await w.waitContent(thread, /^Model: /, 'POST');
     const unbound = await w.session({ title: 'Unbound chat' });
     expect(Object.values(w.bindings()).map((b) => b.chat)).not.toContain(unbound);
     expect((await w.post(unbound, 'settings', { autoApprove: true })).status).toBe(200);
     expect((await w.state()).autoApprove).toBe(true);
-    await w.waitContent(thread, /Auto-approve: on \(all chats\)$/, 'PATCH');
+    expect(w.posts(thread).map((r) => r.body.content)).toEqual(['Model: fake-model']);
   });
 
   it('finishes a turn approved in Discord, and reports an app-first answer on a stale press', async () => {
@@ -391,7 +391,6 @@ describe('the Discord bridge in the real server', () => {
     await w.settled(id, 1);
 
     expect((await w.post(id, 'settings', { title: 'App rename' })).status).toBe(200);
-    await w.waitContent(thread, /^App rename \|/, 'PATCH');
     expect(w.fd.requests.some((r) => r.method === 'PATCH' && r.path === `/channels/${thread}`)).toBe(false);
     expect(w.bindings()[thread]!.name).toBe('App starting title');
 

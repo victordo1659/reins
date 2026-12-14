@@ -1,9 +1,8 @@
 // What the Discord bot says (W39 spec D7 to D9, D14). Pure: no Discord, no server.
 import { describe, expect, it } from 'vitest';
 import {
-  answered, answerOf, appLine, appOnly, card, failedLine, goalLine, labelOf, Live, parseCustomId, statusLine, steerLine, wakeLine,
+  answered, answerOf, appLine, appOnly, card, failedLine, goalLine, labelOf, Live, parseCustomId, modelLine, steerLine, wakeLine,
 } from '../src/mods/discord/render.js';
-import type { ChannelChat } from '../src/mods/types.js';
 
 const CHAT = 'aaaaaaaaaaaa';
 const Q = 'bbbbbbbbbbbb';
@@ -66,22 +65,15 @@ describe('Live', () => {
   });
 });
 
-describe('statusLine', () => {
-  const chat: ChannelChat = { id: CHAT, cwd: 'E:\\p', title: 'Fix the bug', status: 'idle', updatedAt: 0, provider: 'anthropic', model: 'm1', goal: '', spentUsd: 0, spentUnknown: false };
-
-  it('says the words for each status', () => {
-    expect(statusLine(chat, false)).toBe('Fix the bug | anthropic:m1 | Reasoning: default | Goal: none | Idle | Spent: $0.00 | Auto-approve: off (all chats)');
-    for (const [status, word] of [['running', 'Working'], ['waiting', 'Waiting for an answer'], ['closed', 'Closed']] as const) {
-      expect(statusLine({ ...chat, status }, true)).toContain(`| ${word} | Spent: $0.00 | Auto-approve: on (all chats)`);
-    }
+describe('modelLine', () => {
+  it('strips the provider prefix and omits an unset effort', () => {
+    expect(modelLine({ provider: 'anthropic', model: 'anthropic:m1' })).toBe('Model: m1');
+    expect(modelLine({ provider: 'local', model: 'm1:latest' })).toBe('Model: m1:latest');
   });
 
-  it('shows the effort, the goal cut to 60 and unknown spend', () => {
-    const line = statusLine({ ...chat, effort: 'hi', effortLabel: 'High', goal: `ship\n${'g'.repeat(100)}`, spentUsd: 1.234, spentUnknown: true }, false);
-    expect(line).toContain('Reasoning: High');
-    expect(line).toContain(`Goal: ship ${'g'.repeat(55)} |`);
-    expect(line).toContain('Spent: $1.23+');
-    expect(statusLine({ ...chat, effort: 'hi' }, false)).toContain('Reasoning: hi');
+  it('uses the effort label when available and the effort ID otherwise', () => {
+    expect(modelLine({ provider: 'local', model: 'm1', effort: 'hi', effortLabel: 'High' })).toBe('Model: m1 · Reasoning: High');
+    expect(modelLine({ provider: 'local', model: 'm1', effort: 'hi' })).toBe('Model: m1 · Reasoning: hi');
   });
 });
 

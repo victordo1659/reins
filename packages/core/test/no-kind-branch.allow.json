@@ -601,6 +601,9 @@
       "packages/server/src/mods/openai-chat/index.ts": [
         "const base: Obj = { model: req.model, messages: toMessages(req, p) };"
       ],
+      "packages/server/src/mods/discord/render.ts": [
+        "export function modelLine(chat: Pick<ChannelChat, 'provider' | 'model' | 'effortLabel' | 'effort'>): string {"
+      ],
       "packages/server/src/mods/types.ts": [
         "model?: string;",
         "checkModel?(job: { provider?: string; model?: string; effort?: string }, needPrice: boolean): string | undefined;",

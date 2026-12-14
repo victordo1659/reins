@@ -117,7 +117,7 @@ async function setup(o: Setup = {}) {
     threads: made_,
     texts: () => acts.filter((a) => a.action === 'message').map((a) => a.body.text as string),
     send: (content: string, over: Record<string, unknown> = {}) => { const m = said(content, over); fd.dispatch('MESSAGE_CREATE', m); return m; },
-    links: () => JSON.parse(fs.readFileSync(path.join(folder, 'links.json'), 'utf8')) as { threads: Record<string, { chat: string; name?: string; last?: string }> },
+    links: () => JSON.parse(fs.readFileSync(path.join(folder, 'links.json'), 'utf8')) as { channels: Record<string, { cwd: string }>; threads: Record<string, { chat: string; name?: string; last?: string }> },
     acted: (k: number) => until(() => acts.length >= k, 8000),
   };
 }

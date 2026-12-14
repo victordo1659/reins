@@ -30,19 +30,31 @@ describe('links.json', () => {
     expect(fs.existsSync(folder)).toBe(false);
     a.link(C1, 'E:\\proj');
     expect(a.bind(T1, 'aaaaaaaaaaaa', C1)).toBe(true);
-    a.setStatusMessage(T1, '300000000000000001');
     a.setGone(T1);
     a.save();
     expect(read('links.json')).toEqual({
       v: 1,
       channels: { [C1]: { cwd: 'E:\\proj' } },
-      threads: { [T1]: { chat: 'aaaaaaaaaaaa', channel: C1, status: '300000000000000001', gone: true } },
+      threads: { [T1]: { chat: 'aaaaaaaaaaaa', channel: C1, gone: true } },
     });
     expect(fs.readdirSync(folder)).toEqual(['links.json']); // no temp file left
     const b = Links.load(folder);
     expect(b.cwdOf(C1)).toBe('E:\\proj');
-    expect(b.bindingOf(T1)).toEqual({ chat: 'aaaaaaaaaaaa', channel: C1, status: '300000000000000001', gone: true });
+    expect(b.bindingOf(T1)).toEqual({ chat: 'aaaaaaaaaaaa', channel: C1, gone: true });
     expect(b.threadOf('aaaaaaaaaaaa')).toBe(T1);
+  });
+
+  it.each(['300000000000000001', null])('ignores legacy status %s when loading and saving', (status) => {
+    put('links.json', JSON.stringify({
+      v: 1,
+      channels: { [C1]: { cwd: 'E:/proj' } },
+      threads: { [T1]: { chat: 'aaaaaaaaaaaa', channel: C1, status } },
+    }));
+    const links = Links.load(folder);
+    const binding = { chat: 'aaaaaaaaaaaa', channel: C1 };
+    expect(links.bindingOf(T1)).toEqual(binding);
+    links.save();
+    expect(read('links.json').threads[T1]).toEqual(binding);
   });
 
   it('keeps one chat in at most one thread', () => {
@@ -58,10 +70,9 @@ describe('links.json', () => {
     const l = Links.load(folder);
     l.link(C1, 'E:\\proj');
     l.bind(T1, 'aaaaaaaaaaaa', C1);
-    l.setStatusMessage(T1, '300000000000000001');
     expect(l.bind(T1, 'bbbbbbbbbbbb', C1)).toBe(false);
     expect(l.bind(T1, 'aaaaaaaaaaaa', C1)).toBe(true); // the same pair again changes nothing
-    expect(l.bindingOf(T1)).toEqual({ chat: 'aaaaaaaaaaaa', channel: C1, status: '300000000000000001' });
+    expect(l.bindingOf(T1)).toEqual({ chat: 'aaaaaaaaaaaa', channel: C1 });
   });
 
   it('unbind frees the chat; unlink drops the channel and its threads only', () => {

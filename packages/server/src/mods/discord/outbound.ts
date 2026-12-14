@@ -1,14 +1,13 @@
-// What the chats say back in their threads (W39 D7 to D10, D13): the mirror, the live message, cards, the status line, files,
+// What the chats say back in their threads (W39 D7 to D10, D13): the mirror, the live message, cards, the model line, files,
 // the typing indicator, the history of a newly bound thread and what was missed while the bridge was off.
 // Every input is redacted before it is cut, and every body again as it goes out.
 import type { LogRow } from '../../store.js';
 import type { ChannelHost } from '../types.js';
 import type { Links } from './links.js';
-import { answered, appLine, card, clip, failedLine, goalLine, labelOf, Live, statusLine, steerLine, wakeLine } from './render.js';
+import { answered, appLine, card, clip, failedLine, goalLine, labelOf, Live, modelLine, steerLine, wakeLine } from './render.js';
 import { isFail, MAX_UPLOAD, type Result, type Sender } from './rest.js';
 
 const EDIT_MS = 1500;
-const STATUS_MS = 10_000;
 const TYPING_MS = 8000;
 const MAX_CATCH_UP = 30;
 const MAX_HISTORY_PAIRS = 10;
@@ -27,8 +26,8 @@ type Thread = {
   cards: Map<string, Card>;
   /** Rows were not mirrored (posts are shut here): the next `bound` reads them from the log. */
   behind: boolean;
-  replaying: boolean;
-  statusAt: number; statusSent: string; statusTimer?: () => void; writing: boolean; again: boolean;
+  modelSent?: string;
+  lastPost?: Promise<Result>;
   typing?: () => void;
 };
 
@@ -72,13 +71,18 @@ export function makeOutbound(o: OutboundOpts) {
   const mine = (row: LogRow) => ours.has(`${row.sessionId}:${row.seq}`);
   const bindingFor = (t: Thread) => { const b = links.bindingOf(t.id); return b && b.chat === t.chat && !b.gone ? b : undefined; };
 
+  function send(t: Thread, body: Parameters<Sender['post']>[1]): Promise<Result> {
+    t.lastPost = sender.post(t.id, body);
+    return t.lastPost;
+  }
+
   // ---- the live message ----
   const newStream = (): Stream => ({ live: new Live(), sent: [], last: -Infinity });
   /** Posts the parts not yet posted. A post is not an edit, so it never waits. */
   function flush(t: Thread, s: Stream = t.stream): boolean {
     const parts = s.live.take();
     const from = s.sent.length;
-    for (const text of parts.slice(from)) s.sent.push({ text, msg: sender.post(t.id, { content: host.redact(text) }) });
+    for (const text of parts.slice(from)) s.sent.push({ text, msg: send(t, { content: host.redact(text) }) });
     return parts.length > from;
   }
   function tick(t: Thread, s: Stream): void {
@@ -93,7 +97,7 @@ export function makeOutbound(o: OutboundOpts) {
         if (isFail(r) || stopped) return;
         const e = await sender.edit(t.id, r.id, { content: host.redact(part.text) });
         // deleted in Discord: the rest goes in a new message
-        if (isFail(e) && e.code === 10008) part.msg = sender.post(t.id, { content: host.redact(part.text) });
+        if (isFail(e) && e.code === 10008) part.msg = send(t, { content: host.redact(part.text) });
       });
     });
     if (did) s.last = now();
@@ -105,7 +109,7 @@ export function makeOutbound(o: OutboundOpts) {
   const endStream = (t: Thread) => { flush(t); t.stream = newStream(); }; // its timer still makes the last edit
 
   /** A message of its own, after everything the live message has so far. */
-  const post = (t: Thread, text: string): Promise<Result> => { flush(t); return sender.post(t.id, { content: fit(text) }); };
+  const post = (t: Thread, text: string): Promise<Result> => { flush(t); return send(t, { content: fit(text) }); };
 
   function files(t: Thread, media: unknown): void {
     for (const m of Array.isArray(media) ? media : []) {
@@ -129,7 +133,7 @@ export function makeOutbound(o: OutboundOpts) {
     const made = card(question, t.chat);
     const content = fit(typeof made === 'string' ? made : made.content);
     flush(t);
-    const msg = sender.post(t.id, { content, ...(typeof made === 'string' ? {} : { components: made.components }) });
+    const msg = send(t, { content, ...(typeof made === 'string' ? {} : { components: made.components }) });
     t.cards.set(id, { kind: str(question.kind), content, msg });
   }
   function settle(t: Thread, row: LogRow): void {
@@ -144,33 +148,17 @@ export function makeOutbound(o: OutboundOpts) {
     void c.msg.then((r) => { if (!isFail(r) && !stopped) void sender.edit(t.id, r.id, { content, components: [] }); });
   }
 
-  // ---- the status line ----
-  function status(t: Thread): void {
-    if (t.replaying || t.statusTimer) return;
-    const wait = t.statusAt + STATUS_MS - now();
-    if (wait <= 0) void paint(t);
-    else t.statusTimer = later(wait, () => { t.statusTimer = undefined; void paint(t); });
-  }
-  /** A status line that cannot be made costs only itself. */
-  const paint = (t: Thread) => write(t).catch(() => { t.writing = false; });
-  async function write(t: Thread): Promise<void> {
-    if (t.writing) { t.again = true; return; }
-    const b = bindingFor(t);
-    const chat = b && host.chat(t.chat);
-    if (!b || !chat || o.blocked?.(t.id)) return;
-    const line = fit(statusLine({ ...chat, title: R(chat.title), goal: R(chat.goal) }, host.autoApprove()));
-    if (line === t.statusSent) return;
-    t.statusSent = line;
-    t.statusAt = now();
-    t.writing = true;
-    let r: Result | undefined = b.status ? await sender.edit(t.id, b.status, { content: line }) : undefined;
-    if (!r || (isFail(r) && r.code === 10008)) {
-      r = await sender.post(t.id, { content: line });
-      if (!isFail(r) && bindingFor(t)) { links.setStatusMessage(t.id, r.id); o.save(); }
-    }
-    if (isFail(r) && r.code !== 50083) t.statusSent = ''; // an archived thread is skipped with no retry
-    t.writing = false;
-    if (t.again) { t.again = false; status(t); }
+  function announceModel(t: Thread): Promise<Result> | undefined {
+    if (!bindingFor(t) || o.blocked?.(t.id)) return;
+    const chat = host.chat(t.chat);
+    if (!chat?.model) return;
+    const line = fit(modelLine(chat));
+    if (line === t.modelSent) return;
+    t.modelSent = line;
+    return post(t, line).then((result) => {
+      if (isFail(result) && t.modelSent === line) t.modelSent = undefined;
+      return result;
+    });
   }
 
   // ---- typing ----
@@ -237,9 +225,7 @@ export function makeOutbound(o: OutboundOpts) {
         return;
       case 'goal':
         void post(t, goalLine(R(d.text)));
-        return status(t);
-      case 'settings': // a new title shows in the status line; the thread keeps its name
-        return status(t);
+        return;
       case 'question':
         return ask(t, str(d.id));
       case 'answer':
@@ -248,7 +234,7 @@ export function makeOutbound(o: OutboundOpts) {
       case 'status':
         typing(t, d.status === 'running');
         if (d.status === 'idle' || d.status === 'closed') endStream(t);
-        return status(t);
+        return;
     }
   }
 
@@ -277,7 +263,7 @@ export function makeOutbound(o: OutboundOpts) {
       if (out.length && out.length + messages.length > MAX_HISTORY_MESSAGES) break;
       out.unshift(...messages.slice(0, MAX_HISTORY_MESSAGES));
     }
-    for (const content of out) void sender.post(t.id, { content: fit(content) });
+    for (const content of out) void send(t, { content: fit(content) });
   }
 
   const shows = (row: LogRow) => {
@@ -294,12 +280,10 @@ export function makeOutbound(o: OutboundOpts) {
     const shown = rows.filter(shows);
     const from = shown.length > MAX_CATCH_UP ? shown[shown.length - MAX_CATCH_UP]!.seq : 0;
     if (from) void post(t, EARLIER);
-    t.replaying = true; // one status line, after the rows
     for (const row of rows) {
       if (row.seq >= from) handle(t, row);
       else note(t, row);
     }
-    t.replaying = false;
     flush(t);
   }
 
@@ -312,9 +296,9 @@ export function makeOutbound(o: OutboundOpts) {
     const old = threads.get(id);
     if (old && old.chat === b.chat && !old.behind && b.seq !== undefined) return;
     const t: Thread = {
-      id, chat: b.chat, stream: newStream(), cardQueued: false, engineText: false, lastNote: '', behind: false, replaying: false,
+      id, chat: b.chat, stream: newStream(), cardQueued: false, engineText: false, lastNote: '', behind: false,
       cards: old && old.chat === b.chat ? old.cards : new Map(),
-      statusAt: -Infinity, statusSent: '', writing: false, again: false,
+      modelSent: old?.chat === b.chat ? old.modelSent : undefined,
     };
     threads.set(id, t);
     const fresh = b.seq === undefined;
@@ -324,10 +308,10 @@ export function makeOutbound(o: OutboundOpts) {
     else replay(t, rows);
     links.setSeq(id, last);
     o.save();
-    const done = paint(t); // queued after the rows above, so it settles when they are out
+    void announceModel(t);
     openCards(t);
     typing(t, host.chat(t.chat)?.status === 'running');
-    return done;
+    return t.lastPost;
   }
 
   function drain(): void {
@@ -335,12 +319,14 @@ export function makeOutbound(o: OutboundOpts) {
     let moved = false;
     for (const row of queue.splice(0)) {
       try {
-        if (row.type === 'settings' && data(row).autoApprove !== undefined) for (const t of threads.values()) status(t); // one switch for every chat
         const id = links.threadOf(row.sessionId);
         const t = id === undefined ? undefined : threads.get(id);
         const b = t && bindingFor(t);
         if (!t || !b || t.behind || row.seq <= (b.seq ?? 0)) continue;
         if (o.blocked?.(t.id)) { t.behind = true; typing(t, false); continue; }
+        if (row.type === 'settings' && (data(row).model !== undefined || data(row).effort !== undefined)) {
+          void announceModel(t);
+        }
         handle(t, row);
         links.setSeq(t.id, row.seq); // ponytail: mirrored means handed to the send queue; a crash before it is sent loses it
         moved = true;
@@ -359,13 +345,13 @@ export function makeOutbound(o: OutboundOpts) {
       for (const seq of seqs) ours.add(`${chat}:${seq}`);
       for (const k of ours) { if (ours.size <= 1000) break; ours.delete(k); }
     },
-    /** A thread was bound, or its channel passed its check: history or missed rows, the status line, the open cards. */
+    /** A thread was bound, or its channel passed its check: history or missed rows, the model line, the open cards. */
     bound(id: string): void {
       const b = links.bindingOf(id);
       if (stopped || !b) return;
       const t = threads.get(id);
       if (t && t.chat === b.chat && !t.behind && b.seq !== undefined) {
-        status(t);
+        void announceModel(t);
         openCards(t);
         typing(t, host.chat(t.chat)?.status === 'running');
       } else if (b.seq === undefined) void sync(id); // at once: what Discord is about to do in it is not history

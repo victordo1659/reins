@@ -129,17 +129,15 @@ async function setup(o: { threads?: string[]; bind?: boolean; before?: (h: Retur
   const posted = (to = T1) => fd.requests.filter((r) => r.method === 'POST' && r.path === `/channels/${to}/messages`);
   const edits = (to = T1) => fd.requests.filter((r) => r.method === 'PATCH' && r.path.startsWith(`/channels/${to}/messages/`));
   const idOf = (r: RestRequest) => String(1001 + fd.requests.indexOf(r));
-  const isStatus = (c: unknown) => String(c).includes('| Auto-approve: ');
+  const isModelLine = (c: unknown) => String(c).startsWith('Model: ');
   const contentOf = (r: RestRequest) => String((r.body.payload ?? r.body).content);
-  /** The thread as it reads now, status line left out. */
+  /** The thread as it reads now, model line left out. */
   const read = (to = T1) => posted(to)
-    .filter((r) => !isStatus(contentOf(r)))
+    .filter((r) => !isModelLine(contentOf(r)))
     .map((r) => String(edits(to).filter((e) => e.path.endsWith(`/${idOf(r)}`)).at(-1)?.body.content ?? contentOf(r)));
-  const statusLines = (to = T1) => [...posted(to), ...edits(to)].sort((a, b) => fd.requests.indexOf(a) - fd.requests.indexOf(b))
-    .map(contentOf).filter(isStatus);
   const run = (ms = 0) => time.advance(ms, settle);
   await run();
-  return { ...h, fd, run, settle, make, posted, edits, read, statusLines, contentOf, forbidden, drops, folder, ...first };
+  return { ...h, fd, run, settle, make, posted, edits, read, contentOf, forbidden, drops, folder, ...first };
 }
 
 const user = (text: string, over: Record<string, unknown> = {}) => ({ role: 'user', text, ...over });
@@ -180,7 +178,7 @@ describe('the mirror (D7)', () => {
     w.log('c1', 'status', { status: 'idle' });
     await w.run(500);
     expect(w.read()).toEqual(['first\n- Run the tests\nsecond']);
-    expect(w.edits().filter((e) => !String(e.body.content).includes('Auto-approve'))).toHaveLength(1);
+    expect(w.edits()).toHaveLength(1);
     expect(w.fd.requests.map((r) => r.raw).join()).not.toMatch(/SECRET THOUGHT|RAW OUTPUT/);
   });
 
@@ -264,48 +262,42 @@ describe('cards (D8)', () => {
   });
 });
 
-describe('the status line, goals and errors (D9, D13)', () => {
-  it('goal rows post and change the status line, at most once per 10 s', async () => {
+describe('model announcements, goals and errors', () => {
+  it('posts one model line before the first reply in a new thread', async () => {
     const w = await setup();
-    expect(w.statusLines()).toHaveLength(1);
-    w.chat('c1', { goal: 'ship it' });
-    w.log('c1', 'goal', { text: 'ship it' });
-    await w.run(9000);
-    expect(w.statusLines()).toHaveLength(1);
-    w.chat('c1', { goal: '' });
-    w.log('c1', 'goal', { text: '' });
-    w.chat('c1', { goal: 'later' });
-    await w.run(1000);
-    expect(w.read()).toEqual(['Goal set: ship it', 'Goal cleared.']);
-    expect(w.statusLines()).toHaveLength(2);
-    expect(w.statusLines()[1]).toContain('Goal: later');
+    w.log('c1', 'engine', eng('text', { text: 'First reply' }));
+    await w.run();
+    expect(w.posted().map(w.contentOf)).toEqual(['Model: m1', 'First reply']);
+    expect(w.edits()).toEqual([]);
   });
 
-  it('the auto-approve switch flipped in a chat with no thread edits every bound status line', async () => {
+  it('posts one new line for a model change and one for an effort change', async () => {
+    const w = await setup();
+    w.chat('c1', { model: 'fake:m2' });
+    w.log('c1', 'settings', { model: 'fake:m2' });
+    await w.run();
+    w.chat('c1', { effort: 'hi', effortLabel: 'High' });
+    w.log('c1', 'settings', { effort: 'hi' });
+    w.log('c1', 'settings', { effort: 'hi' });
+    await w.run(10_000);
+    expect(w.posted().map(w.contentOf)).toEqual(['Model: m1', 'Model: m2', 'Model: m2 · Reasoning: High']);
+    expect(w.edits()).toEqual([]);
+  });
+
+  it('keeps goal notes and leaves the model line alone on unrelated changes', async () => {
     const w = await setup({ threads: [T1, T2] });
+    w.chat('c1', { goal: 'ship it' });
+    w.log('c1', 'goal', { text: 'ship it' });
+    w.chat('c1', { goal: '', spentUsd: 1, status: 'running', title: 'Renamed' });
+    w.log('c1', 'goal', { text: '' });
+    w.log('c1', 'settings', { title: 'Renamed' });
+    w.log('c1', 'status', { status: 'running' });
     w.s.auto = true;
     w.log('elsewhere', 'settings', { autoApprove: true });
     await w.run(10_000);
-    for (const t of [T1, T2]) expect(w.statusLines(t).at(-1)).toContain('Auto-approve: on (all chats)');
-  });
-
-  it('10008 on the status line posts a new one and keeps its id; 50083 skips', async () => {
-    const w = await setup();
-    const old = w.links.bindingOf(T1)!.status!;
-    w.fd.route('PATCH', `/channels/${T1}/messages/${old}`, { status: 404, code: 10008 });
-    w.chat('c1', { title: 'new title' });
-    w.log('c1', 'status', { status: 'idle' });
-    await w.run(10_000);
-    const now = w.links.bindingOf(T1)!.status!;
-    expect(now).not.toBe(old);
-    expect(Links.load(w.folder).bindingOf(T1)!.status).toBe(now);
-    w.fd.route('PATCH', `/channels/${T1}/messages/${now}`, { status: 400, code: 50083 });
-    w.chat('c1', { title: 'archived' });
-    w.log('c1', 'status', { status: 'idle' });
-    await w.run(10_000);
-    expect(w.posted()).toHaveLength(2);
-    expect(w.drops).toEqual([]);
-    expect(w.forbidden).toEqual([]);
+    expect(w.posted().map(w.contentOf)).toEqual(['Model: m1', 'Goal set: ship it', 'Goal cleared.']);
+    expect(w.posted(T2).map(w.contentOf)).toEqual(['Model: m1']);
+    expect([...w.edits(), ...w.edits(T2)]).toEqual([]);
   });
 
   it('10008 on the live message posts the rest as a new one', async () => {
@@ -402,11 +394,11 @@ describe('history of a newly bound thread', () => {
     }
   };
 
-  it('posts the last pairs that fit in 10 messages, then the status line; no thinking, no tools', async () => {
+  it('posts the last pairs that fit in 10 messages, then the model line; no thinking, no tools', async () => {
     const w = await setup({ before: (h) => past(h, 12) });
     const bodies = w.posted().map(w.contentOf);
     expect(bodies.slice(0, -1)).toEqual([8, 9, 10, 11, 12].flatMap((i) => [`App: q${i}`, `a${i}`]));
-    expect(bodies.at(-1)).toContain('| Auto-approve: ');
+    expect(bodies.at(-1)).toBe('Model: m1');
     expect(w.links.bindingOf(T1)!.seq).toBe(72);
     w.log('c1', 'message', user('new'));
     await w.run();
@@ -485,7 +477,7 @@ describe('through the bridge', () => {
     stops.push(() => ch.stop());
     ch.start();
     const posts = (to: string) => fd.requestsFor('POST', new RegExp(`^/channels/${to}/messages$`)).map((r) => String(r.body.content));
-    await until(() => posts(T1).length > 0 && posts(T2).length > 0, 8000);   // both status lines: bound at READY
+    await until(() => posts(T1).length > 0 && posts(T2).length > 0, 8000);   // both model lines: bound at READY
     return { ...h, fd, ch, posts };
   }
 

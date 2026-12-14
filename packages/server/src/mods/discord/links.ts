@@ -7,7 +7,7 @@ import path from 'node:path';
 export type ChannelLink = { cwd: string };
 /** `seq`: the last row of the chat mirrored to the thread; none until the thread has had its history. */
 /** `name`: the thread's name as Discord last had it. `last`: the newest Discord message the bridge handled there. */
-export type Binding = { chat: string; channel: string; status?: string; gone?: true; seq?: number; name?: string; last?: string };
+export type Binding = { chat: string; channel: string; gone?: true; seq?: number; name?: string; last?: string };
 export type State = { v: 3; done: string[]; commands?: string };
 
 /** How many taken message ids state.json keeps. */
@@ -60,7 +60,6 @@ export class Links {
     }
     for (const [id, t] of Object.entries(j.threads)) {
       if (!obj(t) || typeof t.chat !== 'string' || typeof t.channel !== 'string') throw bad();
-      if (t.status !== undefined && typeof t.status !== 'string') throw bad();
       if (t.gone !== undefined && t.gone !== true) throw bad();
       if (t.seq !== undefined && !(Number.isSafeInteger(t.seq) && (t.seq as number) >= 0)) throw bad();
       if (t.name !== undefined && typeof t.name !== 'string') throw bad();
@@ -69,7 +68,6 @@ export class Links {
       if (t.name !== undefined) links.setName(id, t.name as string);
       if (t.last !== undefined) links.setLast(id, t.last as string);
       if (t.seq !== undefined) links.setSeq(id, t.seq as number);
-      if (t.status !== undefined) links.setStatusMessage(id, t.status);
       if (t.gone) links.setGone(id);
     }
     return links;
@@ -104,12 +102,6 @@ export class Links {
 
   unbind(thread: string): void {
     this.thrs.delete(thread);
-  }
-
-  /** The id of the thread's status line message. */
-  setStatusMessage(thread: string, message: string): void {
-    const b = this.thrs.get(thread);
-    if (b) b.status = message;
   }
 
   setSeq(thread: string, seq: number): void {
