@@ -326,7 +326,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let memFresh = true;
   // W27 (spec 3.1): the restore point of a plain message is taken in the background. The tool gate and a UserPromptSubmit hook wait for it; `jobDirty` says
   // that something which may change the folder (a tool that is not a plain read, a hook, a playbook) ran in this job, so its after-point is taken.
-  let pointTake: Promise<unknown> | undefined;
+  /** The restore point of a plain message, taken on first ask: a message whose turn uses no tool (a chat reply) takes none. */
+  let pointTake: (() => Promise<unknown>) | undefined;
   let jobDirty = false;
   /** The agent tool a tool mod registered under this name, or undefined. */
   const registered = (n: string): RegisteredTool | undefined => deps.agentTools?.tools?.().find((t) => t.spec.name === n);
@@ -954,7 +955,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       policy: () => fence(withBgGuards(run?.policy() ?? PLAIN)),
       // The first tool batch of a plain message waits for its restore point (none on a run or when the point is done); the note comes only when that wait passes 1 s.
       beforeTools: async () => {
-        const t = pointTake;
+        const t = pointTake?.();
         if (!t) return;
         const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }, runId), 1000);
         await t.finally(() => clearTimeout(slow));
@@ -1279,7 +1280,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // UserPromptSubmit hooks (W24), a plain turn only (a run's step has its own prompt): a block or a Stop sends nothing; their text goes before the message, below.
     let hookText: string | undefined;
     // A matching hook may change the folder: on a plain message it waits for the restore point first (hookRun starts the hook, so ask before calling it).
-    if (!run && pointTake && deps.hooks?.().some((h) => matches(h, 'UserPromptSubmit'))) await pointTake;
+    if (!run && pointTake && deps.hooks?.().some((h) => matches(h, 'UserPromptSubmit'))) await pointTake();
     const submitted = run ? undefined : hookRun('UserPromptSubmit', { prompt: text });
     if (submitted) {
       const h = await submitted;
@@ -1750,19 +1751,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const p = { pid, began: Date.now(), ms: 0, bg };
     jobDirty = false;
     // The take never throws and is bounded by `restore.waitMs`; `ms` is its own time.
-    const taking = net.restore.take(cwd, `${pid}-before`).then((r) => { p.ms = Date.now() - p.began; return r; });
-    let taken = taking;
+    let taking: Promise<Snap | { why: string }> | undefined;
+    const take = () => (taking ??= (p.began = Date.now(), net.restore.take(cwd, `${pid}-before`).then((r) => { p.ms = Date.now() - p.began; return r; })));
     if (bg) {
-      // A plain message: the model call goes out now; the first tool batch (the gate), a matching hook and a playbook the agent asked for wait for the take.
-      pointTake = taking;
+      // A plain message: the model call goes out now and nothing is taken yet. The first tool batch (the gate), a matching hook and a playbook
+      // the agent asked for start the take and wait for it; a turn that only talks takes none (each take is several git runs).
+      pointTake = take;
     } else {
       const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }), 1000);
-      const done = await taking.finally(() => clearTimeout(slow));
-      taken = Promise.resolve(done);
+      await take().finally(() => clearTimeout(slow));
     }
     const leave = net.restore.begin(cwd, id);
     try { await work(); } finally {
-      await endJob(net, p, taken, leave);
+      if (taking) await endJob(net, p, taking, leave);
+      else leave();
       pointTake = undefined;
       // A message sent while the after-point was taken (seconds on a big folder) is the user's next turn, not a card to hand back.
       if ((queue.length || queueMedia.length) && !stopping && !stopAsked) {
@@ -1859,7 +1861,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       after = undefined;
       if (go && turnOk && !stopping && !stopAsked) {
         // A run's steps are not behind the tool gate: the restore point is done before the first one starts.
-        await pointTake;
+        await pointTake?.();
         jobDirty = true;
         await go();
       }

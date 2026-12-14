@@ -150,11 +150,11 @@ describe('the restore point of a plain message is taken in the background (3.1)'
 });
 
 describe('the after-point (3.1 design 6)', () => {
-  it('a read-only question takes one point, a Write job two', async () => {
+  it('a question with no tool takes no point, a read-only one takes one, a Write job two', async () => {
     const x = rig({ latch: false });
     x.s.message('what is this');
     await x.s.idle();
-    expect(x.st.takes).toHaveLength(1);
+    expect(x.st.takes).toHaveLength(0); // a reply that only talks: nothing to restore, so no git runs
     const y = rig({ latch: false, tools: ['Write'] });
     y.s.message('make a file');
     await y.s.idle();
