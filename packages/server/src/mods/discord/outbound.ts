@@ -148,8 +148,9 @@ export function makeOutbound(o: OutboundOpts) {
     void c.msg.then((r) => { if (!isFail(r) && !stopped) void sender.edit(t.id, r.id, { content, components: [] }); });
   }
 
+  /** Once per thread, at the chat's start: later switches have the server's own "Model set to" and "Reasoning set to" notes. */
   function announceModel(t: Thread): Promise<Result> | undefined {
-    if (!bindingFor(t) || o.blocked?.(t.id)) return;
+    if (t.modelSent !== undefined || !bindingFor(t) || o.blocked?.(t.id)) return;
     const chat = host.chat(t.chat);
     if (!chat?.model) return;
     const line = fit(modelLine(chat));

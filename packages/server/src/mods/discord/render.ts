@@ -51,9 +51,9 @@ export class Live {
   }
 }
 
-export function modelLine(chat: Pick<ChannelChat, 'provider' | 'model' | 'effortLabel' | 'effort'>): string {
+export function modelLine(chat: Pick<ChannelChat, 'provider' | 'model' | 'modelLabel' | 'effortLabel' | 'effort'>): string {
   const prefix = `${chat.provider}:`;
-  const name = flat(chat.model.startsWith(prefix) ? chat.model.slice(prefix.length) : chat.model);
+  const name = flat(chat.modelLabel || (chat.model.startsWith(prefix) ? chat.model.slice(prefix.length) : chat.model));
   const effort = flat(chat.effortLabel || chat.effort || '');
   return `Model: ${name}${effort ? ` · Reasoning: ${effort}` : ''}`;
 }

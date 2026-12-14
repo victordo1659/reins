@@ -186,12 +186,12 @@ describe('the Discord bridge in the real server', () => {
     await w.project();
     const { id } = await w.startThread();
     await w.settled(id, 1);
-    await w.waitContent(THREAD, /^Model: fake-model(?:$| )/, 'POST');
+    await w.waitContent(THREAD, /^Model: \S/, 'POST');
     expect((await w.command(THREAD, 'model', 'model', `${FAKE_PROVIDER}:m2`)).body.content).toBe('Done.');
     expect((await w.state()).sessions.find((s) => s.id === id)).toMatchObject({ model: 'm2' });
-    await w.waitContent(THREAD, /^Model: m2(?:$| )/, 'POST');
+    await w.waitContent(THREAD, /Model set to .*m2/, 'POST');
     expect((await w.post(id, 'settings', { effort: 'high' })).status).toBe(200);
-    await w.waitContent(THREAD, 'Model: m2 · Reasoning: High', 'POST');
+    await w.waitContent(THREAD, /Reasoning set to high/i); // a note joins the live message, so this can be an edit
   });
 
   it('refuses /resume and bound commands while a linked channel privacy check is in flight', async () => {

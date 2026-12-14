@@ -347,7 +347,7 @@ export type ChannelStatus = 'idle' | 'running' | 'waiting' | 'closed';
 /** One chat as a channel mod sees it. */
 export interface ChannelChat {
   id: string; cwd: string; title: string; status: ChannelStatus; updatedAt: number;
-  provider: string; model: string; effort?: string; effortLabel?: string;
+  provider: string; model: string; modelLabel?: string; effort?: string; effortLabel?: string;
   /** The current goal ('' none), from the newest `goal` row. */
   goal: string;
   /** spentOf(rows): dollars and whether some spend is unknown. */

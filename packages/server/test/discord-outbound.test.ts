@@ -271,7 +271,7 @@ describe('model announcements, goals and errors', () => {
     expect(w.edits()).toEqual([]);
   });
 
-  it('posts one new line for a model change and one for an effort change', async () => {
+  it('posts the model line once: later model and effort changes have the server notes', async () => {
     const w = await setup();
     w.chat('c1', { model: 'fake:m2' });
     w.log('c1', 'settings', { model: 'fake:m2' });
@@ -280,7 +280,7 @@ describe('model announcements, goals and errors', () => {
     w.log('c1', 'settings', { effort: 'hi' });
     w.log('c1', 'settings', { effort: 'hi' });
     await w.run(10_000);
-    expect(w.posted().map(w.contentOf)).toEqual(['Model: m1', 'Model: m2', 'Model: m2 · Reasoning: High']);
+    expect(w.posted().map(w.contentOf)).toEqual(['Model: m1']);
     expect(w.edits()).toEqual([]);
   });
 

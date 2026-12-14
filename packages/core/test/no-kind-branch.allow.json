@@ -602,13 +602,13 @@
         "const base: Obj = { model: req.model, messages: toMessages(req, p) };"
       ],
       "packages/server/src/mods/discord/render.ts": [
-        "export function modelLine(chat: Pick<ChannelChat, 'provider' | 'model' | 'effortLabel' | 'effort'>): string {"
+        "export function modelLine(chat: Pick<ChannelChat, 'provider' | 'model' | 'modelLabel' | 'effortLabel' | 'effort'>): string {"
       ],
       "packages/server/src/mods/types.ts": [
         "model?: string;",
         "checkModel?(job: { provider?: string; model?: string; effort?: string }, needPrice: boolean): string | undefined;",
         "ask(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[] }): Promise<{ text: string; costUsd?: number; model: string; raw?: unknown }>;",
-        "provider: string; model: string; effort?: string; effortLabel?: string;"
+        "provider: string; model: string; modelLabel?: string; effort?: string; effortLabel?: string;"
       ],
       "packages/server/src/parallel.ts": [
         "function modelWords(name: string, model: unknown, effort: unknown): string | undefined {",
@@ -656,7 +656,7 @@
         "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number };",
         "const on = byRole && 'model' in byRole ? byRole : undefined;",
         "const made = create({ cwd: job.cwd, sameAsLast: true, strict: true, title: `Scheduled: ${job.name}`, ...(job.provider ? { engine: job.provider } : on ? { engine: on.provider } : {}), ...(job.model ? { model: job.model } : on ? { model: on.model } : {}), ...(job.effort ? { effort: job.effort } : on?.effort ? { effort: on.effort } : {}) });",
-        "if (arg === 'model') all = groups().flatMap((g) => g.models.map((m) => ({ label: `${g.id}:${m.id}`, value: `${g.id}:${m.id}` })));"
+        "if (arg === 'model') all = groups().flatMap((g) => g.models.map((m) => ({ label: `${m.label || m.id} (${g.label || g.id})`, value: `${g.id}:${m.id}` })));"
       ],
       "packages/server/src/session.ts": [
         "interface Chose { model: string; label?: string }",
@@ -812,6 +812,12 @@
       ],
       "packages/server/src/mods/discord/commands.ts": [
         "const auto = c.arg === 'model' || c.arg === 'effort' || c.playbook === true;"
+      ],
+      "packages/server/src/mods/discord/interactions.ts": [
+        "const providers = name === 'model' && !notice && whole ? providerStep(options) : undefined;",
+        "if (menu.name === 'model' && selected.value.endsWith(':')) {",
+        "const models = safeChoices(ctx, choices(ctx, place, 'model', selected.value, menu.option)).filter((c) => c.value.startsWith(selected.value));",
+        "const card = pickerCard(ctx, place, menu.user, 'model', menu.option, models, menu.text, '', `${selected.label} model`);"
       ]
     }
   },

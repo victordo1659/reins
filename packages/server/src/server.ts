@@ -2086,6 +2086,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return hide({
       id: s.id, cwd: r.cwd, title: r.title ?? '', status: s.status(), updatedAt: r.updatedAt,
       provider: r.engine, model: r.model ?? providers.find((p) => p.id === r.engine)?.defaultModel ?? '',
+      ...((m) => (m ? { modelLabel: m } : {}))(((p) => (p ? list(p).find((x) => x.id === (r.model ?? p.defaultModel))?.label : undefined))(providers.find((p) => p.id === r.engine))),
       ...(r.effort ? { effort: r.effort, effortLabel: describeEffort(r.engine, r.effort).label } : {}),
       goal: str(goal) ? goal : '', spentUsd: spent.usd, spentUnknown: spent.unknown,
       ...(tasks.has(s.id) ? { task: true as const } : {}),
