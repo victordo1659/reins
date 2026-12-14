@@ -56,6 +56,13 @@ export class Live {
   text(s: string): void { this.push(tables(s)); }
   /** `-# ` is Discord's small grey line: tools and notes stay quiet next to the reply. */
   tool(line: string): void { this.push(`-# 🔧 ${plainMd(clip(flat(line), 300))}`); }
+  thinking(s: string): void {
+    const block = s.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      .map((line) => `-# 💭 ${plainMd(line)}`).join('\n');
+    if (block.length <= 600) return this.push(block);
+    const cut = clip(block, 599).replace(/\n(?:-#?(?: 💭?)? ?)?$/u, '').replace(/(?<!\\)((?:\\\\)*)\\$/, '$1');
+    this.push(`${cut.trimEnd()}…`);
+  }
   say(s: string): void { this.push(tables(s)); }
   note(s: string): void { this.push(`-# Note: ${flat(s)}`); }
 

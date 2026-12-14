@@ -186,6 +186,8 @@ export function makeOutbound(o: OutboundOpts) {
     else if (row.type === 'note') t.lastNote = str(d.text);
   }
 
+  const showsThinking = (d: Record<string, unknown>) => d.type === 'thinking' && str(d.text).trim() !== '' && host.setting('discord.showReasoning') === true;
+
   function handle(t: Thread, row: LogRow): void {
     const d = data(row);
     const queued = t.cardQueued;
@@ -205,6 +207,7 @@ export function makeOutbound(o: OutboundOpts) {
         return;
       case 'engine':
         if (d.type === 'text') t.stream.live.text(R(d.text));
+        else if (showsThinking(d)) t.stream.live.thinking(R(d.text));
         else if (d.type === 'tool_call') t.stream.live.tool(R(d.plain) || R(d.tool));
         else if (d.type === 'tool_result' && d.show) return files(t, d.media);
         else return;
@@ -271,7 +274,7 @@ export function makeOutbound(o: OutboundOpts) {
     const d = data(row);
     switch (row.type) {
       case 'message': return d.role === 'user';
-      case 'engine': return d.type === 'text' || d.type === 'tool_call' || (d.type === 'tool_result' && !!d.show && !!d.media);
+      case 'engine': return d.type === 'text' || showsThinking(d) || d.type === 'tool_call' || (d.type === 'tool_result' && !!d.show && !!d.media);
       case 'note': return !OWN_NOTE.test(str(d.text));
       case 'card_queued': case 'say': case 'goal': case 'turn_failed': return true;
       default: return false;

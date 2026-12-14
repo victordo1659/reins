@@ -58,7 +58,7 @@ function scripted(dir: string) {
   const chats = new Map<string, ChannelChat>();
   const open = new Map<string, Array<Record<string, unknown>>>();
   const media = new Map<string, Buffer>();
-  const s = { logs, chats, open, media, auto: false, notes: [] as Array<[string, string]> };
+  const s = { logs, chats, open, media, auto: false, showReasoning: false, notes: [] as Array<[string, string]> };
   const chat = (id: string, over: Partial<ChannelChat> = {}) => {
     const c: ChannelChat = { id, cwd: 'E:\\proj', title: `Title ${id}`, status: 'idle', updatedAt: 0, provider: 'fake', model: 'm1', goal: '', spentUsd: 0, spentUnknown: false, ...chats.get(id), ...over };
     chats.set(id, c);
@@ -73,6 +73,7 @@ function scripted(dir: string) {
     return row.seq;
   };
   const host: ChannelHost = {
+    setting: (key) => key === 'discord.showReasoning' ? s.showReasoning : undefined,
     dir, now: Date.now,
     key: (name) => (name === 'DISCORD_BOT_TOKEN' ? 'tok.token' : undefined),
     redact: (x) => x.split(KEY).join('[hidden]'),
@@ -180,6 +181,18 @@ describe('the mirror (D7)', () => {
     expect(w.read()).toEqual(['first\n-# 🔧 Run the tests\nsecond']);
     expect(w.edits()).toHaveLength(1);
     expect(w.fd.requests.map((r) => r.raw).join()).not.toMatch(/SECRET THOUGHT|RAW OUTPUT/);
+  });
+
+  it('posts thinking only when Discord reasoning is enabled', async () => {
+    const w = await setup();
+    w.log('c1', 'engine', eng('thinking', { text: 'hidden' }));
+    await w.run();
+    expect(w.read()).toEqual([]);
+
+    w.s.showReasoning = true;
+    w.log('c1', 'engine', eng('thinking', { text: 'first\n\nsecond' }));
+    await w.run();
+    expect(w.read()).toEqual(['-# 💭 first\n-# 💭 second']);
   });
 
   it('5,000 characters become three messages cut at line ends', async () => {

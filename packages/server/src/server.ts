@@ -129,7 +129,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -644,6 +644,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   });
   const deps: SessionDeps = { holds, background, onIdle: (id) => { flushWakes(id); flushCaps(id); }, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
+  // A cold memory start takes longer than a reply waits: start it now for the folders used last (often a Discord or app message comes first).
+  if (memory) {
+    const recent = [...new Set(o.store.listSessions().sort((a, b) => b.updatedAt - a.updatedAt).map((r) => r.cwd))].slice(0, 2);
+    for (const cwd of recent) if (fs.existsSync(cwd)) memory.warm(cwd);
+  }
   deps.mcp = mcp;
   deps.hooks = hookList;
   // The memory files (W14): the block read at an engine open, the tool's batch, and the one-time move of old preferences into the project file.
@@ -2173,6 +2178,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       key: (name) => readSecrets(o.dir).get(`${id}:${name}`),
       redact,
       autoApprove: () => !!readSetting(o.store, 'autoApprove'),
+      setting: (key) => (key in SETTINGS ? readSetting(o.store, key as keyof typeof SETTINGS) : o.store.getSetting(key)),
       chats: () => { const tasks = taskSessions(); return [...sessions.values()].map((s) => channelChat(s, tasks)).sort((a, b) => b.updatedAt - a.updatedAt); },
       chat: (chatId) => { const s = sessions.get(chatId); return s ? channelChat(s) : undefined; },
       rows: (chatId, after) => (sessions.has(chatId) ? hide(o.store.readLog(chatId, after)) : []),

@@ -53,6 +53,7 @@ function scripted(dir: string, token: string | undefined) {
     onAct: undefined as (() => void) | undefined,
   };
   const host: ChannelHost = {
+    setting: () => undefined,
     dir, now: Date.now,
     key: (name) => (name === 'DISCORD_BOT_TOKEN' ? token : undefined),
     redact: (s) => (token ? s.split(token).join('[hidden]') : s),

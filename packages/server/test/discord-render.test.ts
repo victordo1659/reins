@@ -170,3 +170,13 @@ describe('lines', () => {
     expect(failedLine('e'.repeat(500))).toBe(`The turn failed: ${'e'.repeat(300)}`);
   });
 });
+
+it('renders thinking as escaped small text and clips the block to 600 characters', () => {
+  const live = new Live();
+  live.thinking('first *thought*\r\n\r\nsecond');
+  expect(live.take()).toEqual(['-# 💭 first \\*thought\\*\n-# 💭 second']);
+
+  const long = new Live();
+  long.thinking('x'.repeat(900));
+  expect(long.take()).toEqual([`-# 💭 ${'x'.repeat(593)}…`]);
+});

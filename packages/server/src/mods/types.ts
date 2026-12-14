@@ -368,6 +368,7 @@ export interface ChannelHost {
   redact(s: string): string;
   /** The global auto-approve setting (W32). */
   autoApprove(): boolean;
+  setting(key: string): unknown;
   /** Newest first. */
   chats(): ChannelChat[];
   /** undefined: the chat is gone. */

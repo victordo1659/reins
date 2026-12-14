@@ -1,9 +1,10 @@
-import { createElement } from 'react';
+import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('../src/api.js', () => ({ get: vi.fn(), put: vi.fn(), ApiError: class extends Error {} }));
 
+const { DiscordSettingsView } = await import('../src/DiscordSettings.js');
 const { SpeechSettingsView, speedFrom, withVoice } = await import('../src/SpeechSettings.js');
 const { RestoreSettingsView } = await import('../src/RestoreSettings.js');
 
@@ -42,5 +43,17 @@ describe('Settings > Mods > Speech', () => {
   it('an empty voice removes it from both rows, and an empty row goes', () => {
     expect(withVoice({ 'speech-edge': { 'voice.vi': 'x' }, 'speech-edge-uv': { 'voice.vi': 'x' } }, 'vi', '  ')).toEqual({});
     expect(withVoice({ 'speech-edge': { 'voice.vi': 'x', 'voice.en': 'y' } }, 'vi', '')).toEqual({ 'speech-edge': { 'voice.en': 'y' } });
+  });
+});
+
+describe('Settings > Mods > Discord', () => {
+  it('saves the checkbox under the Discord setting key', () => {
+    const save = vi.fn();
+    const view = DiscordSettingsView({ values: {}, save });
+    const label = (view.props.children as ReactElement[]).find((child) => child.type === 'label');
+    const [checkbox] = (label?.props as { children: [ReactElement<{ checked: boolean; onChange: (event: { target: { checked: boolean } }) => void }>, string] }).children;
+    expect(checkbox.props.checked).toBe(false);
+    checkbox.props.onChange({ target: { checked: true } });
+    expect(save).toHaveBeenCalledWith('discord.showReasoning', true);
   });
 });

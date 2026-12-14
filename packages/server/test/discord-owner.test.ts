@@ -67,6 +67,7 @@ async function setup(o: Setup = {}) {
   chat('c9', { title: 'Old name' });
   let made = 0;
   const host: ChannelHost = {
+    setting: () => undefined,
     dir, now: () => Date.now() + elapsed,
     key: (name) => (name === 'DISCORD_BOT_TOKEN' ? 'tok.token' : undefined),
     redact: (s) => s,
