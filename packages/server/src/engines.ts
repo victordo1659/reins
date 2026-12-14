@@ -201,9 +201,8 @@ const knownKeyEnvNames = (mods: Mods): string[] => {
  */
 export const shellEnvFrom = (mods: Mods, env: NodeJS.ProcessEnv, holdsSecret: (t: string) => boolean) => (): NodeJS.ProcessEnv => {
   const clean = childEnv(env, knownKeyEnvNames(mods));
-  // One check over all values first: each check reads the keys and stats the login files, and git alone starts several children a turn
-  // (one check per variable froze the server for seconds). Only when something is found is each value checked on its own.
-  // Halves the ones that hold a key until each is found: a few checks, not one per variable, when one does.
+  // Each check reads the keys and stats the login files, and git alone starts several children a turn: one check per variable froze the
+  // server for seconds. So all values are checked at once, and halved until each one that holds a key is found (~15 checks, not ~160).
   const drop = (keys: string[]): void => {
     if (!keys.length || !holdsSecret(keys.map((k) => clean[k]).join('\n\u0000\n'))) return;
     if (keys.length === 1) { delete clean[keys[0]!]; return; }
