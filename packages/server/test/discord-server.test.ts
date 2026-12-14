@@ -364,7 +364,10 @@ describe('the Discord bridge in the real server', () => {
     expect((await w.state()).sessions.map((s) => s.id)).toEqual([anchor]);
 
     const mention = { ...msg(`<@${BOT}> discuss plans`, CHANNEL), mentions: [{ id: BOT }], member: { nick: 'Al' } };
+    const reaction = `/channels/${CHANNEL}/messages/${mention.id}/reactions/${encodeURIComponent('👀')}/@me`;
+    w.fd.route('PUT', reaction, { status: 204 });
     w.fd.dispatch('MESSAGE_CREATE', mention);
+    await w.fd.waitRequest((r) => r.method === 'PUT' && r.path === reaction);
     await w.waitContent(mention.id, 'MENTION REPLY', 'POST');
     const threads = w.fd.requestsFor('POST', /\/threads$/);
     expect(threads.map((r) => r.path)).toEqual([`/channels/${CHANNEL}/messages/${mention.id}/threads`]);

@@ -55,5 +55,10 @@ describe('Settings > Mods > Discord', () => {
     expect(checkbox.props.checked).toBe(false);
     checkbox.props.onChange({ target: { checked: true } });
     expect(save).toHaveBeenCalledWith('discord.showReasoning', true);
+    const statusLabel = (view.props.children as ReactElement[]).filter((child) => child?.type === 'label')[1]!;
+    const [status] = statusLabel.props.children as typeof label.props.children;
+    expect(status.props.checked).toBe(true);
+    status.props.onChange({ target: { checked: false } });
+    expect(save).toHaveBeenCalledWith('discord.statusReactions', false);
   });
 });

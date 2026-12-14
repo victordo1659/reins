@@ -8,6 +8,13 @@ import { answered, appLine, card, clip, failedLine, goalLine, labelOf, Live, mod
 import { isFail, MAX_UPLOAD, type Result, type Sender } from './rest.js';
 
 const EDIT_MS = 1500;
+const STATUS_EMOJI = { reading: '👀', thinking: '🧠', tool: '🔧', waiting: '✋', succeeded: '✅', failed: '❌' } as const;
+type ReactionState = keyof typeof STATUS_EMOJI;
+type Reaction = {
+  chat: string; channel: string; message: string; afterSeq: number; batched: boolean;
+  state: ReactionState; last: number; attempted?: ReactionState; shown?: ReactionState;
+  busy?: boolean; cancel?: () => void;
+};
 const TYPING_MS = 8000;
 const MAX_CATCH_UP = 30;
 const MAX_HISTORY_PAIRS = 10;
@@ -54,6 +61,7 @@ export function makeOutbound(o: OutboundOpts) {
   const timers = new Set<() => void>();
   const after = o.after ?? ((ms: number, fn: () => void) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); });
   const threads = new Map<string, Thread>();
+  const reactions = new Map<string, Reaction>();
   const ours = new Set<string>(); // `<chat>:<seq>` of what Discord itself did
   const queue: LogRow[] = [];
   let catching: Promise<unknown> = Promise.resolve();
@@ -160,6 +168,62 @@ export function makeOutbound(o: OutboundOpts) {
       if (isFail(result) && t.modelSent === line) t.modelSent = undefined;
       return result;
     });
+  }
+
+  // ---- status on the originating Discord message ----
+  function react(id: string, r: Reaction, state: ReactionState): void {
+    r.state = state;
+    const permit = () => {
+      const b = links.bindingOf(id);
+      if (stopped || reactions.get(id) !== r || !b || b.chat !== r.chat || b.gone || o.blocked?.(id)
+        || host.setting('discord.statusReactions') === false) return 'Status reaction skipped.';
+      return undefined;
+    };
+    if (r.busy || r.cancel || state === r.attempted) return;
+    const change = async () => {
+      r.cancel = undefined;
+      const next = r.state;
+      if (next === r.attempted) return;
+      r.busy = true;
+      try {
+        if (permit()) return;
+        r.attempted = next;
+        if (r.shown === next) return;
+        if (r.shown) {
+          const removed = await sender.unreact(r.channel, r.message, STATUS_EMOJI[r.shown], permit);
+          if (isFail(removed)) return;
+          r.shown = undefined;
+        }
+        const added = await sender.react(r.channel, r.message, STATUS_EMOJI[next], permit);
+        if (!isFail(added)) r.shown = next;
+      } finally {
+        if (r.attempted === next) r.last = now();
+        r.busy = false;
+        if (reactions.get(id) === r) {
+          if (next !== r.state) react(id, r, r.state);
+          else if (next === 'succeeded' || next === 'failed') reactions.delete(id);
+        }
+      }
+    };
+    const delay = r.last + EDIT_MS - now();
+    if (delay <= 0) void change();
+    else r.cancel = later(delay, () => void change());
+  }
+
+  function reactionRow(id: string, row: LogRow, engineText: boolean): void {
+    const r = reactions.get(id);
+    if (!r || r.chat !== row.sessionId || row.seq <= r.afterSeq || r.state === 'succeeded' || r.state === 'failed') return;
+    const d = data(row);
+    if (row.type === 'turn_failed' || row.type === 'run_stopped' || (row.type === 'card_queued' && d.kind === 'stop')
+      || (row.type === 'answer' && d.answer === 'stop')) return react(id, r, 'failed');
+    if (row.type === 'turn_ended') return react(id, r, 'succeeded');
+    if (row.type === 'status' && (d.status === 'idle' || d.status === 'closed')) return react(id, r, 'failed');
+    if (r.batched) return;
+    if ((row.type === 'status' && d.status === 'waiting')
+      || (row.type === 'question' && host.questions(r.chat).some((q) => q.id === d.id))) return react(id, r, 'waiting');
+    if (row.type === 'engine' && d.type === 'tool_call') return react(id, r, 'tool');
+    if ((row.type === 'engine' && d.type === 'thinking')
+      || (row.type === 'status' && d.status === 'running' && (r.state === 'waiting' || !engineText))) return react(id, r, 'thinking');
   }
 
   // ---- typing ----
@@ -326,6 +390,7 @@ export function makeOutbound(o: OutboundOpts) {
       try {
         const id = links.threadOf(row.sessionId);
         const t = id === undefined ? undefined : threads.get(id);
+        if (id !== undefined) reactionRow(id, row, t?.engineText ?? false);
         const b = t && bindingFor(t);
         if (!t || !b || t.behind || row.seq <= (b.seq ?? 0)) continue;
         if (o.blocked?.(t.id)) { t.behind = true; typing(t, false); continue; }
@@ -345,6 +410,16 @@ export function makeOutbound(o: OutboundOpts) {
     onRow(row: LogRow): void {
       if (stopped) return;
       if (queue.push(row) === 1) setImmediate(drain);
+    },
+    received(id: string, chat: string, channel: string, message: string): () => void {
+      const old = reactions.get(id);
+      old?.cancel?.();
+      const status = host.chat(chat)?.status;
+      const afterSeq = queue.filter((row) => row.sessionId === chat).at(-1)?.seq ?? 0;
+      const r: Reaction = { chat, channel, message, afterSeq, batched: status === 'running' || status === 'waiting', state: 'reading', last: -Infinity };
+      reactions.set(id, r);
+      react(id, r, 'reading');
+      return () => { if (reactions.get(id) === r) react(id, r, 'failed'); };
     },
     fromDiscord(chat: string, seqs: number[]): void {
       for (const seq of seqs) ours.add(`${chat}:${seq}`);

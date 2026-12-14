@@ -48,7 +48,7 @@ export type Sender = ReturnType<typeof createSender>;
 
 type Body = Record<string, unknown>;
 /** `quiet`: a nicety (typing or a reaction). One try, no drop note, no blocked channel. */
-type Item = { channel: string; method: 'GET' | 'POST' | 'PATCH' | 'PUT'; path: string; body: Body | FormData | undefined; quiet?: boolean; permit?: Permit; done: (r: Outcome) => void };
+type Item = { channel: string; method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; path: string; body: Body | FormData | undefined; quiet?: boolean; permit?: Permit; done: (r: Outcome) => void };
 type Outcome = { kind: 'ok' | 'temp' | 'bad' | 'forbidden' | 'fatal' | 'stopped' | 'skipped'; status: number; code?: number; message: string; body?: any };
 
 const quiet = (body: Body): Body => ({ ...body, allowed_mentions: { parse: [] } });
@@ -127,7 +127,7 @@ export function createSender(o: SenderOpts) {
       if (status === 403 || status === 404) return { kind: 'forbidden', ...out };
       if (status === 429) {
         const wait = Math.min(retryAfterMs(res, out.body), RETRY_AFTER_CAP_MS);
-        if (out.body?.global) gate = after(wait);
+        if (out.body?.global && !(single && (method === 'PUT' || method === 'DELETE'))) gate = after(wait);
         if (tries >= max) return { kind: 'temp', ...out };
         if (!out.body?.global) await after(wait);
         continue;
@@ -186,7 +186,7 @@ export function createSender(o: SenderOpts) {
         const r = await request(it.method, it.path, it.body, it.quiet, it.permit);
         inflight = false;
         if (r.kind === 'stopped') return; // halt() already answered this item
-        if (r.kind === 'fatal') return fatal(); // still queued, so halt() answers it
+        if (r.kind === 'fatal' && !(it.quiet && (it.method === 'PUT' || it.method === 'DELETE'))) return fatal();
         queue.shift();
         it.done(r);
         if (it.quiet || it.method === 'GET' || r.kind === 'skipped') continue;
@@ -220,6 +220,9 @@ export function createSender(o: SenderOpts) {
   const post = (channel: string, body: Body, permit?: Permit) => enqueue(channel, 'POST', `/channels/${channel}/messages`, withNonce(body), permit);
   const newThread = async (path: string, body: Body) => result(await call('POST', path, quiet(body)));
 
+  const reaction = (method: 'PUT' | 'DELETE', channel: string, message: string, emoji: string, permit: Permit) =>
+    enqueue(channel, method, `/channels/${channel}/messages/${message}/reactions/${encodeURIComponent(emoji)}/@me`, undefined, permit, true);
+
   return {
     post,
     edit: (channel: string, message: string, body: Body) => enqueue(channel, 'PATCH', `/channels/${channel}/messages/${message}`, msg(body)),
@@ -242,7 +245,9 @@ export function createSender(o: SenderOpts) {
       return permit ? enqueue(channel, 'POST', path, quiet(body), permit) : newThread(path, body);
     },
     react: (channel: string, message: string, emoji: string, permit: Permit) =>
-      enqueue(channel, 'PUT', `/channels/${channel}/messages/${message}/reactions/${encodeURIComponent(emoji)}/@me`, undefined, permit, true),
+      reaction('PUT', channel, message, emoji, permit),
+    unreact: (channel: string, message: string, emoji: string, permit: Permit) =>
+      reaction('DELETE', channel, message, emoji, permit),
     threadFrom: (channel: string, message: string, name: string) => newThread(`/channels/${channel}/messages/${message}/threads`, { name: name.slice(0, 100) }),
     async join(thread: string): Promise<Result> { return result(await call('PUT', `/channels/${thread}/thread-members/@me`)); },
     /** Replaces the guild's whole command set. */

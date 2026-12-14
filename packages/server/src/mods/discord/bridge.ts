@@ -378,12 +378,13 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       if ('why' in r) return post(thread, `Reins could not take the file ${clip(name, 100)}: ${r.why}`);
       media.push(r);
     }
-    await say(thread, chat, signed(who(m.author, m.member?.nick), text), media); // 12
+    await say(thread, chat, signed(who(m.author, m.member?.nick), text), media, { channel: at, message: m.id }); // 12
   }
 
-  async function say(thread: string, chat: string, text: string, media: Array<{ sha: string; name: string }>) {
+  async function say(thread: string, chat: string, text: string, media: Array<{ sha: string; name: string }>, source?: { channel: string; message: string }) {
+    const failStatus = source && out?.received(thread, chat, source.channel, source.message);
     const r = await host.act(chat, 'message', { text, ...(media.length ? { media } : {}) });
-    if (!r.ok) return post(thread, r.error);
+    if (!r.ok) { failStatus?.(); return post(thread, r.error); }
     out?.fromDiscord(chat, r.seqs);
   }
 
@@ -409,6 +410,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     links.setLast(thread, after);
     if (!saveLinks() || !said.length || !mark(said.map((m) => m.id))) return;
     const lines: string[] = [];
+    let latest: string | undefined;
     const media: Array<{ sha: string; name: string }> = [];
     for (const m of said) {
       const typed = typedCommand(String(m.content ?? ''));
@@ -433,9 +435,10 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       // a message read over REST carries no member, so the nickname is asked for once
       if (!nicks.has(m.author.id)) nicks.set(m.author.id, (await sender.nickname(cfg.guild, m.author.id)) ?? '');
       lines.push(signed(who(m.author, nicks.get(m.author.id)), clip(text, 4000)));
+      latest = m.id;
     }
     if (dead || !lines.length) return;
-    await say(thread, b.chat, [OFFLINE, ...lines].join('\n'), media);
+    await say(thread, b.chat, [OFFLINE, ...lines].join('\n'), media, latest ? { channel: thread, message: latest } : undefined);
   }
 
   /** One at a time per thread or channel. */

@@ -3,6 +3,7 @@ import { useSaved } from './settings/Section.js';
 import { get, put } from './api.js';
 
 const KEY = 'discord.showReasoning';
+const STATUS_KEY = 'discord.statusReactions';
 
 export function DiscordSettingsView({ values, save, saved }: { values: Record<string, unknown>; save: (key: string, value: boolean) => void; saved?: boolean }) {
   return (
@@ -12,6 +13,9 @@ export function DiscordSettingsView({ values, save, saved }: { values: Record<st
         <input type="checkbox" checked={values[KEY] === true} onChange={(e) => save(KEY, e.target.checked)} /> Show reasoning in Discord threads
       </label>
       <p className="hint">Off: threads show replies, tools and notes only.</p>
+      <label>
+        <input type="checkbox" checked={values[STATUS_KEY] !== false} onChange={(e) => save(STATUS_KEY, e.target.checked)} /> Status reactions on your message (👀 🧠 🔧 ✅)
+      </label>
       {saved && <p className="hint ssaved" role="status">Saved.</p>}
     </details>
   );

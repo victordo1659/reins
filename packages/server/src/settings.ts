@@ -175,6 +175,7 @@ export const SETTINGS = {
         && Object.entries(vals).every(([k, x]) => /^[A-Za-z][A-Za-z0-9.]{0,39}$/.test(k) && typeof x === 'string' && x.length >= 1 && x.length <= 400 && noControl(x)));
     },
   },
+  'discord.statusReactions': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'discord.showReasoning': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   'media.speed': { default: 1, valid: (v: unknown) => typeof v === 'number' && v >= 0.25 && v <= 4 },
   'fetch.askModel': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 200 && noControl(v) },

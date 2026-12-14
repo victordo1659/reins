@@ -317,7 +317,7 @@
       ],
       "packages/server/src/mods/discord/rest.ts": [
         "const timers = new Set<{ t: ReturnType<typeof setTimeout>; done: () => void }>();",
-        "type Item = { channel: string; method: 'GET' | 'POST' | 'PATCH' | 'PUT'; path: string; body: Body | FormData | undefined; quiet?: boolean; permit?: Permit; done: (r: Outcome) => void };"
+        "type Item = { channel: string; method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; path: string; body: Body | FormData | undefined; quiet?: boolean; permit?: Permit; done: (r: Outcome) => void };"
       ],
       "packages/server/src/mods/discord/links.ts": [
         "export type State = { v: 3; done: string[]; commands?: string };",
@@ -1539,6 +1539,10 @@
         "export interface HeldHelpers { stop?: () => void }",
         "stop: (id, by) => stop(id, by, undefined, sessionId),",
         "stop: (id: string, by: 'agent' | 'person' | 'close') => stop(id, by),"
+      ],
+      "packages/server/src/mods/discord/outbound.ts": [
+        "if (row.type === 'turn_failed' || row.type === 'run_stopped' || (row.type === 'card_queued' && d.kind === 'stop')",
+        "|| (row.type === 'answer' && d.answer === 'stop')) return react(id, r, 'failed');"
       ],
       "packages/server/src/holds.ts": [
         "export interface Held { sessionId: string; title: string; words: string; stop: () => void }",

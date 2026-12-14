@@ -58,7 +58,7 @@ function scripted(dir: string) {
   const chats = new Map<string, ChannelChat>();
   const open = new Map<string, Array<Record<string, unknown>>>();
   const media = new Map<string, Buffer>();
-  const s = { logs, chats, open, media, auto: false, showReasoning: false, notes: [] as Array<[string, string]> };
+  const s = { logs, chats, open, media, auto: false, showReasoning: false, statusReactions: true, notes: [] as Array<[string, string]> };
   const chat = (id: string, over: Partial<ChannelChat> = {}) => {
     const c: ChannelChat = { id, cwd: 'E:\\proj', title: `Title ${id}`, status: 'idle', updatedAt: 0, provider: 'fake', model: 'm1', goal: '', spentUsd: 0, spentUnknown: false, ...chats.get(id), ...over };
     chats.set(id, c);
@@ -73,7 +73,7 @@ function scripted(dir: string) {
     return row.seq;
   };
   const host: ChannelHost = {
-    setting: (key) => key === 'discord.showReasoning' ? s.showReasoning : undefined,
+    setting: (key) => key === 'discord.showReasoning' ? s.showReasoning : key === 'discord.statusReactions' ? s.statusReactions : undefined,
     dir, now: Date.now,
     key: (name) => (name === 'DISCORD_BOT_TOKEN' ? 'tok.token' : undefined),
     redact: (x) => x.split(KEY).join('[hidden]'),
@@ -358,6 +358,80 @@ describe('files (D10)', () => {
     await w.run(20_000);
     expect(w.fd.requests.filter((r) => r.method === 'PATCH').length).toBeGreaterThan(1);
     for (const r of w.fd.requests) expect(r.raw).not.toContain(KEY);
+  });
+});
+
+describe('status reactions', () => {
+  const path = (emoji: string, channel = T1, message = '100') => `/channels/${channel}/messages/${message}/reactions/${encodeURIComponent(emoji)}/@me`;
+  const requests = (w: Awaited<ReturnType<typeof setup>>) => w.fd.requests
+    .filter((r) => r.path.includes('/reactions/')).map((r) => `${r.method} ${decodeURIComponent(r.path.split('/').at(-2)!)}`);
+  const allow = (w: Awaited<ReturnType<typeof setup>>, channel = T1, message = '100') => {
+    for (const emoji of ['👀', '🧠', '🔧', '✋', '✅', '❌']) {
+      w.fd.route('PUT', path(emoji, channel, message), { status: 204 });
+      w.fd.route('DELETE', path(emoji, channel, message), { status: 204 });
+    }
+  };
+
+  it('replaces the status at most every 1.5 s and sends the latest pending state', async () => {
+    const w = await setup();
+    allow(w, CH);
+    w.out.received(T1, 'c1', CH, '100');
+    w.log('c1', 'status', { status: 'running' });
+    w.log('c1', 'engine', eng('thinking', {}));
+    await w.run(1499);
+    expect(requests(w)).toEqual(['PUT 👀']);
+    await w.run(1);
+    expect(requests(w)).toEqual(['PUT 👀', 'DELETE 👀', 'PUT 🧠']);
+    w.log('c1', 'engine', eng('tool_call', {}));
+    await w.run(1500);
+    expect(requests(w).slice(-2)).toEqual(['DELETE 🧠', 'PUT 🔧']);
+    w.log('c1', 'status', { status: 'waiting' });
+    await w.run(1500);
+    expect(requests(w).slice(-2)).toEqual(['DELETE 🔧', 'PUT ✋']);
+    w.log('c1', 'engine', eng('thinking', {}));
+    w.log('c1', 'turn_ended', { text: 'Done' });
+    await w.run(1500);
+    expect(requests(w)).toEqual(['PUT 👀', 'DELETE 👀', 'PUT 🧠', 'DELETE 🧠', 'PUT 🔧', 'DELETE 🔧', 'PUT ✋', 'DELETE ✋', 'PUT ✅']);
+    expect(w.fd.requests.filter((r) => r.path.includes('/reactions/')).every((r) => r.path.startsWith(`/channels/${CH}/messages/100/`))).toBe(true);
+  });
+
+  it('tracks the newest batched message through failure and keeps a refused reaction quiet', async () => {
+    const w = await setup();
+    w.fd.route('PUT', path('👀'), { status: 403, code: 50013 });
+    allow(w, T1, '101');
+    w.out.received(T1, 'c1', T1, '100');
+    w.chat('c1', { status: 'running' });
+    w.log('c1', 'status', { status: 'running' });
+    await w.run();
+    w.out.received(T1, 'c1', T1, '101');
+    w.log('c1', 'engine', eng('thinking', {}));
+    w.log('c1', 'engine', eng('text', { text: 'Still replying' }));
+    await w.run(1500);
+    expect(requests(w)).toEqual(['PUT 👀', 'PUT 👀']);
+    expect(w.read()).toContain('Still replying');
+    w.log('c1', 'turn_failed', { error: 'Stopped' });
+    w.log('c1', 'turn_ended', { text: '', cost: 1 });
+    await w.run();
+    expect(requests(w)).toEqual(['PUT 👀', 'PUT 👀', 'DELETE 👀', 'PUT ❌']);
+    expect(w.forbidden).toEqual([]);
+    expect(w.drops).toEqual([]);
+  });
+
+  it('reads the setting again before sending a pending change', async () => {
+    const w = await setup();
+    allow(w);
+    w.s.statusReactions = false;
+    w.out.received(T1, 'c1', T1, '99');
+    w.log('c1', 'turn_ended', {});
+    await w.run(1500);
+    expect(requests(w)).toEqual([]);
+    w.s.statusReactions = true;
+    w.out.received(T1, 'c1', T1, '100');
+    w.log('c1', 'turn_ended', {});
+    await w.run();
+    w.s.statusReactions = false;
+    await w.run(1500);
+    expect(requests(w)).toEqual(['PUT 👀']);
   });
 });
 
