@@ -411,6 +411,18 @@ describe('T12 typed commands and pickers', () => {
     expect(w.texts()).toHaveLength(1);
   });
 
+  it('links a private channel that is not linked yet with a typed /project and its picker, and stays quiet in a public one', async () => {
+    const NEW = '300000000000000077', OPEN = '300000000000000078';
+    const w = await setup({ before: (fd) => { fd.channel(NEW, { ...PRIVATE, parent_id: '300000000000000099' } as never); fd.channel(OPEN, { type: 0, guild_id: GUILD, permission_overwrites: [] }); } });
+    w.send('/project', { channel_id: OPEN });
+    w.send('/project', { channel_id: NEW });
+    const card = await picker(w, NEW);
+    const picked = await callback(w, press(w, select(card).custom_id, select(card).options[0].value, USER, NEW));
+    expect(picked.body).toMatchObject({ type: 7, data: { components: [] } });
+    expect(w.links().channels[NEW]?.cwd).toBe(CWD);
+    expect(w.fd.requestsFor('POST', new RegExp(`^/channels/${OPEN}/`))).toEqual([]);
+  });
+
   it('uses a picker to resume in an unbound thread and resolves project names in the linked channel', async () => {
     const w = await setup();
     w.send('/project PROJ', { channel_id: CHANNEL });

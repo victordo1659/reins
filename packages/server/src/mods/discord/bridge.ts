@@ -325,6 +325,11 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     if (dead) return;
     const at: string = m.channel_id;
     const channel = links.cwdOf(at) !== undefined ? at : links.bindingOf(at)?.channel ?? await parentOf(at);
+    if (typed && links.cwdOf(channel ?? '') === undefined && !links.bindingOf(at) && typed.name.toLowerCase() === 'project') {
+      // /project typed in a channel not linked yet (its parent, if any, is a category): only once Discord says it is private
+      if (!(await checkPrivate(at)).ok || dead || taken(m.id) || !mark([m.id])) return;
+      return handleTypedCommand(ctx, { channel: at, parent: at }, m.author.id, typed);
+    }
     if (!channel || links.cwdOf(channel) === undefined) return;                                    // 4
     if (typed && !ctx.typedAllowed(at, channel)) return;
     while (checks.has(channel)) await checks.get(channel); // a newer check can start while one is waited for
@@ -716,6 +721,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
         },
         typedAllowed: (channel, parent) => {
           const home = links.cwdOf(channel) !== undefined ? channel : links.bindingOf(channel)?.channel ?? parents.get(channel) ?? parent;
+          // a channel not linked yet counts once its own check passed: that is where /project links it
+          if (!dead && links.cwdOf(channel) === undefined && !links.bindingOf(channel) && passed.has(channel) && !checks.has(channel)) return true;
           return !dead && !!home && cleared(home) && !blockedThreads.has(channel);
         },
         parentOf,
