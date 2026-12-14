@@ -2118,7 +2118,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     else if (arg === 'effort') all = (providers.find((p) => p.id === engine)?.efforts ?? []).map((e) => ({ label: e.label, value: e.id }));
     else if (commandList().some((c) => c.playbook === true && c.arg === arg)) all = ((workflows(cwd).body as { workflows?: Array<{ path: string; name: string }> }).workflows ?? []).map((w) => ({ label: w.name, value: w.path }));
     const t = typed.toLowerCase();
-    return hide(all.filter((c) => c.label.toLowerCase().includes(t) || c.value.toLowerCase().includes(t)).slice(0, 25));
+    return hide(all.filter((c) => c.label.toLowerCase().includes(t) || c.value.toLowerCase().includes(t)));
   };
   /** The logged `question` rows of what is open now: `s.open()` alone has no `human` and no `detail`. */
   const channelQuestions = (id: string): Array<Record<string, unknown>> => {

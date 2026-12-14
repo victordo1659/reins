@@ -91,7 +91,7 @@ describe('rows', () => {
 });
 
 describe('suggest', () => {
-  it('model: provider:model of installed providers, filtered, at most 25; effort: the chat provider levels; other args none', async () => {
+  it('model: provider:model of installed providers, filtered (the caller cuts to 25); effort: the chat provider levels; other args none', async () => {
     const models = ['fake-model', ...Array.from({ length: 30 }, (_, i) => `gp-${i}`)];
     const w = await boot([], { models });
     const file = path.join(w.dir, 'mods', FAKE_PROVIDER, 'mod.json');
@@ -99,7 +99,7 @@ describe('suggest', () => {
     await w.reload();
     const id = await w.session();
     const gp = w.host().suggest(id, 'model', `${FAKE_PROVIDER}:GP`);
-    expect(gp).toHaveLength(25);
+    expect(gp).toHaveLength(30);
     expect(gp[0]).toEqual({ label: 'gp-0 (Fake)', value: `${FAKE_PROVIDER}:gp-0` });
     expect(w.host().suggest(id, 'model', 'gp-29')).toEqual([{ label: 'gp-29 (Fake)', value: `${FAKE_PROVIDER}:gp-29` }]);
     expect(w.host().suggest(id, 'effort', '')).toEqual([{ label: 'Low', value: 'low' }, { label: 'High', value: 'high' }]);

@@ -342,12 +342,20 @@ describe('T12 typed commands and pickers', () => {
   it('posts autocomplete options, refuses other users and values, and updates the card once', async () => {
     const w = await setup({ bound: true });
     const auto = await callback(w, input(w, 4, { name: 'model', options: [{ name: 'model', value: '', focused: true }] }));
+    expect(auto.body.data.choices.map((c: { value: string }) => c.value)).toEqual(['p:haiku', 'p:sonnet', 'q:sonnet']);
     w.send('/model');
-    const card = await picker(w);
+    const first = await picker(w);
+    // two providers: the provider first, then the same card becomes that provider's models
+    expect(select(first).placeholder).toBe('Pick a provider');
+    expect(select(first).options.map((o: { value: string }) => o.value)).toEqual(['p:', 'q:']);
+    const step = await callback(w, press(w, select(first).custom_id, 'p:'));
+    expect(step.body.type).toBe(7);
+    const card = { body: step.body.data } as RestRequest;
     const menu = select(card);
-    expect(menu.placeholder).toBe('Pick a model');
-    expect(menu.options.map(({ label, value }: { label: string; value: string }) => ({ name: label, value }))).toEqual(auto.body.data.choices);
+    expect(menu.placeholder).toBe('Pick a p model');
+    expect(menu.options.map((o: { value: string }) => o.value)).toEqual(['p:haiku', 'p:sonnet']);
     expect(cancel(card)).toMatchObject({ type: 2, label: 'Cancel' });
+    expect(w.texts()).toEqual([]);
     const wrong = await callback(w, press(w, menu.custom_id, 'p:haiku', USER2));
     expect(wrong.body).toMatchObject({ type: 4, data: { flags: 68, content: "This menu is someone else's." } });
     const forged = press(w, menu.custom_id, 'unlisted');
@@ -389,7 +397,7 @@ describe('T12 typed commands and pickers', () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });
     w.host.act = async (...args) => { await pending; return act(...args); };
-    w.send('/model');
+    w.send('/model p:');
     const card = await picker(w);
     const chosen = press(w, select(card).custom_id, 'p:haiku');
     try { expect((await callback(w, chosen)).body.type).toBe(6); } finally { finish(); }

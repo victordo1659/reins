@@ -36,7 +36,7 @@ type Interaction = {
 type Choice = { label: string; value: string };
 type Place = { channel: string; parent?: string };
 type Reply = string | string[];
-type Picker = { place: Place; user: string; until: number; name: string; text: string; options: Choice[] };
+type Picker = { place: Place; user: string; until: number; name: string; text: string; options: Choice[]; option: CommandOption };
 
 const USE = 'Use this in a thread of a linked channel. Link a channel with /project.';
 const PRIVATE = 'Reins links only a private channel: deny View Channel to @everyone, then run /project again.';
@@ -198,29 +198,52 @@ function choices(ctx: InteractionCtx, place: Place, name: string, typed: string,
 const safeChoices = (ctx: InteractionCtx, list: Choice[]) => list.filter(({ value }) =>
   value && value.length <= 100 && ctx.host.redact(value) === value);
 
-async function postPicker(ctx: InteractionCtx, place: Place, user: string, name: string, option: CommandOption, options: Choice[], text: string, notice: string) {
-  const placeholder = `Pick a ${option.name}`;
+/** A picker card: the menu is kept for its presses. undefined: there is nothing to pick. */
+function pickerCard(ctx: InteractionCtx, place: Place, user: string, name: string, option: CommandOption, options: Choice[], text: string, notice: string, what = option.name) {
+  const placeholder = `Pick a ${what}`;
   const list = options.slice(0, 25);
-  const permit = () => ctx.typedAllowed(place.channel, place.parent) ? undefined : USE;
-  if (!list.length) {
-    const prompt = option.autocomplete || option.choices ? `No ${option.name} choices are available.` : `Type /${name} followed by ${option.description.toLowerCase()}.`;
-    await ctx.sender.post(place.channel, { content: words(ctx, notice + prompt) }, permit);
-    return;
-  }
+  if (!list.length) return undefined;
   let menus = pickers.get(ctx);
   if (!menus) pickers.set(ctx, (menus = new Map()));
   const now = ctx.host.now();
   for (const [id, menu] of menus) if (menu.until <= now) menus.delete(id);
   const id = randomUUID();
-  menus.set(id, { place, user, until: now + PICKER_MS, name, text, options: list });
-  const r = await ctx.sender.post(place.channel, {
-    content: words(ctx, `${notice}${placeholder} for /${name}.`),
-    components: [
-      { type: 1, components: [{ type: 3, custom_id: `p:${id}:0`, placeholder: words(ctx, placeholder, 100),
-        options: list.map(({ label, value }) => ({ label: words(ctx, label, 100) || value, value })) }] },
-      { type: 1, components: [{ type: 2, custom_id: `p:${id}:1`, label: 'Cancel', style: 2 }] },
-    ],
-  }, permit);
+  menus.set(id, { place, user, until: now + PICKER_MS, name, text, options: list, option });
+  const more = options.length > list.length ? `\nShowing ${list.length} of ${options.length}: type /${name} and part of the name to find the rest.` : '';
+  return {
+    id, menus,
+    body: {
+      content: words(ctx, `${notice}${placeholder} for /${name}.${more}`),
+      components: [
+        { type: 1, components: [{ type: 3, custom_id: `p:${id}:0`, placeholder: words(ctx, placeholder, 100),
+          options: list.map(({ label, value }) => ({ label: words(ctx, label, 100) || value, value })) }] },
+        { type: 1, components: [{ type: 2, custom_id: `p:${id}:1`, label: 'Cancel', style: 2 }] },
+      ],
+    },
+  };
+}
+
+/** /model with no name: its providers first when there is more than one (owner: hundreds of models are too many for one list). */
+function providerStep(options: Choice[]): Choice[] | undefined {
+  const by = new Map<string, string>();
+  for (const c of options) {
+    const at = c.value.indexOf(':');
+    if (at > 0 && !by.has(c.value.slice(0, at))) by.set(c.value.slice(0, at), /\(([^()]*)\)$/.exec(c.label)?.[1] ?? c.value.slice(0, at));
+  }
+  return by.size > 1 ? [...by].map(([id, label]) => ({ label, value: `${id}:` })) : undefined;
+}
+
+async function postPicker(ctx: InteractionCtx, place: Place, user: string, name: string, option: CommandOption, options: Choice[], text: string, notice: string, whole = false) {
+  const permit = () => ctx.typedAllowed(place.channel, place.parent) ? undefined : USE;
+  const providers = name === 'model' && !notice && whole ? providerStep(options) : undefined;
+  const card = pickerCard(ctx, place, user, name, option, providers ?? options, text, notice, providers ? 'provider' : option.name);
+  if (!card) {
+    const prompt = option.autocomplete || option.choices ? `No ${option.name} choices are available.` : `Type /${name} followed by ${option.description.toLowerCase()}.`;
+    await ctx.sender.post(place.channel, { content: words(ctx, notice + prompt) }, permit);
+    return;
+  }
+  const { id, menus } = card;
+  const r = await ctx.sender.post(place.channel, card.body, permit);
   if (isFail(r)) menus.delete(id);
 }
 
@@ -252,7 +275,7 @@ export async function handleTypedCommand(ctx: InteractionCtx, place: Place, user
     if (value && matches.length === 1) value = matches[0]!.value;
     else {
       const notice = value && !matches.length ? `No match for \`${value}\`.\n` : '';
-      return postPicker(ctx, place, user, name, option, notice ? find('') : matches, text, notice);
+      return postPicker(ctx, place, user, name, option, notice ? find('') : matches, text, notice, !value);
     }
   }
   for (const content of replyParts(ctx, await run(ctx, place, name, value, text))) {
@@ -290,6 +313,13 @@ async function pick(ctx: InteractionCtx, d: Interaction, app: string, id: string
   }
 
   const selected = choice!;
+  if (menu.name === 'model' && selected.value.endsWith(':')) {
+    // the provider was picked: the same card becomes that provider's models
+    const models = safeChoices(ctx, choices(ctx, place, 'model', selected.value, menu.option)).filter((c) => c.value.startsWith(selected.value));
+    const card = pickerCard(ctx, place, menu.user, 'model', menu.option, models, menu.text, '', `${selected.label} model`);
+    await ctx.sender.callback(d.id, d.token, { type: 7, data: card ? card.body : update(`${selected.label} has no models to pick.`) });
+    return;
+  }
   const result = run(ctx, place, menu.name, selected.value, menu.text).then((reply) =>
     update(reply === DONE ? `Ran /${menu.name} with \`${selected.label}\`.` : replyParts(ctx, reply)[0]!));
   let timer: NodeJS.Timeout | undefined;
