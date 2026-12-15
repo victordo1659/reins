@@ -32,7 +32,7 @@
     "postpack": "node pack.mjs post"
   },
   "dependencies": {
-    "@dat999zx/knowl": "5.28.1",
+    "@dat999zx/knowl": "^5.28.3",
     "@mozilla/readability": "0.6.0",
     "@reins/core": "0.1.0",
     "linkedom": "0.18.15",

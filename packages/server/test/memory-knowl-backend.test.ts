@@ -3,11 +3,12 @@ import { exec, spawn, type ChildProcessWithoutNullStreams } from 'node:child_pro
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enumOf } from '../src/mods/memory-knowl/client.js';
-import activate, { knowlBackend, WARM_QUERY } from '../src/mods/memory-knowl/index.js';
+import activate, { globalKnowl, knowlBackend, WARM_QUERY } from '../src/mods/memory-knowl/index.js';
 import type { MemoryBackend, MemoryHost } from '../src/mods/types.js';
 import { PACK_DIR, packMods } from '../../core/test/pack.js';
 import { checkReal } from './knowl-env.js';
@@ -44,7 +45,7 @@ function world(cfg: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) {
   const warms: string[] = [];   // the start-up searches, kept apart from calls
   const host: MemoryHost = {
     home,
-    helperEnv: () => ({ ...process.env, FAKE_KNOWL: file, ...env }),
+    helperEnv: () => ({ ...process.env, FAKE_KNOWL: file, npm_config_prefix: home, ...env }),
     killTree: (pid) => { try { if (pid) process.kill(pid); } catch { /* gone */ } },
     spawnNode: (args, o) => {
       const child = spawn(process.execPath, [FAKE, ...args.slice(1)], { cwd: o.cwd, env: o.env, stdio: 'pipe', windowsHide: true });
@@ -502,6 +503,27 @@ describe('11 settings and the program path', () => {
     const p = program({ version: '5.29.0' });
     w.backend.configure({ program: p }, LIMITS);
     expect((await w.backend.settingsLines()).map((l) => l.text)[0]).toBe(`Knowl used by Reins: installed 5.29.0 at ${p}`);
+  });
+  it('uses the global Knowl when it is newer than the bundled one and in range, else the bundled one', async () => {
+    const bundled = JSON.parse(fs.readFileSync(createRequire(import.meta.url).resolve('@dat999zx/knowl/package.json'), 'utf8')).version as string;
+    const [maj, min] = bundled.split('.').map(Number) as [number, number];
+    const line = async (version: string) => {
+      const prefix = tmp();
+      const entry = globalKnowl({ npm_config_prefix: prefix });
+      fs.mkdirSync(path.dirname(entry), { recursive: true });
+      fs.writeFileSync(entry, '');
+      fs.writeFileSync(path.join(path.dirname(entry), '..', 'package.json'), JSON.stringify({ version }));
+      return (await world({}, { npm_config_prefix: prefix }).backend.settingsLines()).map((l) => l.text)[0];
+    };
+    expect(await line(`${maj}.${min + 1}.0`)).toBe(`Knowl used by Reins: your installed ${maj}.${min + 1}.0, newer than the bundled one`);
+    expect(await line(bundled)).toBe(`Knowl used by Reins: bundled ${bundled}`);
+    expect(await line('6.0.0')).toBe(`Knowl used by Reins: bundled ${bundled}`);
+    expect((await world().backend.settingsLines()).map((l) => l.text)[0]).toBe(`Knowl used by Reins: bundled ${bundled}`);
+  });
+  it('finds the global Knowl where npm puts it', () => {
+    expect(globalKnowl({ APPDATA: 'C:/U/AppData/Roaming' }, 'win32')).toBe(path.join('C:/U/AppData/Roaming', 'npm', 'node_modules', '@dat999zx', 'knowl', 'dist', 'index.js'));
+    expect(globalKnowl({}, 'linux', '/usr/local/bin/node')).toBe(path.join('/usr/local', 'lib', 'node_modules', '@dat999zx', 'knowl', 'dist', 'index.js'));
+    expect(globalKnowl({ npm_config_prefix: '/opt/n' }, 'linux')).toBe(path.join('/opt/n', 'lib', 'node_modules', '@dat999zx', 'knowl', 'dist', 'index.js'));
   });
   it('doctor reports versions and never spawns serve', async () => {
     const w = world();

@@ -79,6 +79,12 @@ function inRange(v: string, range: string): boolean {
     return c === 0;
   });
 }
+/** Where `npm i -g` puts Knowl: the npm prefix when npm set one, else npm's default for this platform. */
+export function globalKnowl(env: NodeJS.ProcessEnv, platform = process.platform, execPath = process.execPath): string {
+  const win = platform === 'win32';
+  const prefix = env.npm_config_prefix || (win ? path.join(env.APPDATA ?? '', 'npm') : path.dirname(path.dirname(execPath)));
+  return path.join(prefix, win ? '' : 'lib', 'node_modules', '@dat999zx', 'knowl', 'dist', 'index.js');
+}
 const said = (e: unknown): string => String(e instanceof Error ? e.message : e).split('\n')[0]!.slice(0, 200);
 const real = (p: string): string => { try { return fs.realpathSync.native(p); } catch { return p; } };
 const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
@@ -158,9 +164,14 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     }
     return words;
   };
+  /** The bundled Knowl, or the user's global one when that is newer and in the range this mod accepts: updating Knowl needs no Reins release. */
   const entryPath = (): string => {
-    if (!entry) entry = values.program || path.join(path.dirname(createRequire(import.meta.url).resolve('@dat999zx/knowl/package.json')), 'dist', 'index.js');
-    return entry;
+    if (entry) return entry;
+    if (values.program) return (entry = values.program);
+    const bundled = path.join(path.dirname(createRequire(import.meta.url).resolve('@dat999zx/knowl/package.json')), 'dist', 'index.js');
+    const installed = globalKnowl(host.helperEnv());
+    const [b, i] = [pkgVersion(bundled), has(installed) ? pkgVersion(installed) : undefined];
+    return (entry = i && b && inRange(i, modJson().knowl.range) && cmp(i, b) > 0 ? installed : bundled);
   };
   /** The environment of every Knowl process: no update check, no model download unless the user's own Knowl may fetch one. */
   const knowlEnv = (): NodeJS.ProcessEnv => {
@@ -195,7 +206,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
   const usedLine = (): string => {
     const e = entryPath();
     const v = pkgVersion(e) ?? 'of an unknown version';
-    return values.program ? `Knowl used by Reins: installed ${v} at ${e}` : `Knowl used by Reins: bundled ${v}`;
+    if (values.program) return `Knowl used by Reins: installed ${v} at ${e}`;
+    return e === globalKnowl(host.helperEnv()) ? `Knowl used by Reins: your installed ${v}, newer than the bundled one` : `Knowl used by Reins: bundled ${v}`;
   };
   const onPath = async (): Promise<string | undefined> => {
     const r = await shell('knowl --version', host.helperEnv(), host.home);
