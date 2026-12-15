@@ -25,7 +25,7 @@ afterEach(async () => {
 function world(tools: unknown[] = TOOLS, extra: Record<string, unknown> = {}) {
   const home = tmp();
   const file = path.join(tmp(), 'fake.json');
-  fs.writeFileSync(file, JSON.stringify({ version: '5.28.1', tools, answers: {}, warm: WARM_QUERY, ...extra }));
+  fs.writeFileSync(file, JSON.stringify({ version: '5.28.4', tools, answers: {}, warm: WARM_QUERY, ...extra }));
   const entry = path.join(tmp(), 'index.js');
   fs.writeFileSync(entry, '');
   const spawns: string[][] = [];
@@ -138,7 +138,7 @@ describe('the tools of an engine with no MCP client (host reins)', () => {
     const cwd = project();
     const { w, log } = spied({ knowl_query: [[{ type: 'text', text: '[]' }]] });
     expect(await w.backend.callTool!({ cwd }, 'knowl_query', { query: 'x' }, sig())).toBe('[]');
-    expect(logged(log)).toEqual([{ name: 'knowl_query', arguments: { query: 'x' } }]);
+    expect(logged(log)).toEqual([{ name: 'knowl_query', arguments: { query: 'x', __projectRoot: cwd } }]);
   });
   it('callTool refuses a name outside the list and sends nothing', async () => {
     const cwd = project();

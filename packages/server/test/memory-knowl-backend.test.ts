@@ -38,20 +38,22 @@ type Spawned = { args: string[]; cwd: string; env: NodeJS.ProcessEnv; child: Chi
 /** A host whose spawnNode runs fake-knowl.mjs with the scripted file and records each spawn. */
 function world(cfg: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) {
   const home = tmp();
+  const knowlHome = path.join(tmp(), 'knowl-home');
   const file = path.join(tmp(), 'fake.json');
-  fs.writeFileSync(file, JSON.stringify({ version: '5.28.1', tools: TOOLS, answers: {}, warm: WARM_QUERY, ...cfg }));
+  fs.writeFileSync(file, JSON.stringify({ version: '5.28.4', tools: TOOLS, answers: {}, warm: WARM_QUERY, ...cfg }));
   const spawns: Spawned[] = [];
   const calls: Array<{ name: string; arguments: Record<string, any> }> = [];
   const warms: string[] = [];   // the start-up searches, kept apart from calls
+  const roots: unknown[] = [];  // the project each call named (the shared server answers for many)
   const host: MemoryHost = {
     home,
-    helperEnv: () => ({ ...process.env, FAKE_KNOWL: file, npm_config_prefix: home, ...env }),
+    helperEnv: () => ({ ...process.env, FAKE_KNOWL: file, npm_config_prefix: home, KNOWL_HOME: knowlHome, ...env }),
     killTree: (pid) => { try { if (pid) process.kill(pid); } catch { /* gone */ } },
     spawnNode: (args, o) => {
       const child = spawn(process.execPath, [FAKE, ...args.slice(1)], { cwd: o.cwd, env: o.env, stdio: 'pipe', windowsHide: true });
       const s: Spawned = { args, cwd: o.cwd, env: o.env, child, closed: false };
       const send = child.stdin.write.bind(child.stdin);
-      child.stdin.write = ((chunk: any, ...rest: any[]) => { try { const m = JSON.parse(String(chunk)); if (m.method === 'tools/call') { if (m.params?.arguments?.query === WARM_QUERY) warms.push(m.params.name); else calls.push(m.params); } } catch { /* not a call */ } return send(chunk, ...rest); }) as typeof child.stdin.write;
+      child.stdin.write = ((chunk: any, ...rest: any[]) => { try { const m = JSON.parse(String(chunk)); if (m.method === 'tools/call') { const { __projectRoot, ...args } = m.params?.arguments ?? {}; roots.push(__projectRoot); if (args.query === WARM_QUERY) warms.push(m.params.name); else calls.push({ ...m.params, arguments: args }); } } catch { /* not a call */ } return send(chunk, ...rest); }) as typeof child.stdin.write;
       child.on('close', () => { s.closed = true; });
       spawns.push(s);
       return child;
@@ -59,7 +61,7 @@ function world(cfg: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) {
   };
   const backend = knowlBackend(host);
   backends.push(backend);
-  return { home, host, spawns, calls, warms, backend, file };
+  return { home, knowlHome, host, spawns, calls, warms, roots, backend, file };
 }
 /** A project folder: a `.git` entry and, unless told otherwise, a `.knowl/config.json`. */
 function project(o: { config?: boolean } = {}) {
@@ -98,7 +100,7 @@ describe('1 the handshake: version and tools', () => {
     const h = await w.backend.start({ cwd: project() }, new AbortController().signal);
     expect(h.state).toBe('unsupported');
     expect(h.words).toMatch(/^Memory is off: this Knowl \(5\.20\.0\) /);
-    expect(h.words).toContain('>=5.28.1 <6.0.0');
+    expect(h.words).toContain('>=5.28.4 <6.0.0');
   });
   it('a tools list without knowl_context is unsupported and names the tool', async () => {
     const w = world({ tools: TOOLS.filter((t) => t.name !== 'knowl_context') });
@@ -114,7 +116,7 @@ describe('1 the handshake: version and tools', () => {
     const h = await ready(full, project());
     expect(h.can).toContain('history');
     expect(h.can).toContain('recall');
-    expect(h.version).toBe('5.28.1');
+    expect(h.version).toBe('5.28.4');
   });
   it('a child that dies before the handshake is an error, not a throw', async () => {
     const w = world({ exitAfter: 0 });
@@ -132,13 +134,13 @@ describe('2 the version guard', () => {
     fs.writeFileSync(path.join(w.home, 'memory-knowl.json'), JSON.stringify({ [keyOf(cwd)]: '5.30.0' }));
     const h = await w.backend.start({ cwd }, new AbortController().signal);
     expect(h.state).toBe('unsupported');
-    expect(h.words).toBe("This project's memory was last opened by Knowl 5.30.0; the Knowl Reins uses (5.28.1) is older. Choose your installed Knowl in Settings or update Reins.");
+    expect(h.words).toBe("This project's memory was last opened by Knowl 5.30.0; the Knowl Reins uses (5.28.4) is older. Choose your installed Knowl in Settings or update Reins.");
   });
   it('a normal start records the version for the root', async () => {
     const w = world();
     const cwd = project();
     await ready(w, cwd);
-    expect(JSON.parse(fs.readFileSync(path.join(w.home, 'memory-knowl.json'), 'utf8'))).toEqual({ [keyOf(cwd)]: '5.28.1' });
+    expect(JSON.parse(fs.readFileSync(path.join(w.home, 'memory-knowl.json'), 'utf8'))).toEqual({ [keyOf(cwd)]: '5.28.4' });
   });
 });
 
@@ -198,7 +200,18 @@ describe('4 a child that exits', () => {
 });
 
 describe('5 the pool', () => {
-  it('stops the least recently used child over maxProjects', async () => {
+  it('every project shares one process, and each call names its own project', async () => {
+    const w = world();
+    const [a, b] = [project(), project()];
+    await ready(w, a);
+    await ready(w, b);
+    expect(w.spawns).toHaveLength(1);
+    expect(w.spawns[0]!.cwd).toBe(fs.realpathSync.native(w.knowlHome));
+    expect(w.roots).toEqual([a, b]);
+    await w.backend.stopAll();
+    expect(w.spawns[0]!.closed).toBe(true);
+  });
+  it('drops the least recently used project over maxProjects; the shared process stays', async () => {
     const w = world();
     w.backend.configure({}, { maxProjects: 2, idleMinutes: 30 });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
@@ -208,26 +221,25 @@ describe('5 the pool', () => {
     await ready(w, b);
     await vi.advanceTimersByTimeAsync(1);
     await ready(w, c);
-    await vi.waitFor(() => expect(w.spawns[0]!.closed).toBe(true));
-    expect(w.spawns).toHaveLength(3);
-    expect(w.spawns[1]!.closed).toBe(false);
-    expect(w.spawns[2]!.closed).toBe(false);
+    expect(w.spawns).toHaveLength(1);
+    expect(w.spawns[0]!.closed).toBe(false);
     expect((await w.backend.health({ cwd: a })).state).toBe('stopped');
     expect((await w.backend.health({ cwd: c })).state).toBe('ready');
   });
-  it('stopUnused keeps the open folders and resolves after the others have closed', async () => {
+  it('stopUnused keeps the open folders and drops the others; the shared process stays', async () => {
     const w = world();
     w.backend.configure({}, { maxProjects: 4, idleMinutes: 30 });
     const [a, b, c] = [project(), project(), project()];
     for (const d of [a, b, c]) await ready(w, d);
     await w.backend.stopUnused([a]);
-    expect(w.spawns.map((s) => s.closed)).toEqual([false, true, true]);
+    expect(w.spawns.map((s) => s.closed)).toEqual([false]);
     expect((await w.backend.health({ cwd: a })).state).toBe('ready');
+    expect((await w.backend.health({ cwd: b })).state).toBe('stopped');
   });
 });
 
 describe('6 idle', () => {
-  it('a call keeps a child; idleMinutes without one stops it', async () => {
+  it('a call keeps a project; idleMinutes without one drops it, and the shared process stays warm', async () => {
     const w = world({ answers: { knowl_query: [text([row('a', 'project')])] } });
     w.backend.configure({}, { maxProjects: 4, idleMinutes: 30 });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
@@ -236,10 +248,10 @@ describe('6 idle', () => {
     await vi.advanceTimersByTimeAsync(29 * 60_000);
     await w.backend.list({ cwd }, { limit: 5 });
     await vi.advanceTimersByTimeAsync(29 * 60_000);
-    expect(w.spawns[0]!.closed).toBe(false);
+    expect((await w.backend.health({ cwd })).state).toBe('ready');
     await vi.advanceTimersByTimeAsync(60_000);
-    await vi.waitFor(() => expect(w.spawns[0]!.closed).toBe(true));
     expect((await w.backend.health({ cwd })).state).toBe('stopped');
+    expect(w.spawns[0]!.closed).toBe(false);
   });
 });
 
@@ -300,7 +312,7 @@ describe('8 the store root', () => {
     const deep = path.join(root, 'a', 'b');
     fs.mkdirSync(deep, { recursive: true });
     await ready(w, deep);
-    expect(w.spawns[0]!.cwd).toBe(root);
+    expect(w.roots[0]).toBe(root);
     expect(w.spawns[0]!.args.slice(1)).toEqual(['serve', '--host', 'reins']);
     expect(w.spawns[0]!.env.KNOWL_NO_UPDATE_CHECK).toBe('1');
     expect(w.spawns[0]!.env.KNOWL_SKIP_MODEL_DOWNLOAD).toBe('1');
@@ -314,7 +326,7 @@ describe('8 the store root', () => {
     const wt = tmp();
     fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${gd}\n`);
     const h = await ready(w, wt);
-    expect(w.spawns[0]!.cwd).toBe(main);
+    expect(w.roots[0]).toBe(main);
     expect(h.notice).toBe(`Memory started a store in ${path.join(main, '.knowl')} for this project.`);
   });
   it('a linked worktree finds the config of the main checkout', async () => {
@@ -326,14 +338,14 @@ describe('8 the store root', () => {
     const wt = tmp();
     fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${gd}\n`);
     const h = await ready(w, wt);
-    expect(w.spawns[0]!.cwd).toBe(main);
+    expect(w.roots[0]).toBe(main);
     expect(h.notice).toBeUndefined();
   });
   it('a plain git repo resolves to its root; the first start says so and the second does not', async () => {
     const w = world();
     const root = project({ config: false });
     const first = await ready(w, root);
-    expect(w.spawns[0]!.cwd).toBe(root);
+    expect(w.roots[0]).toBe(root);
     expect(first.notice).toBe(`Memory started a store in ${path.join(root, '.knowl')} for this project.`);
     const second = await ready(w, root);
     expect(second.notice).toBeUndefined();
@@ -495,7 +507,7 @@ describe('11 settings and the program path', () => {
     const lines = (await w.backend.settingsLines()).map((l) => l.text);
     expect(lines[0]).toMatch(/^Knowl used by Reins: bundled \d+\.\d+\.\d+/);
     expect(lines).toContain('Knowl is open source under Apache-2.0.');
-    expect(lines.some((l) => /npm i -g @dat999zx\/knowl/.test(l) && l.includes('>=5.28.1 <6.0.0'))).toBe(true);
+    expect(lines.some((l) => /npm i -g @dat999zx\/knowl/.test(l) && l.includes('>=5.28.4 <6.0.0'))).toBe(true);
     expect(lines.some((l) => l.includes('close the apps that use it') && !l.includes('Claude sessions'))).toBe(true);
     const own = project();
     fs.writeFileSync(path.join(own, '.mcp.json'), JSON.stringify({ mcpServers: { knowl: {} } }));

@@ -99,7 +99,7 @@ const NOT_OPEN = 'cwd must be the folder of an open session.';
 const OFF = 'Memory is off. Turn it on in Settings.';
 const ROUTE_MS = 10_000;
 const START_MS = 30_000;
-const FIRST_MS = 15_000;   // owner: wait for memory rather than reply without it; a cold Knowl start measured 5 to 6.5 s here
+const FIRST_MS = 15_000;   // owner: wait for memory rather than reply without it; a cold memory start measured 5 to 6.5 s here
 const MAX_ITEMS = 25;
 const MAX_TEXT = 8_000;
 // The text an edit's undo puts back: the most an edit of a note may hold (PUT takes 20,000).

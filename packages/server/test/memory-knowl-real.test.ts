@@ -239,6 +239,19 @@ describe.skipIf(!bundledEntry)('the Knowl backend over the bundled Knowl', () =>
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
   });
 
+  it('7b two projects share one process and never see each other', { timeout: 120_000 }, async () => {
+    const b = make();
+    const a = { cwd: world.repo('share-a') };
+    const other = { cwd: world.repo('share-b') };
+    for (const s of [a, other]) { const h = await b.start(s, quiet); expect(h.state, h.words).toBe('ready'); }
+    expect(children).toHaveLength(1);
+    await b.write(a, { purpose: 'outcome', title: 'Quokka rollout ended well', text: 'The quokka rollout passed in project A.', inferred: false, by: { session: 's1', runId: 'r1', workflow: 'quokka' } });
+    expect((await b.recall(a, { text: 'quokka rollout', limit: 5 }, quiet)).map((i) => i.title)).toContain('Quokka rollout ended well');
+    expect((await b.recall(other, { text: 'quokka rollout', limit: 5 }, quiet)).map((i) => i.title)).not.toContain('Quokka rollout ended well');
+    expect((await b.list(other, { limit: 25 })).map((i) => i.title)).not.toContain('Quokka rollout ended well');
+    await b.stopAll();
+  });
+
   it('8 the global store never reaches recall, list, the pack, or an edit', { timeout: 180_000 }, async () => {
     const repo = world.repo('global-repo');
     const [globalId, projectId] = await seed(repo, [
