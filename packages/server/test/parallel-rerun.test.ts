@@ -46,7 +46,13 @@ const dirOf = (w: World, id: string, name: string) => row(w, id).job!.tasks.find
 const lastStatus = (w: World, s: string) => (w.store.readLog(s).filter((r) => r.type === 'status').at(-1)?.data as { status?: string } | undefined)?.status;
 const texts = (w: World, s: string) => w.rows(s, 'message').map((r) => (r.data as { text?: string }).text ?? '');
 const why = (w: World, id: string, name: string) => row(w, id).job!.notMerged.find((x) => x.name === name)?.why;
-const rerun = (w: World, id: string, task: unknown) => w.api('POST', `/api/parallel/${id}/rerun`, { body: { task } });
+/** A rerun as a person presses it: a failed check still undoing its merge holds the folder a moment (seconds on a slow CI box), so press again while it says so. */
+async function rerun(w: World, id: string, task: unknown) {
+  for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 100))) {
+    const r = await w.api('POST', `/api/parallel/${id}/rerun`, { body: { task } });
+    if (r.status !== 409 || !/merge check is still running/.test(String(r.json?.error)) || Date.now() - t > 30_000) return r;
+  }
+}
 
 async function world(spec: Record<string, unknown>, fence = true) {
   const turns = [AGAIN, AGAIN, AGAIN, TURNS, TURNS, TURNS, TURNS, TURNS, TURNS];
