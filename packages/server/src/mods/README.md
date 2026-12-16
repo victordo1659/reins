@@ -680,30 +680,61 @@ export default function activate(api) {
 
 ## Channel mods: Discord
 
-A `channel` mod links Reins to a chat app. The bundled `discord` mod links ONE private Discord thread you choose to ONE dedicated Reins chat in ONE folder you choose. It replies in the thread only to turns that started from a Discord message. App turns, background wakes, card details, tool arguments and error text are never sent.
+The bundled `discord` channel mod links a private Discord text channel to a Reins project folder. A bound thread and its Reins chat share the same conversation. Reins connects once you have set up both the config and the bot token.
 
-It does nothing until both the config file and the token exist: no connection, no request, no file except `discord/status.json`.
+### Set up the bot
 
-Setup:
-1. Make a NEW bot application for Reins in the Discord developer portal. Never use Hermes' bot, never run one token in two programs, and do not change the live Hermes bot.
-2. Switch on the MESSAGE_CONTENT intent for it.
-3. Invite it to your server with only View Channel and Send Messages in Threads (no Manage Threads).
-4. Make a private thread yourself and add the bot to it. A private thread is visible to its members and to moderators: the user list below limits who drives the chat, not who reads it.
-5. Write `<Reins home>/discord/config.json` (Reins never writes it):
+1. Create a new bot application for Reins in the Discord Developer Portal and enable the **Message Content Intent** (`MESSAGE_CONTENT`). Never use Hermes' bot or run the same token in two programs.
+2. Invite the bot to your server with the `bot` and `applications.commands` scopes and the **Administrator** permission (tick everything; the bot needs nothing special). The smallest set that works is View Channel, Send Messages, Send Messages in Threads, Create Public Threads, Attach Files, Read Message History and Add Reactions.
+3. Make a private text channel. Deny **View Channel** to `@everyone` in that channel's permissions, then allow it for the bot's role and the roles or members who should see the chat. Threads inherit the channel's visibility. Anyone who can view the channel can read its public threads, including server admins. The Reins user list below controls who can send messages to Reins, run commands, and answer cards.
+4. Write `<Reins home>/discord/config.json`:
+
    ```json
-   { "bot": "<bot user id>", "guild": "<server id>", "thread": "<private thread id>", "cwd": "E:\\sandbox\\reins-discord", "users": ["<your user id>"] }
+   { "bot": "<bot user id>", "guild": "<server id>", "users": ["<your user id>"] }
    ```
-   Ids are 17 to 20 digits, `users` holds 1 to 20 ids, `cwd` is absolute. Any other key or a wrong field refuses the file, and `discord/status.json` says why.
-6. Save the token without putting it in a command line or shell history. In PowerShell:
-   `[Net.NetworkCredential]::new('', (Read-Host 'Bot token' -AsSecureString)).Password | reins key discord DISCORD_BOT_TOKEN`
-   `reins key` reads the key from stdin only; it refuses a key given as an argument. Then restart Reins.
 
-How it behaves:
-- Each allowed message from a listed user in that thread is sent to the chat, which Reins makes in `cwd` on the first message. Text from Discord runs the same hooks and the same auto-approve setting as text typed in the app.
-- Approvals stay in the app. When the chat waits for you, the thread gets one line saying so and nothing about the card.
-- While a turn runs, a new message gets a busy line and is not sent. `stop` stops a turn that came from Discord.
-- Slash commands and attachments are refused with a line. Replies are cut at 1,900 characters and 4 posts. Replies never ping anyone.
-- After Reins was offline, the thread gets one notice: messages sent meanwhile may not have run. Nothing is fetched or replayed.
-- Close the chat in the app: the next message reopens it. If the chat's folder is deleted, the bridge stops sending ("gone"); remove `discord/state.json` and restart to start a new chat. If the bot loses the thread, the status is `blocked` until the next connect.
-- Remove the mod in Settings, or delete its key: the bot disconnects at once.
-- The token lives only in `secrets.json`, masked everywhere else.
+   Use Discord IDs with 17 to 20 digits. List 1 to 20 users. If setup fails, check `<Reins home>/discord/status.json`.
+5. Save the token through stdin to keep it out of the command line and shell history. In PowerShell:
+
+   ```powershell
+   [Net.NetworkCredential]::new('', (Read-Host 'Bot token' -AsSecureString)).Password | reins key discord DISCORD_BOT_TOKEN
+   ```
+
+   Then restart Reins.
+6. Once the commands appear, go to **Server Settings > Integrations** and grant access to the allowed users who aren't admins. Discord hides the commands from non-admins by default (`default_member_permissions: "0"`).
+
+### Link a folder and start chatting
+
+- In the private channel, run `/project` and pick a folder that already has a Reins chat. The reply lists the roles, member count when applicable, and server admins who can see the channel. Reins checks privacy again on a fresh connection and when channel permissions change. Running `/project` again changes the folder for new bindings. Existing threads keep their chats.
+- To start from Discord, @mention the bot in a message in the linked channel. Reins starts a thread from that message, removes its own mention, and sends the text to a new chat. Reins ignores channel messages that omit the mention. Inside a thread under the linked channel, an allowed user's first message starts a chat if the thread is unbound. You can talk there without mentioning the bot.
+- Use `/new` in the linked channel or one of its threads to create a thread named **New chat**. Its first message starts the chat. Use `/resume` to pick an existing, unbound chat from the linked folder. In the parent channel, it creates a thread. In an unbound thread, it uses that thread.
+- A new app chat or scheduled run in a linked folder gets a thread when it first receives a user message or starts working while the bridge is connected. A new binding shares recent text history, up to 10 Discord messages. Use `/resume` for older app chats.
+- Rename a bound thread in Discord to rename the Reins chat. Anyone who can rename that thread in Discord can do this. Reins never renames a Discord thread.
+
+### Commands, replies, and approvals
+
+- On Discord desktop, send the command as a regular message, such as `/model` or `/help`. When a command needs you to choose from a list, Reins posts a picker card in the channel or thread. On the phone, the `/` list shows the registered commands.
+- The server's command list includes enabled Reins registry commands such as `/model`, `/effort`, `/goal`, `/run`, and `/stop`. Use chat commands in a bound thread. Playbooks, templates, and skills from linked folders can each get a command, up to Discord's limit of 100 commands total. Use `/use` in a bound thread to pick an item from that chat's folder and supply text if needed, including for items that have no separate Discord command.
+- `/approval` with `ask` or `auto` changes the same global auto-approve switch as the app. It applies to every Reins chat. Pending tool approvals and supported questions show buttons in the thread. Answering in Discord or Reins updates the same question and removes the Discord buttons. Answer spending limit cards and bound approvals in Reins. Use the app for **Request changes**.
+- Ordinary Discord messages enter the chat as `[name] text`, using the server nickname when available. A message sent while Reins is working is queued as a steer. App messages and steers appear in Discord as `App:` and `App (steer):`. Replies update as model rounds finish. The thread also shows tool summaries, notes, goals, failure messages, and background wakes. Thinking and raw tool results stay in Reins, apart from files marked for display. Reins redacts outgoing text and suppresses mentions in its posts.
+- The thread gets one short line with the model and reasoning level when the chat first appears there and whenever either changes. Long replies use up to 10 messages of 1,900 characters each. If more remains, the thread says **The rest is in the Reins app.**
+- Discord messages can bring up to 10 attachments into Reins, at most 25 MiB each. Reins sends app attachments and files marked for display by tools to Discord, one file per upload, up to 20 MiB per file. Larger outbound files stay in the app.
+
+### Reconnect, migrate, or disconnect
+
+- On a fresh connection, Reins fetches up to 50 missed messages from each bound thread. It runs typed commands and sends ordinary messages to the chat as one batch with up to 10 files. If Reins cannot fetch the messages, it posts **Messages sent while Reins was disconnected may not have run. Resend as needed.** Mentions in the parent channel and activity in unbound threads are outside catch-up.
+- Reins also catches up Discord with recent activity from each bound app chat, up to 30 visible log entries, and shows open approval cards. Look in the app for earlier activity. A thread deleted in Discord loses its binding. The chat stays in Reins.
+- Upgrading from W36? Keep `bot`, `guild`, and `users`, then run `/project` in a private text channel. Reins ignores the old `thread` and `cwd` fields. The old thread binding does not carry over. Use `/resume` to bring the old chat into a thread in its linked folder.
+- Remove the Discord mod in Settings or delete its saved key to disconnect the bot.
+
+### Agent tools
+
+With the bot connected, use `reins_find` to find the Discord tools. They work in channels linked with `/project` that have passed the privacy check, and in their threads.
+
+- `discord_channels` lists linked channels, their project folders and up to 20 recent threads per channel. It includes a bound chat's title when available.
+- `discord_read` reads up to 50 recent messages with their ID, author, time, text, and attachment names. The bot needs Read Message History.
+- `discord_send` posts text and up to 10 optional files using paths relative to the current chat's folder. Files can be up to 20 MiB each. A send uses at most 10 Discord messages of up to 1,900 characters each.
+- `discord_thread` starts a public thread in a linked channel and posts its first message. An allowed user can start a chat by talking there or bind an existing chat with `/resume`.
+- `discord_react` adds a single Unicode emoji. The bot needs Add Reactions to start a new reaction.
+
+Reading and listing are read-only. Sending, starting a thread and reacting use the standard tool approval flow and respect the global auto-approve setting. Reins redacts message text and suppresses all mentions in its posts.

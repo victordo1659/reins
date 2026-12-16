@@ -4,8 +4,9 @@
   "kind": "channel",
   "version": "1.0.0",
   "label": "Discord",
-  "description": "Links one private Discord thread you choose to one Reins chat in a folder you choose",
+  "description": "Links private Discord channels to project folders: each thread is a Reins chat",
   "main": "index.js",
   "order": 100,
+  "provides": { "tools": ["discord_read", "discord_send", "discord_thread", "discord_react", "discord_channels"] },
   "keys": [{ "env": "DISCORD_BOT_TOKEN" }]
 }

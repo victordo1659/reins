@@ -76,6 +76,7 @@ export function connectGateway(o: GatewayOpts): { stop(): Promise<void> } {
   const lost = () => {
     ws = undefined; clear();
     if (++failures >= MAX_FAILS) return giveUp('Discord could not be reached 10 times. Restart Reins to try again.');
+    say('connecting', session ? 'Reconnecting to Discord.' : 'Connecting to Discord.');
     timer(connect, Math.min(60_000, 1000 * 2 ** (failures - 1)));
   };
 

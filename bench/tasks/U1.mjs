@@ -8,5 +8,5 @@ export default {
   servers: ['blender'],
   skills: [],
   delayMs: 2000, // the ask is sent this long after the server starts
-  grade: (trace, world) => viaTool(trace, 'blender', 'scene_objects', 'Cube_QX41'),
+  grade: (trace, _world) => viaTool(trace, 'blender', 'scene_objects', 'Cube_QX41'),
 };

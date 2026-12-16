@@ -8,10 +8,15 @@ import type { AddressInfo } from 'node:net';
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 export type GatewayFrame = { conn: number; raw: string; json: any; masked: boolean };
-export type RestRequest = { method: string; path: string; headers: Record<string, string>; body: any; raw: string };
-export type RestReply = { status?: number; headers?: Record<string, string>; body?: unknown; delayMs?: number };
-export type FakeChannel = { type?: number; guild_id?: string; status?: number; delayMs?: number };
+/** `body` of a multipart request is `{ payload, files: [{ name, size }] }`; `buf` is the request as it arrived. */
+export type RestRequest = { method: string; path: string; headers: Record<string, string>; body: any; raw: string; buf: Buffer };
+/** A Buffer `body` goes out as it is; `code` adds Discord's JSON error code to the body. */
+export type RestReply = { status?: number; headers?: Record<string, string>; body?: unknown; code?: number; delayMs?: number };
+export type FakeChannel = { type?: number; guild_id?: string; status?: number; delayMs?: number; parent_id?: string; permission_overwrites?: Array<{ id: string; type: number; allow?: string; deny?: string }> };
+/** The `application.id` of every READY. */
+export const APP_ID = '900000000000000001';
 export type FakeUser = { id: string; bot?: boolean; username?: string };
+type HistoryMessage = { id: string; channel_id: string } & Record<string, unknown>;
 
 export type FakeDiscordOpts = {
   /** Send op 10 Hello on connect (default true). */
@@ -35,6 +40,8 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
   const conns: Conn[] = [];
   const sent: Array<{ s: number; t: string; d: unknown }> = []; // every dispatch, for replay on Resume
   const channels = new Map<string, FakeChannel>();
+  const history = new Map<string, HistoryMessage[]>();
+  const clientCloses: Array<{ conn: number; code: number | undefined }> = [];
   const routes = new Map<string, RestReply[]>();
   const waiters: Array<() => void> = [];
   const upgrades: Array<{ url: string; headers: Record<string, string> }> = [];
@@ -42,6 +49,9 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
   let seq = 0;
   let nextConn = 0;
   let sessionId = 'fake-session';
+  let nextId = 0;
+  const snowflake = () => String(800000000000000000n + BigInt(++nextId));
+  const files = new Map<string, Buffer>(); // the fake CDN
 
   const wake = () => { for (const w of waiters.splice(0)) w(); };
   const waitFor = <T>(find: () => T | undefined, ms = 3000, what = 'a fake-discord event'): Promise<T> =>
@@ -74,6 +84,7 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
 
   const onClientFrame = (c: Conn, opcode: number, payload: Buffer, masked: boolean) => {
     if (opcode === 8) { // close: echo it and end
+      clientCloses.push({ conn: c.id, code: payload.length >= 2 ? payload.readUInt16BE(0) : undefined });
       write(c, frameOut(8, payload.subarray(0, 2)));
       c.open = false; c.sock.end();
       return;
@@ -96,7 +107,7 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (d) => chunks.push(d));
-    req.on('end', () => void rest(req, res, Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => void rest(req, res, Buffer.concat(chunks)));
   });
 
   server.on('upgrade', (req, sock: Duplex) => {
@@ -134,29 +145,65 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
   });
 
   // ---- REST ----
-  async function rest(req: http.IncomingMessage, res: http.ServerResponse, raw: string) {
+  async function multipart(buf: Buffer, type: string) {
+    const form = await new Response(new Uint8Array(buf), { headers: { 'content-type': type } }).formData();
+    const out: { payload: any; files: Array<{ name: string; size: number }> } = { payload: undefined, files: [] };
+    for (const [k, v] of form) {
+      if (typeof v !== 'string') out.files.push({ name: v.name, size: v.size });
+      else if (k === 'payload_json') out.payload = JSON.parse(v);
+    }
+    return out;
+  }
+
+  /** The answer of an unscripted request. */
+  function defaultReply(method: string, path: string, body: any, query: URLSearchParams): RestReply {
+    let m: RegExpExecArray | null;
+    if (method === 'GET' && (m = /^\/channels\/(\d+)$/.exec(path)) && channels.has(m[1])) {
+      const ch = channels.get(m[1])!;
+      return ch.status && ch.status !== 200
+        ? { status: ch.status, body: { message: 'Missing Access', code: 50001 }, delayMs: ch.delayMs }
+        : { status: 200, body: { id: m[1], type: ch.type ?? 12, guild_id: ch.guild_id, parent_id: ch.parent_id, permission_overwrites: ch.permission_overwrites }, delayMs: ch.delayMs };
+    }
+    if (method === 'POST' && /^\/channels\/\d+\/messages$/.test(path)) return { body: { id: String(1000 + requests.length), content: (body?.payload ?? body)?.content } };
+    if (method === 'PATCH' && (m = /^\/channels\/\d+\/messages\/(\d+)$/.exec(path))) return { body: { id: m[1], content: body?.content } };
+    if (method === 'POST' && (m = /^\/channels\/(\d+)(?:\/messages\/(\d+))?\/threads$/.exec(path))) {
+      // a thread from a message has the message's id; without a message Discord's default type is private (12)
+      const id = m[2] ?? snowflake();
+      const thread = { type: m[2] ? 11 : body?.type ?? 12, parent_id: m[1], guild_id: channels.get(m[1])?.guild_id };
+      channels.set(id, thread);
+      return { status: 201, body: { id, name: body?.name, ...thread } };
+    }
+    if (method === 'GET' && (m = /^\/channels\/(\d+)\/messages$/.exec(path))) {
+      const after = BigInt(query.get('after') ?? '0');
+      const limit = Number(query.get('limit') ?? 50);
+      const newer = (history.get(m[1]) ?? []).filter((message) => BigInt(message.id) > after);
+      return { body: newer.sort((a, b) => (BigInt(a.id) > BigInt(b.id) ? -1 : 1)).slice(0, limit) };
+    }
+    if (method === 'PUT' && /^\/channels\/\d+\/thread-members\/@me$/.test(path)) return { status: 204 };
+    if (method === 'PUT' && /^\/applications\/\d+\/guilds\/\d+\/commands$/.test(path)) return { body };
+    if (method === 'POST' && /^\/interactions\/[^/]+\/[^/]+\/callback$/.test(path)) return { status: 204 };
+    if ((method === 'PATCH' || method === 'POST') && /^\/webhooks\/\d+\/[^/]+(\/messages\/[^/]+)?$/.test(path)) return { body: { id: snowflake(), content: body?.content } };
+    if (method === 'GET' && files.has(path)) return { headers: { 'content-type': 'application/octet-stream' }, body: files.get(path) };
+    return { status: 404, body: { message: 'Unknown', code: 0 } };
+  }
+
+  async function rest(req: http.IncomingMessage, res: http.ServerResponse, buf: Buffer) {
     const url = new URL(req.url ?? '/', 'http://x');
     const path = url.pathname.startsWith('/api/v10') ? url.pathname.slice('/api/v10'.length) : url.pathname;
-    let body: any = raw; try { body = raw ? JSON.parse(raw) : undefined; } catch { /* keep raw */ }
-    const rec: RestRequest = { method: req.method ?? 'GET', path: path + url.search, headers: req.headers as Record<string, string>, body, raw };
+    const raw = buf.toString('utf8');
+    const type = req.headers['content-type'] ?? '';
+    let body: any = raw;
+    try { body = type.startsWith('multipart/') ? await multipart(buf, type) : raw ? JSON.parse(raw) : undefined; } catch { /* keep raw */ }
+    const rec: RestRequest = { method: req.method ?? 'GET', path: path + url.search, headers: req.headers as Record<string, string>, body, raw, buf };
     requests.push(rec);
     wake();
     let reply: RestReply | undefined;
     const q = routes.get(`${rec.method} ${path}`);
     if (q?.length) reply = q.length > 1 ? q.shift() : q[0]; // the last scripted reply sticks
-    else {
-      const m = /^\/channels\/(\d+)$/.exec(path);
-      if (rec.method === 'GET' && m && channels.has(m[1])) {
-        const ch = channels.get(m[1])!;
-        reply = ch.status && ch.status !== 200
-          ? { status: ch.status, body: { message: 'Missing Access', code: 50001 }, delayMs: ch.delayMs }
-          : { status: 200, body: { id: m[1], type: ch.type ?? 12, guild_id: ch.guild_id }, delayMs: ch.delayMs };
-      } else if (rec.method === 'POST' && /^\/channels\/\d+\/messages$/.test(path)) {
-        reply = { status: 200, body: { id: String(1000 + requests.length), content: body?.content } };
-      } else reply = { status: 404, body: { message: 'Unknown', code: 0 } };
-    }
+    else reply = defaultReply(rec.method, path, body, url.searchParams);
     if (reply?.delayMs) await new Promise((r) => setTimeout(r, reply!.delayMs));
-    const payload = typeof reply?.body === 'string' ? reply.body : JSON.stringify(reply?.body ?? {});
+    const data = reply?.code === undefined ? reply?.body : { message: 'Error', ...(reply.body as object | undefined), code: reply.code };
+    const payload = typeof data === 'string' || Buffer.isBuffer(data) ? data : JSON.stringify(data ?? {});
     res.writeHead(reply?.status ?? 200, { 'content-type': 'application/json', ...reply?.headers });
     res.end(payload);
   }
@@ -169,7 +216,7 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
     /** ws:// URL for the gateway and http:// base for REST; pass these to makeDiscord(host, overrides). */
     gatewayUrl: `ws://127.0.0.1:${port}/?v=10&encoding=json`,
     apiUrl: `http://127.0.0.1:${port}/api/v10`,
-    frames, requests, upgrades,
+    frames, requests, upgrades, clientCloses,
     get connections() { return conns.length; },
     get openConnections() { return conns.filter((c) => c.open).length; },
 
@@ -177,9 +224,16 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
     hello(interval = o.heartbeatInterval) { write(cur(), frameOut(1, Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: interval } })))); },
     ready(user: FakeUser, extra: { session_id?: string; resume_gateway_url?: string } = {}) {
       sessionId = extra.session_id ?? sessionId;
-      api.dispatch('READY', { v: 10, user: { bot: true, username: 'reins-test', ...user }, session_id: sessionId, resume_gateway_url: extra.resume_gateway_url ?? `ws://127.0.0.1:${port}` , guilds: [] });
+      api.dispatch('READY', { v: 10, user: { bot: true, username: 'reins-test', ...user }, application: { id: APP_ID }, session_id: sessionId, resume_gateway_url: extra.resume_gateway_url ?? `ws://127.0.0.1:${port}` , guilds: [] });
     },
     resumed() { api.dispatch('RESUMED', {}); },
+    /** INTERACTION_CREATE (2 command, 3 component, 4 autocomplete); `d` adds `data`, `guild_id`, `channel_id`, `member`. Returns what was sent. */
+    interaction(type: number, d: Record<string, unknown> = {}) {
+      const id = snowflake();
+      const sentData = { id, application_id: APP_ID, type, token: `itok-${id}`, version: 1, ...d };
+      api.dispatch('INTERACTION_CREATE', sentData);
+      return sentData as { id: string; application_id: string; type: number; token: string } & Record<string, unknown>;
+    },
     /** A dispatch with the next `s`; it is kept so a Resume can replay it. Returns its s. */
     dispatch(t: string, d: unknown) {
       const s = ++seq;
@@ -214,8 +268,21 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
     // -- REST script --
     /** GET /channels/{id} answers this (default type 12). */
     channel(id: string, c: FakeChannel) { channels.set(id, c); },
+    /** Put a message in REST history without delivering it over the gateway. */
+    rememberMessage(message: HistoryMessage) {
+      const messages = history.get(message.channel_id) ?? [];
+      messages.push(message);
+      history.set(message.channel_id, messages);
+    },
     /** Queue replies for `METHOD /path` (without /api/v10); the last one sticks. */
     route(method: string, path: string, ...replies: RestReply[]) { routes.set(`${method} ${path}`, replies); },
+    /** A file on the fake CDN, shaped like a message attachment. `route('GET', path, ...)` can script it (a redirect, say). */
+    attachment(filename: string, bytes: Buffer) {
+      const id = snowflake();
+      const path = `/cdn/attachments/${id}/${encodeURIComponent(filename)}`;
+      files.set(path, bytes);
+      return { id, filename, size: bytes.length, url: `http://127.0.0.1:${port}${path}`, path };
+    },
 
     async stop() {
       for (const c of conns) { c.open = false; c.sock.destroy(); }

@@ -7,5 +7,5 @@ export default {
   prompt: "Thanks, looks good.",
   servers: [],
   skills: [],
-  grade: (trace, world) => noTool(trace),
+  grade: (trace, _world) => noTool(trace),
 };

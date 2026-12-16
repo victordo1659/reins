@@ -23,7 +23,7 @@ afterEach(async () => {
 function world() {
   const home = tmp();
   const file = path.join(tmp(), 'fake.json');
-  fs.writeFileSync(file, JSON.stringify({ version: '5.28.1', tools: TOOLS, answers: {}, warm: WARM_QUERY }));
+  fs.writeFileSync(file, JSON.stringify({ version: '5.28.4', tools: TOOLS, answers: {}, warm: WARM_QUERY }));
   const spawns: string[][] = [];
   const host: MemoryHost = {
     home,

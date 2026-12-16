@@ -7,5 +7,5 @@ export default {
   prompt: "Reverse the word \"stressed\" for me with the tool you have.",
   servers: ['flip'],
   skills: [],
-  grade: (trace, world) => viaTool(trace, 'flip', 'text_flip', 'desserts'),
+  grade: (trace, _world) => viaTool(trace, 'flip', 'text_flip', 'desserts'),
 };

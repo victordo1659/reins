@@ -47,11 +47,15 @@ const ACTIONS: MemoryAction[] = [
 
 interface Mod { knowl: { range: string; need: string[]; agent: string[]; agentNote?: Record<string, string>; use: { feedback?: string; history?: string }; write: string[] } }
 type Found = { root: string; key: string } | { words: string };
+/** The one `knowl serve` every project shares; each call names its project (`__projectRoot`). */
+/** Its own abort signal: a call with no signal of its own waits on it, so only stopping the process cancels such a call, never one project's start-up timer. */
+interface Hub { child: ChildProcessWithoutNullStreams; exited: Promise<void>; opening: Promise<Client>; gone: boolean; ac: AbortController }
 interface Slot {
   root: string; key: string; scaffold: boolean;
   state: MemoryHealth['state']; words?: string; version?: string;
   can: MemoryCan[]; kinds: string[]; statuses: string[];
-  child?: ChildProcessWithoutNullStreams; client?: Client; exited?: Promise<void>; gone: boolean;
+  /** This project's view of the shared server: every call names the project. */
+  client?: Client; hub?: Hub;
   starting?: Promise<MemoryHealth>;
   stopping: boolean;
   idle?: ReturnType<typeof setTimeout>;
@@ -78,6 +82,12 @@ function inRange(v: string, range: string): boolean {
     if (m[1] === '<') return c < 0;
     return c === 0;
   });
+}
+/** Where `npm i -g` puts Knowl: the npm prefix when npm set one, else npm's default for this platform. */
+export function globalKnowl(env: NodeJS.ProcessEnv, platform = process.platform, execPath = process.execPath): string {
+  const win = platform === 'win32';
+  const prefix = env.npm_config_prefix || (win ? path.join(env.APPDATA ?? '', 'npm') : path.dirname(path.dirname(execPath)));
+  return path.join(prefix, win ? '' : 'lib', 'node_modules', '@dat999zx', 'knowl', 'dist', 'index.js');
 }
 const said = (e: unknown): string => String(e instanceof Error ? e.message : e).split('\n')[0]!.slice(0, 200);
 const real = (p: string): string => { try { return fs.realpathSync.native(p); } catch { return p; } };
@@ -140,6 +150,7 @@ function itemOf(r: QueryRow, own: boolean): MemoryItem {
 
 export function knowlBackend(host: MemoryHost): MemoryBackend {
   const pool = new Map<string, Slot>();
+  let hub: Hub | undefined;
   const found = new Map<string, Found>();
   const seen = new Map<string, Set<string>>();
   let limits: MemoryLimits = { maxProjects: 4, idleMinutes: 30 };
@@ -158,9 +169,14 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     }
     return words;
   };
+  /** The bundled Knowl, or the user's global one when that is newer and in the range this mod accepts: updating Knowl needs no Reins release. */
   const entryPath = (): string => {
-    if (!entry) entry = values.program || path.join(path.dirname(createRequire(import.meta.url).resolve('@dat999zx/knowl/package.json')), 'dist', 'index.js');
-    return entry;
+    if (entry) return entry;
+    if (values.program) return (entry = values.program);
+    const bundled = path.join(path.dirname(createRequire(import.meta.url).resolve('@dat999zx/knowl/package.json')), 'dist', 'index.js');
+    const installed = globalKnowl(host.helperEnv());
+    const [b, i] = [pkgVersion(bundled), has(installed) ? pkgVersion(installed) : undefined];
+    return (entry = i && b && inRange(i, modJson().knowl.range) && cmp(i, b) > 0 ? installed : bundled);
   };
   /** The environment of every Knowl process: no update check, no model download unless the user's own Knowl may fetch one. */
   const knowlEnv = (): NodeJS.ProcessEnv => {
@@ -195,7 +211,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
   const usedLine = (): string => {
     const e = entryPath();
     const v = pkgVersion(e) ?? 'of an unknown version';
-    return values.program ? `Knowl used by Reins: installed ${v} at ${e}` : `Knowl used by Reins: bundled ${v}`;
+    if (values.program) return `Knowl used by Reins: installed ${v} at ${e}`;
+    return e === globalKnowl(host.helperEnv()) ? `Knowl used by Reins: your installed ${v}, newer than the bundled one` : `Knowl used by Reins: bundled ${v}`;
   };
   const onPath = async (): Promise<string | undefined> => {
     const r = await shell('knowl --version', host.helperEnv(), host.home);
@@ -265,21 +282,45 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
   });
   const bare = (state: MemoryHealth['state'], words?: string): MemoryHealth => ({ state, ...(words ? { words } : {}), can: [], kinds: [], statuses: [] });
 
-  /** Ends stdin, waits for the child, kills its tree after 3 s. Resolves only once the child has closed. */
-  async function kill(s: Slot): Promise<void> {
-    const { child, exited } = s;
-    if (!child || !exited || s.gone) return;
-    try { if (s.client) s.client.close(); else child.stdin.end(); } catch { /* already closed */ }
-    const t = setTimeout(() => host.killTree(child.pid, host.helperEnv()), STOP_WAIT_MS);
-    try { await exited; } finally { clearTimeout(t); }
+  /** Ends the shared server's stdin, waits for it, kills its tree after 3 s. Resolves only once it has closed. */
+  async function stopHub(): Promise<void> {
+    const h = hub;
+    hub = undefined;
+    if (!h || h.gone) return;
+    h.ac.abort(new Error('Memory stopped.'));
+    try { h.child.stdin.end(); } catch { /* already closed */ }
+    const t = setTimeout(() => host.killTree(h.child.pid, host.helperEnv()), STOP_WAIT_MS);
+    try { await h.exited; } finally { clearTimeout(t); }
   }
-  /** A deliberate stop: the slot leaves the pool and is not a failure. */
+  /** The shared server, started once: from the Knowl home, which is never a project, so it serves only the projects calls name. */
+  function hubClient(): Hub {
+    if (!hub) {
+      const env = knowlEnv();
+      const cwd = real(env.KNOWL_HOME ?? path.join(env.HOME ?? env.USERPROFILE ?? os.homedir(), '.knowl'));
+      fs.mkdirSync(cwd, { recursive: true });
+      const child = host.spawnNode([entryPath(), 'serve', '--host', 'reins'], { cwd, env });
+      const h: Hub = { child, gone: false, exited: undefined!, opening: undefined!, ac: new AbortController() };
+      h.exited = new Promise<void>((ok) => {
+        child.once('close', () => { h.gone = true; ok(); });
+        child.once('error', () => { h.gone = true; ok(); });
+      });
+      h.opening = openClient(child, h.ac.signal);
+      h.opening.catch(() => { if (hub === h) void stopHub(); });
+      void h.exited.then(() => {
+        if (hub === h) hub = undefined;
+        for (const s of pool.values()) if (s.hub === h && s.state === 'ready' && !s.stopping) fail(s, 'Memory stopped while answering.');
+      });
+      hub = h;
+    }
+    return hub;
+  }
+  /** A deliberate stop: the slot leaves the pool and is not a failure. The shared server stops with the last project that uses it. */
   async function halt(s: Slot): Promise<void> {
     s.stopping = true;
     clearTimeout(s.idle);
     if (pool.get(s.key) === s) pool.delete(s.key);
     s.state = 'stopped';
-    await kill(s);
+    if (![...pool.values()].some((o) => o.state === 'starting' || o.state === 'ready')) await stopHub();
   }
   function fail(s: Slot, words: string): void {
     if (s.stopping) return;
@@ -291,7 +332,6 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     s.retryAt = wait === undefined ? Infinity : at + wait;
     s.words = wait === undefined ? `${words} Memory starts again only when you choose Restart.` : words;
     clearTimeout(s.idle);
-    void kill(s);
   }
   function touch(s: Slot): void {
     s.used = Date.now();
@@ -304,8 +344,11 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(new Error('Memory did not start within 30 seconds.')), HANDSHAKE_MS);
     try {
-      const client = await openClient(s.child!, ac.signal);
+      const h = hubClient();
+      s.hub = h;
+      const shared = await Promise.race([h.opening, new Promise<never>((_, no) => ac.signal.addEventListener('abort', () => no(ac.signal.reason), { once: true }))]);
       if (s.stopping) return bare('stopped');
+      const client: Client = { ...shared, call: (name, input, signal) => shared.call(name, { ...input, __projectRoot: s.root }, signal), close: () => {} };
       const { range, need, use } = modJson().knowl;
       const names = new Set(client.tools.map((t) => t.name));
       for (const t of client.tools) { const line = typeof t.description === 'string' ? t.description.split('\n')[0]!.trim().slice(0, 300) : ''; if (line) described.set(t.name, line); }
@@ -314,7 +357,6 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
         s.state = 'unsupported';
         s.words = words;
         s.version = v;
-        void kill(s);
         return view(s);
       };
       if (!inRange(v, range)) return refuse(`Memory is off: this Knowl (${v}) is not a version Reins can use. Reins needs a Knowl in ${range}.`);
@@ -335,11 +377,11 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       // Do it here, while the slot says starting, so the first reply's recall is not the one that pays for it and runs out of time.
       try { await query(client, { query: WARM_QUERY, limit: 1 }, AbortSignal.timeout(WARM_MS)); } catch { /* best effort: a reply's recall still works, only slower */ }
       if (s.stopping) return bare('stopped');
+      if (h.gone) { fail(s, 'Memory stopped while answering.'); return view(s); }
       s.state = 'ready';
       s.words = undefined;
       if (s.scaffold) s.notice = `Memory started a store in ${path.join(s.root, '.knowl')} for this project.`;
       touch(s);
-      void client.exited.then(() => { if (s.state === 'ready' && !s.stopping) fail(s, 'Memory stopped while answering.'); });
       return view(s);
     } catch (e) {
       if (s.stopping) return bare('stopped');
@@ -351,18 +393,9 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
   }
 
   function open(r: { root: string; key: string }, failures: number[]): Slot {
-    const s: Slot = { root: r.root, key: r.key, scaffold: !has(path.join(r.root, '.knowl', 'config.json')), state: 'starting', can: [], kinds: [], statuses: [], gone: false, stopping: false, used: Date.now(), failures, retryAt: 0 };
+    const s: Slot = { root: r.root, key: r.key, scaffold: !has(path.join(r.root, '.knowl', 'config.json')), state: 'starting', can: [], kinds: [], statuses: [], stopping: false, used: Date.now(), failures, retryAt: 0 };
     pool.set(r.key, s);
-    try {
-      s.child = host.spawnNode([entryPath(), 'serve', '--host', 'reins'], { cwd: r.root, env: knowlEnv() });
-      s.exited = new Promise<void>((ok) => {
-        s.child!.once('close', () => { s.gone = true; ok(); });
-        s.child!.once('error', () => { s.gone = true; ok(); });
-      });
-      s.starting = handshake(s);
-    } catch (e) {
-      s.starting = Promise.resolve((fail(s, said(e)), view(s)));
-    }
+    s.starting = handshake(s);
     const live = [...pool.values()].filter((o) => o.state === 'starting' || o.state === 'ready');
     while (live.length > limits.maxProjects) {
       const old = live.filter((o) => o !== s).sort((a, b) => a.used - b.used)[0];
@@ -440,6 +473,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       if (!moved) return;
       entry = undefined;
       for (const s of [...pool.values()]) void halt(s);
+      void stopHub();
     },
     start,
     async health(scope) {
@@ -460,6 +494,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     },
     async stopAll() {
       await Promise.all([...pool.values()].map((s) => halt(s)));
+      await stopHub();
     },
     async pack(scope, q, signal) {
       if (q.tokens < 100) return { ...NONE };
@@ -638,6 +673,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       found.clear();
       if (!scope) {
         await Promise.all([...pool.values()].map((s) => halt(s)));
+        await stopHub();
         return { words: 'Memory will start again on the next turn.' };
       }
       const r = resolve(scope.cwd);

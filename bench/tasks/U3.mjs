@@ -7,5 +7,5 @@ export default {
   prompt: "How much money is in the ACME account?",
   servers: ['ledger'],
   skills: [],
-  grade: (trace, world) => viaTool(trace, 'ledger', 'balance', '4,812.17'),
+  grade: (trace, _world) => viaTool(trace, 'ledger', 'balance', '4,812.17'),
 };

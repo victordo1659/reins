@@ -181,6 +181,8 @@ export interface SessionDeps {
   };
   /** W17: the data-driven work rules for `provider`'s engine, or none. Passed to every open (chat, parallel task, subagent). */
   workRules?: (provider: string) => string | undefined;
+  /** W38: the folder's `.reins/rules.json` for one worker (`chat` in every engine open, `helper` in front of each helper task); `sha` changes when the file does. None: no rules. */
+  projectRules?: (cwd: string, worker: string) => { text: string; ids: string[]; error?: string; sha?: string };
   /** W14: the two memory files. `block` is read once when a chat or a task engine opens; `move` puts old preferences into the project file (the note's words, or none); `apply` is the tool reins_memory. None: no files, no tool. */
   memoryFiles?: {
     block(cwd: string): { text?: string; skipped: string[] };
@@ -326,13 +328,17 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let memFresh = true;
   // W27 (spec 3.1): the restore point of a plain message is taken in the background. The tool gate and a UserPromptSubmit hook wait for it; `jobDirty` says
   // that something which may change the folder (a tool that is not a plain read, a hook, a playbook) ran in this job, so its after-point is taken.
-  let pointTake: Promise<unknown> | undefined;
+  /** The restore point of a plain message, taken on first ask: a message whose turn uses no tool (a chat reply) takes none. */
+  let pointTake: (() => Promise<unknown>) | undefined;
   let jobDirty = false;
   /** The agent tool a tool mod registered under this name, or undefined. */
   const registered = (n: string): RegisteredTool | undefined => deps.agentTools?.tools?.().find((t) => t.spec.name === n);
   const readOnlyTool = (n: string) => TOOLS.find((t) => t.name === n)?.class === 'read' || !!AGENT_TOOL_SPECS.find((t) => t.name === n)?.readOnly || !!registered(n)?.spec.readOnly;
   // The first engine open of this chat said `startup` to the SessionStart hooks; every later one says `resume`.
   let engineStarted = false;
+  let rulesSha: string | undefined;   // W38: the rules file as the last open read it
+  let notedRules = '';   // the chat rule ids the last note named
+  let notedBad = '';   // the rules file error the last note named, so a bad file is said once, not at every open
   const memTurns = new Set<AbortController>();
   // A model switch no reply has proved yet: where to go back to (model, provider, reasoning) if the first reply fails.
   let pendingSwitch: { from: string | undefined; to: string; fromEngine: string; fromEffort: string | undefined } | undefined;
@@ -901,7 +907,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const startAnswer = hookRun('SessionStart', { source: engineStarted ? 'resume' : 'startup' });
     engineStarted = true;
     const startText = startAnswer ? (await startAnswer).context : undefined;
-    const guidance = [tools?.guidance(store.getSession(id)!.engine), startText].filter(Boolean).join('\n\n');
+    const rules = deps.projectRules?.(cwd, 'chat');
+    rulesSha = rules?.sha;
+    const guidance = [tools?.guidance(store.getSession(id)!.engine), startText, rules?.text].filter(Boolean).join('\n\n');
+    const ruleIds = rules?.ids.join(', ') ?? '';
+    if (ruleIds && ruleIds !== notedRules) log('note', { text: `Project rules for this chat: ${ruleIds} (from .reins/rules.json).` });
+    notedRules = ruleIds;
+    if (rules?.error && rules.error !== notedBad) log('note', { text: `.reins/rules.json was not used: ${rules.error}` });
+    notedBad = rules?.error ?? '';
     // The memory files (W14): a chat and a task read them once, here; a task never moves old preferences and has no tool.
     const files = deps.memoryFiles;
     const fenced = !!deps.parallel?.fenced(id);
@@ -954,7 +967,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       policy: () => fence(withBgGuards(run?.policy() ?? PLAIN)),
       // The first tool batch of a plain message waits for its restore point (none on a run or when the point is done); the note comes only when that wait passes 1 s.
       beforeTools: async () => {
-        const t = pointTake;
+        const t = pointTake?.();
         if (!t) return;
         const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }, runId), 1000);
         await t.finally(() => clearTimeout(slow));
@@ -978,6 +991,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (!engine || opening) return;
     const provider = store.getSession(id)!.engine;
     if ((deps.origin && deps.origin(provider) !== openedFor) || (deps.generation && deps.generation(provider) !== openedGen)) dropEngine();
+    // W38: a rules file made, edited or deleted since the last open goes into the next open's system prompt.
+    if (!live || !deps.projectRules) return;
+    const now = deps.projectRules(cwd, 'chat');
+    if (now.sha === rulesSha) return;
+    const ids = now.ids.join(', ');
+    if (ids) log('note', { text: `Project rules changed: ${ids} now apply to this chat.` });
+    else if (notedRules) log('note', { text: 'Project rules changed: none apply to this chat now.' });
+    notedRules = ids;   // said here, so the open does not say it again
+    dropEngine();
   }
   // W33: the files of background helpers that run now, by item id. The chat's own policy guards them (the forms siblings get).
   const bgFiles = new Map<string, Array<[glob: string, name: string]>>();
@@ -1279,7 +1301,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // UserPromptSubmit hooks (W24), a plain turn only (a run's step has its own prompt): a block or a Stop sends nothing; their text goes before the message, below.
     let hookText: string | undefined;
     // A matching hook may change the folder: on a plain message it waits for the restore point first (hookRun starts the hook, so ask before calling it).
-    if (!run && pointTake && deps.hooks?.().some((h) => matches(h, 'UserPromptSubmit'))) await pointTake;
+    if (!run && pointTake && deps.hooks?.().some((h) => matches(h, 'UserPromptSubmit'))) await pointTake();
     const submitted = run ? undefined : hookRun('UserPromptSubmit', { prompt: text });
     if (submitted) {
       const h = await submitted;
@@ -1750,19 +1772,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const p = { pid, began: Date.now(), ms: 0, bg };
     jobDirty = false;
     // The take never throws and is bounded by `restore.waitMs`; `ms` is its own time.
-    const taking = net.restore.take(cwd, `${pid}-before`).then((r) => { p.ms = Date.now() - p.began; return r; });
-    let taken = taking;
+    let taking: Promise<Snap | { why: string }> | undefined;
+    const take = () => (taking ??= (p.began = Date.now(), net.restore.take(cwd, `${pid}-before`).then((r) => { p.ms = Date.now() - p.began; return r; })));
     if (bg) {
-      // A plain message: the model call goes out now; the first tool batch (the gate), a matching hook and a playbook the agent asked for wait for the take.
-      pointTake = taking;
+      // A plain message: the model call goes out now and nothing is taken yet. The first tool batch (the gate), a matching hook and a playbook
+      // the agent asked for start the take and wait for it; a turn that only talks takes none (each take is several git runs).
+      pointTake = take;
     } else {
       const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }), 1000);
-      const done = await taking.finally(() => clearTimeout(slow));
-      taken = Promise.resolve(done);
+      await take().finally(() => clearTimeout(slow));
     }
     const leave = net.restore.begin(cwd, id);
     try { await work(); } finally {
-      await endJob(net, p, taken, leave);
+      if (taking) await endJob(net, p, taking, leave);
+      else leave();
       pointTake = undefined;
       // A message sent while the after-point was taken (seconds on a big folder) is the user's next turn, not a card to hand back.
       if ((queue.length || queueMedia.length) && !stopping && !stopAsked) {
@@ -1859,7 +1882,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       after = undefined;
       if (go && turnOk && !stopping && !stopAsked) {
         // A run's steps are not behind the tool gate: the restore point is done before the first one starts.
-        await pointTake;
+        await pointTake?.();
         jobDirty = true;
         await go();
       }
@@ -2538,8 +2561,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (stopped) throw new Error('The helpers were stopped before this one started.');
         const effort = child.role ? roleMap()[child.role]?.effort : undefined;
         const on = mapped && child.model ? ` on ${child.role ? `${child.role}: ` : ''}${child.model}${effort ? `, ${effort}` : ''}${t.why ? ` (why: ${redactText(t.why)})` : ''}` : '';
-        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started${on}.` }, rid);
-        const r = await child.session.turn(helperPrompt(t, i, tasks.length));
+        const hr = deps.projectRules?.(cwd, 'helper');
+        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started${on}.${hr?.ids.length ? ` Rules sent (${hr.ids.join(', ')}).` : ''}` }, rid);
+        const prompt = helperPrompt(t, i, tasks.length);
+        const r = await child.session.turn(hr?.text ? `${hr.text}\n\n---\n\n${prompt}` : prompt);
         text = r.text;
         paid = r;
       } catch (e) {

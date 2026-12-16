@@ -98,7 +98,6 @@ async function drive(h, task, world, run) {
     const trace = { text, calls: callsOf(mine), tokens, ms: end ? end.ts - sent.ts : Date.now() - t0, ...(end ? { msFromStart: end.ts - t0 } : {}) };
     if (!end) trace.error = 'timeout';
     else if (end.type === 'turn_failed') trace.error = `turn failed: ${JSON.stringify(end.data).slice(0, 300)}`;
-    else if (end.type === 'turn_failed') trace.error = `turn_failed: ${JSON.stringify(end.data).slice(0, 300)}`;
     return finish(trace, h.model, own);
   } finally {
     srv.kill();

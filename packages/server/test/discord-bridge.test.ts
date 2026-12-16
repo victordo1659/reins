@@ -1,95 +1,89 @@
-// W36 T5: the Discord bridge against a scripted ChannelHost and the fake Discord on 127.0.0.1. No network, no real token.
+// W39 T7a: the Discord bridge against a scripted ChannelHost and the fake Discord on 127.0.0.1. No network, no real token.
+// interactions.ts is replaced by spies: it has its own tests.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import type { LogRow } from '../src/store.js';
-import type { Channel, ChannelHost } from '../src/mods/types.js';
-import { makeDiscord } from '../src/mods/discord/index.js';
-import { cut, type DiscordOverrides } from '../src/mods/discord/bridge.js';
-import { startFakeDiscord, type FakeDiscordOpts } from './fake-discord.js';
+import type { Channel, ChannelChat, ChannelHost } from '../src/mods/types.js';
+import { makeDiscord, type DiscordOverrides } from '../src/mods/discord/bridge.js';
+import type { InteractionCtx } from '../src/mods/discord/interactions.js';
+import { startFakeDiscord } from './fake-discord.js';
 import { cleanup, tmpDir } from './http-helpers.js';
 import { until } from './helpers.js';
+
+const spies = vi.hoisted(() => ({ handle: [] as Array<{ ctx: unknown; d: any }>, registers: [] as unknown[] }));
+vi.mock('../src/mods/discord/interactions.js', () => ({
+  handleInteraction: async (ctx: unknown, d: unknown) => { spies.handle.push({ ctx, d }); },
+  registerCommands: async (ctx: unknown) => { spies.registers.push(ctx); },
+}));
 
 vi.setConfig({ testTimeout: 30_000 });
 
 const BOT = '100000000000000001';
 const GUILD = '200000000000000002';
-const THREAD = '300000000000000003';
+const CHANNEL = '300000000000000003';
+const THREAD = '310000000000000003';
 const USER = '400000000000000004';
 const OTHER = '400000000000000005';
+const ROLE = '600000000000000006';
 const TOKEN = 'tok.BOTTOKEN0123456789abcdefXYZ';
+const CWD = 'E:\\proj';
+/** A message in the linked channel that mentions the bot. */
+const AT = { channel_id: CHANNEL, mentions: [{ id: BOT }] };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-// The words of the spec, written out so a change of wording fails here.
+const PRIVATE = { type: 0, guild_id: GUILD, permission_overwrites: [{ id: GUILD, type: 0, deny: '1024' }, { id: ROLE, type: 0, allow: '1024' }, { id: USER, type: 1, allow: '1024' }] };
+const PUBLIC = { type: 0, guild_id: GUILD, permission_overwrites: [] };
 const W = {
   notice: 'Messages sent while Reins was disconnected may not have run. Resend as needed.',
-  busy: 'Reins is busy in this chat. Send again when it is done.',
-  slash: 'Reins commands are not taken from Discord. Send plain text.',
-  files: 'Files are not taken from Discord.',
-  waitingStop: 'Reins is waiting for an answer in the app. Stop it there.',
-  nothing: 'Nothing from Discord is running.',
-  waiting: 'Reins is waiting for an answer in the app.',
-  failed: 'The turn failed. Details are in the Reins app.',
-  joined: 'This turn went on in the Reins app. Its reply is there.',
-  noReply: 'The turn ended with no reply. Details are in the Reins app.',
-  gone: 'The Reins chat for this thread is gone. Remove discord/state.json in the Reins folder and restart to make a new one.',
-  openFail: 'Reins could not open the chat folder. See the Reins app.',
-  notBot: 'This token is not the bot named in config.json.',
-  link: 'Reins cannot use that thread. It must be a private thread in the configured server, with the bot added by you.',
-  damaged: 'discord/state.json is damaged. Fix or remove it, then restart.',
-  changed: 'The link in config.json changed. Remove discord/state.json in the Reins folder to start a new chat for it.',
-  rest: 'The rest is in the Reins app.',
+  gone: 'This chat is no longer in Reins. Start a new thread for a new chat.',
+  refused: "Discord refused posts to this chat's thread. Fix the bot's access; Reins checks again on its next connect.",
+  notPrivate: 'A linked channel is no longer private. Reins stopped posting there.',
+  unwritten: 'links.json could not be written. Check the Reins folder, then restart.',
 };
 
 let n = 0;
 /** Message ids that rise with every call (18 digits). */
 const mid = () => '5' + String(++n).padStart(17, '0');
-const msg = (content: string, over: Record<string, unknown> = {}) => ({
-  id: mid(), channel_id: THREAD, guild_id: GUILD, type: 0, content, author: { id: USER }, attachments: [], ...over,
-});
 
-type Chat = { gone: true } | { cwd: string; status: 'idle' | 'running' | 'waiting' | 'closed' } | undefined;
-
-/** A ChannelHost that records what the bridge does and lets a test drive the rows of the owned chat. */
 function scripted(dir: string, token: string | undefined) {
-  const subs = new Set<(r: LogRow) => void>();
   const h = {
-    chatState: undefined as Chat,
-    says: [] as string[], stops: 0, notes: [] as string[], opens: [] as Array<[string, string]>,
+    opens: [] as Array<[string, string]>, acts: [] as Array<{ id: string; action: string; body: any }>, notes: [] as Array<[string, string]>,
+    files: [] as Array<{ name: string; size: number }>, chats: new Set<string>(),
     openResult: undefined as { error: string } | undefined,
-    onSay: undefined as (() => void) | undefined,
-    seq: 0, subscribed: 0,
-    /** A row as the session logs it: every subscriber is called synchronously, with the next seq. */
-    emit(type: string, data: unknown = {}, seq?: number): number {
-      const at = seq ?? ++h.seq;
-      const row = { sessionId: 'c1', seq: at, ts: 0, type, data } as LogRow;
-      for (const f of [...subs]) f(row);
-      return at;
-    },
+    actResult: undefined as { ok: false; status: number; error: string } | undefined,
+    onAct: undefined as (() => void) | undefined,
   };
   const host: ChannelHost = {
+    setting: () => undefined,
     dir, now: Date.now,
     key: (name) => (name === 'DISCORD_BOT_TOKEN' ? token : undefined),
     redact: (s) => (token ? s.split(token).join('[hidden]') : s),
-    chat: () => h.chatState,
-    openChat: (cwd, title) => {
+    autoApprove: () => false,
+    chats: () => [],
+    chat: (id) => (h.chats.has(id) ? { id, cwd: CWD, title: 't', status: 'idle', updatedAt: 0, provider: 'p', model: 'm', goal: '', spentUsd: 0, spentUnknown: false } satisfies ChannelChat : undefined),
+    rows: () => [],
+    projects: () => [],
+    open: (cwd, title) => {
       h.opens.push([cwd, title]);
       if (h.openResult) return h.openResult;
-      h.chatState = { cwd, status: 'idle' };
-      return { ok: true };
+      const id = `c${h.opens.length}`;
+      h.chats.add(id);
+      return { id };
     },
-    say: (text) => {
-      const c = h.chatState;
-      if (!c || 'gone' in c) return { error: 'There is no chat.' };
-      if (c.status !== 'idle' && c.status !== 'closed') return { busy: true };
-      h.says.push(text);
-      h.onSay?.();
-      return { turn: ++h.seq };
+    act: async (id, action, body) => {
+      h.acts.push({ id, action, body });
+      h.onAct?.();
+      return h.actResult ?? { ok: true, seqs: [h.acts.length] };
     },
-    stop: () => { h.stops++; return { ok: true }; },
-    note: (text) => { h.notes.push(text); },
-    onRow: (fn) => { subs.add(fn); h.subscribed++; return () => { subs.delete(fn); }; },
+    commands: () => [], items: () => [], suggest: () => [], questions: () => [],
+    putMedia: async (bytes, name) => {
+      let size = 0;
+      for await (const c of bytes) size += (c as Buffer).length;
+      h.files.push({ name, size });
+      return { sha: `sha${h.files.length}`, name, size, mime: 'application/octet-stream' };
+    },
+    readMedia: async () => Buffer.alloc(0),
+    note: (id, text) => { h.notes.push([id, text]); },
+    onRow: () => () => {},
   };
   return { host, h };
 }
@@ -97,710 +91,407 @@ function scripted(dir: string, token: string | undefined) {
 const stops: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const s of stops.splice(0).reverse()) { try { await s(); } catch { /* already stopped */ } }
+  spies.handle.length = 0; spies.registers.length = 0;
   await cleanup();
 });
 
-const CONFIG = { bot: BOT, guild: GUILD, thread: THREAD, cwd: os.tmpdir(), users: [USER] };
-
 type Setup = {
   config?: unknown | false;
-  token?: string | false;
-  state?: string;
-  chat?: Chat;
-  fake?: FakeDiscordOpts | false;
+  token?: false;
+  links?: unknown | false;
+  channel?: Parameters<Awaited<ReturnType<typeof startFakeDiscord>>['channel']>[1];
+  user?: string;
   over?: DiscordOverrides;
-  start?: boolean;
 };
+const CONFIG = { bot: BOT, guild: GUILD, users: [USER] };
+const LINKED = { v: 1, channels: { [CHANNEL]: { cwd: CWD } }, threads: {} };
+const bound = (chat = 'c9') => ({ v: 1, channels: { [CHANNEL]: { cwd: CWD } }, threads: { [THREAD]: { chat, channel: CHANNEL } } });
 
-/** A home, a scripted host, a fake Discord and the bridge, started unless the test says not to. */
 async function setup(o: Setup = {}) {
   const dir = tmpDir();
   const folder = path.join(dir, 'discord');
-  if (o.config !== false) { fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'config.json'), JSON.stringify(o.config ?? CONFIG)); }
-  if (o.state !== undefined) { fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'state.json'), o.state); }
-  const { host, h } = scripted(dir, o.token === false ? undefined : (o.token ?? TOKEN));
-  h.chatState = o.chat;
-  const fd = await startFakeDiscord(o.fake === false ? {} : { user: { id: BOT }, ...o.fake });
-  fd.channel(THREAD, { type: 12, guild_id: GUILD });
+  fs.mkdirSync(folder, { recursive: true });
+  if (o.config !== false) fs.writeFileSync(path.join(folder, 'config.json'), JSON.stringify(o.config ?? CONFIG));
+  if (o.links !== false) fs.writeFileSync(path.join(folder, 'links.json'), JSON.stringify(o.links ?? LINKED));
+  const { host, h } = scripted(dir, o.token === false ? undefined : TOKEN);
+  const fd = await startFakeDiscord({ user: { id: o.user ?? BOT } });
+  fd.channel(CHANNEL, o.channel ?? PRIVATE);
+  fd.channel(THREAD, { type: 11, guild_id: GUILD, parent_id: CHANNEL });
   stops.push(() => fd.stop());
-  const closes: number[] = [];
-  const ch: Channel = makeDiscord(host, {
-    gateway: fd.gatewayUrl, api: fd.apiUrl, wait: async () => {}, rand: () => 0,
-    open: (url) => {
-      const ws = new WebSocket(url);
-      const close = ws.close.bind(ws);
-      ws.close = (code?: number, reason?: string) => { closes.push(code ?? 0); close(code, reason); };
-      return ws as never;
-    },
-    ...o.over,
-  });
+  const ch: Channel = makeDiscord(host, { debounceMs: 10, gateway: fd.gatewayUrl, api: fd.apiUrl, cdn: `http://127.0.0.1:${fd.port}`, wait: async () => {}, rand: () => 0, ...o.over });
   stops.push(() => ch.stop());
   const read = (f: string) => { try { return JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8')); } catch { return undefined; } };
   const t = {
-    dir, folder, host, h, fd, ch, closes,
+    dir, folder, h, host, fd, ch,
     status: () => read('status.json') as { state: string; why: string } | undefined,
-    state: () => read('state.json') as { v: number; thread: string; cwd: string; gone?: boolean; done: string[] } | undefined,
-    posts: () => fd.requestsFor('POST', /\/messages$/).map((r) => r.body.content as string),
-    waitStatus: (s: string) => until(() => t.status()?.state === s, 8000),
-    waitPosts: (k: number) => until(() => t.posts().length >= k, 8000),
-    waitSays: (k: number) => until(() => h.says.length >= k, 8000),
-    /** The thread is checked and live. */
-    ready: async () => { await t.waitStatus('ready'); },
-    // a closed socket (a stopped bridge) just loses the message, as Discord would
-    send: (content: string, over: Record<string, unknown> = {}) => { const m = msg(content, over); try { fd.dispatch('MESSAGE_CREATE', m); } catch { /* no open socket */ } return m; },
-    /** After ignored messages: an allowed one that must be the only one to reach the chat. */
-    sentinel: async () => { const k = h.says.length; t.send('SENT'); await t.waitSays(k + 1); expect(h.says.at(-1)).toBe('SENT'); },
+    state: () => read('state.json') as { v: number; done: string[] } | undefined,
+    links: () => read('links.json') as { channels: Record<string, unknown>; threads: Record<string, { chat: string; gone?: true }> },
+    posts: (to?: string) => fd.requestsFor('POST', /\/messages$/).filter((r) => !to || r.path === `/channels/${to}/messages`).map((r) => r.body.content as string).filter((c) => !c.startsWith('Model: ')), // model lines are outbound's own tests
+    texts: () => h.acts.map((a) => a.body.text as string),
+    send: (content: string, over: Record<string, unknown> = {}) => {
+      const m = { id: mid(), channel_id: THREAD, guild_id: GUILD, type: 0, content, author: { id: USER, username: 'ann' }, attachments: [], ...over };
+      fd.dispatch('MESSAGE_CREATE', m);
+      return m;
+    },
+    thread: (id: string, name: string, parent = CHANNEL) => {
+      fd.channel(id, { type: 11, guild_id: GUILD, parent_id: parent });
+      fd.dispatch('THREAD_CREATE', { id, name, type: 11, guild_id: GUILD, parent_id: parent });
+    },
+    acts: (k: number) => until(() => h.acts.length >= k, 8000),
+    waitPost: (text: string) => until(() => t.posts().includes(text), 8000),
+    waitStatus: (why: string) => until(() => t.status()?.why === why, 8000),
+    /** After ignored events: an allowed message that must be the only new one to reach a chat. */
+    sentinel: async () => { const k = h.acts.length; t.send('SENT'); await t.acts(k + 1); await sleep(50); expect(t.texts().slice(k)).toEqual(['[ann] SENT']); },
+    /** READY seen and the linked channel checked. */
+    live: async () => {
+      await until(() => spies.registers.length > 0, 8000);
+      await fd.waitRequest((r) => r.method === 'GET' && r.path === `/channels/${CHANNEL}`);
+      await sleep(30);
+    },
   };
-  if (o.start !== false) { ch.start(); }
+  ch.start();
   return t;
 }
-type World = Awaited<ReturnType<typeof setup>>;
-const live = async (o: Setup = {}): Promise<World> => { const w = await setup(o); await w.ready(); return w; };
+const live = async (o: Setup = {}) => { const w = await setup(o); await w.live(); return w; };
 
-describe('inert start (D2)', () => {
-  it('no config and no key: no socket, no REST, no row subscription, no file or folder', async () => {
-    const w = await setup({ config: false, token: false });
-    await sleep(200);
-    expect(w.fd.connections).toBe(0);
-    expect(w.fd.requests).toEqual([]);
-    expect(w.h.subscribed).toBe(0);
-    expect(fs.readdirSync(w.dir)).toEqual([]);
+describe('start (D2, D3, D11)', () => {
+  it('is inert without config and key; one of the two gives only a status', async () => {
+    const a = await setup({ config: false, token: false, links: false });
+    const b = await setup({ config: false, links: false });
+    const c = await setup({ token: false, links: false });
+    await sleep(150);
+    expect(fs.readdirSync(a.folder)).toEqual([]);
+    expect(b.status()?.state).toBe('needs-config');
+    expect(c.status()?.state).toBe('needs-token');
+    for (const w of [a, b, c]) { expect(w.fd.connections).toBe(0); expect(w.fd.requests).toEqual([]); }
   });
 
-  it('the key alone: only status.json (needs-config); the config alone: only status.json (needs-token)', async () => {
-    const a = await setup({ config: false });
-    expect(a.status()).toMatchObject({ state: 'needs-config' });
-    expect(fs.readdirSync(a.folder)).toEqual(['status.json']);
-    const b = await setup({ token: false });
-    expect(b.status()).toMatchObject({ state: 'needs-token' });
-    expect(fs.readdirSync(b.folder).sort()).toEqual(['config.json', 'status.json']);
-    for (const w of [a, b]) { await sleep(100); expect(w.fd.connections).toBe(0); expect(w.fd.requests).toEqual([]); expect(w.h.subscribed).toBe(0); }
-  });
-
-  it('an env DISCORD_BOT_TOKEN alone connects nothing: the key comes only from the key store', async () => {
-    process.env.DISCORD_BOT_TOKEN = 'from-the-env-0123456789';
-    try {
-      const w = await setup({ token: false });
-      await sleep(150);
-      expect(w.fd.connections).toBe(0);
-      expect(w.status()?.state).toBe('needs-token');
-    } finally { delete process.env.DISCORD_BOT_TOKEN; }
-  });
-});
-
-describe('config and state (D3)', () => {
-  const bad: Array<[string, unknown]> = [
-    ['an id of the wrong shape', { ...CONFIG, bot: 'abc' }],
-    ['a short thread id', { ...CONFIG, thread: '12345' }],
-    ['an extra key', { ...CONFIG, extra: 1 }],
-    ['a missing key', { bot: BOT, guild: GUILD, thread: THREAD, users: [USER] }],
-    ['a relative cwd', { ...CONFIG, cwd: 'some/dir' }],
-    ['no users', { ...CONFIG, users: [] }],
-    ['21 users', { ...CONFIG, users: Array.from({ length: 21 }, (_, i) => String(400000000000000100 + i)) }],
-    ['a user that is not an id', { ...CONFIG, users: ['me'] }],
-    ['an array', [1]],
-  ];
-  it.each(bad)('%s: nothing connects and the status says why', async (_name, config) => {
-    const w = await setup({ config });
-    expect(w.status()).toMatchObject({ state: 'needs-config' });
-    expect(w.status()!.why.length).toBeGreaterThan(5);
+  it('a token that is not the configured bot stops with no REST call', async () => {
+    const w = await setup({ user: OTHER });
+    await w.waitStatus('This token is not the bot named in config.json.');
     await sleep(100);
-    expect(w.fd.connections).toBe(0);
     expect(w.fd.requests).toEqual([]);
-    expect(w.h.subscribed).toBe(0);
-    expect(w.state()).toBeUndefined();
+    expect(spies.registers).toEqual([]);
   });
 
-  it('a config that is not JSON is refused too', async () => {
-    const w = await setup({ config: false, start: false });
-    fs.mkdirSync(w.folder, { recursive: true });
-    fs.writeFileSync(path.join(w.folder, 'config.json'), '{nope');
-    w.ch.start();
-    expect(w.status()).toMatchObject({ state: 'needs-config', why: 'config.json is not valid JSON.' });
-    expect(w.fd.connections).toBe(0);
-  });
-
-  it.each([['thread', { ...CONFIG, thread: '300000000000000099' }], ['cwd', { ...CONFIG, cwd: path.join(os.tmpdir(), 'elsewhere') }]])(
-    'the %s changed after a chat is owned: stops with the D3 words and moves nothing', async (_k, config) => {
-      const state = JSON.stringify({ v: 2, thread: THREAD, cwd: os.tmpdir(), done: [] });
-      const w = await setup({ config, state, chat: { cwd: os.tmpdir(), status: 'idle' } });
-      expect(w.status()).toEqual(expect.objectContaining({ state: 'stopped', why: W.changed }));
-      await sleep(100);
-      expect(w.fd.connections).toBe(0);
-      expect(w.h.opens).toEqual([]);
-    });
-
-  it('state.json damaged (not JSON, wrong v): stops with words and makes no chat', async () => {
-    for (const state of ['{nope', JSON.stringify({ v: 1, thread: THREAD, cwd: os.tmpdir(), done: [] }), JSON.stringify({ v: 2, thread: THREAD, cwd: os.tmpdir(), done: 'x' })]) {
-      const w = await setup({ state });
-      expect(w.status()).toEqual(expect.objectContaining({ state: 'stopped', why: W.damaged }));
-      await sleep(100);
-      expect(w.fd.connections).toBe(0);
-      expect(w.h.opens).toEqual([]);
-      expect(fs.readFileSync(path.join(w.folder, 'state.json'), 'utf8')).toBe(state);
-    }
-  });
-});
-
-describe('the bot check (D4 step 1)', () => {
-  it.each([
-    ['another user.id', { id: '100000000000000999' }],
-    ['a user that is not a bot', { id: BOT, bot: false }],
-  ])('READY with %s: stops with words, zero REST calls, zero say', async (_n, user) => {
-    const w = await setup({ fake: { user } });
-    await w.waitStatus('stopped');
-    expect(w.status()!.why).toBe(W.notBot);
-    w.send('hello');
-    await sleep(200);
-    expect(w.fd.requests).toEqual([]);
-    expect(w.h.says).toEqual([]);
-    expect(w.h.opens).toEqual([]);
-  });
-});
-
-describe('the link check (D4 step 2)', () => {
-  it('type 12 in the configured guild passes', async () => {
-    const w = await live();
-    expect(w.status()).toMatchObject({ state: 'ready' });
-    expect(w.fd.requestsFor('GET', /^\/channels\//).map((r) => r.path)).toEqual([`/channels/${THREAD}`]);
-    expect(w.fd.requests[0]!.headers.authorization).toBe(`Bot ${TOKEN}`);
-  });
-
-  it.each([
-    ['a public thread (type 11)', { type: 11, guild_id: GUILD }],
-    ['a text channel (type 0)', { type: 0, guild_id: GUILD }],
-    ['another guild', { type: 12, guild_id: '200000000000000999' }],
-    ['a 403', { status: 403 }],
-    ['a 404', { status: 404 }],
-  ])('%s: blocked, and a later allowed message runs nothing and sends nothing', async (_n, ch) => {
-    const w = await setup({ start: false });
-    w.fd.channel(THREAD, ch);
-    w.ch.start();
-    await w.waitStatus('blocked');
-    expect(w.status()!.why).toBe(W.link);
-    w.send('hello');
-    await sleep(250);
-    expect(w.h.says).toEqual([]);
-    expect(w.h.opens).toEqual([]);
-    expect(w.posts()).toEqual([]);
-  });
-
-  it('a 5xx on the check is blocked with its own words after the retries', async () => {
-    const w = await setup({ start: false });
-    w.fd.channel(THREAD, { status: 500 });
-    w.ch.start();
-    await w.waitStatus('blocked');
-    expect(w.status()!.why).toContain('could not reach Discord');
-    expect(w.fd.requestsFor('GET', /^\/channels\//)).toHaveLength(3);
-  });
-
-  it('a 401 on the check stops the whole bridge', async () => {
-    const w = await setup({ start: false });
-    w.fd.channel(THREAD, { status: 401 });
-    w.ch.start();
-    await w.waitStatus('stopped');
-    expect(w.status()!.why).toBe('Discord refused the bot token.');
-    expect(w.posts()).toEqual([]);
-  });
-
-  it('a message sent while GET /channels is pending runs once after the pass', async () => {
-    const w = await setup({ start: false });
-    w.fd.channel(THREAD, { type: 12, guild_id: GUILD, delayMs: 400 });
-    w.ch.start();
-    await w.fd.waitRequest((r) => r.method === 'GET');
-    w.send('early');
-    await sleep(150);
-    expect(w.h.says).toEqual([]);
-    await w.waitSays(1);
-    expect(w.h.says).toEqual(['early']);
-    await sleep(150);
-    expect(w.h.says).toEqual(['early']);
-    expect(w.posts()).toEqual([]); // first setup: no notice
-  });
-
-  it('25 messages during the check: 20 held and run, 5 dropped, and the notice is posted even on a first setup', async () => {
-    const w = await setup({ start: false });
-    w.fd.channel(THREAD, { type: 12, guild_id: GUILD, delayMs: 500 });
-    w.ch.start();
-    await w.fd.waitRequest((r) => r.method === 'GET');
-    const sent = Array.from({ length: 25 }, (_, i) => w.send(`m${i}`));
-    await w.waitSays(20);
-    await sleep(250);
-    expect(w.h.says).toEqual(sent.slice(0, 20).map((m) => m.content));
-    await w.waitPosts(1);
-    expect(w.posts()).toEqual([W.notice]);
-  });
-
-  it('held messages run in id order', async () => {
-    const w = await setup({ start: false });
-    w.fd.channel(THREAD, { type: 12, guild_id: GUILD, delayMs: 300 });
-    w.ch.start();
-    await w.fd.waitRequest((r) => r.method === 'GET');
-    const a = msg('first'), b = msg('second');
-    w.fd.dispatch('MESSAGE_CREATE', b);
-    w.fd.dispatch('MESSAGE_CREATE', a);
-    await w.waitSays(2);
-    expect(w.h.says).toEqual(['first', 'second']);
-  });
-});
-
-describe('the notice (D4 step 4)', () => {
-  it('a new READY on a bound link posts one notice; none for RESUMED; none for the first READY of a new link; no history is fetched', async () => {
-    const w = await live({ chat: { cwd: CONFIG.cwd, status: 'idle' } });
-    await w.waitPosts(1);
-    expect(w.posts()).toEqual([W.notice]);
-    w.fd.op7(); // a resume, not a new READY
-    await w.fd.waitFrame(6);
-    await until(() => w.fd.connections === 2);
-    await sleep(300);
-    expect(w.posts()).toEqual([W.notice]);
-    expect(w.fd.requestsFor('GET', /^\/channels\//)).toHaveLength(1);
-    w.fd.op9(false); // a new Identify: a new READY
-    await w.fd.waitFrame(2, 2);
-    await w.waitPosts(2);
-    expect(w.posts()).toEqual([W.notice, W.notice]);
-    expect(w.fd.requestsFor('GET', /messages/)).toEqual([]);
-    const fresh = await live();
-    await sleep(200);
-    expect(fresh.posts()).toEqual([]);
-  });
-});
-
-describe('inbound (D5)', () => {
-  it('ignores bots, webhooks, system types, a sibling thread, another guild, a DM and a user not on the list', async () => {
-    const w = await live();
-    w.send('x', { author: { id: USER, bot: true } });
-    w.send('x', { webhook_id: '999999999999999999' });
-    w.send('x', { type: 7 });
-    w.send('x', { channel_id: '300000000000000077' });
-    w.send('x', { guild_id: '200000000000000077' });
-    w.send('x', { guild_id: undefined });
-    w.send('x', { author: { id: OTHER } });
-    await w.sentinel();
-    expect(w.h.says).toEqual(['SENT']);
-    expect(w.posts()).toEqual([]);
-  });
-
-  it('a reply (type 19) is taken', async () => {
-    const w = await live();
-    w.send('replying', { type: 19 });
-    await w.waitSays(1);
-    expect(w.h.says).toEqual(['replying']);
-  });
-
-  it('a message already taken runs nothing again', async () => {
-    const w = await live();
-    const m = w.send('once');
-    await w.waitSays(1);
-    w.fd.dispatch('MESSAGE_CREATE', m);
-    w.fd.dispatch('MESSAGE_CREATE', m);
-    await w.sentinel();
-    expect(w.h.says).toEqual(['once', 'SENT']);
-  });
-
-  it('done is written before say, and a write that fails runs nothing and stops the bridge', async () => {
-    const w = await live();
-    let seen: string[] | undefined;
-    w.h.onSay = () => { seen = w.state()?.done; };
-    const m = w.send('first');
-    await w.waitSays(1);
-    expect(seen).toEqual([m.id]);
-    // a folder where the temp file goes makes the next write fail
-    fs.mkdirSync(path.join(w.folder, `state.json.tmp-${process.pid}`));
-    w.send('second');
-    await w.waitStatus('stopped');
-    expect(w.status()!.why).toContain('state.json could not be written');
+  it('a W36 config with thread and cwd gives the status line and posts nothing', async () => {
+    const w = await setup({ config: { ...CONFIG, thread: THREAD, cwd: CWD }, links: false });
+    await w.waitStatus('Link a channel with /project.');
     await sleep(100);
-    expect(w.h.says).toEqual(['first']);
-    w.send('third');
-    await sleep(150);
-    expect(w.h.says).toEqual(['first']);
+    expect(w.fd.requestsFor('POST', /./)).toEqual([]);
   });
 
-  it('two ids arriving out of order both run once', async () => {
-    const w = await live();
-    const a = msg('older'), b = msg('newer');
-    w.fd.dispatch('MESSAGE_CREATE', b);
-    await w.waitSays(1);
-    w.fd.dispatch('MESSAGE_CREATE', a);
-    await w.waitSays(2);
-    w.fd.dispatch('MESSAGE_CREATE', a);
-    w.fd.dispatch('MESSAGE_CREATE', b);
-    await w.sentinel();
-    expect(w.h.says).toEqual(['newer', 'older', 'SENT']);
+  it('a damaged links.json stops with the words', async () => {
+    const w = await setup({ links: { v: 2 } });
+    expect(w.status()).toMatchObject({ state: 'stopped', why: 'links.json is damaged. Fix or remove it, then restart.' });
+    expect(w.fd.connections).toBe(0);
   });
 
-  it('201 ids: the smallest is evicted; a later message below the new smallest is ignored, never run', async () => {
+  it('registers at READY and again on changed()', async () => {
     const w = await live();
-    const ms = Array.from({ length: 201 }, (_, i) => msg(`m${i}`));
-    for (const m of ms) w.fd.dispatch('MESSAGE_CREATE', m);
-    await w.waitSays(201);
-    expect(w.state()!.done).toHaveLength(200);
-    expect(w.state()!.done[0]).toBe(ms[1]!.id);
-    w.fd.dispatch('MESSAGE_CREATE', ms[0]);                             // evicted: too old
-    w.fd.dispatch('MESSAGE_CREATE', msg('never seen', { id: '5' + '0'.padStart(17, '0') })); // below the smallest
-    w.fd.dispatch('MESSAGE_CREATE', ms[1]);                             // in done
-    await w.sentinel();
-    expect(w.h.says).toHaveLength(202);
+    expect(spies.registers).toHaveLength(1);
+    const ctx = spies.registers[0] as InteractionCtx;
+    expect(ctx.appId()).toBe('900000000000000001');
+    w.ch.changed!();
+    w.ch.changed!(); // debounced
+    await until(() => spies.registers.length === 2, 8000);
+    await sleep(50);
+    expect(spies.registers).toHaveLength(2);
   });
 });
 
-describe('routing (D5 rules 7 to 12)', () => {
-  it('the first allowed message makes one chat in the config cwd and posts nothing; the next goes to the same chat', async () => {
+describe('threads are chats (D4, D6)', () => {
+  it('a new thread opens one chat named after it; two messages at once run in order in it', async () => {
     const w = await live();
-    w.send('one');
-    await w.waitSays(1);
-    expect(w.h.opens).toEqual([[CONFIG.cwd, 'Discord']]);
-    w.send('two');
-    await w.waitSays(2);
-    expect(w.h.opens).toHaveLength(1);
-    expect(w.h.says).toEqual(['one', 'two']);
+    w.thread('320000000000000001', 'Fix the bug');
+    w.send('one', { channel_id: '320000000000000001', attachments: [w.fd.attachment('slow.txt', Buffer.from('x'))] }); // the download must not let 'two' pass
+    w.send('two', { channel_id: '320000000000000001' });
+    await w.acts(2);
+    w.send('three', { channel_id: '320000000000000001' });
+    await w.acts(3);
+    expect(w.h.opens).toEqual([[CWD, 'Fix the bug']]);
+    expect(w.h.acts.map((a) => [a.id, a.action, a.body.text])).toEqual([['c1', 'message', '[ann] one'], ['c1', 'message', '[ann] two'], ['c1', 'message', '[ann] three']]);
+    expect(w.links().threads['320000000000000001']!.chat).toBe('c1');
+  });
+
+  it('a message in the linked channel makes a thread from it and runs there', async () => {
+    const w = await live();
+    const m = w.send(`<@${BOT}> Look at this\nplease`, AT);
+    await w.acts(1);
+    const made = w.fd.requestsFor('POST', /\/threads$/);
+    expect(made.map((r) => [r.path, r.body.name])).toEqual([[`/channels/${CHANNEL}/messages/${m.id}/threads`, 'Look at this']]);
+    expect(w.h.opens).toEqual([[CWD, 'Look at this']]);
+    expect(w.links().threads[m.id]!.chat).toBe('c1');
+    expect(w.fd.requestsFor('PUT', /thread-members/).map((r) => r.path)).toContain(`/channels/${m.id}/thread-members/@me`);
+  });
+
+  it('accepts both bot user and bot integration role mentions in a linked channel', async () => {
+    const w = await live();
+    const otherRole = '600000000000000007';
+    w.fd.dispatch('GUILD_CREATE', { id: GUILD, roles: [
+      { id: ROLE, name: 'Bot role', managed: true, tags: { bot_id: BOT } },
+      { id: otherRole, name: 'Other integration', managed: true, tags: { bot_id: OTHER } },
+    ] });
+    w.send(`<@&${otherRole}> ignore this`, { channel_id: CHANNEL, mention_roles: [otherRole] });
+    w.send(`<@${BOT}> user mention`, AT);
+    await w.acts(1);
+    w.send(`hello <@&${ROLE}> role mention`, { channel_id: CHANNEL, mention_roles: [ROLE] });
+    await w.acts(2);
+    expect(w.texts()).toEqual(['[ann] user mention', '[ann] hello role mention']);
+    expect(w.h.opens).toEqual([[CWD, 'user mention'], [CWD, 'hello role mention']]);
+  });
+
+  it('an unlinked channel, a DM, another guild, another user, a bot: nothing', async () => {
+    const w = await live({ links: bound() });
+    w.h.chats.add('c9');
+    w.fd.channel('330000000000000001', PRIVATE);
+    w.send('unlinked', { channel_id: '330000000000000001' });
+    w.send('dm', { guild_id: undefined });
+    w.send('other guild', { guild_id: '200000000000000099' });
+    w.send('other user', { author: { id: OTHER } });
+    w.send('a bot', { author: { id: USER, bot: true } });
+    w.send('a pin', { type: 6 });
+    await w.sentinel();
+    expect(w.h.opens).toEqual([]);
     expect(w.posts()).toEqual([]);
-    expect(w.h.notes).toEqual([]);
+    expect(w.fd.requestsFor('POST', /\/threads$/)).toEqual([]);
   });
 
-  it('a refused open goes to the status in fixed words (no server text, which may hold a path) and the thread gets the folder line; nothing is said', async () => {
-    const w = await live();
-    w.h.openResult = { error: 'That folder is too wide: E:\\secret\\place' };
-    w.send('one');
-    await w.waitPosts(1);
-    expect(w.posts()).toEqual([W.openFail]);
-    expect(w.status()!.why).toBe('Reins could not open the chat in the configured folder. Open the app to see why.');
-    expect(JSON.stringify(w.status())).not.toContain('secret');
-    expect(w.h.says).toEqual([]);
+  it('a message id runs once, in any order, and is written before act', async () => {
+    const w = await live({ links: bound() });
+    w.h.chats.add('c9');
+    const late = mid();
+    const early = mid();
+    let written: boolean | undefined;
+    w.h.onAct = () => { written ??= !!w.state()?.done.includes(early); };
+    w.send('b', { id: early });
+    w.send('a', { id: late });
+    w.send('b again', { id: early });
+    w.send('a again', { id: late });
+    await w.acts(2);
+    await w.sentinel();
+    expect(w.texts()).toEqual(['[ann] b', '[ann] a', '[ann] SENT']);
+    expect(written).toBe(true);
   });
 
-  it('with no state.json (the owner removed it to start over) a gone chat is replaced: one open in the config folder, then the text', async () => {
-    const w = await live({ chat: { gone: true } });
-    await w.waitPosts(1); // the notice: the link was bound
-    w.send('one');
-    await until(() => w.h.says.length === 1);
-    expect(w.h.opens).toEqual([[CONFIG.cwd, 'Discord']]);
-    expect(w.h.says).toEqual(['one']);
-    expect(w.posts()).toEqual([W.notice]);
-  });
-
-  it('with no state.json, a live chat in another folder stops the bridge: no open, no say (the folder comes from the config)', async () => {
-    const w = await setup({ chat: { cwd: path.join(os.tmpdir(), 'elsewhere'), status: 'idle' } });
-    await until(() => w.status()?.state === 'stopped');
-    expect(w.status()!.why).toContain('in another folder');
-    expect(w.fd.connections).toBe(0);
-    expect(w.h.opens).toEqual([]);
-    expect(w.h.says).toEqual([]);
-  });
-
-  it('a gone chat with state.json is not replaced: gone is written, the line is sent once', async () => {
-    const w = await live({ state: JSON.stringify({ v: 2, thread: THREAD, cwd: CONFIG.cwd, done: [] }), chat: { gone: true } });
-    await w.waitPosts(1); // the notice: the link was bound
-    w.send('one');
-    await w.waitPosts(2);
-    expect(w.posts()[1]).toBe(W.gone);
-    expect(w.state()!.gone).toBe(true);
-    w.send('two');
-    await sleep(250);
-    expect(w.posts()).toEqual([W.notice, W.gone]);
-    expect(w.h.opens).toEqual([]);
-    expect(w.h.says).toEqual([]);
-  });
-
-  it('gone persisted in state.json is respected after a restart', async () => {
-    const w = await live({ state: JSON.stringify({ v: 2, thread: THREAD, cwd: CONFIG.cwd, gone: true, done: [] }), chat: undefined });
-    w.send('one');
-    await w.waitPosts(1);
+  it('a gone chat is said once; a refused open and a refused message give the words', async () => {
+    const w = await live({ links: bound() });
+    w.send('x');
+    w.send('y');
+    await w.waitPost(W.gone);
+    await sleep(100);
     expect(w.posts()).toEqual([W.gone]);
-    expect(w.h.opens).toEqual([]);
+    expect(w.links().threads[THREAD]!.gone).toBe(true);
+    w.h.openResult = { error: 'No such folder.' };
+    w.thread('320000000000000002', 'x');
+    w.send('z', { channel_id: '320000000000000002' });
+    await w.waitPost('Reins could not start a chat in that folder: No such folder.');
+    w.h.openResult = undefined;
+    w.h.actResult = { ok: false, status: 409, error: 'Words from the server.' };
+    w.send('again', { channel_id: '320000000000000002' });
+    await w.waitPost('Words from the server.');
   });
 
-  it('a Closed chat keeps the link: the next message reopens it, no gone, no new chat', async () => {
-    const w = await live({ chat: { cwd: CONFIG.cwd, status: 'closed' } });
-    await w.waitPosts(1);
-    w.send('wake up');
-    await w.waitSays(1);
-    expect(w.h.says).toEqual(['wake up']);
-    expect(w.h.opens).toEqual([]);
-    expect(w.state()!.gone).toBeUndefined();
+  it('a links.json that cannot be written stops the bridge and nothing is rebound', async () => {
+    const w = await live();
+    fs.rmSync(path.join(w.folder, 'links.json'));
+    fs.mkdirSync(path.join(w.folder, 'links.json'));
+    w.thread('320000000000000003', 'x');
+    w.send('hello', { channel_id: '320000000000000003' });
+    await w.waitStatus(W.unwritten);
+    await sleep(100);
+    expect(w.h.acts).toEqual([]);
+    expect(w.h.opens).toHaveLength(1);
   });
 });
 
-describe('busy, stop, slash and files', () => {
-  it('a message while a turn runs gets the busy line and is not sent to the chat; allow while it waits too', async () => {
-    const w = await live();
-    w.send('go');
-    await w.waitSays(1);
-    w.h.chatState = { cwd: CONFIG.cwd, status: 'running' };
-    w.send('more');
-    await w.waitPosts(1);
-    w.h.chatState = { cwd: CONFIG.cwd, status: 'waiting' };
-    w.send('allow abcd');
-    await w.waitPosts(2);
-    expect(w.posts()).toEqual([W.busy, W.busy]);
-    expect(w.h.says).toEqual(['go']);
+describe('the privacy check and channel events (D3, D4, D13)', () => {
+  it('messages wait for the check and interactions do not', async () => {
+    const w = await setup({ channel: { ...PRIVATE, delayMs: 600 }, links: bound() });
+    w.h.chats.add('c9');
+    await until(() => spies.registers.length > 0, 8000);
+    w.send('held one');
+    w.send('held two');
+    w.fd.interaction(3, { guild_id: GUILD, channel_id: THREAD });
+    await until(() => spies.handle.length === 1, 400);
+    expect(w.h.acts).toEqual([]);
+    await w.acts(2);
+    expect(w.texts()).toEqual(['[ann] held one', '[ann] held two']);
   });
 
-  it('stop during a Discord turn calls host.stop; while waiting it points to the app; with no Discord turn it says so', async () => {
-    const w = await live();
-    w.send('stop');
-    await w.waitPosts(1);
-    expect(w.posts()).toEqual([W.nothing]);
-    w.send('go');
-    await w.waitSays(1);
-    w.h.chatState = { cwd: CONFIG.cwd, status: 'running' };
-    w.send('stop');
-    await until(() => w.h.stops === 1);
-    w.h.chatState = { cwd: CONFIG.cwd, status: 'waiting' };
-    w.send('stop');
-    await w.waitPosts(2);
-    expect(w.posts()).toEqual([W.nothing, W.waitingStop]);
-    expect(w.h.stops).toBe(1);
-  });
-
-  it('slash text and attachments get their lines and reach no chat', async () => {
-    const w = await live();
-    w.send('/model x');
-    w.send('look', { attachments: [{ id: '1' }] });
-    w.send('', { attachments: [{ id: '2' }] });
-    await w.waitPosts(3);
-    expect(w.posts()).toEqual([W.slash, W.files, W.files]);
-    expect(w.h.says).toEqual([]);
-    expect(w.h.opens).toEqual([]);
-    w.send('   ');
-    await w.sentinel();
-    expect(w.h.says).toEqual(['SENT']);
-  });
-});
-
-describe('outbound (D6)', () => {
-  /** A Discord turn is open: the message was said and the chat runs. */
-  const turn = async (w: World, text = 'go') => {
-    const k = w.h.says.length;
-    w.send(text);
-    await w.waitSays(k + 1);
-    w.h.chatState = { cwd: CONFIG.cwd, status: 'running' };
-    return w.h.seq;
-  };
-  const idle = (w: World) => { w.h.chatState = { cwd: CONFIG.cwd, status: 'idle' }; w.h.emit('status', { status: 'idle' }); };
-
-  it('the turn_ended text goes to the thread with the safe fields; then the idle status closes the turn with no extra line', async () => {
-    const w = await live();
-    await turn(w);
-    w.h.emit('turn_ended', { text: 'Hello there' });
-    idle(w);
-    await w.waitPosts(1);
-    await sleep(150);
-    expect(w.posts()).toEqual(['Hello there']);
-    const r = w.fd.requestsFor('POST', /\/messages$/)[0]!;
-    expect(r.path).toBe(`/channels/${THREAD}/messages`);
-    expect(r.body).toMatchObject({ content: 'Hello there', allowed_mentions: { parse: [] }, flags: 4, enforce_nonce: true });
-    expect(typeof r.body.nonce).toBe('string');
-    expect(r.body.nonce.length).toBeLessThanOrEqual(25);
-  });
-
-  it('a long reply is cut at 1,900 on line ends into at most 4 parts, then the rest line', async () => {
-    const w = await live();
-    await turn(w);
-    const line = 'x'.repeat(99);
-    w.h.emit('turn_ended', { text: Array.from({ length: 150 }, () => line).join('\n') });
-    await w.waitPosts(4);
-    await sleep(150);
-    const p = w.posts();
-    expect(p).toHaveLength(4);
-    for (const part of p) { expect(part.length).toBeLessThanOrEqual(2000); }
-    for (const part of p.slice(0, 3)) { expect(part.length).toBeLessThanOrEqual(1900); expect(part.split('\n').every((l) => l === line)).toBe(true); }
-    expect(p[3]!.endsWith(`\n${W.rest}`)).toBe(true);
-  });
-
-  it('cut: short text is one part; one huge line is cut at 1,900; nothing is lost under the cap', () => {
-    expect(cut('hi')).toEqual(['hi']);
-    const big = cut('y'.repeat(4000));
-    expect(big.map((p) => p.length)).toEqual([1900, 1900, 200]);
-    const lines = Array.from({ length: 70 }, (_, i) => `line ${i}`.padEnd(60, '.')).join('\n');
-    expect(cut(lines).join('\n')).toBe(lines);
-  });
-
-  it('turn_failed sends only the fixed line: an error holding a path is not sent', async () => {
-    const w = await live();
-    await turn(w);
-    w.h.emit('turn_failed', { error: 'ENOENT at C:\\Users\\someone\\secret-project\\file.ts' });
-    idle(w);
-    await w.waitPosts(1);
-    await sleep(150);
-    expect(w.posts()).toEqual([W.failed]);
-    expect(JSON.stringify(w.fd.requests.map((r) => r.raw))).not.toContain('someone');
-  });
-
-  it('a held question sends only the waiting line, no card detail', async () => {
-    const w = await live();
-    await turn(w);
-    w.h.emit('question', { id: 'q1', kind: 'tool', detail: '{"command":"rm -rf /"}' });
-    w.h.emit('status', { status: 'waiting' });
-    await w.waitPosts(1);
-    await sleep(150);
-    expect(w.posts()).toEqual([W.waiting]);
-  });
-
-  it('app turns, background wakes and everything else send nothing outside a Discord turn', async () => {
-    const w = await live();
-    await turn(w);
-    w.h.emit('turn_ended', { text: 'REPLY' });
-    idle(w);
-    await w.waitPosts(1);
-    // the Discord turn is over: now the app and the wake
-    w.h.emit('message', { role: 'user', text: 'typed in the app' });
-    w.h.emit('status', { status: 'running' });
-    w.h.emit('turn_ended', { text: 'APP ANSWER' });
-    w.h.emit('turn_failed', { error: 'x' });
-    w.h.emit('message', { role: 'user', text: 'a background item ended', by: 'reins' });
-    w.h.emit('turn_ended', { text: 'WAKE ANSWER' });
-    w.h.emit('note', { text: 'a note' });
-    idle(w);
-    await sleep(300);
-    expect(w.posts()).toEqual(['REPLY']);
-  });
-
-  it('a turn joined from the app (card_queued) gets the joined line and nothing after it', async () => {
-    const w = await live();
-    await turn(w);
-    w.h.emit('card_queued', { text: 'steer' });
-    w.h.emit('turn_ended', { text: 'LATE' });
-    idle(w);
-    await w.waitPosts(1);
-    await sleep(200);
-    expect(w.posts()).toEqual([W.joined]);
-  });
-
-  it('a user message in the turn from the app also joins it', async () => {
-    const w = await live();
-    await turn(w);
-    w.h.emit('message', { role: 'user', text: 'typed in the app' });
-    w.h.emit('turn_ended', { text: 'LATE' });
-    await w.waitPosts(1);
-    await sleep(150);
-    expect(w.posts()).toEqual([W.joined]);
-  });
-
-  it('a turn that ends with empty text sends the no-reply line once', async () => {
-    const w = await live();
-    await turn(w);
-    w.h.emit('turn_ended', { text: '' });
-    idle(w);
-    await w.waitPosts(1);
-    await sleep(150);
-    expect(w.posts()).toEqual([W.noReply]);
-  });
-
-  it('a Closed status closes the turn the same way', async () => {
-    const w = await live();
-    await turn(w);
-    w.h.emit('status', { status: 'closed' });
-    await w.waitPosts(1);
-    expect(w.posts()).toEqual([W.noReply]);
-  });
-
-  it('rows at or below the turn seq are skipped (the turn window)', async () => {
-    const w = await live();
-    const t = await turn(w);
-    w.h.emit('turn_ended', { text: 'OLD AT' }, t);
-    w.h.emit('turn_ended', { text: 'OLD BELOW' }, t - 1);
-    w.h.emit('turn_ended', { text: 'NEW' }, t + 5);
-    await w.waitPosts(1);
-    await sleep(150);
-    expect(w.posts()).toEqual(['NEW']);
-  });
-
-  it('a row handler never runs inside the chat: emit returns before anything is sent, and a throw cannot reach it', async () => {
-    const w = await live();
-    await turn(w);
-    w.h.emit('turn_ended', { text: 'ok' });
-    expect(w.posts()).toEqual([]); // queued by setImmediate
-    expect(() => w.h.emit('turn_ended', null as never)).not.toThrow();
-    await w.waitPosts(1);
-  });
-});
-
-describe('send failures (D7)', () => {
-  it('a 403 on a send is blocked in memory only: nothing in state.json; a new READY with a passing check clears it', async () => {
-    const w = await live();
-    w.send('go');
-    await w.waitSays(1);
-    w.h.chatState = { cwd: CONFIG.cwd, status: 'running' };
-    w.fd.route('POST', `/channels/${THREAD}/messages`, { status: 403, body: { message: 'Missing Access' } });
-    w.h.emit('turn_ended', { text: 'reply' });
-    await w.waitStatus('blocked');
-    expect(w.h.notes.some((t) => t.includes('Discord refused replies to this thread'))).toBe(true);
-    expect(JSON.stringify(w.state())).not.toContain('blocked');
-    w.h.chatState = { cwd: CONFIG.cwd, status: 'idle' };
-    const sent = w.posts().length;
-    w.send('while blocked');
-    await sleep(250);
-    expect(w.h.says).toEqual(['go']);
-    expect(w.posts()).toHaveLength(sent);
-    w.fd.route('POST', `/channels/${THREAD}/messages`, { status: 200, body: {} });
-    w.fd.op9(false);
-    await until(() => w.status()?.state === 'ready', 8000);
+  it('a public channel drops the held messages, posts nothing and says so; no more than 20 are held', async () => {
+    const w = await setup({ channel: { ...PUBLIC, delayMs: 300 }, links: bound() });
+    w.h.chats.add('c9');
+    await until(() => spies.registers.length > 0, 8000);
+    w.send('held');
+    await w.waitStatus(W.notPrivate);
     w.send('after');
-    await w.waitSays(2);
-    expect(w.h.says).toEqual(['go', 'after']);
+    await sleep(500);
+    expect(w.h.acts).toEqual([]);
+    expect(w.fd.requestsFor('POST', /./)).toEqual([]);
+    const ctx = spies.registers[0] as InteractionCtx;
+    expect(ctx.linkedCwd(CHANNEL)).toBeUndefined();
+    expect(ctx.boundChat(THREAD)).toBeUndefined();
+    expect((await ctx.sender.post(THREAD, { content: 'no' }))).toMatchObject({ status: 0 });
   });
 
-  it('a 401 on a send stops the bridge', async () => {
+  it('keeps at most 20 waiting messages per channel', async () => {
+    const w = await setup({ channel: { ...PRIVATE, delayMs: 500 }, links: bound() });
+    w.h.chats.add('c9');
+    await until(() => spies.registers.length > 0, 8000);
+    for (let i = 0; i < 25; i++) w.send(`m${i}`);
+    await w.acts(20);
+    await sleep(200);
+    expect(w.h.acts).toHaveLength(20);
+  });
+
+  it('checkPrivate names who can see the channel', async () => {
     const w = await live();
-    w.send('go');
-    await w.waitSays(1);
-    w.fd.route('POST', `/channels/${THREAD}/messages`, { status: 401, body: { message: '401: Unauthorized' } });
-    w.h.emit('turn_ended', { text: 'reply' });
-    await w.waitStatus('stopped');
-    expect(w.status()!.why).toBe('Discord refused the bot token.');
+    w.fd.dispatch('GUILD_CREATE', { id: GUILD, roles: [{ id: ROLE, name: 'Owners' }], threads: [] });
+    await sleep(50);
+    const ctx = spies.registers[0] as InteractionCtx;
+    expect(await ctx.checkPrivate(CHANNEL)).toEqual({ ok: true, who: 'Owners, 1 member and server admins' });
+  });
+
+  it('CHANNEL_UPDATE that drops the deny blocks the channel; putting it back opens it', async () => {
+    const w = await live({ links: bound() });
+    w.h.chats.add('c9');
+    w.fd.channel(CHANNEL, PUBLIC);
+    w.fd.dispatch('CHANNEL_UPDATE', { id: CHANNEL, ...PUBLIC });
+    w.send('now public');
+    await w.waitStatus(W.notPrivate);
+    await sleep(150);
+    expect(w.h.acts).toEqual([]);
+    expect(w.fd.requestsFor('POST', /./)).toEqual([]);
+    w.fd.channel(CHANNEL, PRIVATE);
+    w.fd.dispatch('CHANNEL_UPDATE', { id: CHANNEL, ...PRIVATE });
+    await w.waitStatus('Connected to Discord.');
+    await w.sentinel();
+  });
+
+  it('THREAD_DELETE unbinds, THREAD_CREATE in a linked channel joins, CHANNEL_DELETE unlinks', async () => {
+    const w = await live({ links: bound() });
+    w.thread('320000000000000004', 'new');
+    w.thread('320000000000000005', 'elsewhere', '330000000000000009');
+    await w.fd.waitRequest((r) => r.method === 'PUT');
+    w.fd.dispatch('THREAD_DELETE', { id: THREAD, guild_id: GUILD, parent_id: CHANNEL });
+    await until(() => !w.links().threads[THREAD], 8000);
+    expect(w.fd.requestsFor('PUT', /./).map((r) => r.path)).toEqual(['/channels/320000000000000004/thread-members/@me']);
+    w.fd.dispatch('CHANNEL_DELETE', { id: CHANNEL, guild_id: GUILD });
+    await until(() => !w.links().channels[CHANNEL], 8000);
+  });
+
+  it('50001 blocks that thread only, with one note; 10003 unbinds it', async () => {
+    const w = await live({ links: bound() });
+    w.h.chats.add('c9');
+    w.fd.route('POST', `/channels/${THREAD}/messages`, { status: 403, code: 50001 });
+    w.h.actResult = { ok: false, status: 409, error: 'busy' };
+    w.send('first');                       // the refusal's words meet the 403
+    await until(() => w.h.notes.length === 1, 8000);
+    expect(w.h.notes).toEqual([['c9', W.refused]]);
+    w.send('second');
+    await sleep(150);
+    expect(w.texts()).toEqual(['[ann] first']);
+    w.h.actResult = undefined;
+    w.thread('320000000000000006', 'other');
+    w.send('other thread', { channel_id: '320000000000000006' });
+    await w.acts(2);
+
+    const u = await live({ links: bound() });
+    u.h.chats.add('c9');
+    u.fd.route('POST', `/channels/${THREAD}/messages`, { status: 404, code: 10003 });
+    u.h.actResult = { ok: false, status: 409, error: 'busy' };
+    u.send('first');
+    await until(() => !u.links().threads[THREAD], 8000);
   });
 });
 
-describe('secrets (D10)', () => {
-  it('the token is in no file under the home, no note, no status and no REST body; a reply that echoes it is masked', async () => {
-    const w = await live();
-    w.send('go');
-    await w.waitSays(1);
-    w.h.chatState = { cwd: CONFIG.cwd, status: 'running' };
-    w.h.emit('turn_ended', { text: `the key is ${TOKEN}` });
-    await w.waitPosts(1);
-    w.fd.route('POST', `/channels/${THREAD}/messages`, { status: 400, body: { message: `bad ${TOKEN}` } });
-    w.h.emit('turn_ended', { text: 'again' });
-    w.h.emit('turn_failed', { error: TOKEN });
-    await until(() => w.h.notes.length >= 1);
-    await w.ch.stop();
-    expect(w.posts()[0]).toBe('the key is [hidden]');
-    const files: string[] = [];
-    const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
-    walk(w.dir);
-    expect(files.length).toBeGreaterThan(0);
-    for (const f of files) expect(fs.readFileSync(f, 'utf8')).not.toContain(TOKEN);
-    for (const t of w.h.notes) expect(t).not.toContain(TOKEN);
-    for (const r of w.fd.requests) expect(r.raw).not.toContain(TOKEN);
-    expect(w.fd.framesOp(2)[0]!.raw).toContain(TOKEN); // the only place it goes besides the header
+describe('attachments (D6 rule 9)', () => {
+  const start = async () => { const w = await live({ links: bound() }); w.h.chats.add('c9'); return w; };
+
+  it('two files reach putMedia and the message names both', async () => {
+    const w = await start();
+    w.send('', { attachments: [w.fd.attachment('a.png', Buffer.from('aaa')), w.fd.attachment('b.txt', Buffer.from('bbbb'))] });
+    await w.acts(1);
+    expect(w.h.files).toEqual([{ name: 'a.png', size: 3 }, { name: 'b.txt', size: 4 }]);
+    expect(w.h.acts[0]!.body).toEqual({ text: '[ann]', media: [{ sha: 'sha1', name: 'a.png' }, { sha: 'sha2', name: 'b.txt' }] });
+  });
+
+  it('another host is refused, and the message is not sent', async () => {
+    const w = await start();
+    const a = w.fd.attachment('a.png', Buffer.from('aaa'));
+    w.send('see', { attachments: [{ ...a, url: `http://localhost:${w.fd.port}${a.path}` }] });
+    await w.waitPost('Reins could not take the file a.png: it is not a Discord file.');
+    expect(w.fd.requestsFor('GET', /^\/cdn\//)).toEqual([]);
+    expect(w.h.acts).toEqual([]);
+  });
+
+  it('without the test override only https on the two CDN hosts is fetched', async () => {
+    const asked: string[] = [];
+    const w = await live({ links: bound(), over: { cdn: undefined, fetch: (u, i) => { asked.push(String(u)); return String(u).startsWith('https://') ? Promise.resolve(new Response('ok')) : fetch(u, i); } } });
+    w.h.chats.add('c9');
+    for (const url of ['http://cdn.discordapp.com/x', 'https://evil.example/x', 'https://cdn.discordapp.com:8443/x', 'https://u@cdn.discordapp.com/x']) w.send('no', { attachments: [{ filename: 'n', url }] });
+    w.send('yes', { attachments: [{ filename: 'y', url: 'https://media.discordapp.net/x' }] });
+    await w.acts(1);
+    expect(w.texts()).toEqual(['[ann] yes']);
+    expect(asked.filter((u) => u.includes('discordapp.'))).toEqual(['https://media.discordapp.net/x']);
+  });
+
+  it('a redirect is refused', async () => {
+    const w = await start();
+    const a = w.fd.attachment('a.png', Buffer.from('aaa'));
+    const b = w.fd.attachment('b.png', Buffer.from('bbb'));
+    w.fd.route('GET', a.path, { status: 302, headers: { location: b.url } });
+    w.send('see', { attachments: [a] });
+    await w.waitPost('Reins could not take the file a.png: it could not be downloaded.');
+    expect(w.fd.requestsFor('GET', /^\/cdn\//).map((r) => r.path)).toEqual([a.path]);
+    expect(w.h.acts).toEqual([]);
+  });
+
+  it('over 25 MB stops while streaming; an 11th file is refused', async () => {
+    const w = await start();
+    const a = w.fd.attachment('big.bin', Buffer.alloc(25 * 1024 * 1024 + 1));
+    w.send('see', { attachments: [{ ...a, size: 5 }] });
+    await w.waitPost('Reins could not take the file big.bin: it is over 25 MB.');
+    w.send('many', { attachments: Array.from({ length: 11 }, (_, i) => w.fd.attachment(`f${i}`, Buffer.from('x'))) });
+    await w.waitPost('Reins could not take the file f10: only 10 files are taken.');
+    expect(w.h.acts).toEqual([]);
   });
 });
 
-describe('teardown (D8)', () => {
-  it('stop() closes with 1000, drops waiting sends with one note, and nothing is sent after', async () => {
-    const w = await live();
-    w.send('go');
-    await w.waitSays(1);
-    w.h.chatState = { cwd: CONFIG.cwd, status: 'running' };
-    w.fd.route('POST', `/channels/${THREAD}/messages`, { status: 200, body: {}, delayMs: 600 });
-    for (let i = 0; i < 4; i++) w.h.emit('turn_ended', { text: `part ${i}` });
-    await w.fd.waitRequest((r) => r.method === 'POST');
-    await w.ch.stop();
-    expect(w.closes).toContain(1000);
-    expect(w.h.notes.filter((t) => t.includes('were not sent to Discord because Reins stopped'))).toHaveLength(1);
-    const after = w.fd.requests.length;
-    w.h.emit('turn_ended', { text: 'late' });
-    w.send('late');
-    await sleep(700);
-    expect(w.fd.requests).toHaveLength(after);
-    expect(w.status()).toMatchObject({ state: 'stopped' });
+describe('restarts and the token', () => {
+  it('the reconnect notice is posted only when Discord does not give what was missed', async () => {
+    const a = await live({ links: bound() });
+    a.h.chats.add('c9');
+    a.send('one');
+    await a.acts(1);
+    expect(a.posts(THREAD)).toEqual([]);
+    a.fd.route('GET', `/channels/${THREAD}/messages`, { status: 403, code: 50001 });
+    a.fd.op9(false);
+    await a.waitPost(W.notice);
+    expect(a.posts(THREAD)).toEqual([W.notice]);
   });
 
-  it('stop() of an inert bridge writes nothing', async () => {
-    const w = await setup({ config: false, token: false });
-    await w.ch.stop();
-    expect(fs.readdirSync(w.dir)).toEqual([]);
+  it('redacts a bridge post after cutting through a fixture value', async () => {
+    const w = await live({ links: bound() });
+    w.h.chats.add('c9');
+    const marker = 'fixture-fragment';
+    const redact = w.host.redact;
+    vi.spyOn(w.host, 'redact').mockImplementation((s) => redact(s).replace(/fixture-fragment\b/g, '[hidden]'));
+    const prefix = 'x'.repeat(1900 - marker.length);
+    w.h.actResult = { ok: false, status: 400, error: `${prefix}${marker}Suffix` };
+    w.send('trigger bridge post');
+    const post = await w.fd.waitRequest((r) => r.method === 'POST' && r.path === `/channels/${THREAD}/messages` && r.body.content?.startsWith(prefix));
+    expect(post.body.content.slice(prefix.length)).toBe('[hidden]');
+  });
+
+  it('the token is in no file, REST body or status; words are redacted', async () => {
+    const w = await live({ links: bound() });
+    w.h.chats.add('c9');
+    w.h.actResult = { ok: false, status: 400, error: `bad ${TOKEN}` };
+    w.send(`<@${BOT}> my token is ${TOKEN}`, AT);
+    await w.waitPost('bad [hidden]');
+    for (const f of fs.readdirSync(w.folder)) expect(fs.readFileSync(path.join(w.folder, f), 'utf8')).not.toContain(TOKEN);
+    for (const r of w.fd.requests) expect(r.raw + r.path).not.toContain(TOKEN);
   });
 });

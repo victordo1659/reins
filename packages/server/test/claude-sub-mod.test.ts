@@ -30,7 +30,7 @@ describe('the claude-sub mod', () => {
       baseUrl: 'https://api.anthropic.com',
       systemFirst: "You are Claude Code, Anthropic's official CLI for Claude.",
       instructions: ['AGENTS.md', 'CLAUDE.md'],
-      body: { cache_control: { type: 'ephemeral' }, thinking: { type: 'adaptive' } },
+      body: { cache_control: { type: 'ephemeral' }, thinking: { type: 'adaptive', display: 'summarized' } },
       auth: { style: 'bearer', keyEnv: ['CLAUDE_CODE_OAUTH_TOKEN'], login: [
           // Reins' own login (values as the spec took them from Hermes' code; not re-read from that file by this build, see the T1 report)
           { path: 'logins/claude-sub.json', at: 'claudeAiOauth', refresh: { url: 'https://platform.claude.com/v1/oauth/token', clientId: '9d1c250a-e61b-44d9-88ed-5944d1962f5e' },

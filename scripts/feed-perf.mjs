@@ -1,4 +1,4 @@
-/* global document, Event, HTMLTextAreaElement, performance, requestAnimationFrame, URL */
+/* global document, Event, HTMLTextAreaElement, performance, requestAnimationFrame */
 // Feed performance probe: a real server with N scripted turns (markdown reply + tool calls each), the built app in headless Chromium,
 // and the numbers that grow with chat length: DOM nodes, JS heap, mount time, typing lag, scroll cost, resize cost.
 // Run after `npm run build`:  node scripts/feed-perf.mjs 50 200 800   (turn counts; prints one JSON line per count)

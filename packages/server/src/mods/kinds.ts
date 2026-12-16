@@ -482,7 +482,7 @@ registerKind({
   validate: (raw, { id }) => [...codeProblems(raw, id), ...toolProblems(raw, id)],
 });
 
-/** The `provides.tools` names and `triggers` of a tool or scheduler mod. */
+/** The `provides.tools` names and `triggers` of a tool, scheduler or channel mod. */
 function toolProblems(raw: Record<string, unknown>, id: string): Problem[] {
   const out = providesProblems(raw, id, ['tools'], 'tools');
   if (out.length) return out;
@@ -1228,16 +1228,16 @@ registerKind({
   },
 });
 
-// W36: a channel mod takes messages for one chat of its own from another service. Code only: no `provides`, so no agent tool and nothing in a prompt.
+// W36, widened by W39: a channel mod reads and drives the chats from another service and may offer agent tools.
 registerKind({
   id: 'channel',
   label: 'Chat channels', glyph: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
   activate: record,
-  trustLines: () => ['It runs one chat of its own in a folder you choose, takes messages for it from another service, and sends that chat\'s replies back.'],
+  trustLines: () => ['It can read and drive every Reins chat: it takes messages and commands for them from another service and sends their rows back.'],
   validate(raw, { id }) {
     const out = [...codeProblems(raw, id)];
     const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
-    if (raw.provides !== undefined) bad('a channel mod adds no tools.');
+    if (raw.provides !== undefined) out.push(...toolProblems(raw, id));
     if (raw.keys !== undefined) {
       if (!Array.isArray(raw.keys) || raw.keys.length < 1 || raw.keys.length > 4) bad('`keys` must be a list of 1 to 4 entries.');
       else {

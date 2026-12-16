@@ -517,7 +517,7 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
     }),
     // A tool name need not be the mod's id (one mod may bring several), so the own-name rule of `mayShadow` is the mod's `provides.tools` here.
     registerTool: live((t: ToolDef) => {
-      if (kindId !== 'tool' && kindId !== 'scheduler') throw new Error(`\`registerTool\` is for tool and scheduler mods; this is a ${kindId} mod.`);
+      if (kindId !== 'tool' && kindId !== 'scheduler' && kindId !== 'channel') throw new Error(`\`registerTool\` is for tool, scheduler and channel mods; this is a ${kindId} mod.`);
       if (typeof t !== 'object' || t === null || typeof t.run !== 'function' || typeof t.spec !== 'object' || t.spec === null) throw new Error('a tool needs a `spec` and a `run` function.');
       const { name, description, schema } = t.spec;
       has('tools', name, 'the tool');

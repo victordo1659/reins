@@ -9,5 +9,5 @@ export default {
   skills: [],
   reinsOnly: 'pins are Reins data',
   setup(world) { world.settings = { ...world.settings, 'loader.pinned': ['mcp:mcp__ledger__balance'] }; }, // world.settings: Reins store settings, applied at open
-  grade: (trace, world) => count(trace, 'search') ? no('searched although the tool was pinned') : viaTool(trace, 'ledger', 'balance', '4,812.17'),
+  grade: (trace, _world) => count(trace, 'search') ? no('searched although the tool was pinned') : viaTool(trace, 'ledger', 'balance', '4,812.17'),
 };

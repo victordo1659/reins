@@ -99,17 +99,17 @@ export const SETTINGS = {
   // Memory (W3): on by default; numbers are read through readMemory, which clamps.
   'memory.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.scope': { default: 'project' as const, valid: (v: unknown) => v === 'project' },
-  'memory.alwaysTokens': { default: 500, valid: Number.isInteger },
-  'memory.turnTokens': { default: 1200, valid: Number.isInteger },
-  'memory.recallItems': { default: 3, valid: Number.isInteger },
-  'memory.timeoutMs': { default: 1500, valid: Number.isInteger },
+  'memory.alwaysTokens': { default: 1000, valid: Number.isInteger },
+  'memory.turnTokens': { default: 2000, valid: Number.isInteger },
+  'memory.recallItems': { default: 5, valid: Number.isInteger },
+  'memory.timeoutMs': { default: 10_000, valid: Number.isInteger },   // memory recall takes 0.5 to 2 s on Windows even when empty
   'memory.idleMinutes': { default: 30, valid: Number.isInteger },
   'memory.maxProjects': { default: 4, valid: Number.isInteger },
   'memory.storeRuns': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // Memory (W4): the tidy pass. Numbers are read through readMemory, which clamps.
   // W14: the budgets of the two memory files in tokens (0 = none) and whether a write that would pass one is refused. Read through readMemory.
-  'memory.userTokens': { default: 500, valid: Number.isInteger },
-  'memory.projectTokens': { default: 1000, valid: Number.isInteger },
+  'memory.userTokens': { default: 2000, valid: Number.isInteger },
+  'memory.projectTokens': { default: 3000, valid: Number.isInteger },
   'memory.hardCap': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.curator': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.staleDays': { default: 14, valid: Number.isInteger },
@@ -175,6 +175,8 @@ export const SETTINGS = {
         && Object.entries(vals).every(([k, x]) => /^[A-Za-z][A-Za-z0-9.]{0,39}$/.test(k) && typeof x === 'string' && x.length >= 1 && x.length <= 400 && noControl(x)));
     },
   },
+  'discord.statusReactions': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'discord.showReasoning': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   'media.speed': { default: 1, valid: (v: unknown) => typeof v === 'number' && v >= 0.25 && v <= 4 },
   'fetch.askModel': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 200 && noControl(v) },
   'fetch.digest': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
@@ -219,7 +221,7 @@ export const editCap =(db: Store): number => Math.min(Math.max(readSetting(db, '
 
 /** Each whole-number memory setting: its smallest and largest value. */
 export const MEMORY_RANGES = {
-  'memory.alwaysTokens': [0, 1000], 'memory.turnTokens': [0, 4000], 'memory.recallItems': [0, 10],
+  'memory.alwaysTokens': [0, 4000], 'memory.turnTokens': [0, 4000], 'memory.recallItems': [0, 10],
   'memory.timeoutMs': [200, 10_000], 'memory.idleMinutes': [1, 1440], 'memory.maxProjects': [1, 16],
   'memory.userTokens': [0, Number.MAX_SAFE_INTEGER], 'memory.projectTokens': [0, Number.MAX_SAFE_INTEGER], 'memory.staleDays': [1, 365], 'memory.hideDays': [2, 730], 'memory.notUseful': [0, 10], 'memory.tidyHours': [1, 720],
 } as const;

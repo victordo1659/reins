@@ -48,6 +48,28 @@ describe('A3: one scrubbed env for every child', () => {
     expect(env).toEqual({ KEEP: 'y' });
   });
 
+  it('checks all values in one call when none holds a key (one call per variable froze the server for seconds)', async () => {
+    const home = path.join(tmp, '.reins');
+    mods = await startMods({ dir: home, env: {} });
+    const big = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`V${i}`, `value ${i}`]));
+    let calls = 0;
+    const env = shellEnvFrom(mods, big, (t) => { calls++; return t.includes(KEY); })();
+    expect(env).toEqual(big);
+    expect(calls).toBe(1);
+  });
+
+  it('finds the one value that holds a key in a few checks, not one per variable', async () => {
+    const home = path.join(tmp, '.reins');
+    mods = await startMods({ dir: home, env: {} });
+    const big: Record<string, string> = Object.fromEntries(Array.from({ length: 160 }, (_, i) => [`V${i}`, `value ${i}`]));
+    big.V77 = `x${KEY}y`;
+    let calls = 0;
+    const env = shellEnvFrom(mods, big, (t) => { calls++; return t.includes(KEY); })();
+    const { V77: _gone, ...rest } = big;
+    expect(env).toEqual(rest);
+    expect(calls).toBeLessThan(20);
+  });
+
   it('a workflow command sees an env worked out when it runs, so a provider installed after the workflow started is honoured', async () => {
     let installed = false;
     const env = () => ({ ...process.env, ...(installed ? {} : { LATE_API_KEY: 'seen' }) });

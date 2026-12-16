@@ -110,6 +110,7 @@ describe('turns', () => {
 
   it('6: the budgets cut the standing tier at a line end and stop adding recalled lines', async () => {
     const { mem, fake } = make();
+    store.putSetting('memory.alwaysTokens', 500);   // 2,000 chars: the cut under test, not the default
     fake.packText = Array.from({ length: 60 }, (_, i) => `- [alpha] Line ${i}: ${'x'.repeat(20)}`).join('\n');
     expect(fake.packText.length).toBeGreaterThan(2000);
     const out = await mem.beforeTurn(turn());
@@ -173,20 +174,20 @@ describe('turns', () => {
     a.fake.slow.set('start', 3000);
     const late = vi.fn();
     const p = a.mem.beforeTurn(turn({ late }));
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(await p).toContain('cold note');
     expect(late).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
 
-  it('9a2: a memory that never starts holds the first message for 8 s at most, then it goes out unchanged', async () => {
+  it('9a2: a memory that never starts holds the first message for 15 s at most, then it goes out unchanged', async () => {
     vi.useFakeTimers();
     const a = make();
     a.fake.hang.add('start');
     const late = vi.fn();
     let done = false;
     const p = a.mem.beforeTurn(turn({ late })).then((r) => { done = true; return r; });
-    await vi.advanceTimersByTimeAsync(7900);
+    await vi.advanceTimersByTimeAsync(14_900);
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(200);
     expect(await p).toBe(TEXT);
@@ -194,17 +195,22 @@ describe('turns', () => {
     vi.useRealTimers();
   });
 
-  it('9b: a cold start of 5 s does not hold a later message past the usual deadline: it goes out unchanged and calls late', async () => {
+  it('9b: a later message waits for a cold start of 5 s (owner: wait, do not skip), and a start over 15 s still lets it go', async () => {
     vi.useFakeTimers();
     const a = make();
     a.fake.slow.set('start', 5000);
     const late = vi.fn();
     const p = a.mem.beforeTurn(turn({ late, fresh: false }));
-    await vi.advanceTimersByTimeAsync(1500);
-    expect(await p).toBe(TEXT);
+    await vi.advanceTimersByTimeAsync(5000);
+    await p;
+    expect(late).not.toHaveBeenCalled();
+    expect(a.fake.calls.some((c) => c.fn === 'recall')).toBe(true);
+    const b = make();
+    b.fake.slow.set('start', 20_000);
+    const q = b.mem.beforeTurn(turn({ late, fresh: false }));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await q).toBe(TEXT);
     expect(late).toHaveBeenCalledTimes(1);
-    expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory is starting.' })]);
-    expect(a.fake.calls.some((c) => c.fn === 'recall')).toBe(false);
     vi.useRealTimers();
   });
 
@@ -218,7 +224,7 @@ describe('turns', () => {
     expect(late).not.toHaveBeenCalled();
     a.fake.hang.add('recall');
     const p = a.mem.beforeTurn(turn({ late, fresh: false, text: 'again' }));
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(await p).toBe('again');
     expect(late).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
@@ -229,16 +235,16 @@ describe('turns', () => {
     const a = make();
     a.fake.hang.add('recall');
     let p = a.mem.beforeTurn(turn());
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(await p).toBe(TEXT);
-    expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory was still starting, so this reply went without it.' })]);
+    expect(memRows()).toEqual([expect.objectContaining({ op: 'recall', skipped: 'Memory was slow to answer, so this reply went without it.' })]);
 
     logged.length = 0;
     const b = make();
     b.fake.hang.add('start');
     p = b.mem.beforeTurn(turn({ fresh: false }));
-    await vi.advanceTimersByTimeAsync(1500);
-    // no cold allowance after the first message: a hung start is gone at the usual deadline
+    await vi.advanceTimersByTimeAsync(15_000);
+    // every message waits up to 15 s for a start, then goes out without memory
     expect(await p).toBe(TEXT);
     expect(memRows()).toEqual([expect.objectContaining({ skipped: 'Memory is starting.' })]);
 

@@ -70,6 +70,8 @@ export function testEngine(script: TestTurn[] = []) {
           const events: EngineEvent[] = [];
           const emit = (e: EngineEvent) => { events.push(e); onLive(e); };
           if (t.thinking !== undefined) emit({ type: 'thinking', tokens: 50, text: t.thinking });
+          // the real loop waits on its gate (the plain message's restore point) before the first tool batch
+          if (t.tools?.length) await opts.beforeTools?.();
           for (const tool of t.tools ?? []) {
             if (interrupted) break;
             if (tool.hold) await wait();

@@ -25,7 +25,8 @@ import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
 import type { LoadedMod, MemoryFactory, Mods, Protocol, ProtocolManifest, ProviderManifest, RegisteredTool, Runner, SendWithKey } from './mods/types.js';
 import { activeMemory, createMemory, memoryHost } from './memory.js';
-import { activeChannels, readOwned, writeOwned, type Channel, type ChannelHost } from './channel-host.js';
+import { activeChannels, type Channel, type ChannelAck, type ChannelChat, type ChannelHost, type ChannelProject } from './channel-host.js';
+import type { Question } from './drive.js';
 import { activeScheduler, type Scheduler, type SchedulerHost } from './scheduler-host.js';
 import { pruneOutput } from './mods/scheduler/run.js';
 import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath } from './memory-files.js';
@@ -50,6 +51,7 @@ import type { MachineSample } from './job-limits.js';
 import { ENDED, recover } from './recover.js';
 import { loadWorkflow } from './run-cli.js';
 import { kindVersions } from './drive.js';
+import { projectRules } from './mods/job-rules/project.js';
 import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
@@ -128,7 +130,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -176,6 +178,8 @@ interface Ctx {
   templateText: (id: string) => ReturnType<typeof templateText>;
   /** The ref of a stored file a client named; undefined when there is no such file. */
   mediaRef: (sha: string, name: string) => Promise<Media | undefined>;
+  /** Set for a channel's call only: the words for what the app alone may do, else undefined. */
+  refuse?: (action: string, body: Record<string, unknown>) => Reply | undefined;
   /** Ends when the request closes before its answer, so a hung tool call stops with the page. */
   signal: AbortSignal;
 }
@@ -222,6 +226,8 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
         if (!item.arg && rest) return fail(400, `/${item.name} takes no text.`);
         if (item.argRequired && !rest) return fail(400, `/${item.name} needs a ${item.arg}.`);
         const call = fillArg(item.call, rest);
+        const held = ctx.refuse?.(call.action, call.body ?? {});
+        if (held) return held;
         return actions[call.action]!(s, (call.body ?? {}) as Body, ctx);
       }
       if (item.chip !== 'skills') return fail(400, `/${item.name} opens a view in the app.`);
@@ -477,7 +483,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   void syncMcp();
   // A reload (an Add, a Remove, a switch, a trust) can change the set: stop what is gone or changed. The old method comes back at close.
   const reloadMods = mods.reload;
-  if (reloadMods) mods.reload = async () => { const problems = await reloadMods.call(mods); await syncMcp(); await dropChannels(); return problems; };
+  if (reloadMods) mods.reload = async () => { const problems = await reloadMods.call(mods); await syncMcp(); await dropChannels(); channelsChanged(); return problems; };
   // The folders a chat opened a server in: released when no open chat is left in one (as memory stops what no open chat uses).
   const mcpFolders = new Set<string>();
   const mcp: NonNullable<SessionDeps['mcp']> = {
@@ -639,6 +645,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   });
   const deps: SessionDeps = { holds, background, onIdle: (id) => { flushWakes(id); flushCaps(id); }, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
+  // A cold memory start takes longer than a reply waits: start it now for the folders used last (often a Discord or app message comes first).
+  if (memory) {
+    const recent = [...new Set(o.store.listSessions().sort((a, b) => b.updatedAt - a.updatedAt).map((r) => r.cwd))].slice(0, 2);
+    for (const cwd of recent) if (fs.existsSync(cwd)) memory.warm(cwd);
+  }
   deps.mcp = mcp;
   deps.hooks = hookList;
   // The memory files (W14): the block read at an engine open, the tool's batch, and the one-time move of old preferences into the project file.
@@ -693,6 +704,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
     return man ? guidanceOf(mods, man.protocol, 'work') : undefined;
   };
+  // ponytail: the rule format is the job-rules mod's (as drive.ts:281); a second format would make this a mod hook.
+  deps.projectRules = (cwd, worker) => { const r = projectRules(cwd, worker); return { ...r, text: redact(r.text) }; };
   deps.agentTools = {
     repoOf: async (cwd) => { const r = await repoFor(cwd); return 'repo' in r ? r.repo : undefined; },
     preview: (cwd, spec) => previewRun({ cwd, spec }),
@@ -1270,17 +1283,20 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }));
     return ok({ workflows: [...plain, ...skilled] });
   }
+  /** The command mods' commands, by `order`, each with its mod's id. */
+  function commandList(): Array<Command & { mod: string }> {
+    const order = (m: LoadedMod) => { const n = (m.manifest as { order?: unknown }).order; return typeof n === 'number' ? n : 100; };
+    return mods.mods.filter((m) => m.kind === 'command' && m.enabled).sort((a, b) => order(a) - order(b)).flatMap((m) => {
+      const list = (m.manifest as { commands?: unknown }).commands;
+      return Array.isArray(list) ? list.filter(isObject).map((c) => ({ ...c, mod: m.id }) as unknown as Command & { mod: string }) : [];
+    });
+  }
   /** The / and # items of a folder (W23 3.2): command mods, its saved playbooks, the templates, its skills, the tags. */
   function palette(cwd: string): Palette {
     const wf = (workflows(cwd).body as { workflows?: Array<{ path: string; name: string }> }).workflows ?? [];
     const asPlaybook = new Set(skillPlaybooks(cwd).map((s) => s.name));
-    const order = (m: LoadedMod) => { const n = (m.manifest as { order?: unknown }).order; return typeof n === 'number' ? n : 100; };
-    const commands = mods.mods.filter((m) => m.kind === 'command' && m.enabled).sort((a, b) => order(a) - order(b)).flatMap((m) => {
-      const list = (m.manifest as { commands?: unknown }).commands;
-      return Array.isArray(list) ? list.filter(isObject).map((c) => ({ ...c, mod: m.id }) as unknown as Command & { mod: string }) : [];
-    });
     return buildPalette({
-      commands,
+      commands: commandList(),
       playbooks: wf.map((w) => ({ name: w.name, path: w.path })),
       templates: listTemplates(mods).filter((t) => !t.broken).map((t) => { const line = t.description.replace(/\s+/g, ' ').trim().slice(0, 120); return { id: t.id, ...(line ? { line } : {}) }; }),
       skills: skillsFor(cwd).filter((s) => !asPlaybook.has(s.name)).map((s) => ({ name: s.name, description: s.description })),
@@ -1900,16 +1916,26 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const { point } = r.b as { point?: unknown };
         return str(point) && POINT_ID.test(point) ? fromAck(s.checkNow(point)) : fail(400, 'point must be a restore point id.');
       }
-      if (req.method === 'POST' && m[2] === 'message') { memory?.warm(cwd); void drafts.tidy(cwd, { auto: true }).catch(() => undefined); }
+      if (req.method === 'POST' && m[2] === 'message') beforeMessage(cwd);
       if (req.method === 'POST' && Object.hasOwn(actions, m[2]!)) {
         const r = await parse(req);
         if ('fail' in r) return r.fail;
         const closed = new AbortController();
         res.on('close', () => { if (!res.writableEnded) closed.abort(); });
-        return actions[m[2]!]!(s, r.b, { signal: closed.signal, store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact) });
+        return actions[m[2]!]!(s, r.b, ctxFor(closed.signal));
       }
     }
     return fail(404, 'Not found.');
+  }
+
+  /** What a message warms before it is read. */
+  function beforeMessage(cwd: string) {
+    memory?.warm(cwd);
+    void drafts.tidy(cwd, { auto: true }).catch(() => undefined);
+  }
+  /** What a session action is given: the route's and a channel's. */
+  function ctxFor(signal: AbortSignal): Ctx {
+    return { signal, store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact) };
   }
 
   function stream(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
@@ -2054,66 +2080,145 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     note: (id, text) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type: 'note', data: { text: redact(text) } })); },
   };
 
-  // W36: a channel mod's host. Each channel owns at most one chat, made by `openChat` and kept in channel-chats.json; no member takes a chat id or answers a card.
-  const channels = new Map<string, { channel?: Channel; running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> }>();
-  const channelHost = (id: string, owned: Record<string, string>, run: { running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> }): ChannelHost => {
-    const chatOf = () => (owned[id] ? sessions.get(owned[id]) : undefined);
-    const off = { error: 'This channel is stopped.' };
+  // W39 D1: a channel mod's host. It gives the mod the chats as the app has them, through the app's own actions; no member names a folder of the mod's own.
+  type Running = { channel?: Channel; running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> };
+  const channels = new Map<string, Running>();
+  /** The sessions the parallel runs own: what the app's chat list leaves out (`groupedIds`, app/src/parallel.ts). */
+  const taskSessions = () => new Set(o.store.listParallel().flatMap((r) => r.tasks.map((t) => t.sessionId)));
+  const channelChat = (s: Session, tasks = taskSessions()): ChannelChat => {
+    const r = s.info();
+    // ponytail: the whole log is read for each chat at each call; keep the goal and the spend in the store when there are thousands of chats.
+    const rows = o.store.readLog(s.id);
+    const goal = ([...rows].reverse().find((x) => x.type === 'goal')?.data as { text?: unknown } | null | undefined)?.text;
+    const spent = spentOf(rows);
+    return hide({
+      id: s.id, cwd: r.cwd, title: r.title ?? '', status: s.status(), updatedAt: r.updatedAt,
+      provider: r.engine, model: r.model ?? providers.find((p) => p.id === r.engine)?.defaultModel ?? '',
+      ...((m) => (m ? { modelLabel: m } : {}))(((p) => (p ? list(p).find((x) => x.id === (r.model ?? p.defaultModel))?.label : undefined))(providers.find((p) => p.id === r.engine))),
+      ...(r.effort ? { effort: r.effort, effortLabel: describeEffort(r.engine, r.effort).label } : {}),
+      goal: str(goal) ? goal : '', spentUsd: spent.usd, spentUnknown: spent.unknown,
+      ...(tasks.has(s.id) ? { task: true as const } : {}),
+    });
+  };
+  const channelProjects = (): ChannelProject[] => {
+    const by = new Map<string, ChannelProject>();
+    for (const s of sessions.values()) {
+      const { cwd, updatedAt } = s.info();
+      const p = by.get(cwd) ?? { cwd, name: path.basename(cwd) || cwd, chats: 0, last: 0 };
+      by.set(cwd, { ...p, chats: p.chats + 1, last: Math.max(p.last, updatedAt) });
+    }
+    return [...by.values()].sort((a, b) => b.last - a.last);
+  };
+  const APP_ONLY = 'Answer this in the Reins app.';
+  /** What only the app may do, held at the seam: a spending limit, and the answer to a USD card or to a bound gate. */
+  const appOnly = (id: string, action: string, body: Record<string, unknown>): Reply | undefined => {
+    if (action === 'settings' && body.capUsd !== undefined) return fail(403, APP_ONLY);
+    if (action !== 'answer') return undefined;
+    const q = o.store.readLog(id).find((r) => r.type === 'question' && (r.data as Question).id === body.questionId)?.data as Question | undefined;
+    return q && (q.kind === 'usd' || (q.kind === 'gate' && q.human)) ? fail(403, APP_ONLY) : undefined;
+  };
+  /** Choices for one arg of a chat's command: its models, its reasoning levels, or (the playbook command) the folder's playbooks. */
+  const channelSuggest = (id: string, arg: string, typed: string): Array<{ label: string; value: string }> => {
+    const s = sessions.get(id);
+    if (!s) return [];
+    const { cwd, engine } = s.info();
+    let all: Array<{ label: string; value: string }> = [];
+    if (arg === 'model') all = groups().flatMap((g) => g.models.map((m) => ({ label: `${m.label || m.id} (${g.label || g.id})`, value: `${g.id}:${m.id}` })));
+    else if (arg === 'effort') all = (providers.find((p) => p.id === engine)?.efforts ?? []).map((e) => ({ label: e.label, value: e.id }));
+    else if (commandList().some((c) => c.playbook === true && c.arg === arg)) all = ((workflows(cwd).body as { workflows?: Array<{ path: string; name: string }> }).workflows ?? []).map((w) => ({ label: w.name, value: w.path }));
+    const t = typed.toLowerCase();
+    return hide(all.filter((c) => c.label.toLowerCase().includes(t) || c.value.toLowerCase().includes(t)));
+  };
+  /** The logged `question` rows of what is open now: `s.open()` alone has no `human` and no `detail`. */
+  const channelQuestions = (id: string): Array<Record<string, unknown>> => {
+    const open = sessions.get(id)?.open() ?? [];
+    if (!open.length) return [];
+    const asked = o.store.readLog(id).filter((r) => r.type === 'question').map((r) => r.data as Record<string, unknown>);
+    return hide(asked.filter((d) => open.some((q) => q.id === d.id)));
+  };
+  const channelAct = async(id: string, action: string, body: Record<string, unknown>): Promise<ChannelAck> => {
+    const no = (r: Reply): ChannelAck => ({ ok: false, status: r.status, error: hide((r.body as { error: string }).error) });
+    const s = sessions.get(id);
+    if (!s) return no(fail(404, 'No such session.'));
+    if (!Object.hasOwn(actions, action) || !isObject(body)) return no(fail(404, 'Not found.'));
+    try {
+      const refuse = (a: string, b: Record<string, unknown>) => appOnly(id, a, b);
+      const held = refuse(action, body);
+      if (held) return no(held);
+      const ctx: Ctx = { ...ctxFor(new AbortController().signal), refuse };
+      if (action === 'message') {
+        beforeMessage(s.info().cwd);
+        // The origin window: every ref is resolved before the watch, so the action reaches `s.message` in microtask turns only and no app request can land between.
+        const key = (sha: string, name: string) => JSON.stringify([sha, name]);
+        const refs = new Map<string, Media | undefined>();
+        for (const m of Array.isArray(body.media) ? (body.media as unknown[]) : []) {
+          if (!isObject(m) || !str(m.sha) || (m.name !== undefined && !str(m.name))) continue; // the action refuses it
+          const name = m.name ?? 'file';
+          refs.set(key(m.sha, name), await ctx.mediaRef(m.sha, name));
+        }
+        ctx.mediaRef = async (sha, name) => refs.get(key(sha, name));
+      }
+      const seqs: number[] = [];
+      // A row Reins wrote itself (`by`: a wake can run in a microtask) and a turn of queued cards are not this call's.
+      const watch = (row: LogRow) => {
+        if (row.sessionId !== id) return;
+        const d = row.data as { role?: unknown; by?: unknown; fromCards?: unknown } | null | undefined;
+        if (row.type === 'card_queued' || row.type === 'answer' || (row.type === 'message' && d?.role === 'user' && !d.by && !d.fromCards)) seqs.push(row.seq);
+      };
+      let r: Reply;
+      subs.add(watch);
+      try { r = await actions[action]!(s, body as Body, ctx); } finally { subs.delete(watch); }
+      return r.status === 200 ? { ok: true, seqs } : no(r);
+    } catch (e) {
+      return no(e instanceof KeyInIdentity ? fail(400, KEY_IN_IDENTITY) : fail(500, 'Internal error.'));
+    }
+  };
+  const channelHost = (id: string, live: Running): ChannelHost => {
+    const off = 'This channel is stopped.';
     return {
       dir: o.dir,
       now: Date.now,
       key: (name) => readSecrets(o.dir).get(`${id}:${name}`),
       redact,
-      chat: () => {
-        if (!owned[id]) return undefined;
-        const s = sessions.get(owned[id]);
-        return s ? { cwd: s.info().cwd, status: s.status() } : { gone: true };
-      },
-      openChat: (cwd, title) => {
-        if (!run.running) return off;
-        if (chatOf()) return { error: 'This channel already has a chat.' };
-        const made = create({ cwd, title, sameAsLast: true });
-        if (made.status !== 200) return { error: (made.body as { error?: string }).error ?? 'Reins could not start a chat here.' };
-        owned[id] = (made.body as { id: string }).id;
+      autoApprove: () => !!readSetting(o.store, 'autoApprove'),
+      setting: (key) => (key in SETTINGS ? readSetting(o.store, key as keyof typeof SETTINGS) : o.store.getSetting(key)),
+      chats: () => { const tasks = taskSessions(); return [...sessions.values()].map((s) => channelChat(s, tasks)).sort((a, b) => b.updatedAt - a.updatedAt); },
+      chat: (chatId) => { const s = sessions.get(chatId); return s ? channelChat(s) : undefined; },
+      rows: (chatId, after) => (sessions.has(chatId) ? hide(o.store.readLog(chatId, after)) : []),
+      projects: channelProjects,
+      open: (cwd, title) => {
+        if (!live.running) return { error: off };
+        if (!channelProjects().some((p) => p.cwd === cwd)) return { error: 'Pick a project Reins already knows.' };
         try {
-          writeOwned(o.dir, owned);
-        } catch {
-          delete owned[id];
-          return { error: 'Reins could not save the chat for this channel.' };
+          const made = create({ cwd, title, sameAsLast: true });
+          if (made.status !== 200) return { error: hide((made.body as { error: string }).error) };
+          return { id: (made.body as { id: string }).id };
+        } catch (e) {
+          return { error: e instanceof KeyInIdentity ? KEY_IN_IDENTITY : 'Reins could not start a chat here.' };
         }
-        return { ok: true };
       },
-      say: (text) => {
-        const s = chatOf();
-        if (!run.running) return off;
-        if (!s) return { error: 'There is no chat.' };
-        const st = s.status();
-        if (st !== 'idle' && st !== 'closed') return { busy: true };
-        let turn: number | undefined; // the user `message` row the session logs inside this call
-        const watch = (row: LogRow) => { if (turn === undefined && row.sessionId === s.id && row.type === 'message' && (row.data as { role?: unknown } | null)?.role === 'user') turn = row.seq; };
-        subs.add(watch);
-        let sent: ReturnType<typeof s.message>;
-        try { sent = s.message(text); } finally { subs.delete(watch); }
-        if (!sent.ok) return { error: sent.error };
-        return turn === undefined ? { error: 'The message was not logged.' } : { turn };
+      act: async (chatId, action, body) => (live.running ? channelAct(chatId, action, body) : { ok: false, status: 409, error: off }),
+      commands: () => hide(commandList().map(({ mod: _, ...c }) => c as Command)),
+      items: (cwd) => (path.isAbsolute(cwd) ? hide(palette(cwd).items.filter((i) => i.chip !== 'tags')) : []),
+      suggest: channelSuggest,
+      questions: channelQuestions,
+      putMedia: async (bytes, name) => {
+        if (!live.running) return { error: off };
+        try {
+          const m = await putMedia(o.dir, bytes, name, redact);
+          return { sha: m.sha, name: m.name, size: m.size, mime: m.mime };
+        } catch { return { error: 'The file could not be stored.' }; } // an fs error names a folder
       },
-      stop: () => {
-        const st = chatOf()?.status();
-        if (!run.running) return off;
-        if (st === 'waiting') return { error: 'The chat is waiting for an answer.' };
-        if (st !== 'running') return { error: 'Nothing is running.' };
-        chatOf()!.card('', 'stop');
-        return { ok: true };
-      },
-      note: (text) => { const cid = owned[id]; if ((run.running || run.stopping) && cid && sessions.has(cid)) deps.onRow?.(o.store.appendLog(cid, { type: 'note', data: { text: redact(text) } })); },
+      readMedia: (sha) => readMedia(o.dir, sha),
+      note: (chatId, text) => { if ((live.running || live.stopping) && sessions.has(chatId)) deps.onRow?.(o.store.appendLog(chatId, { type: 'note', data: { text: redact(text) } })); },
       onRow: (fn) => {
         const f = (row: LogRow) => {
-          if (!run.running || row.sessionId !== owned[id]) return;
+          if (!live.running) return;
           try { fn(row); } catch { /* a throw costs only the mod, never the chat's turn */ }
         };
-        run.subs.add(f);
+        live.subs.add(f);
         subs.add(f);
-        return () => { run.subs.delete(f); subs.delete(f); };
+        return () => { live.subs.delete(f); subs.delete(f); };
       },
     };
   };
@@ -2129,6 +2234,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     try {
       await Promise.race([Promise.resolve().then(() => run.channel?.stop()).catch(() => undefined), new Promise<void>((r) => { timer = setTimeout(r, 2000); })]);
     } finally { clearTimeout(timer); run.stopping = false; }
+  };
+  /** After a reload: each channel still running is told. */
+  const channelsChanged = () => {
+    for (const run of channels.values()) if (run.running) void Promise.resolve().then(() => run.channel?.changed?.()).catch(() => undefined);
   };
   /** After a reload: stop each running channel whose mod is no longer in force. */
   const dropChannels = async () => {
@@ -2216,25 +2325,20 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     scheduler = sched.factory(schedulerHost);
     scheduler.start();
   }
-  // W36: each active channel mod starts after the scheduler. A damaged channel-chats.json starts none; a factory or `start` that throws costs only that channel.
-  try {
-    const owned = readOwned(o.dir);
-    for (const c of activeChannels(mods)) {
-      const run: { channel?: Channel; running: boolean; stopping?: boolean; subs: Set<(row: LogRow) => void> } = { running: false, subs: new Set() };
-      try {
-        run.channel = c.factory(channelHost(c.id, owned, run));
-        channels.set(c.id, run);
-        run.running = true;
-        run.channel.start();
-      } catch {
-        run.running = false;
-        for (const f of run.subs) subs.delete(f);
-        run.subs.clear();
-        mods.problems.push(`The chat channel \`${c.id}\` could not start.`);
-      }
+  // W36: each active channel mod starts after the scheduler. A factory or `start` that throws costs only that channel.
+  for (const c of activeChannels(mods)) {
+    const run: Running = { running: false, subs: new Set() };
+    try {
+      run.channel = c.factory(channelHost(c.id, run));
+      channels.set(c.id, run);
+      run.running = true;
+      run.channel.start();
+    } catch {
+      run.running = false;
+      for (const f of run.subs) subs.delete(f);
+      run.subs.clear();
+      mods.problems.push(`The chat channel \`${c.id}\` could not start.`);
     }
-  } catch (e) {
-    mods.problems.push(`${(e as Error).message} No chat channel started. Fix or remove the file, then restart.`);
   }
   const active = (): Active => ({
     busy: [

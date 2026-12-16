@@ -99,7 +99,7 @@ const NOT_OPEN = 'cwd must be the folder of an open session.';
 const OFF = 'Memory is off. Turn it on in Settings.';
 const ROUTE_MS = 10_000;
 const START_MS = 30_000;
-const FIRST_MS = 8_000;
+const FIRST_MS = 15_000;   // owner: wait for memory rather than reply without it; a cold memory start measured 5 to 6.5 s here
 const MAX_ITEMS = 25;
 const MAX_TEXT = 8_000;
 // The text an edit's undo puts back: the most an edit of a note may hold (PUT takes 20,000).
@@ -400,7 +400,7 @@ export function createMemory(o: {
       // The first message of a chat may wait longer for a memory that is still starting (`reins ask` has one message and starts cold); recall itself keeps the short limit, counted from when memory is ready.
       let mark = began;
       const left = () => Math.max(1, c.timeoutMs - (clock() - mark));
-      const startLeft = () => Math.max(1, (t.fresh && t.owner === '' ? Math.max(c.timeoutMs, FIRST_MS) : c.timeoutMs) - (clock() - began));
+      const startLeft = () => Math.max(1, (t.owner === '' ? Math.max(c.timeoutMs, FIRST_MS) : c.timeoutMs) - (clock() - began));
       const scope = { cwd: t.cwd };
       let starting = true;
       let query = '';
@@ -487,7 +487,7 @@ export function createMemory(o: {
       } catch (e) {
         if (e instanceof Aborted || t.signal.aborted) return t.text;
         if (e instanceof Late) t.late?.();
-        emit(e instanceof Late ? { skipped: starting ? 'Memory is starting.' : 'Memory was still starting, so this reply went without it.' } : { error: why(e, c.timeoutMs) });
+        emit(e instanceof Late ? { skipped: starting ? 'Memory is starting.' : 'Memory was slow to answer, so this reply went without it.' } : { error: why(e, c.timeoutMs) });
         return t.text;
       }
     },

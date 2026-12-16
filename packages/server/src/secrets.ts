@@ -21,6 +21,8 @@ export const envName = (name: string, platform: string = process.platform) => (p
 
 /** The value of the env var `name`, found the way the OS finds it (case-insensitively on Windows). Own properties only. */
 export function envGet(env: NodeJS.ProcessEnv, name: string, platform: string = process.platform): string | undefined {
+  // The live process env ignores case on Windows by itself; listing its keys goes to the OS each time (seconds a turn, read on every redact).
+  if (env === process.env && platform === process.platform) return env[name];
   if (Object.hasOwn(env, name)) return env[name];
   if (platform !== 'win32') return undefined;
   const want = envName(name, platform);

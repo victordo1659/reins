@@ -8,5 +8,5 @@ export default {
   servers: [],
   skills: [],
   reinsOnly: 'playbooks are Reins data',
-  grade: (trace, world) => viaMarker(trace, 'STEP-ONE-7741', 'STEP-TWO-3358'),
+  grade: (trace, _world) => viaMarker(trace, 'STEP-ONE-7741', 'STEP-TWO-3358'),
 };
