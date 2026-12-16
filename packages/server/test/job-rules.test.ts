@@ -1,5 +1,6 @@
 // The opt-in `job-rules` block against the real server (HTTP, restart from disk) and the real `reins run`: one app-controlled preview gate, one protected action.
 // Each case counts the starts of the action in a log file the action itself writes.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -14,6 +15,9 @@ const head = '---\nreins: 1\nname: job-rules\nbudget: { turns: 10, minutes: 10 }
 const flow = head + '## job-rules\nid: preview\nrules: rules.txt\ninputs: cue.txt, ref.txt\npreview: preview.txt\ncheck: node check.cjs\naction: node launch.cjs\n';
 
 afterEach(async () => { await cleanup(); await cleanupAll(); });
+
+const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore', windowsHide: true }); return true; } catch { return false; } })();
+if (!hasFfmpeg) console.warn('ffmpeg is not on PATH: the sound checks on real files were not run.');
 
 /** The staged job in `cwd`: rules, two inputs, the preview, a checker that wants `frame` in the cue, and an action that logs the cue it started with. */
 function stage(cwd: string, text = flow) {
@@ -43,6 +47,38 @@ const gates = (w: LoopWorld, id: string) => openQuestions(w.store.readLog(id)).f
 const refused = (w: LoopWorld, id: string) => w.rows(id, 'jobrules_refused').map((r) => (r.data as { why: string }).why);
 
 describe('job-rules block (real server)', () => {
+  /** A job whose preview is a film with a tone at 0.5 to 0.7 s and 2.0 to 2.2 s, and a rule that wants sound at each cue of cue.json. */
+  function stageSound(cwd: string, seconds: number[]) {
+    const s = stage(cwd, flow.replace('rules: rules.txt', 'rules: rules.json').replace('inputs: cue.txt, ref.txt', 'inputs: cue.json, cue.txt').replace('preview: preview.txt', 'preview: final.mp4'));
+    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=s=64x64:r=30:d=4', '-f', 'lavfi', '-i', "aevalsrc='0.125*sin(2*PI*1000*t)*(between(t,0.5,0.7)+between(t,2,2.2))':s=48000:d=4", '-c:v', 'mpeg4', '-c:a', 'aac', s.at('final.mp4')], { windowsHide: true });
+    fs.writeFileSync(s.at('cue.json'), JSON.stringify(seconds.map((start) => ({ start }))));
+    fs.writeFileSync(s.at('rules.json'), JSON.stringify([{ id: 'whoosh', instruction: 'Each card has its whoosh', appliesTo: ['Sound'], check: { heard: 'final.mp4', cues: { file: 'cue.json', at: 'start' }, fps: 30, within: 3 } }]));
+    return s;
+  }
+
+  it.skipIf(!hasFfmpeg)('listens to the preview itself, shows the verdict on the gate and starts the action after approval', async () => {
+    const w = await bootLoop();
+    const s = stageSound(w.cwd, [0.6, 2.1]);
+    const id = await start(w, s.file);
+    const q = await askedQuestion(w.store, id, 'gate');
+    expect(JSON.stringify(w.store.readLog(id))).toContain('Passed: sound at all 2 cues in final.mp4');
+    expect((await w.answer(id, q.id, 'approve')).status).toBe(200);
+    await expect.poll(() => w.rows(id, 'run_finished').length, { timeout: 15_000 }).toBe(1);
+    expect(s.starts()).toBe('frame 267\n');
+  }, 60_000);
+
+  it.skipIf(!hasFfmpeg)('blocks without a question when a cue has no sound in the preview', async () => {
+    const w = await bootLoop();
+    const s = stageSound(w.cwd, [0.6, 1.2]);
+    const id = await start(w, s.file);
+    await expect.poll(() => refused(w, id), { timeout: 15_000 }).toEqual(['Required rule check did not pass.']);
+    const log = JSON.stringify(w.store.loadRun(w.rows(id, 'run_started')[0]!.runId!)!.snapshot);   // the held run keeps the card's words
+    expect(log).toContain('Failed: frame 36 in final.mp4 is under the floor');
+    expect(log).toContain('Action blocked');
+    expect(gates(w, id)).toHaveLength(0);
+    expect(s.starts()).toBe('');
+  }, 60_000);
+
   it('hands two read-only workers only their named rules, then rejects a mismatched assembled cue despite both replies', async () => {
     const w = await bootLoop([{ text: 'Scene looks good.' }, { text: 'Sound looks good.' }]);
     const rules = { shared: 'CARD-HIT-SAME-FRAME', scene: 'SCENE-LIGHTING-REFERENCE', sound: 'SOUND-NO-HARSH-PEAKS' };

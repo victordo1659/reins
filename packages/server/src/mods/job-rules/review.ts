@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { heardVerdict, measureSound, windowsOf } from './sound.js';
 
 // Structured rule files are data, never commands. Checks read only inputs already pinned by the job.
 const word = (s: unknown): s is string => typeof s === 'string' && /^[a-z][a-z0-9_-]{0,39}$/i.test(s);
@@ -23,20 +24,20 @@ function parseRules(file: string, read: (file: string) => string, ids = new Set<
 }
 
 /** What one worker is told: the rules whose appliesTo names it (any case), as a short brief, and their ids. A bad file is told, never skipped silently. */
-export function workerRules(files: string[], worker: string, read: (file: string) => string): { text: string; ids: string[] } {
+export function workerRules(files: string[], worker: string, read: (file: string) => string): { text: string; ids: string[]; error?: string } {
   const ids = new Set<string>();
   const mine: Rule[] = [];
   try {
     for (const file of files) mine.push(...parseRules(file, read, ids).filter((r) => r.appliesTo.some((a) => a.toLowerCase() === worker.toLowerCase())));
   } catch (e) {
-    return { text: `[Reins · job rules]\n${(e as Error).message} Tell the user; do not guess the rules.`, ids: [] };
+    return { text: `[Reins · job rules]\n${(e as Error).message} Tell the user; do not guess the rules.`, ids: [], error: (e as Error).message };
   }
   if (!mine.length) return { text: '', ids: [] };
   return { text: `[Reins · job rules for ${worker}]\nFollow these rules. Your reply is not proof: the owner checks the assembled result.\n${mine.map((r) => `- ${r.id}: ${r.instruction}`).join('\n')}`, ids: mine.map((r) => r.id) };
 }
 
 /** workerRules over files read from the project folder: a path outside it, a link out of it or a file over 256 KB is unreadable. */
-export function workerRulesIn(cwd: string, files: string[], worker: string): { text: string; ids: string[] } {
+export function workerRulesIn(cwd: string, files: string[], worker: string): { text: string; ids: string[]; error?: string } {
   const root = fs.realpathSync(cwd);
   return workerRules(files, worker, (rel) => {
     const real = fs.realpathSync(path.resolve(root, rel));
@@ -69,25 +70,51 @@ function times(side: Record<string, unknown>, fps: number | undefined, read: (fi
 const sideOk = (side: unknown, inputs: string[]): side is Record<string, unknown> => object(side) && typeof side.file === 'string' && inputs.includes(side.file) && word(side.at)
   && (side.list === undefined || word(side.list)) && (side.where === undefined || (object(side.where) && Object.values(side.where).every((v) => ['string', 'number', 'boolean'].includes(typeof v))));
 
-/** One rule's check, run on the pinned inputs only. The verdict is these words, never a worker's reply. */
-function runCheck(id: string, check: unknown, inputs: string[], read: (file: string) => string): { result: string; blocked: boolean } {
-  if (object(check) && check.each !== undefined) {
-    // Each time in one list has a time in the other within `within` frames: a card and its sound hit, a cut and its beat.
-    const { each, near, fps, within } = check;
-    if (!sideOk(each, inputs) || !sideOk(near, inputs) || (fps !== undefined && !(typeof fps === 'number' && fps > 0 && fps <= 240)) || !(typeof within === 'number' && Number.isSafeInteger(within) && within >= 0 && within <= 300)) {
-      throw new Error(`Invalid check for ${id}. Name two staged inputs with an "at" field, an optional fps and a whole-frame "within".`);
-    }
-    const rate = fps as number | undefined;
-    const a = times(each, rate, read);
-    if (!a?.length) return { blocked: true, result: `Missing evidence: ${each.file} needs a nonempty list${each.list ? ` ${each.list as string}` : ''} with a number ${each.at as string} in each item.` };
-    const b = times(near, rate, read) ?? [];
-    for (const x of a) {
-      const best = b.reduce<number | undefined>((m, y) => (m === undefined || Math.abs(y - x) < Math.abs(m - x) ? y : m), undefined);
-      if (best === undefined || Math.abs(best - x) > within) return { blocked: true, result: `Failed: frame ${x} in ${each.file} has no match in ${near.file as string} within ${plural(within)} (nearest ${best ?? 'none'}).` };
-    }
-    return { blocked: false, result: `Passed: all ${a.length} at frames ${shown(a)} have a match within ${plural(within)}.` };
+/** What a check may look at: the pinned files by name (`read`), and by real path (`abs`) for the ones ffmpeg listens to. */
+export interface ReviewContext { read: (file: string) => string; abs?: (rel: string) => string; bin?: string; timeoutMs?: number }
+type Ctx = ReviewContext & { inputs: string[]; preview: string };
+type Verdict = { result: string; blocked: boolean };
+
+const whole = (v: unknown): v is number => frame(v) && v <= 300;
+const rateOk = (v: unknown): v is number => typeof v === 'number' && v > 0 && v <= 240;
+const noTimes = (side: Record<string, unknown>): Verdict => ({ blocked: true, result: `Missing evidence: ${side.file as string} needs a nonempty list${side.list ? ` ${side.list as string}` : ''} with a number ${side.at as string} in each item.` });
+
+/** Each cue has sound in the rendered file itself (an input or the preview), measured with ffmpeg. */
+async function heardCheck(id: string, check: Record<string, unknown>, ctx: Ctx): Promise<Verdict> {
+  const { heard, cues, fps, within, floor = -45 } = check;
+  if (typeof heard !== 'string' || !(ctx.inputs.includes(heard) || heard === ctx.preview) || !sideOk(cues, ctx.inputs) || !rateOk(fps) || !whole(within)
+    || !(typeof floor === 'number' && floor >= -90 && floor <= 0) || check.rise !== undefined) {
+    throw new Error(`Invalid check for ${id}. Name a staged input or the preview in "heard", staged cues with an "at" field, an fps, a whole-frame "within" and an optional floor.`);
   }
-  if (!object(check) || typeof check.file !== 'string' || !inputs.includes(check.file) || !Array.isArray(check.fields) || check.fields.length !== 2 || !check.fields.every(word) || check.fields[0] === check.fields[1]) throw new Error(`Invalid check for ${id}. Name a staged input and two different frame fields.`);
+  const frames = times(cues, fps, ctx.read);
+  if (!frames?.length) return noTimes(cues);
+  if (frames.length > 300) throw new Error('Use at most 300 cues in one sound check.');
+  if (!ctx.abs) return { blocked: true, result: `Missing evidence: ${heard} was not measured.` };
+  // ponytail: one ffmpeg run per rule; share one run per file if a job has several sound rules.
+  const measured = await measureSound(ctx.abs(heard), windowsOf(frames, fps, within).ranges, ctx);
+  return heardVerdict(heard, frames, measured, { fps, within, floor, timeoutMs: ctx.timeoutMs });
+}
+
+/** Each time in one list has a time in the other within `within` frames: a card and its sound hit, a cut and its beat. */
+function eachCheck(id: string, check: Record<string, unknown>, { inputs, read }: Ctx): Verdict {
+  const { each, near, fps, within } = check;
+  if (!sideOk(each, inputs) || !sideOk(near, inputs) || (fps !== undefined && !rateOk(fps)) || !whole(within)) {
+    throw new Error(`Invalid check for ${id}. Name two staged inputs with an "at" field, an optional fps and a whole-frame "within".`);
+  }
+  const rate = fps as number | undefined;
+  const a = times(each, rate, read);
+  if (!a?.length) return noTimes(each);
+  const b = times(near, rate, read) ?? [];
+  for (const x of a) {
+    const best = b.reduce<number | undefined>((m, y) => (m === undefined || Math.abs(y - x) < Math.abs(m - x) ? y : m), undefined);
+    if (best === undefined || Math.abs(best - x) > within) return { blocked: true, result: `Failed: frame ${x} in ${each.file} has no match in ${near.file as string} within ${plural(within)} (nearest ${best ?? 'none'}).` };
+  }
+  return { blocked: false, result: `Passed: all ${a.length} at frames ${shown(a)} have a match within ${plural(within)}.` };
+}
+
+/** Two frame numbers in one file are the same. */
+function fieldsCheck(id: string, check: Record<string, unknown>, { inputs, read }: Ctx): Verdict {
+  if (typeof check.file !== 'string' || !inputs.includes(check.file) || !Array.isArray(check.fields) || check.fields.length !== 2 || !check.fields.every(word) || check.fields[0] === check.fields[1]) throw new Error(`Invalid check for ${id}. Name a staged input and two different frame fields.`);
   const [a, b] = check.fields as [string, string];
   const data = json(check.file, read);
   const x = object(data) && Object.hasOwn(data, a) ? data[a] : undefined;
@@ -97,7 +124,22 @@ function runCheck(id: string, check: unknown, inputs: string[], read: (file: str
   return { blocked: false, result: `Passed: ${a} and ${b} at frame ${x}.` };
 }
 
-export function ruleReview(rules: string[], inputs: string[], preview: string, read: (file: string) => string) {
+/** The kinds of check, picked by the one kind key a check has; a check with none is read as the two-field form. */
+const kinds: { key: string; run: (id: string, check: Record<string, unknown>, ctx: Ctx) => Verdict | Promise<Verdict> }[] = [
+  { key: 'heard', run: heardCheck },
+  { key: 'each', run: eachCheck },
+  { key: 'fields', run: fieldsCheck },
+];
+
+/** One rule's check, run on the pinned files only. The verdict is these words, never a worker's reply. */
+function runCheck(id: string, check: unknown, ctx: Ctx): Verdict | Promise<Verdict> {
+  const data = object(check) ? check : {};
+  const [kind, other] = kinds.filter((k) => data[k.key] !== undefined);
+  if (other) throw new Error(`Invalid check for ${id}. Use only one of "heard", "each" and "fields".`);
+  return (kind?.run ?? fieldsCheck)(id, data, ctx);
+}
+
+export async function ruleReview(rules: string[], inputs: string[], preview: string, context: ReviewContext) {
   const ids = new Set<string>();
   const rows: string[] = [];
   let blocked = false;
@@ -106,10 +148,10 @@ export function ruleReview(rules: string[], inputs: string[], preview: string, r
       rows.push(`${file}\nNeeds review: unstructured rule file.`);
       continue;
     }
-    for (const entry of parseRules(file, read, ids)) {
+    for (const entry of parseRules(file, context.read, ids)) {
       let result = 'Needs review: no automatic check.';
       if (entry.check !== undefined) {
-        const r = runCheck(entry.id, entry.check, inputs, read);
+        const r = await runCheck(entry.id, entry.check, { ...context, inputs, preview });
         result = r.result;
         if (r.blocked) blocked = true;
       }

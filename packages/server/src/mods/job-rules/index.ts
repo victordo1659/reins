@@ -33,11 +33,12 @@ const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
 const list = (s: string | undefined) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
 /** The files of the job as one line of text, or what is wrong with them. The line is the identity the owner approves. */
-function revision(job: Job, cwd: string): { text: string; review: ReturnType<typeof ruleReview>; preview: { file: string; sha: string } } | { problem: string } {
+function pin(job: Job, cwd: string): { text: string; read: (file: string) => string; abs: (rel: string) => string; preview: { file: string; sha: string } } | { problem: string } {
   if (!cwd) return { problem: 'this run has no project folder' };
   const root = fs.realpathSync(cwd);
   const missing: string[] = [];
   const data = new Map<string, string>();
+  const reals = new Map<string, string>();
   const digest = (rel: string): string | undefined => {
     if (!/^[\x21-\x7e]+$/.test(rel) || rel.includes('=')) { missing.push(`${rel} (use plain paths without spaces or =)`); return undefined; }
     const abs = path.resolve(cwd, rel);
@@ -47,6 +48,7 @@ function revision(job: Job, cwd: string): { text: string; review: ReturnType<typ
       if (!out || out.startsWith('..') || path.isAbsolute(out)) { missing.push(`${rel} (outside the job folder)`); return undefined; }
       if (!fs.statSync(real).isFile()) { missing.push(`${rel} (not a file)`); return undefined; }
       const bytes = fs.readFileSync(real);
+      reals.set(rel, real);
       if ((job.rules.includes(rel) && rel.endsWith('.json')) || job.inputs.includes(rel)) {
         if (bytes.length <= 256 * 1024) data.set(rel, bytes.toString('utf8'));
       }
@@ -63,11 +65,7 @@ function revision(job: Job, cwd: string): { text: string; review: ReturnType<typ
   const identity = sha(JSON.stringify([root, job.step, job.check, job.action, job.preview, rules, inputs, preview]));
   const text = [`job=${job.step}`, `rules=${sha(JSON.stringify(rules)).slice(0, 12)}`, ...inputs.map(([p, h]) => `${p}=${h!.slice(0, 8)}`), `preview=${preview!.slice(0, 12)}`, `action=${sha(job.action).slice(0, 8)}`, `revision=${identity}`].join(' ');
   if (text.length > BOUND_MAX) return { problem: `the revision text is ${text.length} characters, over ${BOUND_MAX}: list fewer or shorter paths` };
-  try {
-    return { text, review: ruleReview(job.rules, job.inputs, job.preview, (file) => data.get(file) ?? ''), preview: { file: job.preview, sha: preview! } };
-  } catch (e) {
-    return { problem: (e as Error).message };
-  }
+  return { text, read: (file) => data.get(file) ?? '', abs: (rel) => reals.get(rel)!, preview: { file: job.preview, sha: preview! } };
 }
 
 /** The names whose value is not the same in both revision texts. */
@@ -86,19 +84,23 @@ const refuse = (vm: VmCtx, step: string, why: string, review?: string, preview?:
 
 const ASK: OpType<{ op: 'JOBRULES_ASK' } & Job> = {
   async exec(i, vm) {
-    const before = revision(i, vm.cwd);
-    if ('problem' in before) return refuse(vm, i.step, before.problem, `Action blocked\n${before.problem}`);
-    if (before.review.blocked) return refuse(vm, i.step, 'Required rule check did not pass.', before.review.text, before.preview);
+    const blocked = (why: string) => refuse(vm, i.step, why, `Action blocked\n${why}`);
+    const before = pin(i, vm.cwd);
+    if ('problem' in before) return blocked(before.problem);
+    let review;
+    try { review = await ruleReview(i.rules, i.inputs, i.preview, before); } catch (e) { return blocked((e as Error).message); }
+    if (!vm.running()) return;   // a sound check takes time; a Stop meanwhile ends it here
+    if (review.blocked) return refuse(vm, i.step, 'Required rule check did not pass.', review.text, before.preview);
     if (i.check) {
       const r = await vm.command(i.check);
       if (!vm.running()) return;
       if (r.exitCode !== 0) return refuse(vm, i.step, `check failed (exit ${r.exitCode}): ${i.check}`, `Action blocked\nWorkflow check exited with ${r.exitCode}.`);
     }
     // What the check ran against must be what is shown: a file that moved meanwhile is not a checked one.
-    const now = revision(i, vm.cwd);
+    const now = pin(i, vm.cwd);
     if ('problem' in now) return refuse(vm, i.step, now.problem);
     if (now.text !== before.text) return refuse(vm, i.step, `inputs changed while the check ran: ${differing(before.text, now.text).join(', ')}`);
-    vm.pause({ type: 'gate', stepId: i.step, bound: now.text, review: now.review.text, preview: now.preview });
+    vm.pause({ type: 'gate', stepId: i.step, bound: now.text, review: review.text, preview: now.preview });
     vm.log('jobrules_pinned', { step: i.step, bound: now.text });
   },
   commands: (i) => (i.check ? [i.check] : []),
@@ -106,7 +108,7 @@ const ASK: OpType<{ op: 'JOBRULES_ASK' } & Job> = {
 
 const RUN: OpType<{ op: 'JOBRULES_RUN' } & Job> = {
   async exec(i, vm) {
-    const now = revision(i, vm.cwd);
+    const now = pin(i, vm.cwd);
     const approved = vm.claim(i.step);   // spent and saved here, before anything starts
     const why = 'problem' in now ? now.problem
       : approved === undefined ? 'no approval for this start (it was used or lost); asking again'
