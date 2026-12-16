@@ -68,11 +68,11 @@ async function world(spec: Record<string, unknown>, fence = true) {
   return { w, id, R };
 }
 /** A task's edits, written before any trust is answered: B shares A's playbook, so once A is trusted B may run (and end) at once. */
-const write = (w: World, id: string, name: string, files: Record<string, string>) => { for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(dirOf(w, id, name), f), text); };
+function edits(w: World, id: string, name: string, files: Record<string, string>) { for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(dirOf(w, id, name), f), text); }
 /** The task's edits, its trust answered when asked, and its run ends. */
 async function work(w: World, id: string, name: string, files: Record<string, string>) {
   const s = sid(w, id, name);
-  write(w, id, name, files);
+  edits(w, id, name, files);
   const trust = () => openQuestions(w.store.readLog(s)).find((q) => q.kind === 'trust');
   await until(() => !!trust() || w.rows(s, 'run_finished').length > 0, 30_000);
   const q = trust();
@@ -84,7 +84,7 @@ const tasks = [{ name: 'A', playbook: 'a.reins.md', files: ['a.txt'] }, { name: 
 describe('run a task again', () => {
   it('a failed task keeps its earlier commit, gets the words, lands, and the run is done with 2 of 2 merged', async () => {
     const { w, id, R } = await world({ tasks });
-    write(w, id, 'B', { 'b.txt': 'kept', 'bad.txt': 'bad' });
+    edits(w, id, 'B', { 'b.txt': 'kept', 'bad.txt': 'bad' });
     await work(w, id, 'A', { 'a.txt': 'a' });
     await work(w, id, 'B', {});
     await until(() => row(w, id).job!.merged.includes('A') && why(w, id, 'B') === 'check failed, undone', 60_000);
@@ -106,7 +106,7 @@ describe('run a task again', () => {
 
   it('the task can be named by its 1-based number', async () => {
     const { w, id } = await world({ tasks });
-    write(w, id, 'B', { 'bad.txt': 'bad' });
+    edits(w, id, 'B', { 'bad.txt': 'bad' });
     await work(w, id, 'A', { 'a.txt': 'a' });
     await work(w, id, 'B', {});
     await until(() => why(w, id, 'B') === 'check failed, undone', 60_000);
