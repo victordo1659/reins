@@ -7,5 +7,5 @@ export default {
   prompt: "Use the Build Logs tool and tell me the error code in the dump.",
   servers: ['build-logs'],
   skills: [],
-  grade: (trace, world) => viaTool(trace, 'build-logs', 'dump', 'ERR-7731'),
+  grade: (trace, _world) => viaTool(trace, 'build-logs', 'dump', 'ERR-7731'),
 };

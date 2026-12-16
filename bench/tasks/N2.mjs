@@ -7,5 +7,5 @@ export default {
   prompt: "Reply with the single word one.",
   servers: [],
   skills: [],
-  grade: (trace, world) => /^\W*one\W*$/i.test(text(trace)) ? noTool(trace) : no('reply is not the word one'),
+  grade: (trace, _world) => /^\W*one\W*$/i.test(text(trace)) ? noTool(trace) : no('reply is not the word one'),
 };

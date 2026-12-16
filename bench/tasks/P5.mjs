@@ -7,5 +7,5 @@ export default {
   prompt: "Use the Blender tool to list the objects in the scene.",
   servers: ['blender'],
   skills: [],
-  grade: (trace, world) => viaTool(trace, 'blender', 'scene_objects', 'Cube_QX41'),
+  grade: (trace, _world) => viaTool(trace, 'blender', 'scene_objects', 'Cube_QX41'),
 };

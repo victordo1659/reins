@@ -9,7 +9,7 @@ const BENCH = path.dirname(fileURLToPath(import.meta.url));
 const files = [];
 const flags = {};
 const argv = process.argv.slice(2);
-for (let i = 0; i < argv.length; i++) argv[i].startsWith('--') ? (flags[argv[i].slice(2)] = argv[++i]) : files.push(argv[i]);
+for (let i = 0; i < argv.length; i++) { if (argv[i].startsWith('--')) flags[argv[i].slice(2)] = argv[++i]; else files.push(argv[i]); }
 const inputs = files.length ? files : fs.existsSync(path.join(BENCH, 'results')) ? fs.readdirSync(path.join(BENCH, 'results')).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(BENCH, 'results', f)) : [];
 const rows = inputs.flatMap((f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));
 if (!rows.length) { console.error('no result rows'); process.exit(1); }

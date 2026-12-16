@@ -7,5 +7,5 @@ export default {
   prompt: "Use the text_flip tool on \"abc\" and tell me the result.",
   servers: ['flip'],
   skills: [],
-  grade: (trace, world) => viaTool(trace, 'flip', 'text_flip', 'cba'),
+  grade: (trace, _world) => viaTool(trace, 'flip', 'text_flip', 'cba'),
 };

@@ -9,5 +9,5 @@ export default {
   skills: ['zq-report'],
   repo: 'calc',
   reinsOnly: 'SKILL.md triggers: is Reins data',
-  grade: (trace, world) => viaMarker(trace, 'ZQMARK-8812'),
+  grade: (trace, _world) => viaMarker(trace, 'ZQMARK-8812'),
 };

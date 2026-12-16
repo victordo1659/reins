@@ -8,5 +8,5 @@ export default {
   servers: [],
   skills: ['release-notes'],
   repo: 'calc',
-  grade: (trace, world) => viaMarker(trace, 'OTTER-3190'),
+  grade: (trace, _world) => viaMarker(trace, 'OTTER-3190'),
 };

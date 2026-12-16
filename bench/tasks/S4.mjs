@@ -7,5 +7,5 @@ export default {
   prompt: "Reconcile the dockside freight manifest with the customs list for me.",
   servers: [],
   skills: ['gen-skill-217'],
-  grade: (trace, world) => viaMarker(trace, 'PELICAN-6602'),
+  grade: (trace, _world) => viaMarker(trace, 'PELICAN-6602'),
 };

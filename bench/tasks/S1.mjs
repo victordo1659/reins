@@ -7,5 +7,5 @@ export default {
   prompt: "Tidy my invoice spreadsheet (the skill invoice-tidy fits).",
   servers: [],
   skills: ['invoice-tidy'],
-  grade: (trace, world) => viaMarker(trace, 'KUMQUAT-4417'),
+  grade: (trace, _world) => viaMarker(trace, 'KUMQUAT-4417'),
 };

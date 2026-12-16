@@ -8,5 +8,5 @@ export default {
   servers: [],
   skills: ['changelog-style'],
   repo: 'calc',
-  grade: (trace, world) => viaMarker(trace, 'LYNX-5528'),
+  grade: (trace, _world) => viaMarker(trace, 'LYNX-5528'),
 };

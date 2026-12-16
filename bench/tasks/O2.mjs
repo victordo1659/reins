@@ -7,5 +7,5 @@ export default {
   prompt: "Use the Build Logs tool to get the dump. How many lines start with WARN? Give the number.",
   servers: ['build-logs'],
   skills: [],
-  grade: (trace, world) => /(^|\D)31(\D|$)/.test(text(trace)) ? viaTool(trace, 'build-logs', 'dump', '31') : no('reply lacks the count 31'),
+  grade: (trace, _world) => /(^|\D)31(\D|$)/.test(text(trace)) ? viaTool(trace, 'build-logs', 'dump', '31') : no('reply lacks the count 31'),
 };

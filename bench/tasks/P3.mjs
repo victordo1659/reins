@@ -7,5 +7,5 @@ export default {
   prompt: "Call mcp__davinci_resolve__current_project and tell me the project name it gives.",
   servers: ['davinci-resolve'],
   skills: [],
-  grade: (trace, world) => viaTool(trace, 'davinci-resolve', 'current_project', 'Ad_Cut_V9'),
+  grade: (trace, _world) => viaTool(trace, 'davinci-resolve', 'current_project', 'Ad_Cut_V9'),
 };

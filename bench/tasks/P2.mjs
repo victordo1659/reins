@@ -7,5 +7,5 @@ export default {
   prompt: "Use the Ledger tool to get ACME's balance.",
   servers: ['ledger'],
   skills: [],
-  grade: (trace, world) => viaTool(trace, 'ledger', 'balance', '4,812.17'),
+  grade: (trace, _world) => viaTool(trace, 'ledger', 'balance', '4,812.17'),
 };

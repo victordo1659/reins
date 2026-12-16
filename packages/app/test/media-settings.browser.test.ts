@@ -51,12 +51,13 @@ describe('Settings > Mods > Discord', () => {
     const save = vi.fn();
     const view = DiscordSettingsView({ values: {}, save });
     const label = (view.props.children as ReactElement[]).find((child) => child.type === 'label');
-    const [checkbox] = (label?.props as { children: [ReactElement<{ checked: boolean; onChange: (event: { target: { checked: boolean } }) => void }>, string] }).children;
+    type Box = { children: [ReactElement<{ checked: boolean; onChange: (event: { target: { checked: boolean } }) => void }>, string] };
+    const [checkbox] = (label?.props as Box).children;
     expect(checkbox.props.checked).toBe(false);
     checkbox.props.onChange({ target: { checked: true } });
     expect(save).toHaveBeenCalledWith('discord.showReasoning', true);
     const statusLabel = (view.props.children as ReactElement[]).filter((child) => child?.type === 'label')[1]!;
-    const [status] = statusLabel.props.children as typeof label.props.children;
+    const [status] = (statusLabel.props as Box).children;
     expect(status.props.checked).toBe(true);
     status.props.onChange({ target: { checked: false } });
     expect(save).toHaveBeenCalledWith('discord.statusReactions', false);
