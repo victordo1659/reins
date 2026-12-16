@@ -108,7 +108,7 @@ describe('the MCP pool', () => {
     expect(alive(grand)).toBe(true);
     held[0]!.link.destroy();
     await until(() => !alive(grand), 15_000);
-    await until(() => held[0]!.child.exitCode !== null, 15_000);
+    await until(() => held[0]!.child.exitCode !== null || held[0]!.child.signalCode !== null, 15_000);   // on Linux the holder ends its own group with SIGKILL: an exit by signal
   });
 
   it('4b no orphan: a server that ignores stdin end is killed after 3 s, its grandchild too', async () => {

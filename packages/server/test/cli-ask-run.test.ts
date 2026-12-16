@@ -95,7 +95,10 @@ describe('reins "<prompt>" with a run', () => {
     expect(await r.done).toBe(0);   // the run's end: every task stopped, nothing merged
     expect(r.said.out.match(/Stopping the tasks\./g)).toHaveLength(1);
     expect(r.said.out).not.toContain('Stopping the job.');
-    expect(r.said.out.match(/\(run_stopped\)/g)).toHaveLength(3);
+    // every task is named once: stopped, or never started when the machine's limits held it back (2 cores, 5 GB on the CI runner)
+    const ends = r.said.out.match(/lib\d \((run_stopped|never ran)\)/g) ?? [];
+    expect(ends.map((e) => e.slice(0, 4)).sort()).toEqual(['lib1', 'lib2', 'lib3']);
+    expect(ends.filter((e) => e.includes('run_stopped')).length).toBeGreaterThanOrEqual(2);
   });
 
   it('a chat with no run note exits as today and follows nothing', async () => {
