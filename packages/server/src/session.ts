@@ -337,6 +337,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let engineStarted = false;
   let rulesSha: string | undefined;   // W38: the rules file as the last open read it
   let notedRules = '';   // the chat rule ids the last note named
+  let notedBad = '';   // the rules file error the last note named, so a bad file is said once, not at every open
   const memTurns = new Set<AbortController>();
   // A model switch no reply has proved yet: where to go back to (model, provider, reasoning) if the first reply fails.
   let pendingSwitch: { from: string | undefined; to: string; fromEngine: string; fromEffort: string | undefined } | undefined;
@@ -911,7 +912,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const ruleIds = rules?.ids.join(', ') ?? '';
     if (ruleIds && ruleIds !== notedRules) log('note', { text: `Project rules for this chat: ${ruleIds} (from .reins/rules.json).` });
     notedRules = ruleIds;
-    if (rules?.error) log('note', { text: `.reins/rules.json was not used: ${rules.error}` });
+    if (rules?.error && rules.error !== notedBad) log('note', { text: `.reins/rules.json was not used: ${rules.error}` });
+    notedBad = rules?.error ?? '';
     // The memory files (W14): a chat and a task read them once, here; a task never moves old preferences and has no tool.
     const files = deps.memoryFiles;
     const fenced = !!deps.parallel?.fenced(id);
