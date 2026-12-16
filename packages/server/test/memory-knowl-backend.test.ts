@@ -238,8 +238,27 @@ describe('5 the pool', () => {
   });
 });
 
+describe('5b the shared process', () => {
+  it('the start-up timer of the first project never cancels later calls of any project', async () => {
+    const w = world({ warmDelayMs: 300, answers: { knowl_query: [text([row('a', 'project')])] } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const cwd = project();
+    const started = w.backend.start({ cwd }, new AbortController().signal);
+    await vi.waitFor(() => expect(w.warms).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(31_000);   // the 30 s start-up timer fires while the start-up search runs
+    vi.useRealTimers();
+    expect((await started).state).toBe('ready');
+    expect((await w.backend.list({ cwd }, { limit: 5 })).map((i) => i.id)).toEqual(['a']);
+  });
+  it('a process that dies during the start-up search leaves the project in error, not ready', async () => {
+    const w = world({ warmExit: true });
+    const h = await w.backend.start({ cwd: project() }, new AbortController().signal);
+    expect(h.state).toBe('error');
+  });
+});
+
 describe('6 idle', () => {
-  it('a call keeps a project; idleMinutes without one drops it, and the shared process stays warm', async () => {
+  it('a call keeps a project; idleMinutes without one drops it, and the shared process stops with the last project', async () => {
     const w = world({ answers: { knowl_query: [text([row('a', 'project')])] } });
     w.backend.configure({}, { maxProjects: 4, idleMinutes: 30 });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
@@ -251,7 +270,8 @@ describe('6 idle', () => {
     expect((await w.backend.health({ cwd })).state).toBe('ready');
     await vi.advanceTimersByTimeAsync(60_000);
     expect((await w.backend.health({ cwd })).state).toBe('stopped');
-    expect(w.spawns[0]!.closed).toBe(false);
+    // the last project gone: the shared process stops too
+    await vi.waitFor(() => expect(w.spawns[0]!.closed).toBe(true));
   });
 });
 

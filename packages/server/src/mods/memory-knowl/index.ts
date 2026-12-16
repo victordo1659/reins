@@ -48,13 +48,14 @@ const ACTIONS: MemoryAction[] = [
 interface Mod { knowl: { range: string; need: string[]; agent: string[]; agentNote?: Record<string, string>; use: { feedback?: string; history?: string }; write: string[] } }
 type Found = { root: string; key: string } | { words: string };
 /** The one `knowl serve` every project shares; each call names its project (`__projectRoot`). */
-interface Hub { child: ChildProcessWithoutNullStreams; exited: Promise<void>; client?: Client; opening: Promise<Client>; gone: boolean }
+/** Its own abort signal: a call with no signal of its own waits on it, so only stopping the process cancels such a call, never one project's start-up timer. */
+interface Hub { child: ChildProcessWithoutNullStreams; exited: Promise<void>; opening: Promise<Client>; gone: boolean; ac: AbortController }
 interface Slot {
   root: string; key: string; scaffold: boolean;
   state: MemoryHealth['state']; words?: string; version?: string;
   can: MemoryCan[]; kinds: string[]; statuses: string[];
   /** This project's view of the shared server: every call names the project. */
-  client?: Client;
+  client?: Client; hub?: Hub;
   starting?: Promise<MemoryHealth>;
   stopping: boolean;
   idle?: ReturnType<typeof setTimeout>;
@@ -286,38 +287,40 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     const h = hub;
     hub = undefined;
     if (!h || h.gone) return;
+    h.ac.abort(new Error('Memory stopped.'));
     try { h.child.stdin.end(); } catch { /* already closed */ }
     const t = setTimeout(() => host.killTree(h.child.pid, host.helperEnv()), STOP_WAIT_MS);
     try { await h.exited; } finally { clearTimeout(t); }
   }
   /** The shared server, started once: from the Knowl home, which is never a project, so it serves only the projects calls name. */
-  function hubClient(signal: AbortSignal): Promise<Client> {
+  function hubClient(): Hub {
     if (!hub) {
       const env = knowlEnv();
       const cwd = real(env.KNOWL_HOME ?? path.join(env.HOME ?? env.USERPROFILE ?? os.homedir(), '.knowl'));
       fs.mkdirSync(cwd, { recursive: true });
       const child = host.spawnNode([entryPath(), 'serve', '--host', 'reins'], { cwd, env });
-      const h: Hub = { child, gone: false, exited: undefined!, opening: undefined! };
+      const h: Hub = { child, gone: false, exited: undefined!, opening: undefined!, ac: new AbortController() };
       h.exited = new Promise<void>((ok) => {
         child.once('close', () => { h.gone = true; ok(); });
         child.once('error', () => { h.gone = true; ok(); });
       });
-      h.opening = openClient(child, signal).then((c) => (h.client = c));
+      h.opening = openClient(child, h.ac.signal);
       h.opening.catch(() => { if (hub === h) void stopHub(); });
       void h.exited.then(() => {
         if (hub === h) hub = undefined;
-        for (const s of pool.values()) if (s.state === 'ready' && !s.stopping) fail(s, 'Memory stopped while answering.');
+        for (const s of pool.values()) if (s.hub === h && s.state === 'ready' && !s.stopping) fail(s, 'Memory stopped while answering.');
       });
       hub = h;
     }
-    return hub.opening;
+    return hub;
   }
-  /** A deliberate stop: the slot leaves the pool and is not a failure. The shared server stays for the other projects. */
+  /** A deliberate stop: the slot leaves the pool and is not a failure. The shared server stops with the last project that uses it. */
   async function halt(s: Slot): Promise<void> {
     s.stopping = true;
     clearTimeout(s.idle);
     if (pool.get(s.key) === s) pool.delete(s.key);
     s.state = 'stopped';
+    if (![...pool.values()].some((o) => o.state === 'starting' || o.state === 'ready')) await stopHub();
   }
   function fail(s: Slot, words: string): void {
     if (s.stopping) return;
@@ -341,7 +344,9 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(new Error('Memory did not start within 30 seconds.')), HANDSHAKE_MS);
     try {
-      const shared = await hubClient(ac.signal);
+      const h = hubClient();
+      s.hub = h;
+      const shared = await Promise.race([h.opening, new Promise<never>((_, no) => ac.signal.addEventListener('abort', () => no(ac.signal.reason), { once: true }))]);
       if (s.stopping) return bare('stopped');
       const client: Client = { ...shared, call: (name, input, signal) => shared.call(name, { ...input, __projectRoot: s.root }, signal), close: () => {} };
       const { range, need, use } = modJson().knowl;
@@ -372,6 +377,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       // Do it here, while the slot says starting, so the first reply's recall is not the one that pays for it and runs out of time.
       try { await query(client, { query: WARM_QUERY, limit: 1 }, AbortSignal.timeout(WARM_MS)); } catch { /* best effort: a reply's recall still works, only slower */ }
       if (s.stopping) return bare('stopped');
+      if (h.gone) { fail(s, 'Memory stopped while answering.'); return view(s); }
       s.state = 'ready';
       s.words = undefined;
       if (s.scaffold) s.notice = `Memory started a store in ${path.join(s.root, '.knowl')} for this project.`;
