@@ -162,6 +162,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     setAsked(0);
   }, [asked, tab]);
 
+  const lastTop = useRef(0);
   useLayoutEffect(() => {
     const el = log.current;
     if (!el) return;
@@ -193,8 +194,10 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
             onScroll={(e) => {
               const el = e.currentTarget;
               const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-              setStick(bottom);
-              if (bottom) setFresh(false);
+              // Only a scroll up leaves live: content that grows (a tool opened, a row above taking its real size) also fires scroll events, away from the bottom.
+              const up = el.scrollTop < lastTop.current - 1;
+              lastTop.current = el.scrollTop;
+              if (bottom) { setStick(true); setFresh(false); } else if (up) setStick(false);
             }} />
           {fresh && <button className="pill" onClick={() => { setStick(true); setFresh(false); log.current!.scrollTop = log.current!.scrollHeight; }}>Jump to live ↓</button>}
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
