@@ -8,7 +8,7 @@ const STATUS_KEY = 'discord.statusReactions';
 export function DiscordSettingsView({ values, save, saved }: { values: Record<string, unknown>; save: (key: string, value: boolean) => void; saved?: boolean }) {
   return (
     <details className="sdetails" aria-label="Discord">
-      <summary>Discord</summary>
+      <summary>Discord <span className="dword">{values[KEY] === true ? 'Reasoning shown' : 'Reasoning hidden'}</span></summary>
       <label>
         <input type="checkbox" checked={values[KEY] === true} onChange={(e) => save(KEY, e.target.checked)} /> Show reasoning in Discord threads
       </label>
