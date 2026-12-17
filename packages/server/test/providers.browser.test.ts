@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Locator, type Page } from 'playwright';
 import { skipWelcome } from './browser-start.js';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
 import { Redactor } from '../src/secrets.js';
@@ -72,6 +72,12 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     const rowOf = (id: string) => page.locator(`li.prow[data-id="${id}"]`);
     const bodyText = () => page.locator('body').innerText();
+    // A row's actions beside its one button sit under its More menu.
+    const openMore = (row: Locator, label: string) => row.getByRole('button', { name: `More for ${label}` }).click();
+    const more = async (row: Locator, label: string, item: string) => {
+      await openMore(row, label);
+      await row.getByRole('menuitem', { name: item, exact: true }).click();
+    };
     const inputValues = async () => {
       const all = page.locator('input');
       return Promise.all([...Array(await all.count()).keys()].map((i) => all.nth(i).inputValue()));
@@ -103,18 +109,20 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
     expect(await built.locator('.badge').count()).toBe(0);
 
     // 3. set a key on the manifest row: the field is empty afterwards and the page never shows the key
-    await sh.getByRole('button', { name: 'Set key' }).click();
+    await more(sh, 'Shown', 'Set key');
     await sh.getByLabel('Key for shown').fill(KEY2);
     await sh.getByRole('button', { name: 'Save key' }).click();
     await sh.getByText('key set').waitFor();
     await sh.getByLabel('Key for shown').waitFor({ state: 'detached' });
-    await sh.getByRole('button', { name: 'Clear key' }).waitFor();
+    await openMore(sh, 'Shown');
+    await sh.getByRole('menuitem', { name: 'Clear key', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
     expect(await bodyText()).not.toContain(KEY2);
     expect((await inputValues()).join('|')).not.toContain(KEY2);
     // opening the key field again starts empty: the saved key is not kept in the page
-    await sh.getByRole('button', { name: 'Set key' }).click();
+    await more(sh, 'Shown', 'Set key');
     expect(await sh.getByLabel('Key for shown').inputValue()).toBe('');
-    await sh.getByRole('button', { name: 'Set key' }).click();
+    await more(sh, 'Shown', 'Set key');
     await sh.getByLabel('Key for shown').waitFor({ state: 'detached' });
 
     // 4. add a custom endpoint through the form, with a key
@@ -160,8 +168,12 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
     expect(fake.listRequests().every((r) => r.headers.authorization === `Bearer ${KEY}`)).toBe(true);
 
     // 7. there is no Disable; Remove (after a confirm) removes it
+    await openMore(fm, 'Formed');
+    await fm.getByRole('menuitem', { name: 'Remove', exact: true }).waitFor();
+    expect(await fm.getByRole('menuitem', { name: /^(Disable|Enable)$/ }).count()).toBe(0);
     expect(await fm.getByRole('button', { name: /^(Disable|Enable)$/ }).count()).toBe(0);
-    await fm.getByRole('button', { name: 'Remove', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await more(fm, 'Formed', 'Remove');
     await fm.getByRole('button', { name: 'Remove formed' }).click();
     await fm.waitFor({ state: 'detached' });
     expect(fs.existsSync(path.join(dir, 'mods', 'formed'))).toBe(false);

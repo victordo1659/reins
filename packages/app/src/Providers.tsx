@@ -3,6 +3,7 @@ import { ApiError, blobUrl, del, get, post, put } from './api.js';
 import { cx } from './generic.js';
 import { editBody, emptyModel, errorsByField, formToManifest, type AuthStyle, type ProviderForm } from './providerForm.js';
 import { LogIn } from './LogIn.js';
+import { Pop } from './Pop.js';
 import { otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
 import { isLogo } from './store.js';
 
@@ -219,65 +220,111 @@ export function Row({ row, used, reload, edit, customize, served, pane, next }: 
   });
   // Customize opens the import dialog on a copy of the built-in: the same preview, trust question and built-in confirm as any import.
   const copyIt = () => run(async () => customize?.(JSON.stringify((await get<{ file: unknown }>(url(row.id, '/customize'))).file)));
-  const body = (
+  // In the order the buttons had. A provider row shows one of them (Log in, else Test connection) and keeps the others under More.
+  const test1 = info.canTest && <button onClick={() => void test()}>Test connection</button>;
+  const login = info.canLogIn && <LogIn id={row.id} onDone={() => void reload()} />;
+  const rest = ([
+    info.canSetKey && ['Set key', () => setKeying(!keying)],
+    info.canClearKey && ['Clear key', () => void run(() => del(url(row.id, '/key')))],
+    info.canEdit && edit && ['Edit', () => edit(row)],
+    info.canTrust && ['Trust', () => setTrusting(true)],
+    info.canCustomize && customize && ['Customize', () => void copyIt()],
+    !row.bundled && ['Export', () => void exportIt()],
+    info.canReinstall && ['Re-install', () => void run(() => post(url(row.id, '/reinstall')))],
+  ] as const).filter((x) => !!x) as Array<[string, () => unknown]>;
+  const removable = info.canRemove && !sure;
+  const removeLabel = row.replaces === 'bundled' ? 'Remove my copy' : 'Remove';
+  const hints = (
     <>
-        {!pane && <div className="pmeta">
-          {provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}
-        </div>}
-        <KindDetails row={row} />
-        <div className="pactions">
-          {info.canTest && <button onClick={() => void test()}>Test connection</button>}
-          {info.canLogIn && <LogIn id={row.id} onDone={() => void reload()} />}
-          {info.canSetKey && <button onClick={() => setKeying(!keying)}>Set key</button>}
-          {info.canClearKey && <button onClick={() => void run(() => del(url(row.id, '/key')))}>Clear key</button>}
-          {info.canEdit && edit && <button onClick={() => edit(row)}>Edit</button>}
-          {info.canTrust && <button onClick={() => setTrusting(true)}>Trust</button>}
-          {info.canCustomize && customize && <button onClick={() => void copyIt()}>Customize</button>}
-          {!row.bundled && <button onClick={() => void exportIt()}>Export</button>}
-          {info.canReinstall && <button onClick={() => void run(() => post(url(row.id, '/reinstall')))}>Re-install</button>}
-          {info.canRemove && !sure && <button className="danger" onClick={() => setSure(true)}>{row.replaces === 'bundled' ? 'Remove my copy' : 'Remove'}</button>}
-          {info.partOf && <span className="hint">Part of Reins</span>}
-          {row.enabled && !info.canRemove && !info.partOf && used.length > 0 && <span className="hint">needed by {used.join(', ')}</span>}
-        </div>
-        {sure && (
-          <div className="pconfirm" role="alert">
-            {removeWords(row)}{next && ` New chats will use ${next}.`}{used.length > 0 && ` ${stopsLine(used)}`}
-            <button className="danger" onClick={() => void run(() => del(url(row.id)), () => setSure(false))}>{`Remove ${row.label}`}</button>
-            <button onClick={() => setSure(false)}>Keep</button>
-          </div>
-        )}
-        {trusting && (
-          <div className="pconfirm" role="dialog" aria-label="Trust this code">
-            <p>{row.codePrompt}</p>
-            <button className="danger" onClick={() => void run(() => post(url(row.id, '/trust'), { hash: row.hash }), () => setTrusting(false))}>Trust and run {row.id}</button>
-            <button onClick={() => setTrusting(false)}>Cancel</button>
-          </div>
-        )}
-        {keying && (
-          <form className="pconfirm" onSubmit={(e) => { e.preventDefault(); void run(() => put(url(row.id, '/key'), { key: draft }), () => { setDraft(''); setKeying(false); }); }}>
-            <input type="password" autoComplete="off" aria-label={`Key for ${row.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} />
-            <button type="submit" disabled={!draft.trim()}>Save key</button>
-          </form>
-        )}
-        {ask !== undefined && (
-          <div className="pconfirm" role="dialog" aria-label="Allow sending">
-            <p>Allow Reins to send your key, and your prompts and files in sessions on this provider, to <b>{ask.host}</b>?</p>
-            <button className="primary" onClick={() => void allow()}>Allow</button>
-            <button onClick={() => { setAsk(undefined); setMsg('Not tested. Nothing was sent.'); }}>Cancel</button>
-          </div>
-        )}
-        {msg && <p className={cx('pmsg', bad && 'bad')} role="status">{msg}</p>}
+      {info.partOf && <span className="hint">Part of Reins</span>}
+      {row.enabled && !info.canRemove && !info.partOf && used.length > 0 && <span className="hint">needed by {used.join(', ')}</span>}
     </>
   );
-  if (pane) return <div className="rpane" data-id={row.id}>{body}</div>;
+  const under = (
+    <>
+      {sure && (
+        <div className="pconfirm" role="alert">
+          {removeWords(row)}{next && ` New chats will use ${next}.`}{used.length > 0 && ` ${stopsLine(used)}`}
+          <button className="danger" onClick={() => void run(() => del(url(row.id)), () => setSure(false))}>{`Remove ${row.label}`}</button>
+          <button onClick={() => setSure(false)}>Keep</button>
+        </div>
+      )}
+      {trusting && (
+        <div className="pconfirm" role="dialog" aria-label="Trust this code">
+          <p>{row.codePrompt}</p>
+          <button className="danger" onClick={() => void run(() => post(url(row.id, '/trust'), { hash: row.hash }), () => setTrusting(false))}>Trust and run {row.id}</button>
+          <button onClick={() => setTrusting(false)}>Cancel</button>
+        </div>
+      )}
+      {keying && (
+        <form className="pconfirm" onSubmit={(e) => { e.preventDefault(); void run(() => put(url(row.id, '/key'), { key: draft }), () => { setDraft(''); setKeying(false); }); }}>
+          <input type="password" autoComplete="off" aria-label={`Key for ${row.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} />
+          <button type="submit" disabled={!draft.trim()}>Save key</button>
+        </form>
+      )}
+      {ask !== undefined && (
+        <div className="pconfirm" role="dialog" aria-label="Allow sending">
+          <p>Allow Reins to send your key, and your prompts and files in sessions on this provider, to <b>{ask.host}</b>?</p>
+          <button className="primary" onClick={() => void allow()}>Allow</button>
+          <button onClick={() => { setAsk(undefined); setMsg('Not tested. Nothing was sent.'); }}>Cancel</button>
+        </div>
+      )}
+      {msg && <p className={cx('pmsg', bad && 'bad')} role="status">{msg}</p>}
+    </>
+  );
+  if (pane) {
+    return (
+      <div className="rpane" data-id={row.id}>
+        <KindDetails row={row} />
+        <div className="pactions">
+          {test1}
+          {login}
+          {rest.map(([text, act]) => <button key={text} onClick={act}>{text}</button>)}
+          {removable && <button onClick={() => setSure(true)}>{removeLabel}</button>}
+          {hints}
+        </div>
+        {under}
+      </div>
+    );
+  }
+  const menu: Array<[string, () => unknown]> = info.canLogIn && info.canTest ? [['Test connection', () => void test()], ...rest] : rest;
+  /** A menu item closes the menu and hands the focus back to More before it acts, so Tab goes on to what opened under the row. */
+  const item = (close: () => void, text: string, act: () => unknown, danger?: boolean) => (
+    <button key={text} role="menuitem" className={cx('mi', danger && 'danger')} onClick={(e) => {
+      const opener = e.currentTarget.closest('.anchor')?.querySelector('button');
+      close();
+      opener?.focus();
+      act();
+    }}>{text}</button>
+  );
+  const icon: unknown = row.manifest?.icon;
   return (
     <li className={cx('prow', !row.enabled && 'dim')} data-id={row.id}>
+      <ModIcon id={row.id} icon={typeof icon === 'string' ? icon : undefined} label={row.label} kind={row.kind} />
       <div className="phead">
-        <b>{row.label}</b> <code>{row.id}</code>
-        {info.untested && <span className="badge">untested</span>}
-        <span className="pstatus">{info.status}</span>
+        <div className="pname"><b>{row.label}</b> <code>{row.id}</code>{info.untested && <span className="badge">untested</span>}</div>
+        <div className="pmeta">
+          {provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}
+        </div>
+        <KindDetails row={row} />
+        {hints}
       </div>
-      {body}
+      <span className={cx('pstatus', served?.ready && info.status === served.words && 'ok')}>{info.status}</span>
+      <div className="pactions">
+        {info.canLogIn ? login : test1}
+        {(menu.length > 0 || removable) && (
+          <Pop icon="dots" label={`More for ${row.label}`}>
+            {(close) => (
+              <>
+                {menu.map(([text, act]) => item(close, text, act))}
+                {removable && menu.length > 0 && <div className="sepline" role="separator" />}
+                {removable && item(close, removeLabel, () => setSure(true), true)}
+              </>
+            )}
+          </Pop>
+        )}
+      </div>
+      {under}
     </li>
   );
 }
