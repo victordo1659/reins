@@ -10,7 +10,7 @@ const current = (open: string | null) => SECTIONS.find((s) => s.id === open) ?? 
 export function SettingsSide({ open, onOpen, onClose }: { open: string | null; onOpen: (id: string) => void; onClose: () => void }) {
   const cur = current(open);
   return (
-    <aside className="rail" aria-label="Settings">
+    <aside className="rail">
       <div className="sidehead">
         <h2>Settings</h2>
         <button type="button" className="ibtn" aria-label="Close settings" title="Close settings" onClick={onClose}><Icon name="x" /></button>

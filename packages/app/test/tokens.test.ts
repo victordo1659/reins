@@ -87,6 +87,12 @@ describe('contrast', () => {
         }
       });
     }
+    it(`${name}: --t1 and --t2 reach 4.5 on --bg (the rail's labels)`, () => {
+      for (const k of ['--t1', '--t2']) expect(ratio(t.get(k)!, t.get('--bg')!), k).toBeGreaterThanOrEqual(4.5);
+    });
+    it(`${name}: the focus ring is 3:1 on every surface`, () => {
+      for (const on of ['--main', '--side', '--raised', '--pop', '--bg']) expect(ratio(t.get('--focus')!, t.get(on)!), on).toBeGreaterThanOrEqual(3);
+    });
     it(`${name}: a kind colour is 3:1 on main`, () => {
       for (const k of ['--soft', '--hard', '--gate', '--loop', '--verify', '--mem', '--hand', '--mine']) expect(ratio(t.get(k)!, t.get('--main')!), k).toBeGreaterThanOrEqual(3);
     });
@@ -99,6 +105,15 @@ const files = (ext: string) => readdirSync(src, { recursive: true, encoding: 'ut
 const sheets = (extra: Record<string, string> = {}): Record<string, string> => ({ ...Object.fromEntries(files('.css').map((f) => [f, read(f)])), ...extra });
 const leaks = (list: Record<string, string>) =>
   Object.entries(list).flatMap(([file, text]) => rules(bare(text)).filter((r) => !isToken(file, r) && /#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(r.body)).map((r) => `${file}: ${r.sel}`));
+
+// A typo such as var(--fs-typo) is not a raw value, so the checks above let it through: every var() a sheet reads is defined in some sheet or set in a component.
+it('every var() a sheet reads is defined', () => {
+  const css = Object.values(sheets()).join('\n');
+  const tsx = files('.tsx').map(read).join('\n');
+  const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g), ...tsx.matchAll(/'(--[\w-]+)'/g)].map((m) => m[1]));
+  const used = [...new Set([...css.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]!))];
+  expect(used.filter((v) => !defined.has(v))).toEqual([]);
+});
 
 describe('no colour outside the tokens', () => {
   it('has no hex or rgb() in a rule that is not a token block, in any stylesheet', () => {

@@ -12,7 +12,7 @@
 .dd-opt.cur, .dd-opt:hover { background: var(--sel); }
 .dd-opt.on::after { content: '\2713'; color: var(--t2); }
 .dd-opt.off { opacity: .45; cursor: default; }
-.dd-group { padding: 8px 10px 4px; font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: 500; color: var(--t3); }
+.dd-group { padding: 8px 10px 4px; font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: 500; color: var(--t2); }
 
 /* where a select used to sit: how wide the dropdown is in each place */
 .bpanel .dd { display: block; width: 100%; }
