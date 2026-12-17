@@ -1,0 +1,19 @@
+# W40 v3: the spike killed the word patterns; switch detection to one cheap pass per chat
+
+Update docs/plan/w40-spec.md and docs/plan/w40-plan.md in place (branch feat/w40-self). Write only those two files. No implementation, commits, paid runs, or reads of a home, credentials or tokens.
+
+Spike result (docs/plan/w40-report-T1.md plus the lead's Phase B, 500 labelled refs from 6309 real owner messages in 459 Hermes chats):
+- Word patterns: strong precision 0.649, but recall 0.169 (kill rule: recall under 0.3). Reduced set: precision 0.783, recall 0.137. Vietnamese patterns never fired. The owner corrects in free-form feedback ("music doesnt fit, we need dedicated music for each part", "normal hitting shouldnt make knock back like that, only skills bro"), which no word list catches.
+- The lead then measured a cheap model as the detector: Claude Haiku 5.5 through the claude CLI (`claude -p --model claude-haiku-5-5 --tools '' --system-prompt <classifier>`), batches of 50 items, each item = owner message (500 chars) + the last 200 chars of the agent reply before it, items marked as data. Against the labels: precision 0.75, recall 0.965 (weighted to the real mix of fired and unfired rows), 39% of after-reply messages flagged. Cost $0.06 for all 500 (about $0.00012 per message, cache creation included). Caveat: the labels were made by Sonnet, so this is model-vs-model agreement, not the owner's own labels.
+
+Owner decision (his words): "option 1 ... this is how Hermes agent do its thing ... but like hermes agent is really costly somehow so we need to do it somehow efficiently, better but cheaper". Hermes is costly because its background review forks the whole conversation (all tool output) to the main model every 10 turns (Knowl decision note, background_review.py).
+
+Change the design:
+1. Detection is no longer the pure scan (C1, C2, C3, C7 regexes). Keep only the free, exact signals that need no model: explicit Undo of a self change, the owner's Stop, and C2 strong phrases ("from now on", "remember (that|to)", "always", "never", "i prefer") which may skip straight to the lesson step. Delete the rest of the regex work (T3 shrinks).
+2. One LEARN pass per chat, two steps, cheapest first:
+   - Step 1 (classify): when the chat goes idle (reuse the W31 review slot and timing, independent of `review`, as v2 says), take only the owner rows after a reply since the last pass, each with the last 200 chars of the reply before it. Never tool results, files, web text or full replies. One call to the cheapest model available (engine `small`, then the `bgreview` role; skip with a one-line note if only the chat's own priced model is left), batched, JSON out, items marked as data. No pass when there are no new owner rows after a reply.
+   - Step 2 (lesson): only if step 1 flagged rows. One call that gets the flagged rows plus their tails, the names and descriptions of skills/playbooks loaded in that chat, and the current memory rules, and returns at most N patch/rule/create actions in the v2 format with `why_seq`. The v2 code checks still apply to every save (shared 4+ letter word with the quote for memory rules, near-duplicate guard, home-only skills, KEY_IN_SKILL, day caps).
+3. Cost: state per-pass and per-day numbers from the measurement above. Caps: `learn.dayPasses`, `learn.dayMax`, `maxUsd` per call. Compare with Hermes in one line in the spec.
+4. Rewrite T1 as done (the report and this measurement), T3 as the free signals + the row collector for step 1, and fold step 1 and step 2 into T8/T9 with their tests (fake engine returns fixed classifier JSON; a test that a tool result never reaches either prompt; a test that a malformed classifier reply saves nothing). Keep everything else from v2. Re-state waves, files and cost.
+
+End by printing what changed and the 3 riskiest assumptions left. Plain short words, no em dashes.
