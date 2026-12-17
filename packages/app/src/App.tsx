@@ -16,7 +16,7 @@ import { StartPanel } from './StartPanel.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
 import { MemoryPage } from './MemoryPage.js';
 import { SchedulePage } from './SchedulePage.js';
-import { Settings } from './settings/Settings.js';
+import { Settings, SettingsSide } from './settings/Settings.js';
 import { SECTIONS } from './settings/index.js';
 import { changesPick } from './JobChanges.js';
 import { Rail } from './Rail.js';
@@ -452,7 +452,7 @@ export function App() {
         onSettings={() => openSettings()}
         onMarketplace={openMarketplace}
         onTheme={flip} />
-      {lone ? null : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
+      {lone ? null : settings ? <SettingsSide open={settings} onOpen={setSettings} onClose={() => setSettings(null)} /> : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
       /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a chat first.</p>}</aside> : (
         <Rail
@@ -470,7 +470,7 @@ export function App() {
           )}
         />
       )}
-      {settings ? <Settings open={settings} onOpen={setSettings} onClose={() => setSettings(null)} folders={[...new Set(openSessions.map((s) => s.cwd))]} /> : front ? (
+      {settings ? <Settings open={settings} folders={[...new Set(openSessions.map((s) => s.cwd))]} /> : front ? (
         <FrontDoor recent={recentFolders(Object.values(st.sessions), Date.now())} defaultProvider={defaultProvider} providers={providers}
           onOpen={() => void newSession()} onStart={(c) => start(c, true)}
           onSettings={() => openSettings()}

@@ -260,7 +260,7 @@ describe.skipIf(skip)('first run, the Marketplace and import (spec 7.3, 7.7, W22
     const main = page.getByRole('main', { name: 'Settings' });
     await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="alpha"]').waitFor();
     expect(await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="chatgpt-sub"]').count()).toBe(0);
-    await main.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
     await main.getByRole('tab', { name: /^Browse/ }).click();
     await main.locator('li.mrow[data-id="chatgpt-sub"]').getByRole('button', { name: 'Add', exact: true }).waitFor();
     expect(w.errors).toEqual([]);

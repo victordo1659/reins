@@ -87,7 +87,7 @@ describe.skipIf(skip)('the per-chat limit in the app (W12)', () => {
     await views.getByRole('button', { name: 'Settings', exact: true }).click();
     const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
-    await main.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Safety', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Safety', exact: true }).click();
     const safety = main.locator('section.mset[aria-label="Safety"]');
     await safety.waitFor();
     expect(await safety.getByRole('spinbutton').first().isVisible()).toBe(false);   // nothing numeric before More is unfolded
