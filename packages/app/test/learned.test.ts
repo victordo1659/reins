@@ -66,7 +66,7 @@ describe('when', () => {
 
 describe('What Reins learned', () => {
   it('draws when, what, Why, Undo and the elsewhere line; a knowl line has no Undo', async () => {
-    vi.mocked(get).mockResolvedValue({ changes: [change(), change({ id: 'l_k', kind: 'knowl', by: 'agent', what: 'a note', undoable: false })] });
+    vi.mocked(get).mockResolvedValue({ changes: [change(), change({ id: 'l_k', kind: 'note', by: 'agent', what: 'a note', undoable: false })] });
     const draw = mount(LearnedList);
     draw(); await settle();
     const t = draw();
