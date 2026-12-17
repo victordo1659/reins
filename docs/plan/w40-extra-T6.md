@@ -1,0 +1,3 @@
+Extra from the lead (T4 found this gap):
+- The app cannot save the four `learn.*` settings (`learn.on`, `learn.dayMax`, `learn.dayPasses`, `learn.dayUsd`, packages/server/src/settings.ts): `PUT /api/memory/settings` refuses keys that are not memory settings. Add the smallest server change so the app's Learning settings (T7) can read and write exactly these four keys with their bounds, reusing the existing settings route if it has a clean place for it, and a test that a bad value is refused and a good one saved. Tell T7's shape in your report (route, body).
+- T5 adds an argument to `message()` in session.ts at the same time; if `tsc` fails only because of that, say so and do not edit session.ts.

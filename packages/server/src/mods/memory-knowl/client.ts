@@ -91,13 +91,16 @@ export async function query(c: Client, q: { query?: string; id?: string; status?
 export async function queryOne(c: Client, id: string, signal?: AbortSignal): Promise<FullRow | undefined> {
   return (await query(c, { id }, signal))[0] as unknown as FullRow | undefined;
 }
+/** Knowl's answers to a store: one that made a fact, and one it already held. */
+export const STORED = /^Successfully stored \S+ ([A-Za-z0-9_-]+)/;
+export const HELD = /^NOT STORED\b[\s\S]*?\bas item ([A-Za-z0-9_-]+)/;
 export async function store(c: Client, s: StoreInput, signal?: AbortSignal): Promise<{ id: string; duplicate?: true } | { conflict: true }> {
   const a = await send(c, 'knowl_store', { ...s }, signal);
   const text = textOf(a);
   if (a.isError) return { conflict: true };
-  const made = /^Successfully stored \S+ ([A-Za-z0-9_-]+)/.exec(text);
+  const made = STORED.exec(text);
   if (made) return { id: made[1] };
-  const held = /^NOT STORED\b[\s\S]*?\bas item ([A-Za-z0-9_-]+)/.exec(text);
+  const held = HELD.exec(text);
   if (held) return { id: held[1], duplicate: true };
   throw new ToolError(firstLine(a));
 }

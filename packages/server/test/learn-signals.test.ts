@@ -24,6 +24,10 @@ describe('collect', () => {
     expect(collect(make(reply('ok'), card('Load skill:a with reins_load now and follow it.\n\nLoad skill:b with reins_load now and follow it.\n\nuse tabs', 'steer')), 0)[0]!.owner).toBe('use tabs');
   });
 
+  it('skips a steer card that came from a command', () => {
+    expect(collect(make(reply('ok'), ['card_queued', { card: 'run the tests', kind: 'steer', command: 'test' }]), 0)).toEqual([]);
+  });
+
   it('takes a steer or now card', () => {
     for (const kind of ['steer', 'now']) expect(collect(make(reply('ok'), card('x', kind)), 0)).toEqual([{ n: 2, owner: 'x', tail: 'ok' }]);
   });

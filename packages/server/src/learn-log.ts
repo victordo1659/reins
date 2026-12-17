@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { projectPath, userPath, type Change } from './memory-files.js';
 import { undoSkill, type SkillRow } from './skill-undo.js';
+import { undone as undoneWords } from './learn-words.js';
 
 export interface LearnLine {
   v: 1;
@@ -160,7 +161,7 @@ export async function undoChange(home: string, id: string, deps: UndoDeps): Prom
     }
     appendLine(home, { v: 1, undid: id, at: Date.now() });
   } finally { running.delete(id); }
-  const words = `Undone: ${line.what}.`;
+  const words = undoneWords(line.what);
   try { await deps.markChat(line.chat.session, line.chat.seq, words); } catch { /* the chat is gone; the undo stands */ }
   return { undone: words };
 }

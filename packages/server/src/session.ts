@@ -34,7 +34,10 @@ import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resol
 import { TOOLS } from './loop/tools.js';
 import { homeSkillDir, readSkill, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
-import { shaOf } from './skill-undo.js';
+import { shaOf, type SkillRow } from './skill-undo.js';
+import { appendLine, newId, type LearnLine } from './learn-log.js';
+import { newSkill, ruleAdded, ruleChanged, skillFix } from './learn-words.js';
+import { STORED } from './mods/memory-knowl/client.js';
 import { NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, transcript } from './review.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
@@ -1480,7 +1483,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** `media` rides on a steer only (`message` is the one caller that passes it). */
-  function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = []) {
+  function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = [], command?: string) {
     if (kind === 'stop') stopOpening();
     if (run) {
       run.queueCard(text, kind, 'live', media);
@@ -1488,7 +1491,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       store.saveSnapshot(runId!, withChose(run.snapshot()));
       return;
     }
-    log('card_queued', { card: text, kind, ...(media.length ? { media } : {}) });
+    log('card_queued', { card: text, kind, ...(media.length ? { media } : {}), ...(command ? { command } : {}) });   // a command's text is not the owner's own words (learn)
     // No plain turn is open (a file-trust question, say): nothing to interrupt, so a now card waits like a steer card and moves into the run.
     const hold = () => { if (text || !media.length) queue.push(text); queueMedia.push(...media); };   // a steer of media alone has no text card
     if (!plainActive) { if (kind !== 'stop') hold(); }
@@ -1870,11 +1873,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
 
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
-  function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = []): Ack {
+  function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = [], command?: string): Ack {
     reinsWrote = by === 'reins';
     if (!by) goalEnded = false;   // the user says go on: the goal is judged again
     begin();
-    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}) });
+    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}), ...(command ? { command } : {}) });
     start(async () => {
       await plainLoop(text, false, false, media);
       // The playbook the agent asked for runs here, in the same worker, so no idle row comes between. Only when the turn ended well and nothing asked to stop.
@@ -1920,7 +1923,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return send && text && !busy ? message(text) : OK;
   }
 
-  function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = [], media: Media[] = []): Ack {
+  /** `command`: the text is a command mod's, not the owner's own words (W40). */
+  function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = [], media: Media[] = [], command?: string): Ack {
     return withTurn(() => {
       if (tags.length && media.length) return bad('Attachments cannot go with tags. Send them in a message of their own.');
       const picked: Skill[] = [];
@@ -1937,12 +1941,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const notes = () => { for (const s of picked) log('note', { text: `Skill ${s.name} is attached to this message.` }, runId); };
       if (busy) {
         // A steer is plain text for the agent: one line per skill tells it to load the skill itself (the body never goes into the card row).
-        route(`${picked.map((s) => `Load skill:${s.name} with reins_load now and follow it.\n\n`).join('')}${text}`, 'steer', media);
+        route(`${picked.map((s) => `Load skill:${s.name} with reins_load now and follow it.\n\n`).join('')}${text}`, 'steer', media, command);
         notes();
         return OK;
       }
       attach = picked;
-      return startPlain(text, false, by, media);
+      return startPlain(text, false, by, media, command);
     });
   }
 
@@ -2306,7 +2310,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           if (name === 'reins_find' || name === 'reins_load') return callLoader(name, args, ac.signal, ctx());
           if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;
           if (deps.memory?.writes(name)) stored++;
-          return callBackend(name, args);
+          return callBackend(name, args, 'review');
         },
       });
       if (ac.signal.aborted) return;
@@ -2425,7 +2429,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    * reins_skill: one save into `<home>/skills` (`skill-save.ts`), then one `note` row. The row carries what the app needs to show and undo it:
    * `skill`, `action`, `file` (the one changed; SKILL.md for create), `dir` (the skill folder), and for a patch or an overwritten file `backup` (a copy of the old bytes in `<home>/skill-undo`). No `backup` on a created skill or file: undo removes it.
    */
-  function callSkill(args: unknown, by?: 'review'): string {
+  function callSkill(args: unknown, by?: 'review' | 'learn'): string {
     const a = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
     const taken = [...deps.agentTools!.workflows(cwd), ...deps.agentTools!.templates()].map((p) => p.id);
     const name = typeof a.name === 'string' ? a.name : '';
@@ -2446,14 +2450,33 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         row.backup = backup;
       } catch { /* the save is done; the row then has no undo */ }
     }
-    log('note', row);
+    const learn = newId();
+    log('note', { ...row, learn });
+    // No hash, or an old file with no copy of it: nothing safe to undo (undo would remove the file).
+    const undo = typeof row.sha === 'string' && (!before || row.backup) ? { skill: r.name, action: r.action, file, sha: row.sha, ...(row.backup ? { backup: row.backup as string } : {}) } satisfies SkillRow : null;
+    const what = r.action === 'create' || r.action === 'playbook' ? newSkill(r.action === 'create' ? 'skill' : 'playbook', r.name) : skillFix(r.name, file);
+    learnLine({ id: learn, kind: 'skill', by: by ?? 'agent', what, undo });
     return r.saved;
   }
+
+  /** One line of `<home>/learned.jsonl` for the row just logged (W40). The save is done already, so a failed write is not the tool's failure. */
+  function learnLine(line: Omit<LearnLine, 'v' | 'at' | 'chat'>): void {
+    try {
+      appendLine(dir, { v: 1, at: Date.now(), ...line, what: redactText(line.what), chat: { session: id, seq: store.readLog(id).at(-1)!.seq } });
+    } catch { /* the change then has no line and no Undo */ }
+  }
   /** A backend tool of `hostConfig`: through the memory backend's own client; a Stop aborts the wait like any memory wait. */
-  async function callBackend(name: string, args: unknown): Promise<string> {
+  async function callBackend(name: string, args: unknown, by: 'agent' | 'review' = 'agent'): Promise<string> {
     const ac = new AbortController();
     memTurns.add(ac);
-    try { return await deps.memory!.callTool(cwd, name, args, ac.signal); } finally { memTurns.delete(ac); }
+    let answer: string;
+    try { answer = await deps.memory!.callTool(cwd, name, args, ac.signal); } finally { memTurns.delete(ac); }
+    const made = STORED.exec(answer);
+    if (made) {
+      const title = (args as { title?: unknown } | null)?.title;
+      learnLine({ id: newId(), kind: 'knowl', by, what: `a note in this project's memory${typeof title === 'string' && title ? `: "${redactText(title).slice(0, 200)}"` : ''} (${made[1]})`, undo: null });
+    }
+    return answer;
   }
 
   /** An MCP tool of `hostConfig`: through the pool's client. A Stop aborts the wait and the client tells the server to cancel; the process stays up for the other chats. A failure throws, and the engine reports it as the result. */
@@ -2467,7 +2490,17 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const a = args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
     const r = Object.keys(a).some((k) => k !== 'ops') ? { refused: WORDS.shape } : await files.apply(cwd, a.ops).catch((e: unknown) => ({ refused: WORDS.write('the memory files', redactText(msg(e))) }));
     if ('refused' in r) return r.refused;
-    if (r.changes.length) log('memory', { op: 'file', by: 'agent', changes: r.changes.map((c) => ({ ...c, ...(c.text !== undefined ? { text: redactText(c.text) } : {}), ...(c.old !== undefined ? { old: redactText(c.old) } : {}) })) }, runId);
+    if (!r.changes.length) return r.answer;
+    const safe = r.changes.map((c) => ({ ...c, ...(c.text !== undefined ? { text: redactText(c.text) } : {}), ...(c.old !== undefined ? { old: redactText(c.old) } : {}) }));
+    // One memory row per batch, so it carries the first line's id; each change has its own line.
+    const ids = safe.map(() => newId());
+    log('memory', { op: 'file', by: 'agent', changes: safe, learn: ids[0] }, runId);
+    safe.forEach((c, i) => {
+      const what = c.op === 'add' ? ruleAdded(c.target, c.text!) : c.op === 'replace' ? ruleChanged(c.target, c.old!, c.text!) : `a removed rule in ${c.target === 'user' ? 'About you' : 'This project'}: "${c.old}"`;
+      // A change that holds a key is not kept in the log, so it cannot be put back from there.
+      const clean = c.text === r.changes[i]!.text && c.old === r.changes[i]!.old;
+      learnLine({ id: ids[i]!, kind: 'memory', by: 'agent', what, undo: clean ? c : null, ...(c.target === 'project' ? { cwd } : {}) });
+    });
     return r.answer;
   }
 

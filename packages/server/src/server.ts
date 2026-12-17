@@ -14,6 +14,8 @@ import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, edi
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills, type Skill } from './skills.js';
 import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
+import { findByCode, listChanges, undoChange } from './learn-log.js';
+import { learnedList, unknownCode } from './learn-words.js';
 import { readSecrets, type Redactor } from './secrets.js';
 import type { Hook } from './hooks.js';
 import { createMcpPool, type McpServer } from './mcp/pool.js';
@@ -130,7 +132,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -152,7 +154,7 @@ type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -182,6 +184,10 @@ interface Ctx {
   refuse?: (action: string, body: Record<string, unknown>) => Reply | undefined;
   /** Ends when the request closes before its answer, so a hung tool call stops with the page. */
   signal: AbortSignal;
+  /** W40: the `/learned` command of this chat: no code lists, a code undoes. */
+  learned: (s: Session, code: string) => Promise<void>;
+  /** The command whose `message` call this is, so the chat log says the words are not the owner's own. */
+  command?: string;
 }
 /** The app's own clicks (Read aloud, voice input): the media tool by name, no card, no turn. A words-only answer is a failure. */
 async function mediaTool(s: Session, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ r: Awaited<ReturnType<Session['runTool']>> } | { fail: Reply }> {
@@ -228,7 +234,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
         const call = fillArg(item.call, rest);
         const held = ctx.refuse?.(call.action, call.body ?? {});
         if (held) return held;
-        return actions[call.action]!(s, (call.body ?? {}) as Body, ctx);
+        return actions[call.action]!(s, (call.body ?? {}) as Body, call.action === 'message' ? { ...ctx, command: item.name } : ctx);
       }
       if (item.chip !== 'skills') return fail(400, `/${item.name} opens a view in the app.`);
       if (!rest) return fail(400, `Say the task after /${item.name}.`);
@@ -241,7 +247,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
       const unknown = skills.find((n) => !known.has(n));
       if (unknown !== undefined) return fail(400, `There is no skill "${unknown.slice(0, 64)}".`);
     }
-    return fromAck(s.message(text, tags, undefined, skills, media));
+    return fromAck(s.message(text, tags, undefined, skills, media, ctx.command));
   },
   speak: async (s, b, { signal }) => {
     if (!str(b.text) || !b.text.trim()) return fail(400, 'text must be a non-empty string.');
@@ -318,6 +324,11 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
   run: (s, b) => (str(b.path) && b.path ? fromAck(s.runFile(b.path)) : fail(400, 'path must be a non-empty string.')),
   resume: (s, b) => (str(b.runId) && b.runId ? fromAck(s.resume(b.runId)) : fail(400, 'runId must be a non-empty string.')),
   close: async (s) => { await s.close(); return ok(); },
+  learned: async (s, b, ctx) => {
+    if (b.code !== undefined && !str(b.code)) return fail(400, 'code must be a string.');
+    await ctx.learned(s, (b.code ?? '').trim());
+    return ok();
+  },
 };
 
 function readBody(req: http.IncomingMessage): Promise<{ text: string } | { tooBig: true } | { aborted: true }> {
@@ -602,6 +613,20 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     ask: (sessionId, q) => sessions.get(sessionId)?.question({ kind: 'gate', ...q }) ?? Promise.resolve(null),
   };
   const wave = createWave({ store: o.store, deps: runDeps, endOf, fix, ended: (sessionId) => taskEnded(sessionId) && endOf(sessionId) !== undefined, unstarted: unstartedOf, claim, spawn: startJob, poke: () => queue.poke() });
+  // W40 spec 2.9: the one Undo path of what Reins changed about itself, and `/learned`.
+  const undoLearned = (id: string) => undoChange(o.dir, id, { applyBatch: (cwd, ops) => deps.memoryFiles!.apply(cwd, ops), markChat: (session, seq, words) => chatRow(session, 'note', { text: words, undid: seq }) });
+  const learnedCommand = async (s: Session, code: string): Promise<void> => {
+    const say = (text: string) => chatRow(s.id, 'note', { text: redact(text) });
+    if (!code) {
+      say(learnedList(listChanges(o.dir).map((c) => ({ code: c.code, at: c.at, what: c.what, by: c.by, kind: c.kind, signal: c.why?.signal, quote: c.why?.quote, undone: c.undone !== undefined })), Date.now()));
+      return;
+    }
+    const hit = findByCode(o.dir, code);
+    if (!hit) { say(unknownCode(code)); return; }
+    const r = await undoLearned(hit.id);
+    if ('refused' in r) say(r.refused);
+    else if (hit.chat.session !== s.id) say(r.undone); // the chat it came from has the line already
+  };
   const holds = createHolds();
   // W33 D3: the background registry. Its rows go in the chat like a note; an item that ends wakes its chat (below).
   const chatRow = (id: string, type: string, data: Record<string, unknown>) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type, data })); };
@@ -1657,6 +1682,15 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok();
     }
     if (req.method === 'POST' && p === '/api/pick-folder') return pick(res);
+    if (req.method === 'GET' && p === '/api/learned') {
+      const n = Math.floor(Number(url.searchParams.get('limit') ?? 50));
+      return ok(hide({ changes: listChanges(o.dir).slice(0, n >= 1 ? n : 50) }));
+    }
+    const learnedUndo = /^\/api\/learned\/(l_[0-9a-f]{8})\/undo$/.exec(p);
+    if (req.method === 'POST' && learnedUndo) {
+      const r = await undoLearned(learnedUndo[1]!);
+      return 'refused' in r ? fail(409, r.refused) : ok(r);
+    }
     if (req.method === 'POST' && p === '/api/sessions') {
       const r = await parse(req);
       return 'fail' in r ? r.fail : create(r.b);
@@ -1838,6 +1872,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const row = log.find((x) => x.seq === seq && x.type === 'note');
         const d = row?.data as Partial<SkillRow> | null | undefined;
         if (!row || !d || typeof d.skill !== 'string' || typeof d.file !== 'string') return fail(404, 'No such saved skill line in this chat.');
+        const learn = (d as { learn?: unknown }).learn;
+        if (r && typeof learn === 'string') { // a line in the change log: the one Undo path writes it there too
+          const u = await undoLearned(learn);
+          return 'refused' in u ? fail(409, u.refused) : ok(u);
+        }
         const pointer: SkillRow = { skill: d.skill, action: String(d.action), file: d.file, ...(typeof d.backup === 'string' ? { backup: d.backup } : {}), ...(typeof d.sha === 'string' ? { sha: d.sha } : {}) };
         if (req.method === 'GET') {
           const c = skillChange(o.dir, pointer);
@@ -1935,7 +1974,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   }
   /** What a session action is given: the route's and a channel's. */
   function ctxFor(signal: AbortSignal): Ctx {
-    return { signal, store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact) };
+    return { signal, store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact), learned: learnedCommand };
   }
 
   function stream(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {

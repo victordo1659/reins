@@ -5,6 +5,7 @@ import type { LedgerRow, TidyReport, UsageRow } from '@reins/server/growth-types
 import type { FolderAnswer, MemoryFolder } from '@reins/server/safety-types.js';
 import { get, post, put } from './api.js';
 import { Dropdown } from './Dropdown.js';
+import { LearnedList, LearningSettings } from './LearnedList.js';
 import './memory-controls.css';
 import './memory-page.css';
 
@@ -338,6 +339,9 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
       {head}
       <p className="hint">{PAGE_LINE}</p>
       <div aria-live="polite">{view?.on && health?.state === 'starting' && state('Starting memory...')}</div>
-      {body}    </main>
+      {body}
+      <LearnedList />
+      <LearningSettings />
+    </main>
   );
 }

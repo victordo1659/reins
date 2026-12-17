@@ -1,0 +1,13 @@
+{
+  "reins": 1,
+  "id": "learn",
+  "kind": "command",
+  "version": "1.0.0",
+  "label": "What Reins learned",
+  "description": "See and undo what Reins learned",
+  "order": 20,
+  "commands": [
+    { "name": "learned", "line": "See what Reins learned, or undo one by its code", "category": "Chat", "arg": "code",
+      "call": { "action": "learned", "body": { "code": "{arg}" } } }
+  ]
+}

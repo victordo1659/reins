@@ -114,7 +114,7 @@ describe('undo', () => {
     const l = await memory([{ op: 'add', target: 'user', text: 'Use pnpm, not npm.' }], { what: 'a rule in About you: "Use pnpm, not npm."' });
     await memory([{ op: 'add', target: 'user', text: 'Answer short.' }]);
     const d = deps();
-    const words = 'Undone: a rule in About you: "Use pnpm, not npm.".';
+    const words = 'Undone: a rule in About you: "Use pnpm, not npm."';
     expect(await undoChange(home, l.id, d)).toEqual({ undone: words });
     expect(read(userPath(home))).not.toContain('pnpm');
     expect(read(userPath(home))).toContain('Answer short.');
