@@ -1,52 +1,49 @@
-/* tokens: pending */
-/* A node of the canvas (NodeFace.tsx). Colours are tokens only (app.css); the keyframes and --spin are app.css's. */
+/* A node of the canvas (NodeFace.tsx). Colours are tokens only (tokens.css); the keyframes are playbook.css's. */
 .cv-node { position: absolute; width: 252px; --sw: 252px; }
-.cv-face { position: relative; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 252px; height: 80px; padding: 0 14px; border-radius: 12px; cursor: default;
-  background: var(--raised); box-shadow: var(--hi), 0 0 0 1px var(--line2); color: var(--t1); font: 14px var(--font); }
-.cv-face:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; }
+.cv-face { position: relative; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 252px; height: 80px; padding: 0 12px; border-radius: var(--r-card); cursor: default;
+  background: var(--raised); box-shadow: var(--hi), 0 0 0 1px var(--line2); color: var(--t1); font: var(--fs-ui) var(--font); }
+.cv-face:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .cv-face.sx-sel { box-shadow: var(--hi), 0 0 0 2px var(--c, var(--t2)); }
-.cv-tile { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 11px; color: var(--c, var(--t2));
+.cv-tile { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: var(--r-ctl); color: var(--c, var(--t2));
   background: color-mix(in srgb, var(--c, var(--t2)) 16%, var(--raised)); }
 .cv-tile .ico { width: 20px; height: 20px; }
 .cv-txt { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
-.cv-fam { font-weight: 600; color: var(--c, var(--t2)); }
-.cv-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
-.cv-sub { font-size: 12.5px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cv-fam { font-weight: 500; color: var(--c, var(--t2)); }
+.cv-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 500; font-size: var(--fs-ui); line-height: 1.3; overflow-wrap: anywhere; }
+.cv-sub { font-size: var(--fs-meta); color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-start { --c: var(--brand); }
 /* the model disc: a round tile under Start; the wires leave from its diamond (DISC in Wires.tsx is the place of that diamond) */
-.cv-disc { position: absolute; left: 50%; top: 150px; width: 120px; margin-left: -60px; padding-top: 64px; text-align: center; white-space: nowrap; font-size: 12px; line-height: 1.3; color: var(--t2); }
-.cv-disc::before { content: attr(data-l); position: absolute; top: 0; left: 50%; display: grid; place-items: center; box-sizing: border-box; width: 56px; height: 56px; margin-left: -28px; border-radius: 50%; font-size: 20px; font-weight: 700; color: var(--mine); background: var(--raised);
+.cv-disc { position: absolute; left: 50%; top: 148px; margin-top: 2px; width: 120px; margin-left: -60px; padding-top: 64px; text-align: center; white-space: nowrap; font-size: var(--fs-meta); line-height: 1.3; color: var(--t2); }
+.cv-disc::before { content: attr(data-l); position: absolute; top: 0; left: 50%; display: grid; place-items: center; box-sizing: border-box; width: 56px; height: 56px; margin-left: -28px; border-radius: 50%; font-size: var(--fs-title); font-weight: 500; color: var(--mine); background: var(--raised);
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--mine) 60%, var(--line2)); }
-.cv-disc::after { content: ''; position: absolute; top: -7px; left: 50%; box-sizing: border-box; width: 10px; height: 10px; margin-left: -5px; border-radius: 3px; transform: rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
-.cv-diamond { position: absolute; left: 50%; bottom: -5px; box-sizing: border-box; width: 10px; height: 10px; margin-left: -5px; border-radius: 3px; transform: rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
+.cv-disc::after { content: ''; position: absolute; top: 0; left: 50%; box-sizing: border-box; width: 10px; height: 10px; border-radius: 2px; transform: translate(-5px, -7px) rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
+.cv-diamond { position: absolute; left: 50%; bottom: -4px; box-sizing: border-box; width: 10px; height: 10px; margin-bottom: -1px; border-radius: 2px; transform: translateX(-5px) rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
 .cv-wire[data-wk='disc'] { opacity: .35; }
 .cv-wire[data-wk='disc'].sx-on { opacity: 1; }
 .cv-face[data-never] { opacity: .55; }
 .cv-face[data-loose] { opacity: .55; }
-.cv-face .sx-st { position: absolute; right: 12px; top: 8px; display: flex; gap: 4px; font-size: 12px; }
+.cv-face .sx-st { position: absolute; right: 12px; top: 8px; display: flex; gap: 4px; font-size: var(--fs-meta); }
 
 /* ports: 12 px dots on the edge, a + beside the ones that can start a branch */
 .cv-port { position: absolute; width: 12px; height: 12px; padding: 0; border: 0; border-radius: 50%; background: var(--raised); box-shadow: 0 0 0 1.5px var(--t3); cursor: crosshair; }
-.cv-port:hover, .cv-port:focus-visible { box-shadow: 0 0 0 2px var(--t1); outline: none; }
-.cv-port[data-port='in'] { left: -6px; top: 34px; }
-.cv-port[data-port='out'] { right: -6px; top: 34px; }
-.cv-port[data-port='yes'] { right: -6px; top: 23px; }
-.cv-port[data-port='no'] { right: -6px; top: 45px; }
+.cv-port:hover { box-shadow: 0 0 0 2px var(--t1); }
+.cv-port:focus-visible { box-shadow: 0 0 0 2px var(--focus); outline: none; }
+.cv-port[data-port='in'] { left: -6px; top: 32px; margin-top: 2px; }
+.cv-port[data-port='out'] { right: -6px; top: 32px; margin-top: 2px; }
+.cv-port[data-port='yes'] { right: -6px; top: 24px; margin-top: -1px; }
+.cv-port[data-port='no'] { right: -6px; top: 44px; margin-top: 1px; }
 .cv-port[data-port='fail'] { left: 120px; bottom: -6px; box-shadow: 0 0 0 1.5px var(--bad); }
 .cv-plus { position: absolute; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; color: var(--t2); background: var(--pop); box-shadow: 0 0 0 1px var(--line2); opacity: 0; cursor: pointer; }
 .cv-plus .ico { width: 11px; height: 11px; }
-.cv-plus[data-port='out'] { right: -34px; top: 31px; }
-.cv-plus[data-port='yes'] { right: -34px; top: 20px; }
-.cv-plus[data-port='no'] { right: -34px; top: 42px; }
+.cv-plus[data-port='out'] { right: -32px; top: 32px; margin: -1px -2px 0 0; }
+.cv-plus[data-port='yes'] { right: -32px; top: 20px; margin-right: -2px; }
+.cv-plus[data-port='no'] { right: -32px; top: 40px; margin: 2px -2px 0 0; }
 .cv-face:hover .cv-plus, .cv-face:focus-within .cv-plus, .cv-plus:focus-visible { opacity: 1; }
 .cv-plus:hover { color: var(--t1); }
 
 /* the state of a run: look only, the badge is the live badge of app.css */
 .cv-face[data-state='active'] { --g: var(--run); box-shadow: var(--hi), 0 0 0 1px color-mix(in srgb, var(--g) 55%, transparent), 0 0 22px -2px color-mix(in srgb, var(--g) 45%, transparent), 0 0 60px -10px color-mix(in srgb, var(--g) 40%, transparent); }
 .cv-face[data-state='waiting'] { --g: var(--need); box-shadow: var(--hi), 0 0 0 1px color-mix(in srgb, var(--g) 55%, transparent), 0 0 22px -2px color-mix(in srgb, var(--g) 45%, transparent); }
-.cv-face[data-state='active']::before, .cv-face[data-state='waiting']::before { content: ''; position: absolute; inset: -2px; border-radius: inherit; padding: 3px; pointer-events: none;
-  background: conic-gradient(from var(--spin), transparent 0deg, transparent 190deg, var(--g) 300deg, color-mix(in srgb, var(--g) 30%, white) 346deg, transparent 360deg);
-  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
 .cv-face[data-state='failed'], .cv-face[data-state='stuck'] { box-shadow: var(--hi), 0 0 0 2px var(--bad); }
 .cv-face[data-state='done'] { opacity: .72; }
 .cv-face[data-ended='stopped'], .cv-face[data-ended='failed'] { box-shadow: var(--hi), inset 4px 0 0 var(--bad), 0 0 0 1px var(--line2); }
@@ -58,11 +55,6 @@
 .cv-wire.sx-went { stroke: var(--run); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .cv-node { animation: cv-pop .28s cubic-bezier(.3, 1.4, .5, 1) both; }
-  .cv-face[data-state='active'], .cv-face[data-state='waiting'] { animation: sx-glow 2.4s ease-in-out infinite; }
-  .cv-face[data-state='waiting'] { animation: sx-glow 2.4s ease-in-out infinite, sx-wiggle 3.6s ease-in-out infinite; }
-  .cv-face[data-state='active']::before, .cv-face[data-state='waiting']::before { animation: sx-orbit 2.6s linear infinite; }
-  .cv-face[data-state='active'] .cv-tile { animation: sx-bob 1.8s ease-in-out infinite; }
+  .cv-face[data-state='active'], .cv-face[data-state='waiting'] { animation: sx-glow 2.4s var(--ease) infinite; }
   .cv-wire.sx-went { stroke-dasharray: 5 6; animation: sx-wire .9s linear infinite; }
-  @keyframes cv-pop { from { opacity: 0; transform: scale(.92); } }
 }
