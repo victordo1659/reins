@@ -508,7 +508,7 @@
         "tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;"
       ],
       "packages/app/src/Providers.tsx": [
-        "{provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}"
+        "{provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown === 'not logged in' && /not logged in/i.test(info.status) ? undefined : info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}"
       ],
       "packages/app/src/shell.ts": [
         "export interface StatusItem { key: 'status' | 'context' | 'cost' | 'reconnecting' | 'model' | 'totals'; text: string; title?: string; label?: string; status?: string }",
@@ -521,8 +521,8 @@
         "export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string;"
       ],
       "packages/app/src/StatusBar.tsx": [
-        "{right.filter((i) => i.key !== 'model').map(item)}",
-        "{right.filter((i) => i.key === 'model').map(item)}"
+        "{right.filter((i) => i.key !== 'model').map((i) => item(i))}",
+        "{right.filter((i) => i.key === 'model').map((i) => item(i))}"
       ],
       "packages/app/src/stepStatus.ts": [
         "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string }"
