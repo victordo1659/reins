@@ -314,7 +314,7 @@ describe.skipIf(skip)('W5 shots', () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
-    const list = main.getByRole('navigation', { name: 'Settings sections' });
+    const list = page.getByRole('navigation', { name: 'Settings sections' });
     const go = (name: string) => list.getByRole('button', { name, exact: true }).click();
     const keys = main.getByText(/^Keys you type here are saved in /);
     await main.locator('details.sdetails > summary').click();
