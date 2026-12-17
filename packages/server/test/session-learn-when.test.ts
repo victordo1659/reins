@@ -1,5 +1,5 @@
 // W40 T10 (spec 2.1, 2.5, 2.6): when the learn pass runs. A scripted engine: made[0] is the chat's own, each later one is a review or a quiet call.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +21,8 @@ const until = async (f: () => boolean) => { for (let i = 0; i < 600 && !f(); i++
 const RULE_ROW = 'from now on use pnpm';
 const LIMIT = "Reins did not look for lessons in this chat: today's limit for learning is reached.";
 
-function setup(o: { settings?: Record<string, unknown>; idle?: number } = {}) {
+function setup(o: { settings?: Record<string, unknown>; idle?: number; timeout?: number } = {}) {
+  let interrupts = 0;
   const store = openStore(':memory:');
   const cwd = tmp();
   const home = tmp();
@@ -41,7 +42,7 @@ function setup(o: { settings?: Record<string, unknown>; idle?: number } = {}) {
       probe: async () => ({ installed: true, loggedIn: true, capabilities: { midTurnSteer: 'hook', preToolDeny: true, resume: true }, problems: [] }),
       open: async (opts) => {
         const s: EngineSession = {
-          sessionId: `e${mine}`, compact: async () => ({ text: '', events: [] }), interrupt: async () => {}, events: { async *[Symbol.asyncIterator]() {} }, close: async () => {},
+          sessionId: `e${mine}`, compact: async () => ({ text: '', events: [] }), interrupt: async () => { interrupts++; }, events: { async *[Symbol.asyncIterator]() {} }, close: async () => {},
           turn: async (text) => {
             if (mine === 0) { const r = chat.shift() ?? 'ok'; return { text: typeof r === 'function' ? await r() : r, events: [], cost: 0.01 }; }
             const prompt = typeof text === 'string' ? text : '';
@@ -51,6 +52,7 @@ function setup(o: { settings?: Record<string, unknown>; idle?: number } = {}) {
               for (const f of skills.splice(0)) said.push(String(await f(opts.onAgentTool)));
               return { text: 'Nothing to save.', events: [], cost: 0.002 };
             }
+            if (replies[0] === 'HANG') { replies.shift(); return new Promise<never>(() => {}); }
             return { text: replies.shift() ?? (prompt.startsWith('CLASSIFY') ? '{"flag":[]}' : '{"actions":[]}'), events: [], cost: 0.002 };
           },
         };
@@ -62,6 +64,7 @@ function setup(o: { settings?: Record<string, unknown>; idle?: number } = {}) {
   const deps: SessionDeps = {
     store, makeEngine, dir: home, env: () => ({ ...process.env }), priced: () => true,
     ...(o.idle !== undefined ? { learnIdleMs: o.idle } : {}),
+    ...(o.timeout !== undefined ? { learnTimeoutMs: o.timeout } : {}),
     agentTools: {
       repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
       stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined,
@@ -88,7 +91,7 @@ function setup(o: { settings?: Record<string, unknown>; idle?: number } = {}) {
   const passes = () => readLines(home).filter((l) => 'pass' in l);
   const learnCalls = () => prompts.filter((p) => !isReview(p));
   const user = () => { try { return fs.readFileSync(userPath(home), 'utf8'); } catch { return ''; } };
-  return { s, home, prompts, replies, hold, skills, said, skillsDir, add, say, notes, seqOf, passes, learnCalls, user };
+  return { s, interrupted: () => interrupts, home, prompts, replies, hold, skills, said, skillsDir, add, say, notes, seqOf, passes, learnCalls, user };
 }
 
 const isReview = (p: string) => !p.startsWith('CLASSIFY') && !p.startsWith('LESSONS');
@@ -132,13 +135,39 @@ describe('the learn pass: when it runs', () => {
     expect(w.passes()[0]).toMatchObject({ rows: 2 });
   });
 
-  it('close clears the timer: no pass after it (guard)', async () => {
-    const w = setup({ idle: 30 });
+  it('close clears the timer: no pass after it', async () => {
+    const set = vi.spyOn(globalThis, 'setTimeout');
+    const clear = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      const w = setup({ idle: 54_321 });
+      await w.say('set up');
+      await w.say('make it blue');
+      const armed = set.mock.results[set.mock.calls.map((c) => c[1]).lastIndexOf(54_321)]!.value;
+      clear.mockClear();
+      await w.s.close();
+      expect(clear).toHaveBeenCalledWith(armed);
+    } finally { set.mockRestore(); clear.mockRestore(); }
+  });
+
+  it.each(['reviewHold', 'reviewOff'] as const)('%s: a rule phrase starts no pass, and /review says nothing runs', async (how) => {
+    const w = setup();
+    w.s[how]();
     await w.say('set up');
-    await w.say('make it blue');
-    await w.s.close();
-    await sleep(90);
+    await w.say(RULE_ROW);
+    expect(w.s.reviewNow()).toBe(false);
+    await w.s.reviewDone();
     expect(w.learnCalls()).toHaveLength(0);
+  });
+
+  it('a learn model that never answers is interrupted, noted once, and frees the review slot', async () => {
+    const w = setup({ timeout: 30 });
+    await w.say('set up');
+    w.replies.push('HANG');
+    await w.say(RULE_ROW);
+    w.replies.push('HANG');
+    await w.say('always run the tests');
+    expect(w.interrupted()).toBe(2);
+    expect(w.notes().filter((t) => t.startsWith('Reins could not look for lessons in this chat:'))).toEqual(['Reins could not look for lessons in this chat: the model did not answer in time']);
   });
 
   it('the review setting off does not turn learning off', async () => {

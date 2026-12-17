@@ -1,0 +1,17 @@
+# W40 final review (read-only)
+
+Review the whole W40 change on branch feat/w40-self (base ecd36db = origin/main, head 1bd54fa). The diff is in docs/plan/w40-final/w40.diff (33 files, about 2900 lines). Read it with the spec docs/plan/w40-spec.md (v3), the plan docs/plan/w40-plan.md, the builder reports docs/plan/w40-report-T1..T11.md, and the real code around each change. Do not change files. You can only Read, Glob and Grep: do not run commands or fetch URLs. Your final message is the review.
+
+What W40 is: Reins learns from the owner's corrections. Free signals (Stop, Undo, "from now on / remember / always / never / i prefer") plus one cheap pass per chat when idle: step 1 a cheap model classifies only the owner's rows after a reply (500 chars) with the last 200 chars of the reply before it; step 2, only if something is flagged, writes at most a few actions (memory rule, skill patch, skill or playbook create). Every save goes through code checks (learn-pass.ts), is logged in `<home>/learned.jsonl` with its reason, shown in the chat with Undo, listed on the Memory page and by `/learned` (app and Discord). Model order: bgreview role, engine small, cheapest same-provider catalog model, free chat model, else skip with a note. Caps per call and per day.
+
+Lead fixes already applied during the build (check they are right): Stop with no reply text still collects the next words; Reins' own "Load skill:..." lines dropped from steer text; command steers marked and skipped; app saves learn settings through `/api/restore/settings`; Vietnamese marked 2+ letter words count in the rule check; undo words without a double period; `undoChange` guard for a skill line with no undo; `session-learn.test.ts` holds reviews (`reviewHold`) since T10 starts passes by itself.
+
+Check, with file:line, marking each finding "checked in code" or "from reading only":
+1. Safety: can any tool result, file text, web text, full agent reply, or Reins' own text (notes, commands, templates, from-cards, by: reins rows, wake rows, subagent handbacks) reach either learn prompt or count as the owner's words? Is everything redacted before it is cut and sent? Can a lesson weaken a guard, an approval, a check, or turn learning off? Can a learn save escape `<home>/skills` or the memory files?
+2. Money: is every learn call capped (maxUsd, day passes, day USD, day saves)? What happens with an unknown price, a subscription engine, a failing or hanging model, a chat closed mid-pass, two chats passing at once, `reins ask`?
+3. Undo and the log: one path everywhere (chat line, `/learned`, Memory page, Discord); undo after a later edit; a torn or corrupt `learned.jsonl`; codes that collide; Windows appends from two processes.
+4. Regressions: the W31 review (`review` setting, `reviewSoon`, `reins ask` waits), existing skill save and undo, memory saves, Discord command registry, app Memory page, settings routes. Any existing behaviour changed without a test?
+5. Over-building: code that is not needed for "learns from my corrections and I can undo it", duplicate helpers, dead parameters, words that are not plain.
+6. Tests: does each test fail without its change? Are the end check (learn-e2e.test.ts) and the safety test (markers) real, or do they pass for the wrong reason?
+
+Output: verdict (merge / merge after fixes / not ready), BLOCKING (numbered, each with evidence and the exact fix), non-blocking, and what you could not verify. Plain short words, no em dashes.

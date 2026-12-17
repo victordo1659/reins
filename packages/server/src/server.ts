@@ -14,8 +14,8 @@ import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, edi
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills, type Skill } from './skills.js';
 import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
-import { findByCode, listChanges, undoChange } from './learn-log.js';
-import { learnedList, unknownCode } from './learn-words.js';
+import { findByCode, listChanges, matchCode, NO_CHANGE, undoChange } from './learn-log.js';
+import { learnedList, unknownCode, TWO_CODES } from './learn-words.js';
 import { readSecrets, type Redactor } from './secrets.js';
 import type { Hook } from './hooks.js';
 import { createMcpPool, type McpServer } from './mcp/pool.js';
@@ -236,7 +236,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
         const call = fillArg(item.call, rest);
         const held = ctx.refuse?.(call.action, call.body ?? {});
         if (held) return held;
-        return actions[call.action]!(s, (call.body ?? {}) as Body, call.action === 'message' ? { ...ctx, command: item.name } : ctx);
+        return actions[call.action]!(s, (call.body ?? {}) as Body, call.action === 'message' || call.action === 'card' ? { ...ctx, command: item.name } : ctx);
       }
       if (item.chip !== 'skills') return fail(400, `/${item.name} opens a view in the app.`);
       if (!rest) return fail(400, `Say the task after /${item.name}.`);
@@ -274,10 +274,10 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
     return fromAck(s.template({ id: template, ...t }, task));
   },
   goal: (s, b) => (str(b.text) && (b.send === undefined || typeof b.send === 'boolean') ? fromAck(s.setGoal(b.text, b.send !== false)) : fail(400, 'text must be a string; send true or false.')),
-  card: (s, b) => {
+  card: (s, b, { command }) => {
     if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, "kind must be 'steer', 'now' or 'stop'.");
     if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');
-    return fromAck(s.card(b.text, b.kind));
+    return fromAck(s.card(b.text, b.kind, command));
   },
   // `reins ask`: `off` skips the background review of this chat; `hold` keeps it from starting by itself; `wait` holds until it ends; else: is one running (started now when due)?
   review: async (s, b) => {
@@ -624,7 +624,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return;
     }
     const hit = findByCode(o.dir, code);
-    if (!hit) { say(unknownCode(code)); return; }
+    if (!hit) { say(matchCode(o.dir, code).length > 1 ? TWO_CODES : unknownCode(code)); return; }
     const r = await undoLearned(hit.id);
     if ('refused' in r) say(r.refused);
     else if (hit.chat.session !== s.id) say(r.undone); // the chat it came from has the line already
@@ -1887,7 +1887,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const learn = (d as { learn?: unknown }).learn;
         if (r && typeof learn === 'string') { // a line in the change log: the one Undo path writes it there too
           const u = await undoLearned(learn);
-          return 'refused' in u ? fail(409, u.refused) : ok(u);
+          if (!('refused' in u)) return ok(u);
+          if (u.refused !== NO_CHANGE) return fail(409, u.refused);   // not in the log: the old path below
         }
         const pointer: SkillRow = { skill: d.skill, action: String(d.action), file: d.file, ...(typeof d.backup === 'string' ? { backup: d.backup } : {}), ...(typeof d.sha === 'string' ? { sha: d.sha } : {}) };
         if (req.method === 'GET') {

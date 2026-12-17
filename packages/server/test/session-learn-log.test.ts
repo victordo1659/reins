@@ -144,6 +144,13 @@ describe('learned.jsonl from a session', () => {
     expect(w.lines()).toEqual([]);
   });
 
+  it('a steer from Reins or from a command marks its card', async () => {
+    const w = setup();
+    let sent = false;   // the queued cards start a second turn, which must not queue them again
+    await w.say(async () => { if (sent) return; sent = true; w.s.message('wake', [], 'reins'); w.s.card('ship it', 'steer', 'ship'); });
+    expect(w.rows('card_queued').map((r) => r.data)).toMatchObject([{ card: 'wake', by: 'reins' }, { card: 'ship it', command: 'ship' }]);
+  });
+
   it('a command message carries its command name', async () => {
     const w = setup();
     expect(w.s.message('ship', [], undefined, [], [], 'ship')).toEqual({ ok: true });

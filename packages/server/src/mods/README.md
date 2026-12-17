@@ -651,6 +651,8 @@ When you correct the agent, Reins can save what you want done differently. It te
 - A lesson is a rule in About you or This project, a fix to one of your own skills, or a new skill or playbook when you ask for the same thing twice.
 - The model is the `bgreview` role, else the provider's `small`, else its cheapest catalog model, else the chat's model if it is free, else no pass.
 - `/learned` lists the changes and `/learned <code>` undoes one. The Memory page has the same list, the off switch and the daily limits. The log is `<home>/learned.jsonl`.
+- Every user on the Discord allow list is read as the owner.
+- A `bgreview` role mapped to a strong model is used for learning too.
 
 ## Scheduler and delivery mods
 

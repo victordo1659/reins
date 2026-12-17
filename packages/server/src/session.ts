@@ -111,6 +111,8 @@ export interface SessionDeps {
   workerWaitMs?: number;
   /** W40: how long a chat stays quiet before the learn pass reads the rows that wait (default 5 minutes). Tests only. */
   learnIdleMs?: number;
+  /** W40: how long one learn call may take (tests). */
+  learnTimeoutMs?: number;
   /** `() => kindVersions(mods)`, read when each run starts or resumes (a reload changes it). None = the "saved with other blocks" check is off (tests). */
   kinds?: () => Record<string, string>;
   /** Hides secrets in streamed command output and refuses to save a workflow that holds one. None = nothing is hidden (tests). */
@@ -1490,15 +1492,17 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** `media` rides on a steer only (`message` is the one caller that passes it). */
-  function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = [], command?: string) {
+  function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = [], command?: string, by?: 'reins' | 'tool') {
+    // Not the owner's own words or Stop (learn).
+    const mark = { ...(by ? { by } : {}), ...(command ? { command } : {}) };
     if (kind === 'stop') stopOpening();
     if (run) {
-      run.queueCard(text, kind, 'live', media);
+      run.queueCard(text, kind, 'live', media, mark);
       // The run logs card_queued before it stores the card, so its own snapshot save misses it (spec 1322).
       store.saveSnapshot(runId!, withChose(run.snapshot()));
       return;
     }
-    log('card_queued', { card: text, kind, ...(media.length ? { media } : {}), ...(command ? { command } : {}) });   // a command's text is not the owner's own words (learn)
+    log('card_queued', { card: text, kind, ...(media.length ? { media } : {}), ...mark });
     // No plain turn is open (a file-trust question, say): nothing to interrupt, so a now card waits like a steer card and moves into the run.
     const hold = () => { if (text || !media.length) queue.push(text); queueMedia.push(...media); };   // a steer of media alone has no text card
     if (!plainActive) { if (kind !== 'stop') hold(); }
@@ -1949,7 +1953,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const notes = () => { for (const s of picked) log('note', { text: `Skill ${s.name} is attached to this message.` }, runId); };
       if (busy) {
         // A steer is plain text for the agent: one line per skill tells it to load the skill itself (the body never goes into the card row).
-        route(`${picked.map((s) => `Load skill:${s.name} with reins_load now and follow it.\n\n`).join('')}${text}`, 'steer', media, command);
+        route(`${picked.map((s) => `Load skill:${s.name} with reins_load now and follow it.\n\n`).join('')}${text}`, 'steer', media, command, by);
         notes();
         return OK;
       }
@@ -2152,7 +2156,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     charge: (usd) => { if (usd === undefined) helpersUnknown = true; else { debit += usd; helpersCost += usd; } },
     capCheck: quietCapCheck,
     ...(deps.background ? { background: deps.background.forChat(id) } : {}),
-    stopChat: () => { card('', 'stop'); },
+    stopChat: () => { card('', 'stop', undefined, 'tool'); },
     lastUserSeq: () => store.readLog(id).reduce((n, r) => (r.type === 'message' && (r.data as { role?: unknown; by?: unknown } | null)?.role === 'user' && (r.data as { by?: unknown }).by !== 'reins' ? r.seq : n), 0),
     onClose: (fn) => { closers.push(fn); },
     hold: (name, words, stop) => {
@@ -2355,6 +2359,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const LEARN_ROWS = 50;
   const LEARN_BATCH = 10;
   const LEARN_IDLE_MS = 5 * 60_000;
+  const LEARN_TIMEOUT_MS = 60_000;
   // The newest row a pass has read. ponytail: memory only, so a restart counts from the reopen.
   let learnMark = reviewMark;
   let learnTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2379,8 +2384,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const effort = 'role' in picked ? picked.role.effort : undefined;
     const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine }, { step: 'learn', model: want, ...(effort ? { reasoning: effort } : {}) }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}) };
     if ('error' in r) throw new Error(r.error);
-    // Reins' own loop refuses a cap on a model with no price. A provider's `small` keeps it.
-    return { ...r, capped: 'small' in picked || deps.priced?.(r.provider, r.model) !== false };
+    // Reins' own loop refuses a cap on a model with no price: such a model is limited by `learn.dayPasses` only.
+    return { ...r, capped: deps.priced?.(r.provider, r.model) !== false };
   }
 
   /** As `askQuiet`, but the cost is its own row (no open turn to debit), with a spend cap and no instructions. */
@@ -2393,9 +2398,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     learnAbort.signal.addEventListener('abort', stop, { once: true });
     let paid: { cost?: number; unknownCost?: boolean } = { unknownCost: true };
     spend.calls++;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (learnAbort.signal.aborted) throw new Error('stopped');
-      const res = await s.turn(prompt);
+      const late = new Promise<never>((_, no) => {
+        timer = setTimeout(() => { stop(); no(new Error('the model did not answer in time')); }, deps.learnTimeoutMs ?? LEARN_TIMEOUT_MS);
+        timer.unref();
+      });
+      const res = await Promise.race([s.turn(prompt), late]);
       paid = res;
       if (res.isError) throw new Error(res.text || 'The question failed.');
       return res.text;
@@ -2403,6 +2413,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       paid = (err as { paid?: typeof paid } | null)?.paid ?? paid;
       throw err;
     } finally {
+      clearTimeout(timer);
       learnAbort.signal.removeEventListener('abort', stop);
       const unknown = !!paid.unknownCost || paid.cost === undefined;
       spend.usd += paid.cost ?? 0;
@@ -2528,7 +2539,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    */
   function learnIfDue(idle = false): Promise<void> | undefined {
     clearTimeout(learnTimer);
-    if (learning || run || closed || stopping || learnAbort.signal.aborted || !deps.agentTools || deps.parallel?.fenced(id)) return undefined;
+    if (reviewHold || reviewOff || learning || run || closed || stopping || learnAbort.signal.aborted || !deps.agentTools || deps.parallel?.fenced(id)) return undefined;
     const rows = store.readLog(id);
     const last = rows.at(-1)?.seq ?? 0;
     // Words written while learning is off are not read when it is on again.
@@ -2902,14 +2913,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return rid !== undefined && phase !== undefined && !ENDED_PHASES.has(phase) ? rid : undefined;
   }
 
-  function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {
+  function card(text: string, kind: 'steer' | 'now' | 'stop', command?: string, by?: 'tool'): Ack {
     if (closingP) return closingAck();
     const attached = kind === 'stop' ? attachedRun() : undefined;
     if (attached) deps.agentTools!.stopRun(attached);
     if (!busy) {
       const gone = kind !== 'stop' ? providerGone() : undefined;
       if (gone) return gone;
-      if (kind !== 'stop') return startPlain(text, true);
+      if (kind !== 'stop') return startPlain(text, true, undefined, [], command);
       const sq = [...pending].find(([, p]) => p.q.kind === 'switch' || p.q.kind === 'gate');
       if (!sq) return attached ? OK : conflict('Nothing is running, so there is nothing to stop.');
       settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card
@@ -2919,12 +2930,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const oldest = [...pending.values()][0];
     if (kind === 'stop' && oldest) {
       const k = oldest.q.kind;
-      if (k === 'tool' || k === 'judge') route(text, 'stop');
+      if (k === 'tool' || k === 'judge') route(text, 'stop', [], command, by);
       else if (k === 'trust' && run) void run.stop();
       settle(oldest.q.id, 'stop');
       return OK;
     }
-    route(text, kind);
+    route(text, kind, [], command, by);
     return OK;
   }
 

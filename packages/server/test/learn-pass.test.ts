@@ -78,6 +78,10 @@ describe('checkLearnSave', () => {
   it('refuses a rule with no word from its quotes', () => {
     expect(refused({ ...rule, text: 'Write shorter replies.' })).toBe("Not saved: the rule must come from the owner's words.");
   });
+  it('refuses a rule that shares only a common word', () => {
+    const c = ctx({ flagged: [item(1, 'no, that is wrong')] });
+    expect(refused({ ...rule, text: 'Keep that short.' }, c)).toBe("Not saved: the rule must come from the owner's words.");
+  });
   it('caps the sizes', () => {
     expect(refused({ ...rule, text: `pnpm ${'x'.repeat(296)}` })).toBeDefined();
     expect(refused({ ...rule, text: `pnpm ${'x'.repeat(295)}` })).toBeUndefined();

@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { projectPath, userPath, type Change } from './memory-files.js';
+import { projectPath, same, userPath, type Change } from './memory-files.js';
 import { undoSkill, type SkillRow } from './skill-undo.js';
 import { undone as undoneWords } from './learn-words.js';
 
@@ -30,12 +30,14 @@ export interface UndoDeps {
   markChat: (session: string, seq: number, words: string) => unknown;
 }
 
+export const NO_CHANGE = 'There is no such change.';
 const WORDS = {
   already: 'This change is undone already.',
   changed: 'The rule changed after Reins saved it, so it was left as it is.',
   newer: (name: string) => `Undo the newer change to the skill ${name} first.`,
   notHere: 'Reins cannot undo this one here. Use the Memory page.',
-  none: 'There is no such change.',
+  never: 'Reins cannot undo this one.',
+  none: NO_CHANGE,
 };
 
 const fileOf = (home: string) => path.join(home, 'learned.jsonl');
@@ -92,11 +94,15 @@ export function listChanges(home: string): Listed[] {
   });
 }
 
-/** The one change whose id starts with the code (4 hex or more); none when two do. */
-export function findByCode(home: string, code: string): Listed | undefined {
+/** The changes whose id starts with the code (4 hex or more). */
+export function matchCode(home: string, code: string): Listed[] {
   const c = code.trim().toLowerCase();
-  if (c.length < 4) return undefined;
-  const hits = listChanges(home).filter((l) => l.id.slice(2).startsWith(c));
+  return c.length < 4 ? [] : listChanges(home).filter((l) => l.id.slice(2).startsWith(c));
+}
+
+/** The one change with the code; none when two have it. */
+export function findByCode(home: string, code: string): Listed | undefined {
+  const hits = matchCode(home, code);
   return hits.length === 1 ? hits[0] : undefined;
 }
 
@@ -114,9 +120,6 @@ export function undoneQuotes(home: string, days: number, now = Date.now()): stri
   const undone = undosIn(lines);
   return changesIn(lines).flatMap((c) => ((undone.get(c.id) ?? -Infinity) >= now - days * 86_400_000 && c.why ? [c.why.quote] : []));
 }
-
-// The same comparison as `same` in memory-files.ts: case and spaces do not count.
-const same = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
 
 async function undoMemory(home: string, line: LearnLine, deps: UndoDeps): Promise<{ refused: string } | undefined> {
   const u = line.undo as Change;
@@ -147,7 +150,8 @@ export async function undoChange(home: string, id: string, deps: UndoDeps): Prom
   if (!line) return { refused: WORDS.none };
   const undone = undosIn(lines);
   if (undone.has(id) || running.has(id)) return { refused: WORDS.already };
-  if (!line.undo || (line.kind !== 'memory' && line.kind !== 'skill')) return { refused: WORDS.notHere };
+  // The Memory page can change a rule or a Knowl note, not a skill.
+  if (!line.undo || (line.kind !== 'memory' && line.kind !== 'skill')) return { refused: line.kind === 'skill' ? WORDS.never : WORDS.notHere };
   running.add(id); // two clicks at once must not both undo
   try {
     if (line.kind === 'skill') {

@@ -13,8 +13,6 @@ describe('W40 learn words', () => {
     expect(W.skillFix('release-notes', 'SKILL.md')).toBe('a fix to the skill release-notes (SKILL.md)');
     expect(W.newSkill('skill', 'knockback')).toBe('a new skill knockback');
     expect(W.newSkill('playbook', 'ship')).toBe('a new playbook ship');
-    expect(W.learnedElsewhere('user', 'x', 'pdf', '3f9a'))
-      .toBe('Learned a rule in About you: "x" (the skill pdf is not in your Reins skills, so Reins did not change it). (Undo: /learned 3f9a)');
     expect(W.dayCapLine(5)).toBe('Reins did not save more lessons today: it already made 5. Change the limit on the Memory page, under Learning.');
     expect(W.DAY_LIMIT).toBe("Reins did not look for lessons in this chat: today's limit for learning is reached.");
     expect(W.NO_CHEAP).toBe('Learning is off for this chat: no cheap model found. Pick one under Models > roles (bgreview).');
@@ -58,7 +56,7 @@ describe('W40 learn words', () => {
     const all: string[] = Object.values(W).map((v) => (typeof v === 'string' ? v : ''));
     all.push(
       W.learned('w', 'c'), W.ruleAdded('user', 't'), W.ruleChanged('project', 'o', 't'), W.skillFix('n', 'f'), W.newSkill('skill', 'n'),
-      W.learnedElsewhere('project', 't', 'n', 'c'), W.dayCapLine(1), W.failed('why'), W.why(row), W.learnedList(Array(16).fill(row), now),
+      W.dayCapLine(1), W.failed('why'), W.why(row), W.learnedList(Array(16).fill(row), now),
       W.learnedList([], now), W.undone('w'), W.unknownCode('c'),
     );
     for (const s of all) expect(s).not.toMatch(/[—{]/);

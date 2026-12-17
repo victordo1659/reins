@@ -1,19 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { Listed } from '@reins/server/learn-log.js';
-import { why } from '../../server/src/learn-words.js';
+import { when, why } from '../../server/src/learn-words.js';
 import { get, post, put } from './api.js';
 import './memory-settings.css';
 
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const two = (n: number) => String(n).padStart(2, '0');
-/** "Today 14:02" or "Dec 16 09:30", local time (as the server's /learned says it). */
-export function learnedWhen(at: number, now = Date.now()): string {
-  const d = new Date(at);
-  const day = d.toDateString() === new Date(now).toDateString() ? 'Today' : `${MONTHS[d.getMonth()]} ${two(d.getDate())}`;
-  return `${day} ${two(d.getHours())}:${two(d.getMinutes())}`;
-}
 
 /** "What Reins learned" on the Memory page: every change Reins made to itself, each with Undo. */
 export function LearnedList() {
@@ -34,9 +25,9 @@ export function LearnedList() {
       {rows?.length === 0 && <p className="hint">Nothing yet. When you correct Reins, what it learns shows here.</p>}
       {rows?.map((r) => (
         <div key={r.id} className="memp-detail">
-          <p className="memp-text">{`${learnedWhen(r.at)}  ${r.what}`}</p>
+          <p className="memp-text">{`${when(r.at)}  ${r.what}`}</p>
           <p className="memp-meta">{why({ by: r.by, kind: r.kind, signal: r.why?.signal, quote: r.why?.quote })}</p>
-          {r.undone !== undefined ? <p className="memp-meta">{`Undone ${learnedWhen(r.undone)}`}</p>
+          {r.undone !== undefined ? <p className="memp-meta">{`Undone ${when(r.undone)}`}</p>
             : r.undoable && <div className="memp-row"><button type="button" onClick={() => void undo(r.id)}>Undo</button></div>}
           {refused[r.id] && <p role="alert" className="bad">{refused[r.id]}</p>}
         </div>

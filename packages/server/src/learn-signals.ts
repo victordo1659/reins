@@ -16,7 +16,7 @@ function ownerText(r: LogRow): string | undefined {
   const d = data(r);
   if (r.type === 'message') return d.role === 'user' && !d.by && !d.fromCards && !d.template && !d.command && typeof d.text === 'string' ? d.text : undefined;
   // A steer with picked skills starts with Reins' own "Load skill:..." lines (session.ts route): drop them, they are not the owner's words.
-  if (r.type === 'card_queued') return (d.kind === 'steer' || d.kind === 'now') && !d.command && typeof d.card === 'string' ? d.card.replace(/^(Load skill:\S+ with reins_load now and follow it\.\n\n)+/, '') : undefined;
+  if (r.type === 'card_queued') return (d.kind === 'steer' || d.kind === 'now') && !d.by && !d.command && typeof d.card === 'string' ? d.card.replace(/^(Load skill:\S+ with reins_load now and follow it\.\n\n)+/, '') : undefined;
   return undefined;
 }
 
@@ -47,7 +47,7 @@ export function freeSignals(rows: LogRow[], fromSeq: number): Signal[] {
   if (first) rule(first.seq, ownerText(first)!);
   for (const c of collected) rule(c.n, c.owner);
   for (const r of rows) {
-    if (r.type !== 'card_queued' || data(r).kind !== 'stop') continue;
+    if (r.type !== 'card_queued' || data(r).kind !== 'stop' || data(r).by) continue;   // `by`: a tool stopped it, not the owner
     const next = collected.find((c) => c.n > r.seq);
     if (next && next.n > fromSeq) found.set(next.n, 'stop');
   }

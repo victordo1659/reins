@@ -93,6 +93,15 @@ describe('the chat skill line', () => {
     expect([again.status, again.json.error]).toEqual([409, 'This change is undone already.']);
   });
 
+  it('whose log line is gone falls back to the old path', async () => {
+    const w = await bootLoop();
+    const s = await w.session();
+    const a = skillLine(w, s, 'release-notes');
+    fs.rmSync(path.join(w.dir, 'learned.jsonl'));
+    const r = await w.api('POST', `/api/sessions/${s}/skill`, { body: { seq: a.seq } });
+    expect([r.status, r.json.undone]).toEqual([200, 'Put back the old SKILL.md of the skill release-notes.']);
+  });
+
   it('guard: without learn keeps the old path', async () => {
     const w = await bootLoop();
     const s = await w.session();
@@ -144,6 +153,14 @@ describe('/learned', () => {
     expect(notes(w, s).at(-1)!.text).toBe('There is no change with the code zzzz. Type /learned to see the codes.');
   });
 
+  it('asks for more of a code that two changes share', async () => {
+    const w = await bootLoop();
+    const s = await w.session();
+    for (const id of ['l_abcdef01', 'l_abcdef02']) change(w, { id, kind: 'knowl', what: 'n', chat: { session: s, seq: 1 }, undo: null });
+    await w.say(s, '/learned abcdef');
+    expect(notes(w, s).at(-1)!.text).toBe('Two changes start with that code. Use more of it.');
+  });
+
   it('is in the palette', async () => {
     const w = await bootLoop();
     const r = await w.api('GET', `/api/palette?cwd=${encodeURIComponent(w.cwd)}`);
@@ -162,6 +179,20 @@ describe('a command whose call is a message', () => {
     expect((await w.say(s, '/ship more')).status).toBe(200);
     await w.settled(s, 1);
     expect(w.rows(s, 'message')[0]!.data).toMatchObject({ role: 'user', text: 'Ship it more', command: 'ship' });
+  });
+});
+
+describe('a command whose call is a card', () => {
+  it('logs the command name on what it sends', async () => {
+    const dir = tmpDir();
+    const mod = path.join(dir, 'mods', 'toy-nudge');
+    fs.mkdirSync(mod, { recursive: true });
+    fs.writeFileSync(path.join(mod, 'mod.json'), JSON.stringify({ reins: 1, id: 'toy-nudge', kind: 'command', version: '1', label: 'Nudge', commands: [{ name: 'nudge', line: 'x', category: 'Chat', arg: 'what', call: { action: 'card', body: { kind: 'steer', text: 'Nudge {arg}' } } }] }));
+    const w = await bootLoop([{ text: 'ok' }], { dir });
+    const s = await w.session();
+    expect((await w.say(s, '/nudge more')).status).toBe(200);
+    await w.settled(s, 1);
+    expect(w.rows(s, 'message')[0]!.data).toMatchObject({ role: 'user', text: 'Nudge more', command: 'nudge' });
   });
 });
 

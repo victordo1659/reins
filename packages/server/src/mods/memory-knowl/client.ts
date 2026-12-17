@@ -93,7 +93,7 @@ export async function queryOne(c: Client, id: string, signal?: AbortSignal): Pro
 }
 /** Knowl's answers to a store: one that made a fact, and one it already held. */
 export const STORED = /^Successfully stored \S+ ([A-Za-z0-9_-]+)/;
-export const HELD = /^NOT STORED\b[\s\S]*?\bas item ([A-Za-z0-9_-]+)/;
+const HELD = /^NOT STORED\b[\s\S]*?\bas item ([A-Za-z0-9_-]+)/;
 export async function store(c: Client, s: StoreInput, signal?: AbortSignal): Promise<{ id: string; duplicate?: true } | { conflict: true }> {
   const a = await send(c, 'knowl_store', { ...s }, signal);
   const text = textOf(a);

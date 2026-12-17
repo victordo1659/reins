@@ -81,7 +81,9 @@ export interface CheckCtx {
 }
 
 // Words of 4+ letters, or 2+ when the word has a letter outside ASCII: Vietnamese words are short but carry marks ("dùng", "đừng").
-const wordsOf = (s: string): string[] => (s.normalize('NFC').toLowerCase().match(/\p{L}+/gu) ?? []).filter((w) => w.length >= 4 || (w.length >= 2 && /\P{ASCII}/u.test(w)));
+// Common English words say nothing about what the rule is.
+const COMMON = new Set('that with from this have will your they them then than when what just like also into only some more make does done been were here there about should would could'.split(' '));
+const wordsOf = (s: string): string[] => (s.normalize('NFC').toLowerCase().match(/\p{L}+/gu) ?? []).filter((w) => !COMMON.has(w) && (w.length >= 4 || (w.length >= 2 && /\P{ASCII}/u.test(w))));
 
 /** Why this action is not saved, or undefined. `cap` marks the day limit. The writers' own checks come after. */
 export function checkLearnSave(a: LearnAction, ctx: CheckCtx): { refused: string; cap?: true } | undefined {

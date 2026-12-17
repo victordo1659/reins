@@ -13,8 +13,6 @@ export const newSkill = (kind: 'skill' | 'playbook', name: string): string => `a
 /** A rule that ends its own sentence inside the quotes gets no second stop. */
 const stop = (s: string): string => (/[.!?]"$/.test(s) ? s : `${s}.`);
 export const learned = (what: string, code: string): string => `Learned ${stop(what)} (Undo: /learned ${code})`;
-export const learnedElsewhere = (target: Where, text: string, skill: string, code: string): string =>
-  `Learned ${ruleAdded(target, text)} (the skill ${skill} is not in your Reins skills, so Reins did not change it). (Undo: /learned ${code})`;
 export const dayCapLine = (n: number): string => `Reins did not save more lessons today: it already made ${n}. Change the limit on the Memory page, under Learning.`;
 export const DAY_LIMIT = "Reins did not look for lessons in this chat: today's limit for learning is reached.";
 export const NO_CHEAP = 'Learning is off for this chat: no cheap model found. Pick one under Models > roles (bgreview).';
@@ -36,7 +34,7 @@ export function why(c: WhyInput): string {
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const two = (n: number) => String(n).padStart(2, '0');
 /** "Today 14:02" or "Dec 16 09:30", local time. */
-function when(at: number, now: number): string {
+export function when(at: number, now = Date.now()): string {
   const d = new Date(at);
   const day = d.toDateString() === new Date(now).toDateString() ? 'Today' : `${MONTHS[d.getMonth()]} ${two(d.getDate())}`;
   return `${day} ${two(d.getHours())}:${two(d.getMinutes())}`;
@@ -56,4 +54,5 @@ export function learnedList(rows: ListRow[], now: number): string {
 }
 
 export const undone = (what: string): string => `Undone: ${stop(what)}`;
+export const TWO_CODES = 'Two changes start with that code. Use more of it.';
 export const unknownCode = (code: string): string => `There is no change with the code ${code}. Type /learned to see the codes.`;

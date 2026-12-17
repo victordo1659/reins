@@ -147,6 +147,11 @@ describe('undo', () => {
     expect(readLines(home).filter((x) => 'undid' in x)).toHaveLength(0);
   });
 
+  it('says Reins cannot undo a skill change with no undo', async () => {
+    const l = add(line({ kind: 'skill', undo: null }));
+    expect(await undoChange(home, l.id, deps())).toEqual({ refused: 'Reins cannot undo this one.' });
+  });
+
   it('refuses knowl and an unknown id', async () => {
     const l = add(line({ kind: 'knowl' }));
     expect(await undoChange(home, l.id, deps())).toEqual({ refused: 'Reins cannot undo this one here. Use the Memory page.' });

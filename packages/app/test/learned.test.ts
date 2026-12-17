@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
 import { get, post, put } from '../src/api.js';
 import { LearnLine } from '../src/LearnLine.js';
-import { LearnedList, LearningSettings, learnedWhen } from '../src/LearnedList.js';
+import { when } from '../../server/src/learn-words.js';
+import { LearnedList, LearningSettings } from '../src/LearnedList.js';
 import { MemoryPage } from '../src/MemoryPage.js';
 import { render } from '../src/rows/note.js';
 import type { Ctx } from '../src/rows.js';
@@ -56,10 +57,10 @@ const change = (over: Record<string, unknown> = {}) => ({
   why: { signal: 'model', quote: 'no man, pnpm' }, chat: { session: 's', seq: 5 }, undoable: true, ...over,
 });
 
-describe('learnedWhen', () => {
+describe('when', () => {
   it('says Today for today and the month for another day', () => {
-    expect(learnedWhen(at, at)).toBe('Today 09:30');
-    expect(learnedWhen(at, at + 3 * 86_400_000)).toBe('Jan 02 09:30');
+    expect(when(at, at)).toBe('Today 09:30');
+    expect(when(at, at + 3 * 86_400_000)).toBe('Jan 02 09:30');
   });
 });
 

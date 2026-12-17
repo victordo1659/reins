@@ -242,6 +242,15 @@ describe('the learn pass', () => {
     expect(costs).toEqual([{ text: '', cost: 0.002 }, { text: '', cost: 0.002 }]);
   });
 
+  it('a small model with no price gets no spend cap', async () => {
+    const w = setup({ small: 'haiku', priced: false });
+    const n = await corrected(w);
+    w.replies.push(flag(n), acts());
+    await w.s.learnNow();
+    expect(w.opens).toHaveLength(3);
+    for (const o of w.opens.slice(1)) expect(o).not.toHaveProperty('maxUsd');
+  });
+
   it('learn.on off: no call', async () => {
     const w = setup({ small: 'haiku', settings: { 'learn.on': false } });
     await corrected(w, 'always use pnpm');

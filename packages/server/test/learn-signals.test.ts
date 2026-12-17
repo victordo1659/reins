@@ -28,6 +28,11 @@ describe('collect', () => {
     expect(collect(make(reply('ok'), ['card_queued', { card: 'run the tests', kind: 'steer', command: 'test' }]), 0)).toEqual([]);
   });
 
+  it('skips a steer Reins sent, and a Stop a tool made is not a signal', () => {
+    expect(collect(make(reply('ok'), ['card_queued', { card: 'always wake', kind: 'steer', by: 'reins' }]), 0)).toEqual([]);
+    expect(freeSignals(make(msg('go'), ['card_queued', { card: '', kind: 'stop', by: 'tool' }], msg('and now this')), 0)).toEqual([]);
+  });
+
   it('takes a steer or now card', () => {
     for (const kind of ['steer', 'now']) expect(collect(make(reply('ok'), card('x', kind)), 0)).toEqual([{ n: 2, owner: 'x', tail: 'ok' }]);
   });

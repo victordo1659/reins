@@ -39,7 +39,8 @@ export const projectPath = (cwd: string): string => path.join(cwd, '.reins', FIL
 const tokensOf = (chars: number): number => Math.ceil(chars / 4);
 const fmt = (n: number): string => n.toLocaleString('en-US');
 const fold = (s: string): string => s.replace(/\s+/g, ' ').trim();
-const same = (s: string): string => fold(s).toLowerCase();
+/** The same entry: case and spaces do not count. */
+export const same = (s: string): string => fold(s).toLowerCase();
 const inside = (real: string, root: string): boolean => {
   const r = path.relative(root, real);
   return r !== '' && !r.startsWith('..') && !path.isAbsolute(r);
