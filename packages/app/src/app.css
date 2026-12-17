@@ -32,10 +32,10 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .activity .ibtn[aria-pressed='true']::before { content: ''; position: absolute; left: -4px; top: calc(50% - 10px); width: 2px; height: 20px; border-radius: 1px; background: var(--accent); }
 .activity .ibtn .ico { width: 18px; height: 18px; }
 .activity .sp { flex: 1; }
-.logo { width: 40px; height: 40px; display: grid; place-items: center; margin-bottom: var(--s2); flex: none; }
-.logo svg { width: 32px; height: 32px; }
-.logo .head { fill: var(--logo-head); }
-.logo .rein { fill: var(--accent); }
+.activity .logo { width: 40px; height: 40px; display: grid; place-items: center; margin-bottom: var(--s2); flex: none; }
+.activity .logo svg { width: 32px; height: 32px; }
+.activity .logo .head { fill: var(--logo-head); }
+.activity .logo .rein { fill: var(--accent); }
 .ibtn { width: var(--ctl); height: var(--ctl); display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-ctl); background: none; color: var(--t3); transition: background var(--fast), color var(--fast); }
 .ibtn:hover { background: var(--hover); color: var(--t2); }
 .ibtn[aria-pressed='true'] { color: var(--t1); background: var(--sel); }
