@@ -37,16 +37,18 @@ export function tokens(n: number): string {
 }
 
 /** `fallback` is the catalog's window for the model; the usage row's own window (the stream's) wins. */
-export function contextWords(u?: Usage, fallback?: number): { text: string; title: string } {
+export function contextWords(u?: Usage, fallback?: number): { text: string; title: string; pct?: number } {
   if (!u) return { text: 'Chat size after the first reply', title: 'Measured after the first reply.' };
   if (u.unknown) return { text: 'Chat size not reported', title: 'The provider did not report the size of the last reply.' };
   const window = u.window ?? fallback;
   const low = u.stale ? 'at least ' : '';
-  const text = window === undefined ? `Chat size ${u.stale ? '≥' : ''}${tokens(u.used)} tokens` : `Chat ${low}${u.used > 0 ? Math.max(1, Math.round((u.used / window) * 100)) : 0}% full`;
+  const pct = window === undefined ? undefined : u.used > 0 ? Math.max(1, Math.round((u.used / window) * 100)) : 0;
+  const text = pct === undefined ? `Chat size ${u.stale ? '≥' : ''}${tokens(u.used)} tokens` : `Chat ${low}${pct}% full`;
   const figures = window === undefined ? '' : `${tokens(u.used)} of ${tokens(window)} tokens. `;
-  if (u.compressed) return { text, title: `${figures}At least this: the provider's figure after compressing. The next reply measures it again.` };
-  if (u.stale) return { text, title: `${figures}At least this: measured before the latest activity.` };
-  return { text, title: `${figures}How much of the AI's working memory this chat fills. Near the end, Reins compresses it.` };
+  const bar = pct === undefined ? {} : { pct };
+  if (u.compressed) return { text, ...bar, title: `${figures}At least this: the provider's figure after compressing. The next reply measures it again.` };
+  if (u.stale) return { text, ...bar, title: `${figures}At least this: measured before the latest activity.` };
+  return { text, ...bar, title: `${figures}How much of the AI's working memory this chat fills. Near the end, Reins compresses it.` };
 }
 
 /** The Model picker's title: what the price on each option counts. */

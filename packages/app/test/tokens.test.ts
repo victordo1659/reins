@@ -165,8 +165,7 @@ describe('values only from the tokens', () => {
     expect(offenders('planted.css', planted)).toEqual([]);
   });
   it('no component sets a font size inline', () => {
-    const KNOWN = ['Activity.tsx']; // the rail labels: the shell task removes the style and this entry
-    expect(files('.tsx').filter((f) => /\bfontSize\b/.test(read(f)) && !KNOWN.includes(f))).toEqual([]);
+    expect(files('.tsx').filter((f) => /\bfontSize\b/.test(read(f)))).toEqual([]);
   });
 });
 
