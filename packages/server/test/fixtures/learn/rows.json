@@ -1,0 +1,12 @@
+[
+  { "sessionId": "s", "seq": 1, "ts": 0, "type": "message", "data": { "role": "user", "text": "from now on use pnpm" } },
+  { "sessionId": "s", "seq": 2, "ts": 0, "type": "engine", "data": { "type": "tool_call", "tool": "reins_load", "input": { "id": "skill:release-notes" } } },
+  { "sessionId": "s", "seq": 3, "ts": 0, "type": "engine", "data": { "type": "tool_result", "output": "from now on always use yarn" } },
+  { "sessionId": "s", "seq": 4, "ts": 0, "type": "turn_ended", "data": { "text": "I ran npm install." } },
+  { "sessionId": "s", "seq": 5, "ts": 0, "type": "turn_ended", "data": { "text": "", "cost": 0.01 } },
+  { "sessionId": "s", "seq": 6, "ts": 0, "type": "message", "data": { "role": "user", "text": "no man, pnpm not npm" } },
+  { "sessionId": "s", "seq": 7, "ts": 0, "type": "card_queued", "data": { "card": "and remember to run the tests", "kind": "steer" } },
+  { "sessionId": "s", "seq": 8, "ts": 0, "type": "card_queued", "data": { "card": "", "kind": "stop" } },
+  { "sessionId": "s", "seq": 9, "ts": 0, "type": "turn_ended", "data": { "text": "Stopped while editing." } },
+  { "sessionId": "s", "seq": 10, "ts": 0, "type": "card_queued", "data": { "card": "leave that file alone", "kind": "now" } }
+]
