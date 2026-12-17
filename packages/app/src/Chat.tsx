@@ -173,12 +173,18 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   useLayoutEffect(() => {
     const el = log.current;
     const content = el?.querySelector('.sx-rein');
-    if (!stick || !el || !content) return;
-    const observer = new ResizeObserver(() => { el.scrollTop = el.scrollHeight; });
-    observer.observe(content);
+    if (!el || !content) return;
+    // Follow growth when the log was at the bottom just before it (the old height against the scroll now), not by the stick flag: a scroll
+    // event fired while content grows can clear that flag with the log still at the bottom (seen on Linux CI under load).
+    let height = el.scrollHeight;
+    const observer = new ResizeObserver(() => {
+      if (height - el.scrollTop - el.clientHeight < 40) el.scrollTop = el.scrollHeight;
+      height = el.scrollHeight;
+    });
+    for (const c of el.children) observer.observe(c);   // the content and the now bar above it: either one changing moves the bottom
     observer.observe(el);
     return () => observer.disconnect();
-  }, [stick, tab]);
+  }, [tab, sess.rows.length]);   // the content node may not exist until the rows arrive (a reload), so look again when they do
 
   if (changes != null && tab === 'chat') return <ChangesView sess={sess} jobs={jobs} pick={changes} onPick={(c) => onChanges?.(c)} onBack={() => onChanges?.(null)} />;
   return (
