@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = ['tokens.css', 'app.css'].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')).join('\n').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '');
 
 type Rule = { sel: string; body: string };
 // Every rule, media and container rules entered, keyframes skipped.
@@ -88,7 +88,7 @@ describe('contrast', () => {
 const sheets = (extra: Record<string, string> = {}): Record<string, string> => {
   const dir = new URL('../src/', import.meta.url);
   const out: Record<string, string> = {};
-  for (const f of readdirSync(dir).filter((x) => x.endsWith('.css'))) out[f] = readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const f of readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((x) => x.endsWith('.css')).map((x) => x.replace(/\\/g, '/'))) out[f] = readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '');
   return { ...out, ...extra };
 };
 const leaks = (list: Record<string, string>) =>
