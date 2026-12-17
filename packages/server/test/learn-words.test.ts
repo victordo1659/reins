@@ -42,7 +42,7 @@ describe('W40 learn words', () => {
     expect(W.why({ by: 'learn', kind: 'memory', signal: 'stop', quote: 'q' })).toBe('Why: you stopped it and said "q"');
     expect(W.why({ by: 'agent', kind: 'skill' })).toBe('Why: the agent saved it in a chat');
     expect(W.why({ by: 'review', kind: 'skill' })).toBe('Why: the chat review saved it');
-    expect(W.why({ by: 'agent', kind: 'knowl' })).toBe('Why: the agent saved it in a chat  (undo on the Memory page)');
+    expect(W.why({ by: 'agent', kind: 'note' })).toBe('Why: the agent saved it in a chat  (undo on the Memory page)');
   });
 
   it('the answers to /learned <code>', () => {
@@ -52,7 +52,7 @@ describe('W40 learn words', () => {
   });
 
   it('no string has an em dash or a "{"', () => {
-    const row = { code: 'c', at: today, what: 'w', by: 'learn', kind: 'knowl', signal: 'model', quote: 'q', undone: true };
+    const row = { code: 'c', at: today, what: 'w', by: 'learn', kind: 'note', signal: 'model', quote: 'q', undone: true };
     const all: string[] = Object.values(W).map((v) => (typeof v === 'string' ? v : ''));
     all.push(
       W.learned('w', 'c'), W.ruleAdded('user', 't'), W.ruleChanged('project', 'o', 't'), W.skillFix('n', 'f'), W.newSkill('skill', 'n'),

@@ -11,7 +11,7 @@ export interface LearnLine {
   id: string;
   at: number;
   /** `mod` is reserved for W41; nothing writes it yet. */
-  kind: 'memory' | 'skill' | 'knowl' | 'mod';
+  kind: 'memory' | 'skill' | 'note' | 'mod';
   by: 'agent' | 'review' | 'learn';
   what: string;
   why?: { signal: 'model' | 'stop' | 'rule'; quote: string };
@@ -150,7 +150,7 @@ export async function undoChange(home: string, id: string, deps: UndoDeps): Prom
   if (!line) return { refused: WORDS.none };
   const undone = undosIn(lines);
   if (undone.has(id) || running.has(id)) return { refused: WORDS.already };
-  // The Memory page can change a rule or a Knowl note, not a skill.
+  // The Memory page can change a rule or a memory note, not a skill.
   if (!line.undo || (line.kind !== 'memory' && line.kind !== 'skill')) return { refused: line.kind === 'skill' ? WORDS.never : WORDS.notHere };
   running.add(id); // two clicks at once must not both undo
   try {

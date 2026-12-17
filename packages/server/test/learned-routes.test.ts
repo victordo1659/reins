@@ -44,7 +44,7 @@ describe('GET and POST /api/learned', () => {
     const w = await bootLoop();
     const s = await w.session();
     const first = ruleLine(w, s);
-    const second = change(w, { kind: 'knowl', what: 'a Knowl note', chat: { session: s, seq: 1 }, undo: null, by: 'agent' });
+    const second = change(w, { kind: 'note', what: 'a Knowl note', chat: { session: s, seq: 1 }, undo: null, by: 'agent' });
     appendLine(w.dir, { v: 1, undid: first.id, at: 5 });
     const r = await w.api('GET', '/api/learned');
     expect(r.status).toBe(200);
@@ -156,7 +156,7 @@ describe('/learned', () => {
   it('asks for more of a code that two changes share', async () => {
     const w = await bootLoop();
     const s = await w.session();
-    for (const id of ['l_abcdef01', 'l_abcdef02']) change(w, { id, kind: 'knowl', what: 'n', chat: { session: s, seq: 1 }, undo: null });
+    for (const id of ['l_abcdef01', 'l_abcdef02']) change(w, { id, kind: 'note', what: 'n', chat: { session: s, seq: 1 }, undo: null });
     await w.say(s, '/learned abcdef');
     expect(notes(w, s).at(-1)!.text).toBe('Two changes start with that code. Use more of it.');
   });

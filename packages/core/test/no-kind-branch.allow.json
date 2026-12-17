@@ -42,7 +42,7 @@
       ],
       "packages/server/src/server.ts": [
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
-        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown;"
+        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;"
       ],
       "packages/server/src/session.ts": [
         "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {",
@@ -693,7 +693,13 @@
         "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(x.role ? { role: x.role } : {}), ...(x.why ? { why: x.why } : {}), ...(x.model ? { model: x.model } : !taskRole(x.role) && own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(!x.model && taskRole(x.role) ? {} : own.effort ? { effort: own.effort } : {}) }));",
         "...(t.model ? { model: t.model } : {}),",
         "async function askQuiet(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[]; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {",
-        "res = await judgeGoal({ goal, reply, calls, facts, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, judge: true, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });"
+        "res = await judgeGoal({ goal, reply, calls, facts, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, judge: true, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });",
+        "learnPrices?: (provider: string, model: string | undefined) => { catalog: CatalogModel[]; chat?: { input: number; output: number } };",
+        "function learnModel(): { provider: string; model?: string; effort?: string; capped: boolean } | { skip: string } {",
+        "const want = 'role' in picked ? onRole(picked.role) : 'small' in picked ? `${cur.engine}:${picked.small}` : 'model' in picked ? `${cur.engine}:${picked.model}` : undefined;",
+        "const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine }, { step: 'learn', model: want, ...(effort ? { reasoning: effort } : {}) }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}) };",
+        "const e = deps.makeEngine({ provider: on.provider, ...(on.model ? { model: on.model } : {}), ...(on.effort ? { effort: on.effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });",
+        "const why: Lesson = { why: { signal: from.signal ?? 'model', quote: from.owner.slice(0, 200) }, saved: () => { saved = true; } };"
       ],
       "packages/server/src/settings.ts": [
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
@@ -818,6 +824,12 @@
         "if (menu.name === 'model' && selected.value.endsWith(':')) {",
         "const models = safeChoices(ctx, choices(ctx, place, 'model', selected.value, menu.option)).filter((c) => c.value.startsWith(selected.value));",
         "const card = pickerCard(ctx, place, menu.user, 'model', menu.option, models, menu.text, '', `${selected.label} model`);"
+      ],
+      "packages/server/src/learn-log.ts": [
+        "why?: { signal: 'model' | 'stop' | 'rule'; quote: string };"
+      ],
+      "packages/server/src/learn-pass.ts": [
+        "export function pickModel<R>(o: { roleModel?: R | undefined; small?: string | undefined; catalog: CatalogModel[]; chat?: Price | undefined }): { role: R } | { small: string } | { model: string } | { chat: true } | { skip: string } {"
       ]
     }
   },
@@ -908,10 +920,10 @@
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",
-        "function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = []) {",
         "intent = { kind: 'now', text };",
         "if (it?.kind === 'now') queue.unshift(it.text);",
-        "function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {"
+        "function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = [], command?: string, by?: 'reins' | 'tool') {",
+        "function card(text: string, kind: 'steer' | 'now' | 'stop', command?: string, by?: 'tool'): Ack {"
       ],
       "packages/server/src/login.ts": [
         "now?: () => number;",
@@ -947,6 +959,16 @@
       ],
       "packages/server/src/mods/discord/outbound.ts": [
         "now?: () => number;"
+      ],
+      "packages/server/src/learn-log.ts": [
+        "const midnight = (now: number) => new Date(now).setHours(0, 0, 0, 0);",
+        "const passesToday = (home: string, now: number) => readLines(home).filter((l): l is PassLine => 'pass' in l && l.at >= midnight(now));"
+      ],
+      "packages/server/src/learn-signals.ts": [
+        "if (r.type === 'card_queued') return (d.kind === 'steer' || d.kind === 'now') && !d.by && !d.command && typeof d.card === 'string' ? d.card.replace(/^(Load skill:\\S+ with reins_load now and follow it\\.\\n\\n)+/, '') : undefined;"
+      ],
+      "packages/server/src/learn-words.ts": [
+        "export function learnedList(rows: ListRow[], now: number): string {"
       ]
     }
   },
@@ -1049,7 +1071,10 @@
         "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; role?: string; why?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/server/src/session.ts": [
-        "return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));"
+        "return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));",
+        "return items(findCtx()).filter((i) => (i.kind === 'skill' || i.kind === 'playbook') && home.has(i.name));",
+        "if (by === 'review' && (a.action === 'create' || a.action === 'playbook')) {",
+        "const what = r.action === 'create' || r.action === 'playbook' ? newSkill(r.action === 'create' ? 'skill' : 'playbook', r.name) : skillFix(r.name, file);"
       ],
       "packages/server/src/skill-save.ts": [
         "playbook: ['name', 'description', 'text', 'files'],",
@@ -1083,6 +1108,14 @@
       ],
       "packages/app/src/SchedulePage.tsx": [
         "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; deliver?: string[] };"
+      ],
+      "packages/server/src/learn-pass.ts": [
+        "| { do: 'create'; kind: 'skill' | 'playbook'; name: string; description: string; text: string }",
+        "if ((a.kind !== 'skill' && a.kind !== 'playbook') || !has('name', 'description', 'text')) return undefined;",
+        "return { tool: 'reins_skill', input: { action: a.kind === 'playbook' ? 'playbook' : 'create', name: a.name, description: a.description, text: a.text } };"
+      ],
+      "packages/server/src/learn-words.ts": [
+        "export const newSkill = (kind: 'skill' | 'playbook', name: string): string => `a new ${kind} ${name}`;"
       ]
     }
   },
@@ -1110,8 +1143,8 @@
     "reason": "the background review of a chat for skills and memory (review.ts, the session's review run, the review route and setting, reins ask's review phase). Not the review block.",
     "files": {
       "packages/app/src/rows/note.tsx": [
-        "const d = row.data as { text: string; review?: boolean };",
-        "if (s?.by === 'review') return null;   // the review's own line shows it"
+        "if (s?.by === 'review') return null;   // the review's own line shows it",
+        "const d = row.data as { text: string; review?: boolean; learn?: string };"
       ],
       "packages/app/src/skillSaves.ts": [
         "export function coveredBy(rows: LogRow[], review: LogRow): LogRow[] {",
@@ -1130,10 +1163,13 @@
         "if (reviewOff || reviewing || run || closed || stopping || !deps.agentTools || deps.parallel?.fenced(id) || !readSetting(store, 'review')) return undefined;",
         "if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }",
         "if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;",
-        "function callSkill(args: unknown, by?: 'review'): string {",
         "log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });",
         "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), ...(byRole ? { role: byRole } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {",
-        "log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);"
+        "log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);",
+        "return callBackend(name, args, 'review');",
+        "function callSkill(args: unknown, by?: 'review' | 'learn', lesson?: Lesson): string {",
+        "if (by === 'review' && (a.action === 'create' || a.action === 'playbook')) {",
+        "async function callBackend(name: string, args: unknown, by: 'agent' | 'review' = 'agent'): Promise<string> {"
       ],
       "packages/server/src/settings.ts": [
         "review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },"
@@ -1144,6 +1180,12 @@
       "packages/server/src/drive.ts": [
         "review?: string;",
         "const review = p.review ? { review: p.review + (p.preview && io.reviewMedia && !preview ? '\\nPreview unavailable. Check the staged file before approving.' : ''), ...(preview ? { media: [preview] } : {}) } : {};"
+      ],
+      "packages/server/src/learn-log.ts": [
+        "by: 'agent' | 'review' | 'learn';"
+      ],
+      "packages/server/src/learn-words.ts": [
+        ": c.by === 'review' ? 'the chat review saved it'"
       ]
     }
   },
@@ -1496,23 +1538,24 @@
         "if (stopping || intent?.kind === 'stop' || run?.stopHeld) {",
         "if (intent?.kind === 'stop') return undefined;",
         "intent = { kind: 'stop' };",
-        "function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = []) {",
         "if (kind === 'stop') stopOpening();",
         "if (!plainActive) { if (kind !== 'stop') hold(); }",
         "else if (kind === 'stop') void applyStop();",
         "if (!ok || stopping || it?.kind === 'stop') {",
-        "function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {",
         "const gone = kind !== 'stop' ? providerGone() : undefined;",
-        "if (kind !== 'stop') return startPlain(text, true);",
         "if (kind === 'stop' && held) { held.abort(); return OK; } // queued for a slot: `route` only logs when there is no run",
         "if (kind === 'stop' && oldest) {",
-        "if (k === 'tool' || k === 'judge') route(text, 'stop');",
         "settle(oldest.q.id, 'stop');",
         "return used < readSetting(store, 'autoResumes') ? 'resume' : 'stop';",
         "settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card",
         "const attached = kind === 'stop' ? attachedRun() : undefined;",
-        "stopChat: () => { card('', 'stop'); },",
-        "const item = bgChat.start({ kind: 'helpers', name: redactText(tasks.map((t) => t.name).join(', ')), cwd, outDir: outDirOf(), held: { stop: () => {"
+        "const item = bgChat.start({ kind: 'helpers', name: redactText(tasks.map((t) => t.name).join(', ')), cwd, outDir: outDirOf(), held: { stop: () => {",
+        "function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = [], command?: string, by?: 'reins' | 'tool') {",
+        "stopChat: () => { card('', 'stop', undefined, 'tool'); },",
+        "if ('stop' in room) { noteOnce(room.stop, today(room.stop)); return; }",
+        "function card(text: string, kind: 'steer' | 'now' | 'stop', command?: string, by?: 'tool'): Ack {",
+        "if (kind !== 'stop') return startPlain(text, true, undefined, [], command);",
+        "if (k === 'tool' || k === 'judge') route(text, 'stop', [], command, by);"
       ],
       "packages/server/src/parallel-fix.ts": [
         "+ 'Find the cause, fix it in this folder and run the failed tests again. Do not change the check or the tests to get a pass unless the test is what is wrong. When they pass, stop: Reins merges your work and runs the check again.\\n'",
@@ -1563,6 +1606,22 @@
       ],
       "packages/app/src/voice.ts": [
         "return { stop: () => r.stop() };"
+      ],
+      "packages/server/src/learn-log.ts": [
+        "why?: { signal: 'model' | 'stop' | 'rule'; quote: string };"
+      ],
+      "packages/server/src/learn-pass.ts": [
+        "export function passRoom(home: string, settings: { dayPasses: number; dayUsd: number }, now = Date.now()): { stop: string } | { maxUsd1: number; maxUsd2: number } {",
+        "if (dayPasses(home, now) >= settings.dayPasses || spent >= settings.dayUsd) return { stop: DAY_LIMIT };"
+      ],
+      "packages/server/src/learn-signals.ts": [
+        "export interface Signal { n: number; signal: 'stop' | 'rule' }",
+        "if (r.type === 'card_queued' && d.kind === 'stop') { tail ??= '(stopped)'; continue; }",
+        "if (r.type !== 'card_queued' || data(r).kind !== 'stop' || data(r).by) continue;   // `by`: a tool stopped it, not the owner",
+        "if (next && next.n > fromSeq) found.set(next.n, 'stop');"
+      ],
+      "packages/server/src/learn-words.ts": [
+        ": c.signal === 'stop' ? `you stopped it and said \"${c.quote ?? ''}\"`"
       ]
     }
   },

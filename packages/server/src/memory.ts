@@ -57,6 +57,8 @@ export interface SessionMemory {
   callTool(cwd: string, name: string, input: unknown, signal: AbortSignal): Promise<string>;
   /** True when the backend tool `name` saves something. */
   writes(name: string): boolean;
+  /** The id of the item a backend tool's answer says it saved, if it says so. */
+  storedId?(answer: string): string | undefined;
   release(): void;
 }
 export interface MemoryView {
@@ -526,6 +528,7 @@ export function createMemory(o: {
     },
 
     writes: (name) => !!backend?.writeTools.includes(name),
+    storedId: (answer) => backend?.storedId?.(answer),
 
     async callTool(cwd, name, input, signal) {
       const b = backend;

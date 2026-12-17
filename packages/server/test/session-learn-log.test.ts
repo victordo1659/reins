@@ -57,7 +57,7 @@ function setup(o: Opts = {}) {
       block: () => ({ skipped: [] }), move: async () => undefined,
       apply: async () => (o.refuse ? { refused: 'Not saved: no. Nothing changed.' } : { answer: 'memory saved', changes: o.changes ?? [] }),
     },
-    memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_store' }] }), writes: () => true, noteTool: () => {}, beforeTurn: async (m: { text: string }) => m.text, callTool: async () => o.stored ?? 'stored', release: () => {} } as unknown as SessionDeps['memory'],
+    memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_store' }] }), writes: () => true, storedId: (a: string) => /^Successfully stored \S+ (\S+)/.exec(a)?.[1], noteTool: () => {}, beforeTurn: async (m: { text: string }) => m.text, callTool: async () => o.stored ?? 'stored', release: () => {} } as unknown as SessionDeps['memory'],
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   store.putSetting('autoApprove', true);
@@ -126,10 +126,10 @@ describe('learned.jsonl from a session', () => {
     expect(fs.readFileSync(path.join(w.home, 'learned.jsonl'), 'utf8')).not.toContain('SECRETXYZ');
   });
 
-  it('a Knowl store that made a fact appends a knowl line with no undo', async () => {
+  it('a Knowl store that made a fact appends a note line with no undo', async () => {
     const w = setup({ stored: 'Successfully stored fact b0c5a1b0725e4774' });
     await w.say(async () => { await w.made[0]!.hostConfig!('claude-sub'); await w.tool('knowl_store', { title: 'Build uses pnpm', content: 'c' }); });
-    expect(w.lines()).toMatchObject([{ kind: 'knowl', by: 'agent', undo: null, what: 'a note in this project\'s memory: "Build uses pnpm" (b0c5a1b0725e4774)' }]);
+    expect(w.lines()).toMatchObject([{ kind: 'note', by: 'agent', undo: null, what: 'a note in this project\'s memory: "Build uses pnpm" (b0c5a1b0725e4774)' }]);
     expect(w.lines()[0]!.chat.seq).toBeGreaterThan(0);
   });
 

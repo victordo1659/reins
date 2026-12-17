@@ -40,7 +40,6 @@ import { checkLearnSave, lessonInput, nearSkill, parseActions, parseFlags, passR
 import { collect, freeSignals, inUse, type Signal } from './learn-signals.js';
 import { failed, learned, newSkill, ruleAdded, ruleChanged, skillFix } from './learn-words.js';
 import type { CatalogModel } from './catalog.js';
-import { STORED } from './mods/memory-knowl/client.js';
 import { NO_SAVE_WORDS, REVIEW_TOOLS, classifyPrompt, dueOf, hardIn, lessonPrompt, reviewPrompt, transcript, type LearnItem } from './review.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
@@ -2705,10 +2704,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     memTurns.add(ac);
     let answer: string;
     try { answer = await deps.memory!.callTool(cwd, name, args, ac.signal); } finally { memTurns.delete(ac); }
-    const made = STORED.exec(answer);
+    const made = deps.memory!.storedId?.(answer);
     if (made) {
       const title = (args as { title?: unknown } | null)?.title;
-      learnLine({ id: newId(), kind: 'knowl', by, what: `a note in this project's memory${typeof title === 'string' && title ? `: "${redactText(title).slice(0, 200)}"` : ''} (${made[1]})`, undo: null });
+      learnLine({ id: newId(), kind: 'note', by, what: `a note in this project's memory${typeof title === 'string' && title ? `: "${redactText(title).slice(0, 200)}"` : ''} (${made})`, undo: null });
     }
     return answer;
   }

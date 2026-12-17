@@ -74,7 +74,7 @@ describe('the log', () => {
 
   it('lists newest first with undone and undoable', () => {
     const a = add(line({ undo: { target: 'user', op: 'add', text: 'x' } }));
-    const b = add(line({ kind: 'knowl' }));
+    const b = add(line({ kind: 'note' }));
     appendLine(home, { v: 1, undid: a.id, at: 123 });
     const got = listChanges(home);
     expect(got.map((c) => c.id)).toEqual([b.id, a.id]);
@@ -153,7 +153,7 @@ describe('undo', () => {
   });
 
   it('refuses knowl and an unknown id', async () => {
-    const l = add(line({ kind: 'knowl' }));
+    const l = add(line({ kind: 'note' }));
     expect(await undoChange(home, l.id, deps())).toEqual({ refused: 'Reins cannot undo this one here. Use the Memory page.' });
     expect(await undoChange(home, 'l_00000000', deps())).toEqual({ refused: 'There is no such change.' });
   });

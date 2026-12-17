@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { exec, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { HostConfig, MemoryAction, MemoryBackend, MemoryCan, MemoryHealth, MemoryHost, MemoryItem, MemoryLimits, MemorySetting, MemoryScope, ModApi } from '../types.js';
-import { callText, context, enumOf, feedback as sendFeedback, openClient, query, queryOne, store, timeline, ToolError, update, type Client, type QueryRow } from './client.js';
+import { STORED, callText, context, enumOf, feedback as sendFeedback, openClient, query, queryOne, store, timeline, ToolError, update, type Client, type QueryRow } from './client.js';
 
 const NEED_GIT = 'Memory needs a git repository here.';
 const OTHER_STORE = "This note is in another store; Reins edits only this project's notes.";
@@ -619,6 +619,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       }
       return undefined;
     },
+    storedId: (answer: string) => STORED.exec(answer)?.[1],
     async callTool(scope, name, input, signal) {
       if (values.tools === 'off') return 'The Knowl tools are off in Settings.';
       if (!modJson().knowl.agent.includes(name)) return `${name} is not a tool of this chat.`;

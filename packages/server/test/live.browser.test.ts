@@ -76,6 +76,7 @@ describe.skipIf(skip)('live run e2e', () => {
     ], { claudeSub: 'key', server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), pickFolder: async () => folders.shift() ?? null } }); // no catalog: a fresh home would show the first-run chooser instead of the app
     close = w.close;
     store = w.store;
+    store.putSetting('learn.on', false);   // this test counts the chat's own requests to the fake provider; learning is checked in learn-e2e
     srv = w.srv;
     const folderA = w.cwd;
     folders.unshift(folderA);

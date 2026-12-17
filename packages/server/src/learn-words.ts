@@ -28,7 +28,7 @@ export function why(c: WhyInput): string {
     : c.by === 'review' ? 'the chat review saved it'
       : c.signal === 'stop' ? `you stopped it and said "${c.quote ?? ''}"`
         : `you said "${c.quote ?? ''}"`;
-  return `Why: ${words}${c.kind === 'knowl' ? '  (undo on the Memory page)' : ''}`;
+  return `Why: ${words}${c.kind === 'note' ? '  (undo on the Memory page)' : ''}`;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
