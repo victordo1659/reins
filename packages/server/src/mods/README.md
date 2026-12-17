@@ -642,6 +642,16 @@ why: a second pair of eyes before the merge
 
 A block manifest may set `defaultRole` (a role id): the role its steps use when a step names none. Reins ships none; it must be set by hand and a step's own `role:` or `model:` is stronger.
 
+## What Reins learns
+
+When you correct the agent, Reins can save what you want done differently. It tells you in the chat, with Undo.
+
+- It reads only your messages after a reply, each with the last 200 characters of that reply. Never tool results, files or web pages.
+- It looks when you stop a turn and then say something, when you write a rule ("from now on", "always", "never"), after 10 messages, or after 5 quiet minutes.
+- A lesson is a rule in About you or This project, a fix to one of your own skills, or a new skill or playbook when you ask for the same thing twice.
+- The model is the `bgreview` role, else the provider's `small`, else its cheapest catalog model, else the chat's model if it is free, else no pass.
+- `/learned` lists the changes and `/learned <code>` undoes one. The Memory page has the same list, the off switch and the daily limits. The log is `<home>/learned.jsonl`.
+
 ## Scheduler and delivery mods
 
 A `scheduler` mod is a code mod. One is in force: an enabled user mod first, then the bundled `scheduler`. `activate(api)` calls `api.registerScheduler(factory)`; the factory gets a host and returns `{ tools, start(), stop(), api }`. Its `tools` join the tool registry like a tool mod's (`provides.tools` lists them, and it needs a numeric `order` too). The server routes `/api/cron` to `api`.

@@ -109,6 +109,8 @@ export interface ServerOptions {
   memory?: 'mods' | MemoryFactory;
   /** W6: the automatic memory lane (job notes). Absent: none (tests). Needs `memory`. */
   autoMemory?: boolean;
+  /** W40 (tests only): how long a chat stays quiet before the learn pass reads it. None: 5 minutes. */
+  learnIdleMs?: number;
   /** The scheduler's clock and timer. None: the real ones (a test passes its own). */
   schedulerClock?: { now(): number; every(ms: number, fn: () => void): () => void };
 }
@@ -677,6 +679,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   }
   deps.mcp = mcp;
   deps.hooks = hookList;
+  if (o.learnIdleMs !== undefined) deps.learnIdleMs = o.learnIdleMs;
   // The memory files (W14): the block read at an engine open, the tool's batch, and the one-time move of old preferences into the project file.
   const fileBudgets = () => { const c = readMemory(o.store); return { user: c.userTokens, project: c.projectTokens }; };
   const fileGit = (cwd: string, args: string[]) => git(cwd, args, noSave);
