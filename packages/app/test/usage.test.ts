@@ -66,13 +66,19 @@ describe('a usage row with no figure', () => {
 describe('contextWords', () => {
   it('reads fresh, unknown window, stale and none', () => {
     expect(contextWords({ model: 'm1', used: 30_550, window: 1_000_000, stale: false })).toEqual({
-      text: 'Chat 3% full', title: "31k of 1M tokens. How much of the AI's working memory this chat fills. Near the end, Reins compresses it.",
+      text: 'Chat 3% full', pct: 3, title: "31k of 1M tokens. How much of the AI's working memory this chat fills. Near the end, Reins compresses it.",
     });
     expect(contextWords({ model: 'm1', used: 30_550, stale: false }).text).toBe('Chat size 31k tokens');
     expect(contextWords({ model: 'm1', used: 30_550, window: 1_000_000, stale: true })).toEqual({
-      text: 'Chat at least 3% full', title: '31k of 1M tokens. At least this: measured before the latest activity.',
+      text: 'Chat at least 3% full', pct: 3, title: '31k of 1M tokens. At least this: measured before the latest activity.',
     });
     expect(contextWords(undefined)).toEqual({ text: 'Chat size after the first reply', title: 'Measured after the first reply.' });
+  });
+
+  it('gives the figure for the meter, none without a window', () => {
+    expect(contextWords({ model: 'm1', used: 30_550, stale: false }, 200_000).pct).toBe(15);
+    expect(contextWords({ model: 'm1', used: 30_550, stale: false }).pct).toBeUndefined();
+    expect(contextWords(undefined, 200_000).pct).toBeUndefined();
   });
 
   it('shows 1% for a chat under 1% but not empty', () => {
@@ -82,7 +88,7 @@ describe('contextWords', () => {
 
   it('reads a figure after compressing as a lower bound the next reply measures again', () => {
     expect(contextWords({ model: 'm1', used: 3_873, window: 1_000_000, stale: true, compressed: true })).toEqual({
-      text: 'Chat at least 1% full', title: "4k of 1M tokens. At least this: the provider's figure after compressing. The next reply measures it again.",
+      text: 'Chat at least 1% full', pct: 1, title: "4k of 1M tokens. At least this: the provider's figure after compressing. The next reply measures it again.",
     });
   });
 

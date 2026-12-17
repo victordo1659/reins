@@ -8,9 +8,9 @@ import { useTick } from './timeChips.js';
 import './notify.css';
 import { contextWords, shownModel, usageOf, windowOf } from './usage.js';
 
-const item = (i: StatusItem) => (
-  <span key={i.key + i.text} className="it num" title={i.title} aria-label={i.label} data-status={i.status} role={i.key === 'reconnecting' ? 'status' : undefined}>
-    {i.status && <span className={`st ${i.status}`} />}{i.text}
+const item = (i: StatusItem, pct?: number) => (
+  <span key={i.key + i.text} className="it num" title={i.title} aria-label={i.label} data-key={i.key} data-status={i.status} role={i.key === 'reconnecting' ? 'status' : undefined}>
+    {i.status && <span className={`st ${i.status}`} />}{pct !== undefined && <span className="meter" aria-hidden="true"><i style={{ width: `${Math.min(pct, 100)}%` }} /></span>}{i.text}
   </span>
 );
 
@@ -31,14 +31,14 @@ export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, 
   const { right } = shownItems;
   return (
     <footer className="statusbar">
-      {left.map(item)}
+      {left.map((i) => item(i, i.key === 'context' ? ctx?.pct : undefined))}
       <span ref={problems} className="problems" />
       <span className="grow" />
       {offer && <span className="notify-offer" role="group" aria-label="Alerts">Get an alert when the AI needs you? <button onClick={offer.on}>Turn on</button><button onClick={offer.no}>No thanks</button></span>}
       {bell && <button className="ibtn bell" aria-label="Notifications" title={bell.on ? 'Notifications are on' : 'Tell me when an agent needs me or ends'} aria-pressed={bell.on} onClick={bell.toggle}><Icon name="bell" /></button>}
-      {right.filter((i) => i.key !== 'model').map(item)}
+      {right.filter((i) => i.key !== 'model').map((i) => item(i))}
       <ProviderBanner providers={providers} engine={sess?.engine} />
-      {right.filter((i) => i.key === 'model').map(item)}
+      {right.filter((i) => i.key === 'model').map((i) => item(i))}
     </footer>
   );
 }
