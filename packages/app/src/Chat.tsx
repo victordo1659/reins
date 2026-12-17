@@ -181,7 +181,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
       if (height - el.scrollTop - el.clientHeight < 40) el.scrollTop = el.scrollHeight;
       height = el.scrollHeight;
     });
-    observer.observe(content);
+    for (const c of el.children) observer.observe(c);   // the content and the now bar above it: either one changing moves the bottom
     observer.observe(el);
     return () => observer.disconnect();
   }, [tab, sess.rows.length]);   // the content node may not exist until the rows arrive (a reload), so look again when they do
