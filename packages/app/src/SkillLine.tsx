@@ -17,6 +17,7 @@ export function SkillLine({ row, sess, lead }: { row: LogRow; sess: Sess; lead?:
   const [busy, setBusy] = useState(false);
   const undone = undoneSeqs(sess.rows).has(row.seq);
   const path = `/api/sessions/${sess.id}/skill`;
+  const learn = (row.data as { learn?: string }).learn;   // a change in the learn log has one Undo path
   const fail = (e: unknown) => setWords(e instanceof ApiError ? e.message : String(e));
   const view = async (to: 'open' | 'diff') => {
     if (show === to) { setShow(undefined); return; }
@@ -26,7 +27,7 @@ export function SkillLine({ row, sess, lead }: { row: LogRow; sess: Sess; lead?:
   const undo = async () => {
     setBusy(true);
     setWords('');
-    try { await post(path, { seq: row.seq }); setShow(undefined); } catch (e) { fail(e); } finally { setBusy(false); }
+    try { await (learn ? post(`/api/learned/${learn}/undo`, {}) : post(path, { seq: row.seq })); setShow(undefined); } catch (e) { fail(e); } finally { setBusy(false); }
   };
   return (
     <div className="row skline">

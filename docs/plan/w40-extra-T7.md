@@ -1,0 +1,1 @@
+Extra from the lead: the T6 builder is adding the server side for saving the four `learn.*` settings at the same time. Build the Learning settings UI against `GET/PUT /api/memory/settings` with the keys `learn.on`, `learn.dayMax`, `learn.dayPasses`, `learn.dayUsd`; if T6 picks a different route the lead will adjust. Browser tests use `--pool=threads`.

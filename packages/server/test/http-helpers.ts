@@ -180,6 +180,8 @@ export interface LoopBootOptions extends Pick<BootOptions, 'heartbeatMs' | 'stor
   models?: string[];
   /** The automatic memory lanes (job notes, workflow suggestions) are on. */
   autoMemory?: boolean;
+  /** How long a chat stays quiet before the learn pass reads it. */
+  learnIdleMs?: number;
   /** A probe of the server's own (default: counts its calls in `probes()` and answers `PROBE`). */
   probe?: () => Promise<EngineProbe>;
   /** The catalog key the test provider's manifest names, so a model catalog adds its models to the list. */
@@ -225,6 +227,7 @@ export async function bootLoop(turns: LoopTurn[] = [], o: LoopBootOptions = {}) 
     ...(o.redactor ? { redactor: o.redactor } : {}),
     ...(o.memory ? { memory: o.memory } : {}),
     ...(o.autoMemory ? { autoMemory: true } : {}),
+    ...(o.learnIdleMs !== undefined ? { learnIdleMs: o.learnIdleMs } : {}),
     machine: o.machine ?? idleMachine,
   });
   undo.push(() => srv.close());

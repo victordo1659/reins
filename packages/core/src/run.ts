@@ -802,8 +802,8 @@ export class Run {
    * dropped (3b.1). With no turn running, now waits for the next turn and stop pauses before the
    * next step.
    */
-  queueCard(cardText: string, kind: LiveCardKind = 'steer', source: 'live' | 'auto' = 'live', media?: Media[]) {
-    this.logEvent('card_queued', { card: cardText, kind, source, ...(media?.length ? { media } : {}) }, this.main);
+  queueCard(cardText: string, kind: LiveCardKind = 'steer', source: 'live' | 'auto' = 'live', media?: Media[], mark: { by?: string; command?: string } = {}) {
+    this.logEvent('card_queued', { card: cardText, kind, source, ...(media?.length ? { media } : {}), ...mark }, this.main);
     if (kind === 'steer') {
       this.pendingCards.push(media?.length ? { text: cardText, media } : cardText);   // media rides on a steer only
     } else if (kind === 'stop' && this.tracks.size) {

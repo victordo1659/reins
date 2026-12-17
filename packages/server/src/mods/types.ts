@@ -227,6 +227,8 @@ export interface MemoryBackend {
   hostConfig?(host: string, scope: MemoryScope, o?: { tools?: 'core' | 'all' | 'off' }): Promise<HostConfig | undefined>;
   /** Runs one of the tools `hostConfig` listed for an engine with no MCP client, on the store of `scope`. The answer is text (an error too). */
   callTool?(scope: MemoryScope, name: string, input: unknown, signal: AbortSignal): Promise<string>;
+  /** The id of the item a `callTool` answer says was saved, if it says so (the change log names it). */
+  storedId?(answer: string): string | undefined;
   /** One line for the tool `name` (a bare name, no prefix) of the MCP server `server`. Answers only for a server name this backend's own `hostConfig` registers. */
   toolText?(server: string, name: string): string | undefined;
 }

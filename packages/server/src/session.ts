@@ -34,8 +34,13 @@ import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resol
 import { TOOLS } from './loop/tools.js';
 import { homeSkillDir, readSkill, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
-import { shaOf } from './skill-undo.js';
-import { NO_SAVE_WORDS, REVIEW_TOOLS, dueOf, hardIn, reviewPrompt, transcript } from './review.js';
+import { shaOf, type SkillRow } from './skill-undo.js';
+import { appendLine, codeOf, dayCount, listChanges, newId, undoneQuotes, type LearnLine } from './learn-log.js';
+import { checkLearnSave, lessonInput, nearSkill, parseActions, parseFlags, passRoom, pickModel, toWriterArgs, type LearnAction } from './learn-pass.js';
+import { collect, freeSignals, inUse, type Signal } from './learn-signals.js';
+import { failed, learned, newSkill, ruleAdded, ruleChanged, skillFix } from './learn-words.js';
+import type { CatalogModel } from './catalog.js';
+import { NO_SAVE_WORDS, REVIEW_TOOLS, classifyPrompt, dueOf, hardIn, lessonPrompt, reviewPrompt, transcript, type LearnItem } from './review.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
@@ -103,6 +108,10 @@ export interface SessionDeps {
   env?: () => NodeJS.ProcessEnv;
   /** How long /close and a server stop wait for the work after the stop (default: a little over what the run itself gives a command and a copy's op). Tests only. */
   workerWaitMs?: number;
+  /** W40: how long a chat stays quiet before the learn pass reads the rows that wait (default 5 minutes). Tests only. */
+  learnIdleMs?: number;
+  /** W40: how long one learn call may take (tests). */
+  learnTimeoutMs?: number;
   /** `() => kindVersions(mods)`, read when each run starts or resumes (a reload changes it). None = the "saved with other blocks" check is off (tests). */
   kinds?: () => Record<string, string>;
   /** Hides secrets in streamed command output and refuses to save a workflow that holds one. None = nothing is hidden (tests). */
@@ -151,6 +160,8 @@ export interface SessionDeps {
   toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
   /** W12: whether `provider`'s model (none: its default) has a price Reins can hold a limit with. None: not priced, so the chat limit is held between replies only. */
   priced?: (provider: string, name: string | undefined) => boolean;
+  /** W40: what the learn pass picks its model from: the provider's catalog, and the price of the chat's own model when known. */
+  learnPrices?: (provider: string, model: string | undefined) => { catalog: CatalogModel[]; chat?: { input: number; output: number } };
   /** W13: the agent's tools (the loader, and through it reins_parallel, reins_run_playbook, reins_skill): what a chat needs of the server. None: the agent has no tools and no guidance. */
   agentTools?: {
     /** The git project `cwd` is in, or undefined (not a git project, or one Reins will not run in). */
@@ -1480,15 +1491,17 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** `media` rides on a steer only (`message` is the one caller that passes it). */
-  function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = []) {
+  function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = [], command?: string, by?: 'reins' | 'tool') {
+    // Not the owner's own words or Stop (learn).
+    const mark = { ...(by ? { by } : {}), ...(command ? { command } : {}) };
     if (kind === 'stop') stopOpening();
     if (run) {
-      run.queueCard(text, kind, 'live', media);
+      run.queueCard(text, kind, 'live', media, mark);
       // The run logs card_queued before it stores the card, so its own snapshot save misses it (spec 1322).
       store.saveSnapshot(runId!, withChose(run.snapshot()));
       return;
     }
-    log('card_queued', { card: text, kind, ...(media.length ? { media } : {}) });
+    log('card_queued', { card: text, kind, ...(media.length ? { media } : {}), ...mark });
     // No plain turn is open (a file-trust question, say): nothing to interrupt, so a now card waits like a steer card and moves into the run.
     const hold = () => { if (text || !media.length) queue.push(text); queueMedia.push(...media); };   // a steer of media alone has no text card
     if (!plainActive) { if (kind !== 'stop') hold(); }
@@ -1511,6 +1524,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function plainTurn(text: string, compact = false, media?: Media[]): Promise<boolean> {
     let res: TurnResult;
     turnOk = false;
+    clearTimeout(learnTimer);   // a new message: the idle time starts again at its turn's end
     try {
       res = await (compact ? lent.compact!() : media?.length ? lent.turn(text, media) : lent.turn(text));
     } catch (e) {
@@ -1870,11 +1884,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
 
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
-  function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = []): Ack {
+  function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = [], command?: string): Ack {
     reinsWrote = by === 'reins';
     if (!by) goalEnded = false;   // the user says go on: the goal is judged again
     begin();
-    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}) });
+    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}), ...(command ? { command } : {}) });
     start(async () => {
       await plainLoop(text, false, false, media);
       // The playbook the agent asked for runs here, in the same worker, so no idle row comes between. Only when the turn ended well and nothing asked to stop.
@@ -1920,7 +1934,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return send && text && !busy ? message(text) : OK;
   }
 
-  function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = [], media: Media[] = []): Ack {
+  /** `command`: the text is a command mod's, not the owner's own words (W40). */
+  function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = [], media: Media[] = [], command?: string): Ack {
     return withTurn(() => {
       if (tags.length && media.length) return bad('Attachments cannot go with tags. Send them in a message of their own.');
       const picked: Skill[] = [];
@@ -1937,12 +1952,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const notes = () => { for (const s of picked) log('note', { text: `Skill ${s.name} is attached to this message.` }, runId); };
       if (busy) {
         // A steer is plain text for the agent: one line per skill tells it to load the skill itself (the body never goes into the card row).
-        route(`${picked.map((s) => `Load skill:${s.name} with reins_load now and follow it.\n\n`).join('')}${text}`, 'steer', media);
+        route(`${picked.map((s) => `Load skill:${s.name} with reins_load now and follow it.\n\n`).join('')}${text}`, 'steer', media, command, by);
         notes();
         return OK;
       }
       attach = picked;
-      return startPlain(text, false, by, media);
+      return startPlain(text, false, by, media, command);
     });
   }
 
@@ -2140,7 +2155,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     charge: (usd) => { if (usd === undefined) helpersUnknown = true; else { debit += usd; helpersCost += usd; } },
     capCheck: quietCapCheck,
     ...(deps.background ? { background: deps.background.forChat(id) } : {}),
-    stopChat: () => { card('', 'stop'); },
+    stopChat: () => { card('', 'stop', undefined, 'tool'); },
     lastUserSeq: () => store.readLog(id).reduce((n, r) => (r.type === 'message' && (r.data as { role?: unknown; by?: unknown } | null)?.role === 'user' && (r.data as { by?: unknown }).by !== 'reins' ? r.seq : n), 0),
     onClose: (fn) => { closers.push(fn); },
     hold: (name, words, stop) => {
@@ -2269,9 +2284,16 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const due = reviewDue();
     if (due) {
       reviewMark = store.readLog(id, reviewMark).at(-1)?.seq ?? reviewMark;
-      reviewing = runReview(due).finally(() => { reviewing = undefined; reviewStop = undefined; });
+      inSlot(runReview(due).then(() => learnIfDue()));   // W40: the learn pass follows the review, in the same slot
+    } else if (!reviewing) {
+      const pass = learnIfDue();
+      if (pass) inSlot(pass);
     }
     return !!reviewing;
+  }
+  /** The one place for background work after a turn: a review, a learn pass, or both in turn. */
+  function inSlot(work: Promise<unknown>): void {
+    reviewing = work.then(() => {}).catch(() => {}).finally(() => { reviewing = undefined; reviewStop = undefined; });
   }
   async function runReview(due: { skill: boolean; memory: boolean }): Promise<void> {
     const from = store.readLog(id).at(-1)?.seq ?? 0;
@@ -2306,7 +2328,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           if (name === 'reins_find' || name === 'reins_load') return callLoader(name, args, ac.signal, ctx());
           if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;
           if (deps.memory?.writes(name)) stored++;
-          return callBackend(name, args);
+          return callBackend(name, args, 'review');
         },
       });
       if (ac.signal.aborted) return;
@@ -2328,6 +2350,215 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const parts = [...(saved.length ? [`saved ${saved.join(', ')}`] : []), ...(stored ? [`stored ${stored} memory finding${stored === 1 ? '' : 's'}`] : [])];
     const nothing = !answer || /^nothing to save\.?$/i.test(answer);
     log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });
+  }
+
+  // W40 (spec 2.1, 2.4, 2.5): the learn pass. Two tool-less quiet calls that answer JSON; the code here applies the answer. When it runs: `learnIfDue` below.
+  interface Lesson { why: NonNullable<LearnLine['why']>; saved: () => void }
+  const learnedWords = (what: string, lineId: string): string => learned(redactText(what), codeOf(lineId, [...listChanges(dir).map((c) => c.id), lineId]));
+  const LEARN_ROWS = 50;
+  const LEARN_BATCH = 10;
+  const LEARN_IDLE_MS = 5 * 60_000;
+  const LEARN_TIMEOUT_MS = 60_000;
+  // The newest row a pass has read. ponytail: memory only, so a restart counts from the reopen.
+  let learnMark = reviewMark;
+  let learnTimer: ReturnType<typeof setTimeout> | undefined;
+  let learning: Promise<void> | undefined;
+  const learnAbort = new AbortController();
+  const noted = new Set<string>();
+  /** Says `text` once: `key` carries what "once" means (the chat, or the day). ponytail: memory only, so a restart may say it again. */
+  function noteOnce(text: string, key = text): void {
+    if (!noted.has(key)) { noted.add(key); log('note', { text }); }
+  }
+  const today = (text: string) => `${new Date().toDateString()}|${text}`;
+
+  /** The model of both calls (`pickModel`): the words to say when there is none. */
+  function learnModel(): { provider: string; model?: string; effort?: string; capped: boolean } | { skip: string } {
+    const cur = store.getSession(id)!;
+    const man = deps.agentTools?.loaded?.('provider').find((m) => m.id === cur.engine)?.manifest as { small?: string } | undefined;
+    const byRole = roleRun(roleFor(roleList(), 'bgreview'));
+    const prices = deps.learnPrices?.(cur.engine, cur.model ?? undefined);
+    const picked = pickModel({ roleModel: byRole, small: man?.small, catalog: prices?.catalog ?? [], chat: prices?.chat });
+    if ('skip' in picked) return picked;
+    const want = 'role' in picked ? onRole(picked.role) : 'small' in picked ? `${cur.engine}:${picked.small}` : 'model' in picked ? `${cur.engine}:${picked.model}` : undefined;
+    const effort = 'role' in picked ? picked.role.effort : undefined;
+    const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine }, { step: 'learn', model: want, ...(effort ? { reasoning: effort } : {}) }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}) };
+    if ('error' in r) throw new Error(r.error);
+    // Reins' own loop refuses a cap on a model with no price: such a model is limited by `learn.dayPasses` only.
+    return { ...r, capped: deps.priced?.(r.provider, r.model) !== false };
+  }
+
+  /** As `askQuiet`, but the cost is its own row (no open turn to debit), with a spend cap and no instructions. */
+  async function learnQuiet(prompt: string, on: Exclude<ReturnType<typeof learnModel>, { skip: string }>, maxUsd: number, spend: { calls: number; usd: number; unknown: boolean }): Promise<string> {
+    quietCapCheck();
+    await allowProvider(on.provider);
+    const e = deps.makeEngine({ provider: on.provider, ...(on.model ? { model: on.model } : {}), ...(on.effort ? { effort: on.effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });
+    const s = await e.open({ cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), instructions: false, ...(on.capped ? { maxUsd } : {}) });
+    const stop = () => { void s.interrupt().catch(() => {}); };
+    learnAbort.signal.addEventListener('abort', stop, { once: true });
+    let paid: { cost?: number; unknownCost?: boolean } = { unknownCost: true };
+    spend.calls++;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (learnAbort.signal.aborted) throw new Error('stopped');
+      const late = new Promise<never>((_, no) => {
+        timer = setTimeout(() => { stop(); no(new Error('the model did not answer in time')); }, deps.learnTimeoutMs ?? LEARN_TIMEOUT_MS);
+        timer.unref();
+      });
+      const res = await Promise.race([s.turn(prompt), late]);
+      paid = res;
+      if (res.isError) throw new Error(res.text || 'The question failed.');
+      return res.text;
+    } catch (err) {
+      paid = (err as { paid?: typeof paid } | null)?.paid ?? paid;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      learnAbort.signal.removeEventListener('abort', stop);
+      const unknown = !!paid.unknownCost || paid.cost === undefined;
+      spend.usd += paid.cost ?? 0;
+      spend.unknown ||= unknown;
+      if (!closed && !learnAbort.signal.aborted) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(unknown ? { unknown: true } : {}) });
+      await s.close().catch(() => {});
+    }
+  }
+
+  /** The chat's rows with the owner's words and the replies redacted, before anything is cut from them: a cut must not leave half a key. */
+  const redactedRows = (): LogRow[] => store.readLog(id).map((r) => {
+    if (r.type !== 'message' && r.type !== 'card_queued' && r.type !== 'turn_ended') return r;
+    const d = { ...(r.data as Record<string, unknown>) };
+    for (const k of ['text', 'card']) if (typeof d[k] === 'string') d[k] = redactText(d[k] as string);
+    return { ...r, data: d };
+  });
+
+  async function runLearn(fromSeq: number): Promise<void> {
+    const stopped = () => closed || stopping || learnAbort.signal.aborted;
+    if (stopped() || deps.parallel?.fenced(id) || !readSetting(store, 'learn.on')) return;
+    const rows = redactedRows();
+    let collected = collect(rows, fromSeq);
+    const signals = new Map<number, Signal['signal']>(freeSignals(rows, fromSeq).map((s) => [s.n, s.signal]));
+    // More than 50 waiting rows: this pass ends at the 50th, and the mark leaves the rest to the next one.
+    let unflagged = collected.filter((c) => !signals.has(c.n));
+    let upTo = rows.at(-1)?.seq ?? 0;
+    if (unflagged.length > LEARN_ROWS) {
+      unflagged = unflagged.slice(0, LEARN_ROWS);
+      upTo = unflagged.at(-1)!.n;
+      collected = collected.filter((c) => c.n <= upTo);
+      for (const n of [...signals.keys()]) if (n > upTo) signals.delete(n);
+    }
+    if (!unflagged.length && !signals.size) return;
+    const spend = { calls: 0, usd: 0, unknown: false };
+    let flagged: Array<LearnItem & { signal?: Signal['signal'] }> = [];
+    let bad: string | undefined;
+    try {
+      const room = passRoom(dir, { dayPasses: readSetting(store, 'learn.dayPasses'), dayUsd: readSetting(store, 'learn.dayUsd') });
+      if ('stop' in room) { noteOnce(room.stop, today(room.stop)); return; }
+      const on = learnModel();
+      if ('skip' in on) { noteOnce(on.skip); return; }
+      learnMark = Math.max(learnMark, upTo);   // a pass that could not start leaves the rows for the next chance
+      let found: number[] = [];
+      if (unflagged.length) {
+        const answer = parseFlags(await learnQuiet(classifyPrompt(unflagged), on, room.maxUsd1, spend), unflagged);
+        if ('bad' in answer) bad = answer.bad; else found = answer;
+      }
+      // A first message with a rule phrase has no reply before it, so it is not a collected row.
+      const first = rows.filter((r) => signals.has(r.seq) && !collected.some((c) => c.n === r.seq))
+        .map((r) => ({ n: r.seq, owner: String((r.data as { text?: unknown }).text).slice(0, 500), tail: '' }));
+      flagged = [...first, ...collected.filter((c) => signals.has(c.n) || found.includes(c.n))]
+        .map((c) => { const signal = signals.get(c.n); return { ...c, ...(signal ? { signal } : {}) }; });
+      // A bad classifier answer ends the pass: nothing is saved from it.
+      if (bad === undefined && flagged.length && !stopped()) bad = await lesson(rows, flagged, on, room.maxUsd2, spend);
+    } catch (e) {
+      bad = redactText(msg(e));
+    } finally {
+      if (spend.calls) {
+        try { appendLine(dir, { v: 1, pass: true, rows: collected.length, flagged: flagged.length, spent: spend.usd, unknown: spend.unknown, at: Date.now(), session: id }); } catch { /* the pass then does not count to today */ }
+      }
+    }
+    if (bad !== undefined && !stopped()) noteOnce(failed(bad), 'failed');
+  }
+
+  /** The finder items of the home skills and playbooks: what a new skill is compared with. */
+  function homeSkillItems(): Item[] {
+    const home = new Set(usableSkills(deps.agentTools?.skills?.(cwd) ?? []).filter((s) => s.source === 'home').map((s) => s.name));
+    return items(findCtx()).filter((i) => (i.kind === 'skill' || i.kind === 'playbook') && home.has(i.name));
+  }
+
+  /** Step 2: asks for the actions and saves those that pass. The words of a bad answer, else undefined. */
+  async function lesson(rows: LogRow[], flagged: Array<LearnItem & { signal?: Signal['signal'] }>, on: Exclude<ReturnType<typeof learnModel>, { skip: string }>, maxUsd: number, spend: { calls: number; usd: number; unknown: boolean }): Promise<string | undefined> {
+    const skills = usableSkills(deps.agentTools?.skills?.(cwd) ?? []);
+    const home = skills.filter((s) => s.source === 'home');
+    const homeItems = homeSkillItems();
+    const info = (name: string) => ({ name, description: skills.find((s) => s.name === name)?.description ?? '' });
+    const skillBody = (name: string): string | undefined => {
+      const s = home.find((x) => x.name === name);
+      const folder = s && homeSkillDir(dir, name);
+      if (!folder) return undefined;
+      const file = path.join(folder, s.playbook ? 'playbook.reins.md' : 'SKILL.md');
+      try { return fs.lstatSync(file).isFile() ? fs.readFileSync(file, 'utf8') : undefined; } catch { return undefined; }
+    };
+    const input = lessonInput({
+      flagged,
+      inUse: inUse(rows).map((i) => info(i.slice(i.indexOf(':') + 1))),
+      skillText: skillBody,
+      suggested: suggest(flagged.map((f) => f.owner).join('\n'), homeItems, new Set()).map((i) => info(i.name)),
+      memory: deps.memoryFiles?.block(cwd).text ?? '',
+      undone: undoneQuotes(dir, 30),
+      redact: redactText,
+    });
+    const actions = parseActions(await learnQuiet(lessonPrompt(input), on, maxUsd, spend));
+    if ('bad' in actions) return actions.bad;
+    for (const a of actions) {
+      if (closed || stopping || learnAbort.signal.aborted) break;
+      await applyLesson(a, flagged, (name, description) => nearSkill(name, description, homeItems));
+    }
+    return undefined;
+  }
+
+  async function applyLesson(a: LearnAction, flagged: Array<LearnItem & { signal?: Signal['signal'] }>, similar: (name: string, description: string) => string | undefined): Promise<void> {
+    const check = checkLearnSave(a, { flagged, similar, dayCount: dayCount(dir), dayMax: readSetting(store, 'learn.dayMax') });
+    if (check) {
+      if (check.cap) noteOnce(check.refused, today('cap')); else log('note', { text: redactText(check.refused) });
+      return;
+    }
+    const from = flagged.find((f) => f.n === a.why_seq[0])!;
+    let saved = false;
+    const why: Lesson = { why: { signal: from.signal ?? 'model', quote: from.owner.slice(0, 200) }, saved: () => { saved = true; } };
+    const { tool, input } = toWriterArgs(a);
+    const answer = tool === 'reins_memory' ? await callMemory(input, why) : deps.agentTools ? callSkill(input, 'learn', why) : undefined;
+    // The writer's own refusal (a key, an old_text that is not there, a skill that is not a home one). A rule that is there already is silent.
+    if (!saved && answer && (tool === 'reins_skill' || answer.startsWith('Not '))) log('note', { text: redactText(answer) });
+  }
+
+  /** Runs a pass over the rows after `fromSeq` now; the one that runs already, when one does. */
+  const learnNow = (fromSeq = 0): Promise<void> => (learning ??= runLearn(fromSeq).finally(() => { learning = undefined; }));
+
+  /**
+   * Spec 2.1: a pass is due on a free signal or 10 waiting rows; `idle` (the timer) takes any. With fewer rows the timer starts.
+   * ponytail: rows still waiting when the chat closes or the process ends are never read, so closing is not delayed.
+   */
+  function learnIfDue(idle = false): Promise<void> | undefined {
+    clearTimeout(learnTimer);
+    if (reviewHold || reviewOff || learning || run || closed || stopping || learnAbort.signal.aborted || !deps.agentTools || deps.parallel?.fenced(id)) return undefined;
+    const rows = store.readLog(id);
+    const last = rows.at(-1)?.seq ?? 0;
+    // Words written while learning is off are not read when it is on again.
+    if (!readSetting(store, 'learn.on')) { learnMark = last; return undefined; }
+    const waiting = collect(rows, learnMark).length;
+    if (freeSignals(rows, learnMark).length || waiting >= (idle ? 1 : LEARN_BATCH)) {
+      // Rows that came while the pass ran get their own timer. None new (also a pass that could not start): no timer, or it would retry forever.
+      return learnNow(learnMark).then(() => { if (!closed && !learnAbort.signal.aborted && collect(store.readLog(id), Math.max(last, learnMark)).length) armLearn(); });
+    }
+    if (waiting) armLearn();
+    return undefined;
+  }
+  function armLearn(): void {
+    clearTimeout(learnTimer);
+    learnTimer = setTimeout(() => {
+      if (busy || reviewing) return;   // the turn's end, or the review's, asks again
+      const pass = learnIfDue(true);
+      if (pass) inSlot(pass);
+    }, deps.learnIdleMs ?? LEARN_IDLE_MS);
+    learnTimer.unref();
   }
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */
@@ -2425,7 +2656,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    * reins_skill: one save into `<home>/skills` (`skill-save.ts`), then one `note` row. The row carries what the app needs to show and undo it:
    * `skill`, `action`, `file` (the one changed; SKILL.md for create), `dir` (the skill folder), and for a patch or an overwritten file `backup` (a copy of the old bytes in `<home>/skill-undo`). No `backup` on a created skill or file: undo removes it.
    */
-  function callSkill(args: unknown, by?: 'review'): string {
+  function callSkill(args: unknown, by?: 'review' | 'learn', lesson?: Lesson): string {
     const a = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
     const taken = [...deps.agentTools!.workflows(cwd), ...deps.agentTools!.templates()].map((p) => p.id);
     const name = typeof a.name === 'string' ? a.name : '';
@@ -2434,6 +2665,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const target = folder && (a.action === 'patch' || a.action === 'file') ? path.join(folder, ...file.split('/')) : undefined;
     let before: Buffer | undefined;
     try { before = target && fs.lstatSync(target).isFile() ? fs.readFileSync(target) : undefined; } catch { /* a new file */ }
+    // W40 (spec 2.3 step 5): the review does not make a second skill for a job a home skill covers.
+    if (by === 'review' && (a.action === 'create' || a.action === 'playbook')) {
+      const like = nearSkill(name, typeof a.description === 'string' ? a.description : '', homeSkillItems());
+      if (like !== undefined) return `A skill like this exists: ${like}. Patch it instead.`;
+    }
     const r = saveSkill(args, { home: dir, skills: deps.agentTools!.skills?.(cwd) ?? [], playbookNames: taken, has: (s) => !!deps.redactor?.has(s) });
     if ('refused' in r) return r.refused;
     const row: Record<string, unknown> = { text: `Saved the skill ${r.name} (${r.action}).`, skill: r.name, action: r.action, file, dir: path.join(dir, 'skills', r.name), ...(by ? { by } : {}) };   // `by: 'review'`: the chat shows it inside the review's line
@@ -2446,14 +2682,34 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         row.backup = backup;
       } catch { /* the save is done; the row then has no undo */ }
     }
-    log('note', row);
+    const learn = newId();
+    const what = r.action === 'create' || r.action === 'playbook' ? newSkill(r.action === 'create' ? 'skill' : 'playbook', r.name) : skillFix(r.name, file);
+    log('note', { ...row, ...(lesson ? { text: learnedWords(what, learn) } : {}), learn });
+    // No hash, or an old file with no copy of it: nothing safe to undo (undo would remove the file).
+    const undo = typeof row.sha === 'string' && (!before || row.backup) ? { skill: r.name, action: r.action, file, sha: row.sha, ...(row.backup ? { backup: row.backup as string } : {}) } satisfies SkillRow : null;
+    learnLine({ id: learn, kind: 'skill', by: by ?? 'agent', what, undo, ...(lesson ? { why: lesson.why } : {}) });
+    lesson?.saved();
     return r.saved;
   }
+
+  /** One line of `<home>/learned.jsonl` for the row just logged (W40). The save is done already, so a failed write is not the tool's failure. */
+  function learnLine(line: Omit<LearnLine, 'v' | 'at' | 'chat'>): void {
+    try {
+      appendLine(dir, { v: 1, at: Date.now(), ...line, what: redactText(line.what), chat: { session: id, seq: store.readLog(id).at(-1)!.seq } });
+    } catch { /* the change then has no line and no Undo */ }
+  }
   /** A backend tool of `hostConfig`: through the memory backend's own client; a Stop aborts the wait like any memory wait. */
-  async function callBackend(name: string, args: unknown): Promise<string> {
+  async function callBackend(name: string, args: unknown, by: 'agent' | 'review' = 'agent'): Promise<string> {
     const ac = new AbortController();
     memTurns.add(ac);
-    try { return await deps.memory!.callTool(cwd, name, args, ac.signal); } finally { memTurns.delete(ac); }
+    let answer: string;
+    try { answer = await deps.memory!.callTool(cwd, name, args, ac.signal); } finally { memTurns.delete(ac); }
+    const made = deps.memory!.storedId?.(answer);
+    if (made) {
+      const title = (args as { title?: unknown } | null)?.title;
+      learnLine({ id: newId(), kind: 'note', by, what: `a note in this project's memory${typeof title === 'string' && title ? `: "${redactText(title).slice(0, 200)}"` : ''} (${made})`, undo: null });
+    }
+    return answer;
   }
 
   /** An MCP tool of `hostConfig`: through the pool's client. A Stop aborts the wait and the client tells the server to cancel; the process stays up for the other chats. A failure throws, and the engine reports it as the result. */
@@ -2461,13 +2717,26 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     stoppable(async (signal) => ({ ...(await deps.mcp!.call(cwd, name, args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, signal)), show: true as const }));
 
   /** The memory tool: the whole input is checked in code (a field next to `ops` is a refusal too), then one batch, then one memory row of what changed. */
-  async function callMemory(args: unknown): Promise<string> {
+  async function callMemory(args: unknown, lesson?: Lesson): Promise<string> {
     const files = deps.memoryFiles;
     if (!files) return 'There is no tool reins_memory.';
     const a = args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
     const r = Object.keys(a).some((k) => k !== 'ops') ? { refused: WORDS.shape } : await files.apply(cwd, a.ops).catch((e: unknown) => ({ refused: WORDS.write('the memory files', redactText(msg(e))) }));
     if ('refused' in r) return r.refused;
-    if (r.changes.length) log('memory', { op: 'file', by: 'agent', changes: r.changes.map((c) => ({ ...c, ...(c.text !== undefined ? { text: redactText(c.text) } : {}), ...(c.old !== undefined ? { old: redactText(c.old) } : {}) })) }, runId);
+    if (!r.changes.length) return r.answer;
+    const safe = r.changes.map((c) => ({ ...c, ...(c.text !== undefined ? { text: redactText(c.text) } : {}), ...(c.old !== undefined ? { old: redactText(c.old) } : {}) }));
+    // One memory row per batch, so it carries the first line's id; each change has its own line.
+    const ids = safe.map(() => newId());
+    const by = lesson ? 'learn' : 'agent';
+    log('memory', { op: 'file', by, changes: safe, learn: ids[0] }, runId);
+    safe.forEach((c, i) => {
+      const what = c.op === 'add' ? ruleAdded(c.target, c.text!) : c.op === 'replace' ? ruleChanged(c.target, c.old!, c.text!) : `a removed rule in ${c.target === 'user' ? 'About you' : 'This project'}: "${c.old}"`;
+      // A change that holds a key is not kept in the log, so it cannot be put back from there.
+      const clean = c.text === r.changes[i]!.text && c.old === r.changes[i]!.old;
+      if (lesson) log('note', { text: learnedWords(what, ids[i]!), learn: ids[i] });   // before the line: the line's seq is the chat row with Undo
+      learnLine({ id: ids[i]!, kind: 'memory', by, what, undo: clean ? c : null, ...(c.target === 'project' ? { cwd } : {}), ...(lesson ? { why: lesson.why } : {}) });
+    });
+    lesson?.saved();
     return r.answer;
   }
 
@@ -2643,14 +2912,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return rid !== undefined && phase !== undefined && !ENDED_PHASES.has(phase) ? rid : undefined;
   }
 
-  function card(text: string, kind: 'steer' | 'now' | 'stop'): Ack {
+  function card(text: string, kind: 'steer' | 'now' | 'stop', command?: string, by?: 'tool'): Ack {
     if (closingP) return closingAck();
     const attached = kind === 'stop' ? attachedRun() : undefined;
     if (attached) deps.agentTools!.stopRun(attached);
     if (!busy) {
       const gone = kind !== 'stop' ? providerGone() : undefined;
       if (gone) return gone;
-      if (kind !== 'stop') return startPlain(text, true);
+      if (kind !== 'stop') return startPlain(text, true, undefined, [], command);
       const sq = [...pending].find(([, p]) => p.q.kind === 'switch' || p.q.kind === 'gate');
       if (!sq) return attached ? OK : conflict('Nothing is running, so there is nothing to stop.');
       settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card
@@ -2660,12 +2929,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const oldest = [...pending.values()][0];
     if (kind === 'stop' && oldest) {
       const k = oldest.q.kind;
-      if (k === 'tool' || k === 'judge') route(text, 'stop');
+      if (k === 'tool' || k === 'judge') route(text, 'stop', [], command, by);
       else if (k === 'trust' && run) void run.stop();
       settle(oldest.q.id, 'stop');
       return OK;
     }
-    route(text, kind);
+    route(text, kind, [], command, by);
     return OK;
   }
 
@@ -2744,8 +3013,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     bgHooks.abort();
     runClosers();
     stopBg();
+    learnAbort.abort();
+    clearTimeout(learnTimer);
     await reviewStop?.();
     await reviewing;
+    await learning?.catch(() => {});
     closeQuestions('the session was closed', 'switch');
     if (!busy) closeQuestions('the session was closed'); // an idle session's open gate must not outlive Clean
     if (busy) {
@@ -2781,8 +3053,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     bgHooks.abort();
     runClosers();
     stopBg();
+    learnAbort.abort();
+    clearTimeout(learnTimer);
     await reviewStop?.();
     await reviewing;
+    await learning?.catch(() => {});
     if (busy) {
       stopping = true;
       memAbort();
@@ -2823,5 +3098,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     reviewNow: reviewSoon,
     /** Resolves when the review that runs now has ended. */
     reviewDone: () => reviewing ?? Promise.resolve(),
+    /** W40: one learn pass now; resolves when it has ended. */
+    learnNow,
   };
 }

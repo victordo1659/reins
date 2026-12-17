@@ -198,6 +198,7 @@ describe('the ctx of a tool mod', () => {
   it('stopChat stops the running turn', async () => {
     const { w } = await inTool({ holdForStop: true }, async (ctx) => { ctx.stopChat(); return ''; });
     expect(w.state.interrupted).toBeGreaterThan(0);
+    expect(w.rows().find((r) => r.type === 'card_queued')!.data).toMatchObject({ kind: 'stop', by: 'tool' });
   });
 
   it('lastUserSeq is the newest user message, and skips one Reins wrote', async () => {
