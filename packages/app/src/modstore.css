@@ -1,5 +1,5 @@
 /* The Marketplace and the welcome (W22 design round). The look is docs/plan/w22-marketplace-mockup.html: tabs and search on top, kinds on the left, one compact row per mod, the detail on the right. */
-.marketplace { width: min(960px, 94vw); height: min(640px, 88vh); max-height: none; padding: 0; border: 0; border-radius: var(--r3); background: var(--main); color: var(--t1); box-shadow: var(--pop-shadow); overflow: hidden; }
+.marketplace { width: min(960px, 94vw); height: min(640px, 88vh); max-height: none; padding: 0; border: 0; border-radius: var(--r-panel); background: var(--main); color: var(--t1); box-shadow: var(--pop-shadow); overflow: hidden; }
 .marketplace[open] { display: flex; flex-direction: column; }
 .marketplace::backdrop { background: var(--scrim); }
 .mstore { display: flex; flex-direction: column; min-height: 0; flex: 1; }

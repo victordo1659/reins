@@ -1,20 +1,26 @@
-/* tokens: pending */
 .anchor { position: relative; }
-.pop { position: absolute; z-index: 30; top: calc(100% + 6px); right: 0; width: 230px; max-height: 440px; overflow: auto; padding: 6px; border-radius: var(--r3); background: var(--pop); box-shadow: var(--pop-shadow); }
-.mi { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: var(--r1); background: none; text-align: left; transition: background var(--fast); }
+.pop { position: absolute; z-index: 30; top: calc(100% + 6px); right: 0; width: 230px; max-height: 440px; overflow: auto; padding: 6px; border-radius: var(--r-card); background: var(--pop); box-shadow: var(--pop-shadow); }
+.pop.up { top: auto; bottom: calc(100% + 6px); }
+/* A row is --row tall and grows: a long hint takes its own line under the name. */
+.mi { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; width: 100%; min-height: var(--row); padding: var(--s1) var(--s2); border: 0; border-radius: var(--r-ctl); background: none; font-weight: 400; text-align: left; transition: background var(--fast) var(--ease); }
 .mi:hover:not(:disabled) { background: var(--hover); }
-.mi small { margin-left: auto; color: var(--t2); font-size: 13px; }
+.mi small { margin-left: auto; color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .mi.danger { color: var(--bad); }
-.sepline { height: 1px; background: var(--line); margin: 4px 2px; }
-.toast { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 40; max-width: min(560px, 90vw); padding: 8px 14px; border-radius: var(--r2); background: var(--pop); color: var(--bad); box-shadow: var(--pop-shadow); font-weight: 500; }.center { height: 100%; display: grid; place-content: center; text-align: center; gap: 8px; color: var(--t2); }
+.sepline { height: 1px; background: var(--line); margin: var(--s1) 2px; }
+.toast { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: var(--s2); width: max-content; max-width: min(560px, 90vw); padding: var(--s2) var(--s3); border-radius: var(--r-panel); background: var(--pop); color: var(--bad); box-shadow: var(--pop-shadow); font-weight: 500; }
+.center { height: 100%; display: grid; place-content: center; text-align: center; gap: var(--s2); color: var(--t2); }
 .cbar-back { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding-top: 18vh; background: var(--scrim); }
-.cbar { width: 560px; max-width: 92vw; border-radius: var(--r3); background: var(--pop); box-shadow: var(--pop-shadow), var(--deep); overflow: hidden; }
-.cbar .q { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; border-bottom: 1px solid var(--line); color: var(--t2); }
-.cbar .q input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; font-size: 14px; }
+.cbar { width: 560px; max-width: 92vw; border-radius: var(--r-card); background: var(--pop); box-shadow: var(--pop-shadow), var(--deep); overflow: hidden; }
+.cbar .q { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 var(--s3); border-bottom: 1px solid var(--line); color: var(--t2); }
+.cbar .q input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; font-size: var(--fs-ui); }
 .cbar .q input:focus-visible { outline: none; }
 .cbar ul { list-style: none; margin: 0; padding: 6px; max-height: min(380px, 50vh); overflow-y: auto; }
-.cbar li[role='option'] { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 10px; border-radius: var(--r1); cursor: pointer; }
+.cbar li[role='option'] { display: flex; align-items: center; gap: var(--s3); height: var(--row); padding: 0 10px; border-radius: var(--r-ctl); cursor: pointer; }
 .cbar li[role='option'] span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cbar li[aria-selected='true'] { background: var(--sel); }
-.cbar li small { color: var(--t2); font-size: 13px; }
+.cbar li small { color: var(--t2); font-size: var(--fs-sm); }
 .cbar .none { padding: 10px; color: var(--t2); }
+
+/* Popovers ease in with no scale. These win over the older pair in app.css, which loads first. */
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } }
+.pop, .cbar, [role='menu'], [role='listbox'] { animation: pop-in var(--fast) var(--ease) both; }

@@ -8,9 +8,9 @@ const EVERY_MS = 5000;
 /** The open Start / Wait question of the job queue. */
 export function JobAsk({ ask, onAnswer }: { ask: { id: string; words: string }; onAnswer: (a: 'start' | 'wait') => void }) {
   return (
-    <div className="toast" role="alert">
+    <div className="toast calm" role="alert">
       <span>{showText(ask.words)}</span>
-      <button onClick={() => onAnswer('start')}>Start</button>
+      <button className="primary" onClick={() => onAnswer('start')}>Start</button>
       <button onClick={() => onAnswer('wait')}>Wait</button>
     </div>
   );

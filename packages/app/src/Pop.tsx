@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon, type IconName } from './icons.js';
 
 // One anchored popover with its own opener (an icon button, or a text button when 	ext is given). Outside click closes it; Escape closes it and returns the focus to the opener. `children` gets `close`.
@@ -12,6 +12,16 @@ export function Pop({ icon, label, title, text, role = 'menu', children }: { ico
     const away = (e: Event) => { if (!(e.target instanceof Node && wrap.current?.contains(e.target))) close(); };
     window.addEventListener('pointerdown', away, true);
     return () => window.removeEventListener('pointerdown', away, true);
+  }, [open]);
+  // Opens upward when there is too little room under the opener, inside the nearest box that clips (or the window).
+  useLayoutEffect(() => {
+    const pop = open ? wrap.current?.querySelector<HTMLElement>('.pop') : null;
+    if (!pop) return;
+    let box = wrap.current!.parentElement;
+    while (box && getComputedStyle(box).overflowY === 'visible') box = box.parentElement;
+    const clip = box?.getBoundingClientRect(), at = opener.current!.getBoundingClientRect();
+    const below = Math.min(clip?.bottom ?? innerHeight, innerHeight) - at.bottom, above = at.top - Math.max(clip?.top ?? 0, 0);
+    pop.classList.toggle('up', below < pop.offsetHeight + 6 && above > below);
   }, [open]);
   useEffect(() => { if (open) wrap.current?.querySelector<HTMLElement>('.pop input, .pop button:not(:disabled)')?.focus(); }, [open]);
   const key = (e: KeyboardEvent) => {
