@@ -7,7 +7,7 @@ import { Icon } from './icons.js';
 import type { ParallelView } from './parallel.js';
 import { actionsFor } from './questions.js';
 import { folderName, openQuestions, type State } from './state.js';
-import { costWords, money } from './unknown.js';
+import { brief, costWords } from './unknown.js';
 
 const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };
 const DOT: Record<AgentState, string> = { need: 'waiting', running: 'running', over: '' };
@@ -125,7 +125,7 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
           <div className="need" title="Chats waiting for your answer"><div className="n">{sum.need}</div><div className="l">Needs you</div></div>
           <div className="runn"><div className="n">{sum.running}</div><div className="l">Running</div></div>
           <div><div className="n">{sum.doneToday}</div><div className="l">Done today</div></div>
-          <div><div className="n">{money(sum.spentToday)}</div><div className="l">Spent today</div></div>
+          <div><div className="n">{brief(sum.spentToday)}</div><div className="l">Spent today</div></div>
         </div>
         {groupPanel}
         {shown.length === 0 && <p className="hint">{rows.length ? 'Nothing here.' : 'No agents yet. New chat, or Ctrl+O'}</p>}
