@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Item } from '../src/finder.js';
 import { appendLine } from '../src/learn-log.js';
 import { checkLearnSave, lessonInput, nearSkill, parseActions, parseFlags, passRoom, pickModel, toWriterArgs, type CheckCtx, type LearnAction } from '../src/learn-pass.js';
-import { dayCapLine, DAY_LIMIT, PRICED } from '../src/learn-words.js';
+import { createCatalog } from '../src/catalog.js';
+import { dayCapLine, DAY_LIMIT, NO_CHEAP } from '../src/learn-words.js';
 
 const item = (n: number, owner = 'x') => ({ n, owner, tail: 't' });
 
@@ -143,11 +144,32 @@ describe('nearSkill', () => {
 
 describe('pickModel', () => {
   const role = { provider: 'p', model: 'm' };
-  it('takes small, then the role, then the chat unless it costs', () => {
-    expect(pickModel({ small: 's', roleModel: role, chatPriced: true })).toEqual({ small: 's' });
-    expect(pickModel({ roleModel: role, chatPriced: true })).toEqual({ role });
-    expect(pickModel({ chatPriced: true })).toEqual({ skip: PRICED });
-    expect(pickModel({ chatPriced: false })).toEqual({ chat: true });
+  const m = (id: string, input: number, output: number, more: object = {}) => ({ id, label: id, context: 100_000, price: { input, output }, ...more });
+  const catalog = [
+    m('big', 3, 15), m('no-price', 0, 0, { price: undefined }), m('picture-only', 0, 0.01, { noText: true }), m('short', 0, 0.01, { context: 8000 }),
+    m('text-embedding', 0, 0.01), m('cheap', 0.1, 0.4), m('mid', 1, 5),
+  ];
+  const chat = { input: 3, output: 15 };
+  it('takes the role, then small, then the cheapest usable catalog model, then a free chat model, else skips', () => {
+    expect(pickModel({ roleModel: role, small: 's', catalog, chat })).toEqual({ role });
+    expect(pickModel({ small: 's', catalog, chat })).toEqual({ small: 's' });
+    expect(pickModel({ catalog, chat })).toEqual({ model: 'cheap' });
+    expect(pickModel({ catalog: [], chat: { input: 0, output: 0 } })).toEqual({ chat: true });
+    expect(pickModel({ catalog: [], chat })).toEqual({ skip: NO_CHEAP });
+    expect(pickModel({ catalog: [] })).toEqual({ skip: NO_CHEAP });
+  });
+  it('never takes a model priced over the chat one', () => {
+    expect(pickModel({ catalog: [m('dear', 1, 1)], chat: { input: 0.5, output: 0.5 } })).toEqual({ skip: NO_CHEAP });
+    expect(pickModel({ catalog: [m('dear', 1, 1)], chat: { input: 0, output: 0 } })).toEqual({ chat: true });
+  });
+});
+
+describe('the catalog marks a model that does not answer in text', () => {
+  it('reads modalities.output', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-cat-')), 'c.json');
+    fs.writeFileSync(file, JSON.stringify({ p: { models: { a: { modalities: { output: ['audio'] } }, b: { modalities: { output: ['text'] } } } } }));
+    expect(createCatalog({ file }).models('p').map((x) => x.noText)).toEqual([true, undefined]);
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
   });
 });
 

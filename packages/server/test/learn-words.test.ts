@@ -17,7 +17,7 @@ describe('W40 learn words', () => {
       .toBe('Learned a rule in About you: "x" (the skill pdf is not in your Reins skills, so Reins did not change it). (Undo: /learned 3f9a)');
     expect(W.dayCapLine(5)).toBe('Reins did not save more lessons today: it already made 5. Change the limit on the Memory page, under Learning.');
     expect(W.DAY_LIMIT).toBe("Reins did not look for lessons in this chat: today's limit for learning is reached.");
-    expect(W.PRICED).toBe("Reins did not look for lessons in this chat: it would use this chat's model, which costs more. Give the Judge role a cheap model to turn this on.");
+    expect(W.NO_CHEAP).toBe('Learning is off for this chat: no cheap model found. Pick one under Models > roles (bgreview).');
     expect(W.failed(W.BAD_ANSWER)).toBe('Reins could not look for lessons in this chat: the answer was not in the expected form');
   });
 

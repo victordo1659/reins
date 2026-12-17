@@ -17,7 +17,7 @@ export const learnedElsewhere = (target: Where, text: string, skill: string, cod
   `Learned ${ruleAdded(target, text)} (the skill ${skill} is not in your Reins skills, so Reins did not change it). (Undo: /learned ${code})`;
 export const dayCapLine = (n: number): string => `Reins did not save more lessons today: it already made ${n}. Change the limit on the Memory page, under Learning.`;
 export const DAY_LIMIT = "Reins did not look for lessons in this chat: today's limit for learning is reached.";
-export const PRICED = "Reins did not look for lessons in this chat: it would use this chat's model, which costs more. Give the Judge role a cheap model to turn this on.";
+export const NO_CHEAP = 'Learning is off for this chat: no cheap model found. Pick one under Models > roles (bgreview).';
 export const BAD_ANSWER = 'the answer was not in the expected form';
 export const failed = (reason: string): string => `Reins could not look for lessons in this chat: ${reason}`;
 

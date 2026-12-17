@@ -5,3 +5,8 @@ Extra from the lead (owner question: "what if they are not using claude? we just
 4. The chat's own model only when its known price is 0 (a local model).
 5. Otherwise skip the pass with one note: "Learning is off for this chat: no cheap model found. Pick one under Models > roles (bgreview)." (plain words, no em dash).
 Test each rung with a fake catalog.
+
+Also from wave 2 (committed at 7032b33; read docs/plan/w40-report-T5..T8.md):
+- T5: `callSkill` has no way to pass `why`, and `callMemory` always logs `by: agent`. The learn pass's saves must log `by: 'learn'` with `why: { signal, quote }`; add the smallest parameters for that.
+- Redact the owner rows and tails before building either prompt (T4's builders do not redact).
+- Test 10's model cases follow the order above (role, small, cheapest same-provider catalog model, free chat model, skip with the note), not only `small`/priced.

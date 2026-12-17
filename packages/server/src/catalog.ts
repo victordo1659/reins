@@ -9,6 +9,8 @@ export interface CatalogModel {
   accepts?: Accepts;
   context?: number;
   output?: number;
+  /** The model's answer is not text. */
+  noText?: true;
   price?: { input: number; output: number; cacheRead?: number; cacheWrite?: number; tiers?: Array<{ size: number; input?: number }> };
 }
 export type Catalog = ReturnType<typeof createCatalog>;
@@ -45,6 +47,7 @@ function modelOf(id: string, m: unknown): CatalogModel | undefined {
     id, label: str(m.name) ?? id, released: str(m.release_date),
     toolCall: typeof m.tool_call === 'boolean' ? m.tool_call : undefined,
     accepts: acceptsOf(m),
+    noText: isObject(m.modalities) && Array.isArray(m.modalities.output) && !m.modalities.output.includes('text') ? true as const : undefined,
     context: num(limit.context), output: num(limit.output),
     price: input === undefined || output === undefined ? undefined
       : defined({ input, output, cacheRead: num(cost.cache_read), cacheWrite: num(cost.cache_write), tiers: tiers.length ? tiers : undefined }),

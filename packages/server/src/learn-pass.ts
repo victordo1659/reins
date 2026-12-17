@@ -1,8 +1,9 @@
 // W40 T8 (spec 2.1, 2.3 to 2.6): the pure parts of the learn pass. Parse the two answers, check each action, pick the model, build the lesson input.
+import type { CatalogModel } from './catalog.js';
 import { suggest, type Item } from './finder.js';
 import { dayPasses, daySpend } from './learn-log.js';
 import type { Signal } from './learn-signals.js';
-import { BAD_ANSWER, DAY_LIMIT, dayCapLine, PRICED } from './learn-words.js';
+import { BAD_ANSWER, DAY_LIMIT, dayCapLine, NO_CHEAP } from './learn-words.js';
 import type { LearnItem, LessonPromptInput } from './review.js';
 
 export interface Bad { bad: string }
@@ -173,13 +174,28 @@ export function nearSkill(name: string, description: string, homeSkills: Item[])
   return suggest(`${name} ${description}`, homeSkills, new Set())[0]?.name;
 }
 
-/** `small`, then the role, then the chat's model only when it has no price. */
-export function pickModel<R>(o: { small?: string | undefined; roleModel?: R | undefined; chatPriced: boolean }): { small: string } | { role: R } | { chat: true } | { skip: string } {
-  if (o.small) return { small: o.small };
-  if (o.roleModel !== undefined) return { role: o.roleModel };
-  return o.chatPriced ? { skip: PRICED } : { chat: true };
+export interface Price { input: number; output: number }
+const CONTEXT_MIN = 16_000;
+// ponytail: by name, since some embedding and safety models pass as cheap text models; use a catalog field if it gets one.
+const NOT_A_WRITER = /embed|rerank|moderation|guard/i;
+
+/** The cheapest catalog model that can answer in text, never one priced over the chat's own. */
+function cheapest(catalog: CatalogModel[], chat: Price | undefined): string | undefined {
+  const sum = (p: Price) => p.input + p.output;
+  return catalog
+    .filter((m) => m.price && !m.noText && (m.context ?? 0) >= CONTEXT_MIN && !NOT_A_WRITER.test(m.id) && (!chat || sum(m.price) <= sum(chat)))
+    .sort((a, b) => sum(a.price!) - sum(b.price!))[0]?.id;
 }
 
+/** The owner's `bgreview` role, then `small`, then the provider's cheapest catalog model, then the chat's model only when it is free. */
+export function pickModel<R>(o: { roleModel?: R | undefined; small?: string | undefined; catalog: CatalogModel[]; chat?: Price | undefined }): { role: R } | { small: string } | { model: string } | { chat: true } | { skip: string } {
+  if (o.roleModel !== undefined) return { role: o.roleModel };
+  if (o.small) return { small: o.small };
+  const free = o.chat?.input === 0 && o.chat.output === 0;
+  const model = cheapest(o.catalog, o.chat);
+  if (model !== undefined) return { model };
+  return free ? { chat: true } : { skip: NO_CHEAP };
+}
 /** May a pass start, and the most each of its two calls may spend. */
 export function passRoom(home: string, settings: { dayPasses: number; dayUsd: number }, now = Date.now()): { stop: string } | { maxUsd1: number; maxUsd2: number } {
   const spent = daySpend(home, now);

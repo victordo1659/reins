@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
+import { hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
@@ -708,6 +708,15 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
     const name = named ?? man?.defaultModel;
     return !!man && name !== undefined && !!priceOf(man, name);
+  };
+  // W40: the learn pass picks a cheap model from the same catalog the picker reads; no new fetch.
+  deps.learnPrices = (provider, named) => {
+    const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
+    const view = providers.find((p) => p.id === provider);
+    const list = view ? catalogOf(view) : [];
+    const name = named ?? man?.defaultModel;
+    const chat = name === undefined ? undefined : (man && priceOf(man, name)) || list.find((m) => m.id === name)?.price;
+    return { catalog: list.filter((m) => !hasHiddenChars(m.id)), ...(chat ? { chat: { input: chat.input, output: chat.output } } : {}) };
   };
   // The lane (job notes): built only when asked for and a memory service exists. Each pass is nobody's reply to wait for (`SessionDeps.auto`).
   let lanes: AutoLane[] = [];
