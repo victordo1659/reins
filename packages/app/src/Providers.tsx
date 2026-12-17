@@ -304,7 +304,7 @@ export function Row({ row, used, reload, edit, customize, served, pane, next }: 
       <div className="phead">
         <div className="pname"><b>{row.label}</b> <code>{row.id}</code>{info.untested && <span className="badge">untested</span>}</div>
         <div className="pmeta">
-          {provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}
+          {provider ? [info.host, `${info.models} ${info.models === 1 ? 'model' : 'models'}`, info.replaces, info.newer, info.keyShown === 'not logged in' && /not logged in/i.test(info.status) ? undefined : info.keyShown].filter(Boolean).join(' · ') : otherMeta(row, used)}
         </div>
         <KindDetails row={row} />
         {hints}

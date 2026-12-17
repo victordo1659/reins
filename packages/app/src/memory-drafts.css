@@ -1,35 +1,34 @@
-/* tokens: pending */
 .memd { display: grid; gap: 10px; align-content: start; }
 .memd h3 { margin: 6px 0 0; flex: none; }
-.memd h3:focus-visible, .memd-draft h3:focus-visible, .memd-status:focus-visible { outline: 2px solid var(--t2); outline-offset: 2px; border-radius: 3px; }
-.memd-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line2); border-radius: 6px; }
+.memd h3:focus-visible, .memd-draft h3:focus-visible, .memd-status:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-key); }
+.memd-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line2); border-radius: var(--r-card); }
 .memd-item { display: flex; align-items: baseline; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .memd-item .memp-title { overflow-wrap: anywhere; }
-.memd-when { color: var(--t3); font-size: 13px; white-space: nowrap; }
-.memd-draft { display: grid; gap: 10px; align-content: start; border: 1px solid var(--line2); border-radius: 6px; padding: 10px 14px; background: var(--raised); }
+.memd-when { color: var(--t3); font-size: var(--fs-sm); white-space: nowrap; }
+.memd-draft { display: grid; gap: 10px; align-content: start; border: 1px solid var(--line2); border-radius: var(--r-card); padding: 10px var(--s4); background: var(--raised); }
 .memd-draft h3 { margin: 0; }
-.memd-meta { margin: 0; color: var(--t3); font-size: 13px; }
-.memd-scope { display: flex; align-items: center; gap: 16px; font-size: 13px; color: var(--t2); }
+.memd-meta { margin: 0; color: var(--t3); font-size: var(--fs-sm); }
+.memd-scope { display: flex; align-items: center; gap: 16px; font-size: var(--fs-sm); color: var(--t2); }
 .memd-scope label { display: inline-flex; align-items: center; gap: 4px; }
-.memd-target { margin: 0; display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
+.memd-target { margin: 0; display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-sm); }
 .memd-label { color: var(--t2); flex: none; }
 .memd-path { color: var(--t1); overflow-wrap: anywhere; }
-.memd-path strong { font-weight: 600; }
-.memd-why { font-size: 13px; }
+.memd-path strong { font-weight: 500; }
+.memd-why { font-size: var(--fs-sm); }
 .memd-actions button[aria-disabled="true"], .memd-actions button:disabled { opacity: 0.45; }
 .memd-off { margin: 0; color: var(--need); }
-.memd-sub { margin: 0; color: var(--t2); font-size: 13px; }
+.memd-sub { margin: 0; color: var(--t2); font-size: var(--fs-sm); }
 .memd-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .memd-step { display: flex; align-items: baseline; gap: 10px; }
 .memd-step label { display: inline-flex; align-items: center; gap: 6px; color: var(--t1); }
 .memd-step.sub { color: var(--t2); }
-.memd-ran { color: var(--t3); font-size: 13px; }
-.memd-diff { border: 1px solid var(--line2); border-radius: 6px; background: var(--sunk); padding: 6px 0; max-height: 40vh; overflow: auto; font-family: var(--mono); font-size: 13px; }
+.memd-ran { color: var(--t3); font-size: var(--fs-sm); }
+.memd-diff { border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--sunk); padding: 6px 0; max-height: 40vh; overflow: auto; font-family: var(--mono); font-size: var(--fs-sm); }
 .memd-diff div { white-space: pre; padding: 0 10px; color: var(--t2); }
 .memd-diff div[data-op="+"] { color: var(--run); background: color-mix(in srgb, var(--run) 12%, transparent); }
 .memd-diff div[data-op="-"] { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
-.memd-text { width: 100%; min-height: 220px; font-family: var(--mono); font-size: 13px; box-sizing: border-box; }
-.memd-problems { margin: 0; padding-left: 18px; color: var(--bad); }
+.memd-text { width: 100%; min-height: 220px; font-family: var(--mono); font-size: var(--fs-sm); box-sizing: border-box; }
+.memd-problems { margin: 0; padding-left: var(--s4); color: var(--bad); }
 .memd-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: sticky; bottom: 0; z-index: 1; padding: 8px 0; background: var(--bg); border-top: 1px solid var(--line); }
 .memd-grow { flex: 1; }
 .memd-status { margin: 0; min-height: 1em; color: var(--t1); }
@@ -38,4 +37,4 @@
 .sugg-row > .item { flex: 1 1 auto; width: auto; min-width: 0; }
 .wflist li .sugg-act { display: flex; gap: 4px; flex: none; }
 .wflist li .sugg-act button { width: auto; flex: none; padding: 2px 8px; border-color: var(--line2); }
-.draft-over { position: absolute; inset: 0; z-index: 8; overflow-y: auto; padding: 10px 14px; background: var(--bg); }
+.draft-over { position: absolute; inset: 0; z-index: 8; overflow-y: auto; padding: 10px var(--s4); background: var(--bg); }
