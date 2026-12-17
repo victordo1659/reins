@@ -77,6 +77,7 @@ function setup(o: Opts = {}) {
     },
   };
   const s = openSession(deps, store.createSession({ id: 's1', cwd, engine: 'claude-sub' }), true);
+  s.reviewHold();   // passes run only when a test calls learnNow (T10 starts them at a turn's end)
   const add = (type: string, data: unknown) => store.appendLog('s1', { type, data });
   const say = async (text: string, reply = 'ok') => { chat.push(reply); expect(s.message(text)).toEqual({ ok: true }); await s.idle(); };
   const rows = () => store.readLog('s1');

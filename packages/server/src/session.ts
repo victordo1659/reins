@@ -109,6 +109,8 @@ export interface SessionDeps {
   env?: () => NodeJS.ProcessEnv;
   /** How long /close and a server stop wait for the work after the stop (default: a little over what the run itself gives a command and a copy's op). Tests only. */
   workerWaitMs?: number;
+  /** W40: how long a chat stays quiet before the learn pass reads the rows that wait (default 5 minutes). Tests only. */
+  learnIdleMs?: number;
   /** `() => kindVersions(mods)`, read when each run starts or resumes (a reload changes it). None = the "saved with other blocks" check is off (tests). */
   kinds?: () => Record<string, string>;
   /** Hides secrets in streamed command output and refuses to save a workflow that holds one. None = nothing is hidden (tests). */
@@ -1519,6 +1521,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function plainTurn(text: string, compact = false, media?: Media[]): Promise<boolean> {
     let res: TurnResult;
     turnOk = false;
+    clearTimeout(learnTimer);   // a new message: the idle time starts again at its turn's end
     try {
       res = await (compact ? lent.compact!() : media?.length ? lent.turn(text, media) : lent.turn(text));
     } catch (e) {
@@ -2278,9 +2281,16 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const due = reviewDue();
     if (due) {
       reviewMark = store.readLog(id, reviewMark).at(-1)?.seq ?? reviewMark;
-      reviewing = runReview(due).finally(() => { reviewing = undefined; reviewStop = undefined; });
+      inSlot(runReview(due).then(() => learnIfDue()));   // W40: the learn pass follows the review, in the same slot
+    } else if (!reviewing) {
+      const pass = learnIfDue();
+      if (pass) inSlot(pass);
     }
     return !!reviewing;
+  }
+  /** The one place for background work after a turn: a review, a learn pass, or both in turn. */
+  function inSlot(work: Promise<unknown>): void {
+    reviewing = work.then(() => {}).catch(() => {}).finally(() => { reviewing = undefined; reviewStop = undefined; });
   }
   async function runReview(due: { skill: boolean; memory: boolean }): Promise<void> {
     const from = store.readLog(id).at(-1)?.seq ?? 0;
@@ -2339,10 +2349,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });
   }
 
-  // W40 (spec 2.1, 2.4, 2.5): the learn pass. Two tool-less quiet calls that answer JSON; the code here applies the answer. When it runs is not decided here.
+  // W40 (spec 2.1, 2.4, 2.5): the learn pass. Two tool-less quiet calls that answer JSON; the code here applies the answer. When it runs: `learnIfDue` below.
   interface Lesson { why: NonNullable<LearnLine['why']>; saved: () => void }
   const learnedWords = (what: string, lineId: string): string => learned(redactText(what), codeOf(lineId, [...listChanges(dir).map((c) => c.id), lineId]));
   const LEARN_ROWS = 50;
+  const LEARN_BATCH = 10;
+  const LEARN_IDLE_MS = 5 * 60_000;
+  // The newest row a pass has read. ponytail: memory only, so a restart counts from the reopen.
+  let learnMark = reviewMark;
+  let learnTimer: ReturnType<typeof setTimeout> | undefined;
   let learning: Promise<void> | undefined;
   const learnAbort = new AbortController();
   const noted = new Set<string>();
@@ -2409,10 +2424,17 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const stopped = () => closed || stopping || learnAbort.signal.aborted;
     if (stopped() || deps.parallel?.fenced(id) || !readSetting(store, 'learn.on')) return;
     const rows = redactedRows();
-    const collected = collect(rows, fromSeq);
+    let collected = collect(rows, fromSeq);
     const signals = new Map<number, Signal['signal']>(freeSignals(rows, fromSeq).map((s) => [s.n, s.signal]));
-    // ponytail: more than 50 waiting rows: the rest are left out; the caller's mark decides whether they come back.
-    const unflagged = collected.filter((c) => !signals.has(c.n)).slice(0, LEARN_ROWS);
+    // More than 50 waiting rows: this pass ends at the 50th, and the mark leaves the rest to the next one.
+    let unflagged = collected.filter((c) => !signals.has(c.n));
+    let upTo = rows.at(-1)?.seq ?? 0;
+    if (unflagged.length > LEARN_ROWS) {
+      unflagged = unflagged.slice(0, LEARN_ROWS);
+      upTo = unflagged.at(-1)!.n;
+      collected = collected.filter((c) => c.n <= upTo);
+      for (const n of [...signals.keys()]) if (n > upTo) signals.delete(n);
+    }
     if (!unflagged.length && !signals.size) return;
     const spend = { calls: 0, usd: 0, unknown: false };
     let flagged: Array<LearnItem & { signal?: Signal['signal'] }> = [];
@@ -2422,6 +2444,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if ('stop' in room) { noteOnce(room.stop, today(room.stop)); return; }
       const on = learnModel();
       if ('skip' in on) { noteOnce(on.skip); return; }
+      learnMark = Math.max(learnMark, upTo);   // a pass that could not start leaves the rows for the next chance
       let found: number[] = [];
       if (unflagged.length) {
         const answer = parseFlags(await learnQuiet(classifyPrompt(unflagged), on, room.maxUsd1, spend), unflagged);
@@ -2444,11 +2467,17 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (bad !== undefined && !stopped()) noteOnce(failed(bad), 'failed');
   }
 
+  /** The finder items of the home skills and playbooks: what a new skill is compared with. */
+  function homeSkillItems(): Item[] {
+    const home = new Set(usableSkills(deps.agentTools?.skills?.(cwd) ?? []).filter((s) => s.source === 'home').map((s) => s.name));
+    return items(findCtx()).filter((i) => (i.kind === 'skill' || i.kind === 'playbook') && home.has(i.name));
+  }
+
   /** Step 2: asks for the actions and saves those that pass. The words of a bad answer, else undefined. */
   async function lesson(rows: LogRow[], flagged: Array<LearnItem & { signal?: Signal['signal'] }>, on: Exclude<ReturnType<typeof learnModel>, { skip: string }>, maxUsd: number, spend: { calls: number; usd: number; unknown: boolean }): Promise<string | undefined> {
     const skills = usableSkills(deps.agentTools?.skills?.(cwd) ?? []);
     const home = skills.filter((s) => s.source === 'home');
-    const homeItems = items(findCtx()).filter((i) => (i.kind === 'skill' || i.kind === 'playbook') && home.some((s) => s.name === i.name));
+    const homeItems = homeSkillItems();
     const info = (name: string) => ({ name, description: skills.find((s) => s.name === name)?.description ?? '' });
     const skillBody = (name: string): string | undefined => {
       const s = home.find((x) => x.name === name);
@@ -2492,6 +2521,35 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** Runs a pass over the rows after `fromSeq` now; the one that runs already, when one does. */
   const learnNow = (fromSeq = 0): Promise<void> => (learning ??= runLearn(fromSeq).finally(() => { learning = undefined; }));
+
+  /**
+   * Spec 2.1: a pass is due on a free signal or 10 waiting rows; `idle` (the timer) takes any. With fewer rows the timer starts.
+   * ponytail: rows still waiting when the chat closes or the process ends are never read, so closing is not delayed.
+   */
+  function learnIfDue(idle = false): Promise<void> | undefined {
+    clearTimeout(learnTimer);
+    if (learning || run || closed || stopping || learnAbort.signal.aborted || !deps.agentTools || deps.parallel?.fenced(id)) return undefined;
+    const rows = store.readLog(id);
+    const last = rows.at(-1)?.seq ?? 0;
+    // Words written while learning is off are not read when it is on again.
+    if (!readSetting(store, 'learn.on')) { learnMark = last; return undefined; }
+    const waiting = collect(rows, learnMark).length;
+    if (freeSignals(rows, learnMark).length || waiting >= (idle ? 1 : LEARN_BATCH)) {
+      // Rows that came while the pass ran get their own timer. None new (also a pass that could not start): no timer, or it would retry forever.
+      return learnNow(learnMark).then(() => { if (!closed && !learnAbort.signal.aborted && collect(store.readLog(id), Math.max(last, learnMark)).length) armLearn(); });
+    }
+    if (waiting) armLearn();
+    return undefined;
+  }
+  function armLearn(): void {
+    clearTimeout(learnTimer);
+    learnTimer = setTimeout(() => {
+      if (busy || reviewing) return;   // the turn's end, or the review's, asks again
+      const pass = learnIfDue(true);
+      if (pass) inSlot(pass);
+    }, deps.learnIdleMs ?? LEARN_IDLE_MS);
+    learnTimer.unref();
+  }
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */
   const redactSkill = (t: string, max?: number) => { const r = redactText(t); return max === undefined ? r : r.slice(0, max); };
@@ -2597,6 +2655,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const target = folder && (a.action === 'patch' || a.action === 'file') ? path.join(folder, ...file.split('/')) : undefined;
     let before: Buffer | undefined;
     try { before = target && fs.lstatSync(target).isFile() ? fs.readFileSync(target) : undefined; } catch { /* a new file */ }
+    // W40 (spec 2.3 step 5): the review does not make a second skill for a job a home skill covers.
+    if (by === 'review' && (a.action === 'create' || a.action === 'playbook')) {
+      const like = nearSkill(name, typeof a.description === 'string' ? a.description : '', homeSkillItems());
+      if (like !== undefined) return `A skill like this exists: ${like}. Patch it instead.`;
+    }
     const r = saveSkill(args, { home: dir, skills: deps.agentTools!.skills?.(cwd) ?? [], playbookNames: taken, has: (s) => !!deps.redactor?.has(s) });
     if ('refused' in r) return r.refused;
     const row: Record<string, unknown> = { text: `Saved the skill ${r.name} (${r.action}).`, skill: r.name, action: r.action, file, dir: path.join(dir, 'skills', r.name), ...(by ? { by } : {}) };   // `by: 'review'`: the chat shows it inside the review's line
@@ -2941,6 +3004,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     runClosers();
     stopBg();
     learnAbort.abort();
+    clearTimeout(learnTimer);
     await reviewStop?.();
     await reviewing;
     await learning?.catch(() => {});
@@ -2980,6 +3044,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     runClosers();
     stopBg();
     learnAbort.abort();
+    clearTimeout(learnTimer);
     await reviewStop?.();
     await reviewing;
     await learning?.catch(() => {});
