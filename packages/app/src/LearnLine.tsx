@@ -17,7 +17,7 @@ export function LearnLine({ row, sess }: { row: LogRow; sess: Sess }) {
     try { await post(`/api/learned/${d.learn}/undo`); setDone(true); } catch (e) { setWords(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   return (
-    <div className="row skline">
+    <div className="row skline learnline">
       <div className="muted">{d.text.replace(/\s*\(Undo: \/learned [0-9a-f]+\)$/, '')}{undone ? ' (undone)' : ''}</div>
       {!undone && <span className="sk-btns"><button type="button" onClick={() => void undo()} disabled={busy}>Undo</button></span>}
       {words && <div className="bad" role="alert">{words}</div>}
