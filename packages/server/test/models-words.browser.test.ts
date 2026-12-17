@@ -86,7 +86,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click();
     const board = page.getByRole('main', { name: 'Agents' });
     await board.waitFor();
-    await expect.poll(async () => (await board.locator('.agsum').innerText()).replace(/\s+/g, ' ')).toMatch(/\$0\.0200 Spent today$/);
+    await expect.poll(async () => (await board.locator('.agsum').innerText()).replace(/\s+/g, ' ')).toMatch(/\$0\.020 Spent today$/);
     await shot('03-board-money');
 
     // 4. a new chat in the same folder, from the Chats list, keeps Haiku and Low; the page and the server agree

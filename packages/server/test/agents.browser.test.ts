@@ -158,7 +158,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     const rows = board.locator('.ag');
     await expect.poll(() => rows.count(), { timeout: W }).toBe(6);   // 3 sessions, 1 subagent, 2 tasks
     const sum = await board.locator('.agsum').innerText();
-    expect(sum.replace(/\s+/g, ' ')).toMatch(/^1 Needs you 1 Running 0 Done today \$0\.3100 Spent today$/);
+    expect(sum.replace(/\s+/g, ' ')).toMatch(/^1 Needs you 1 Running 0 Done today \$0\.310 Spent today$/);
 
     // 2. the rows: the question is the line, the subagent nests, the group title stands over the tasks
     const asking = rows.filter({ has: page.getByRole('button', { name: 'Uploads over 5 GB fail' }) });
