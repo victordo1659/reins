@@ -1,7 +1,6 @@
-/* tokens: pending */
-.mem-row { color: var(--mem); }
-.mem-list { margin: 4px 0 0; padding-left: 18px; }
-.mem-kind { opacity: 0.7; }
+.mem-row { color: var(--t2); }
+.mem-list { margin: 4px 0 0; padding-left: var(--s4); }
+.mem-kind { color: var(--t3); }
 .mem-fb { margin-left: 8px; }
 .mem-fb button { margin-left: 4px; }
 .mem-fb .hint { margin-left: 8px; }

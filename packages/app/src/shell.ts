@@ -1,6 +1,6 @@
 import type { LogRow } from '@reins/server/store.js';
 import { duration } from './elapsed.js';
-import { costWords, money, UNKNOWN_TITLE } from './unknown.js';
+import { brief, briefWords, UNKNOWN_TITLE } from './unknown.js';
 import type { Sess } from './state.js';
 
 export const STATUS_WORD: Record<string, string> = { idle: 'Idle', running: 'Running', waiting: 'Waiting for you', closed: 'Closed' };
@@ -29,12 +29,12 @@ export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> 
   const t = extra.totals;
   const busy = sess?.status === 'running' || sess?.status === 'waiting';
   // a reply's cost is added when it ends, so while one is open the figure says so
-  const cost = !sess ? '' : busy && !sess.costUnknown ? (sess.cost === 0 ? 'Cost shows after this reply' : `${money(sess.cost)} + this reply`) : costWords(sess.cost, sess.costUnknown);
+  const cost = !sess ? '' : busy && !sess.costUnknown ? (sess.cost === 0 ? 'Cost shows after this reply' : `${brief(sess.cost)} + this reply`) : briefWords(sess.cost, sess.costUnknown);
   // no session (the Agents view): the board's totals, so the bar never looks broken
   const left: StatusItem[] = !sess && t ? [
     { key: 'totals', text: t.need ? `${t.need} need you` : 'Nothing needs you' },
     { key: 'totals', text: t.running ? `${t.running} running` : 'None running' },
-    { key: 'totals', text: `${money(t.spentToday)} today` },
+    { key: 'totals', text: `${brief(t.spentToday)} today` },
   ] : sess ? [
     { key: 'status', text: STATUS_WORD[sess.status] ?? sess.status, status: sess.status },
     ...(extra.context ? [{ key: 'context' as const, text: extra.context.text, ...(extra.context.title ? { title: extra.context.title } : {}) }] : []),
