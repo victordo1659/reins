@@ -21,6 +21,6 @@
 .cbar li small { color: var(--t2); font-size: var(--fs-sm); }
 .cbar .none { padding: 10px; color: var(--t2); }
 
-/* Popovers ease in with no scale. These win over the older pair in app.css, which loads first. */
+/* Popovers ease in with no scale. */
 @keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } }
 .pop, .cbar, [role='menu'], [role='listbox'] { animation: pop-in var(--fast) var(--ease) both; }

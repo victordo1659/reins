@@ -186,7 +186,7 @@ input.sx-pill:focus, input.sx-code:focus { box-shadow: 0 0 0 2px var(--focus); }
 .sx-livebadge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 /* the log under the block: a sibling, so the block's box is not touched */
 .sx-livelog { position: relative; overflow: hidden; margin: -4px 6px 2px; width: calc(var(--sw) - 12px); padding: 10px 12px 8px; border-radius: 0 0 var(--r-ctl) var(--r-ctl); cursor: default;
-  background: var(--logbg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--run) 25%, transparent); font: var(--fs-meta)/1.65 var(--mono); color: var(--t2); }
+  background: var(--sunk); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--run) 25%, transparent); font: var(--fs-meta)/1.65 var(--mono); color: var(--t2); }
 .sx-cbody .sx-livelog { width: auto; }
 .sx-livelog .ln { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sx-livelog .ln.old { color: var(--t3); }

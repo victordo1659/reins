@@ -104,7 +104,8 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
     // the built-in Claude provider has no login in this home: its row says so and offers Log in (no env, no saved login)
     const built = rowOf('claude-sub');
     await built.waitFor();
-    await built.locator('.pmeta').getByText('not logged in', { exact: false }).waitFor();
+    await built.locator('.pstatus').getByText('not logged in', { exact: false }).waitFor();
+    expect(await built.getByText('not logged in', { exact: false }).count()).toBe(1);   // once: the status says it, the meta line does not repeat it
     await built.getByRole('button', { name: 'Log in', exact: true }).waitFor();
     expect(await built.locator('.badge').count()).toBe(0);
 
