@@ -60,6 +60,10 @@ default:
 test-linux:
   extends: .linux
   image: node:22.23.4-bookworm
+  # Runs only when started by hand and never blocks: the gate is the full local run on Windows (the owner's platform); this job runs on the owner's laptop (WSL).
+  rules:
+    - when: manual
+      allow_failure: true
   script:
     - export RUNNER_TEMP="$(mktemp -d)"
     - npm ci
