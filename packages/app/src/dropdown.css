@@ -1,3 +1,4 @@
+/* tokens: pending */
 /* The one dropdown (Dropdown.tsx): a raised button with a chevron, a popover with a check on the chosen entry. Look: docs/plan/w22-marketplace-mockup.html */
 .dd { position: relative; display: inline-block; max-width: 100%; vertical-align: middle; }
 .dd-btn { all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 8px; align-items: center; justify-content: space-between; width: 100%; min-height: 30px; padding: 0 10px; border-radius: var(--r2); border: .5px solid var(--line2); background: var(--raised); color: var(--t1); font: inherit; }

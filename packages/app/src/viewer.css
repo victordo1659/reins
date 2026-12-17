@@ -1,3 +1,4 @@
+/* tokens: pending */
 .cv-viewer { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .cv-text { margin: 0; overflow: auto; font-family: var(--mono, monospace); font-size: 13px; line-height: 1.5; background: var(--sunk); border: 1px solid var(--line2); border-radius: 6px; padding: 6px 0; }
 .cv-row { display: flex; align-items: baseline; min-height: 18px; }

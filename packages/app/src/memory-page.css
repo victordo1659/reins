@@ -1,3 +1,4 @@
+/* tokens: pending */
 .memp { padding: 16px 20px; gap: 10px; overflow-y: auto; align-items: stretch; justify-content: flex-start; }
 .memp h2 { margin: 0; font-size: 15px; color: var(--t1); }
 .memp h3 { margin: 0; font-size: 14px; color: var(--t1); flex: 1; }
@@ -23,7 +24,7 @@
 .memp-where { color: var(--t3); font-size: 13px; }
 .memp-detail { border: 1px solid var(--line2); border-radius: 6px; padding: 10px 14px; display: grid; gap: 8px; background: var(--raised); }
 .memp-meta { margin: 0; color: var(--t3); font-size: 13px; }
-.memp-text { margin: 0; white-space: pre-wrap; color: var(--t1p); }
+.memp-text { margin: 0; white-space: pre-wrap; color: var(--t1); }
 .memp-confirm { display: flex; align-items: center; gap: 8px; color: var(--need); }
 .memp-confirm p { margin: 0; flex: 1; }
 .memp-edit { display: grid; gap: 8px; }

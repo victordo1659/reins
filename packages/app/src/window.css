@@ -1,3 +1,4 @@
+/* tokens: pending */
 /* The node's live window (NodeWindow.tsx), inside the Inspector. Tokens only; the agent's dot takes its colour from its row. */
 .cv-window { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line2); }
 .cv-window .cw-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }

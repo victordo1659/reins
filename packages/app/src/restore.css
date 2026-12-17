@@ -1,3 +1,4 @@
+/* tokens: pending */
 /* The job card (rows/point.tsx) and the restore preview (RestorePreview.tsx). Colours are tokens only (app.css). */
 .pt, .rp { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line2); background: var(--side); border-radius: 7px; padding: 8px 12px; color: var(--t1); }
 .pt-head { color: var(--t2); font-size: 13.5px; }

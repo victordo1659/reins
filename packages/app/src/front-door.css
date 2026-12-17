@@ -1,3 +1,4 @@
+/* tokens: pending */
 /* The front door (FrontDoor.tsx). Colours are tokens only (app.css). */
 .fdoor { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; color: var(--t1); overflow-y: auto; }
 .fdoor p, .fdoor h2 { margin: 0; text-align: center; }

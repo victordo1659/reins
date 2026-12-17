@@ -1,3 +1,4 @@
+/* tokens: pending */
 .sx-card { display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: 5px; background: var(--raised); border: 1px solid var(--line); font-size: 13px; white-space: nowrap; }
 .sx-card:hover { border-color: var(--c); }
 .sx-card i { width: 14px; height: 14px; border-radius: 4px; display: grid; place-items: center; background: var(--c); color: var(--on-c); flex: none; }

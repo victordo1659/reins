@@ -1,3 +1,4 @@
+/* tokens: pending */
 /* Time chips (W2b): the small clock on a node. Colours from tokens only. */
 .cv-time { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-time[data-open] { color: var(--run); }

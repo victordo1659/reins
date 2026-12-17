@@ -1,3 +1,4 @@
+/* tokens: pending */
 /* A node of the canvas (NodeFace.tsx). Colours are tokens only (app.css); the keyframes and --spin are app.css's. */
 .cv-node { position: absolute; width: 252px; --sw: 252px; }
 .cv-face { position: relative; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 252px; height: 80px; padding: 0 14px; border-radius: 12px; cursor: default;
