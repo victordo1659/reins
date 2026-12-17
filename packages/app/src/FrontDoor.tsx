@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { HEAD, REIN } from './Horse.js';
 import { LogIn } from './LogIn.js';
 import { folderName } from './state.js';
 import './front-door.css';
@@ -56,7 +57,11 @@ export function FrontDoor({ recent, defaultProvider, providers, line, onOpen, on
   };
   return (
     <main className="chat fdoor" aria-label="Front door">
-      <p className="fd-lead">Let the AI code without fear.</p>
+      <svg className="logo" viewBox="0 0 1024 1024" aria-hidden="true">
+        <path className="head" fillRule="evenodd" d={HEAD} />
+        <path className="rein" fillRule="evenodd" d={REIN} />
+      </svg>
+      <p className="fd-lead">Let the AI code without fear</p>
       <ul className="fd-proofs">
         <li>Before each job, Reins saves your project folder. Put it back with one click, even after commands.</li>
         <li>You see the cost as it goes. Give a run a dollar limit and it pauses when the limit is reached.</li>
