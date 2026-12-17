@@ -178,7 +178,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     observer.observe(content);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [stick, tab]);
+  }, [stick, tab, sess.rows.length]);   // the content node may not exist until the rows arrive (a reload), so look again when they do
 
   if (changes != null && tab === 'chat') return <ChangesView sess={sess} jobs={jobs} pick={changes} onPick={(c) => onChanges?.(c)} onBack={() => onChanges?.(null)} />;
   return (
