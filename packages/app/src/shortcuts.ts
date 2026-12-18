@@ -6,6 +6,7 @@ export interface Shortcut { id: string; ctrl?: true; alt?: true; shift?: true; k
 export const SHORTCUTS: ReadonlyArray<Shortcut> = [
   { id: 'new-other', ctrl: true, key: 'o', words: 'New chat in another folder' },
   { id: 'bar', ctrl: true, key: 'k', words: 'Command bar' },
+  { id: 'side', ctrl: true, key: 'b', words: 'Hide or show the side panel' },
 ];
 
 type Keys = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;

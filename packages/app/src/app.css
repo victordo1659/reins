@@ -124,6 +124,8 @@ ul.waiting { border-radius: var(--r-ctl); padding: 2px; }
   .shell { grid-template-columns: var(--w-bar) 200px minmax(0, 1fr); }
 }
 .shell.lone { grid-template-columns: var(--w-bar) minmax(0, 1fr); }
+[data-side='hidden'] .shell { grid-template-columns: var(--w-bar) minmax(0, 1fr); }
+[data-side='hidden'] .shell > .rail { display: none; }
 .search { display: flex; align-items: center; gap: var(--s2); width: 100%; height: var(--ctl); flex: none; margin-bottom: var(--s2); padding: 0 10px; font-weight: 400; border: 0; border-radius: var(--r-ctl); background: var(--hover); color: var(--t2); text-align: left; }
 .search span { flex: 1; }
 .search kbd { margin: 0; }

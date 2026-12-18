@@ -57,8 +57,12 @@
 .diags button { background: none; border: 0; padding: 1px 0; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
 .turn { white-space: pre-wrap; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 8px; color: var(--t2); }
 
-.canvaswrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 420px; border-top: 1px solid var(--line); overflow: hidden; }
+.canvaswrap { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 420px; border-top: 1px solid var(--line); overflow: hidden; }
 .canvaswrap:focus { outline: none; }
+.canvaswrap > .ptoggle { position: absolute; top: var(--s2); right: var(--s2); z-index: 2; width: var(--ctl-sm); height: var(--ctl-sm); }
+.canvaswrap > .bpanel ~ .ptoggle { right: calc(var(--w-insp) + var(--s2)); }
+[data-inspector='hidden'] .canvaswrap > .bpanel { display: none; }
+[data-inspector='hidden'] .canvaswrap > .ptoggle { right: var(--s2); }
 .bpanel { width: var(--w-insp); box-sizing: border-box; overflow-y: auto; background: var(--main); box-shadow: inset 1px 0 0 var(--line); padding: 16px; display: grid; gap: 8px; align-content: start; font-size: var(--fs-sm); animation: slide var(--slow) var(--ease) both; }
 @keyframes slide { from { opacity: 0; transform: translateX(10px); } }
 .bpanel h3 { margin: 0; font-size: var(--fs-read); line-height: var(--lh-read); font-weight: 500; }
@@ -224,6 +228,8 @@ input.sx-pill::placeholder, input.sx-code::placeholder { color: var(--t3); }
 @container (max-width: 700px) {
   .canvaswrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(340px, 1fr) 220px; min-height: 564px; }
   .bpanel { width: auto; max-height: none; border-left: 0; border-top: 1px solid var(--line2); }
+  .canvaswrap > .bpanel ~ .ptoggle { right: var(--s2); }
+  [data-inspector='hidden'] .canvaswrap { grid-template-rows: minmax(340px, 1fr); min-height: 340px; }
 }
 .sx-loose { position: absolute; width: max-content; display: flex; flex-direction: column; align-items: flex-start; outline: 2px dashed var(--t3); outline-offset: 4px; border-radius: var(--r-ctl); cursor: grab; }
 .sx-loose.sx-sel { outline: 2px solid var(--t1); }
