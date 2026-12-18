@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import type { Job, Run } from '@reins/server/mods/scheduler/jobs.js';
 import { ApiError, del, get, post, put } from './api.js';
 import { useRowMenu, type MenuItem } from './ContextMenu.js';
@@ -62,14 +62,11 @@ export async function updateJob(id: string, body: FormBody): Promise<string | un
   try { await put(`/api/cron/${encodeURIComponent(id)}`, body); return undefined; } catch (e) { return say(e); }
 }
 
-/** How a row opens its menu: the page owns the menu, the row says which job and how to press one of its own buttons. */
-const JobMenu = createContext<(e: MouseEvent<HTMLElement>, j: CronJob, press: (button: string) => void) => void>(() => undefined);
 
-function JobRow({ j, onOpen, onAct, onEdit, onRemove }: { j: CronJob; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {
-  const open = useContext(JobMenu);
+function JobRow({ j, onOpen, onAct, onEdit, onRemove, onMenu }: { j: CronJob; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {
   const state = j.ended ? 'ended' : j.paused ? 'paused' : undefined;
   return (
-    <li className="schp-job" onContextMenu={(e) => { const row = e.currentTarget; open(e, j, (name) => [...row.querySelectorAll<HTMLButtonElement>('.schp-btns button')].find((b) => b.textContent === name)?.click()); }}>
+    <li className="schp-job" onContextMenu={onMenu}>
       <div className="schp-main">
         <b>{j.name}</b>
         <span className="schp-when">{scheduleWords(j.schedule)}</span>
@@ -175,9 +172,9 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
   const menu = useRowMenu();
   const edit = (j: CronJob) => { setError(''); setEditing(j); folder(j.cwd); };
   // Right-click, Shift+F10 or the menu key on a job. It does what the row's buttons do (so the two never differ); the Remove button stays for the mouse.
-  const items = (j: CronJob, press: (button: string) => void): MenuItem[] => [
-    { label: 'Run now', go: () => press('Run now') },
-    ...(j.ended ? [] : [{ label: j.paused ? 'Resume' : 'Pause', go: () => press(j.paused ? 'Resume' : 'Pause') }]),
+  const items = (j: CronJob): MenuItem[] => [
+    { label: 'Run now', go: () => void run(act(j.id, 'run')) },
+    ...(j.ended ? [] : [{ label: j.paused ? 'Resume' : 'Pause', go: () => void run(act(j.id, j.paused ? 'resume' : 'pause')) }]),
     { label: 'Edit', go: () => edit(j) },
     '-',
     { label: 'Delete…', danger: true, confirm: { words: `Delete the job "${j.name}"? Its past chats stay.`, yes: 'Delete', go: () => void run(remove(j.id)) } },
@@ -190,9 +187,9 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
       {menu.node}
       {note && <p className="schp-error" role="alert">{note}</p>}
       {list.jobs.length === 0 ? <p className="hint">No scheduled jobs yet.</p> : (
-        <JobMenu.Provider value={(e, j, press) => menu.open(e, items(j, press))}><ul className="schp-jobs">
-          {list.jobs.map((j) => <JobRow key={j.id} j={j} onOpen={onOpen} onAct={(w) => void run(act(j.id, w))} onEdit={() => edit(j)} onRemove={() => { if (confirm(`Remove ${j.name}? Its past chats stay.`)) void run(remove(j.id)); }} />)}
-        </ul></JobMenu.Provider>
+        <ul className="schp-jobs">
+          {list.jobs.map((j) => <JobRow key={j.id} j={j} onOpen={onOpen} onAct={(w) => void run(act(j.id, w))} onEdit={() => edit(j)} onRemove={() => { if (confirm(`Remove ${j.name}? Its past chats stay.`)) void run(remove(j.id)); }} onMenu={(e) => menu.open(e, items(j))} />)}
+        </ul>
       )}
       <h3>{editing ? `Edit ${editing.name}` : 'New job'}</h3>
       <ScheduleForm key={editing?.id ?? 'new'} job={editing} folders={folders} providers={providers} deliveries={deliveries} workflows={workflows} error={error} deliveryError={deliveryError} onFolder={folder}

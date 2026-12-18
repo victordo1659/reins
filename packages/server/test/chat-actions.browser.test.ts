@@ -118,4 +118,16 @@ describe.skipIf(skip)('chat actions', () => {
     await page.waitForTimeout(500);
     expect(await page.locator('.statusbar [data-status="running"]').count()).toBe(1);
   }, T);
+
+  it('Esc while typing in a box inside the log (an answer, a test command) leaves the turn going', async () => {
+    const { page } = await open([{ text: 'LATE', hangMs: HOLD }]);
+    await send(page, 'go');
+    await page.locator('.statusbar [data-status="running"]').waitFor();
+    // stands in for a question card's reason box: any text box drawn inside the log
+    await page.evaluate(`{ const i = document.createElement('input'); i.setAttribute('aria-label', 'Answer'); document.querySelector('.sx-feed').append(i); }`);
+    await page.getByRole('textbox', { name: 'Answer' }).focus();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    expect(await page.locator('.statusbar [data-status="running"]').count()).toBe(1);
+  }, T);
 });

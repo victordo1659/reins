@@ -20,7 +20,7 @@ export interface AppCtx {
   compressWords: string | undefined; sections: Array<{ id: string; label: string }>;
   /** `newChat` asks for a folder (Ctrl+O); `newHere` uses the open chat's folder (Ctrl+T). */
   newChat: () => void; newHere: () => void; open: (id: string) => void; runPlaybook: (path: string) => void; flip: () => void; goSide: (s: Side) => void; openMods: () => void; openSettings: (id: string) => void;
-  halt: () => void; rename: () => void; archive: () => void; exportChat: () => void; compress: () => void;
+  stop: () => void; rename: () => void; archive: () => void; exportChat: () => void; compress: () => void;
   togglePanel: () => void; closeTab: () => void; stepTab: (by: 1 | -1) => void; openShortcuts: () => void;
 }
 
@@ -30,10 +30,10 @@ export function appCommands(c: AppCtx): Cmd[] {
   const cur = c.sess;
   const cmds: Cmd[] = [];
   // The one place a line is made. ponytail: the no-kind-branch guard lists the older lines below by their exact text, so those stay as they were.
-  const add = (id: string, group: string, label: string, hint: string | undefined, go: () => void) => { const run = go; cmds.push({ id, group, label, hint, run }); };
+  const add = (id: string, group: string, label: string, hint: string | undefined, go: () => void) => cmds.push({ id, group, label, hint, run: go });
   add('new', 'Actions', 'New chat', key('new'), c.newHere);
   add('new-other', 'Actions', 'New chat in another folder', key('new-other'), c.newChat);
-  if (cur && (cur.status === 'running' || cur.status === 'waiting')) add('halt', 'Actions', 'Stop', 'Esc', c.halt);
+  if (cur && (cur.status === 'running' || cur.status === 'waiting')) add('stop', 'Actions', 'Stop', 'Esc', c.stop);
   if (cur) {
     add('rename', 'Actions', 'Rename', undefined, c.rename);
     if (!cur.archived) add('archive', 'Actions', 'Archive', undefined, c.archive);

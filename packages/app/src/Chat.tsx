@@ -154,6 +154,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
       if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
       const t = e.target as Element | null;
       if (!(t === document.body || t?.id === 'chat-input' || t?.closest?.('.sx-feed'))) return;
+      if (t !== document.body && t?.id !== 'chat-input' && t?.closest?.('input, textarea, select, [contenteditable]')) return;   // typing an answer in the log
       if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], dialog[open], .composer .dd-menu')) return;
       void stopSession(sess, onError);
     };

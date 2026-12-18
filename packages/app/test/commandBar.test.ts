@@ -11,7 +11,7 @@ describe('appCommands', () => {
   const no = () => {};
   const ctx = (over: Partial<AppCtx> = {}): AppCtx => ({
     sessions: [sess], sess, playbooks: [{ path: 'a.reins.md', name: 'bug-fix' }], theme: 'dark', settings: false, side: 'sessions' as Side, desktop: true, panelOpen: true, tabs: ['s1', 's2'], compressWords: undefined, sections: ['providers', 'roles', 'safety', 'memory', 'mods'].map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) })),
-    openMods: no, newChat: no, newHere: no, open: no, runPlaybook: no, flip: no, goSide: no, halt: no, rename: no, archive: no, exportChat: no, compress: no, togglePanel: no, closeTab: no, stepTab: no, openShortcuts: no, openSettings: no, ...over,
+    openMods: no, newChat: no, newHere: no, open: no, runPlaybook: no, flip: no, goSide: no, stop: no, rename: no, archive: no, exportChat: no, compress: no, togglePanel: no, closeTab: no, stepTab: no, openShortcuts: no, openSettings: no, ...over,
   });
   const ids = (c: AppCtx) => appCommands(c).map((x) => x.id);
   it('an idle chat: the actions, the chat, the playbook, the theme', () => {
@@ -44,14 +44,14 @@ describe('appCommands', () => {
   });
   it('a busy chat offers Stop with Esc, and Compress says why it cannot', () => {
     const busy = ctx({ sess: { ...sess, status: 'running' }, compressWords: 'Compress when the session is idle.' });
-    expect(ids(busy)).toContain('halt');
-    expect(appCommands(busy).find((c) => c.id === 'halt')).toMatchObject({ group: 'Actions', label: 'Stop', hint: 'Esc' });
+    expect(ids(busy)).toContain('stop');
+    expect(appCommands(busy).find((c) => c.id === 'stop')).toMatchObject({ group: 'Actions', label: 'Stop', hint: 'Esc' });
     expect(appCommands(busy).find((c) => c.id === 'compress')!.hint).toBe('Compress when the session is idle.');
-    expect(ids(ctx())).not.toContain('halt');
+    expect(ids(ctx())).not.toContain('stop');
   });
   it('no chat: no chat actions, no tabs, no Close tab; the rest stays', () => {
     const none = ids(ctx({ sess: undefined, sessions: [], tabs: [] }));
-    for (const gone of ['halt', 'rename', 'archive', 'export', 'compress', 'tab-close', 'tab-next', 'tab-prev']) expect(none).not.toContain(gone);
+    for (const gone of ['stop', 'rename', 'archive', 'export', 'compress', 'tab-close', 'tab-next', 'tab-prev']) expect(none).not.toContain(gone);
     for (const kept of ['new', 'new-other', 'panel', 'help', 'set:roles', 'v:memory']) expect(none).toContain(kept);
   });
   it('an archived chat has no Archive; Next and Previous need two tabs', () => {

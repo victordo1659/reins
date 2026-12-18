@@ -470,7 +470,7 @@ export function App() {
   const sess = selected ? st.sessions[selected] : undefined;
   // The open chats' folders: the Memory page picks among them, and Settings shows the preferences of one. The selected chat's first.
   const openSessions = Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd })).sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
-  const front = door || (!Object.values(st.sessions).some((s) => s.status !== 'closed') && (side === 'agents' || side === 'sessions'));
+  const front = door || (!sess && !Object.values(st.sessions).some((s) => s.status !== 'closed') && (side === 'agents' || side === 'sessions'));
   const board = side === 'agents' ? agentRows(st, parallel, Object.fromEntries(Object.values(st.sessions).filter((s) => folderBranch[s.cwd]).map((s) => [s.id, folderBranch[s.cwd]!]))) : [];
   // The front door is the whole screen while the Agents list would be all zeros: no agents, no parallel runs, no chats.
   const lone = front && !settings && side === 'agents' && board.length === 0 && parallel.length === 0;
@@ -499,7 +499,7 @@ export function App() {
     compressWords: sess ? compressBlock({ busy: compressBusy(sess.status, openQuestions(sess).map((r) => (r.data as { kind?: string }).kind)), replied: hasReplied(sess.rows) }) : undefined,
     sections: SECTIONS.map(({ id, label }) => ({ id, label })),
     newChat: () => void newSession(), newHere, open: select, runPlaybook: (p) => { post(`/api/sessions/${sess?.id}/run`, { path: p }).catch((e) => flash(e.message)); }, flip, goSide, openMods: openMarketplace, openSettings,
-    halt: () => { if (sess) void stopSession(sess, flash); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archive(sess.id); },
+    stop: () => { if (sess) void stopSession(sess, flash); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archive(sess.id); },
     exportChat: () => { if (sess) downloadChat(sess.id, sessionTitle(sess)).catch((e) => flash(`Could not export the chat: ${(e as Error).message}`)); },
     compress: () => { if (sess) post(`/api/sessions/${sess.id}/compress`).catch((e) => flash(e.message)); },
     togglePanel, closeTab: () => { if (selected) closeTab(selected); }, stepTab: (by) => go(next(tabsRef.current, selected, by)), openShortcuts: () => setKeys(true),
