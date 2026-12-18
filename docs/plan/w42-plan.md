@@ -9,31 +9,33 @@ Inputs:
 
 Base: main after feat/w41-look is merged. Line numbers below are at feat/w41-look 7a51090, re-checked for v2. A builder checks each one before editing, because the merge may move them.
 
-v2 applies the review. "Changes from v1" at the end lists what moved.
+v2 applied the review. v3 applies the owner's answers to the six choices. "Changes from v1" and "Changes in v3" at the end list what moved.
 
-## The owner's choices, made here (change them before wave 0 if you disagree)
+## The owner's choices (answered; v3)
 1. **Ctrl+T** opens a new chat in the open chat's folder, with no folder window. With no chat open it asks for the folder. **Ctrl+O** stays "new chat in another folder".
-2. **Plain browser keys.** The browser keeps Ctrl+T, Ctrl+Tab and Ctrl+1..9 for itself, so there the same actions are:
-   - Alt+T (new chat);
-   - Alt+] and Alt+[ (next and previous tab);
-   - Alt+1..9 (a given tab).
-   Both forms are bound everywhere. The hints show the Ctrl form in the desktop app (`isDesktop`, `notify.ts`) and the Alt form in a browser.
-3. **One word per thing**:
+   - **Plain browser keys.** The browser keeps Ctrl+T, Ctrl+Tab and Ctrl+1..9 for itself, so there the same actions are:
+     - Alt+T (new chat);
+     - Alt+] and Alt+[ (next and previous tab);
+     - Alt+1..9 (a given tab).
+   - Both forms are bound everywhere. The hints show the Ctrl form in the desktop app (`isDesktop`, `notify.ts`) and the Alt form in a browser.
+2. **One word per thing**:
    - **chat** (never "session");
-   - **Marketplace** for the place, **add-on** for one thing in it (never "mod" on screen);
+   - **Mods** for the place: the rail button, the dialog title and the Settings section. "Marketplace" never shows on screen.
+   - **a mod** for one thing in it (never "add-on");
    - **reply** and **message** as today.
-   Settings > Mods becomes Settings > Marketplace.
-4. **Close is Archive.**
+   - Code names (`openMarketplace`, `MarketplaceDialog`, the `open: 'marketplace'` command id) stay: they are not on screen.
+3. **Close is Archive.**
    - "Close" in the title bar's More becomes **Archive**. It stops the chat's engine as today and hides the chat under an "Archived (n)" fold in Chats.
    - A new message, or **Unarchive**, brings it back.
    - **Delete** is permanent: it asks first, inside the menu.
-5. **Marketplace groups**:
-   - AI models;
-   - Tools and connections;
-   - Skills;
-   - Playbook templates.
-   Everything else (blocks, conditions, cards, checks, protocols, goal words, and so on) is a **Built-in part**, shown only with the switch "Show built-in parts".
-6. **Delete a playbook** asks first and removes the file. It does not go to a trash. The confirm says the file name and that it cannot be undone.
+4. **Delete a playbook** asks first and removes the file.
+   - The confirm names the playbook and says it cannot be undone.
+   - There is no trash.
+5. **Five groups on the Mods page, nothing hidden.**
+   - Every kind is in one of five groups: **Models**, **Tools**, **Skills**, **Playbooks**, **Reins itself** (T8 has the table).
+   - There is no "built-in parts" switch: every mod stays addable and editable like any other.
+   - Really merging the internal kinds is the next milestone, W43 "Fewer kinds" (roadmap).
+6. **Edit replaces unsent text** in the box without asking.
 
 ## Rules for every builder
 These are W41's rules (`w41-plan.md`, "Rules for every builder"), with these changes.
@@ -95,7 +97,7 @@ Parallel tasks share no file, tests included. A merge conflict means a task touc
 ```
 Wave 0: T0  seams (shortcuts table, app events and toast tones, command list out of App.tsx), token test gaps, the W42 harness
 Wave 1: T1 Roles | T2 send indicator | T3 archive and delete chat (server, title bar, Archived fold) | T4 panels collapse
-Wave 2: T5 chat actions (Copy, Retry, Edit, Resend, Esc) | T6 composer (unsent text, uploads) | T7 open-chat tabs and keys | T8 Marketplace groups
+Wave 2: T5 chat actions (Copy, Retry, Edit, Resend, Esc) | T6 composer (unsent text, uploads) | T7 open-chat tabs and keys | T8 Mods page in five groups
 Wave 3: T9  right-click menus: the menu, chats, tabs, the page
 Wave 4: T10 menus and Delete for playbooks, Schedule, Agents | T11 full command bar, shortcut list, errors shown
 Wave 5: T12 plain-words sweep and Saved everywhere
@@ -117,7 +119,7 @@ Who owns which file. No file, test files included, has two owners in one wave.
 | 3 | T9 | `ContextMenu.tsx`, `CanvasView.tsx` (its one call, `:472`), `playbook.css` (the `.sx-menu` rules, `:141-146`), `main.tsx`, `Rail.tsx`, `ChatTabs.tsx`, new `server/test/menus.browser.test.ts` |
 | 4 | T10 | `TextTab.tsx` (the playbook list, `:411-439`), `SchedulePage.tsx`, `AgentBoard.tsx`, `server/src/server.ts`, `server/src/workflow-files.ts`, `app/src/api.ts`, `app/test/schedule-page.test.ts`, new `server/test/playbook-delete.test.ts`, new `server/test/list-menus.browser.test.ts` |
 | 4 | T11 | `App.tsx`, `commandBar.ts`, `CommandBox.tsx`, `shortcuts.ts`, new `Shortcuts.tsx`, `JobPrompt.tsx`, `commandBar.test.ts`, `palette.browser.test.ts`, new `server/test/command-bar.browser.test.ts` |
-| 5 | T12 | the files in its list below, `TitleBar.tsx`, `plainWords.test.ts`, `plain-words.browser.test.ts`, `settings.browser.test.ts`, and each test that reads a changed word |
+| 5 | T12 | the files in its list below (app, two server strings), `TitleBar.tsx`, `plainWords.test.ts`, `plain-words.browser.test.ts`, `settings.browser.test.ts`, and each test that reads a changed word |
 
 One owner per wave also holds for these files, which several tasks touch:
 - `App.tsx`: T0, T3, T7, T11;
@@ -192,7 +194,7 @@ This is a pure move plus a few seams, so later tasks need not share `App.tsx`. N
 | `menu-chat` | right-click chat A's row in Chats |
 | `tabs` | chats A, B and C opened in that order |
 | `side-hidden` | chat A, then the side panel hidden (before T4: the same as `chat`) |
-| `marketplace-groups` | the Marketplace dialog, Browse |
+| `mods-groups` | the Mods dialog, Browse |
 | `archived` | chat B closed (`POST /close`), Chats shown |
 | `settings-roles` | Settings, Roles |
 
@@ -309,7 +311,7 @@ The playbook delete moved to T10.
   - 409 `This chat is part of a parallel run. Use Forget run on the Agents board.` when `listParallel()` names it;
   - else close the engine, and delete in one transaction the rows that belong to the chat: `sessions` and `session_log`, plus any other table whose rows are the chat's own. List them in the report.
   - `drafts.session_id` (`store.ts:267`) is set to null, not deleted, so a folder's pending suggested drafts stay.
-  - Then 200 `{ ok: true }`, and the session leaves `sessions` (the map). Scheduled runs that named it keep the id; W43 shows "chat deleted".
+  - Then 200 `{ ok: true }`, and the session leaves `sessions` (the map). Scheduled runs that named it keep the id; W44 shows "chat deleted".
 - `chat-archive.test.ts` (red first):
   - close sets `archived` in `/api/state`, unarchive clears it, and a message clears it;
   - delete is refused while running, refused for a parallel task, and removes the rows (a fresh `listSessions()` and `readLog` are empty);
@@ -374,7 +376,7 @@ Do:
     - `[data-inspector='hidden'] .canvaswrap > .bpanel { display: none }`, so the grid's `auto` column (`:60`) shrinks to 0;
     - in the stacked layout (`:225`), `[data-inspector='hidden'] .canvaswrap` drops the 220 px row.
 - Both states survive a reload.
-- `ponytail:` collapse only; drag widths come with W44's layout.
+- `ponytail:` collapse only; drag widths come with W45's layout.
 
 Tests (red first):
 - `panels.test.ts`: set, read back, the attribute, and the attribute applied at import from a stored value.
@@ -525,7 +527,7 @@ Do:
   - arrow keys move between tabs, as a tablist does.
   - Colours are the pairs T0 checked (`--t1` and `--t2` on `--bg`).
   - A tab is a place to switch to, not a document: the `Chat` below stays one, keyed by the selected id as today. Its unsent text survives through T6.
-- **Keys** (`SHORTCUTS` rows, with the hints of choice 2; the Alt forms match on `e.code`):
+- **Keys** (`SHORTCUTS` rows, with the hints of choice 1; the Alt forms match on `e.code`):
 
   | id | Desktop | Browser | What |
   | --- | --- | --- | --- |
@@ -543,7 +545,7 @@ Do:
     ```
     win.webContents.on('before-input-event', (e, i) => { if (i.type === 'keyDown' && (i.control || i.meta) && !i.alt && !i.shift && i.key.toLowerCase() === 'w') e.preventDefault(); });
     ```
-    Ctrl+W then does nothing. Binding it to close a tab is W48's app menu.
+    Ctrl+W then does nothing. Binding it to close a tab is W49's app menu.
   - Prove the keys in the smoke run (`main.mjs:107-130`):
     - after the UI renders, `win.webContents.sendInputEvent` Ctrl+K (keyDown, keyUp);
     - check `document.querySelector('[role="dialog"][aria-label="Command bar"]')`;
@@ -578,44 +580,55 @@ Shots: `tabs`, `chat`.
 
 ---
 
-## T8. The Marketplace in a few groups. About 2.5 h, $4 to $6. Wave 2.
+## T8. The Mods page in five groups. About 2.5 h, $4 to $6. Wave 2.
 Files:
-- `server/src/mods/kinds.ts`, `server/src/mods/types.ts` (`ModKind`), `server/src/mods/actions.ts`;
-- `app/src/store.ts`, `ModStore.tsx`, `modstore.css`;
-- tests: `app/test/store.test.ts`, new `server/test/kind-groups.test.ts`, and the Marketplace lines of `settings.browser.test.ts` (`:278-350`), `firstrun.browser.test.ts` (`:201-296`), `p29c.browser.test.ts` (`:70-108`), `mcp.browser.test.ts` (`:59-108`) and `skill-ui.browser.test.ts`.
+- server: `server/src/mods/kinds.ts`, `server/src/mods/types.ts` (`ModKind`, `:567`), `server/src/mods/actions.ts`;
+- app: `app/src/store.ts`, `ModStore.tsx`, `modstore.css`;
+- tests: `app/test/store.test.ts`, new `server/test/kind-groups.test.ts`, and the Mods-page lines of `settings.browser.test.ts` (`:278-350`), `firstrun.browser.test.ts` (`:201-296`), `p29c.browser.test.ts` (`:70-108`), `mcp.browser.test.ts` (`:59-108`) and `skill-ui.browser.test.ts`.
 
-Do:
-- `ModKind` gets `group?: 'models' | 'tools' | 'skills' | 'templates'`. A kind with no group is a built-in part.
-- Set it in each `registerKind` (`kinds.ts`). Read each kind's `label` there and check this table against it:
+Do (choice 5: five groups, nothing hidden):
+- `ModKind` gets a **required** `group: 'models' | 'tools' | 'skills' | 'playbooks' | 'reins'`. It is required so that `tsc` refuses a new kind that picks none.
+- Set it in each `registerKind` (`kinds.ts`). The table below covers the 25 kinds registered there at 7a51090 and the `skill` row `listMods` adds (`actions.ts:589`), checked against the kinds in `packages/server/src/mods/*/mod.json`.
 
-  | Group | Kinds |
+  | Group (label) | Kinds |
   | --- | --- |
-  | `models` | `provider` |
-  | `tools` | `mcp-server`, `tool`, `search`, `media`, `channel`, `delivery`, `hook`, `memory` |
-  | `skills` | the `skill` row `listMods` adds (`actions.ts:589`) |
-  | `templates` | `template` |
-  | no group | `protocol`, `condition`, `card`, `runner`, `check`, `block`, `scheduler`, `agent-style`, `guidance`, `command`, `skill-source`, `mcp-source`, `vibe`, `goal`, `roles` |
+  | `models` (Models) | `provider`, `protocol` |
+  | `tools` (Tools) | `tool`, `mcp-source`, `search`, `media`, `channel`, `delivery`, `command`, and **`mcp-server`** and **`hook`** |
+  | `skills` (Skills) | `skill-source`, `guidance`, `agent-style`, `vibe`, and the **`skill`** row |
+  | `playbooks` (Playbooks) | `template`, `block`, `condition`, `check`, `card`, `goal` |
+  | `reins` (Reins itself) | `memory`, `scheduler`, `roles`, `runner` |
 
-  A kind not in this table (added since) gets no group. Say so in the report.
-- `listMods` sends `group` on each kind.
+  - The owner named all but three kinds. **`mcp-server`** goes to Tools, beside `mcp-source`. **`hook`** goes to Tools: a command run on an event, like a tool. The **`skill`** row goes to Skills.
+  - A kind added after 7a51090 must be placed by the builder and named in the report.
+- `listMods` sends `group` on each kind (`actions.ts:589`, the `kinds` list).
 - **`store.ts`**:
-  - `GROUPS = [{ id: 'models', label: 'AI models' }, { id: 'tools', label: 'Tools and connections' }, { id: 'skills', label: 'Skills' }, { id: 'templates', label: 'Playbook templates' }]`, with `{ id: 'parts', label: 'Built-in parts' }` last;
+  - `GROUPS = [{ id: 'models', label: 'Models' }, { id: 'tools', label: 'Tools' }, { id: 'skills', label: 'Skills' }, { id: 'playbooks', label: 'Playbooks' }, { id: 'reins', label: 'Reins itself' }]`, in that order;
   - the group labels are the app's words; the server says only which group a kind is in;
-  - `kindNav` (`:67`) and `grouped` (`:73`) work by group, with a count per group. They take `parts: boolean`; without it, cards of kinds with no group are left out.
-  - The kind label stays on each card's detail (`Detail`'s `kindLabel`) and as a small `--t3` word on the row when the parts are shown.
+  - `kindNav` (`:67`) becomes the group list, with a count per group, and leaves out a group with no mod in the current tab;
+  - `grouped` (`:73`) returns, for the picked group, its kinds' sections in the server's kind order, each headed by the kind's label (`.mlist .sec`, as today).
 - **`ModStore.tsx`**:
-  - a switch `<label><input type="checkbox" role="switch"> Show built-in parts</label>` at the foot of the left column, kept in localStorage `reins-parts`;
-  - search still finds a built-in part when the switch is off, and shows it under `Built-in parts` with a line `Shown because it matches your search.`;
+  - the left column lists the five groups; the page opens on the first group that has mods, as it opens on the first kind today;
+  - search looks across all groups, as now;
+  - every row keeps the actions it has today: `Add` on Browse; in the detail pane `Remove`, and the provider pane's `Customize`, `Edit`, `Export`, `Re-install` and `Trust` where they show now (`ModStore.tsx:58,99-100`). Nothing is hidden or made read-only, and no action is added;
+  - `Add MCP server` (`:173`) shows in the Tools group;
   - the Welcome (providers only) is unchanged.
+- There is no switch, no `reins-parts` key, and no "built-in" wording.
 - No kind id is named in the app.
 
 Tests (red first):
-- `kind-groups.test.ts`: `GET /api/mods` `kinds` carry `group` as in the table. No kind has a group outside the four.
-- `store.test.ts`: parts off leaves out no-group cards, parts on adds `Built-in parts` last, counts per group, and a search hit on a part.
-- In the five owned browser tests, move each left-column kind label (`Providers`, `Blocks`, `Conditions`, ... in the Marketplace's nav) to its group label, or turn the switch on first, keeping what it checks.
+- `kind-groups.test.ts`:
+  - `GET /api/mods` `kinds` carry `group` as in the table;
+  - every kind has one of the five groups.
+- `store.test.ts`:
+  - the five groups in order, with counts;
+  - a group with no mods in the tab is left out;
+  - a group's kind sections come in the server's kind order;
+  - a search hit shows across groups.
+- In the five owned browser tests, a click on a left-column kind label becomes a click on its group, keeping what it checks. For example:
+  - `mcp.browser.test.ts:98`: `button /^MCP servers/` -> `button /^Tools/`, then the `MCP servers` section;
+  - `p29c.browser.test.ts:71`: Protocols -> `Models`, then the `Protocols` section.
 
-Shots: `marketplace`, `marketplace-groups`, `settings-mods`.
-
+Shots: `marketplace`, `mods-groups`, `settings-mods`.
 ---
 
 ## T9. Right-click menus: the menu, chats, tabs, the page. About 3 h, $5 to $7. Wave 3.
@@ -676,7 +689,7 @@ Files:
   - the same path checks as `readWorkflow` (`:71`), so it stays inside the folder or the user's playbooks;
   - 404 when the file is gone;
   - 409 for a skill's playbook.
-  - `ponytail:` no trash (choice 6); the confirm says it cannot be undone.
+  - No trash (choice 4); the confirm names the playbook and says it cannot be undone.
 - The route `DELETE /api/sessions/:id/workflow?path=` goes in `server.ts`, next to the GET and PUT `workflow` routes (`:1908-1918`).
 - `api.ts`: `deletePlaybook(id, path)`.
 - `playbook-delete.test.ts` (red first):
@@ -689,7 +702,7 @@ Use T9's `ContextMenu`, with the same confirm pattern. Every removable item and 
 
 | List | Items |
 | --- | --- |
-| Playbooks (`TextTab.tsx:428-434`) | `Open`; `Run` (when the chat is idle); `-`; `Delete…`: `Delete <file>? The file is removed from the folder. This cannot be undone.` -> `deletePlaybook`. After it, the list reloads, and an open editor on that file goes back to the list. A skill's playbook has no Delete. |
+| Playbooks (`TextTab.tsx:428-434`) | `Open`; `Run` (when the chat is idle); `-`; `Delete…`: `Delete the playbook "<name>"? Its file <file> is removed from the folder. This cannot be undone.` -> `deletePlaybook`. After it, the list reloads, and an open editor on that file goes back to the list. A skill's playbook has no Delete. |
 | Schedule jobs | `Run now`; `Pause` or `Resume`; `Edit`; `-`; `Delete…` (the existing `remove`, `SchedulePage.tsx:52`) |
 | Agents board rows | `Open chat`; `Stop` (when busy); `Archive`; `Delete…` (as T9) |
 | Agents board parallel runs | `Forget run…` (`POST /api/parallel/:id/forget`, which exists) |
@@ -698,7 +711,7 @@ Also in `SchedulePage.tsx`:
 - the row's `Remove` button (`:80`) stays, so a mouse-only user sees it;
 - audit 15: `:163`'s `.catch(() => {})` shows `Could not read the delivery list: <message>` under the field.
 
-Already covered elsewhere, so not here: add-ons (Remove in the Marketplace), providers (More > Remove), suggested drafts (`Discard`), learned rules (`Undo`), skill saves (`Undo`). Memory notes have no remove route today (W46, with the memory settings).
+Already covered elsewhere, so not here: mods (Remove on the Mods page), providers (More > Remove), suggested drafts (`Discard`), learned rules (`Undo`), skill saves (`Undo`). Memory notes have no remove route today (W47, with the memory settings).
 
 Tests (red first), `list-menus.browser.test.ts`:
 - right-click a playbook > `Delete…` > `Delete`: it leaves the list, and the file is gone on disk;
@@ -720,7 +733,7 @@ Do (audit 6):
   | Group | Commands |
   | --- | --- |
   | Actions | `New chat` (Ctrl+T); `New chat in another folder` (Ctrl+O); `Stop` (busy; Esc); `Rename`; `Archive`; `Export`; `Compress context` (disabled words as the title bar's) |
-  | Views | `Chats`, `Playbooks`, `Agents`, `Memory`, `Schedule`, `Marketplace` |
+  | Views | `Chats`, `Playbooks`, `Agents`, `Memory`, `Schedule`, `Mods` |
   | Settings | one line per section: `Settings: Providers`, `Settings: Roles`, ... from `SECTIONS` |
   | Panels | `Hide side panel` / `Show side panel` (Ctrl+B) |
   | Tabs | `Close tab`, `Next tab`, `Previous tab` |
@@ -751,9 +764,20 @@ Shots: `palette` (the command bar open; add the action).
 ---
 
 ## T12. Plain words and Saved everywhere. About 3 h, $5 to $8. Wave 5.
-Files: each file in the table, plus `settings/index.ts`, `settings/mods.tsx`, `settings/providers.tsx`, `LearnedList.tsx`, `ModStore.tsx` (strings only), `Activity.tsx` (strings only), `Chat.tsx`, `TitleBar.tsx`, `CommandBox.tsx` (if a word is left), `packages/app/test/plainWords.test.ts`, `packages/server/test/plain-words.browser.test.ts`, `settings.browser.test.ts`, and each test that reads a changed word.
+Files:
+- app: each file in the table, plus `settings/mods.tsx`, `settings/providers.tsx`, `LearnedList.tsx`, `ModStore.tsx` (strings only), `Activity.tsx` (strings only), `Chat.tsx`, `TitleBar.tsx`, `CommandBox.tsx` (if a word is left);
+- server strings: `packages/server/src/mcp/pool.ts:238`, `packages/server/src/mods/commands-core/mod.json:22`;
+- tests: `packages/app/test/plainWords.test.ts`, `packages/server/test/plain-words.browser.test.ts`, and each test that reads a changed word. Found at 7a51090:
+  - `firstrun.browser.test.ts:279-280`;
+  - `mcp.browser.test.ts:59`;
+  - `palette.browser.test.ts:97,99`;
+  - `app/test/w5Settings.test.ts:84`;
+  - `app/test/palette.test.ts:8`;
+  - `server/test/palette.test.ts:11`;
+  - `server/test/discord-interactions.test.ts:33`;
+  - `server/test/mcp-pool.test.ts:149`.
 
-**Words** (audit 21 and choice 3):
+**Words** (audit 21 and choice 2):
 
 | Where | Now | Becomes |
 | --- | --- | --- |
@@ -767,13 +791,16 @@ Files: each file in the table, plus `settings/index.ts`, `settings/mods.tsx`, `s
 | `RestoreSettings.tsx:17` | `Most files in a folder` | `Most files kept per folder` (check the setting's meaning first) |
 | `TitleBar.tsx`, `MemoryPage.tsx:326`, `ParallelStart.tsx:170`, `Rail.tsx:18` and every other on-screen "session" | session | chat |
 | `Chat.tsx:194` and `TitleBar.tsx` props | the `Close this session?` confirm and the `onClose` prop T3 left unused | both removed: Archive is undoable and posts from the title bar (T3) |
-| `Activity.tsx:28` | `Marketplace: add and remove mods` | `Marketplace: add and remove add-ons` |
-| `settings/index.ts:21`, `settings/mods.tsx:18` | `Mods` | `Marketplace` (section id `mods` stays: the address `set=mods` keeps working) |
-| on-screen "mod" or "mods" elsewhere | mod | add-on |
+| `Activity.tsx:28` | `aria-label="Marketplace"`, title `Marketplace: add and remove mods` (its visible word is already `Mods`) | `aria-label="Mods"`, title `Mods: add, change and remove mods`. The name now matches the visible word. |
+| `ModStore.tsx:221` | dialog title `'Marketplace'` | `'Mods'` |
+| `settings/mods.tsx:18` | `The Marketplace: every part Reins runs on, ...` | `Every part Reins runs on, and any you added. ...` The section stays `Mods`. |
+| `mcp/pool.ts:238` | `Add it in the Marketplace.` | `Add it in Mods.` |
+| `commands-core/mod.json:22` | `"line": "Open the Marketplace"` | `"line": "Open Mods"`. The `open: 'marketplace'` id stays. |
+| on-screen "Marketplace", "add-on" or "add-ons" elsewhere | Marketplace, add-on | Mods, mod |
 
 T12 greps for the rest:
 ```
-git grep -n -i -E "['\">][^'\"<]*\b(sessions?|mods?)\b" -- packages/app/src
+git grep -n -i -E "['\">][^'\"<]*\b(sessions?|marketplace|add-ons?)\b" -- packages/app/src packages/server/src
 ```
 Change only text a user reads (JSX text, `title`, `aria-label`, `placeholder`, toast words). Route paths, ids and code stay.
 
@@ -786,10 +813,11 @@ Change only text a user reads (JSX text, `title`, `aria-label`, `placeholder`, t
   - string literals and template parts that are a JSX child (`{'...'}`, `` {`...`} ``);
   - the values (string literal or template) of the `title`, `aria-label`, `placeholder` and `label` attributes;
   - the first argument of `say(...)`.
-- None may hold `\bsessions?\b`, `\bmods?\b`, `\bengine\b` or `\bfence\b`. ("Card" is not checked: whether it means a steer note cannot be told by a machine.)
+- None may hold `\bsessions?\b`, `\bmarketplace\b`, `\badd-ons?\b`, `\bengine\b` or `\bfence\b`, case-insensitive. ("Mod" is the chosen word, so it is allowed. "Card" is not checked: whether it means a steer note cannot be told by a machine.)
 - The test keeps an exact-text allow list, each with a reason. Expect at most 5 entries, for example a provider's own product name.
 
-Test edits: `settings.browser.test.ts:26` `SECTION_LABELS` `'Mods'` -> `'Marketplace'` (the same section), and every test reading a changed string, each as `old -> new`.
+Test edits: each test reading a changed string, each as `old -> new`. For example `dialog { name: 'Marketplace' }` -> `{ name: 'Mods' }`, the same dialog. `settings.browser.test.ts:26` `SECTION_LABELS` keeps `'Mods'`.
+- A page-wide `getByRole('button', { name: 'Mods' })` may now match both the rail button and the Settings section button. `firstrun.browser.test.ts:279` is scoped to `views` already. Scope any other such query, keeping its check.
 
 Shots: all screens, both themes, into `E:/bench/w42-shots/T12/after/`. The lead compares them with T0's `before`.
 
@@ -803,20 +831,23 @@ Shots: all screens, both themes, into `E:/bench/w42-shots/T12/after/`. The lead 
   - Unverified: React's microtask flush order. The capture design does not depend on it.
 - **Delete is permanent.**
   - Chats: refused while busy or in a parallel run. The confirm names the chat. Suggested drafts keep their folder; their chat link is cleared.
-  - Playbooks: no trash, by choice 6. The review recommends a trash (playbook files are often untracked by git): a rename into `.reins/trash/` in `workflow-files.ts` plus Undo in the toast, one more task in T10's wave. The owner has not changed choice 6.
+  - Playbooks: no trash, confirmed by the owner (choice 4). The confirm names the playbook and says it cannot be undone. Playbook files are often untracked by git, so the confirm is the only guard.
 - **Archive changes `close`.** Every caller of the `close` action (`cli/` included) now archives. T3 lists the callers; the CLI's words may need a line.
-- **Marketplace groups.** A test that clicks a kind in the left column breaks; T8 owns those edits. A kind added later with no `group` lands in Built-in parts, which is the safe default. `memory` under "Tools and connections" is debatable (choice 5 as written).
+- **Mods groups.**
+  - A test that clicks a kind in the left column breaks; T8 owns those edits.
+  - `group` is required, so a kind added later fails `tsc` until it picks a group.
+  - The five groups follow today's kinds. W43 "Fewer kinds" merges kinds, and T8's table shrinks with it.
 - **The send indicator's 10 s cap.** If the server takes longer than 10 s to log the message row (a cold start on a slow disk), the pending line drops until the row comes. Raise the cap rather than adding a request id.
 - **Log height.** The tab strip takes about 32 px. `live.browser.test.ts:259-279` depends on overflow only, with room to spare. T7 runs it.
 - **Light theme.** The selected tab on `--bg` and the toast's button on `--pop` are new pairs. T0's contrast cases guard them; check them by eye in T7's and T3's light shots.
 - **Settings height.** Roles' one-screen check now really measures it (T1). Tighten gaps; never loosen the test.
-- **Unsent text and Edit.** As planned, Edit replaces the box's text, so unsent text in the box is lost. T6 does not ask first. If the lead wants a guard, it is an inline `Replace the text in the box?` with `Replace` and `Keep` above the box, about 10 lines in T6.
+- **Unsent text and Edit.** Edit replaces the box's text without asking (choice 6, confirmed), so unsent text in the box is lost.
 
 ---
 
 ## Not applied from the review
 - **Raw px spacing on the grid** (the token test lets `12px` through). W41's rule allows grid values, and every sheet uses them. Failing them would mark every existing file. The rule line above asks builders for `--s*` where one fits.
-- **Choice 6 trash, and `memory`'s group (choice 5).** These are owner choices, kept as written. Both are noted under Risks.
+- **A trash for deleted playbooks, and `memory`'s group.** The owner has since answered both. There is no trash (choice 4). `memory` moves to "Reins itself" (choice 5, v3).
 - **The brief's leftover W41 checks** (Activity.tsx:24, drive.test.ts:102, tokens first). The review found they do not apply to this plan; nothing to change.
 
 ## Changes from v1
@@ -888,6 +919,23 @@ Shots: all screens, both themes, into `E:/bench/w42-shots/T12/after/`. The lead 
   - the `card` rule is dropped.
 - **Cost**: re-sized, about $70 to $105 in all.
 
+## Changes in v3 (the owner's answers)
+- **Choices** are renumbered as the owner answered them: the browser keys sit under choice 1, and choice 6 is Edit.
+- **Words (choice 2).**
+  - The place is **Mods**: the rail button, the dialog title and the Settings section. One item is **a mod**. "Marketplace" and "add-on" leave the screen.
+  - T12's table, grep and guard follow this. The guard bans `marketplace` and `add-on`, and allows `mod`.
+  - T12 gains the two server strings (`mcp/pool.ts:238`, `commands-core/mod.json:22`) and the tests that read "Marketplace".
+  - T11's Views line says `Mods`. The harness screen `marketplace-groups` becomes `mods-groups`.
+- **Groups (choice 5).** T8 now draws five groups with nothing hidden:
+  - Models, Tools, Skills, Playbooks, Reins itself;
+  - `group` is required on every kind;
+  - the three kinds the owner did not name are placed: `mcp-server` and `hook` in Tools, and the `skill` row in Skills;
+  - the switch, `reins-parts`, "Built-in parts" and their tests are gone;
+  - every mod keeps its Add, Remove, Customize and Edit actions.
+- **Playbook delete (choice 4).** The confirm names the playbook. There is no trash; the trash note left Risks.
+- **Edit (choice 6).** Edit replaces unsent text without asking; the optional guard is gone.
+- **Milestone numbers.** "Fewer kinds" is the new W43, so later milestones moved up by one: W44 run center, W45 split layout, W47 memory notes, W49 app menu.
+
 ---
 
 ## Waves and cost
@@ -901,7 +949,7 @@ Wave 1  T1   Roles shows its controls (server list + real tests)     $3 to $5
 Wave 2  T5   Copy, Retry, Edit and Resend, Esc to stop               $6 to $9
         T6   Unsent text per chat, upload chips                      $3 to $5
         T7   Open-chat tabs, keys, Electron Ctrl+W and smoke         $7 to $10
-        T8   Marketplace groups + Show built-in parts                $4 to $6
+        T8   Mods page in five groups (server group per kind)        $4 to $6
 Wave 3  T9   Right-click menus: menu, chats, tabs, page              $5 to $7
 Wave 4  T10  Menus + Delete: playbooks (server too), Schedule, Agents $5 to $7
         T11  Full command bar, shortcut list, errors shown           $3 to $5
