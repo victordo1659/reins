@@ -92,7 +92,7 @@ describe.skipIf(skip)('the working line (W33 V2)', () => {
     await page.goto(srv.url);
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
     await page.reload();
-    await page.getByRole('tab', { name: 'Chat' }).click();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
     const line = page.getByRole('region', { name: 'Run log' }).locator('.sx-working');
     await line.waitFor();
     return { page, line, shown: line.locator('span[aria-hidden=true]'), status: line.getByRole('status') };

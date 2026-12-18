@@ -106,7 +106,7 @@ describe.skipIf(skip)('live run e2e', () => {
       click: async () => { await page.getByRole('tab', { name: 'Playbook', exact: true }).click(); await page.getByRole('tab', { name, exact: true }).click(); },
       getAttribute: (a: string) => page.getByRole('tab', { name, exact: true }).getAttribute(a),
     });
-    const tab = (name: 'Chat' | 'Text' | 'Blocks') => (name === 'Chat' ? page.getByRole('tab', { name: 'Chat' }) : pbView(name === 'Text' ? 'Code' : 'Visual'));
+    const tab = (name: 'Chat' | 'Text' | 'Blocks') => (name === 'Chat' ? page.getByRole('tab', { name: 'Chat', exact: true }) : pbView(name === 'Text' ? 'Code' : 'Visual'));
     const card = (kind: string) => page.getByRole('region', { name: `${kind} question` });
     // Run is in the title bar on both tabs ("Run live"); the run line (Chat and Playbook) sends you to the open question
     const runBtn = (name?: string) => page.getByRole('button', name ? { name: `Run ${name}`, exact: true } : { name: /^Run\b/ }); // with a name: wait for the title bar to say that playbook
@@ -129,7 +129,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^live$/ }) }).click();
     await page.locator('.ebar b', { hasText: 'live.reins.md' }).waitFor();
     await runBtn().click();
-    await page.locator('[role="tab"][aria-selected="true"]', { hasText: 'Chat' }).waitFor();
+    await page.locator('header.titlebar').locator('[role="tab"][aria-selected="true"]', { hasText: 'Chat' }).waitFor();
     const trust = card('trust');
     await trust.waitFor();
     await trust.getByRole('button', { name: 'Trust', exact: true }).click();

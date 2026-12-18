@@ -64,7 +64,7 @@ describe.skipIf(skip)('the horse (W33 V1)', () => {
       await page.goto(srv!.url);
       await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
       await page.reload();
-      await page.getByRole('tab', { name: 'Chat' }).click();
+      await page.getByRole('tab', { name: 'Chat', exact: true }).click();
       return page.getByRole('region', { name: 'Run log' });
     };
     const names = (loc: ReturnType<Page['locator']>) => loc.evaluate((el: any) => el.getAnimations().map((a: any) => a.animationName));
