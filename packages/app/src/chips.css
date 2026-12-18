@@ -6,6 +6,9 @@
 .mchip { display: inline-flex; align-items: center; gap: 4px; }
 .mthumb { height: 40px; max-width: 80px; border-radius: var(--r-key); object-fit: cover; }
 .mname { font-weight: 400; letter-spacing: 0; }
+/* A file still being stored: its name and a small ring (the ring turns only when motion is fine). */
+.mchip .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--t2); border-radius: 50%; flex: none; }
+@media (prefers-reduced-motion: no-preference) { .mchip .spin { animation: sx-spin 0.9s linear infinite; } }
 
 /* The / and # popup (W31): a group head folds on click; "N more" opens the rest of its group. */
 .pal .dd-group { cursor: pointer; user-select: none; }
