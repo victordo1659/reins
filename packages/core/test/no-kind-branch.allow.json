@@ -518,7 +518,7 @@
       "packages/app/src/state.ts": [
         "explicitTitle?: string; firstMessage?: string; engine?: string; model?: string; effort?: string;",
         "...(v.engine ? { engine: v.engine } : {}), ...(v.model ? { model: v.model } : {}), ...(v.effort ? { effort: v.effort } : {}), ...providerFacts(v) };",
-        "export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string;"
+        "export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string; archived?: boolean;"
       ],
       "packages/app/src/StatusBar.tsx": [
         "{right.filter((i) => i.key !== 'model').map((i) => item(i))}",
@@ -855,7 +855,7 @@
         "{busy && text.trim() && <button className=\"cchip\" disabled={sending} onClick={() => void card('now')}>Now</button>}"
       ],
       "packages/app/src/feed.ts": [
-        "export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState> }",
+        "export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState>; pending?: boolean }",
         "if ((x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto') {"
       ],
       "packages/app/src/panelEdit.ts": [

@@ -22,11 +22,8 @@ export interface Sess {
 }
 /** `autoApprove`: the one switch for all of Reins, from /api/state and then from live `settings` rows (never from replayed ones: their order across chats is not the user's last choice). */
 export interface State { sessions: Record<string, Sess>; replayed?: boolean; autoApprove?: boolean }
-export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string;
+export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string; archived?: boolean;
   provider?: { status: 'ok' } | { status: 'missing' | 'gone'; words: string }; switchTo?: Array<{ provider: string }> }
-
-/** The server marks a chat the person archived. */
-export interface SessionView { archived?: boolean }
 
 export const initial = (): State => ({ sessions: {} });
 
