@@ -15,6 +15,7 @@ export const SHORTCUTS: ReadonlyArray<Shortcut> = [
   { id: 'tab-prev', alt: true, code: 'BracketLeft', words: 'Previous tab' },
   { id: 'focus-box', ctrl: true, key: 'l', words: 'Focus the message box' },
   { id: 'focus-box', alt: true, code: 'KeyL', words: 'Focus the message box' },
+  { id: 'help', key: '?', words: 'Keyboard shortcuts' },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n): Shortcut[] => [
     { id: `tab-${n}`, ctrl: true, key: String(n), words: n === 9 ? 'Last tab' : `Tab ${n}` },
     { id: `tab-${n}`, alt: true, code: `Digit${n}`, words: n === 9 ? 'Last tab' : `Tab ${n}` },
@@ -24,7 +25,7 @@ export const SHORTCUTS: ReadonlyArray<Shortcut> = [
 type Keys = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
 
 const hit = (e: Keys, r: Shortcut) =>
-  (r.ctrl ? e.ctrlKey || e.metaKey : !e.ctrlKey && !e.metaKey) && !!r.alt === e.altKey && !!r.shift === e.shiftKey &&
+  (r.ctrl ? e.ctrlKey || e.metaKey : !e.ctrlKey && !e.metaKey) && !!r.alt === e.altKey && (!!r.shift === e.shiftKey || r.key === '?') && // `?` needs Shift on some layouts and not on others
   (r.code ? e.code === r.code : e.key.toLowerCase() === r.key);
 
 /** The id of the first row the key matches. Pure; not `matchKey`, which is the canvas's. */
@@ -40,20 +41,22 @@ export function hintOf(id: string, desktop: boolean, rows: ReadonlyArray<Shortcu
   return row ? label(row) : '';
 }
 
-/** Runs `fn` on the key of `id`, anywhere in the window. Skips an event something else already handled, and handles the ones it acts on. Typing does not block it: Ctrl+K works in the box. */
+const inField = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
+
+/** Runs `fn` on the key of `id`, anywhere in the window. Skips an event something else already handled, and handles the ones it acts on. Typing does not block it: Ctrl+K works in the box. `typing: false` is for a plain key like `?`: it waits while focus is in a field. */
 // ponytail: one listener per hook; a single dispatcher if the count passes about 20.
-export function useShortcut(id: string, fn: () => void, on = true): void {
+export function useShortcut(id: string, fn: () => void, on = true, typing = true): void {
   const last = useRef(fn);
   last.current = fn;
   useEffect(() => {
     if (!on) return;
     const rows = SHORTCUTS.filter((r) => r.id === id);
     const h = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || matchShortcut(e, rows) !== id) return;
+      if (e.defaultPrevented || matchShortcut(e, rows) !== id || (!typing && inField(e.target))) return;
       e.preventDefault();
       last.current();
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [id, on]);
+  }, [id, on, typing]);
 }

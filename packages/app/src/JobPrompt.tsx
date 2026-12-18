@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { JobState } from '@reins/server/job-queue.js';
 import { showText } from '../../core/src/display.js';
 import { answerJob, jobState } from './api.js';
+import { say } from './appEvents.js';
 
 const EVERY_MS = 5000;
 
@@ -27,5 +28,5 @@ export function JobPrompt() {
   }, []);
   const ask = st?.ask;
   if (!ask) return null;
-  return <JobAsk ask={ask} onAnswer={(a) => void answerJob(ask.id, a).then(() => jobState().then(setSt), () => {})} />;
+  return <JobAsk ask={ask} onAnswer={(a) => void answerJob(ask.id, a).then(() => jobState().then(setSt), (e: Error) => say(`Could not answer: ${e.message}`))} />;
 }
