@@ -127,9 +127,16 @@ const hostOf = (u: string) => { try { return new URL(u).host; } catch { return u
 export function toolRuns(beads: LogRow[]): Array<{ row: LogRow } | { tools: LogRow[] }> {
   const out: Array<{ row: LogRow } | { tools: LogRow[] }> = [];
   for (let i = 0; i < beads.length;) {
+    // a note between two tools ("Taking a restore point..." on a slow disk) does not split the run: it shows after the fold
+    const tools: LogRow[] = []; const notes: LogRow[] = [];
     let j = i;
-    while (j < beads.length && isTool(beads[j]!)) j++;
-    if (j - i >= 2) { out.push({ tools: beads.slice(i, j) }); i = j; } else { out.push({ row: beads[i]! }); i++; }
+    for (; j < beads.length; j++) {
+      const b = beads[j]!;
+      if (isTool(b)) tools.push(b);
+      else if (b.type === 'note' && tools.length && isTool(beads.slice(j + 1).find((x) => x.type !== 'note') ?? b)) notes.push(b);
+      else break;
+    }
+    if (tools.length >= 2) { out.push({ tools }, ...notes.map((row) => ({ row }))); i = j; } else { out.push({ row: beads[i]! }); i++; }
   }
   return out;
 }

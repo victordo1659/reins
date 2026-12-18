@@ -417,4 +417,11 @@ describe('toolRuns', () => {
     expect(shape(rows)).toEqual([2, 'row', 'row', 'row', 2]);
     expect(toolRuns(rows).flatMap((g) => ('tools' in g ? g.tools : [g.row]))).toEqual(rows);
   });
+  it('a note between two tools (the slow restore point) does not split them; it shows after the group, and a note after the last tool stays where it is', () => {
+    reset();
+    const note = () => row('note', { text: 'Taking a restore point of the folder first.' });
+    const rows = [tool(), note(), tool(), note()];
+    expect(shape(rows)).toEqual([2, 'row', 'row']);
+    expect(toolRuns(rows).flatMap((g) => ('tools' in g ? g.tools : [g.row]))).toEqual([rows[0], rows[2], rows[1], rows[3]]);
+  });
 });
