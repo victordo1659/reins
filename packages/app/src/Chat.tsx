@@ -7,9 +7,11 @@ import { jobsOf } from './JobChanges.js';
 import type { EditorState, Tab } from './editorState.js';
 import { Feed } from './FeedView.js';
 import { feed } from './feed.js';
+import type { LogRow } from '@reins/server/store.js';
 import type { Actions } from './rows.js';
 import { Icon } from './icons.js';
-import { RunLine } from './RunLine.js';
+import { RunLine, stopSession } from './RunLine.js';
+import { EDIT_MESSAGE } from './appEvents.js';
 import { didNotStart, runView, thinkingHeads, thinkingNow } from './runState.js';
 import { TextTab } from './TextTab.js';
 import { goalOf, mergeOutput, openQuestions, type Sess } from './state.js';
@@ -132,7 +134,32 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     saveChat: (upTo) => { saveChatDraft(sess.cwd, sess.id, upTo).then((r) => onOpenDraft?.(r.draft.id)).catch((e) => onError(e.message)); },
     openPlaybook: (file) => onOpenPlaybook?.(file),
     checkNow: (point) => { runCheckNow(sess.id, point).catch((e) => onError(e.message)); },
+    // Retry posts the newest message before the failed turn again; Resend posts the one it sits on. The same body Composer sends: text, media refs, tags.
+    retry: (seq) => again(sess.rows.filter((r) => r.type === 'message' && r.seq < seq).at(-1)),
+    resend: (seq) => again(sess.rows.find((r) => r.type === 'message' && r.seq === seq)),
+    edit: (text) => { window.dispatchEvent(new CustomEvent<string>(EDIT_MESSAGE, { detail: text })); },
   };
+  function again(row?: LogRow) {
+    if (!row) return;
+    const d = row.data as { text?: string; media?: Array<{ sha: string; name: string }>; tags?: unknown[]; skills?: string[] };
+    setSent({ seq: sess.lastSeq, at: Date.now() });
+    post(`${base}/message`, { text: d.text ?? '', ...(d.media?.length ? { media: d.media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...(d.tags?.length ? { tags: d.tags } : {}), ...(d.skills?.length ? { skills: d.skills } : {}) }).catch((e) => onError(e.message));
+  }
+
+  // Esc stops a busy chat. Capture phase and a target check, because the other Escape handlers (rename box, pickers, popups) do not call preventDefault;
+  // and React closes a popup in a microtask, so a check after the fact would miss it.
+  useEffect(() => {
+    if (!busy || tab !== 'chat') return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      const t = e.target as Element | null;
+      if (!(t === document.body || t?.id === 'chat-input' || t?.closest?.('.sx-feed'))) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], dialog[open], .composer .dd-menu')) return;
+      void stopSession(sess, onError);
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [busy, tab, sess]);
 
   // Blocks ↗ on a knot: the Blocks tab shows that step of that run (TextTab checks the run is still the newest and the file still matches)
   const toBlock = (runId: string, step: string) => {

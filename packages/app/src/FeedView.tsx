@@ -159,7 +159,8 @@ export function Feed({ f, sess, run, act, thinking, calm, runLine, sentAt, open,
       saveRun: (rid: string) => handlers.current.act.saveRun?.(rid), openDraft: (did: string) => handlers.current.act.openDraft?.(did),
       choose: (pid: string, to: 'kept' | 'revised') => handlers.current.act.choose?.(pid, to), restore: (pid: string, to: 'before' | 'undo') => handlers.current.act.restore?.(pid, to),
       changesOf: (pid: string) => handlers.current.act.changesOf?.(pid), saveChat: (upTo: number) => handlers.current.act.saveChat?.(upTo),
-      openPlaybook: (file: string) => handlers.current.act.openPlaybook?.(file), checkNow: (pid: string) => handlers.current.act.checkNow?.(pid) },
+      openPlaybook: (file: string) => handlers.current.act.openPlaybook?.(file), checkNow: (pid: string) => handlers.current.act.checkNow?.(pid),
+      retry: (seq: number) => handlers.current.act.retry?.(seq), resend: (seq: number) => handlers.current.act.resend?.(seq), edit: (text: string) => handlers.current.act.edit?.(text) },
   }), []);
   const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
   const now = f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';
