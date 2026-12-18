@@ -27,7 +27,8 @@ export type Piece =
   | { type: 'run'; runId: string; workflow: string; newest: boolean; state: KnotState | 'live';
       items: Array<{ knot: Knot } | { row: LogRow }>;   // knots and mid-strand beads (run_detached, notes) in seq order
       end: LogRow[] };                                  // the receipt
-export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState>; pending?: boolean }   // pending: sent, no answer yet, so the working line shows
+// pending: sent, no answer yet, so the working line shows
+export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState>; pending?: boolean }
 
 // ponytail: re-walks every row once per 16 ms batch (as mergeOutput does); make it incremental if a 5,000-row log is slow. A loop's passes are separate knots ("2nd time"); an inline playbook's inner steps are knots named by their prefixed ids; rows are placed by the cursor (the strand's current knot).
 type Data = Record<string, any>;
