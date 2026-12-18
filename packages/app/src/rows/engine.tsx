@@ -14,7 +14,7 @@ import { readAloud, stopReading } from '../voice.js';
 
 type Render = (e: any, row: LogRow, ctx: Ctx) => ReactNode;
 
-export const chip = (e: { channel: string }) => <div className="row"><span className="chip">card delivered ({e.channel})</span></div>;
+export const chip = (e: { channel: string }) => <div className="row"><span className="chip">Your note reached the agent {e.channel === 'next-turn' ? 'at the next reply' : 'while it worked'}</span></div>;
 const pretty = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 const summary = (i: any) => short(i?.command ?? i?.file_path ?? i?.path ?? i?.pattern ?? i?.description ?? i ?? '', 100);
 
@@ -34,7 +34,7 @@ function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   const { out, inside } = splitMedia(call);
   return (
     <><details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
-      <summary><Icon name={toolIcon(e.tool, e.input)} /><b>{e.tool}</b> {typeof e.plain === 'string' && <span className="sx-plain">{e.plain}</span>} {typeof e.plain !== 'string' && <span className="arg">{summary(e.input)}</span>}<span className="sx-took">
+      <summary {...(typeof e.plain === 'string' ? { title: e.tool } : {})}><Icon name={toolIcon(e.tool, e.input)} />{typeof e.plain === 'string' ? <span className="sx-plain">{e.plain}</span> : <><b>{e.tool}</b> <span className="arg">{summary(e.input)}</span></>}<span className="sx-took">
         {call?.refused !== undefined ? '✗ blocked' : call && 'result' in call ? `✓ ${((call.ms ?? 0) / 1000).toFixed(1)} s`
           : ctx.running ? <span className="sx-spin" role="img" aria-label="running" /> : null}
       </span></summary>
@@ -109,5 +109,5 @@ export const type = 'engine';
 export const render = (row: LogRow, ctx: Ctx) => {
   const e = row.data as { type: string };
   const r = engineEvents.get(e.type as EngineEvent['type']);
-  return r ? r(e, row, ctx) : generic(`engine ${e.type}`, e);
+  return r ? r(e, row, ctx) : generic('Something the agent did that Reins cannot show yet', e);
 };

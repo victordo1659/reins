@@ -111,7 +111,7 @@ describe.skipIf(skip)('chat actions', () => {
     await send(page, 'go');
     await page.locator('.statusbar [data-status="running"]').waitFor();
     await page.getByRole('navigation', { name: 'Chats' }).locator('button.item').first().dblclick();
-    const rename = page.getByRole('textbox', { name: 'Session title' });
+    const rename = page.getByRole('textbox', { name: 'Chat title' });
     await rename.waitFor();
     await page.keyboard.press('Escape');
     await rename.waitFor({ state: 'detached' });

@@ -5,7 +5,7 @@ import { chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, pushRec
 const items: Item[] = [
   { name: 'stop', line: 'Stop the agent now', category: 'Chat', call: { action: 'card' } },
   { name: 'compress', line: 'Shorten this tmp history', category: 'Chat', call: { action: 'compress' } },
-  { name: 'mods', line: 'Open the Marketplace', category: 'App', open: 'marketplace' },
+  { name: 'mods', line: 'Open Mods', category: 'App', open: 'marketplace' },
   { name: 'fix-cart', line: 'Run this saved playbook', category: 'Playbooks', call: { action: 'run' } },
   { name: 'release-notes', line: 'Write release notes', category: 'Skills', chip: 'skills' },
   { name: 'gate', line: 'Tag, after', category: 'Tags', chip: 'tags', tag: { place: 'after', enforced: true } },
@@ -26,7 +26,7 @@ describe('paletteFor', () => {
     expect(names(paletteFor('/re', 3, items))).toEqual(['release-notes', 'read-only', 'compress']);   // two prefixes, then "compress" has re inside
     expect(names(paletteFor('/tmp', 4, items))).toEqual(['compress']);   // only the description has it
     expect(paletteFor('fix /tmp', 8, items)).toBeNull();               // a command needs the trigger first
-    expect(names(paletteFor('/MARKETPLACE', 12, items))).toEqual(['mods']);
+    expect(names(paletteFor('/MODS', 12, items))).toEqual(['mods']);
     // name contains ("notes") ranks over description contains ("release notes" in the line of another item)
     const rk: Item[] = [
       { name: 'zeta', line: 'About the cart', category: 'Skills', chip: 'skills' },

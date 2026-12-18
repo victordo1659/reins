@@ -104,16 +104,16 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
     await tool.getByRole('button', { name: 'Allow', exact: true }).click();
     await idle();
 
-    // 2. the tool group: two tools in a row are one fold; its summary counts them and names the plain lines; each tool keeps its name beside its plain line, JSON behind Details
+    // 2. the tool group: two tools in a row are one fold; its summary counts them and names the plain lines; each tool keeps its name in the summary title beside its plain line, JSON behind Details
     const fold = page.locator('details.toolrun');
     await fold.waitFor();
     const summary = await fold.locator('> summary').innerText();
     expect(summary).toMatch(/^Ran 2 tools: Read the file .*, Change the file/);
     await fold.locator('> summary').click();
-    const edit = fold.locator('details.tool', { has: page.locator('summary b', { hasText: /^Edit$/ }) });
+    const edit = fold.locator('details.tool', { has: page.locator('summary[title="Edit"]') });
     await edit.waitFor();
     expect(await edit.locator('summary .sx-plain').innerText()).toBe(`Change the file ${file}`);
-    const read = fold.locator('details.tool', { has: page.locator('summary b', { hasText: /^Read$/ }) });
+    const read = fold.locator('details.tool', { has: page.locator('summary[title="Read"]') });
     expect(await read.locator('summary .sx-plain').innerText()).toBe(`Read the file ${notes[0]}`);   // no table line for Read: the loop tool's own plain words
     await edit.locator('summary').click();
     const inner = edit.locator('details.sx-detail');

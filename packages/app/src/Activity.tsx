@@ -39,7 +39,7 @@ export function Activity({ side, settings, theme, needs, onSide, onSettings, onM
       })}
       <div className="sp" />
       <button className="ibtn short" aria-label={theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'} onClick={onTheme}><Icon name={theme === 'dark' ? 'moon' : 'sun'} /></button>
-      <button className="ibtn" aria-label="Marketplace" title="Marketplace: add and remove mods" onClick={onMarketplace}><Icon name="store" /><span className="ilabel">Mods</span></button>
+      <button className="ibtn" aria-label="Mods" title="Mods: add, change and remove mods" onClick={onMarketplace}><Icon name="store" /><span className="ilabel">Mods</span></button>
       <button className="ibtn short" aria-label={open ? 'Hide side panel' : 'Show side panel'} aria-expanded={open} title={open ? 'Hide side panel (Chats, the playbook list, Settings sections). Ctrl+B' : 'Show side panel. Ctrl+B'} onClick={toggle}>
         <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M9.5 5v14" /></svg>
       </button>

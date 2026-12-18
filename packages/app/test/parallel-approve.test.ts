@@ -16,7 +16,7 @@ const props = { state, item: (s: Sess) => createElement('li', { key: s.id }, s.e
 
 describe('auto-approve badge', () => {
   it('shows the line for a fence run and not otherwise', () => {
-    expect(renderToStaticMarkup(createElement(ParallelGroup, { ...props, parallel: run({ approve: 'fence' }) }))).toContain('auto-approve: fence');
+    expect(renderToStaticMarkup(createElement(ParallelGroup, { ...props, parallel: run({ approve: 'fence' }) }))).toContain('Approves edits inside the folder');
     expect(renderToStaticMarkup(createElement(ParallelGroup, { ...props, parallel: run() }))).not.toContain('auto-approve');
   });
 });

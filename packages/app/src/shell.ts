@@ -38,7 +38,7 @@ export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> 
   ] : sess ? [
     { key: 'status', text: STATUS_WORD[sess.status] ?? sess.status, status: sess.status },
     ...(extra.context ? [{ key: 'context' as const, text: extra.context.text, ...(extra.context.title ? { title: extra.context.title } : {}) }] : []),
-    { key: 'cost', text: cost, label: 'Session cost', ...(sess.costUnknown ? { title: UNKNOWN_TITLE } : busy ? { title: "Reins adds a reply's cost when the reply ends." } : {}) },
+    { key: 'cost', text: cost, label: 'Chat cost', ...(sess.costUnknown ? { title: UNKNOWN_TITLE } : busy ? { title: "Reins adds a reply's cost when the reply ends." } : {}) },
   ] : [];
   const right: StatusItem[] = [
     ...(reconnecting ? [{ key: 'reconnecting' as const, text: 'Reconnecting to the server…' }] : []),

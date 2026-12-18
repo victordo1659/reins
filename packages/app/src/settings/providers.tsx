@@ -5,7 +5,7 @@ import type { Provider } from '../Chat.js';
 import { FormView, Row } from '../Providers.js';
 import { emptyForm, manifestToForm, type ProviderForm } from '../providerForm.js';
 import { AGENTS_LINE, apiProtocols, keysLine, nextDefault } from '../providersStatus.js';
-import { Section } from './Section.js';
+import { Section, useSaved } from './Section.js';
 import type { SectionProps } from './index.js';
 
 export function ProvidersBody({ mods }: SectionProps) {
@@ -44,10 +44,11 @@ function FallbackSettings() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [problem, setProblem] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [saved, mark] = useSaved();
   const load = () => get<Values>('/api/restore/settings').then(setValues, (e) => setProblem(sayErr(e)));
   useEffect(() => { void load(); void get<{ providers?: Provider[] }>('/api/state').then((r) => setProviders(r.providers ?? []), () => undefined); }, []);
   const save = async (key: string, value: unknown) => {
-    try { await put('/api/restore/settings', { key, value }); setProblem(''); } catch (e) { setProblem(sayErr(e)); }
+    try { await put('/api/restore/settings', { key, value }); setProblem(''); mark(); } catch (e) { setProblem(sayErr(e)); }
     await load();
   };
   const options = fallbackOptions(providers);
@@ -72,6 +73,7 @@ function FallbackSettings() {
     <fieldset className="mset-group">
       <legend>Fallback and goal</legend>
       {problem && <p className="ferr" role="alert">{problem}</p>}
+      {saved && <p className="hint" role="status">Saved.</p>}
       <p className="hint">Fallback models: when a model hits its limit or is overloaded, the chat goes on with the first of these that is ready. Empty means no fallback.</p>
       <ol aria-label="Fallback models">
         {list.map((v, i) => (

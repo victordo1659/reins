@@ -20,7 +20,7 @@ describe('the status bar', () => {
     expect(keys(left)).toEqual(['status', 'context', 'cost']);
     expect(left[0]).toMatchObject({ text: STATUS_WORD.running, status: 'running' });
     expect(left[1]).toMatchObject({ text: 'Context 31k / 1M', title: 'the window' });
-    expect(left[2]).toMatchObject({ text: '$0.310 + this reply', label: 'Session cost' });
+    expect(left[2]).toMatchObject({ text: '$0.310 + this reply', label: 'Chat cost' });
   });
   it('while busy the cost says the reply is not in it yet; idle it is the plain figure', () => {
     const cost = (s: object) => statusItems(sess(s), false, {}).left.find((i) => i.key === 'cost')!;

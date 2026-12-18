@@ -196,6 +196,19 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await market.locator('li.mrow[data-id="alpha"]').waitFor();
     const prov2 = await openSection(page, 'Providers');
     await prov2.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="alpha"]').waitFor();
+    // T12: Fallback and goal says "Saved." too, after a number is saved
+    await unfold(prov2, 'smore');
+    const rounds = prov2.getByRole('spinbutton', { name: 'Most goal rounds' });
+    await rounds.fill('7');
+    await rounds.blur();
+    await prov2.getByText('Saved.', { exact: true }).waitFor();
+    // T12: so does Learning on the Memory page
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: /^Memory/ }).click();
+    const lessons = page.getByRole('spinbutton', { name: 'Most lessons a day' });
+    await lessons.fill('9');
+    await lessons.blur();
+    await page.getByRole('group', { name: 'Learning' }).getByText('Saved.', { exact: true }).waitFor();
+    await openSettings(page);
     // 4. Safety: the two switches, then the numbers under More
     const safety = await openSection(page, 'Safety');
     const restore = async () => (await w.api('/api/restore/settings')) as Record<string, unknown>;

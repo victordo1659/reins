@@ -218,7 +218,7 @@ function MarketplaceBody({ title, onClose, onChanged }: { title: string; onClose
 }
 
 /** The Marketplace in a native dialog. Nothing is read from the server until it is open. */
-export function Marketplace({ open, onClose, title = 'Marketplace', onChanged }: { open: boolean; onClose: () => void; title?: string; onChanged?: () => void }): ReactNode {
+export function Marketplace({ open, onClose, title = 'Mods', onChanged }: { open: boolean; onClose: () => void; title?: string; onChanged?: () => void }): ReactNode {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;

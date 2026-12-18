@@ -130,7 +130,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await tool.getByRole('textbox').fill('no way');
     await tool.getByRole('button', { name: 'Deny' }).click();
     await page.getByText('you said no: no way').waitFor();
-    const edit = page.locator('details.tool', { has: page.locator('summary b', { hasText: /^Edit$/ }) });
+    const edit = page.locator('details.tool', { has: page.locator('summary[title="Edit"]') });
     const fold = page.locator('details.toolrun', { has: edit }); // two tools in a row are one fold
     if (await fold.count()) await fold.locator('> summary').click();
     await edit.locator('summary').click();
@@ -150,7 +150,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await idle();
 
     // 6. a steer card typed while busy is delivered mid-turn
-    const reads = page.locator('details.tool summary b', { hasText: /^Read$/ });
+    const reads = page.locator('details.tool summary[title="Read"]');
     const readsBefore = await reads.count();
     await sendText('read three files');
     await expect.poll(() => reads.count(), { timeout: W }).toBeGreaterThan(readsBefore);

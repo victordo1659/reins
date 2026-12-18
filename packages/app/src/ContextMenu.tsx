@@ -66,12 +66,20 @@ export function useRowMenu(): { open: (e: MouseEvent<HTMLElement>, items: MenuIt
   return { open, node };
 }
 
+/** Archive stops the chat's engine and moves it under Archived. The toast's Undo brings it back. CHAT_GONE tells the app to read the chat again. The one copy: the title bar and both lists use it. */
+export function archiveWithUndo(id: string) {
+  const changed = () => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: id }));
+  const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e));
+  const run = () => { unarchiveChat(id).then(changed).catch(fail); };
+  archiveChat(id).then(() => { changed(); say('Chat archived.', { calm: true, action: { label: 'Undo', run } }); }).catch(fail);
+}
+
 /** The chat items both lists share: `first` (Rename, Close tab...), Archive or Unarchive, then Delete… asking first. `after` is where the focus goes once the chat is gone, read when Delete is pressed. */
 export function chatItems(s: Sess, first: MenuItem[], after: () => HTMLElement | null | undefined): MenuItem[] {
   const changed = () => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: s.id }));
   const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e));
   const undo = () => { unarchiveChat(s.id).then(changed).catch(fail); };
-  const archive = () => { const run = undo; archiveChat(s.id).then(() => { changed(); say('Chat archived.', { calm: true, action: { label: 'Undo', run } }); }).catch(fail); };
+  const archive = () => archiveWithUndo(s.id);
   const remove = () => { const next = after(); deleteChat(s.id).then(() => { changed(); next?.focus({ preventScroll: true }); }).catch(fail); };
   return [
     ...first,

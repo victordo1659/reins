@@ -3,7 +3,7 @@
     "reason": "the answer word 'approve' to a gate question, and the permission decision values of the CLI hooks. Not the approve condition.",
     "files": {
       "packages/app/src/ParallelGroup.tsx": [
-        "{g.run.approve === 'fence' && <p className=\"approve\">auto-approve: fence</p>}"
+        "{g.run.approve === 'fence' && <p className=\"approve\">Approves edits inside the folder</p>}"
       ],
       "packages/app/src/parallel.ts": [
         "id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: Array<{ name: string; sessionId: string }>;"
@@ -1239,7 +1239,7 @@
         "sess: Sess; models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string }; run: RunView; act: Actions; restore?: EditorState; onState: (patch: Partial<EditorState>) => void; onDirty: (dirty: boolean) => void;"
       ],
       "packages/app/src/TitleBar.tsx": [
-        "sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void; onClose: () => void;"
+        "sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void;"
       ],
       "packages/server/src/approve-fence.ts": [
         "{ words: ['node', 'node_modules/vitest/vitest.mjs', 'run'], paths: true, min: 1, flags: [] },",

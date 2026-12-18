@@ -187,16 +187,16 @@ describe('shownEffort', () => {
 
 describe('effortBlock', () => {
   it('says why the reasoning picker is off while a turn is open, or nothing', () => {
-    expect(effortBlock(true)).toBe('Change the reasoning when the session is idle.');
+    expect(effortBlock(true)).toBe('Change the reasoning when the chat is idle.');
     expect(effortBlock(false)).toBeUndefined();
   });
 });
 
 describe('compressBlock', () => {
   it('says why Compress is off, or nothing', () => {
-    expect(compressBlock({ busy: true, replied: true })).toBe('Compress when the session is idle.');
+    expect(compressBlock({ busy: true, replied: true })).toBe('Compress when the chat is idle.');
     expect(compressBlock({ busy: false, replied: false })).toBe('Nothing to compress before the first reply.');
-    expect(compressBlock({ busy: true, replied: false })).toBe('Compress when the session is idle.');
+    expect(compressBlock({ busy: true, replied: false })).toBe('Compress when the chat is idle.');
     expect(compressBlock({ busy: false, replied: true })).toBeUndefined();
   });
 });
@@ -229,8 +229,8 @@ describe('hasReplied', () => {
 
 describe('pickerBlock', () => {
   it('says why the picker is off, or nothing', () => {
-    expect(pickerBlock({ busy: true, detached: 0 })).toBe('Switch the model when the session is idle.');
-    expect(pickerBlock({ busy: false, detached: 1 })).toBe('A run is left paused in this session. Resume or stop it before switching the model.');
+    expect(pickerBlock({ busy: true, detached: 0 })).toBe('Switch the model when the chat is idle.');
+    expect(pickerBlock({ busy: false, detached: 1 })).toBe('A run is left paused in this chat. Resume or stop it before switching the model.');
     expect(pickerBlock({ busy: false, detached: 0 })).toBeUndefined();
     expect(pickerBlock({ busy: true, detached: 1, asking: true })).toBe('Answer the switch question first.');
   });

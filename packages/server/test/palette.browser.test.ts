@@ -94,9 +94,9 @@ describe.skipIf(skip)('the / and # popup (W23 4)', () => {
     await box.fill('/mods');
     await box.press('Enter');   // the first Enter picks the item
     await box.press('Enter');   // the second sends it: the view opens
-    await page.getByRole('dialog', { name: 'Marketplace' }).waitFor();
+    await page.getByRole('dialog', { name: 'Mods' }).waitFor();
     await page.keyboard.press('Escape');
-    await page.getByRole('dialog', { name: 'Marketplace' }).waitFor({ state: 'hidden' });
+    await page.getByRole('dialog', { name: 'Mods' }).waitFor({ state: 'hidden' });
     expect(await page.locator('.msg.user', { hasText: '/mods' }).count()).toBe(0);   // no message row holds it
 
     expect(errors).toEqual([]);

@@ -28,7 +28,7 @@ const TIDY = [
 const costText = (c: MemoryCost) => {
   const n = (x: number) => x.toLocaleString('en-US');
   const price = c.unpriced > 0 ? `; ${c.unpriced} ${c.unpriced === 1 ? 'has' : 'have'} no known price` : '';
-  return `Notes sent in open sessions: about ${n(c.tokens)} tokens${c.usd === undefined ? '' : `, about $${usdText(Math.round(c.usd * 1e4) / 1e4)}`} (${c.sessions} ${c.sessions === 1 ? 'session' : 'sessions'}${price}).`;
+  return `Notes sent in open chats: about ${n(c.tokens)} tokens${c.usd === undefined ? '' : `, about $${usdText(Math.round(c.usd * 1e4) / 1e4)}`} (${c.sessions} ${c.sessions === 1 ? 'chat' : 'chats'}${price}).`;
 };
 
 type FileSize = { tokens: number; budget: number };

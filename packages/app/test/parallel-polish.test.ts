@@ -50,7 +50,7 @@ describe('ParallelGroup controls', () => {
   });
 
   it('shows the card line once, and only with a waiting task', () => {
-    const line = 'Answer the card, or press Stop all.';
+    const line = 'Answer the question, or press Stop all.';
     const html = render(run('running'), [sess('a', { status: 'waiting' }), sess('b', { status: 'waiting' })]);
     expect(html.split(line).length - 1).toBe(1);
     expect(render(run('running'), [sess('a', { status: 'running' }), sess('b')])).not.toContain(line);

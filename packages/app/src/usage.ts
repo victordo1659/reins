@@ -133,7 +133,7 @@ export function shownEffort(sess: { engine?: string; effort?: string | null }, p
 
 /** The disabled reasoning picker's title, or undefined while it may be used. The server refuses only while a turn is open (no card, no cost). */
 export function effortBlock(busy: boolean): string | undefined {
-  return busy ? 'Change the reasoning when the session is idle.' : undefined;
+  return busy ? 'Change the reasoning when the chat is idle.' : undefined;
 }
 
 /**
@@ -158,7 +158,7 @@ export function compressBusy(status: string, openKinds: Array<string | undefined
 
 /** The disabled Compress button's title, or undefined while it may be used. */
 export function compressBlock(s: { busy: boolean; replied: boolean }): string | undefined {
-  if (s.busy) return 'Compress when the session is idle.';
+  if (s.busy) return 'Compress when the chat is idle.';
   if (!s.replied) return 'Nothing to compress before the first reply.';
   return undefined;
 }
@@ -166,7 +166,7 @@ export function compressBlock(s: { busy: boolean; replied: boolean }): string | 
 /** The disabled picker's title, or undefined while it may be used. */
 export function pickerBlock(s: { busy: boolean; detached: number; asking?: boolean }): string | undefined {
   if (s.asking) return 'Answer the switch question first.';
-  if (s.busy) return 'Switch the model when the session is idle.';
-  if (s.detached > 0) return 'A run is left paused in this session. Resume or stop it before switching the model.';
+  if (s.busy) return 'Switch the model when the chat is idle.';
+  if (s.detached > 0) return 'A run is left paused in this chat. Resume or stop it before switching the model.';
   return undefined;
 }

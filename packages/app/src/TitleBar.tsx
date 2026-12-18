@@ -1,7 +1,7 @@
-import { archiveChat, unarchiveChat } from './api.js';
-import { CHAT_GONE, say } from './appEvents.js';
+import { say } from './appEvents.js';
 import { BgChip } from './BgChip.js';
 import { downloadChat } from './chat-export.js';
+import { archiveWithUndo } from './ContextMenu.js';
 import type { Tab } from './editorState.js';
 import { Icon } from './icons.js';
 import { Pop } from './Pop.js';
@@ -12,20 +12,10 @@ const TABS: Array<[Tab, string]> = [['chat', 'Chat'], ['blocks', 'Playbook']];
 const project = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-/** Archive stops the chat's engine and moves it under Archived. The toast's Undo brings it back. CHAT_GONE tells the app to read the chat again. */
-function archive(id: string) {
-  const changed = () => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: id }));
-  archiveChat(id).then(() => {
-    changed();
-    const run = () => { unarchiveChat(id).then(changed).catch((e) => say(message(e))); };
-    say('Chat archived.', { calm: true, action: { label: 'Undo', run } });
-  }).catch((e) => say(message(e)));
-}
 
-/** onClose is no longer used (Archive posts from here); Chat.tsx still passes it, and T12 removes it. */
-/** The session's title bar: where it is, its tabs, and More. `compress` is the words why it can't, if it can't. */
+/** The chat's title bar: where it is, its tabs, and More. `compress` is the words why it can't, if it can't. */
 export function TitleBar({ sess, tab, onTab, run, compress, onCompress, onRename }: {
-  sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void; onClose: () => void;
+  sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void;
 }) {
   return (
     <header className="titlebar">
@@ -35,7 +25,7 @@ export function TitleBar({ sess, tab, onTab, run, compress, onCompress, onRename
         {TABS.map(([t, words]) => <button key={t} role="tab" aria-selected={(tab === 'chat') === (t === 'chat')} onClick={() => onTab(t)}>{words}</button>)}
       </div>
       <span className="grow" />
-      {run && <button className="rlbtn" title="Run this playbook in this session" onClick={run.go}><Icon name="play" />Run {run.name}</button>}
+      {run && <button className="rlbtn" title="Run this playbook in this chat" onClick={run.go}><Icon name="play" />Run {run.name}</button>}
       <Pop icon="dots" label="More">
         {(close) => (
           <>
@@ -44,7 +34,7 @@ export function TitleBar({ sess, tab, onTab, run, compress, onCompress, onRename
             <button role="menuitem" className="mi" onClick={() => { close(); onRename(); }}>Rename</button>
             <button role="menuitem" className="mi" onClick={() => { close(); downloadChat(sess.id, title(sess)).catch((e) => say(`Could not export the chat: ${message(e)}`)); }}>Export</button>
             <div className="sepline" role="separator" />
-            <button role="menuitem" className="mi danger" disabled={sess.archived === true} onClick={() => { close(); archive(sess.id); }}>Archive</button>
+            <button role="menuitem" className="mi danger" disabled={sess.archived === true} onClick={() => { close(); archiveWithUndo(sess.id); }}>Archive</button>
           </>
         )}
       </Pop>

@@ -56,7 +56,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-    const dialog = page.getByRole('dialog', { name: 'Marketplace' });
+    const dialog = page.getByRole('dialog', { name: 'Mods' });
     const open = async () => {
       // The welcome (no provider is ready here) can come up and be dismissed at the same moment: ask again until the Marketplace shows.
       for (let i = 0; ; i++) {

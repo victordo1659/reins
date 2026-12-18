@@ -167,7 +167,7 @@ function FileForm({ cwd, onStarted, onError, close, other }: { cwd?: string; onS
       <label>Tasks file
         <input value={file} disabled={!cwd} onChange={(e) => { setFile(e.target.value); setPreview(undefined); }} placeholder="tasks.json" />
       </label>
-      {!cwd && <p className="hint">Open a session in the repo first.</p>}
+      {!cwd && <p className="hint">Open a chat in the repo first.</p>}
       <div className="actions">
         {!preview && <button onClick={read} disabled={!cwd || !file.trim() || busy}>Read</button>}
         <button onClick={close}>Cancel</button>
