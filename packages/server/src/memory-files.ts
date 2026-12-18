@@ -173,6 +173,7 @@ export async function applyBatch(o: { dir: string; cwd: string; ops: unknown; ha
       if (hit.length === 0) return { refused: WORDS.noEntry(p.target, p.old) };
       if (hit.length > 1) return { refused: WORDS.many(hit.length, p.target, p.old) };
       const old = d.lines[hit[0]!]!.slice(2);
+      if (p.op === 'replace' && same(old) === same(p.text)) { already++; continue; }   // the rule says this already: no change, no log line
       if (p.op === 'replace') { d.lines[hit[0]!] = `- ${p.text}`; changes.push({ target: p.target, op: 'replace', text: p.text, old }); }
       else { d.lines.splice(hit[0]!, 1); changes.push({ target: p.target, op: 'remove', old }); }
     }

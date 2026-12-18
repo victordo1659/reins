@@ -67,6 +67,15 @@ describe('applyBatch', () => {
     expect(r).toMatchObject({ changes: [], answer: expect.stringContaining('1 already there') });
   });
 
+  it('a replace with the same words changes nothing and logs no change (seen live: the learn pass restated a rule the chat had just saved)', async () => {
+    const m = mk();
+    await run(m, [{ op: 'add', target: 'user', text: 'Always use pnpm, not npm.' }]);
+    const before = rd(userPath(m.dir));
+    const r = await run(m, [{ op: 'replace', target: 'user', old_text: 'use pnpm', text: 'always use pnpm,  not npm.' }]);
+    expect(rd(userPath(m.dir))).toBe(before);
+    expect(r).toMatchObject({ changes: [], answer: expect.stringContaining('1 already there') });
+  });
+
   it('refuses with the exact words: no entry, many entries, a key, a bad shape', async () => {
     const m = mk();
     await run(m, [{ op: 'add', target: 'user', text: 'Alpha one.' }, { op: 'add', target: 'user', text: 'Alpha two.' }]);
