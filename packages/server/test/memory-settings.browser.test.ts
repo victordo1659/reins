@@ -196,7 +196,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     const budget = mem.getByRole('spinbutton', { name: 'This project budget (tokens)' });
     await budget.waitFor();
     await page.evaluate('new Promise((r) => requestAnimationFrame(() => r(0)))');
-    expect(await mem.getByText(/^Notes sent in open sessions/).count()).toBe(0);   // no tokens sent yet: no line
+    expect(await mem.getByText(/^Notes sent in open chats/).count()).toBe(0);   // no tokens sent yet: no line
     expect(await budget.inputValue()).toBe('3000');
     await budget.fill('10');
     await budget.blur();
@@ -242,7 +242,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await page.reload();
     await openSettings();
     await seen;
-    await mem.getByText('Notes sent in open sessions: about 3,500 tokens, about $0.006 (2 sessions; 1 has no known price).', { exact: true }).waitFor(); await mem.locator('.mset-costrow').getByText('Cost', { exact: true }).waitFor();
+    await mem.getByText('Notes sent in open chats: about 3,500 tokens, about $0.006 (2 chats; 1 has no known price).', { exact: true }).waitFor(); await mem.locator('.mset-costrow').getByText('Cost', { exact: true }).waitFor();
     // 2. the switch off PUTs memory.on false
     fake.health = { state: 'ready', can: [], kinds: [], statuses: [] };
     await page.reload();
