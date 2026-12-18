@@ -95,7 +95,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
 
     // 3. the row now says it runs, and the detail lists the server
     await open();
-    await dialog.getByRole('button', { name: /^MCP servers/ }).click(); // the Marketplace opens on its first kind
+    await dialog.getByRole('button', { name: /^Tools/ }).click(); // the Marketplace opens on its first group; MCP servers sit in Tools
     await rowOf().locator('.mpill', { hasText: /^Running/ }).waitFor();
     expect(await rowOf().locator('.mpill').innerText()).toMatch(/Running · 6 tools/);
     await rowOf().locator('button.mpick').click();

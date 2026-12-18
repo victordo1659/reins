@@ -133,7 +133,7 @@ function checkAccepts(where: string, v: unknown): string | undefined {
 }
 
 registerKind({
-  id: 'protocol',
+  id: 'protocol', group: 'models',
   label: 'Protocols', glyph: 'M4 8h12l-3-3M20 16H8l3 3',
   validate: (raw, { id }) => {
     const p = checkAccepts('accepts', raw.accepts);
@@ -143,7 +143,7 @@ registerKind({
 });
 
 registerKind({
-  id: 'provider',
+  id: 'provider', group: 'models',
   label: 'Providers', glyph: 'M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5',
   after: ['protocol'],
   requires: (raw) => (isStr(raw.protocol) ? [raw.protocol] : []),
@@ -442,7 +442,7 @@ const recordWith = (what: 'cond-view' | 'card-view') => (mod: LoadedMod, host: M
 };
 
 registerKind({
-  id: 'condition',
+  id: 'condition', group: 'playbooks',
   label: 'Conditions', glyph: 'M12 3l8 9-8 9-8-9z',
   startOnly: true,
   validate: (raw, { id, registry }) => {
@@ -454,7 +454,7 @@ registerKind({
 });
 
 registerKind({
-  id: 'card',
+  id: 'card', group: 'playbooks',
   label: 'Cards', glyph: 'M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM3 10h18',
   startOnly: true,
   validate: (raw, { id, registry }) => {
@@ -465,17 +465,17 @@ registerKind({
 });
 
 registerKind({
-  id: 'runner',
+  id: 'runner', group: 'reins',
   label: 'Test runners', glyph: 'M7 5v14l11-7z',
   validate: (raw, { id }) => codeProblems(raw, id),
   activate: record,
 });
 
-registerKind({ id: 'memory', label: 'Memory programs', glyph: 'M12 4a5 5 0 0 0-5 5c0 2 1 3 1 5h8c0-2 1-3 1-5a5 5 0 0 0-5-5zM9 18h6M10 21h4', validate: (raw, { id }) => codeProblems(raw, id), activate: record, trustLines: () => ['It will see the text of every reply Reins sends.'] });
+registerKind({ id: 'memory', group: 'reins', label: 'Memory programs', glyph: 'M12 4a5 5 0 0 0-5 5c0 2 1 3 1 5h8c0-2 1-3 1-5a5 5 0 0 0-5-5zM9 18h6M10 21h4', validate: (raw, { id }) => codeProblems(raw, id), activate: record, trustLines: () => ['It will see the text of every reply Reins sends.'] });
 
 // W32: a tool mod adds agent tools. Each name is in `provides.tools`; the code registers it with `api.registerTool`. A name never covers a tool the loop or Reins already has.
 registerKind({
-  id: 'tool',
+  id: 'tool', group: 'tools',
   label: 'Agent tools', glyph: 'M14.5 6.5a4 4 0 0 0-5 5L4 17l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z',
   activate: record,
   trustLines: (m) => [`It adds the agent tools: ${((isObj(m.provides) && Array.isArray(m.provides.tools) ? m.provides.tools : []) as unknown[]).map(String).join(', ')}.`],
@@ -504,7 +504,7 @@ function toolProblems(raw: Record<string, unknown>, id: string): Problem[] {
 
 // W32: the one scheduler in force (`activeScheduler`). Code. It may bring tools (`provides.tools`, as a tool mod does).
 registerKind({
-  id: 'scheduler',
+  id: 'scheduler', group: 'reins',
   label: 'Schedulers', glyph: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
   activate: record,
   trustLines: () => ['It starts chats on its own and sees what they answer.'],
@@ -569,7 +569,7 @@ function shareProblems(raw: Record<string, unknown>, id: string): Problem[] {
 }
 
 registerKind({
-  id: 'block',
+  id: 'block', group: 'playbooks',
   label: 'Blocks', glyph: 'M5.5 4h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 4 9.5v-4A1.5 1.5 0 0 1 5.5 4zM14.5 13h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5zM11 7.5h3.5a2 2 0 0 1 2 2V13',
   after: ['condition', 'card'],
   startOnly: true,
@@ -602,7 +602,7 @@ registerKind({
 
 // How agents are named and drawn. Data only (no code): the style sits in the manifest; the registry holds the mod, activeStyle picks one.
 registerKind({
-  id: 'agent-style',
+  id: 'agent-style', group: 'skills',
   label: 'Agent looks', glyph: 'M16 9a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4.5 20a7.5 7.5 0 0 1 15 0',
   validate: (raw, { id }) => (raw.main !== undefined ? [`\`${id}\`: an agent-style mod is data only; it cannot have code (\`main\`).`] : styleProblems(raw.style).map((p) => `\`${id}\`: ${p}`)),
   activate: record,
@@ -625,7 +625,7 @@ function dataOnly(raw: Record<string, unknown>, id: string, what: string): Probl
 }
 
 registerKind({
-  id: 'check',
+  id: 'check', group: 'playbooks',
   label: 'Checks', glyph: 'M5 12.5l4.5 4.5L19 7.5',
   activate: record,
   validate(raw, { id }) {
@@ -646,7 +646,7 @@ registerKind({
 });
 
 registerKind({
-  id: 'template',
+  id: 'template', group: 'playbooks',
   label: 'Playbook templates', glyph: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 8h8M8 12h8M8 16h5',
   activate: record,
   validate(raw, { id }) {
@@ -664,7 +664,7 @@ registerKind({
 
 // W13: the words that tell an agent how to pick the work. Data only: the rules are the .md files of the mod folder (read, and cut to 8 KB, by `guidanceOf`).
 registerKind({
-  id: 'guidance',
+  id: 'guidance', group: 'skills',
   label: 'How the agent picks the work', glyph: 'M5 4h11l3 3v13H5zM9 10h6M9 14h6',
   activate: record,
   validate(raw, { id }) {
@@ -705,7 +705,7 @@ function sourcePaths(raw: Record<string, unknown>, id: string, out: Problem[], n
 }
 
 registerKind({
-  id: 'command',
+  id: 'command', group: 'tools',
   label: 'Chat commands', glyph: 'M5 7l5 5-5 5M12 17h7',
   activate: record,
   validate(raw, { id }) {
@@ -743,7 +743,7 @@ registerKind({
 // Where skills are read from: `read` true means the agent reads them, false means they are only offered on Browse. A relative path is in the
 // project; `~/...` is under the home folder, with `dirEnv` naming a variable that moves the folder (the login path form).
 registerKind({
-  id: 'skill-source',
+  id: 'skill-source', group: 'skills',
   label: 'Skill folders', glyph: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   activate: record,
   validate(raw, { id, source }) {
@@ -755,7 +755,7 @@ registerKind({
 
 // Where MCP servers are found: the files of other tools that list them, offered on Browse. Same path rules as skill folders.
 registerKind({
-  id: 'mcp-source',
+  id: 'mcp-source', group: 'tools',
   label: 'MCP server files', glyph: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6',
   activate: record,
   validate: (raw, { id }) => sourcePaths(raw, id, dataOnly(raw, id, 'an MCP source'), 'file', '.mcp.json', '~/.claude.json'),
@@ -770,7 +770,7 @@ const secondsProblem = (v: unknown) => v !== undefined && !(typeof v === 'number
 export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop', 'SessionStart'] as const;
 
 registerKind({
-  id: 'mcp-server',
+  id: 'mcp-server', group: 'tools',
   label: 'MCP servers', glyph: 'M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01',
   runs: true,
   activate: record,
@@ -838,7 +838,7 @@ registerKind({
 });
 
 registerKind({
-  id: 'hook',
+  id: 'hook', group: 'tools',
   label: 'Hooks', glyph: 'M7 4v6a5 5 0 0 0 10 0V4M7 4H5M17 4h2M12 15v5',
   runs: true,
   activate: record,
@@ -893,7 +893,7 @@ function argsProblem(where: string, args: unknown, allowed: string[]): string | 
 const badHole = (s: string, allowed: string[]): string | undefined => [...s.matchAll(HOLE)].map((m) => m[1]!).find((n) => !allowed.includes(n));
 
 registerKind({
-  id: 'search',
+  id: 'search', group: 'tools',
   label: 'Web search', glyph: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20',
   activate: record,
   validate(raw, { id }) {
@@ -1004,7 +1004,7 @@ function listProblem(where: string, list: unknown, allowed: string[]): string | 
 }
 
 registerKind({
-  id: 'media',
+  id: 'media', group: 'tools',
   label: 'Images, speech and transcripts', glyph: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM4 16l5-5 4 4 3-3 4 4M15.5 8.5h.01',
   activate: record,
   runs: (m) => m.format === 'command',
@@ -1130,7 +1130,7 @@ const VIA = ['app', 'file'];
 const FILE_HOLES = ['home', 'job', 'time'];
 
 registerKind({
-  id: 'delivery',
+  id: 'delivery', group: 'tools',
   label: 'Deliveries', glyph: 'M4 6h16v12H4zM4 7l8 6 8-6',
   activate: record,
   trustLines: () => ['It receives the answer of each scheduled run, which may hold anything the run read.'],
@@ -1153,7 +1153,7 @@ registerKind({
 
 // W33: the words the working line shows, by state. Data only (spec D8).
 registerKind({
-  id: 'vibe',
+  id: 'vibe', group: 'skills',
   label: 'Working words', glyph: 'M4 12h3l2-6 4 12 2-6h5',
   activate: record,
   validate(raw, { id }) {
@@ -1174,7 +1174,7 @@ registerKind({
 const GOAL_TEXTS = ['judge', 'user', 'continue'];
 const GOAL_HOLES = ['goal', 'reply', 'calls', 'facts', 'missing'];
 registerKind({
-  id: 'goal',
+  id: 'goal', group: 'playbooks',
   label: 'Goal words', glyph: 'M12 3v18M12 5l7 3-7 3M5 21h14',
   activate: record,
   validate(raw, { id }) {
@@ -1197,7 +1197,7 @@ registerKind({
 export const ROLE_USES = ['chat', 'jobs', 'helpers', 'parallel', 'planner', 'goal', 'ask', 'bgreview'];
 const ROLE_MODEL_WORDS = 'A roles mod names roles, not models; set the models in Settings > Roles.';
 registerKind({
-  id: 'roles',
+  id: 'roles', group: 'reins',
   label: 'Roles', glyph: 'M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM5 20a7 7 0 0 1 14 0',
   activate: record,
   validate(raw, { id }) {
@@ -1230,7 +1230,7 @@ registerKind({
 
 // W36, widened by W39: a channel mod reads and drives the chats from another service and may offer agent tools.
 registerKind({
-  id: 'channel',
+  id: 'channel', group: 'tools',
   label: 'Chat channels', glyph: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
   activate: record,
   trustLines: () => ['It can read and drive every Reins chat: it takes messages and commands for them from another service and sends their rows back.'],

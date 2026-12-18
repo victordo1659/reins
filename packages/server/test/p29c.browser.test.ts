@@ -68,8 +68,8 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
-    // the Marketplace list on the Protocols kind; a row opens its detail with a click
-    await main.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^Protocols/ }).click();
+    // the Marketplace list on the Models group (Providers and Protocols); a row opens its detail with a click
+    await main.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^Models/ }).click();
     const list = main.locator('.mlist');
     const other = (id: string) => list.locator(`li.mrow[data-id="${id}"]`);
     const detail = main.locator('aside.mdetail');
@@ -88,13 +88,13 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
 
     // 2. remove the provider that needs it (a mod of the user's own: its files go); now the protocol can go: it asks first, Keep changes nothing,
     // the confirm removes it and its detail turns into an Add, which brings it back
-    await kind(/^Providers/);
+    await kind(/^Models/);
     await pick('shown');
     await detail.getByRole('button', { name: 'Remove', exact: true }).click();
     await detail.getByRole('button', { name: 'Remove shown' }).click();
     await other('shown').waitFor({ state: 'detached' });
     expect(fs.existsSync(path.join(dir, 'mods', 'shown'))).toBe(false);
-    await kind(/^Protocols/);
+    await kind(/^Models/);
     await pick('openai-chat');
     await detail.getByRole('button', { name: 'Remove', exact: true }).click();
     const sure = detail.getByRole('alert');

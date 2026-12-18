@@ -588,7 +588,7 @@ export function listMods(env: ModEnv, cwd?: string | null): Reply {
     body: {
       mods: [...env.mods.mods.map((m) => summary(env, m)), ...skills.mods], firstRun, chooser: [...chooser(env), ...skills.chooser, ...mcpRows(env)], problems: env.mods.problems, secretsPath: secretsFile(env.home),
       roles: rolesOf(env.mods.registry).map(({ id, label, for: f }) => ({ id, label, for: f })),
-      kinds: [...kindsInOrder().map((k) => ({ id: k.id, label: k.label, ...(k.glyph ? { glyph: k.glyph } : {}) })), { id: 'skill', label: 'Skills', glyph: SKILL_GLYPH }],
+      kinds: [...kindsInOrder().map((k) => ({ id: k.id, label: k.label, group: k.group, ...(k.glyph ? { glyph: k.glyph } : {}) })), { id: 'skill', label: 'Skills', group: 'skills', glyph: SKILL_GLYPH }],
     },
   };
 }
