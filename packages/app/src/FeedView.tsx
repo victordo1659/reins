@@ -42,11 +42,11 @@ function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadC
 }
 const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
 /** `<phrase> · <specific> · <elapsed>` (spec D8). The phrase rotates; the plain words sit in a stable status line for screen readers. */
-function WorkingLine({ sess }: { sess: Sess }) {
+function WorkingLine({ sess, sentAt }: { sess: Sess; sentAt?: number }) {
   const vibe = useVibe();
   const now = workingNow(sess.rows);
   const state = sess.open.length ? 'waiting' : now?.state ?? (isScheduled(sess) ? 'scheduled' : 'thinking');
-  const since = now?.since ?? sess.rows.at(-1)?.ts ?? Date.now();
+  const since = sentAt ?? now?.since ?? sess.rows.at(-1)?.ts ?? Date.now();
   const [tick, setTick] = useState(0);
   const [clock, setClock] = useState(Date.now);
   useEffect(() => {
@@ -142,7 +142,8 @@ const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceP
 };
 
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
-export function Feed({ f, sess, run, act, thinking, calm, runLine, open, onToggle, onBlock, logRef, onScroll }: {
+export function Feed({ f, sess, run, act, thinking, calm, runLine, sentAt, open, onToggle, onBlock, logRef, onScroll }: {
+  sentAt?: number; // Send was pressed at this time and no row has come back yet: the working line shows already
   f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;
   onBlock(runId: string, step: string): void; calm?: string; runLine?: boolean; // runLine: the run line shows, so the Now button hides (the status stays)
   logRef: RefObject<HTMLDivElement | null>; onScroll(e: UIEvent<HTMLDivElement>): void;
@@ -170,9 +171,10 @@ export function Feed({ f, sess, run, act, thinking, calm, runLine, open, onToggl
   return (
     <div className="log sx-feed" ref={logRef} onScroll={onScroll} role="region" aria-label="Run log" tabIndex={0}>
       <div className="sx-nowbar"><span role="status">{now}</span>{f.now && !runLine && <button onClick={jump}>{now}{count}<Elapsed since={f.now.start} /></button>}</div>
-      {f.pieces.length === 0 && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
+      {f.pieces.length === 0 && sentAt === undefined && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
       <ol className="sx-rein">
         {f.pieces.map((p) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c))}
+        {(f.pending || sentAt !== undefined) && <WorkingLine sess={sess} {...(f.pending ? {} : { sentAt: sentAt! })} />}
       </ol>
     </div>
   );

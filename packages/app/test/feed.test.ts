@@ -84,6 +84,29 @@ describe('feed: plain thread', () => {
   });
 });
 
+describe('feed: pending (sent, no answer yet)', () => {
+  const go = (rows: LogRow[], busy = true) => {
+    const s = reduceAll(initial(), rows, 0).sessions.s1!;
+    return feed(mergeOutput(s.rows), runView(s), new Set(s.open), busy);
+  };
+  it('a user message then running, busy: pending', () => {
+    reset();
+    expect(go([plain('message', { role: 'user', text: 'hi' }), plain('status', { status: 'running' })]).pending).toBe(true);
+  });
+  it('not busy: not pending', () => {
+    reset();
+    expect(go([plain('message', { role: 'user', text: 'hi' })], false).pending).toBeUndefined();
+  });
+  it('an engine row opens the knot, which draws its own line', () => {
+    reset();
+    expect(go([plain('message', { role: 'user', text: 'hi' }), plain('status', { status: 'running' }), eng({ type: 'text', text: 'yo' })]).pending).toBeUndefined();
+  });
+  it('a live playbook run: not pending', () => {
+    reset();
+    expect(go([started(), plain('message', { role: 'user', text: 'hi' }), plain('status', { status: 'running' })]).pending).toBeUndefined();
+  });
+});
+
 describe('feed: strands and knots', () => {
   it('opens knots in seq order; a failed command, a second pass and nesting', () => {
     reset();
