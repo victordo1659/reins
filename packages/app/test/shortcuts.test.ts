@@ -1,0 +1,74 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { hintOf, matchShortcut, SHORTCUTS, type Shortcut } from '../src/shortcuts.js';
+import { CHAT_GONE, EDIT_MESSAGE, SAY, say, type Say } from '../src/appEvents.js';
+
+const ev = (o: Partial<KeyboardEvent>) => ({ key: '', code: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...o });
+
+describe('matchShortcut', () => {
+  it("today's two keys: Ctrl or Cmd with O and K, any case", () => {
+    expect(matchShortcut(ev({ key: 'o', ctrlKey: true }))).toBe('new-other');
+    expect(matchShortcut(ev({ key: 'K', metaKey: true }))).toBe('bar');
+  });
+  it('needs the modifier, and no extra one', () => {
+    expect(matchShortcut(ev({ key: 'k' }))).toBeUndefined();
+    expect(matchShortcut(ev({ key: 'k', ctrlKey: true, shiftKey: true }))).toBeUndefined();
+    expect(matchShortcut(ev({ key: 'k', ctrlKey: true, altKey: true }))).toBeUndefined();
+    expect(matchShortcut(ev({ key: 'x', ctrlKey: true }))).toBeUndefined();
+  });
+  const rows: Shortcut[] = [
+    { id: 'new', ctrl: true, key: 't', words: 'New chat' },
+    { id: 'new', alt: true, code: 'KeyT', words: 'New chat' },
+    { id: 'next', alt: true, code: 'BracketRight', words: 'Next tab' },
+  ];
+  it('an Alt row matches on the code, not the key (Option and AltGr change the key)', () => {
+    expect(matchShortcut(ev({ key: '†', code: 'KeyT', altKey: true }), rows)).toBe('new');
+    expect(matchShortcut(ev({ key: ']', code: 'BracketRight', altKey: true }), rows)).toBe('next');
+    expect(matchShortcut(ev({ key: 't', code: 'KeyT' }), rows)).toBeUndefined();
+  });
+  it('an id may have a Ctrl row and an Alt row', () => {
+    expect(matchShortcut(ev({ key: 't', ctrlKey: true }), rows)).toBe('new');
+    expect(matchShortcut(ev({ code: 'KeyT', altKey: true }), rows)).toBe('new');
+  });
+});
+
+describe('hintOf', () => {
+  it('gives the Ctrl form in the desktop app', () => {
+    expect(hintOf('bar', true)).toBe('Ctrl K');
+    expect(hintOf('new-other', true)).toBe('Ctrl O');
+  });
+  it('gives the same form in a browser when there is no Alt row', () => {
+    expect(hintOf('bar', false)).toBe('Ctrl K');
+  });
+  it('gives the Alt form in a browser when there is one', () => {
+    const rows: Shortcut[] = [{ id: 'x', ctrl: true, key: 't', words: '' }, { id: 'x', alt: true, code: 'KeyT', words: '' }, { id: 'y', alt: true, code: 'BracketRight', words: '' }, { id: 'z', alt: true, code: 'Digit1', words: '' }];
+    expect(hintOf('x', true, rows)).toBe('Ctrl T');
+    expect(hintOf('x', false, rows)).toBe('Alt T');
+    expect(hintOf('y', false, rows)).toBe('Alt ]');
+    expect(hintOf('z', false, rows)).toBe('Alt 1');
+  });
+  it('is empty for an unknown id', () => {
+    expect(hintOf('nope', true)).toBe('');
+  });
+});
+
+it('every row has words and either a key or a code', () => {
+  for (const r of SHORTCUTS) { expect(r.words).not.toBe(''); expect(Boolean(r.key) !== Boolean(r.code)).toBe(true); }
+});
+
+describe('say', () => {
+  const had = (globalThis as { window?: unknown }).window;
+  afterEach(() => { (globalThis as { window?: unknown }).window = had; });
+  it('sends a reins:say event with the text and the options', () => {
+    const w = new EventTarget();
+    (globalThis as { window?: unknown }).window = w;
+    const got: Say[] = [];
+    w.addEventListener(SAY, (e) => got.push((e as CustomEvent<Say>).detail));
+    const run = () => {};
+    say('Oops');
+    say('Chat archived.', { calm: true, action: { label: 'Undo', run } });
+    expect(got).toEqual([{ text: 'Oops' }, { text: 'Chat archived.', calm: true, action: { label: 'Undo', run } }]);
+  });
+  it('names the events for later tasks', () => {
+    expect([EDIT_MESSAGE, CHAT_GONE, SAY]).toEqual(['reins:edit-message', 'reins:chat-gone', 'reins:say']);
+  });
+});

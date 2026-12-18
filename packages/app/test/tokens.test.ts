@@ -90,6 +90,10 @@ describe('contrast', () => {
     it(`${name}: --t1 and --t2 reach 4.5 on --bg (the rail's labels)`, () => {
       for (const k of ['--t1', '--t2']) expect(ratio(t.get(k)!, t.get('--bg')!), k).toBeGreaterThanOrEqual(4.5);
     });
+    it(`${name}: --t1 and --t2 reach 4.5 on --bg (the tab strip), --t1 on --pop (the toast's button)`, () => {
+      for (const k of ['--t1', '--t2']) expect(ratio(t.get(k)!, t.get('--bg')!), `${k} on --bg`).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(t.get('--t1')!, t.get('--pop')!), '--t1 on --pop').toBeGreaterThanOrEqual(4.5);
+    });
     it(`${name}: the focus ring is 3:1 on every surface`, () => {
       for (const on of ['--main', '--side', '--raised', '--pop', '--bg']) expect(ratio(t.get('--focus')!, t.get(on)!), on).toBeGreaterThanOrEqual(3);
     });
@@ -137,7 +141,22 @@ const ALLOW: [string, string, string, string][] = [];
 const COLOUR = /#[0-9a-fA-F]{3,8}\b|(?<![-\w])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![-\w])(white|black|red|green|blue|gray|grey|silver|orange|yellow|purple|pink|brown)(?![-\w])/;
 const SPACE = /^((padding|margin|inset)(-[a-z-]+)?|gap|row-gap|column-gap|top|right|bottom|left)$/;
 const offGrid = (value: string) => [...value.matchAll(/(\d*\.?\d+)px/g)].map((m) => Number(m[1])).some((n) => ![0, 1, 2, 4, 6, 8, 10].includes(n) && n % 4 !== 0);
+// Any bare word in a colour property is a named colour (navy, teal, rebeccapurple...) unless it is a CSS keyword of that property. var() and url() are cut out first;
+// a color-mix() is cut out when it holds only its own keywords, so a named colour inside one still shows.
+const COLOUR_PROP = /^(color|background(-color)?|border(-(top|right|bottom|left))?(-color)?|outline(-color)?|fill|stroke|box-shadow|text-decoration(-color)?|caret-color|accent-color)$/;
+const KEYWORD = new Set(('transparent currentcolor inherit initial unset revert none auto invert ' +
+  'solid dashed dotted double groove ridge inset outset hidden thin medium thick ' +
+  'repeat no-repeat repeat-x repeat-y space round center top left right bottom cover contain fixed local scroll border-box padding-box content-box ' +
+  'circle ellipse closest-side farthest-side closest-corner farthest-corner at underline overline line-through wavy from-font blink to in srgb srgb-linear oklab oklch lab lch hsl hwb xyz shorter longer').split(' '));
+const named = (prop: string, value: string) => {
+  if (!COLOUR_PROP.test(prop)) return false;
+  let v = value.toLowerCase();
+  for (let prev = ''; prev !== v;) { prev = v; v = v.replace(/(var|url)\([^()]*\)/g, ' '); }
+  for (let prev = ''; prev !== v;) { prev = v; v = v.replace(/color-mix\([^()]*\)/g, (m) => ((m.match(/(?<![\w.#-])[a-z][a-z-]*/g) ?? []).slice(1).every((w) => KEYWORD.has(w)) ? ' ' : m)); }
+  return (v.match(/(?<![\w.#-])[a-z][a-z-]*(?![\w-]|\()/g) ?? []).some((w) => !KEYWORD.has(w));
+};
 const wrong = (prop: string, value: string) =>
+  named(prop, value) ||
   (prop === 'font-size' && !/^(var\(--fs-[\w-]+\)|inherit)$/.test(value)) ||
   (prop === 'font' && !/^inherit$|(^|\s)var\(--fs-[\w-]+\)(\s*\/\s*(var\(--lh-[\w-]+\)|\d*\.?\d+(px)?))?\s/.test(value)) ||
   COLOUR.test(value) ||
@@ -167,6 +186,10 @@ describe('values only from the tokens', () => {
     '.x { color: white }',
     '.x { fill: oklch(70% .1 50) }',
     '.x { padding: 7px }',
+    '.x { color: navy }',
+    '.x { border: 1px solid teal }',
+    '.x { background: color-mix(in srgb, navy 20%, transparent) }',
+    '.x { outline-color: rebeccapurple }',
     '@keyframes k { to { color: black } }',
     "[data-theme='light'] .x { color: #fff }",
   ])('catches %s', (planted) => {
@@ -176,6 +199,11 @@ describe('values only from the tokens', () => {
     '.x { white-space: nowrap }',
     '.x { font: 500 var(--fs-ui)/var(--lh-ui) var(--font) }',
     '.x { padding: 0 10px; gap: 6px }',
+    '.x { color: var(--t1) }',
+    '.x { border: 1px solid var(--line) }',
+    '.x { border: none }',
+    '.x { outline: 2px solid currentColor }',
+    '.x { background: color-mix(in srgb, var(--bad) 20%, transparent) }',
   ])('allows %s', (planted) => {
     expect(offenders('planted.css', planted)).toEqual([]);
   });
