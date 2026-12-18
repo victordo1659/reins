@@ -1,16 +1,24 @@
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
-import type { ActName } from './keys.js';
-import type { Item } from './menus.js';
-import { putInside, type Pt } from './surface.js';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { archiveChat, deleteChat, unarchiveChat } from './api.js';
+import { CHAT_GONE, say } from './appEvents.js';
+import { placeMenu, putInside, type Pt } from './surface.js';
+import { title, type Sess } from './state.js';
 
-// `at` is in the view's coordinates; the menu flips to stay inside its offset parent. `onClose(true)` asks the caller to refocus the opener.
-export function ContextMenu({ items, at, onRun, onClose }: { items: Item[]; at: Pt; onRun: (act: ActName) => void; onClose: (refocus: boolean) => void }) {
+type Base = { label: string; danger?: boolean };
+/** `run` acts at once. `confirm` swaps the menu's items for its words, a `yes` button and Keep (focused). */
+export type MenuItem = (Base & { go: () => void; hint?: string; disabled?: boolean }) | (Base & { confirm: { words: string; yes: string; go: () => void } }) | '-';
+
+// `at` is in the view's coordinates (the page's, with `page`); the menu flips to stay inside. `onClose(true)` asks the caller to refocus the opener.
+export function ContextMenu({ items, at, page, onClose }: { items: MenuItem[]; at: Pt; page?: boolean; onClose: (refocus: boolean) => void }) {
   const el = useRef<HTMLDivElement>(null);
-  const buttons = () => [...el.current!.querySelectorAll<HTMLButtonElement>('button')];
+  const [asking, ask] = useState<{ words: string; yes: string; go: () => void } | null>(null);
+  const buttons = () => [...el.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
   useLayoutEffect(() => {
-    putInside(el.current!, at);
-    buttons()[0]?.focus();
-  }, []);
+    const m = el.current!;
+    if (page) { const p = placeMenu(at, { w: m.offsetWidth, h: m.offsetHeight }, { w: window.innerWidth, h: window.innerHeight }); m.style.left = `${p.x}px`; m.style.top = `${p.y}px`; }
+    else putInside(m, at);
+    (asking ? buttons().at(-1) : buttons()[0])?.focus();   // a question starts on Keep
+  }, [asking]);
   useEffect(() => {
     const away = (e: Event) => { if (!(e.target instanceof Node && el.current?.contains(e.target))) onClose(false); };
     const blur = () => onClose(false);
@@ -29,10 +37,46 @@ export function ContextMenu({ items, at, onRun, onClose }: { items: Item[]; at: 
   };
 
   return (
-    <div ref={el} className="sx-menu" role="menu" style={{ left: at.x, top: at.y }} onKeyDown={key} onPointerMove={(e) => e.stopPropagation()}>
-      {items.map((it, n) => it === '-'
+    <div ref={el} className={page ? 'sx-menu page' : 'sx-menu'} role="menu" style={{ left: at.x, top: at.y }} onKeyDown={key} onPointerMove={(e) => e.stopPropagation()}>
+      {asking ? (
+        <>
+          <p className="words">{asking.words}</p>
+          <button role="menuitem" className="danger" onClick={() => { asking.go(); onClose(false); }}>{asking.yes}</button>
+          <button role="menuitem" onClick={() => onClose(true)}>Keep</button>
+        </>
+      ) : items.map((it, n) => it === '-'
         ? <hr key={n} role="separator" />
-        : <button key={it.act} role="menuitem" onClick={() => { onRun(it.act); onClose(true); }}>{it.label}{it.hint && <kbd aria-hidden>{it.hint}</kbd>}</button>)}
+        : 'confirm' in it
+          ? <button key={n} role="menuitem" className={it.danger ? 'danger' : undefined} onClick={() => ask(it.confirm)}>{it.label}</button>
+          : <button key={n} role="menuitem" className={it.danger ? 'danger' : undefined} disabled={it.disabled} onClick={() => { it.go(); onClose(true); }}>{it.label}{it.hint && <kbd aria-hidden>{it.hint}</kbd>}</button>)}
     </div>
   );
+}
+
+/** A page menu for a row: `open` is the row's `onContextMenu`; `node` goes once in the list's render. From the keyboard the event's point is 0,0, so it sits at the row's bottom left. */
+export function useRowMenu(): { open: (e: MouseEvent<HTMLElement>, items: MenuItem[]) => void; node: ReactNode } {
+  const [m, set] = useState<{ items: MenuItem[]; at: Pt; opener: HTMLElement } | null>(null);
+  const open = (e: MouseEvent<HTMLElement>, items: MenuItem[]) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const row = e.currentTarget, r = row.getBoundingClientRect();
+    set({ items, at: e.button === 2 && (e.clientX || e.clientY) ?{ x: e.clientX, y: e.clientY } : { x: r.left, y: r.bottom }, opener: row.querySelector<HTMLElement>('button, [role="tab"]') ?? row });
+  };
+  const node = m && <ContextMenu page items={m.items} at={m.at} onClose={(back) => { set(null); if (back && m.opener.isConnected) m.opener.focus({ preventScroll: true }); }} />;
+  return { open, node };
+}
+
+/** The chat items both lists share: `first` (Rename, Close tab...), Archive or Unarchive, then Delete… asking first. `after` is where the focus goes once the chat is gone, read when Delete is pressed. */
+export function chatItems(s: Sess, first: MenuItem[], after: () => HTMLElement | null | undefined): MenuItem[] {
+  const changed = () => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: s.id }));
+  const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e));
+  const undo = () => { unarchiveChat(s.id).then(changed).catch(fail); };
+  const archive = () => { const run = undo; archiveChat(s.id).then(() => { changed(); say('Chat archived.', { calm: true, action: { label: 'Undo', run } }); }).catch(fail); };
+  const remove = () => { const next = after(); deleteChat(s.id).then(() => { changed(); next?.focus({ preventScroll: true }); }).catch(fail); };
+  return [
+    ...first,
+    s.archived ? { label: 'Unarchive', go: undo } : { label: 'Archive', go: archive },
+    '-',
+    { label: 'Delete…', danger: true, confirm: { words: `Delete "${title(s)}"? Its messages are removed for good.`, yes: 'Delete', go: remove } },
+  ];
 }

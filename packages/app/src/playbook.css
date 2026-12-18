@@ -148,6 +148,9 @@ input.sx-pill:focus, input.sx-code:focus { box-shadow: 0 0 0 2px var(--focus); }
 .sx-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .sx-menu kbd { font: inherit; font-size: var(--fs-meta); color: var(--t2); }
 .sx-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.sx-menu.page { position: fixed; }
+.sx-menu button:disabled { color: var(--t3); }
+.sx-menu .words { margin: 0; padding: 4px 8px 8px; max-width: 280px; overflow-wrap: anywhere; }
 .sx-ghost { position: absolute; box-sizing: border-box; margin: 0; opacity: 0.85; pointer-events: none; z-index: 50; }
 .sx-ghost * { pointer-events: none; }
 .sx-hat b { font-weight: 500; color: var(--t2); }

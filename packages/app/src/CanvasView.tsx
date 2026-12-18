@@ -1,7 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type MouseEvent as MouseEv, type PointerEvent } from 'react';
 import type { Step, Workflow } from '@reins/core';
 import { Icon } from './icons.js';
-import { ContextMenu } from './ContextMenu.js';
+import { ContextMenu, type MenuItem } from './ContextMenu.js';
 import { NodeFace } from './NodeFace.js';
 import { AddMenu } from './AddMenu.js';
 import { Wires, anchor } from './Wires.js';
@@ -469,7 +469,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
       {pop?.t === 'add' && <AddMenu at={pop.at} onPick={(family) => { closePop(false); add(pop, family); }} onClose={() => closePop(true)} />}
       {pop?.t === 'connect' && <Choices label="Connect to" items={pop.items} at={pop.at} onPick={(id) => connect(pop, id, pop.opener)} onClose={closePop} />}
       {pop?.t === 'offer' && <Choices label="Run side by side" items={[{ id: 'together', label: sideLabel() }]} at={pop.at} onPick={() => side(pop)} onClose={closePop} />}
-      {menu && <ContextMenu items={itemsFor(menu.t, menuCtx(menu))} at={menu.at} onRun={(a) => act[a]?.(menu.t === 'surface' ? '' : menu.id)}
+      {menu && <ContextMenu items={itemsFor(menu.t, menuCtx(menu)).map((it): MenuItem => it === '-' ? it : { label: it.label, go: () => act[it.act]?.(menu.t === 'surface' ? '' : menu.id), ...(it.hint ? { hint: it.hint } : {}) })} at={menu.at}
         onClose={(back) => { setMenu(undefined); if (back) (menu.opener.isConnected ? menu.opener : view.current)?.focus({ preventScroll: true }); }} />}
     </div>
   );
