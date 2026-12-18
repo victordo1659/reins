@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { ApiError, get, put } from '../api.js';
 import { Dropdown, type DropOption } from '../Dropdown.js';
 import type { Provider } from '../Chat.js';
-import type { ModRow } from '../providersStatus.js';
 import { Section } from './Section.js';
 import type { SectionProps } from './index.js';
 
@@ -11,22 +10,6 @@ export type RoleEntry = { provider: string; model: string; effort?: string };
 export type RoleMap = Record<string, RoleEntry>;
 
 export const NOT_SET = "Not set: everything uses the chat's model, as today.";
-
-/** The roles of the loaded `roles` mods, by `order`; a later mod with the same id replaces the label and `for` (as the server's `rolesOf`). */
-export function rolesFromRows(rows: ModRow[]): RoleInfo[] {
-  const mods = rows.filter((r) => r.kind === 'roles' && r.enabled)
-    .map((r) => ({ id: r.id, order: Number(r.manifest?.order ?? 0), list: (Array.isArray(r.manifest?.roles) ? r.manifest!.roles : []) as Array<Partial<RoleInfo>> }))
-    .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const out = new Map<string, RoleInfo>();
-  for (const m of mods) {
-    for (const r of m.list) {
-      if (typeof r.id !== 'string') continue;
-      const was = out.get(r.id);
-      out.set(r.id, { id: r.id, label: r.label ?? was?.label ?? r.id, for: r.for ?? was?.for ?? '' });
-    }
-  }
-  return [...out.values()];
-}
 
 /** The map with one role set, or cleared when `entry` is undefined. */
 export function withRole(map: RoleMap, id: string, entry: RoleEntry | undefined): RoleMap {
@@ -65,11 +48,11 @@ export function useRoleData() {
   const [problem, setProblem] = useState('');
   const load = async () => {
     const [mods, set, state] = await Promise.all([
-      get<{ mods: ModRow[] }>('/api/mods'),
+      get<{ roles?: RoleInfo[] }>('/api/mods'),
       get<{ 'roles.map'?: RoleMap }>('/api/restore/settings'),
       get<{ providers?: Provider[] }>('/api/state'),
     ]);
-    setData({ roles: rolesFromRows(mods.mods ?? []), map: set['roles.map'] ?? {}, providers: state.providers ?? [] });
+    setData({ roles: mods.roles ?? [], map: set['roles.map'] ?? {}, providers: state.providers ?? [] });
   };
   useEffect(() => { void load().catch((e) => setProblem(sayErr(e))); }, []);
   const save = async (map: RoleMap) => {

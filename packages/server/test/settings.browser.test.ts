@@ -123,6 +123,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       if (label === 'Safety') await sec.getByRole('checkbox', { name: 'Take a restore point before each job' }).waitFor();
       if (label === 'Providers') await sec.getByRole('list', { name: 'Providers' }).waitFor();
       if (label === 'Mods') await sec.locator('.mlist li.mrow').first().waitFor();
+      if (label === 'Roles') await sec.getByRole('combobox', { name: /provider$/ }).first().waitFor();
       const s = await size(page);
       expect(s.w, `${label}: sideways scroll`).toBeLessThanOrEqual(s.cw);
       expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual(label === 'Mods' ? Infinity : label === 'Memory' ? 2 * s.ch : s.ch);   // Mods is a list of every mod of every kind and scrolls (sideways never); Memory grows with the memory files group
