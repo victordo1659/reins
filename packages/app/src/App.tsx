@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import type { StepKind } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
 import { branchJobs, inPool } from './changes.js';
@@ -30,13 +29,14 @@ import { CommandBox } from './CommandBox.js';
 import { MarketplaceDialog, openMarketplace } from './ModStore.js';
 import { NEW_CHAT } from './palette.js';
 import { Welcome } from './Welcome.js';
-import { stepHook, type Cmd } from './commandBar.js';
-import { KINDS } from './canvasKinds.js';
+import { appCommands } from './commandBar.js';
+import { say, SAY, type Say } from './appEvents.js';
+import { useShortcut } from './shortcuts.js';
 import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
 import { newEntry, readView, withoutSet, writeView } from './viewHash.js';
 import './folder-wait.css';
-import { title as sessionTitle, afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
+import { afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
 
 const loadedAt = Date.now();
 
@@ -56,7 +56,8 @@ export function App() {
   const [reconnecting, setReconnecting] = useState(false);
   const [selected, setSelected] = useState<string | null>(fromHash);
   const [tab, setTab] = useState<Tab>(() => readView(location.hash).t ?? 'chat');
-  const [notice, setNotice] = useState('');
+  const [toast, setToast] = useState<Say | null>(null); // the red or calm toast say asked for
+  const [hold, setHold] = useState(false); // the pointer or focus is on it: its timer waits
   const [settings, setSettings] = useState<string | null>(() => readView(location.hash).set); // the open Settings section (set=<id> in the address), or null
   const [side, setSide] = useState<Side>(() => readView(location.hash).v ?? (fromHash() ? 'sessions' : 'agents')); // no side in the address: the session's, else the board
   const [agentFilter, setAgentFilter] = useState<AgentFilter>({ show: 'all' });
@@ -234,7 +235,9 @@ export function App() {
     if (saver.current?.cwd === c) saver.current.s.set(patch);
   };
 
-  const flash = (m: string) => { setNotice(m); setTimeout(() => setNotice(''), 4000); };
+  const flash = (m: string) => say(m);
+  useEffect(() => { const on = (e: Event) => { setHold(false); setToast((e as CustomEvent<Say>).detail); }; window.addEventListener(SAY, on); return () => window.removeEventListener(SAY, on); }, []);
+  useEffect(() => { if (!toast || hold) return; const t = setTimeout(() => setToast(null), toast.action ? 8000 : 4000); return () => clearTimeout(t); }, [toast, hold]);
   // The parallel runs (spec 5B): read at connect, after each group action, and when the number of sessions changes. A failed read only flashes.
   const [parallel, setParallel] = useState<ParallelView[]>([]);
   const parallelRef = useRef<ParallelView[]>([]);
@@ -390,21 +393,12 @@ export function App() {
   };
   const barRef = useRef(openBar);
   barRef.current = openBar;
+  useShortcut('new-other', () => void newRef.current());
+  useShortcut('bar', () => barRef.current());
   useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
-        e.preventDefault();
-        void newRef.current();
-      }
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        barRef.current();
-      }
-    };
     const fresh = () => void newRef.current();
-    window.addEventListener('keydown', on);
     window.addEventListener(NEW_CHAT, fresh);
-    return () => { window.removeEventListener('keydown', on); window.removeEventListener(NEW_CHAT, fresh); };
+    return () => window.removeEventListener(NEW_CHAT, fresh);
   }, []);
 
   // A chat row's button opens one draft in the editor on the Playbooks side; `n` makes the same draft open again.
@@ -432,17 +426,7 @@ export function App() {
   const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(null); setDoor(false); setChanged(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const onOpenDraft = (id: string) => { goSide('playbooks'); setDraftAsk((a) => ({ id, n: (a?.n ?? 0) + 1 })); };
   const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
-  // What the command bar offers. What does not apply is left out: a playbook needs an idle session, a step needs the Playbook open.
-  const commands = (): Cmd[] => {
-    const list = bar ?? [];
-    const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New chat', hint: 'Ctrl O', run: () => void newSession() }];
-    for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Chats', label: sessionTitle(s), hint: s.cwd.split(/[\\/]/).filter(Boolean).pop(), run: () => select(s.id) });
-    if (sess?.status === 'idle') for (const w of list) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => { post(`/api/sessions/${sess.id}/run`, { path: w.path }).catch((e) => flash(e.message)); } });
-    if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }
-    cmds.push({ id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: flip });
-    for (const [s, label] of [['sessions', 'Chats'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });
-    return cmds;
-  };
+  const commands = () => appCommands({ sessions: Object.values(st.sessions), sess, playbooks: bar ?? [], theme, settings: settings !== null, side, newChat: () => void newSession(), open: select, runPlaybook: (p) => { post(`/api/sessions/${sess?.id}/run`, { path: p }).catch((e) => flash(e.message)); }, flip, goSide });
 
   return (
     <div className={lone ? 'shell lone' : 'shell'}>
@@ -503,7 +487,7 @@ export function App() {
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
       {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
-      {notice && <div className="toast" role="alert">{notice}</div>}
+      {toast && <div className={toast.calm ? 'toast calm' : 'toast'} role={toast.calm ? 'status' : 'alert'} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.action && <button type="button" onClick={() => { toast.action!.run(); setToast(null); }}>{toast.action.label}</button>}</div>}
       <MarketplaceDialog onChanged={marketChanged} />
       {welcome && <Welcome onDone={welcomed} onChanged={marketChanged} />}
       <JobPrompt />

@@ -1,0 +1,46 @@
+import { useEffect, useRef } from 'react';
+
+/** One app-wide key. An id may have several rows (its desktop form and its browser form). An Alt row matches on `code`, because Mac Option and AltGr layouts change `key`; a Ctrl row matches on `key`, as keys.ts does. */
+export interface Shortcut { id: string; ctrl?: true; alt?: true; shift?: true; key?: string; code?: string; words: string }
+
+export const SHORTCUTS: ReadonlyArray<Shortcut> = [
+  { id: 'new-other', ctrl: true, key: 'o', words: 'New chat in another folder' },
+  { id: 'bar', ctrl: true, key: 'k', words: 'Command bar' },
+];
+
+type Keys = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
+
+const hit = (e: Keys, r: Shortcut) =>
+  (r.ctrl ? e.ctrlKey || e.metaKey : !e.ctrlKey && !e.metaKey) && !!r.alt === e.altKey && !!r.shift === e.shiftKey &&
+  (r.code ? e.code === r.code : e.key.toLowerCase() === r.key);
+
+/** The id of the first row the key matches. Pure; not `matchKey`, which is the canvas's. */
+export const matchShortcut = (e: Keys, rows: ReadonlyArray<Shortcut> = SHORTCUTS): string | undefined => rows.find((r) => hit(e, r))?.id;
+
+const CODES: Record<string, string> = { BracketRight: ']', BracketLeft: '[' };
+const label = (r: Shortcut) => [r.ctrl ? 'Ctrl' : '', r.alt ? 'Alt' : '', r.shift ? 'Shift' : '', r.code ? (CODES[r.code] ?? r.code.replace(/^(Key|Digit)/, '')) : r.key!.toUpperCase()].filter(Boolean).join(' ');
+
+/** The key as a hint: the Ctrl form in the desktop app, the Alt form in a browser when the id has one. */
+export function hintOf(id: string, desktop: boolean, rows: ReadonlyArray<Shortcut> = SHORTCUTS): string {
+  const mine = rows.filter((r) => r.id === id);
+  const row = (desktop ? mine.find((r) => r.ctrl) : mine.find((r) => r.alt)) ?? mine[0];
+  return row ? label(row) : '';
+}
+
+/** Runs `fn` on the key of `id`, anywhere in the window. Skips an event something else already handled, and handles the ones it acts on. Typing does not block it: Ctrl+K works in the box. */
+// ponytail: one listener per hook; a single dispatcher if the count passes about 20.
+export function useShortcut(id: string, fn: () => void, on = true): void {
+  const last = useRef(fn);
+  last.current = fn;
+  useEffect(() => {
+    if (!on) return;
+    const rows = SHORTCUTS.filter((r) => r.id === id);
+    const h = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || matchShortcut(e, rows) !== id) return;
+      e.preventDefault();
+      last.current();
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [id, on]);
+}

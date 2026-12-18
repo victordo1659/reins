@@ -1192,20 +1192,19 @@
   "run": {
     "reason": "the word run: the feed piece type 'run', a `run:` thunk or tool field, the run command. Not the run block. Also a variable holding a parallel run record.",
     "files": {
-      "packages/app/src/App.tsx": [
-        "const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New chat', hint: 'Ctrl O', run: () => void newSession() }];",
-        "for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Chats', label: sessionTitle(s), hint: s.cwd.split(/[\\\\/]/).filter(Boolean).pop(), run: () => select(s.id) });",
-        "if (sess?.status === 'idle') for (const w of list) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => { post(`/api/sessions/${sess.id}/run`, { path: w.path }).catch((e) => flash(e.message)); } });",
-        "if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }",
-        "cmds.push({ id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: flip });",
-        "for (const [s, label] of [['sessions', 'Chats'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });"
-      ],
+      "packages/app/src/App.tsx": [],
       "packages/app/src/Chat.tsx": [
         "const strand = f.pieces.find((p) => p.type === 'run' && p.newest);",
         "const k = step === undefined || strand?.type !== 'run' ? undefined : strand.items.flatMap((i) => ('knot' in i ? [i.knot] : [])).filter((x) => x.step === step).at(-1);"
       ],
       "packages/app/src/commandBar.ts": [
-        "export interface Cmd { id: string; group: string; label: string; hint?: string; run: () => void }"
+        "export interface Cmd { id: string; group: string; label: string; hint?: string; run: () => void }",
+        "const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New chat', hint: 'Ctrl O', run: c.newChat }];",
+        "for (const s of c.sessions) cmds.push({ id: `s:${s.id}`, group: 'Chats', label: sessionTitle(s), hint: s.cwd.split(/[\\\\/]/).filter(Boolean).pop(), run: () => c.open(s.id) });",
+        "if (c.sess?.status === 'idle') for (const w of c.playbooks) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => c.runPlaybook(w.path) });",
+        "if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }",
+        "cmds.push({ id: 'theme', group: 'Actions', label: c.theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: c.flip });",
+        "for (const [s, label] of [['sessions', 'Chats'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (c.settings || c.side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => c.goSide(s) });"
       ],
       "packages/app/src/feed.ts": [
         "| { type: 'run'; runId: string; workflow: string; newest: boolean; state: KnotState | 'live';",
@@ -1358,6 +1357,9 @@
       "packages/server/src/mods/discord/tools.ts": [
         "function target(run: TargetAction, channelOnly = false): Action {",
         "function register(name: string, description: string, properties: Input, required: string[], run: Action, readOnly = false) {"
+      ],
+      "packages/app/src/appEvents.ts": [
+        "export interface Say { text: string; calm?: boolean; action?: { label: string; run: () => void } }"
       ]
     }
   },
