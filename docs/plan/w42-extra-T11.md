@@ -1,0 +1,1 @@
+Lead extra (from T9): ContextMenu.tsx's 'Close other tabs' closes one tab per render, because closeTab in App.tsx reads its own render's tabs. Give App.tsx a closeTabs(ids) (or a functional state update) and have the tab menu use it, so 'Close other tabs' closes them all at once; add a check to an existing tabs test.
