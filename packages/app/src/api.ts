@@ -91,7 +91,11 @@ export const parallelRuns =() => get<{ runs: ParallelView[] }>('/api/parallel').
 export const jobState = () => get<JobState>('/api/jobs');
 export interface BgView { id: string; sessionId: string; name: string; state: 'running' | 'ended'; startedAt: number; lastLine: string; log: string }
 /** The background items now (one chat's when `session` is given); `holds` are who holds the computer. */
-export const backgroundItems = (session?: string) => get<{ items: BgView[] }>(`/api/background${session ? `?session=${encodeURIComponent(session)}` : ''}`).then((r) => r.items.filter((i) => i.state === 'running'));
+/** Close archives (the engine stops; the chat moves under Archived). A message or `unarchiveChat` brings it back. `deleteChat` is for good. */
+export const archiveChat = (id: string) => post(`/api/sessions/${encodeURIComponent(id)}/close`);
+export const unarchiveChat = (id: string) => post(`/api/sessions/${encodeURIComponent(id)}/unarchive`);
+export const deleteChat = (id: string) => del(`/api/sessions/${encodeURIComponent(id)}`);
+export const backgroundItems =(session?: string) => get<{ items: BgView[] }>(`/api/background${session ? `?session=${encodeURIComponent(session)}` : ''}`).then((r) => r.items.filter((i) => i.state === 'running'));
 export const backgroundHolds = () => get<{ holds: Array<{ name: string; sessionId: string; words: string }> }>('/api/background/count').then((r) => r.holds);
 export const stopBackground = (id: string) => post(`/api/background/${id}/stop`);
 export const choosePoint = (id: string, point: string, to: 'kept' | 'revised') => post(`/api/sessions/${id}/choose`, { point, to });

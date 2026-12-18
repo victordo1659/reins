@@ -13,6 +13,8 @@ export type Store = ReturnType<typeof openStore>;
 export interface SessionRow {
   id: string; cwd: string; engine: string; model?: string; effort?: string; title?: string;
   engineSessionId?: string; createdAt: number; updatedAt: number;
+  /** When the person archived the chat (the Close action); a new message or Unarchive clears it. */
+  archivedAt?: number;
 }
 export interface LogRow { sessionId: string; seq: number; ts: number; runId?: string; type: string; data: unknown }
 export interface ParallelTask { name: string; sessionId: string }
@@ -54,6 +56,7 @@ const toSession = (r: any): SessionRow => ({
   ...(r.title != null ? { title: r.title } : {}),
   ...(r.engine_session_id != null ? { engineSessionId: r.engine_session_id } : {}),
   createdAt: r.created_at, updatedAt: r.updated_at,
+  ...(r.archived_at != null ? { archivedAt: r.archived_at } : {}),
 });
 
 const toLog = (r: any): LogRow => ({
@@ -301,7 +304,7 @@ export function openStore(file: string) {
   }
   // W6: the automatic-memory columns (a database made before W6 has none).
   const hasCol = (table: string, col: string) => (db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col);
-  for (const [table, col, type] of [['memory_ledger', 'from_session', 'text'], ['memory_ledger', 'from_seq', 'integer'], ['memory_ledger', 'replaced', 'text'], ['memory_ledger', 'what', 'text'], ['preferences', 'by', 'text']]) {
+  for (const [table, col, type] of [['memory_ledger', 'from_session', 'text'], ['memory_ledger', 'from_seq', 'integer'], ['memory_ledger', 'replaced', 'text'], ['memory_ledger', 'what', 'text'], ['preferences', 'by', 'text'], ['sessions', 'archived_at', 'integer']]) {
     if (!hasCol(table, col)) db.exec(`alter table ${table} add column "${col}" ${type}`);
   }
   const insRun = db.prepare('insert into runs (id, workflow_path, cwd, created_at) values (?, ?, ?, ?)');
@@ -394,6 +397,29 @@ export function openStore(file: string) {
     },
     listSessions(): SessionRow[] {
       return listSessions.all().map(toSession);
+    },
+    /** W42: `at` archives the chat, `null` brings it back. Does not touch `updated_at`. */
+    setArchived(id: string, at: number | null) {
+      db.prepare('update sessions set archived_at = ? where id = ?').run(at, id);
+    },
+    /**
+     * W42: remove a chat for good, in one transaction: its `sessions` row, its `session_log` rows and its `auto_seen` marks.
+     * A draft that named it keeps its place and loses the id. Runs, costs and the notes that came from it are not the chat's own and stay.
+     */
+    deleteSession(id: string) {
+      db.exec('begin');
+      try {
+        db.prepare('update drafts set session_id = null where session_id = ?').run(id);
+        db.prepare('delete from session_log where session_id = ?').run(id);
+        db.prepare('delete from auto_seen where session_id = ?').run(id);
+        db.prepare('delete from sessions where id = ?').run(id);
+        db.exec('commit');
+      } catch (e) {
+        db.exec('rollback');
+        throw e;
+      }
+      seqs.delete(id);
+      warned.delete(id);
     },
     /** `model: null` clears the model (the provider's default). */
     updateSession(id: string, patch: { title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {
