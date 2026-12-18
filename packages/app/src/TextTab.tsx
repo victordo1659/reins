@@ -7,7 +7,8 @@ import { deleteKeeping } from './checkKind.js';
 import { stepHook } from './commandBar.js';
 import { FULL, pruneLayout, removeLoose, STATE_MAX, stateBytes } from './arrange.js';
 import { stepIds, stepKey, withoutNested, type Key } from './selection.js';
-import { ApiError, get, post, put } from './api.js';
+import { ApiError, deletePlaybook, get, post, put } from './api.js';
+import { useRowMenu, type MenuItem } from './ContextMenu.js';
 import { stopSession } from './RunLine.js';
 import { TimingCtx } from './timeChips.js';
 import { CODE_TAB, restoreFile, restoreStep, skipPreview, type CanvasView, type EditorState, type Got, type Layout, type Tab } from './editorState.js';
@@ -102,7 +103,8 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   }, [naming]);
   const [probOpen, setProbOpen] = useState(false);   // the problems list hangs under the toolbar (always in Code)
   const [msg, setMsg] = useState('');
-  const ta = useRef<HTMLTextAreaElement>(null);
+  const menu = useRowMenu();
+  const ta =useRef<HTMLTextAreaElement>(null);
   const pre = useRef<HTMLPreElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
   const dirty = file !== null && text !== saved;
@@ -148,6 +150,23 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     if (restored && file !== null && !dirty) setView(file, { script: undefined, free: undefined, loose: undefined, ...lay });
   }, [lay, dirty]);
 
+  // Right-click, Shift+F10 or the menu key on a playbook row. Delete removes the file for good; an editor open on it goes back to the list.
+  const listItems = (w: Listed): MenuItem[] => [
+    { label: 'Open', go: () => { if (w.path !== file) void open(w.path); } },
+    ...(sess.status === 'idle' ? [{ label: 'Run', go: () => { post(`${base}/run`, { path: w.path }).then(() => onChat()).catch((e: Error) => setMsg(e.message)); } }] : []),
+    ...(w.skill ? [] : ['-' as const, {
+      label: 'Delete…', danger: true,
+      confirm: {
+        words: `Delete the playbook "${w.name}"? Its file ${w.path.split(/[\\/]/).pop()} is removed from the folder. This cannot be undone.`, yes: 'Delete',
+        go: () => {
+          deletePlaybook(sess.id, w.path).then(() => {
+            if (w.path === file) { setFile(null); setText(''); setSaved(''); setPrev(null); setStepId(undefined); onState({ workflow: undefined, stepId: undefined }); }
+            return refresh();
+          }).catch((e: Error) => setMsg(e.message));
+        },
+      },
+    }]),
+  ];
   const leave = () => !dirty || window.confirm('Discard unsaved changes?');
   const open = async (path: string, force = false) => {
     if (!force && !leave()) return;
@@ -411,6 +430,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
         </button>, problems)}
       {slot && createPortal(
         <div className="wflist">
+          {menu.node}
           <SuggestedPlaybooks cwd={sess.cwd} tick={tick} onOpen={setDraftId} />
           {naming ? (
             <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
@@ -427,7 +447,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
               <header>{g.title}</header>
               <ul>
                 {g.items.map((w) => (
-                  <li key={w.path}>
+                  <li key={w.path} onContextMenu={(e) => menu.open(e, listItems(w))}>
                     <button className="item" aria-current={w.path === file ? 'true' : undefined} onClick={() => { if (w.path !== file) void open(w.path); }}>
                       <WorkflowName w={w} />
                     </button>

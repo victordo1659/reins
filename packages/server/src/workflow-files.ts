@@ -90,6 +90,16 @@ export function writeWorkflow(cwd: string, dir: string, p: string, text: string,
   return { status: 200, body: { diagnostics: loadWorkflowText(text, r.abs).diagnostics } };
 }
 
+/** Removes a playbook file, for good. Same path checks as a read; a skill's playbook is the skill's, so it stays (409). */
+export function deleteWorkflow(cwd: string, dir: string, p: string, skills?: string[]): Reply {
+  const abs = path.resolve(cwd, p);
+  if (skills?.some((s) => path.relative(s, abs) === '')) return { status: 409, body: { error: 'This playbook belongs to a skill. Remove the skill instead.' } };
+  const r = resolveWorkflowPath(cwd, dir, p, { forWrite: false, skills });
+  if ('error' in r) return reply(r);
+  try { fs.unlinkSync(r.abs); } catch { return reply(denied(404, 'No such playbook.')); }
+  return { status: 200, body: { ok: true } };
+}
+
 export function previewWorkflow(cwd: string, dir: string, p: string, text: string, stepId?: string, skills?: string[]): Reply {
   const r = resolveWorkflowPath(cwd, dir, p, { forWrite: false, missingOk: true, skills });
   if ('error' in r) return reply(r);

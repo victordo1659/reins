@@ -73,6 +73,11 @@ describe('the form and its calls', () => {
     expect(form({ error: words })).toContain('Not saved: Use one of: &quot;30m&quot;');
     expect(form()).not.toContain('role="alert"');
   });
+  it('says so under the form when the delivery list could not be read', () => {
+    const h = form({ deliveryError: 'Could not read the delivery list: down' });
+    expect(h).toContain('Could not read the delivery list: down');
+    expect(form()).not.toContain('delivery list');
+  });
   it('Run now posts the route', async () => {
     await act('j1', 'run');
     expect(calls).toEqual([['POST', '/api/cron/j1/run']]);

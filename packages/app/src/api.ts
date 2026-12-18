@@ -95,6 +95,10 @@ export interface BgView { id: string; sessionId: string; name: string; state: 'r
 export const archiveChat = (id: string) => post(`/api/sessions/${encodeURIComponent(id)}/close`);
 export const unarchiveChat = (id: string) => post(`/api/sessions/${encodeURIComponent(id)}/unarchive`);
 export const deleteChat = (id: string) => del(`/api/sessions/${encodeURIComponent(id)}`);
+/** Removes a playbook file for good (no trash). */
+export const deletePlaybook = (id: string, path: string) => del(`/api/sessions/${encodeURIComponent(id)}/workflow?path=${encodeURIComponent(path)}`);
+/** Forgets a parallel run's record; its chats stay. */
+export const forgetRun = (id: string) => post(`/api/parallel/${encodeURIComponent(id)}/forget`);
 export const backgroundItems =(session?: string) => get<{ items: BgView[] }>(`/api/background${session ? `?session=${encodeURIComponent(session)}` : ''}`).then((r) => r.items.filter((i) => i.state === 'running'));
 export const backgroundHolds = () => get<{ holds: Array<{ name: string; sessionId: string; words: string }> }>('/api/background/count').then((r) => r.holds);
 export const stopBackground = (id: string) => post(`/api/background/${id}/stop`);

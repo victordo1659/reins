@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, type MouseEvent } from 'react';
 import type { Job, Run } from '@reins/server/mods/scheduler/jobs.js';
 import { ApiError, del, get, post, put } from './api.js';
+import { useRowMenu, type MenuItem } from './ContextMenu.js';
 import { isDesktop } from './notify.js';
 import { Dropdown } from './Dropdown.js';
 import { OptionPicker } from './OptionPicker.js';
@@ -61,10 +62,14 @@ export async function updateJob(id: string, body: FormBody): Promise<string | un
   try { await put(`/api/cron/${encodeURIComponent(id)}`, body); return undefined; } catch (e) { return say(e); }
 }
 
+/** How a row opens its menu: the page owns the menu, the row says which job and how to press one of its own buttons. */
+const JobMenu = createContext<(e: MouseEvent<HTMLElement>, j: CronJob, press: (button: string) => void) => void>(() => undefined);
+
 function JobRow({ j, onOpen, onAct, onEdit, onRemove }: { j: CronJob; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {
+  const open = useContext(JobMenu);
   const state = j.ended ? 'ended' : j.paused ? 'paused' : undefined;
   return (
-    <li className="schp-job">
+    <li className="schp-job" onContextMenu={(e) => { const row = e.currentTarget; open(e, j, (name) => [...row.querySelectorAll<HTMLButtonElement>('.schp-btns button')].find((b) => b.textContent === name)?.click()); }}>
       <div className="schp-main">
         <b>{j.name}</b>
         <span className="schp-when">{scheduleWords(j.schedule)}</span>
@@ -94,8 +99,8 @@ export function optionFields(editing: boolean, f: { provider: string; model: str
 }
 
 /** The form. `error` is the server's words for the last save; the page clears it on the next try. */
-export function ScheduleForm({ job, folders, providers, deliveries, workflows, error, onFolder, onSave, onCancel }: {
-  job?: CronJob; onCancel?: () => void;
+export function ScheduleForm({ job, folders, providers, deliveries, workflows, error, deliveryError, onFolder, onSave, onCancel }: {
+  job?: CronJob; onCancel?: () => void; deliveryError?: string;
   folders: string[]; providers: Provider[]; deliveries: Delivery[]; workflows: Array<{ path: string; name: string }>; error: string;
   onFolder: (cwd: string) => void; onSave: (b: FormBody) => void;
 }) {
@@ -139,6 +144,7 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
           {deliveries.map((d) => <label key={d.id} className="schp-check"><input type="checkbox" checked={picked(d.id)} onChange={(e) => setDeliver((cur) => (e.target.checked ? [...(cur ?? []), d.id] : (cur ?? []).filter((x) => x !== d.id)))} />{d.label}</label>)}
         </fieldset>
       )}
+      {deliveryError && <p className="schp-error" role="alert">{deliveryError}</p>}
       {error && <p className="schp-error" role="alert">{error}</p>}
       <button type="submit">{job ? 'Save job' : 'Add job'}</button>
       {onCancel && <button type="button" onClick={onCancel}>Cancel</button>}
@@ -153,6 +159,7 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
   const [workflows, setWorkflows] = useState<Array<{ path: string; name: string }>>([]);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [deliveryError, setDeliveryError] = useState('');
   const [editing, setEditing] = useState<CronJob | undefined>();
   const reload = () => get<CronList>('/api/cron').then(setList).catch((e) => setNote(say(e)));
   const folder = (cwd: string) => { if (cwd) get<{ workflows: Array<{ path: string; name: string }> }>(`/api/workflows?cwd=${encodeURIComponent(cwd)}`).then((r) => setWorkflows(r.workflows)).catch(() => setWorkflows([])); };
@@ -160,24 +167,35 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
     void reload();
     const t = setInterval(() => void reload(), 15_000);
     get<{ mods: Array<{ id: string; kind: string; label?: string; enabled?: boolean }> }>('/api/mods')
-      .then((r) => setDeliveries(r.mods.filter((m) => m.kind === 'delivery' && m.enabled !== false).map((m) => ({ id: m.id, label: m.label ?? m.id })))).catch(() => {});
+      .then((r) => setDeliveries(r.mods.filter((m) => m.kind === 'delivery' && m.enabled !== false).map((m) => ({ id: m.id, label: m.label ?? m.id })))).catch((e) => setDeliveryError(`Could not read the delivery list: ${say(e)}`));
     folder(folders[0] ?? '');
     return () => clearInterval(t);
   }, []);
   const run = (p: Promise<unknown>) => p.then(() => { setNote(''); return reload(); }).catch((e) => setNote(say(e)));
+  const menu = useRowMenu();
+  const edit = (j: CronJob) => { setError(''); setEditing(j); folder(j.cwd); };
+  // Right-click, Shift+F10 or the menu key on a job. It does what the row's buttons do (so the two never differ); the Remove button stays for the mouse.
+  const items = (j: CronJob, press: (button: string) => void): MenuItem[] => [
+    { label: 'Run now', go: () => press('Run now') },
+    ...(j.ended ? [] : [{ label: j.paused ? 'Resume' : 'Pause', go: () => press(j.paused ? 'Resume' : 'Pause') }]),
+    { label: 'Edit', go: () => edit(j) },
+    '-',
+    { label: 'Delete…', danger: true, confirm: { words: `Delete the job "${j.name}"? Its past chats stay.`, yes: 'Delete', go: () => void run(remove(j.id)) } },
+  ];
   return (
     <main className="chat schp">
       <h2>Schedule</h2>
       <p className="hint">{modeLine(list.tray, isDesktop(navigator.userAgent))}</p>
       <p className="hint">{autoLine(list.autoApprove)}</p>
+      {menu.node}
       {note && <p className="schp-error" role="alert">{note}</p>}
       {list.jobs.length === 0 ? <p className="hint">No scheduled jobs yet.</p> : (
-        <ul className="schp-jobs">
-          {list.jobs.map((j) => <JobRow key={j.id} j={j} onOpen={onOpen} onAct={(w) => void run(act(j.id, w))} onEdit={() => { setError(''); setEditing(j); folder(j.cwd); }} onRemove={() => { if (confirm(`Remove ${j.name}? Its past chats stay.`)) void run(remove(j.id)); }} />)}
-        </ul>
+        <JobMenu.Provider value={(e, j, press) => menu.open(e, items(j, press))}><ul className="schp-jobs">
+          {list.jobs.map((j) => <JobRow key={j.id} j={j} onOpen={onOpen} onAct={(w) => void run(act(j.id, w))} onEdit={() => edit(j)} onRemove={() => { if (confirm(`Remove ${j.name}? Its past chats stay.`)) void run(remove(j.id)); }} />)}
+        </ul></JobMenu.Provider>
       )}
       <h3>{editing ? `Edit ${editing.name}` : 'New job'}</h3>
-      <ScheduleForm key={editing?.id ?? 'new'} job={editing} folders={folders} providers={providers} deliveries={deliveries} workflows={workflows} error={error} onFolder={folder}
+      <ScheduleForm key={editing?.id ?? 'new'} job={editing} folders={folders} providers={providers} deliveries={deliveries} workflows={workflows} error={error} deliveryError={deliveryError} onFolder={folder}
         onCancel={editing ? () => { setError(''); setEditing(undefined); } : undefined}
         onSave={(b) => { setError(''); void (editing ? updateJob(editing.id, b) : createJob(b)).then((words) => { if (words) setError(words); else { setEditing(undefined); void reload(); } }); }} />
     </main>
