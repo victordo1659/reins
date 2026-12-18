@@ -4,6 +4,7 @@ import type { LogRow } from '@reins/server/store.js';
 import { generic, short } from '../generic.js';
 import { Icon, type IconName } from '../icons.js';
 import { Horse } from '../Horse.js';
+import { CopyButton } from '../copy.js';
 import { Md } from '../Md.js';
 import { MediaList } from '../Media.js';
 import type { Ctx } from '../rows.js';
@@ -37,7 +38,7 @@ function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
         {call?.refused !== undefined ? '✗ blocked' : call && 'result' in call ? `✓ ${((call.ms ?? 0) / 1000).toFixed(1)} s`
           : ctx.running ? <span className="sx-spin" role="img" aria-label="running" /> : null}
       </span></summary>
-      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{call && 'result' in call && <pre className="result">{pretty(call.result)}</pre>}{inside.length > 0 && <MediaList media={inside} />}
+      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{call && 'result' in call && <><pre className="result">{pretty(call.result)}</pre><CopyButton text={pretty(call.result)} name="Copy output" /></>}{inside.length > 0 && <MediaList media={inside} />}
         {call?.refused !== undefined && <div className="bad">blocked: {call.refused}</div>}</>}
     </details>
     {out.length > 0 && <MediaList media={out} actions />}</>
@@ -78,7 +79,7 @@ function Reasoning({ e, live }: { e: { tokens?: number; text: string }; live: bo
 }
 
 export const engineEvents = new Map<EngineEvent['type'], Render>([
-  ['text', (e, _row, ctx) => <div className="msg agent txt"><Md text={e.text} />{typeof e.text === 'string' && e.text.trim() && <Speaker id={ctx.sess.id} text={e.text} />}</div>],
+  ['text', (e, _row, ctx) => <div className="msg agent txt"><Md text={e.text} />{typeof e.text === 'string' && e.text.trim() && <><Speaker id={ctx.sess.id} text={e.text} /><CopyButton text={e.text} name="Copy reply" /></>}</div>],
   ['tool_call', (e, row, ctx) => <ToolBead e={e} row={row} ctx={ctx} />],
   ['refusal', (e) => <div className="row bad">refused: {e.reason}</div>],
   ['card_delivered', (e) => chip(e)],
