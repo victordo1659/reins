@@ -1,0 +1,8 @@
+.cbar.keys { max-height: 80vh; overflow-y: auto; }
+.cbar.keys:focus-visible { outline: none; }
+.cbar.keys h2 { margin: 0; padding: var(--s3); border-bottom: 1px solid var(--line); font-size: var(--fs-ui); }
+.cbar.keys h3 { margin: 0; padding: var(--s2) var(--s3) var(--s1); color: var(--t2); font-size: var(--fs-meta); font-weight: 600; }
+.cbar ul.keys { max-height: none; overflow: visible; }
+.cbar ul.keys li { display: flex; align-items: center; gap: var(--s3); height: var(--row); padding: 0 var(--s3); }
+.cbar ul.keys li span { flex: 1; min-width: 0; }
+.cbar ul.keys kbd { color: var(--t2); font: inherit; font-size: var(--fs-sm); }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LogRow } from '@reins/server/store.js';
-import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
+import { ApiError, archiveChat, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream, unarchiveChat } from './api.js';
 import { branchJobs, inPool } from './changes.js';
 import { busyPhase, groupedIds, type ParallelView } from './parallel.js';
 import { ParallelStart } from './ParallelStart.js';
@@ -38,7 +38,12 @@ import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } 
 import { applyTheme, readTheme, type Theme } from './theme.js';
 import { newEntry, readView, withoutSet, writeView } from './viewHash.js';
 import './folder-wait.css';
-import { afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
+import { afterOf, dropSessions, finishReplay, initial, loadSessions, openQuestions, pageTitle, reduceAll, takeRefill, title as sessionTitle, type SessionView, type State } from './state.js';
+import { KeysDialog } from './KeysDialog.js';
+import { usePanel } from './panels.js';
+import { downloadChat } from './chat-export.js';
+import { stopSession } from './RunLine.js';
+import { compressBlock, compressBusy, hasReplied } from './usage.js';
 
 const loadedAt = Date.now();
 
@@ -79,9 +84,10 @@ export function App() {
   // Asked again on leaving Settings (a block may have been imported, trusted, disabled or removed there); the bump draws the new lists.
   const [kindsReady, setKindsReady] = useState(false);
   const [, drawKinds] = useState(0);
+  const blocksWarned = useRef(false); // a failed read is said once, not on every read after Settings
   const readKinds = () => get<{ kinds: unknown; conds: unknown; cards: unknown; questions: unknown }>('/api/kinds')
     .then((r) => { setKinds(r.kinds); setConds(r.conds); setCards(r.cards); setQuestions(r.questions); drawKinds((n) => n + 1); })
-    .catch(() => {});
+    .catch((e: Error) => { if (!blocksWarned.current) { blocksWarned.current = true; say(`Could not read the blocks: ${e.message}`); } });
   useEffect(() => {
     if (!token) return;
     void readKinds().finally(() => setKindsReady(true));
@@ -403,10 +409,12 @@ export function App() {
   newRef.current = newSession;
   // Ctrl+K: the command bar. The playbooks of the open session are read when it opens.
   const [bar, setBar] = useState<Array<{ path: string; name: string }> | null>(null);
+  const [keys, setKeys] = useState(false); // the Keyboard shortcuts dialog
+  const [panelOpen, togglePanel] = usePanel('side');
   const openBar = () => {
     setBar((b) => b ?? []);
     const open = view.current.selected ? stRef.current.sessions[view.current.selected] : undefined;
-    if (open) get<{ workflows: Array<{ path: string; name: string }> }>(`/api/workflows?cwd=${encodeURIComponent(open.cwd)}`).then((r) => setBar((b) => (b ? r.workflows : b))).catch(() => {});
+    if (open) get<{ workflows: Array<{ path: string; name: string }> }>(`/api/workflows?cwd=${encodeURIComponent(open.cwd)}`).then((r) => setBar((b) => (b ? r.workflows : b))).catch((e: Error) => flash(`Could not read the playbooks: ${e.message}`));
   };
   const barRef = useRef(openBar);
   barRef.current = openBar;
@@ -417,6 +425,8 @@ export function App() {
   useEffect(() => writeTabs(localStorage, tabs), [tabs]);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  // Several tabs at once (Close other tabs): one functional update, so none waits for a render. The caller has already shown the tab it keeps.
+  const closeTabs = (ids: string[]) => setTabs((t) => t.filter((x) => !ids.includes(x)));
   const closeTab = (id: string) => {
     const r = closeIn(tabs, id);
     if (id !== selected) return setTabs(r.list);
@@ -428,7 +438,9 @@ export function App() {
   closeRef.current = closeTab;
   const go = (id: string | null) => { if (id) selectRef.current(id); };
   useShortcut('new-other', () => void newRef.current());
-  useShortcut('new', () => { const cur = view.current.selected ? stRef.current.sessions[view.current.selected] : undefined; if (cur) void start(cur.cwd); else void newRef.current(); });
+  const newHere = () => { const cur = view.current.selected ? stRef.current.sessions[view.current.selected] : undefined; if (cur) void start(cur.cwd); else void newRef.current(); };
+  useShortcut('new', newHere);
+  useShortcut('help', () => setKeys(true), true, false);
   useShortcut('tab-next', () => go(next(tabsRef.current, view.current.selected, 1)));
   useShortcut('tab-prev', () => go(next(tabsRef.current, view.current.selected, -1)));
   useShortcut('focus-box', () => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus());
@@ -474,7 +486,24 @@ export function App() {
   const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(null); setDoor(false); setChanged(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const onOpenDraft = (id: string) => { goSide('playbooks'); setDraftAsk((a) => ({ id, n: (a?.n ?? 0) + 1 })); };
   const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
-  const commands = () => appCommands({ sessions: Object.values(st.sessions), sess, playbooks: bar ?? [], theme, settings: settings !== null, side, newChat: () => void newSession(), open: select, runPlaybook: (p) => { post(`/api/sessions/${sess?.id}/run`, { path: p }).catch((e) => flash(e.message)); }, flip, goSide });
+  const archive = (id: string) => {
+    const changedEvent = () => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: id }));
+    const run = () => { unarchiveChat(id).then(changedEvent).catch((e) => flash(e.message)); };
+    archiveChat(id).then(() => {
+      changedEvent();
+      say('Chat archived.', { calm: true, action: { label: 'Undo', run } });
+    }).catch((e) => flash(e.message));
+  };
+  const commands = () => appCommands({
+    sessions: Object.values(st.sessions), sess, playbooks: bar ?? [], theme, settings: settings !== null, side, desktop: isDesktop(navigator.userAgent), panelOpen, tabs,
+    compressWords: sess ? compressBlock({ busy: compressBusy(sess.status, openQuestions(sess).map((r) => (r.data as { kind?: string }).kind)), replied: hasReplied(sess.rows) }) : undefined,
+    sections: SECTIONS.map(({ id, label }) => ({ id, label })),
+    newChat: () => void newSession(), newHere, open: select, runPlaybook: (p) => { post(`/api/sessions/${sess?.id}/run`, { path: p }).catch((e) => flash(e.message)); }, flip, goSide, openMods: openMarketplace, openSettings,
+    halt: () => { if (sess) void stopSession(sess, flash); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archive(sess.id); },
+    exportChat: () => { if (sess) downloadChat(sess.id, sessionTitle(sess)).catch((e) => flash(`Could not export the chat: ${(e as Error).message}`)); },
+    compress: () => { if (sess) post(`/api/sessions/${sess.id}/compress`).catch((e) => flash(e.message)); },
+    togglePanel, closeTab: () => { if (selected) closeTab(selected); }, stepTab: (by) => go(next(tabsRef.current, selected, by)), openShortcuts: () => setKeys(true),
+  });
 
   return (
     <div className={lone ? 'shell lone' : 'shell'}>
@@ -517,7 +546,7 @@ export function App() {
         <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? (
         <div className="chatcol">
-        <ChatTabs list={tabs} sessions={st.sessions} selected={selected} onSelect={(id) => { select(id); }} onClose={closeTab} />
+        <ChatTabs list={tabs} sessions={st.sessions} selected={selected} onSelect={select} onClose={closeTab} onCloseOthers={(keep) => { if (keep === selected || select(keep)) closeTabs(tabs.filter((x) => x !== keep)); }} />
         <Chat
           key={sess.id} sess={sess} autoApprove={st.autoApprove === true} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
           onTab={toTab} slot={slot} problems={probSlot} changes={changed} onChanges={setChanged}
@@ -537,6 +566,7 @@ export function App() {
       )}
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
       {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
+      {keys && <KeysDialog onClose={() => setKeys(false)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
       {toast && <div className={toast.calm ? 'toast calm' : 'toast'} role={toast.calm ? 'status' : 'alert'} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.action && <button type="button" onClick={() => { toast.action!.run(); setToast(null); }}>{toast.action.label}</button>}</div>}
       <MarketplaceDialog onChanged={marketChanged} />

@@ -23,7 +23,7 @@ export function CommandBox({ items, onClose }: { items: Cmd[]; onClose: () => vo
       <div className="cbar" role="dialog" aria-modal="true" aria-label="Command bar" onKeyDown={key}>
         <div className="q"><Icon name="search" />
           <input autoFocus role="combobox" aria-label="Search" aria-expanded="true" aria-controls="cbar-list" aria-activedescendant={found[cur] ? `cbar-${cur}` : undefined} aria-autocomplete="list"
-            placeholder="Search sessions, playbooks, steps and actions" value={q} onChange={(e) => { setQ(e.target.value); setAt(0); }} />
+            placeholder="Search chats, playbooks, steps and actions" value={q} onChange={(e) => { setQ(e.target.value); setAt(0); }} />
         </div>
         <ul id="cbar-list" role="listbox" aria-label="Commands" ref={list}>
           {found.map((c, i) => (

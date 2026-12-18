@@ -136,8 +136,11 @@ describe.skipIf(skip)('right-click menus (W42 T9)', () => {
     await expect.poll(() => strip.getByRole('tab').count()).toBe(3);
     await strip.getByRole('tab', { name: 'Charlie chat', exact: true }).click({ button: 'right' });
     for (const n of ['Close tab', 'Close other tabs', 'Archive', 'Delete…']) expect(await menu.getByRole('menuitem', { name: n, exact: true }).count()).toBe(1);
+    // every tab count the strip shows from now on: closed all at once, it goes 3 to 1 and never shows 2
+    await page.evaluate(`window.__counts = []; new MutationObserver(() => window.__counts.push(document.querySelectorAll('[aria-label="Open chats"] [role="tab"]').length)).observe(document.querySelector('[aria-label="Open chats"]'), { childList: true, subtree: true })`);
     await menu.getByRole('menuitem', { name: 'Close other tabs', exact: true }).click();
     await expect.poll(() => strip.getByRole('tab').allInnerTexts()).toEqual(['Charlie chat']);
+    expect(await page.evaluate<number[]>('window.__counts')).not.toContain(2);
     expect(errors).toEqual([]);
   }, T);
 });

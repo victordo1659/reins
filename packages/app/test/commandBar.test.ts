@@ -8,25 +8,71 @@ const labels = (q: string, items: Cmd[]) => matchCommands(q, items).map((c) => c
 
 describe('appCommands', () => {
   const sess = { id: 's1', cwd: 'C:\\work\\reins', status: 'idle', explicitTitle: 'Fix it' } as unknown as Sess;
-  const ctx = (over: Partial<AppCtx> = {}) => ({ sessions: [sess], sess, playbooks: [{ path: 'a.reins.md', name: 'bug-fix' }], theme: 'dark' as const, settings: false, side: 'sessions' as Side, newChat: () => {}, open: () => {}, runPlaybook: () => {}, flip: () => {}, goSide: () => {}, ...over });
-  it('is the list the app drew before the move: New chat, a chat, a playbook, theme, Views', () => {
-    expect(appCommands(ctx()).map((c) => [c.id, c.group, c.label, c.hint])).toEqual([
-      ['new', 'Actions', 'New chat', 'Ctrl O'],
+  const no = () => {};
+  const ctx = (over: Partial<AppCtx> = {}): AppCtx => ({
+    sessions: [sess], sess, playbooks: [{ path: 'a.reins.md', name: 'bug-fix' }], theme: 'dark', settings: false, side: 'sessions' as Side, desktop: true, panelOpen: true, tabs: ['s1', 's2'], compressWords: undefined, sections: ['providers', 'roles', 'safety', 'memory', 'mods'].map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) })),
+    openMods: no, newChat: no, newHere: no, open: no, runPlaybook: no, flip: no, goSide: no, halt: no, rename: no, archive: no, exportChat: no, compress: no, togglePanel: no, closeTab: no, stepTab: no, openShortcuts: no, openSettings: no, ...over,
+  });
+  const ids = (c: AppCtx) => appCommands(c).map((x) => x.id);
+  it('an idle chat: the actions, the chat, the playbook, the theme', () => {
+    expect(appCommands(ctx()).filter((c) => ['Actions', 'Chats', 'Playbooks'].includes(c.group)).map((c) => [c.id, c.group, c.label, c.hint])).toEqual([
+      ['new', 'Actions', 'New chat', 'Ctrl T'],
+      ['new-other', 'Actions', 'New chat in another folder', 'Ctrl O'],
+      ['rename', 'Actions', 'Rename', undefined],
+      ['archive', 'Actions', 'Archive', undefined],
+      ['export', 'Actions', 'Export', undefined],
+      ['compress', 'Actions', 'Compress context', undefined],
       ['s:s1', 'Chats', 'Fix it', 'reins'],
       ['p:a.reins.md', 'Playbooks', 'Run bug-fix', undefined],
       ['theme', 'Actions', 'Use the light theme', undefined],
-      ['v:playbooks', 'Views', 'Playbooks', undefined],
-      ['v:agents', 'Views', 'Agents', undefined],
     ]);
+  });
+  it('the views, settings, panel, tabs and help lines', () => {
+    const list = appCommands(ctx());
+    const by = (g: string) => list.filter((c) => c.group === g).map((c) => [c.label, c.hint]);
+    expect(by('Views')).toEqual([['Playbooks', undefined], ['Agents', undefined], ['Memory', undefined], ['Schedule', undefined], ['Mods', undefined]]);
+    expect(by('Settings').map((x) => x[0])).toEqual(['Settings: Providers', 'Settings: Roles', 'Settings: Safety', 'Settings: Memory', 'Settings: Mods']);
+    expect(by('Panels')).toEqual([['Hide side panel', 'Ctrl B']]);
+    expect(by('Tabs')).toEqual([['Close tab', undefined], ['Next tab', 'Ctrl Tab'], ['Previous tab', 'Ctrl Shift Tab']]);
+    expect(by('Help')).toEqual([['Keyboard shortcuts', '?']]);
+  });
+  it('a browser shows the Alt keys; a hidden panel offers Show', () => {
+    const list = appCommands(ctx({ desktop: false, panelOpen: false }));
+    expect(list.find((c) => c.id === 'new')!.hint).toBe('Alt T');
+    expect(list.find((c) => c.id === 'panel')).toMatchObject({ label: 'Show side panel', hint: 'Ctrl B' });
+    expect(list.find((c) => c.id === 'tab-next')!.hint).toBe('Alt ]');
+  });
+  it('a busy chat offers Stop with Esc, and Compress says why it cannot', () => {
+    const busy = ctx({ sess: { ...sess, status: 'running' }, compressWords: 'Compress when the session is idle.' });
+    expect(ids(busy)).toContain('halt');
+    expect(appCommands(busy).find((c) => c.id === 'halt')).toMatchObject({ group: 'Actions', label: 'Stop', hint: 'Esc' });
+    expect(appCommands(busy).find((c) => c.id === 'compress')!.hint).toBe('Compress when the session is idle.');
+    expect(ids(ctx())).not.toContain('halt');
+  });
+  it('no chat: no chat actions, no tabs, no Close tab; the rest stays', () => {
+    const none = ids(ctx({ sess: undefined, sessions: [], tabs: [] }));
+    for (const gone of ['halt', 'rename', 'archive', 'export', 'compress', 'tab-close', 'tab-next', 'tab-prev']) expect(none).not.toContain(gone);
+    for (const kept of ['new', 'new-other', 'panel', 'help', 'set:roles', 'v:memory']) expect(none).toContain(kept);
+  });
+  it('an archived chat has no Archive; Next and Previous need two tabs', () => {
+    const l = ids(ctx({ sess: { ...sess, archived: true } as Sess, tabs: ['s1'] }));
+    expect(l).not.toContain('archive');
+    expect(l).not.toContain('tab-next');
+    expect(l).toContain('tab-close');
   });
   it('leaves out what does not apply, and runs through the handlers', () => {
     const calls: string[] = [];
-    const list = appCommands(ctx({ sess: { ...sess, status: 'running' }, theme: 'light', settings: true, open: (id: string) => calls.push(`open ${id}`), goSide: (s: Side) => calls.push(`side ${s}`) }));
-    expect(list.map((c) => c.id)).toEqual(['new', 's:s1', 'theme', 'v:sessions', 'v:playbooks', 'v:agents']);
+    const list = appCommands(ctx({ sess: { ...sess, status: 'running' }, theme: 'light', settings: true, open: (id: string) => calls.push(`open ${id}`), goSide: (s: Side) => calls.push(`side ${s}`), openSettings: (id: string) => calls.push(`set ${id}`), stepTab: (n: 1 | -1) => calls.push(`step ${n}`), openShortcuts: () => calls.push('keys') }));
+    expect(list.some((c) => c.id.startsWith('p:'))).toBe(false);
     expect(list.find((c) => c.id === 'theme')!.label).toBe('Use the dark theme');
-    list.find((c) => c.id === 's:s1')!.run();
-    list.find((c) => c.id === 'v:agents')!.run();
-    expect(calls).toEqual(['open s1', 'side agents']);
+    expect(list.find((c) => c.id === 'v:sessions')!.label).toBe('Chats');
+    for (const id of ['s:s1', 'v:agents', 'set:roles', 'tab-prev', 'help']) list.find((c) => c.id === id)!.run();
+    expect(calls).toEqual(['open s1', 'side agents', 'set roles', 'step -1', 'keys']);
+  });
+  it('Mods opens the Mods dialog, not a side', () => {
+    const calls: string[] = [];
+    appCommands(ctx({ openMods: () => calls.push('mods') })).find((c) => c.id === 'v:mods')!.run();
+    expect(calls).toEqual(['mods']);
   });
 });
 
