@@ -34,7 +34,7 @@ Dependencies:
 
 ### The owner's list
 - No indicator right after Send → **W42 T2** [app]. W41 did not break it: a plain turn's knot opens only at its first `engine` or `say` row (`feed.ts:289,302`), and the run line shows only for playbook runs (`runState.ts:303`). So nothing is drawn between Send and the first reply row. `.runline .pulse` and its `ring` keyframes are intact (`chat.css:96-100`).
-- No custom right-click menus, nothing can be deleted → **W42 T3** (server: archive, delete a chat, delete a playbook), **T9** (the menu, chats, tabs), **T10** (playbooks, schedule jobs, agents board, parallel runs) [server+app].
+- No custom right-click menus, nothing can be deleted → **W42 T3** (server: archive, delete a chat), **T9** (the menu, chats, tabs), **T10** (server: delete a playbook; menus for playbooks, schedule jobs, agents board, parallel runs) [server+app].
 - Drag the layout: side by side, four corners → **W44** [app]; several monitors → **W48** [electron].
 - Sidebar and other panels do not collapse → **W42 T4** [app].
 - No file explorer, no way to open files in Reins → **W45** [server: `files` mod + app].
@@ -49,8 +49,9 @@ Dependencies:
 - Ctrl+T new chat → **W42 T7** [app]. In the desktop app, Electron's default menu binds none of these keys, so the page gets them. T7 proves it with a smoke step in `desktop/main.mjs`.
 - Ctrl+Tab / Ctrl+Shift+Tab next and previous open chat tab → **W42 T7** [app].
 - Ctrl+1..9 a given open chat tab → **W42 T7** [app].
-- The same in a plain browser, which keeps those keys for itself: Alt+T, Alt+] / Alt+[, Alt+1..9 → **W42 T7** [app].
-- The app's own menu, so Ctrl+W and Ctrl+R stop hiding and reloading the window → **W48** [electron].
+- The same in a plain browser, which keeps those keys for itself: Alt+T, Alt+] / Alt+[, Alt+1..9, matched on `e.code` → **W42 T7** [app].
+- Ctrl+W no longer hides the window to the tray (Electron's hidden default menu binds it) → **W42 T7** [electron: one `before-input-event` handler].
+- The app's own menu, so Ctrl+W closes a tab and Ctrl+R cannot reload the window → **W48** [electron].
 
 ### The Roles bug
 - `GET /api/mods` rows carry no `manifest` for `roles` mods (`actions.ts:404` sends it for providers only), so `rolesFromRows` (`roles.tsx:16`) finds nothing. `BlockPanel.tsx:88` reads the same. → **W42 T1** [server+app].
@@ -73,7 +74,7 @@ Dependencies:
 - A15 swallowed errors:
   - Export and BgChip → **W42 T3**;
   - Schedule deliveries → **W42 T10**;
-  - JobPrompt and command-bar playbooks → **W42 T11**.
+  - JobPrompt, command-bar playbooks and `readKinds` → **W42 T11**.
   All [app].
 - A16 no Check again, no setup doctor → **W46** [server: doctor as a route + app].
 - A17 no skills manager → **W46** [app; Marketplace Skills group from W42 T8 is the start].
@@ -142,7 +143,7 @@ All are covered by the lines above:
 
 | Milestone | Builder sessions | Estimate |
 | --- | --- | --- |
-| W42 | 13 + review | $61 to $97 (see `w42-plan.md`) |
+| W42 | 13 + review | $70 to $105 (see `w42-plan.md`) |
 | W43 | about 8 | $40 to $60 |
 | W44 | about 5 | $25 to $40 |
 | W45 | about 7 | $35 to $55 |
