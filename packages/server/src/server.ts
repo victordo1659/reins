@@ -249,6 +249,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
       const unknown = skills.find((n) => !known.has(n));
       if (unknown !== undefined) return fail(400, `There is no skill "${unknown.slice(0, 64)}".`);
     }
+    ctx.store.setArchived(s.id, null);
     return fromAck(s.message(text, tags, undefined, skills, media, ctx.command));
   },
   speak: async (s, b, { signal }) => {
@@ -325,7 +326,9 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
   compress: (s) => fromAck(s.compress()),
   run: (s, b) => (str(b.path) && b.path ? fromAck(s.runFile(b.path)) : fail(400, 'path must be a non-empty string.')),
   resume: (s, b) => (str(b.runId) && b.runId ? fromAck(s.resume(b.runId)) : fail(400, 'runId must be a non-empty string.')),
-  close: async (s) => { await s.close(); return ok(); },
+  // W42: Close archives. The engine stops as before; the chat is hidden under Archived until a message or Unarchive.
+  close: async (s, _b, { store }) => { await s.close(); store.setArchived(s.id, Date.now()); return ok(); },
+  unarchive: (s, _b, { store }) => { store.setArchived(s.id, null); return ok(); },
   learned: async (s, b, ctx) => {
     if (b.code !== undefined && !str(b.code)) return fail(400, 'code must be a string.');
     await ctx.learned(s, (b.code ?? '').trim());
@@ -830,6 +833,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return {
       id: r.id, cwd: r.cwd, engine: r.engine, model: r.model, effort: r.effort, title: r.title,
       createdAt: r.createdAt, updatedAt: r.updatedAt, status: s.status(), open: s.open(),
+      ...(o.store.getSession(r.id)?.archivedAt !== undefined ? { archived: true as const } : {}),
     };
   };
   // The picker's view of one session (spec 9.1, 9.3, 9.4): its provider's status, `provider:model`, and where it may switch.
@@ -1831,6 +1835,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
           return ok();
         }
       }
+    }
+    const del = req.method === 'DELETE' ? /^\/api\/sessions\/([^/]+)$/.exec(p) : null;
+    if (del) {
+      const s = sessions.get(del[1]!);
+      if (!s) return fail(404, 'No such session.');
+      if (s.status() === 'running' || s.status() === 'waiting') return fail(409, 'Stop the chat first.');
+      if (o.store.listParallel().some((r) => r.tasks.some((t) => t.sessionId === s.id))) return fail(409, 'This chat is part of a parallel run. Use Forget run on the Agents board.');
+      await s.close();
+      sessions.delete(s.id);
+      o.store.deleteSession(s.id);
+      return ok({ ok: true });
     }
     const m = /^\/api\/sessions\/([^/]+)\/([a-z]+)$/.exec(p);
     if (m) {

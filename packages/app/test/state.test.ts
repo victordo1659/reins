@@ -271,6 +271,32 @@ describe('selectors', () => {
     expect(pageTitle(st)).toBe('(1) waiting · Reins');
   });
 
+  it('archived chats leave the groups and the waiting list, and come back newest first (W42 T3)', () => {
+    seq = 0;
+    const view = (id: string, cwd: string, extra: object = {}) => ({ id, cwd, status: 'idle' as const, ...extra });
+    let st = loadSessions(initial(), [view('a', '/x/one'), view('b', '/x/one', { archived: true }), view('c', '/x/two', { archived: true }), view('d', '/x/two', { status: 'waiting', archived: true })]);
+    st = reduceAll(st, [row('status', { status: 'idle' }, { sessionId: 'b', seq: 1, ts: 10 }), row('status', { status: 'idle' }, { sessionId: 'c', seq: 1, ts: 30 })], 1e12);
+    const g = railGroups(st);
+    expect(g.groups.map((x) => x.sessions.map((s) => s.id))).toEqual([['a']]);
+    expect(g.waiting).toEqual([]);
+    expect(g.archived.map((s) => s.id)).toEqual(['c', 'b', 'd']);
+    expect(pageTitle(st)).toBe('Reins');
+  });
+
+  it('a later /api/state updates archived on a chat already known; a fresh non-closed status clears it, a replayed one does not', () => {
+    seq = 0;
+    let st = loadSessions(initial(), [{ id: 'a', cwd: '/x', status: 'closed' }]);
+    st = loadSessions(st, [{ id: 'a', cwd: '/x', status: 'closed', archived: true }]);
+    expect(st.sessions.a!.archived).toBe(true);
+    st = reduceAll(st, [row('status', { status: 'idle' }, { sessionId: 'a', seq: 1, ts: 5 })], 100); // older than the load: replay
+    expect(st.sessions.a!.archived).toBe(true);
+    st = reduceAll(st, [row('status', { status: 'running' }, { sessionId: 'a', seq: 2, ts: 500 })], 100);
+    expect(st.sessions.a!.archived).toBeUndefined();
+    st = loadSessions(st, [{ id: 'a', cwd: '/x', status: 'idle', archived: true }]);
+    st = loadSessions(st, [{ id: 'a', cwd: '/x', status: 'idle' }]);
+    expect(st.sessions.a!.archived).toBeUndefined();
+  });
+
   it('the page title counts the sessions waiting for you', () => {
     seq = 0;
     const mk = (id: string, status: string) => [

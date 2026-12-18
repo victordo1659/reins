@@ -30,7 +30,7 @@ import { MarketplaceDialog, openMarketplace } from './ModStore.js';
 import { NEW_CHAT } from './palette.js';
 import { Welcome } from './Welcome.js';
 import { appCommands } from './commandBar.js';
-import { say, SAY, type Say } from './appEvents.js';
+import { CHAT_GONE, say, SAY, type Say } from './appEvents.js';
 import { useShortcut } from './shortcuts.js';
 import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
@@ -235,6 +235,19 @@ export function App() {
     if (saver.current?.cwd === c) saver.current.s.set(patch);
   };
 
+  // A chat was archived, unarchived or deleted (the title bar, T9, T10): read the chats again. One that the server no longer has is dropped, and the front door shows if it was open.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      get<{ sessions: SessionView[] }>('/api/state').then((r) => {
+        const gone = Object.keys(stRef.current.sessions).filter((x) => !r.sessions.some((v) => v.id === x));
+        commit(dropSessions(loadSessions(stRef.current, r.sessions), gone));
+        if (gone.includes(id) && view.current.selected === id) { setSelected(null); setDoor(true); }
+      }).catch(() => {});
+    };
+    window.addEventListener(CHAT_GONE, on);
+    return () => window.removeEventListener(CHAT_GONE, on);
+  }, []);
   const flash = (m: string) => say(m);
   useEffect(() => { const on = (e: Event) => { setHold(false); setToast((e as CustomEvent<Say>).detail); }; window.addEventListener(SAY, on); return () => window.removeEventListener(SAY, on); }, []);
   useEffect(() => { if (!toast || hold) return; const t = setTimeout(() => setToast(null), toast.action ? 8000 : 4000); return () => clearTimeout(t); }, [toast, hold]);

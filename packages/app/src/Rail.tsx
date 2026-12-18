@@ -41,14 +41,14 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
   onRename: (id: string, title: string) => void; renaming?: string | null; onRenaming?: (id: string | null) => void; pathBox: ReactNode;
   parallel?: ParallelView[];
 }) {
-  const { waiting, groups } = railGroups(state, groupedIds(parallel));
+  const { waiting, groups, archived } = railGroups(state, groupedIds(parallel));
   const item = (s: Sess) => <Item key={s.id} s={s} selected={s.id === selected} badge={s.status === 'waiting'} renaming={renaming === s.id} onSelect={() => onSelect(s.id)} onRename={(t) => onRename(s.id, t)} onRenaming={(on) => onRenaming(on ? s.id : null)} />;
   return (
     <nav className="rail" aria-label="Chats">
       <div className="sidehead"><b>Chats</b><span className="grow" /><button className="ibtn" aria-label="New chat" title="New chat (Ctrl+O)" onClick={onNew}><Icon name="plus" /></button></div>
       {onSearch && <button className="search" onClick={onSearch}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>}
       {pathBox}
-      {waiting.length === 0 && groups.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}
+      {waiting.length === 0 && groups.length === 0 && archived.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}
       {waiting.length > 0 && <ul className="waiting" aria-label="Waiting for you">{waiting.map(item)}</ul>}
       {groups.map((g) => (
         <section key={g.cwd} className="group">
@@ -57,7 +57,7 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
           {g.sessions.some(isScheduled) && <details className="sched"><summary>Scheduled ({g.sessions.filter(isScheduled).length})</summary><ul>{g.sessions.filter(isScheduled).map(item)}</ul></details>}
         </section>
       ))}
-
+      {archived.length > 0 && <section className="group"><details className="sched"><summary>Archived ({archived.length})</summary><ul>{archived.map(item)}</ul></details></section>}
     </nav>
   );
 }
