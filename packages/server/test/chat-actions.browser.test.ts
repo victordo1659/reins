@@ -74,8 +74,7 @@ describe.skipIf(skip)('chat actions', () => {
     await idle(page);
   }, T);
 
-  // needs T6's composer, which listens for the Edit event; the lead removes the skip after the wave-2 merge
-  it.skip('Edit puts the message text in the box (needs T6 merged)', async () => {
+  it('Edit puts the message text in the box (needs T6 merged)', async () => {
     const { page, box } = await open([{ text: 'ONE' }]);
     await send(page, 'first words');
     await page.locator('.msg.agent', { hasText: 'ONE' }).waitFor();

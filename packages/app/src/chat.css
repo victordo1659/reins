@@ -245,7 +245,9 @@ button.chip, a.chip { height: auto; }
 .chip.speaker:hover { background: var(--hover); color: var(--t1); }
 .chip.speaker .ico { width: 14px; height: 14px; }
 /* Copy, Edit, Resend: a small row under a message, shown on hover and focus of the row, always in the tab order */
-.acts { display: flex; align-items: center; gap: var(--s1); margin-top: var(--s1); opacity: 0; }
+.msg.user { position: relative; }
+.acts { display: flex; align-items: center; gap: var(--s1); opacity: 0; }
+.msg.user > .acts { position: absolute; top: var(--s2); right: var(--s2); background: var(--raised); }
 .acts:focus-within, .msg:hover > .acts { opacity: 1; }
 .acts .chip { margin: 0; }
 .codewrap { position: relative; }

@@ -54,9 +54,9 @@ describe('where the button shows', () => {
     expect(h).not.toContain('turn failed:');
     expect(h).toContain('Log in</button>');
   });
-  it('a turn_failed row without login is as before', () => {
+  it('a turn_failed row without login says the reply failed (no ctx: no Retry)', () => {
     const h = html(turnFailed.render(failed({ error: 'boom' })) as never);
-    expect(h).toContain('turn failed: boom');
+    expect(h).toContain('The reply failed: boom');
     expect(h).not.toContain('button');
   });
   it('the status bar item has the button for a provider with login, and not otherwise', () => {
