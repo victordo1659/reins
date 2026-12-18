@@ -63,7 +63,7 @@ import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, ty
 import { contextSize, detachedRuns, mergeWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
-import { previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
+import { deleteWorkflow, previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
 import { detectCheck, movedPins, pinsFor, runCheck } from './check.js';
 import { createRestore } from './restore.js';
 import { apply as applyRestore, preview as previewRestore } from './restore-flow.js';
@@ -1923,6 +1923,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (req.method === 'GET' && m[2] === 'workflow') {
         const p = url.searchParams.get('path');
         return p ? readWorkflow(cwd, o.dir, p, skillPlaybooks(cwd).map((s) => s.playbook!)) : fail(400, 'path must be a non-empty string.');
+      }
+      if (req.method === 'DELETE' && m[2] === 'workflow') {
+        const p = url.searchParams.get('path');
+        return p ? deleteWorkflow(cwd, o.dir, p, skillPlaybooks(cwd).map((s) => s.playbook!)) : fail(400, 'path must be a non-empty string.');
       }
       if (req.method === 'PUT' && m[2] === 'workflow') {
         const r = await parse(req);
