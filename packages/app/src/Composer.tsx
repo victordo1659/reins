@@ -206,7 +206,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         setText('');
         return;
       }
-      if (chips.some((c) => c.kind === 'tags') && busy) return flash('Tags start a new run; wait until the session is idle.');
+      if (chips.some((c) => c.kind === 'tags') && busy) return flash('Tags start a new run; wait until the chat is idle.');
       const missing = missingArg(chips, items);
       if (missing) return flash(`#${missing} needs an argument`);
       if (sendTarget(template) === 'template') {
@@ -266,7 +266,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
       )}
       {picker && (
         <div className="dd-menu pal" role="listbox" aria-label="Commands and skills">
-          {busy && picker.matches.some((i) => i.chip === 'tags') && <div className="dd-opt off hint" role="presentation">Tags start a new run; wait until the session is idle.</div>}
+          {busy && picker.matches.some((i) => i.chip === 'tags') && <div className="dd-opt off hint" role="presentation">Tags start a new run; wait until the chat is idle.</div>}
           <Rows rows={rows} cur={nav.length ? idx % nav.length : -1} pick={pick} busy={busy} more={expand} fold={fold} />
         </div>
       )}
@@ -290,7 +290,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
             const mark = c.kind === 'tags' ? '#' : '/';
             return (
               <span className="chip tag" key={i}>
-                {mark}{c.name} <span className="faint">{c.kind === 'skills' ? 'skill' : t?.tag?.enforced ? 'enforced' : 'advised'}</span>
+                {mark}{c.name} <span className="faint">{c.kind === 'skills' ? 'skill' : t?.tag?.enforced ? 'always' : 'suggested'}</span>
                 {c.kind === 'tags' && t?.arg && (
                   <input aria-label={`Argument of #${c.name}`} placeholder={t.arg === 'until' ? 'condition, e.g. tests pass' : t.arg} value={c.arg ?? ''}
                     onChange={(e) => setChips(chips.map((x, j) => (j === i ? { ...x, arg: e.target.value } : x)))} />

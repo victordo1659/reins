@@ -53,7 +53,7 @@ export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, o
         return (
           <section key={g.run.id} className="group parallel">
             <header title={g.run.title}><span>{g.run.title}</span>{g.run.job && g.run.phase && <span className={`sstate ${PHASE_BADGE[g.run.phase]}`} role="img" aria-label={g.run.phase}>{g.run.phase}</span>}</header>
-            {g.run.approve === 'fence' && <p className="approve">auto-approve: fence</p>}
+            {g.run.approve === 'fence' && <p className="approve">Approves edits inside the folder</p>}
             {g.run.job && g.run.job.words !== '' && <pre className="words">{showText(g.run.job.words, { lines: true })}</pre>}
             {counts !== '' && <p className="counts">{counts}</p>}
             <GroupTime id={g.run.id} seen={g.sessions.reduce((n, s) => n + s.lastSeq, 0)} />
@@ -77,7 +77,7 @@ export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, o
                 )}
               </div>
             )}
-            {g.counts.waiting > 0 && <p className="why">Answer the card, or press Stop all.</p>}
+            {g.counts.waiting > 0 && <p className="why">Answer the question, or press Stop all.</p>}
             {item && <ul>{g.sessions.map(item)}</ul>}
           </section>
         );

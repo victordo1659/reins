@@ -225,8 +225,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   return (
     <main className="chat">
       <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} run={runFile} compress={cb} onRename={onRename}
-        onCompress={() => { post(`${base}/compress`).catch((e) => onError(e.message)); }}
-        onClose={() => { if (window.confirm('Close this session?')) post(`${base}/close`).catch((e) => onError(e.message)); }} />
+        onCompress={() => { post(`${base}/compress`).catch((e) => onError(e.message)); }} />
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />

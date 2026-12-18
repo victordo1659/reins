@@ -16,7 +16,7 @@ function RenameForm({ s, onRename, onDone }: { s: Sess; onRename: (t: string) =>
   const [draft, setDraft] = useState(title(s));
   return (
     <form className="rename" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(draft.trim()); onDone(); }}>
-      <input aria-label="Session title" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={onDone} onKeyDown={(e) => e.key === 'Escape' && onDone()} />
+      <input aria-label="Chat title" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={onDone} onKeyDown={(e) => e.key === 'Escape' && onDone()} />
     </form>
   );
 }

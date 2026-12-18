@@ -76,7 +76,7 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
             <textarea rows={3} value={drafts['restore.skip'] ?? skip} onChange={(e) => setDrafts((d) => ({ ...d, 'restore.skip': e.target.value }))}
               onBlur={() => { if (drafts['restore.skip'] !== undefined) { save('restore.skip', skipFrom(drafts['restore.skip'])); setDrafts((d) => { const { 'restore.skip': _gone, ...rest } = d; return rest; }); } }} />
           </label>
-          <label className="ffield">Always loaded in a new chat (one per line, like mcp:mcp__ledger__balance)
+          <label className="ffield">Always loaded in a new chat (one per line, like a tool's full name, for example mcp:server__tool)
             <textarea rows={3} value={drafts['loader.pinned'] ?? pinned} onChange={(e) => setDrafts((d) => ({ ...d, 'loader.pinned': e.target.value }))}
               onBlur={() => { if (drafts['loader.pinned'] !== undefined) { save('loader.pinned', skipFrom(drafts['loader.pinned'])); setDrafts((d) => { const { 'loader.pinned': _gone, ...rest } = d; return rest; }); } }} />
           </label>

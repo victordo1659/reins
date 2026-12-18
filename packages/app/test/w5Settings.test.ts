@@ -81,7 +81,7 @@ describe('ModStore (the Marketplace list)', () => {
   });
   it('the Marketplace dialog carries its title and words', () => {
     const out = html(createElement(Marketplace, { open: true, onClose: () => undefined }));
-    expect(out).toMatch(/<dialog[^>]*aria-label="Marketplace"/);
+    expect(out).toMatch(/<dialog[^>]*aria-label="Mods"/);
     expect(html(createElement(Marketplace, { open: true, title: 'Welcome to Reins', onClose: () => undefined }))).toMatch(/aria-label="Welcome to Reins"/);
     expect(html(createElement(Marketplace, { open: false, onClose: () => undefined }))).not.toContain('<section');
   });

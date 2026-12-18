@@ -264,7 +264,7 @@ export function Row({ row, used, reload, edit, customize, served, pane, next }: 
       )}
       {ask !== undefined && (
         <div className="pconfirm" role="dialog" aria-label="Allow sending">
-          <p>Allow Reins to send your key, and your prompts and files in sessions on this provider, to <b>{ask.host}</b>?</p>
+          <p>Allow Reins to send your key, and your prompts and files in chats on this provider, to <b>{ask.host}</b>?</p>
           <button className="primary" onClick={() => void allow()}>Allow</button>
           <button onClick={() => { setAsk(undefined); setMsg('Not tested. Nothing was sent.'); }}>Cancel</button>
         </div>

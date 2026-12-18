@@ -8,7 +8,7 @@ const commands: Array<Command & { mod: string }> = [
   { mod: 'commands-core', name: 'stop', line: 'Stop the agent now', category: 'Chat', call: { action: 'card', body: { kind: 'stop', text: '' } } },
   { mod: 'commands-core', name: 'compress', line: 'Shorten the history', category: 'Chat', call: { action: 'compress' } },
   { mod: 'commands-core', name: 'run', line: 'Run a playbook file', category: 'Chat', arg: 'path', argRequired: true, playbook: true, call: { action: 'run', body: { path: '{arg}' } } },
-  { mod: 'commands-core', name: 'mods', line: 'Open the Marketplace', category: 'App', open: 'marketplace' },
+  { mod: 'commands-core', name: 'mods', line: 'Open Mods', category: 'App', open: 'marketplace' },
   { mod: 'commands-core', name: 'help', line: 'List everything', category: 'App', open: 'help' },
 ];
 const input = (over: Partial<PaletteInput> = {}): PaletteInput => ({

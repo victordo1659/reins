@@ -138,7 +138,7 @@ describe('the two fixed lines', () => {
   it('are the words of spec 7.4', () => {
     expect(keysLine('C:\\Users\\me\\.reins\\secrets.json')).toBe('Keys you type here are saved in C:\\Users\\me\\.reins\\secrets.json. The file is not encrypted, so a program you run could read it. Safer: set the key as an environment variable instead and leave the box empty.');
     expect(keysLine('/home/me/.reins/secrets.json')).not.toContain('<home>');
-    expect(AGENTS_LINE).toBe('Sessions on API providers read AGENTS.md, and any other file the provider names.');
+    expect(AGENTS_LINE).toBe('Chats on API providers read AGENTS.md, and any other file the provider names.');
   });
 });
 

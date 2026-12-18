@@ -347,7 +347,7 @@ export function App() {
     const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase();
     const live = Object.values(st.sessions).filter((s) => s.status !== 'closed');
     const owner = live.find((s) => norm(file).startsWith(`${norm(s.cwd).replace(/\/$/, '')}/`)) ?? live.find((s) => s.id === selected) ?? live[0];
-    if (!owner) { flash('Open a session first.'); return; }
+    if (!owner) { flash('Open a chat first.'); return; }
     select(owner.id);
     setSide('playbooks');
     if (editorRef.current[owner.cwd]) { onState(owner.cwd, { workflow: file, tab: 'text' }); setTab('text'); } else pendingOpen.current = { cwd: owner.cwd, path: file };

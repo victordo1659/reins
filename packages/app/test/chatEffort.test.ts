@@ -96,8 +96,8 @@ describe('a session whose provider is gone', () => {
     const html = (renaming: string | null) => renderToStaticMarkup(createElement(Rail, {
       state, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, pathBox: null, renaming, onRenaming: () => {},
     }));
-    expect(html('s2').match(/aria-label="Session title"/g)).toHaveLength(1);
-    expect(html(null)).not.toContain('Session title');
+    expect(html('s2').match(/aria-label="Chat title"/g)).toHaveLength(1);
+    expect(html(null)).not.toContain('Chat title');
   });
 });
 
@@ -131,7 +131,7 @@ describe('the title bar', () => {
     const html = render(sess());
     expect(html).toContain('class="titlebar"');
     expect(html).not.toContain('chead');
-    expect(html).not.toContain('Session cost');
+    expect(html).not.toContain('Chat cost');
     expect(html).not.toContain('Context');
     expect(html).toContain('aria-label="More"');
   });

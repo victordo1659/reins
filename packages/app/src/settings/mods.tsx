@@ -15,7 +15,7 @@ export function ModsBody({ mods }: SectionProps) {
   const [said, setSaid] = useState('');
   const done = (m: string) => { setSaid(m); void mods.reload(); };
   return (
-    <Section title="Mods" line="The Marketplace: every part Reins runs on, and any you added. Add what you want, remove what you do not.">
+    <Section title="Mods" line="Every part Reins runs on, and any you added. Add what you want, remove what you do not.">
       <div className="pactions">
         <button onClick={() => setImporting(true)}>Import</button>
         <ExportMine ids={mods.rows.filter((r) => !r.bundled).map((r) => r.id)} />
