@@ -299,7 +299,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     expect(page.url()).toContain(`s=${calm}`);
 
     // 11. unsaved Code text: the Agents button asks first; a dismissed question leaves the text where it was
-    await page.getByRole('button', { name: 'Refactor the rail' }).click();
+    await page.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: 'Refactor the rail' }).click();   // the chat list row, not the tab's Close button
     await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^bug-fix$/ }) }).click();
     await page.getByRole('tab', { name: 'Code', exact: true }).click();
