@@ -249,7 +249,6 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
       const unknown = skills.find((n) => !known.has(n));
       if (unknown !== undefined) return fail(400, `There is no skill "${unknown.slice(0, 64)}".`);
     }
-    ctx.store.setArchived(s.id, null);
     return fromAck(s.message(text, tags, undefined, skills, media, ctx.command));
   },
   speak: async (s, b, { signal }) => {
@@ -808,6 +807,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (row.type !== 'status' || (row.data as { status?: string }).status !== 'idle') return;
     const r = runOfSession(o.store, row.sessionId);
     if (r?.job?.runBranch) wave.kick(r.id);
+  });
+  // A message the person sent brings an archived chat back, whatever way it came in (the app, a channel, the CLI). A refused send writes no row.
+  subs.add((row) => {
+    const d = row.data as { role?: unknown; by?: unknown } | null | undefined;
+    if (row.type === 'message' && d?.role === 'user' && !d.by && o.store.getSession(row.sessionId)?.archivedAt !== undefined) o.store.setArchived(row.sessionId, null);
   });
   const busyWords = BUSY_WORDS;
   const CHECK_WORDS = 'A merge check is still running.';
@@ -1839,12 +1843,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const del = req.method === 'DELETE' ? /^\/api\/sessions\/([^/]+)$/.exec(p) : null;
     if (del) {
       const s = sessions.get(del[1]!);
-      if (!s) return fail(404, 'No such session.');
+      if (!s) return fail(404, 'No such chat.');
       if (s.status() === 'running' || s.status() === 'waiting') return fail(409, 'Stop the chat first.');
       if (o.store.listParallel().some((r) => r.tasks.some((t) => t.sessionId === s.id))) return fail(409, 'This chat is part of a parallel run. Use Forget run on the Agents board.');
       await s.close();
+      o.store.deleteSession(s.id); // the database first: if it throws, the chat is still in the app
       sessions.delete(s.id);
-      o.store.deleteSession(s.id);
       return ok({ ok: true });
     }
     const m = /^\/api\/sessions\/([^/]+)\/([a-z]+)$/.exec(p);

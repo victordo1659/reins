@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, get, put } from '../api.js';
 import { Dropdown, type DropOption } from '../Dropdown.js';
 import type { Provider } from '../Chat.js';
-import { Section } from './Section.js';
+import { Section, useSaved } from './Section.js';
 import type { SectionProps } from './index.js';
 
 export type RoleInfo = { id: string; label: string; for: string };
@@ -56,8 +56,10 @@ export function useRoleData() {
   };
   useEffect(() => { void load().catch((e) => setProblem(sayErr(e))); }, []);
   const save = async (map: RoleMap) => {
-    try { await saveRoles(map); setProblem(''); } catch (e) { setProblem(sayErr(e)); }
+    let ok = true;
+    try { await saveRoles(map); setProblem(''); } catch (e) { setProblem(sayErr(e)); ok = false; }
     await load().catch(() => undefined);
+    return ok;
   };
   return { ...data, problem, save };
 }
@@ -95,11 +97,12 @@ export function RolesView({ roles, map, providers, onChange }: { roles: RoleInfo
 
 export function RolesBody({ mods }: SectionProps) {
   const d = useRoleData();
+  const [saved, mark] = useSaved();
   return (
-    <Section title="Roles" line="Name a model for each kind of work. Helpers, parallel tasks, playbook steps and the goal judge use them.">
+    <Section title="Roles" line="Name a model for each kind of work. Helpers, parallel tasks, playbook steps and the goal judge use them." saved={saved}>
       <p className="hint">{NOT_SET}</p>
       {d.problem && <p className="ferr" role="alert">{d.problem}</p>}
-      {!mods.loaded ? <p className="hint">Loading...</p> : <RolesView roles={d.roles} map={d.map} providers={d.providers} onChange={(m) => void d.save(m)} />}
+      {!mods.loaded ? <p className="hint">Loading...</p> : <RolesView roles={d.roles} map={d.map} providers={d.providers} onChange={(m) => void d.save(m).then((ok) => { if (ok) mark(); })} />}
     </Section>
   );
 }

@@ -3,6 +3,7 @@ import { archiveChat, deleteChat, unarchiveChat } from './api.js';
 import { CHAT_GONE, say } from './appEvents.js';
 import { placeMenu, putInside, type Pt } from './surface.js';
 import { title, type Sess } from './state.js';
+import { clearUnsent } from './unsent.js';
 
 type Base = { label: string; danger?: boolean };
 /** `run` acts at once. `confirm` swaps the menu's items for its words, a `yes` button and Keep (focused). */
@@ -37,11 +38,11 @@ export function ContextMenu({ items, at, page, onClose }: { items: MenuItem[]; a
   };
 
   return (
-    <div ref={el} className={page ? 'sx-menu page' : 'sx-menu'} role="menu" style={{ left: at.x, top: at.y }} onKeyDown={key} onPointerMove={(e) => e.stopPropagation()}>
+    <div ref={el} className={page ? 'sx-menu page' : 'sx-menu'} role="menu" aria-label={asking ? asking.words : 'Actions'} style={{ left: at.x, top: at.y }} onKeyDown={key} onPointerMove={(e) => e.stopPropagation()}>
       {asking ? (
         <>
           <p className="words">{asking.words}</p>
-          <button role="menuitem" className="danger" onClick={() => { asking.go(); onClose(false); }}>{asking.yes}</button>
+          <button role="menuitem" className="danger" onClick={() => { asking.go(); onClose(true); }}>{asking.yes}</button>
           <button role="menuitem" onClick={() => onClose(true)}>Keep</button>
         </>
       ) : items.map((it, n) => it === '-'
@@ -66,21 +67,21 @@ export function useRowMenu(): { open: (e: MouseEvent<HTMLElement>, items: MenuIt
   return { open, node };
 }
 
-/** Archive stops the chat's engine and moves it under Archived. The toast's Undo brings it back. CHAT_GONE tells the app to read the chat again. The one copy: the title bar and both lists use it. */
-export function archiveWithUndo(id: string) {
-  const changed = () => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: id }));
-  const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e));
-  const run = () => { unarchiveChat(id).then(changed).catch(fail); };
-  archiveChat(id).then(() => { changed(); say('Chat archived.', { calm: true, action: { label: 'Undo', run } }); }).catch(fail);
+const changed = (id: string) => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: id }));
+const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e));
+
+/** Archive stops the chat's engine and moves it under Archived. The toast's Undo brings it back. CHAT_GONE tells the app to read the chat again. The one copy: the title bar, the command bar and both lists use it. `done` runs once it is archived (the caller's focus move). */
+export function archiveWithUndo(id: string, done?: () => void) {
+  const run = () => { unarchiveChat(id).then(() => changed(id)).catch(fail); };
+  archiveChat(id).then(() => { changed(id); done?.(); say('Chat archived.', { calm: true, action: { label: 'Undo', run } }); }).catch(fail);
 }
 
-/** The chat items both lists share: `first` (Rename, Close tab...), Archive or Unarchive, then Delete… asking first. `after` is where the focus goes once the chat is gone, read when Delete is pressed. */
+/** The chat items both lists share: `first` (Rename, Close tab...), Archive or Unarchive, then Delete… asking first. `after` is where the focus goes once the chat is gone, read when Archive or Delete is pressed. */
 export function chatItems(s: Sess, first: MenuItem[], after: () => HTMLElement | null | undefined): MenuItem[] {
-  const changed = () => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: s.id }));
-  const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e));
-  const undo = () => { unarchiveChat(s.id).then(changed).catch(fail); };
-  const archive = () => archiveWithUndo(s.id);
-  const remove = () => { const next = after(); deleteChat(s.id).then(() => { changed(); next?.focus({ preventScroll: true }); }).catch(fail); };
+  const focus = (el: HTMLElement | null | undefined) => () => el?.focus({ preventScroll: true });
+  const undo = () => { unarchiveChat(s.id).then(() => changed(s.id)).catch(fail); };
+  const archive = () => archiveWithUndo(s.id, focus(after()));
+  const remove = () => { const next = after(); deleteChat(s.id).then(() => { clearUnsent(s.id); changed(s.id); focus(next)(); }).catch(fail); };
   return [
     ...first,
     s.archived ? { label: 'Unarchive', go: undo } : { label: 'Archive', go: archive },

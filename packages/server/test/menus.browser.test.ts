@@ -80,14 +80,17 @@ describe.skipIf(skip)('right-click menus (W42 T9)', () => {
     await row('Bravo chat').click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Delete…', exact: true }).click();
     await menu.getByText('Delete "Bravo chat"? Its messages are removed for good.').waitFor();
+    expect(await menu.getAttribute('aria-label')).toBe('Delete "Bravo chat"? Its messages are removed for good.');
     expect(await page.evaluate(`document.activeElement?.textContent`)).toBe('Keep');
     await menu.getByRole('menuitem', { name: 'Keep', exact: true }).click();
     expect(await row('Bravo chat').count()).toBe(1);
     const nextText = await page.evaluate(`(() => { const all = [...document.querySelectorAll('.rail .item')]; const i = all.findIndex((b) => b.textContent.includes('Bravo chat')); return (all[i + 1] ?? all[i - 1]).querySelector('.ititle').textContent; })()`) as string;
+    await page.evaluate(`localStorage.setItem('reins-unsent:' + '${ids['Bravo chat']}', 'half a message')`);
     await row('Bravo chat').click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Delete…', exact: true }).click();
     await menu.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     await row('Bravo chat').waitFor({ state: 'detached' });
+    expect(await page.evaluate(`localStorage.getItem('reins-unsent:')`)).toBeNull();
     expect(await page.evaluate(`document.activeElement?.textContent`)).toContain(nextText!);
     await page.reload();
     await row('Alpha chat').waitFor();
@@ -101,6 +104,7 @@ describe.skipIf(skip)('right-click menus (W42 T9)', () => {
     await menu.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: 'Stop the chat first.' }).waitFor();
     expect(await row('Charlie chat').count()).toBe(1);
+    expect(await page.evaluate(`document.activeElement?.textContent`)).toContain('Charlie chat');
     eng.release();
 
     // 4. Shift+F10 on a focused row opens the same menu next to that row
@@ -141,6 +145,18 @@ describe.skipIf(skip)('right-click menus (W42 T9)', () => {
     await menu.getByRole('menuitem', { name: 'Close other tabs', exact: true }).click();
     await expect.poll(() => strip.getByRole('tab').allInnerTexts()).toEqual(['Charlie chat']);
     expect(await page.evaluate<number[]>('window.__counts')).not.toContain(2);
+
+    // 9. Close tab and Archive from a tab menu: the focus goes to a tab, never the page
+    for (const t of ['Alpha chat', 'Delta chat']) await row(t).click();
+    await expect.poll(() => strip.getByRole('tab').count()).toBe(3);
+    await strip.getByRole('tab', { name: 'Delta chat', exact: true }).click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Close tab', exact: true }).click();
+    await expect.poll(() => strip.getByRole('tab').count()).toBe(2);
+    await expect.poll(() => page.evaluate(`document.activeElement?.getAttribute('role')`)).toBe('tab');
+    await strip.getByRole('tab', { name: 'Alpha chat', exact: true }).click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+    await expect.poll(() => strip.getByRole('tab').count()).toBe(1);
+    await expect.poll(() => page.evaluate(`document.activeElement?.getAttribute('role')`)).toBe('tab');
     expect(errors).toEqual([]);
   }, T);
 });

@@ -167,6 +167,9 @@
   "done": {
     "reason": "a status word: run, step or receipt state 'done', a `done?:` flag, an API stop reason. Not the done condition. Also the parallel task state 'done' in the rail.",
     "files": {
+      "packages/app/src/ContextMenu.tsx": [
+        "export function archiveWithUndo(id: string, done?: () => void) {"
+      ],
       "packages/app/src/AgentBoard.tsx": [
         "const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };",
         "{runs.length > 0 && <section className=\"group\"><header><span>Parallel runs</span></header>{runs.map((r) => { const own = top.filter((t) => t.runGroup === r.id); return item({ group: r.id }, `${r.title} · ${own.filter((t) => t.word === 'done').length} of ${own.length} done`); })}</section>}"
@@ -1436,7 +1439,7 @@
       "packages/app/src/Composer.tsx": [
         "const card = (kind: 'now' | 'stop') => {",
         "const body = kind === 'stop' ? '' : text.trim();",
-        "{busy && !runLine && <button className=\"cchip stop\" disabled={sending} onClick={() => void card('stop')}><Icon name=\"stop\" />Stop</button>}"
+        "{busy && !runLine && <button className=\"cchip stop\" title=\"Stop (Esc)\" disabled={sending} onClick={() => void card('stop')}><Icon name=\"stop\" />Stop</button>}"
       ],
       "packages/app/src/icons.tsx": [
         "stop: <rect x=\"7\" y=\"7\" width=\"10\" height=\"10\" rx=\"2\" />,"
@@ -1449,7 +1452,7 @@
       ],
       "packages/app/src/RunLine.tsx": [
         "export const stopSession = (sess: Sess, fail: (message: string) => void): Promise<void> => sendCard(sess.id, 'stop').then(() => undefined, (e: Error) => fail(e.message));",
-        "{showStop(run, sess) && <button className=\"rlbtn stop\" disabled={sending} onClick={stop}><Icon name=\"stop\" />Stop</button>}"
+        "{showStop(run, sess) && <button className=\"rlbtn stop\" title=\"Stop (Esc)\" disabled={sending} onClick={stop}><Icon name=\"stop\" />Stop</button>}"
       ],
       "packages/core/src/cards/index.ts": [
         "delivery?: 'now' | 'stop';"
@@ -1630,7 +1633,7 @@
         "if (cur && (cur.status === 'running' || cur.status === 'waiting')) add('stop', 'Actions', 'Stop', 'Esc', c.stop);"
       ],
       "packages/app/src/App.tsx": [
-        "stop: () => { if (sess) void stopSession(sess, flash); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archive(sess.id); },"
+        "stop: () => { if (sess) void stopSession(sess, say); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archiveWithUndo(sess.id); },"
       ]
     }
   },

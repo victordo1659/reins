@@ -14,16 +14,6 @@ const VIEWS: Array<{ side: Side; label: string; icon: IconName }> = [
   { side: 'schedule', label: 'Schedule', icon: 'clock' },
 ];
 
-/** The one button that hides the Playbook's inspector. It sits beside the panel, not in it, so it stays when the panel is hidden. */
-export function InspectorToggle() {
-  const [open, toggle] = usePanel('inspector');
-  return (
-    <button className="ibtn ptoggle" aria-label={open ? 'Hide inspector' : 'Show inspector'} aria-expanded={open} title={open ? 'Hide inspector' : 'Show inspector'} onClick={toggle}>
-      <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M14.5 5v14" /></svg>
-    </button>
-  );
-}
-
 /** The activity bar: the views at the top, the theme and Settings at the bottom. `side` is undefined while Settings is showing. */
 export function Activity({ side, settings, theme, needs, onSide, onSettings, onMarketplace, onTheme }: {
   side: Side | undefined; settings: boolean; needs: boolean; theme: Theme; onSide: (s: Side) => void; onSettings: () => void; onMarketplace: () => void; onTheme: () => void;

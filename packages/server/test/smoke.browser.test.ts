@@ -437,7 +437,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await pickNode('subagent-1');
     await panel.locator('h3', { hasText: 'subagent-1' }).waitFor();
     const subPick = panel.getByRole('combobox', { name: 'Model', exact: true });
-    expect((await optionTexts(subPick))[0]).toBe('Sonnet 5.5 (session)');
+    expect((await optionTexts(subPick))[0]).toBe('Sonnet 5.5 (this chat)');
     await chooseOption(subPick, 'claude-haiku-5-5');
     const subTitle = panel.getByRole('textbox', { name: 'Title' });
     await subTitle.fill('research');
@@ -451,7 +451,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await expect.poll(() => row('subagent-1').innerText(), { timeout: W }).toContain('research');
     // reasoning: the panel's Reasoning select starts on the session's level, and a level lands as a `reasoning:` line
     const levelPick = panel.getByRole('combobox', { name: 'Reasoning', exact: true });
-    expect((await optionTexts(levelPick))[0]).toBe('Medium (session)');
+    expect((await optionTexts(levelPick))[0]).toBe('Medium (this chat)');
     await chooseOption(levelPick, 'high');
     await textTab.click();
     await expect.poll(() => editor.inputValue(), { timeout: W }).toContain('reasoning: high');

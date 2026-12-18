@@ -68,12 +68,12 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   const usage = useMemo(() => usageOf(sess.rows), [sess.rows, sess.lastSeq]);
   const models = providers.find((p) => p.id === sess.engine)?.models ?? [];
   const shown = shownModel(sess, usage, providers) ?? '';
-  const sessionModel = { id: shown, label: `${models.find((m) => m.id === shown)?.label ?? shown} (session)` };
+  const sessionModel = { id: shown, label: `${models.find((m) => m.id === shown)?.label ?? shown} (this chat)` };
   const efforts = providers.find((p) => p.id === sess.engine)?.efforts ?? [];
   const level = shownEffort(sess, providers) ?? '';
   const picked = pickedWords(models.find((m) => m.id === shown), usage && !usage.unknown ? usage.used : undefined);
   const reviseOn = revise !== undefined && !sess.rows.some((r) => r.type === 'message' && r.seq > revise.after);
-  const sessionEffort = { id: level, label: `${efforts.find((e) => e.id === level)?.label ?? level} (session)` };
+  const sessionEffort = { id: level, label: `${efforts.find((e) => e.id === level)?.label ?? level} (this chat)` };
   const asking = openQuestions(sess).some((r) => (r.data as { kind?: string }).kind === 'switch');
   // every working provider's models, the session's first: `provider:model` here; the Blocks tab keeps the session's own models as plain ids
   const usable = (id: string) => usableProvider(id, sess.installed, providers);

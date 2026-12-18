@@ -20,7 +20,7 @@ export function ChatTabs({ list, sessions, selected, onSelect, onClose, onCloseO
   const onMenu = (id: string, s: Sess) => (e: MouseEvent<HTMLElement>) => {
     const after = () => { const i = list.indexOf(id); const n = list[i + 1] ?? list[i - 1]; return n ? document.getElementById(`ctab-${n}`) : document.querySelector<HTMLElement>('.rail button[aria-label="New chat"]'); };
     menu.open(e, chatItems(s, [
-      { label: 'Close tab', go: () => onClose(id) },
+      { label: 'Close tab', go: () => { const n = after(); onClose(id); queueMicrotask(() => n?.focus({ preventScroll: true })); } },
       { label: 'Close other tabs', go: () => onCloseOthers(id), disabled: list.length < 2 },
       '-',
     ], after));

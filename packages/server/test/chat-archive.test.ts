@@ -35,6 +35,17 @@ describe('archive (W42 T3)', () => {
   }, T);
 });
 
+describe('archive edge cases (W42 F1)', () => {
+  it('a refused send keeps the chat archived', async () => {
+    const w = await bootLoop([{ text: 'one back' }]);
+    const id = await w.session();
+    expect((await w.post(id, 'close')).status).toBe(200);
+    const r = await w.api('POST', `/api/sessions/${id}/message`, { body: { text: 'x', tags: [{ tag: 'no-such-tag' }] } });
+    expect(r.status).toBe(400);
+    expect(await archivedOf(w, id)).toBe(true);
+  }, T);
+});
+
 describe('delete a chat (W42 T3)', () => {
   it('is refused while the chat is running or waiting', async () => {
     const w = await bootLoop([{ tools: [{ name: shellToolName(process.platform), input: { command: "node -e \"require('fs').writeFileSync('note.txt','x')\"" } }] }]);
@@ -79,7 +90,9 @@ describe('delete a chat (W42 T3)', () => {
     expect(d.title).toBe('T');
     expect(d.sessionId).toBeUndefined();
     expect((await w.api('GET', '/api/state')).json.sessions).toEqual([]);
-    expect((await del(w, id)).status).toBe(404);
+    const gone = await del(w, id);
+    expect(gone.status).toBe(404);
+    expect(gone.json.error).toBe('No such chat.');
   }, T);
 
   it('deletes an archived (closed) chat', async () => {

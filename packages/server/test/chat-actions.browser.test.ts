@@ -87,6 +87,8 @@ describe.skipIf(skip)('chat actions', () => {
     const { page, box } = await open([{ text: 'LATE', hangMs: HOLD }]);
     await send(page, 'go');
     await page.locator('.statusbar [data-status="running"]').waitFor();
+    for (const b of await page.getByRole('button', { name: 'Stop', exact: true }).all()) expect(await b.getAttribute('title')).toBe('Stop (Esc)');
+    expect(await page.getByRole('button', { name: 'Stop', exact: true }).count()).toBeGreaterThan(0);
     await box.focus();
     await page.keyboard.press('Escape');
     await idle(page);

@@ -19,7 +19,7 @@ import { firstRowOf, PHASE, sameSteps, type RunView } from './runState.js';
 import type { Actions } from './rows.js';
 import { Dropdown } from './Dropdown.js';
 import { Inspector } from './Inspector.js';
-import { InspectorToggle } from './Activity.js';
+import { usePanel } from './panels.js';
 import { blocked, newErrors, newWarnings } from './safety.js';
 import { flatSteps } from './canvas.js';
 import { Canvas } from './CanvasView.js';
@@ -57,6 +57,16 @@ const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const WAIT = 'Still applying the last change. Try again.';
 // the panel's Delete button goes away with the block, so the focus goes back to the workspace
 const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElement>('.sx-view')?.focus({ preventScroll: true }); };
+
+/** The one button that hides the Playbook's inspector. It sits beside the panel, not in it, so it stays when the panel is hidden. */
+export function InspectorToggle() {
+  const [open, toggle] = usePanel('inspector');
+  return (
+    <button className="ibtn ptoggle" aria-label={open ? 'Hide inspector' : 'Show inspector'} aria-expanded={open} title={open ? 'Hide inspector' : 'Show inspector'} onClick={toggle}>
+      <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M14.5 5v14" /></svg>
+    </button>
+  );
+}
 
 export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss, modelPicker, draft }: {
   slot: HTMLElement | null; // the Playbooks sidebar: the list of playbooks is drawn into it
@@ -498,7 +508,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                 }}>
                 <StatusCtx.Provider value={{ status: run.steps, show: showStatus, ended, ...(run.thinking !== undefined ? { thinking: run.thinking } : {}),
                   ...(showStatus && run.live ? { live: { stepOf: run.stepOf, open: run.open, current: run.current, asking: asked(run.open, run.current), sess, answer: act.answer, onChat } } : {}) }}>
-                  <DiscCtx.Provider value={sessionModel?.label.replace(/ \(session\)$/, '')}>
+                  <DiscCtx.Provider value={sessionModel?.label.replace(/ \(this chat\)$/, '')}>
                   <TimingCtx.Provider value={{ rows: sess.rows, live: run.live }}>
                   <Canvas key={file} w={prev.workflow} sel={sels} primary={stepId} cam={canvas.current?.[file]?.cam} lay={lay}
                     onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}

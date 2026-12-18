@@ -59,6 +59,7 @@ describe.skipIf(skip)('Settings > Roles with the real roles mod (W42 T1)', () =>
     await page.getByRole('listbox', { name: `${first.label} provider` }).getByRole('option').nth(1).click();   // option 0 is "not set"
     await sec.getByRole('combobox', { name: `${first.label} model` }).waitFor();
     await sec.getByRole('combobox', { name: `${first.label} effort` }).waitFor();
+    await sec.getByText('Saved.', { exact: true }).waitFor();   // F1: a role is a setting like the others
     await page.reload();
     sec = await open();
     await sec.getByRole('combobox', { name: `${first.label} model` }).waitFor();

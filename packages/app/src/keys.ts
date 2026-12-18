@@ -43,3 +43,7 @@ export function matchKey(e: { key: string; ctrl: boolean; shift: boolean; alt: b
     && !!r.ctrl === e.ctrl && !!r.shift === e.shift && !!r.alt === e.alt)?.act;
   return find(on) ?? (on === 'positioned' ? find('block') : undefined);
 }
+
+const NAMES: Record<string, string> = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Escape: 'Esc', '!': '1', ' ': 'Space' };
+/** The keys of an act as words, from the same rows the keys use ("Ctrl Shift Z, Ctrl Y"). The Keyboard shortcuts dialog reads them. */
+export const keyWords = (act: ActName): string => [...new Set(KEYS.filter((r) => r.act === act).map((r) => [r.ctrl && 'Ctrl', r.shift && 'Shift', r.alt && 'Alt', NAMES[r.key] ?? (r.key.length === 1 ? r.key.toUpperCase() : r.key)].filter(Boolean).join(' ')))].join(', ');

@@ -74,6 +74,17 @@ describe.skipIf(skip)('the command bar (W42 T11)', () => {
     await keys.waitFor();
     expect(await keys.getByRole('listitem').filter({ hasText: 'New chat in this folder' }).innerText()).toContain('Alt T');
     for (const fixed of ['Stop the reply', 'Send the message', 'New line in the message']) await keys.getByText(fixed).waitFor();
+    expect(await keys.getByRole('listitem').filter({ hasText: 'Duplicate the block' }).innerText()).toContain('Ctrl D');   // read from keys.ts
+    // F1: focus is taken once (the Close button keeps it), and Close shuts the dialog
+    await keys.getByRole('button', { name: 'Close', exact: true }).focus();
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(`document.activeElement?.textContent`)).toBe('Close');
+    await keys.getByRole('button', { name: 'Close', exact: true }).click();
+    await keys.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Control+k');
+    await search.fill('Keyboard shortcuts');
+    await page.keyboard.press('Enter');
+    await keys.waitFor();
     await page.keyboard.press('Escape');
     await keys.waitFor({ state: 'hidden' });
 
