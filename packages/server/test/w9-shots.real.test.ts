@@ -60,7 +60,7 @@ describe.skipIf(skip)('W9 shots', () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
-    const list = main.getByRole('navigation', { name: 'Settings sections' });
+    const list = page.getByRole('navigation', { name: 'Settings sections' });
     const go = (name: string) => list.getByRole('button', { name, exact: true }).click();
     const openFold = (summary: string) => main.locator(summary).first().click();
 

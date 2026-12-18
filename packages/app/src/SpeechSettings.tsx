@@ -32,7 +32,7 @@ export function SpeechSettingsView({ values, save, saved }: { values: Record<str
   const drop = (k: string) => setDrafts((d) => { const { [k]: _gone, ...rest } = d; return rest; });
   return (
     <details className="sdetails" aria-label="Speech">
-      <summary>Speech</summary>
+      <summary>Speech <span className="dword">{`Speed ${String(values['media.speed'] ?? 1)}`}</span></summary>
       <p className="hint">How Read aloud and the speak tool sound. Rows and keys are below. Edge is free and sends the text to Microsoft.</p>
       {saved && <p className="hint ssaved" role="status">Saved.</p>}
       <label className="ffield">Speech speed (0.25 to 4)

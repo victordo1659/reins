@@ -668,7 +668,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.reload();
     await rail.waitFor();
     await expect.poll(() => chosen(model)).toBe('claude-sub:claude-opus-5-5');
-    const costOf = async () => Number((await page.getByLabel('Session cost').innerText()).replace('$', ''));
+    const costOf = async () => Number((await page.getByLabel('Session cost').innerText()).replace(/^<?\$/, ''));
     // after the reload the app replays the chat's rows, and the cost climbs while it does: read c0 once it holds still
     let c0 = -1;
     await expect.poll(async () => { const was = c0; c0 = await costOf(); await page.waitForTimeout(300); return c0 > 0 && c0 === was && (await costOf()) === c0; }, { timeout: W }).toBe(true);
@@ -677,7 +677,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.keyboard.press('Enter');
     await expect.poll(costOf, { timeout: W }).toBeGreaterThan(c0);
     await page.locator('.statusbar [data-status="idle"]').waitFor();
-    expect((await costOf()) - c0).toBeCloseTo(0.06, 3);  // the reply's usage at the Opus price
+    expect((await costOf()) - c0).toBeCloseTo(0.06, 2);  // the reply's usage at the Opus price (the status bar shows 3 decimals since W41)
     expect(w.fake.requests.filter((r) => r.path.endsWith('/v1/messages')).at(-1)!.body.model).toBe('claude-opus-5-5');   // the next reply is on the switched model
 
     // LS. A switch over a limit asks with a card: the title and the select wait, Keep leaves the model, Switch applies it.

@@ -66,7 +66,9 @@ describe('a kind mod in the Settings list', () => {
   it('a row shows the label, the id, the kind, the trust state, what it adds and the restart notice', () => {
     const draw = (r: KindRow) => renderToStaticMarkup(createElement(Row, { row: r, used: [], reload: async () => {}, edit: () => {} }));
     const waiting = draw(row({ trust: 'needs-trust', hash: 'h', codePrompt: CODE, adds: ['adds the block `beep`'] }));
-    for (const s of ['Toy beep', 'toy-beep', 'block · user', 'needs trust', 'adds the block `beep`', '>Trust<']) expect(waiting).toContain(s);
+    for (const s of ['Toy beep', 'toy-beep', 'block · user', 'needs trust', 'adds the block `beep`', 'aria-label="More for Toy beep"']) expect(waiting).toContain(s);
+    // Trust sits under More, closed in a static render; the pane draws the same actions as buttons.
+    expect(renderToStaticMarkup(createElement(Row, { row: row({ trust: 'needs-trust', hash: 'h', codePrompt: CODE }), used: [], reload: async () => {}, pane: true }))).toContain('>Trust<');
     expect(waiting).not.toContain('applies after a restart');
     const carried = draw(row({ trust: 'trusted', adds: ['adds the block `beep`'], notices: ['`toy-beep`: applies after a restart.'] }));
     for (const s of ['ready', 'applies after a restart.', 'adds the block `beep`']) expect(carried).toContain(s);

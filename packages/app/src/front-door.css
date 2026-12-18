@@ -1,17 +1,21 @@
-/* The front door (FrontDoor.tsx). Colours are tokens only (app.css). */
-.fdoor { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; color: var(--t1); overflow-y: auto; }
+/* The front door (FrontDoor.tsx). Values are tokens only (tokens.css). Buttons and inputs take the global rules. */
+.fdoor { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: var(--s3); padding: var(--s7) var(--s5); color: var(--t1); overflow-y: auto; }
+.fdoor > * { flex-shrink: 0; }
 .fdoor p, .fdoor h2 { margin: 0; text-align: center; }
-.fdoor h2 { font-size: 14px; color: var(--t2); padding-bottom: 4px; }
-.fdoor button { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: 5px; padding: 4px 10px; cursor: pointer; }
-.fdoor button:disabled { opacity: .45; cursor: default; }
-.fdoor input { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: 5px; padding: 4px 8px; min-width: 18em; }
-.fdoor .fd-lead { font-size: 20px; }
-.fdoor ul.fd-proofs { gap: 6px; max-width: 34em; color: var(--t2); text-align: center; }
-.fdoor .fd-open { padding: 10px 22px; font-size: 15px; }
-.fdoor .fd-path { display: flex; align-items: center; gap: 8px; }
-.fdoor .fd-ai { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; color: var(--need); }
+.fdoor h2 { color: var(--t2); padding-bottom: var(--s2); }
+.fdoor input { min-width: 18em; }
+.fdoor .logo { width: 40px; height: 40px; }
+.fdoor .logo .head { fill: var(--logo-head); }
+.fdoor .logo .rein { fill: var(--accent); }
+.fdoor .fd-lead { font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 500; }
+.fdoor ul.fd-proofs { gap: var(--s2); max-width: 34em; color: var(--t2); text-align: center; }
+.fdoor .fd-path { display: flex; align-items: center; gap: var(--s2); }
+.fdoor .fd-ai { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s2); color: var(--need); }
+.fdoor .fd-ai button { color: var(--t1); }
 .fdoor .fd-bad { color: var(--bad); }
-.fdoor section { display: flex; flex-direction: column; align-items: stretch; min-width: min(560px, 100%); }
-.fdoor ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.fdoor .fd-recent { display: grid; grid-template-columns: 8em 1fr auto; gap: 12px; width: 100%; text-align: left; background: transparent; border-color: var(--line); }
-.fdoor .fd-recent span { color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fdoor section { display: flex; flex-direction: column; align-items: stretch; min-width: min(560px, 100%); margin-top: var(--s5); }
+.fdoor ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s1); }
+.fdoor .fd-recent { display: grid; grid-template-columns: minmax(8em, auto) 1fr auto; align-items: center; gap: var(--s3); width: 100%; min-height: var(--row); text-align: left; background: transparent; border-color: var(--line); }
+.fdoor .fd-recent b { font-weight: 500; white-space: nowrap; }
+.fdoor .fd-recent span { font-weight: 400; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fdoor .fd-recent span:last-child { font: 400 var(--fs-meta)/var(--lh-meta) var(--mono); color: var(--t3); }

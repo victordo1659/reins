@@ -208,13 +208,16 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
   const health = view?.health;
   const head = (
     <div className="memp-head">
-      <h2>What Reins remembers</h2>
+      <div>
+        <h2>What Reins remembers</h2>
+        <p className="memp-lead">{PAGE_LINE}</p>
+      </div>
       <label className="memp-inline">Folder
         <Dropdown label="Folder" value={cwd} onChange={setPicked} options={folders.map((f) => ({ value: f, label: f }))} />
       </label>
     </div>
   );
-  /** A calm centred block: the served words, then the actions. */
+  /** One compact card row: the served words, then the actions. */
   const state = (title: string, actions?: ReactNode, more?: ReactNode) => (
     <div className="memp-state">
       <p className="memp-state-title">{title}</p>
@@ -248,7 +251,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
     body = (
       <>
         <div className="memp-filters">
-          <input type="search" className="memp-search" aria-label="Search notes" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search notes..." />
+          <input type="search" className="memp-search" aria-label="Search notes" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search notes" />
           <label className="memp-inline">Kind
             <Dropdown label="Kind" value={kind} onChange={setKind} options={[{ value: '', label: 'any' }, ...kinds.map((k) => ({ value: k, label: k }))]} />
           </label>
@@ -337,7 +340,6 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
   return (
     <main className="chat memp" aria-label="Memory">
       {head}
-      <p className="hint">{PAGE_LINE}</p>
       <div aria-live="polite">{view?.on && health?.state === 'starting' && state('Starting memory...')}</div>
       {body}
       <LearnedList />

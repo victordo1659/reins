@@ -66,12 +66,16 @@ describe('when', () => {
 
 describe('What Reins learned', () => {
   it('draws when, what, Why, Undo and the elsewhere line; a knowl line has no Undo', async () => {
-    vi.mocked(get).mockResolvedValue({ changes: [change(), change({ id: 'l_k', kind: 'knowl', by: 'agent', what: 'a note', undoable: false })] });
+    vi.mocked(get).mockResolvedValue({ changes: [change(), change({ id: 'l_k', kind: 'note', by: 'agent', what: 'a note', undoable: false })] });
     const draw = mount(LearnedList);
     draw(); await settle();
     const t = draw();
     const out = words(t);
-    for (const w of ['What Reins learned', 'Jan 02 09:30  a rule in About you: "Use pnpm."', 'Why: you said "no man, pnpm"', '(undo on the Memory page)', 'Memory changes made elsewhere are in the sections above.']) expect(out).toContain(w);
+    for (const w of ['What Reins learned', 'Why: you said "no man, pnpm"', '(undo on the Memory page)']) expect(out).toContain(w);
+    const first = words(flat(t).find((e) => e.type === 'li') as never);
+    expect(first).toContain('Jan 02 09:30');
+    expect(first).toContain('a rule in About you: "Use pnpm."');
+    expect(out).not.toContain('Memory changes made elsewhere are in the sections above.');
     expect(buttons(t, 'Undo')).toHaveLength(1);
     expect(get).toHaveBeenCalledWith('/api/learned?limit=50');
   });

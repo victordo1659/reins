@@ -1,0 +1,50 @@
+@font-face { font-family: Geist; src: url(./fonts/Geist-Variable.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url(./fonts/GeistMono-Variable.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
+
+/* Tokens. Colour carries state only: ink is the button colour; green runs, amber needs you, red is wrong. The kind colours are the block kinds'. The accent is the rein: marks and lines only. Dark is what no data-theme means. */
+:root {
+  --font: Geist, "Segoe UI Variable Text", -apple-system, system-ui, sans-serif;
+  --mono: "Geist Mono", "Cascadia Code", ui-monospace, monospace;
+  --fs-meta: 12px; --lh-meta: 16px;
+  --fs-sm: 13px; --lh-sm: 20px;
+  --fs-ui: 14px; --lh-ui: 20px;
+  --fs-read: 15px; --lh-read: 24px;
+  --fs-title: 20px; --lh-title: 28px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --row: 32px; --ctl: 32px; --ctl-sm: 28px;
+  --w-bar: 64px; --w-side: 256px; --w-insp: 300px; --h-title: 48px; --h-status: 28px;
+  --r-key: 4px; --r-ctl: 8px; --r-card: 12px; --r-panel: 16px;
+  --ease: cubic-bezier(.22, 1, .36, 1); --fast: 140ms; --slow: 240ms;
+}
+:root, [data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0f0f11; --side: #131315; --main: #161618; --sunk: #121214; --raised: #1c1c1f; --pop: #232326;
+  --dot: rgba(255, 255, 255, .2); --hover: rgba(236, 236, 239, .04); --sel: rgba(236, 236, 239, .07);
+  --line: rgba(236, 236, 239, .08); --line2: rgba(236, 236, 239, .14);
+  --hi: inset 0 1px 0 rgba(255, 255, 255, .035);
+  --t1: #ececef; --t2: #a6a6ad; --t3: #85858c;
+  --ink: #ececef; --on-ink: #141416;
+  --run: #5fbf8a; --need: #e0a650; --bad: #e5655d;
+  --accent: #d39a5a; --accent-text: #d39a5a; --logo-head: #ececef; --brand: var(--accent); --focus: #d39a5a;
+  --pop-shadow: 0 0 0 .5px rgba(255, 255, 255, .12), 0 8px 24px rgba(0, 0, 0, .35);
+  --lift: 0 8px 24px -14px rgba(0, 0, 0, .6);
+  --on-c: #121214; --plate: #f4f4f6;
+  --scrim: rgba(0, 0, 0, .35); --deep: 0 28px 80px -12px rgba(0, 0, 0, .5);
+  --soft: #8c9cf0; --hard: #5fbf9b; --gate: #e3ad55; --loop: #e48b5b; --verify: #d47aa6; --mem: #5aaed6; --hand: #8b8b94; --mine: #b08ee6;
+}
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #ececee; --side: #f8f8f9; --main: #ffffff; --sunk: #f0f0f2; --raised: #f4f4f5; --pop: #ffffff;
+  --dot: rgba(0, 0, 0, .22); --hover: rgba(24, 24, 27, .04); --sel: rgba(24, 24, 27, .06);
+  --line: rgba(24, 24, 27, .08); --line2: rgba(24, 24, 27, .14);
+  --hi: 0 1px 2px rgba(0, 0, 0, .05);
+  --t1: #18181b; --t2: #55555d; --t3: #6e6e76;
+  --ink: #18181b; --on-ink: #fafafa;
+  --run: #177a48; --need: #8f5d06; --bad: #c23a31;
+  --accent: #b87a35; --accent-text: #8a5a22; --logo-head: #18181b; --brand: var(--accent); --focus: #b87a35;
+  --pop-shadow: 0 0 0 .5px rgba(0, 0, 0, .12), 0 8px 24px rgba(0, 0, 0, .08);
+  --lift: 0 8px 24px -14px rgba(20, 20, 30, .16);
+  --on-c: #ffffff; --plate: #f4f4f6;
+  --scrim: rgba(20, 20, 30, .28); --deep: 0 28px 80px -12px rgba(20, 20, 30, .3);
+  --soft: #4f60d0; --hard: #1f8f6c; --gate: #b07a12; --loop: #c4602a; --verify: #b04c7f; --mem: #227fae; --hand: #6d6d76; --mine: #7a55c7;
+}

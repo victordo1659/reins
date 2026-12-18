@@ -59,7 +59,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await page.goto(srv.url);
     const door = page.getByRole('main', { name: 'Front door' });
     await door.waitFor();
-    await door.getByText('Let the AI code without fear.', { exact: true }).waitFor();
+    await door.getByText('Let the AI code without fear', { exact: true }).waitFor();
     const proofs = door.getByRole('list').first().getByRole('listitem');
     expect(await proofs.allTextContents()).toEqual([
       'Before each job, Reins saves your project folder. Put it back with one click, even after commands.',
@@ -106,7 +106,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await main.waitFor();
     await main.getByText('More providers: Settings > Mods.', { exact: false }).waitFor();
     expect(await main.getByText('Add a provider', { exact: false }).count()).toBe(0);
-    await main.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
     await main.getByRole('tab', { name: /^Browse/ }).click();
     await main.locator('li.mrow[data-id="alpha"]').getByRole('button', { name: 'Add', exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-04-add-provider.png') });
@@ -166,12 +166,12 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await main.waitFor();
     await main.locator('li.prow[data-id="claude-sub"]').getByText(MISSING, { exact: false }).waitFor();
     await main.locator('li.prow[data-id="shown"] .pstatus', { hasText: 'ready' }).waitFor();
-    const list = main.getByRole('navigation', { name: 'Settings sections' });
+    const list = page.getByRole('navigation', { name: 'Settings sections' });
     expect(await list.getByRole('button').allInnerTexts()).toEqual(['Providers', 'Roles', 'Safety', 'Memory', 'Mods']);
     await list.getByRole('button', { name: 'Memory', exact: true }).click();
     await main.getByRole('region', { name: 'Memory' }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-06-settings-order.png'), fullPage: true });
-    await main.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Close settings', exact: true }).click();
 
     // 3. Use Shown for new chats: the server's default moves, and the door has no No-AI line any more
     await door.getByRole('button', { name: 'Use Shown for new chats' }).click();

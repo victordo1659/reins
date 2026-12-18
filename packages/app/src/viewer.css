@@ -1,10 +1,10 @@
 .cv-viewer { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-.cv-text { margin: 0; overflow: auto; font-family: var(--mono, monospace); font-size: 13px; line-height: 1.5; background: var(--sunk); border: 1px solid var(--line2); border-radius: 6px; padding: 6px 0; }
+.cv-text { margin: 0; overflow: auto; font-family: var(--mono, monospace); font-size: var(--fs-sm); line-height: var(--lh-sm); background: var(--sunk); border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 6px 0; }
 .cv-row { display: flex; align-items: baseline; min-height: 18px; }
 .cv-ln { flex: none; width: 4ch; padding: 0 8px; text-align: right; color: var(--t3); user-select: none; }
 .cv-at { flex: none; display: flex; gap: 6px; min-width: 14px; padding-right: 6px; }
 .cv-src { white-space: pre; color: var(--t1); }
-.cv-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--t2); font-size: 12px; }
+.cv-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--t2); font-size: var(--fs-meta); }
 .cv-cursor { flex: none; stroke-width: 1.5; }
 .cv-dot { width: 8px; height: 8px; border: 1.5px solid; border-radius: 50%; box-sizing: border-box; }
 .cv-cursors { display: flex; flex-wrap: wrap; gap: 10px; }

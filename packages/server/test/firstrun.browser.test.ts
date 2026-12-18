@@ -145,7 +145,7 @@ describe.skipIf(skip)('first run, the Marketplace and import (spec 7.3, 7.7, W22
     expect(ran()).toEqual(['ran']);
 
     // 3. export: the download is named after the id
-    const [dl] = await Promise.all([page.waitForEvent('download'), rowOf('codey').getByRole('button', { name: 'Export' }).click()]);
+    const [dl] = await Promise.all([page.waitForEvent('download'), rowOf('codey').getByRole('button', { name: 'More for Codey' }).click().then(() => page.getByRole('menuitem', { name: 'Export', exact: true }).click())]);
     expect(dl.suggestedFilename()).toBe('codey.reins-mod.json');
     const exported = JSON.parse(fs.readFileSync((await dl.path())!, 'utf8'));
     expect(Object.keys(exported.files).sort()).toEqual(['index.js', 'mod.json']);
@@ -260,7 +260,7 @@ describe.skipIf(skip)('first run, the Marketplace and import (spec 7.3, 7.7, W22
     const main = page.getByRole('main', { name: 'Settings' });
     await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="alpha"]').waitFor();
     expect(await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="chatgpt-sub"]').count()).toBe(0);
-    await main.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
     await main.getByRole('tab', { name: /^Browse/ }).click();
     await main.locator('li.mrow[data-id="chatgpt-sub"]').getByRole('button', { name: 'Add', exact: true }).waitFor();
     expect(w.errors).toEqual([]);

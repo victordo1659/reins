@@ -83,7 +83,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
   const views = (page: Page) => page.getByRole('navigation', { name: 'Views' });
   const gear = (page: Page) => views(page).getByRole('button', { name: 'Settings', exact: true });
   const settingsMain = (page: Page) => page.getByRole('main', { name: 'Settings' });
-  const sectionList = (page: Page) => settingsMain(page).getByRole('navigation', { name: 'Settings sections' });
+  const sectionList = (page: Page) => page.getByRole('navigation', { name: 'Settings sections' });
   const openSettings = async (page: Page) => { await gear(page).click(); await settingsMain(page).waitFor(); };
   const openSection = async (page: Page, label: string) => {
     await sectionList(page).getByRole('button', { name: label, exact: true }).click();
@@ -106,7 +106,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
 
     // 1. the frame: the gear opens it; the list; one section at a time; the address; the sizes (before any provider is added)
     await openSettings(page);
-    await main.getByRole('heading', { name: 'Settings', level: 2 }).waitFor();
+    await page.getByRole('heading', { name: 'Settings', level: 2 }).waitFor();
     expect(await sectionList(page).getByRole('button').allInnerTexts()).toEqual(SECTION_LABELS);
     for (const [i, label] of SECTION_LABELS.entries()) {
       const sec = await openSection(page, label);
@@ -136,7 +136,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await page.reload();
     await main.locator('section.mset[aria-label="Providers"]').waitFor();
     // Close drops set
-    await main.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Close settings', exact: true }).click();
     await main.waitFor({ state: 'detached' });
     expect(await hash(page)).not.toContain('set=');
     // the Memory page's own Settings button opens Memory; the gear, pressed in Settings, keeps the section
@@ -148,7 +148,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await gear(page).click();
     await main.locator('section.mset[aria-label="Memory"]').waitFor();
     expect((await w.put('/api/memory/settings', 'memory.on', true)).status).toBe(200);
-    await main.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Close settings', exact: true }).click();
 
     // 2. history: Settings never leaves an entry that reopens it
     await views(page).getByRole('button', { name: 'Chats', exact: true }).click();

@@ -1,0 +1,89 @@
+/* agents board */
+/* One left edge at --s6: the title, the line, the summary and the list. */
+main[aria-label='Agents'] > .titlebar { padding-left: var(--s6); }
+main[aria-label='Agents'] > .hint { margin: 0; padding: 0 var(--s6); color: var(--t2); font-size: var(--fs-ui); line-height: var(--lh-ui); }
+.agboard { flex: 1; overflow: auto; }
+.agwrap { max-width: calc(880px + 2 * var(--s6)); padding: var(--s2) var(--s6) var(--s6); }
+.agsum { display: flex; gap: var(--s6); padding: var(--s2) 0 var(--s4); }
+.agsum .n { font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 500; color: var(--t1); font-variant-numeric: tabular-nums; }
+.agsum .l { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--t3); }
+.agsum .need .l::before, .agsum .runn .l::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: middle; background: var(--need); }
+.agsum .runn .l::before { background: var(--run); }
+.agents { display: flex; flex-direction: column; gap: var(--s2); }
+.aggroup { display: flex; align-items: center; gap: 10px; padding: var(--s4) 0 var(--s2); color: var(--t2); font-size: var(--fs-sm); font-weight: 500; }
+.ag { display: grid; grid-template-columns: 18px minmax(0, 1.3fr) minmax(0, 1.6fr) 150px auto; align-items: center; gap: var(--s3); min-height: 48px; padding: var(--s2) var(--s3); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--hi), 0 0 0 0.5px var(--line); cursor: pointer; transition: box-shadow var(--fast) var(--ease); }
+.ag:hover { box-shadow: var(--hi), 0 0 0 0.5px var(--line2); }
+.ag .who { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+.ag .agname { max-width: 100%; padding: 0; border: 0; background: none; font-weight: 500; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ag .who > span:last-child { flex-basis: 100%; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agtag { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--t3); padding: 1px 6px; border-radius: var(--r-key); background: var(--hover); font-weight: 500; }
+.ag .now { min-width: 0; }
+.agline { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: var(--s1); }
+.agline.need { color: var(--need); font-weight: 500; }
+.agsteps { display: flex; gap: 2px; height: 6px; }
+.agsteps i { flex: 1; border-radius: var(--r-key); background: color-mix(in srgb, var(--c) 22%, transparent); }
+.agsteps i[data-at='past'] { background: color-mix(in srgb, var(--c) 75%, transparent); }
+.agsteps i[data-at='live'] { background: var(--c); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 30%, transparent); }
+.agmeter { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--t3); font-variant-numeric: tabular-nums; }
+.agmeter .bar { height: 2px; border-radius: 1px; background: var(--hover); margin-top: 6px; overflow: hidden; }
+.agmeter .bar i { display: block; height: 100%; background: var(--t3); border-radius: 1px; }
+.agmeter .bar i.warn { background: var(--need); }
+.ag .acts { display: flex; gap: 6px; justify-content: flex-end; }
+.ag .acts button { height: var(--ctl-sm); padding: 0 var(--s2); }
+.ag .acts .quiet { background: none; border-color: var(--line2); color: var(--t1); }
+.ag .acts .quiet:hover:not(:disabled) { background: var(--hover); }
+.agtag.need { color: var(--need); }
+.agpanel .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.agpanel .facts .agline { flex-basis: 100%; margin: 0; white-space: normal; }
+.agpanel .facts .num { color: var(--t2); }
+.aggroup + .ag { margin-top: 0; }
+.agwrap > .group.parallel { margin: 0 0 var(--s3); padding: var(--s3); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--hi), 0 0 0 0.5px var(--line); }
+.agwrap > .group.parallel header { padding: 0 0 6px; font-size: var(--fs-ui); font-weight: 500; color: var(--t1); }
+.agwrap .group.parallel .counts, .agwrap .group.parallel .cost, .agwrap .group.parallel .actions { margin-left: 0; margin-right: 0; }
+.agwrap .group.parallel .actions { gap: 6px; font-size: var(--fs-sm); }
+.agwrap .group.parallel .actions input { width: 7em; }
+.agsub { margin: -2px 0 0 var(--s6); }
+.agsub .ag { background: color-mix(in srgb, var(--raised) 60%, transparent); }
+.agsplit { flex: 1; min-height: 0; display: flex; }
+.ag[aria-current='true'] { box-shadow: var(--hi), 0 0 0 1px var(--line2); }
+.ag .acts .rlbtn { width: var(--ctl-sm); padding: 0; justify-content: center; }
+.agpanel { width: var(--w-insp); box-sizing: border-box; flex: none; overflow-y: auto; background: var(--main); box-shadow: inset 1px 0 0 var(--line); padding: 0 var(--s4) var(--s4); font-size: var(--fs-sm); animation: slide var(--slow) var(--ease) both; }
+.agpanel header { height: var(--h-title); display: flex; align-items: center; gap: 10px; margin-right: -8px; }
+.agpanel header b { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agpanel .sect { margin-bottom: var(--s4); }
+.agpanel .lab { display: block; font-size: var(--fs-sm); font-weight: 500; color: var(--t3); margin-bottom: var(--s2); }
+.agpanel .qcard { margin: 0; }
+.agpanel .qcard .act { display: flex; gap: 6px; min-width: 0; }
+.agpanel .qcard .act input { flex: 1; min-width: 0; }
+.slist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.slist li { display: flex; align-items: center; gap: var(--s2); height: var(--ctl-sm); font-size: var(--fs-sm); color: var(--t2); }
+.slist .glyph { width: 18px; height: 18px; border-radius: var(--r-key); }
+.slist .glyph .ico { width: 10px; height: 10px; }
+.slist > li > .ico { width: 12px; height: 12px; color: var(--t3); }
+.slist .on { color: var(--t1); font-weight: 500; }
+.slist .todo { color: var(--t3); }
+.slist .todo .glyph { opacity: .6; }
+.agpanel .tail { margin: 0; white-space: pre; font: var(--fs-meta)/var(--lh-ui) var(--mono); color: var(--t2); background: var(--sunk); border-radius: var(--r-ctl); padding: var(--s2) var(--s3); box-shadow: inset 0 0 0 1px var(--line); max-height: 150px; overflow: hidden; }
+.agpanel .agmeter { color: var(--t2); }
+.agpanel .agmeter .bad { color: var(--bad); }
+.agpanel .steer > div { display: flex; gap: 6px; }
+.agpanel .steer input { flex: 1; min-width: 0; }
+.ag .acts .rlbtn.txt { width: auto; padding: 0 var(--s2); }
+.files { display: flex; flex-direction: column; }
+.file { display: flex; align-items: center; gap: var(--s2); height: var(--ctl-sm); padding: 0 6px; margin: 0 -6px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--t1); font-size: var(--fs-sm); text-align: left; }
+.file:hover { background: var(--hover); }
+.file[aria-current='true'] { background: var(--sel); }
+.file .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file .num { font-size: var(--fs-sm); }
+.file .num + .num { margin-left: 6px; }
+.chsplit { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--line); }
+.chfiles { width: 320px; flex: none; overflow-y: auto; padding: var(--s3) var(--s4); box-sizing: border-box; box-shadow: inset -1px 0 0 var(--line); }
+.chfiles .lab { display: block; font-size: var(--fs-sm); font-weight: 500; color: var(--t2); margin-bottom: var(--s2); }
+.chdiff { flex: 1; min-width: 0; overflow: auto; }
+.chpath { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 var(--s4); color: var(--t2); box-shadow: 0 1px 0 var(--line); }
+.chdiff .hint { padding: var(--s3) var(--s4); }
+.diff { margin: 0; padding: var(--s2) 0; font: var(--fs-sm)/var(--lh-sm) var(--mono); color: var(--t1); width: max-content; min-width: 100%; }
+.dl { white-space: pre; padding: 0 var(--s4); box-shadow: inset 2px 0 0 transparent; }
+.dl.add { background: color-mix(in srgb, var(--run) 12%, transparent); box-shadow: inset 2px 0 0 var(--run); }
+.dl.del { background: color-mix(in srgb, var(--bad) 12%, transparent); box-shadow: inset 2px 0 0 var(--bad); }
+.dl.hunk { color: var(--t2); background: var(--sunk); margin: 6px 0; }

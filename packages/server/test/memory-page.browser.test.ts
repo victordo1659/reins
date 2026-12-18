@@ -103,7 +103,10 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await page.getByRole('main', { name: 'Agents' }).waitFor();
     // the page never reads the Settings fine print: it asks for the view without it (set up before the page loads)
     const viewAsked = page.waitForRequest((r) => r.method() === 'GET' && new URL(r.url()).pathname === '/api/memory');
-    await press(memoryButton);
+    // no provider is ready here, so the welcome opens once the lists load, sometimes just after the board shows: if it opens between press()'s
+    // focus and its key, it takes the focus and the key lands in its search box. Press again then (the locator handler closes it on the focus)
+    const remembers = page.getByRole('heading', { name: 'What Reins remembers' });
+    await expect.poll(async () => { if (!(await remembers.count())) await press(memoryButton); return remembers.count(); }, { timeout: W, interval: 2000 }).toBe(1);
     expect(new URL((await viewAsked).url()).searchParams.get('lines')).toBe('0');
     await page.getByRole('heading', { name: 'What Reins remembers' }).waitFor();
     // 1.0. the side is in the address: Back returns to the Agents board inside the app, Forward to Memory, and a reload stays on the side

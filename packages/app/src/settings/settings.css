@@ -1,13 +1,24 @@
-.sbody { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; align-items: start; }
-.spane { min-width: 0; }
-.snav { display: flex; flex-direction: column; gap: 2px; }
-.snav button { background: none; border: 0; text-align: left; padding: 6px 8px; cursor: pointer; color: var(--ink); font: inherit; }
-.snav button:hover { background: var(--hover); }
-.snav button[aria-current] { font-weight: 700; background: var(--sel); }
-.sdetails > summary, .smore > summary, .sgroup > summary, .sprog > summary { cursor: pointer; padding: 4px 0; }
-.sdetails, .smore, .sprog { margin-top: 8px; }
-.sgroup { margin-top: 8px; }
-.ssaved { min-height: 1.2em; margin: 0; }
+/* The content page: 880 wide at most, from the page edge. `main.providers` outranks providers.css's `.providers`. */
+main.providers { background: var(--main); padding: var(--s5) var(--s6); gap: var(--s3); }
+main.providers > * { max-width: 880px; }
+.sidehead h2 { flex: 1; font-size: var(--fs-ui); line-height: var(--lh-ui); }
+.snav { display: flex; flex-direction: column; gap: var(--s1); }
+.snav .item { flex: none; height: var(--row); font-weight: 400; }
+.snav .item[aria-current] { font-weight: 500; background: var(--sel); color: var(--t1); }
+/* Details and More: a chevron row between hairlines. Two in a row share one line (the negative margin takes back the parent's --s3 gap). */
+.sdetails, .smore { border-block: 1px solid var(--line); }
+:is(.sdetails, .smore) + :is(.sdetails, .smore), .mset:has(> :is(.sdetails, .smore):last-child) + .sdetails { border-top: 0; margin-top: calc(-1 * var(--s3)); }
+.sdetails[open], .smore[open] { padding-bottom: var(--s2); }
+.sdetails > summary, .smore > summary { display: flex; align-items: center; gap: var(--s2); min-height: 44px; list-style: none; cursor: pointer; }
+.sdetails > summary::-webkit-details-marker, .smore > summary::-webkit-details-marker { display: none; }
+.sdetails > summary::before, .smore > summary::before { content: ''; width: 6px; height: 6px; margin: 0 4px; border: solid var(--t3); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform var(--fast) var(--ease); }
+.sdetails[open] > summary::before, .smore[open] > summary::before { transform: rotate(45deg); }
+.sgroup > summary, .sprog > summary { cursor: pointer; padding: 4px 0; }
+.sgroup, .sprog { margin-top: 8px; }
+/* "Saved." sits at the right of the title and takes no line of its own. */
+.mset { position: relative; }
+.ssaved { position: absolute; top: var(--s1); right: 0; margin: 0; }
+.sdetails .ssaved { position: static; }   /* inside Speech and Discord: next to their own field, not at the top of the Mods section */
 .prow > details > summary { cursor: pointer; }
 .prow > details > summary .pstatus { margin-left: auto; }
 .sgroup > .plist { margin-top: 4px; }

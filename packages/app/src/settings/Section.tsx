@@ -19,7 +19,7 @@ export function Section({ title, line, details, more, saved, children }: { title
     <section className="mset" aria-label={title}>
       <h3>{title}</h3>
       {saved !== undefined && <p className="hint ssaved" role="status">{saved ? 'Saved.' : ''}</p>}
-      <p className="hint">{line}</p>
+      <p className="hint lead">{line}</p>
       {children}
       {details && <details className="sdetails"><summary>Details</summary>{details}</details>}
       {more && <details className="smore"><summary>More</summary>{more}</details>}

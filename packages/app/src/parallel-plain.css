@@ -1,8 +1,8 @@
 /* The plain run form (ParallelStart.tsx). Colours are tokens only (app.css). */
 .plainrun { gap: 8px; }
-.plainrun h3 { margin: 0; font-size: 14px; color: var(--t1); }
+.plainrun h3 { margin: 0; font-size: var(--fs-ui); color: var(--t1); }
 .plainrun label { display: grid; gap: 2px; }
-.plainrun textarea { font: inherit; width: 100%; box-sizing: border-box; resize: vertical; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: 5px; padding: 4px 8px; }
+.plainrun textarea { font: inherit; width: 100%; box-sizing: border-box; resize: vertical; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 4px 8px; }
 .plainrun .pr-cap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .plainrun .pr-cap input { width: 6em; }
 .plainrun .pr-fence { display: flex; align-items: flex-start; gap: 6px; }
@@ -10,7 +10,7 @@
 .plainrun .pr-words p, .plainrun .pr-warn p { margin: 0 0 4px; overflow-wrap: break-word; }
 .plainrun .pr-words { color: var(--t3); }
 .plainrun .pr-warn { margin: 0; color: var(--t1); overflow-wrap: break-word; }
-.plainrun .pr-warn ul { margin: 2px 0 4px; padding-left: 18px; max-height: 8em; overflow: auto; }
+.plainrun .pr-warn ul { margin: 2px 0 4px; padding-left: var(--s4); max-height: 8em; overflow: auto; }
 .plainrun .actions { display: flex; gap: 6px; }
 .plainrun button:disabled { opacity: .45; cursor: default; }
 .parallelstart .pr-link { justify-self: start; background: none; border: 0; padding: 0; color: var(--t2); text-decoration: underline; cursor: pointer; font: inherit; }

@@ -11,6 +11,14 @@ export const costWords = (usd: number, unknown?: boolean): string => (unknown &&
 /** G18: the one rule for a spent figure. 4 decimals under $10, 2 at $10 or more; unknown and 0 is "cost not reported". */
 export const money = (usd: number, unknown?: boolean): string => (unknown && usd === 0 ? UNKNOWN_COST : dollars(usd, Math.abs(usd) < 10 ? 4 : 2, unknown));
 
+// ponytail: the short format is for glances only (the status bar); anything checked against a limit keeps `money`'s 4 decimals.
+/** A glance figure: 3 decimals under $1, 2 from $1. */
+export const brief = (usd: number, unknown?: boolean): string =>
+  unknown && usd === 0 ? UNKNOWN_COST : usd > 0 && usd < 0.001 ? `<$0.001${unknown ? UNKNOWN_MARK : ''}` : dollars(usd, Math.abs(usd) < 1 ? 3 : 2, unknown);
+
+/** `costWords` on `brief`. */
+export const briefWords = (usd: number, unknown?: boolean): string => (unknown && usd !== 0 ? `about ${brief(usd)} so far, final cost unknown` : brief(usd, unknown));
+
 /** What a row says where a reply's cost is not known and there is no figure at all. */
 export const UNKNOWN_COST = 'cost not reported';
 

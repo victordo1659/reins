@@ -166,7 +166,7 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
   }, []);
   const run = (p: Promise<unknown>) => p.then(() => { setNote(''); return reload(); }).catch((e) => setNote(say(e)));
   return (
-    <main className="schp">
+    <main className="chat schp">
       <h2>Schedule</h2>
       <p className="hint">{modeLine(list.tray, isDesktop(navigator.userAgent))}</p>
       <p className="hint">{autoLine(list.autoApprove)}</p>

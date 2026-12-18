@@ -1,5 +1,5 @@
 // W5 V1c (spec 13.3, 8.4, 8.5, 10): the model options carry price words, a new chat from the Chats list keeps the folder's last model and effort (the API alone
-// does not), and money is shown with 4 decimals on the board. Headless Chromium, the built app, a real server and the real loop on the fake Messages server.
+// does not), and money is shown with 3 decimals on the board (W41). Headless Chromium, the built app, a real server and the real loop on the fake Messages server.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,7 +30,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     await cleanup();
   }, T);
 
-  it('options show price words; a new chat in the same folder keeps Haiku and Low; money shows 4 decimals on the board', async () => {
+  it('options show price words; a new chat in the same folder keeps Haiku and Low; money shows 3 decimals on the board', async () => {
     fs.mkdirSync(SHOTS, { recursive: true });
     // the shipped Claude provider (its real models, prices and efforts) on the fake server; the one reply costs $0.0200 on Haiku: 100k in at $0.10/M, 20k out at $0.50/M
     const w = await browserLoop([{ usage: { input_tokens: 100_000, output_tokens: 20_000 } }], { claudeSub: 'key', server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog') } });
@@ -86,7 +86,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click();
     const board = page.getByRole('main', { name: 'Agents' });
     await board.waitFor();
-    await expect.poll(async () => (await board.locator('.agsum').innerText()).replace(/\s+/g, ' ')).toMatch(/\$0\.0200 Spent today$/);
+    await expect.poll(async () => (await board.locator('.agsum').innerText()).replace(/\s+/g, ' ')).toMatch(/\$0\.020 Spent today$/);
     await shot('03-board-money');
 
     // 4. a new chat in the same folder, from the Chats list, keeps Haiku and Low; the page and the server agree

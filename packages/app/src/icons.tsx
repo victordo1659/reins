@@ -32,6 +32,9 @@ const PATHS = {
   disk: <><ellipse cx="12" cy="6" rx="7" ry="2.5" /><path d="M5 6v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6" /></>,
   reins: <><path d="M5 19c2-8 5-13 7-13s5 5 7 13" /><path d="M8.5 13h7" /></>,
   halt: <rect x="7" y="7" width="10" height="10" rx="2" />,
+  clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
+  speaker: <><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" /><path d="M15.5 9.5a4 4 0 0 1 0 5M18 7a7.5 7.5 0 0 1 0 10" /></>,
+  x: <path d="M6 6l12 12M18 6 6 18" />,
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof PATHS;

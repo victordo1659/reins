@@ -1,5 +1,5 @@
 /* The empty-chat panel (StartPanel.tsx). Colours are tokens only (app.css). */
-.startp { display: flex; flex-direction: column; gap: 6px; width: min(100%, 700px); margin: 0 auto; padding: 0 4px 6px; color: var(--t2); font-size: 13.5px; }
-.startp .startp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.startp button { font: inherit; color: var(--t2); background: none; border: 1px solid var(--line2); border-radius: 999px; padding: 2px 10px; cursor: pointer; }
+.startp { display: flex; flex-direction: column; gap: 6px; width: min(100%, 720px); margin: 0 auto; padding: 0 var(--s1) 6px; color: var(--t2); font-size: var(--fs-sm); }
+.startp .startp-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.startp button { font: inherit; color: var(--t2); background: none; border: 1px solid var(--line2); border-radius: var(--r-ctl); height: var(--ctl-sm); padding: 0 10px; cursor: pointer; }
 .startp button:hover { color: var(--t1); background: var(--hover); }
