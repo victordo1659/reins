@@ -51,6 +51,34 @@ describe('hintOf', () => {
   });
 });
 
+describe('the tab keys', () => {
+  it('the desktop and browser forms give the same id', () => {
+    expect(matchShortcut(ev({ key: 't', ctrlKey: true }))).toBe('new');
+    expect(matchShortcut(ev({ key: '†', code: 'KeyT', altKey: true }))).toBe('new');
+    expect(matchShortcut(ev({ key: 'Tab', ctrlKey: true }))).toBe('tab-next');
+    expect(matchShortcut(ev({ key: ']', code: 'BracketRight', altKey: true }))).toBe('tab-next');
+    expect(matchShortcut(ev({ key: 'Tab', ctrlKey: true, shiftKey: true }))).toBe('tab-prev');
+    expect(matchShortcut(ev({ key: '[', code: 'BracketLeft', altKey: true }))).toBe('tab-prev');
+    expect(matchShortcut(ev({ key: 'l', ctrlKey: true }))).toBe('focus-box');
+    expect(matchShortcut(ev({ code: 'KeyL', altKey: true }))).toBe('focus-box');
+  });
+  it('1 to 9 give tab-1 to tab-9 in both forms', () => {
+    for (let n = 1; n <= 9; n++) {
+      expect(matchShortcut(ev({ key: String(n), ctrlKey: true }))).toBe(`tab-${n}`);
+      expect(matchShortcut(ev({ key: 'ª', code: `Digit${n}`, altKey: true }))).toBe(`tab-${n}`);
+    }
+    expect(matchShortcut(ev({ key: '0', ctrlKey: true }))).toBeUndefined();
+  });
+  it('hints: Ctrl on the desktop, Alt in a browser', () => {
+    expect(hintOf('new', true)).toBe('Ctrl T');
+    expect(hintOf('new', false)).toBe('Alt T');
+    expect(hintOf('tab-next', false)).toBe('Alt ]');
+    expect(hintOf('tab-3', false)).toBe('Alt 3');
+    expect(hintOf('tab-next', true)).toBe('Ctrl Tab');
+    expect(hintOf('tab-prev', true)).toBe('Ctrl Shift Tab');
+  });
+});
+
 it('every row has words and either a key or a code', () => {
   for (const r of SHORTCUTS) { expect(r.words).not.toBe(''); expect(Boolean(r.key) !== Boolean(r.code)).toBe(true); }
 });

@@ -54,7 +54,7 @@ describe.skipIf(skip)('background indicators in the app (W33 U1)', () => {
   it('shows the chip with the last line, the sidebar mark, and Stop ends it', async () => {
     const { w, id } = await boot();
     const page = await open(w, `s=${id}`);
-    await page.getByRole('tab', { name: 'Chat' }).click();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
     const chip = page.getByRole('button', { name: /^1 in background · / });
     await chip.waitFor();
     await page.getByRole('navigation', { name: 'Chats' }).getByText('1 bg').waitFor();

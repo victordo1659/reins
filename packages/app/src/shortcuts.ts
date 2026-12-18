@@ -7,6 +7,18 @@ export const SHORTCUTS: ReadonlyArray<Shortcut> = [
   { id: 'new-other', ctrl: true, key: 'o', words: 'New chat in another folder' },
   { id: 'bar', ctrl: true, key: 'k', words: 'Command bar' },
   { id: 'side', ctrl: true, key: 'b', words: 'Hide or show the side panel' },
+  { id: 'new', ctrl: true, key: 't', words: 'New chat in this folder' },
+  { id: 'new', alt: true, code: 'KeyT', words: 'New chat in this folder' },
+  { id: 'tab-next', ctrl: true, key: 'tab', words: 'Next tab' },
+  { id: 'tab-next', alt: true, code: 'BracketRight', words: 'Next tab' },
+  { id: 'tab-prev', ctrl: true, shift: true, key: 'tab', words: 'Previous tab' },
+  { id: 'tab-prev', alt: true, code: 'BracketLeft', words: 'Previous tab' },
+  { id: 'focus-box', ctrl: true, key: 'l', words: 'Focus the message box' },
+  { id: 'focus-box', alt: true, code: 'KeyL', words: 'Focus the message box' },
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n): Shortcut[] => [
+    { id: `tab-${n}`, ctrl: true, key: String(n), words: n === 9 ? 'Last tab' : `Tab ${n}` },
+    { id: `tab-${n}`, alt: true, code: `Digit${n}`, words: n === 9 ? 'Last tab' : `Tab ${n}` },
+  ]),
 ];
 
 type Keys = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
@@ -19,7 +31,7 @@ const hit = (e: Keys, r: Shortcut) =>
 export const matchShortcut = (e: Keys, rows: ReadonlyArray<Shortcut> = SHORTCUTS): string | undefined => rows.find((r) => hit(e, r))?.id;
 
 const CODES: Record<string, string> = { BracketRight: ']', BracketLeft: '[' };
-const label = (r: Shortcut) => [r.ctrl ? 'Ctrl' : '', r.alt ? 'Alt' : '', r.shift ? 'Shift' : '', r.code ? (CODES[r.code] ?? r.code.replace(/^(Key|Digit)/, '')) : r.key!.toUpperCase()].filter(Boolean).join(' ');
+const label = (r: Shortcut) => [r.ctrl ? 'Ctrl' : '', r.alt ? 'Alt' : '', r.shift ? 'Shift' : '', r.code ? (CODES[r.code] ?? r.code.replace(/^(Key|Digit)/, '')) : r.key!.length > 1 ? r.key![0]!.toUpperCase() + r.key!.slice(1) : r.key!.toUpperCase()].filter(Boolean).join(' ');
 
 /** The key as a hint: the Ctrl form in the desktop app, the Alt form in a browser when the id has one. */
 export function hintOf(id: string, desktop: boolean, rows: ReadonlyArray<Shortcut> = SHORTCUTS): string {

@@ -221,7 +221,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     expect(await textTab.getAttribute('aria-selected')).toBe('true');
 
     // 8c.0. the tabs are Chat and Playbook, with Visual and Code inside; unsaved text survives Code <-> Visual
-    expect(await page.getByRole('tab').allInnerTexts()).toEqual(['Chat', 'Playbook', 'Visual', 'Code']);
+    expect(await page.locator('[role="tab"]:not([aria-label="Open chats"] *)').allInnerTexts()).toEqual(['Chat', 'Playbook', 'Visual', 'Code']);
     const row = (id: string) => page.locator(`.blk[data-id="${id}"]`);
     const start = page.locator('.cv-start');
     // the first point on a 24 px grid where the pointer is over the bare surface: not a node, a wire, the toolbar or a menu
@@ -562,7 +562,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await page.keyboard.press('ControlOrMeta+S');
     await page.getByRole('button', { name: 'Save', exact: true }).and(page.locator(':disabled')).waitFor();
 
-    await page.getByRole('tab', { name: 'Chat' }).click();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
 
     // 9. a reload brings the same session and its history back
     const before = page.url();

@@ -469,7 +469,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     const start = async () => {
       await runBtn.click();
       const trust = page.getByRole('region', { name: 'trust question' });   // asked once per folder, in Chat
-      await page.getByRole('tab', { name: 'Chat' }).click();
+      await page.getByRole('tab', { name: 'Chat', exact: true }).click();
       if (await trust.waitFor({ timeout: 3000 }).then(() => true, () => false)) await trust.getByRole('button', { name: 'Trust', exact: true }).click();
     };
 
@@ -537,7 +537,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
     // the window's Stop is the stop card: it pauses the run and asks "resume or stop"; the run is stopped when that question gets Stop
     await expect.poll(() => rows().some((r) => r.type === 'run_paused' && (r.data as { reason?: string }).reason === 'stop'), { timeout: W }).toBe(true);
     expect(rows().some((r) => r.type === 'run_stopped')).toBe(false);
-    await page.getByRole('tab', { name: 'Chat' }).click();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
     await page.getByRole('region', { name: 'resume question' }).getByRole('button', { name: 'Stop', exact: true }).click();
     await expect.poll(() => rows().some((r) => r.type === 'run_stopped'), { timeout: W }).toBe(true);
     await toCanvas();

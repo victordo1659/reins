@@ -31,7 +31,9 @@ import { NEW_CHAT } from './palette.js';
 import { Welcome } from './Welcome.js';
 import { appCommands } from './commandBar.js';
 import { CHAT_GONE, say, SAY, type Say } from './appEvents.js';
-import { useShortcut } from './shortcuts.js';
+import { matchShortcut, useShortcut } from './shortcuts.js';
+import { ChatTabs } from './ChatTabs.js';
+import { close as closeIn, next, nth, open, prune, readTabs, writeTabs } from './tabs.js';
 import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
 import { newEntry, readView, withoutSet, writeView } from './viewHash.js';
@@ -55,6 +57,7 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [selected, setSelected] = useState<string | null>(fromHash);
+  const [tabs, setTabs] = useState<string[]>(() => readTabs(localStorage)); // the open chats, in order (reins-tabs)
   const [tab, setTab] = useState<Tab>(() => readView(location.hash).t ?? 'chat');
   const [toast, setToast] = useState<Say | null>(null); // the red or calm toast say asked for
   const [hold, setHold] = useState(false); // the pointer or focus is on it: its timer waits
@@ -290,6 +293,7 @@ export function App() {
     setDoor(false);
     setChanged(null);
     setSide('sessions');
+    setTabs((t) => open(t, id, selected));
     setSelected(id);
     setTab('chat');
     return true;
@@ -406,7 +410,38 @@ export function App() {
   };
   const barRef = useRef(openBar);
   barRef.current = openBar;
+  // The open chats: kept in storage, and pruned to the live chats once they are known (an archived or deleted chat loses its tab).
+  const liveIds = Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => s.id).join();
+  useEffect(() => { if (ready) setTabs((t) => { const p = prune(t, liveIds.split(',')); return p.length === t.length ? t : p; }); }, [liveIds, ready]);
+  useEffect(() => { if (ready && selected && st.sessions[selected]?.status !== 'closed' && st.sessions[selected]) setTabs((t) => open(t, selected)); }, [selected, ready]);
+  useEffect(() => writeTabs(localStorage, tabs), [tabs]);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const closeTab = (id: string) => {
+    const r = closeIn(tabs, id);
+    if (id !== selected) return setTabs(r.list);
+    if (r.show) { if (select(r.show)) setTabs(r.list); return; }
+    if (!leave()) return;
+    setTabs(r.list); setSelected(null); setDoor(true);
+  };
+  const closeRef = useRef(closeTab);
+  closeRef.current = closeTab;
+  const go = (id: string | null) => { if (id) selectRef.current(id); };
   useShortcut('new-other', () => void newRef.current());
+  useShortcut('new', () => { const cur = view.current.selected ? stRef.current.sessions[view.current.selected] : undefined; if (cur) void start(cur.cwd); else void newRef.current(); });
+  useShortcut('tab-next', () => go(next(tabsRef.current, view.current.selected, 1)));
+  useShortcut('tab-prev', () => go(next(tabsRef.current, view.current.selected, -1)));
+  useShortcut('focus-box', () => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus());
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const n = /^tab-([1-9])$/.exec(matchShortcut(e) ?? '')?.[1];
+      if (e.defaultPrevented || !n) return;
+      e.preventDefault();
+      go(nth(tabsRef.current, Number(n)));
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
   useShortcut('bar', () => barRef.current());
   useEffect(() => {
     const fresh = () => void newRef.current();
@@ -481,6 +516,8 @@ export function App() {
       ) : side === 'memory' ? (
         <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? (
+        <div className="chatcol">
+        <ChatTabs list={tabs} sessions={st.sessions} selected={selected} onSelect={(id) => { select(id); }} onClose={closeTab} />
         <Chat
           key={sess.id} sess={sess} autoApprove={st.autoApprove === true} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
           onTab={toTab} slot={slot} problems={probSlot} changes={changed} onChanges={setChanged}
@@ -494,6 +531,7 @@ export function App() {
             return r.text;
           }}
         />
+        </div>
       ) : (
         <main className="chat empty"><p className="hint">Select a chat.</p></main>
       )}
