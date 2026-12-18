@@ -44,7 +44,9 @@ function Rows({ rows, cur, pick, busy, more, fold }: { rows: Row[]; cur?: number
 }
 
 /** Chips (model, reasoning, auto-approve) come in as `bar`. `runLine`: the run line shows, so it has the Stop and the words say the run. */
-export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal }: { id: string; cwd: string; busy: boolean; locked?: boolean; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
+export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal, onSend }: {
+  /** Called just before a message is posted (not a template, a card or a command). */
+  onSend?: () => void; id: string; cwd: string; busy: boolean; locked?: boolean; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
   /** The chat's goal (the newest `goal` row): a chip "Goal: <text>" with a clear button. */
   goal?: string;
   /** A chip "Template: <label> [x]"; Send posts /template instead of /message. `focusAsk`: a new value focuses the box. */
@@ -192,7 +194,10 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         if (!body) return;
         await post(`/api/sessions/${id}/template`, { template: template!.id, task: body });
         onTemplate?.(undefined);
-      } else await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips) });
+      } else {
+        onSend?.();
+        await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips) });
+      }
       sent(body);
       setChips([]);
       setMedia([]);

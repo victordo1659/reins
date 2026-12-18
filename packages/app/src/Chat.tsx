@@ -91,7 +91,15 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     replied: hasReplied(sess.rows),
   });
   const run = useMemo(() => runView(sess), [sess]);
-  const f = useMemo(() => feed(rows, run, new Set(sess.open)), [rows, run, sess.open]);
+  const f = useMemo(() => feed(rows, run, new Set(sess.open), busy), [rows, run, sess.open, busy]);
+  // Send was pressed and nothing has come back yet: the working line shows now. ponytail: a 10 s cap, not a request id; fine while one Send is in flight (Composer `sending`).
+  const [sent, setSent] = useState<{ seq: number; at: number }>();
+  useEffect(() => {
+    if (!sent) return;
+    const t = setTimeout(() => setSent(undefined), 10_000);
+    return () => clearTimeout(t);
+  }, [sent]);
+  const sentAt = sent && sess.lastSeq === sent.seq && !run.live ? sent.at : undefined;
   // only the head of a thinking burst draws; it says "thinking…" while it is the newest engine row of a busy session
   const thinking = useMemo(() => { const now = thinkingNow(sess.rows); return { heads: thinkingHeads(sess.rows), ...(busy && now ? { now: now.seq } : {}) }; }, [sess]);
 
@@ -195,7 +203,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <Feed runLine={run.live || run.open.length > 0} {...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;
@@ -211,6 +219,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
           {untouched && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
           <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0} {...(goalOf(sess) ? { goal: goalOf(sess)! } : {})}
             {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
+            onSend={() => setSent({ seq: sess.lastSeq, at: Date.now() })}
             {...(reviseOn ? { placeholder: 'What should change?' } : noMessage && !busy && !(run.live || run.open.length > 0) ? { placeholder: 'Describe the job, for example: the discount in cart.js is wrong, fix it so the tests pass.' } : {})}
             bar={<>
               <span className="cchip pick">
