@@ -24,6 +24,7 @@ export const command: CliCommand = {
     '  reins mods [search] [text]      (installed and available mods; text finds a word in id, label or description)',
     '  reins mods add <id> [<id>...]   (add: installs what it needs first)',
     '  reins mods remove <id>',
+    '  reins mods migrate              (rewrite old mod files in your mods folder to the new kind names; the old files are kept in a backup)',
     '  reins mods add-mcp <id> [--key-from <VAR>]... <command line>   (an MCP server; each --key-from copies that variable into the key store)',
     '  reins mods add-hook <id> <event> [--match <regex>] <command line>   (a hook; events: PreToolUse, PostToolUse, UserPromptSubmit, Stop, SessionStart)',
   ],
@@ -65,6 +66,12 @@ export const command: CliCommand = {
         if (!r.json?.results) { c.err(r.json?.error ?? `Reins answered ${r.status}.`); return 1; }
         for (const x of r.json.results) (x.ok ? c.out : c.err)(x.ok ? `${x.id}  added` : `${x.id}  ${x.error}`);
         return r.json.results.every((x) => x.ok) ? 0 : 1;
+      }
+      if (word === 'migrate') {
+        const r = await host.call<{ lines?: string[]; skipped?: number; error?: string }>('POST', '/api/mods/migrate', {});
+        if (!r.json?.lines) { c.err(r.json?.error ?? `Reins answered ${r.status}.`); return 1; }
+        for (const l of r.json.lines) c.out(l);
+        return r.json.skipped ? 1 : 0;
       }
       if (word === 'remove') {
         const r = await host.call<{ error?: string }>('DELETE', `/api/mods/${encodeURIComponent(rest[0]!)}`);

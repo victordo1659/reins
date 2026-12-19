@@ -11,6 +11,7 @@ import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
 import { isWire } from './mod-kinds/provider.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
+import { migrateMods } from './mods/migrate.js';
 import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills, type Skill } from './skills.js';
@@ -1391,6 +1392,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);
     else
     if (req.method === 'POST' && id === 'install' && !action) reply = (await given((b) => installMods(env, b.ids))) as Reply;
+    else if (req.method === 'POST' && id === 'migrate' && !action) reply = await migrateMods(env);
     else if (req.method === 'POST' && id === 'custom' && !action) reply = (await given((b) => addCustom(env, b))) as Reply;
     else if (req.method === 'POST' && id === 'mcp' && !action) reply = (await given((b) => addMcp(env, b))) as Reply;
     else if (req.method === 'POST' && id === 'hook' && !action) reply = (await given((b) => addHook(env, b))) as Reply;
