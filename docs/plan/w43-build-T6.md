@@ -1,6 +1,6 @@
 # W43 T6 build brief
 
-Do task T6 of docs/plan/w43-plan.md exactly, including section 5 "Lead fixes after the review", which wins over the task text where they differ. The review is E:/bench/w43-review-out/final.txt (read its items for T6).
+Do task T6 of docs/plan/w43-plan.md exactly, including section 5 "Lead fixes after the review", which wins over the task text where they differ. The review is docs/plan/w43-review.md (read its items for T6).
 
 Your worktree is E:/coding/reins-w43-T6 (branch w43/T6); node_modules is installed and built. Work only there. Never open, build in or write to any other folder under E:/coding. Touch only the files the plan gives T6 (plus section 5). Do not commit, push, or run `npm ci`/`npm install`. If you find another file must change, change it only if no other task in your wave owns it, and say so in the report.
 
