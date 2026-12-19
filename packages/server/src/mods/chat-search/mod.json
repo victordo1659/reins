@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "chat-search",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Search in chats",
+  "description": "Finds words inside your chats for the command bar: GET /api/search",
+  "main": "index.js",
+  "order": 120,
+  "provides": { "routes": ["search"] }
+}
