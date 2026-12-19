@@ -403,6 +403,9 @@
         "let playing: { audio: { pause(): void }; end: () => void } | undefined;",
         "export async function readAloud(sessionId: string, text: string, end: () => void, make: (src: string) => HTMLAudioElement = (src) => new Audio(src)): Promise<boolean> {",
         "const me = { audio, end: done };"
+      ],
+      "packages/server/src/recover.ts": [
+        "const pair = (start: LogRow, end: { ts: number; d: Record<string, any> }) => {"
       ]
     }
   },
@@ -1595,8 +1598,8 @@
         "|| (row.type === 'answer' && d.answer === 'stop')) return react(id, r, 'failed');"
       ],
       "packages/server/src/holds.ts": [
-        "export interface Held { sessionId: string; title: string; words: string; stop: () => void }",
-        "hold(sessionId: string, title: string, name: string, words: string, stop: () => void): () => void {"
+        "hold(sessionId: string, title: string, name: string, words: string, stop: () => void): () => void {",
+        "export interface Held { sessionId: string; title: string; words: string; since: number; stop: () => void }"
       ],
       "packages/server/src/loop/types.ts": [
         "| { type: 'done'; stop?: string; extra?: Extra; sources?: unknown[] };"

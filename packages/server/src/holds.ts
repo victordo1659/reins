@@ -1,6 +1,6 @@
 // What the chats hold now, by name (`computer`): one holder at a time. The chip, the tray and `POST /api/holds/<name>/stop` read it, so the server
 // stops a mod's work without knowing the mod. One per server.
-export interface Held { sessionId: string; title: string; words: string; stop: () => void }
+export interface Held { sessionId: string; title: string; words: string; since: number; stop: () => void }
 
 export function createHolds() {
   const held = new Map<string, Held>();
@@ -9,7 +9,7 @@ export function createHolds() {
     hold(sessionId: string, title: string, name: string, words: string, stop: () => void): () => void {
       const cur = held.get(name);
       if (cur && cur.sessionId !== sessionId) throw new Error(`Another chat (${cur.title}) is using the ${name} now.`);
-      const mine: Held = { sessionId, title, words, stop };
+      const mine: Held = { sessionId, title, words, since: Date.now(), stop };
       held.set(name, mine);
       return () => { if (held.get(name) === mine) held.delete(name); };
     },

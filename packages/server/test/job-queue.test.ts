@@ -348,6 +348,53 @@ describe('job queue state and close', () => {
   });
 });
 
+describe('job queue why and since', () => {
+  const whyOf = (q: JobQueue, name: string) => q.state().waiting.find((w) => w.name === name)?.why;
+
+  it('same files: the second waits for the first', () => {
+    const { q } = rig();
+    void q.add(held('a', { files: ['src/**'] }).job);
+    void q.add(held('b', { files: ['src/x.ts'] }).job);
+    expect(whyOf(q, 'b')).toBe('for a (same files)');
+  });
+
+  it('a group cap of 1', () => {
+    const { q } = rig({ groups: { heavy: 1 } });
+    void q.add(held('a', { group: 'heavy' }).job);
+    void q.add(held('b', { group: 'heavy' }).job);
+    expect(whyOf(q, 'b')).toBe('heavy runs 1 at a time');
+  });
+
+  it('full slots: every entry behind the break gets the why', () => {
+    const { q } = rig({ slots: 2 });
+    void q.add(held('a').job);
+    void q.add(held('b').job);
+    void q.add(held('c').job);
+    void q.add(held('d').job);
+    expect(whyOf(q, 'c')).toBe('for a free slot (2 of 2 in use)');
+    expect(whyOf(q, 'd')).toBe('for a free slot (2 of 2 in use)');
+  });
+
+  it('ready false says what it needs, and the why is gone once it starts', () => {
+    const { q } = rig();
+    let ok = false;
+    void q.add(held('a', { ready: () => ok }).job);
+    expect(whyOf(q, 'a')).toBe('for the tasks it needs');
+    ok = true;
+    q.poke();
+    expect(q.state().running[0]!.why).toBeUndefined();
+  });
+
+  it('a started entry has no why, and every entry has since', () => {
+    const { q } = rig();
+    const t = Date.now();
+    void q.add(held('a').job);
+    const v = q.state().running[0]!;
+    expect(v.why).toBeUndefined();
+    expect(v.since).toBeGreaterThanOrEqual(t);
+  });
+});
+
 describe('job queue files, ready, ahead', () => {
   it('overlapping files: the second waits until the first ends', async () => {
     const { q } = rig();

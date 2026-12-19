@@ -4,7 +4,7 @@ import { filesOverlap } from './job-files.js';
 export class JobCancelled extends Error {}
 
 export interface Job<T> { id?: string; name: string; weight?: number; group?: string; files?: string[]; ready?: () => boolean; ahead?: boolean; auto?: () => boolean; signal?: AbortSignal; work: () => Promise<T> }
-export interface JobView { id: string; name: string; weight: number; group?: string }
+export interface JobView { id: string; name: string; weight: number; group?: string; since: number; why?: string }
 export interface JobState { slots: number; running: JobView[]; waiting: JobView[]; limiting?: string; busy?: { cpuPct: number; freeGb: number }; ask?: { id: string; words: string } }
 export interface JobQueue { add<T>(j: Job<T>): Promise<T>; answer(id: string, a: 'start' | 'wait'): boolean; state(): JobState; poke(): void; close(): void }
 
@@ -43,14 +43,22 @@ export function createJobQueue(o: { limits: () => JobSettings; sample: () => Mac
     const cur = slotsNow(limits, o.sample());
     if (!cur.busy) { ask = undefined; waitAll = false; }
     let used = running.reduce((n, e) => n + e.taken, 0);
-    for (const e of [...waiting]) {
-      if (e.ready && !e.ready()) continue;
-      if (e.files && running.some((r) => r.files && filesOverlap(e.files!, r.files))) continue;
+    const snapshot = [...waiting];
+    for (const e of snapshot) delete e.view.why;
+    for (const e of snapshot) {
+      if (e.ready && !e.ready()) { e.view.why = 'for the tasks it needs'; continue; }
+      const other = e.files ? running.find((r) => r.files && filesOverlap(e.files!, r.files)) : undefined;
+      if (other) { e.view.why = `for ${other.view.name} (same files)`; continue; }
       const cap = e.view.group === undefined ? undefined : limits.groups[e.view.group];
-      if (cap !== undefined && running.filter((r) => r.view.group === e.view.group).length >= cap) continue;
+      if (cap !== undefined && running.filter((r) => r.view.group === e.view.group).length >= cap) { e.view.why = `${e.view.group} runs ${cap} at a time`; continue; }
       const taken = Math.min(e.view.weight, cur.slots);
-      if (used + taken > cur.slots) break;
+      if (used + taken > cur.slots) {
+        // The slots are full for this entry and every one after it (the loop stops here).
+        for (const r of snapshot.slice(snapshot.indexOf(e))) r.view.why = `for a free slot (${used} of ${cur.slots} in use)`;
+        break;
+      }
       if (cur.busy && !e.allowed && !e.auto?.()) {
+        e.view.why = `machine busy (CPU ${cur.busy.cpuPct} %, ${cur.busy.freeGb.toFixed(1)} GB free)`;
         if (!ask && !waitAll) ask = { id: e.view.id, words: `Machine busy (CPU ${cur.busy.cpuPct} %, ${cur.busy.freeGb.toFixed(1)} GB free). Start ${e.view.name} now?` };
         continue;
       }
@@ -81,7 +89,7 @@ export function createJobQueue(o: { limits: () => JobSettings; sample: () => Mac
       return new Promise<T>((resolve, reject) => {
         const leave = () => j.signal?.removeEventListener('abort', onAbort);
         const entry: Entry = {
-          view: { id, name: j.name, weight: j.weight ?? 1, ...(j.group === undefined ? {} : { group: j.group }) },
+          view: { id, name: j.name, weight: j.weight ?? 1, since: Date.now(), ...(j.group === undefined ? {} : { group: j.group }) },
           files: j.files,
           ready: j.ready,
           auto: j.auto,
