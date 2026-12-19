@@ -79,6 +79,18 @@ describe('the tab keys', () => {
   });
 });
 
+describe('Next pane', () => {
+  it('Alt+\\ in a browser, Ctrl+\\ in the desktop app, same id', () => {
+    expect(matchShortcut(ev({ key: '«', code: 'Backslash', altKey: true }))).toBe('pane-next');
+    expect(matchShortcut(ev({ key: '\\', ctrlKey: true }))).toBe('pane-next');
+    expect(matchShortcut(ev({ key: '\\' }))).toBeUndefined();
+  });
+  it('the hint reads Alt \\ and Ctrl \\, not the raw code', () => {
+    expect(hintOf('pane-next', false)).toBe('Alt \\');
+    expect(hintOf('pane-next', true)).toBe('Ctrl \\');
+  });
+});
+
 it('every row has words and either a key or a code', () => {
   for (const r of SHORTCUTS) { expect(r.words).not.toBe(''); expect(Boolean(r.key) !== Boolean(r.code)).toBe(true); }
 });
