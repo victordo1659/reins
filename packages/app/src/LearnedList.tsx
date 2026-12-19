@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Listed } from '@reins/server/learn-log.js';
 import { when, why } from '../../server/src/learn-words.js';
 import { get, post, put } from './api.js';
+import { useSaved } from './settings/Section.js';
 
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -55,10 +56,11 @@ export function LearningSettings() {
   const [values, setValues] = useState<Learn>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState('');
+  const [saved, mark] = useSaved();
   const load = () => get<Learn>(SETTINGS_ROUTE).then(setValues, (e) => setProblem(say(e)));
   useEffect(() => { void load(); }, []);
   const save = async (key: keyof Learn, value: boolean | number) => {
-    try { await put(SETTINGS_ROUTE, { key, value }); setProblem(''); } catch (e) { setProblem(say(e)); }
+    try { await put(SETTINGS_ROUTE, { key, value }); setProblem(''); mark(); } catch (e) { setProblem(say(e)); }
     await load();   // puts the server's value back when it refused
     setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; });
   };
@@ -66,6 +68,7 @@ export function LearningSettings() {
     <fieldset className="memp-learning">
       <legend>Learning</legend>
       {problem && <p role="alert" className="bad">{problem}</p>}
+      {saved && <p className="hint" role="status">Saved.</p>}
       {values && (
         <div className="memp-card">
           <label><input type="checkbox" checked={values['learn.on']} onChange={(e) => void save('learn.on', e.target.checked)} /> Learn from my corrections</label>

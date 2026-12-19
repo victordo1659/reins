@@ -235,7 +235,7 @@ export function createMcpPool(deps: PoolDeps) {
     slots.set(keyOf(cwd, server.id), s);
     if (missing.length) {
       s.state = 'needs-key';
-      s.words = `MCP server ${server.label} needs its key ${missing.join(', ')}, so its tools are not in this chat. Add it in the Marketplace.`;
+      s.words = `MCP server ${server.label} needs its key ${missing.join(', ')}, so its tools are not in this chat. Add it in Mods.`;
       return s;
     }
     readCache(s);

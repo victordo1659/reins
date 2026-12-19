@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
@@ -65,9 +69,10 @@ describe('tool words in the feed', () => {
   it('a group with no plain lines says only the count (pair)', () => {
     expect(toolGroupWords([tool(undefined), tool(undefined)])).toBe('Ran 2 tools');
   });
-  it('a bead keeps the tool name and shows the plain line beside it, the JSON behind Details', () => {
+  it('a bead shows the plain line, the tool name in its title, the JSON behind Details', () => {
     const html = renderToStaticMarkup(renderRow({ ...tool('Change the file a.ts', 'Edit'), seq: 7 }, { sess, act: { answer: async () => {}, resume: () => {} } }) as never);
-    expect(html).toContain('<b>Edit</b>');
+    expect(html).toContain('<summary title="Edit">');   // the tool name sits in the title, not in bold
+    expect(html).not.toContain('<b>');
     expect(html).toContain('Change the file a.ts');
     expect(html).not.toContain('class="arg"');   // the plain line already says the path
   });
@@ -76,6 +81,13 @@ describe('tool words in the feed', () => {
     expect(html).toContain('<b>Edit</b>');
     expect(html).not.toContain('sx-plain');
     expect(html).toContain('class="arg"');
+  });
+  it('a delivered note and an unknown engine row use plain words', () => {
+    const at = (type: string, data: object) => renderToStaticMarkup(renderRow({ ...row('engine', { type, ...data }), seq: 5 }, { sess, act: { answer: async () => {}, resume: () => {} } }) as never);
+    expect(at('card_delivered', { channel: 'mid-turn' })).toContain('Your note reached the agent while it worked');
+    expect(at('card_delivered', { channel: 'next-turn' })).toContain('Your note reached the agent at the next reply');
+    expect(at('zz_new', { a: 1 })).toContain('Something the agent did that Reins cannot show yet');
+    expect(renderToStaticMarkup(renderRow(row('closed'), { sess, act: { answer: async () => {}, resume: () => {} } }) as never)).toContain('Chat archived. A new message opens it again.');
   });
   it('the working line says Checking while a check runs, and nothing otherwise (pair)', () => {
     expect(workingWords([row('note'), row('check_started', { command: 'npm test' })])).toBe('Checking: npm test');
@@ -118,5 +130,35 @@ describe('agent words', () => {
     const think = { ...row('engine', { type: 'thinking', tokens: 210, text: 'x' }), seq: 99 };
     const html = renderToStaticMarkup(renderRow(think, { sess, act: { answer: async () => {}, resume: () => {} }, thinking: { heads: new Set([99]) } }) as never);
     expect(html).toContain('<summary title="about 210 tokens">How the AI reasoned</summary>');
+  });
+});
+
+// T12 guard: no on-screen "chat" as session, "Marketplace", "add-on", "engine" or "fence". Reads the TSX with the TypeScript parser, so a template string is checked too.
+describe('no old words on screen', () => {
+  const BAD = /\b(sessions?|marketplace|add-ons?|engine|fence)\b/i;
+  // exact text that may keep a banned word, each with its reason
+  const ALLOW: Record<string, string> = {};
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => d.isDirectory() ? files(path.join(dir, d.name)) : d.name.endsWith('.tsx') ? [path.join(dir, d.name)] : []);
+  const textOf = (n: ts.Node): string | undefined => ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) ? n.text : ts.isTemplateExpression(n) ? n.head.text + n.templateSpans.map((s) => '${}' + s.literal.text).join('') : undefined;
+  const ATTRS = new Set(['title', 'aria-label', 'placeholder', 'label']);
+  it('has none in JSX text, titles, labels, placeholders or say()', () => {
+    const hits: string[] = [];
+    for (const file of files(path.join(here, '../src'))) {
+      const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const check = (n: ts.Node, text: string | undefined) => {
+        if (text === undefined || !BAD.test(text) || text in ALLOW) return;
+        hits.push(`${path.basename(file)}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1} ${JSON.stringify(text.trim())}`);
+      };
+      const walk = (n: ts.Node) => {
+        if (ts.isJsxText(n)) check(n, n.text);
+        else if (ts.isJsxExpression(n) && n.expression && ts.isJsxElement(n.parent)) check(n, textOf(n.expression));
+        else if (ts.isJsxAttribute(n) && ATTRS.has(n.name.getText()) && n.initializer) check(n, ts.isJsxExpression(n.initializer) ? n.initializer.expression && textOf(n.initializer.expression) : textOf(n.initializer));
+        else if (ts.isCallExpression(n) && n.expression.getText() === 'say' && n.arguments[0]) check(n, textOf(n.arguments[0]));
+        ts.forEachChild(n, walk);
+      };
+      walk(sf);
+    }
+    expect(hits).toEqual([]);
   });
 });

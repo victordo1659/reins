@@ -7,7 +7,8 @@ import { deleteKeeping } from './checkKind.js';
 import { stepHook } from './commandBar.js';
 import { FULL, pruneLayout, removeLoose, STATE_MAX, stateBytes } from './arrange.js';
 import { stepIds, stepKey, withoutNested, type Key } from './selection.js';
-import { ApiError, get, post, put } from './api.js';
+import { ApiError, deletePlaybook, get, post, put } from './api.js';
+import { useRowMenu, type MenuItem } from './ContextMenu.js';
 import { stopSession } from './RunLine.js';
 import { TimingCtx } from './timeChips.js';
 import { CODE_TAB, restoreFile, restoreStep, skipPreview, type CanvasView, type EditorState, type Got, type Layout, type Tab } from './editorState.js';
@@ -18,6 +19,7 @@ import { firstRowOf, PHASE, sameSteps, type RunView } from './runState.js';
 import type { Actions } from './rows.js';
 import { Dropdown } from './Dropdown.js';
 import { Inspector } from './Inspector.js';
+import { usePanel } from './panels.js';
 import { blocked, newErrors, newWarnings } from './safety.js';
 import { flatSteps } from './canvas.js';
 import { Canvas } from './CanvasView.js';
@@ -55,6 +57,16 @@ const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const WAIT = 'Still applying the last change. Try again.';
 // the panel's Delete button goes away with the block, so the focus goes back to the workspace
 const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElement>('.sx-view')?.focus({ preventScroll: true }); };
+
+/** The one button that hides the Playbook's inspector. It sits beside the panel, not in it, so it stays when the panel is hidden. */
+export function InspectorToggle() {
+  const [open, toggle] = usePanel('inspector');
+  return (
+    <button className="ibtn ptoggle" aria-label={open ? 'Hide inspector' : 'Show inspector'} aria-expanded={open} title={open ? 'Hide inspector' : 'Show inspector'} onClick={toggle}>
+      <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M14.5 5v14" /></svg>
+    </button>
+  );
+}
 
 export function TextTab({ slot, problems = null, view, onView, sess, models, efforts, sessionModel, sessionEffort, run, act, restore, onState, onDirty, reveal, onRevealed, onChat, starting, following, setFollowing, dismissed, onDismiss, modelPicker, draft }: {
   slot: HTMLElement | null; // the Playbooks sidebar: the list of playbooks is drawn into it
@@ -101,7 +113,8 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   }, [naming]);
   const [probOpen, setProbOpen] = useState(false);   // the problems list hangs under the toolbar (always in Code)
   const [msg, setMsg] = useState('');
-  const ta = useRef<HTMLTextAreaElement>(null);
+  const menu = useRowMenu();
+  const ta =useRef<HTMLTextAreaElement>(null);
   const pre = useRef<HTMLPreElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
   const dirty = file !== null && text !== saved;
@@ -147,6 +160,23 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     if (restored && file !== null && !dirty) setView(file, { script: undefined, free: undefined, loose: undefined, ...lay });
   }, [lay, dirty]);
 
+  // Right-click, Shift+F10 or the menu key on a playbook row. Delete removes the file for good; an editor open on it goes back to the list.
+  const listItems = (w: Listed): MenuItem[] => [
+    { label: 'Open', go: () => { if (w.path !== file) void open(w.path); } },
+    ...(sess.status === 'idle' ? [{ label: 'Run', go: () => { post(`${base}/run`, { path: w.path }).then(() => onChat()).catch((e: Error) => setMsg(e.message)); } }] : []),
+    ...(w.skill ? [] : ['-' as const, {
+      label: 'Delete…', danger: true,
+      confirm: {
+        words: `Delete the playbook "${w.name}"? Its file ${w.path.split(/[\\/]/).pop()} is removed from the folder. This cannot be undone.`, yes: 'Delete',
+        go: () => {
+          deletePlaybook(sess.id, w.path).then(() => {
+            if (w.path === file) { setFile(null); setText(''); setSaved(''); setPrev(null); setStepId(undefined); onState({ workflow: undefined, stepId: undefined }); }
+            return refresh();
+          }).catch((e: Error) => setMsg(e.message));
+        },
+      },
+    }]),
+  ];
   const leave = () => !dirty || window.confirm('Discard unsaved changes?');
   const open = async (path: string, force = false) => {
     if (!force && !leave()) return;
@@ -410,6 +440,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
         </button>, problems)}
       {slot && createPortal(
         <div className="wflist">
+          {menu.node}
           <SuggestedPlaybooks cwd={sess.cwd} tick={tick} onOpen={setDraftId} />
           {naming ? (
             <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
@@ -426,7 +457,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
               <header>{g.title}</header>
               <ul>
                 {g.items.map((w) => (
-                  <li key={w.path}>
+                  <li key={w.path} onContextMenu={(e) => menu.open(e, listItems(w))}>
                     <button className="item" aria-current={w.path === file ? 'true' : undefined} onClick={() => { if (w.path !== file) void open(w.path); }}>
                       <WorkflowName w={w} />
                     </button>
@@ -477,7 +508,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                 }}>
                 <StatusCtx.Provider value={{ status: run.steps, show: showStatus, ended, ...(run.thinking !== undefined ? { thinking: run.thinking } : {}),
                   ...(showStatus && run.live ? { live: { stepOf: run.stepOf, open: run.open, current: run.current, asking: asked(run.open, run.current), sess, answer: act.answer, onChat } } : {}) }}>
-                  <DiscCtx.Provider value={sessionModel?.label.replace(/ \(session\)$/, '')}>
+                  <DiscCtx.Provider value={sessionModel?.label.replace(/ \(this chat\)$/, '')}>
                   <TimingCtx.Provider value={{ rows: sess.rows, live: run.live }}>
                   <Canvas key={file} w={prev.workflow} sel={sels} primary={stepId} cam={canvas.current?.[file]?.cam} lay={lay}
                     onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
@@ -494,6 +525,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                   turn={prev.turn} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} sess={sess} onStop={() => { stopSession(sess, setMsg); }} onEdit={edit} onShowInChat={ran(sel.id) ? () => onChat(sel.id) : undefined} onDelete={() => del([stepKey(sel.id)], toWorkspace)} onEditInText={() => { pendingLine.current = sel.pos?.line ?? 1; onView('text'); }} />
                   : [...sels].some((k) => k.startsWith('l:')) ? <aside className="bpanel" aria-label="Loose block"><p className="hint">Not connected: this block is not part of the playbook and never runs. Ctrl+Z puts it back; Delete removes it.</p></aside>
                   : titleSel ? <Inspector w={prev.workflow} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onNote={setMsg} modelPicker={modelPicker} onEditInText={() => { pendingLine.current = 1; onView('text'); }} /> : null}
+                <InspectorToggle />
               </div>
             )}
             {view === 'text' && <div className="ed">

@@ -27,7 +27,8 @@ export type Piece =
   | { type: 'run'; runId: string; workflow: string; newest: boolean; state: KnotState | 'live';
       items: Array<{ knot: Knot } | { row: LogRow }>;   // knots and mid-strand beads (run_detached, notes) in seq order
       end: LogRow[] };                                  // the receipt
-export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState> }
+// pending: sent, no answer yet, so the working line shows
+export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState>; pending?: boolean }
 
 // ponytail: re-walks every row once per 16 ms batch (as mergeOutput does); make it incremental if a 5,000-row log is slow. A loop's passes are separate knots ("2nd time"); an inline playbook's inner steps are knots named by their prefixed ids; rows are placed by the cursor (the strand's current knot).
 type Data = Record<string, any>;
@@ -126,9 +127,16 @@ const hostOf = (u: string) => { try { return new URL(u).host; } catch { return u
 export function toolRuns(beads: LogRow[]): Array<{ row: LogRow } | { tools: LogRow[] }> {
   const out: Array<{ row: LogRow } | { tools: LogRow[] }> = [];
   for (let i = 0; i < beads.length;) {
+    // a note between two tools ("Taking a restore point..." on a slow disk) does not split the run: it shows after the fold
+    const tools: LogRow[] = []; const notes: LogRow[] = [];
     let j = i;
-    while (j < beads.length && isTool(beads[j]!)) j++;
-    if (j - i >= 2) { out.push({ tools: beads.slice(i, j) }); i = j; } else { out.push({ row: beads[i]! }); i++; }
+    for (; j < beads.length; j++) {
+      const b = beads[j]!;
+      if (isTool(b)) tools.push(b);
+      else if (b.type === 'note' && tools.length && isTool(beads.slice(j + 1).find((x) => x.type !== 'note') ?? b)) notes.push(b);
+      else break;
+    }
+    if (tools.length >= 2) { out.push({ tools }, ...notes.map((row) => ({ row }))); i = j; } else { out.push({ row: beads[i]! }); i++; }
   }
   return out;
 }
@@ -234,8 +242,8 @@ export const ROLE: Record<string, Fold> = {
     if (s) return true;
     w.plain ??= openPlain(w, row);
     closePlain(w, row.ts, 'failed', String(x.error ?? '').slice(0, 160));
-    // A login failure is also drawn as its row: it carries the Log in button.
-    return typeof x.login !== 'string';
+    // The failure is drawn as its own row: it carries Retry (and Log in for a login failure).
+    return false;
   },
   gate_approved: () => true,
   run_resumed: () => true,
@@ -310,7 +318,7 @@ function place(w: Walk, row: LogRow, s?: Strand) {
 }
 
 /** One walk in seq order (never by ts) over the merged rows. */
-export function feed(rows: LogRow[], view: RunView, openQuestions: ReadonlySet<string>): Feed {
+export function feed(rows: LogRow[], view: RunView, openQuestions: ReadonlySet<string>, busy = false): Feed {
   const w: Walk = { pieces: [], strands: new Map(), plains: 0, cards: new Map(), queued: [], evidence: new Map() };
   for (const row of rows) {
     const x = data(row);
@@ -353,5 +361,8 @@ export function feed(rows: LogRow[], view: RunView, openQuestions: ReadonlySet<s
     open.running = true;
     now ??= open;
   }
-  return { pieces: w.pieces, ...(now ? { now } : {}), cards: w.cards };
+  // sent, not yet answered: busy, no run on screen, no open turn, and the newest piece is the user's message
+  const last = w.pieces.at(-1);
+  const pending = busy && !view.live && !open && last?.type === 'note' && last.row.type === 'message' && (data(last.row).role ?? 'user') === 'user';
+  return { pieces: w.pieces, ...(now ? { now } : {}), ...(pending ? { pending } : {}), cards: w.cards };
 }

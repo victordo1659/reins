@@ -323,7 +323,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
               </form>
             ) : <p className="memp-text">{item.text}{item.cut && ' (cut short)'}</p>}
             {item.paths && item.paths.length > 0 && <p className="memp-meta">Files: {item.paths.join(', ')}</p>}
-            {item.session && sessions.some((s) => s.id === item.session) && <button type="button" onClick={() => onOpen(item.session!)}>Open session</button>}
+            {item.session && sessions.some((s) => s.id === item.session) && <button type="button" onClick={() => onOpen(item.session!)}>Open chat</button>}
             {can('history') && item.history && item.history.length > 0 && (
               <details>
                 <summary>History ({item.history.length})</summary>

@@ -233,7 +233,7 @@ describe('4. order', () => {
   });
 
   it('a third kind is one registerKind call', async () => {
-    const off = registerKind({ id: 'toy', label: 'Toys', validate: () => [], activate: (mod, host) => host.registry.register('toy', mod.id, mod) });
+    const off = registerKind({ id: 'toy', group: 'reins', label: 'Toys', validate: () => [], activate: (mod, host) => host.registry.register('toy', mod.id, mod) });
     try {
       h.writeMod('thing', { reins: 1, id: 'thing', kind: 'toy', version: '1', label: 'Thing' });
       const { registry } = await load();
@@ -632,9 +632,9 @@ describe('fix round', () => {
 
     it('G4 a kind loads after the kinds it names, whatever the order of their ids', async () => {
       const offs = [
-        registerKind({ id: 'zzz-early', label: 'Early', validate: () => [], activate: (m, host) => host.registry.register('zzz-early', m.id, m) }),
+        registerKind({ id: 'zzz-early', group: 'reins', label: 'Early', validate: () => [], activate: (m, host) => host.registry.register('zzz-early', m.id, m) }),
         registerKind({
-          id: 'aaa-late',
+          id: 'aaa-late', group: 'reins',
           label: 'Late',
           after: ['zzz-early'],
           validate: (_raw, { id, registry }) => (registry.has('zzz-early', 'x') ? [] : [`\`${id}\`: the early mod is not loaded yet.`]),
@@ -768,7 +768,7 @@ describe('fix round', () => {
     const withWire = async (user: object | undefined, run: (seen: unknown[], out: Awaited<ReturnType<typeof load>>) => void | Promise<void>) => {
       const seen: unknown[] = [];
       const off = registerKind({
-        id: 'wire',
+        id: 'wire', group: 'reins',
         label: 'Wires',
         validate: () => [],
         activate: (mod, host) => {
@@ -817,7 +817,7 @@ describe('fix round', () => {
   describe('round 2 C. the error boundary', () => {
     const withWire2 = async (run: () => Promise<void>) => {
       const off = registerKind({
-        id: 'wire2',
+        id: 'wire2', group: 'reins',
         label: 'Wires 2',
         validate: () => [],
         activate: (mod, host) => {

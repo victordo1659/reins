@@ -220,7 +220,7 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
       expect(await page.locator('.blk').first().getAttribute('class'), `${name}: Start first`).toContain('cv-start');
       await page.locator('.cv-start').focus();
       expect(await page.evaluate('document.activeElement?.classList.contains("cv-start")'), `${name}: Start focused`).toBe(true);
-      expect((await page.locator('.cv-disc').innerText()).trim(), `${name} disc`).toBe(model.replace(/ \(session\)$/, '').split(' . ')[0]);
+      expect((await page.locator('.cv-disc').innerText()).trim(), `${name} disc`).toBe(model.replace(/ \(this chat\)$/, '').split(' . ')[0]);
     }
     expect(errors).toEqual([]);
   }, T);

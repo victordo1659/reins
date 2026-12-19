@@ -7,9 +7,11 @@ import { jobsOf } from './JobChanges.js';
 import type { EditorState, Tab } from './editorState.js';
 import { Feed } from './FeedView.js';
 import { feed } from './feed.js';
+import type { LogRow } from '@reins/server/store.js';
 import type { Actions } from './rows.js';
 import { Icon } from './icons.js';
-import { RunLine } from './RunLine.js';
+import { RunLine, stopSession } from './RunLine.js';
+import { EDIT_MESSAGE } from './appEvents.js';
 import { didNotStart, runView, thinkingHeads, thinkingNow } from './runState.js';
 import { TextTab } from './TextTab.js';
 import { goalOf, mergeOutput, openQuestions, type Sess } from './state.js';
@@ -66,12 +68,12 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   const usage = useMemo(() => usageOf(sess.rows), [sess.rows, sess.lastSeq]);
   const models = providers.find((p) => p.id === sess.engine)?.models ?? [];
   const shown = shownModel(sess, usage, providers) ?? '';
-  const sessionModel = { id: shown, label: `${models.find((m) => m.id === shown)?.label ?? shown} (session)` };
+  const sessionModel = { id: shown, label: `${models.find((m) => m.id === shown)?.label ?? shown} (this chat)` };
   const efforts = providers.find((p) => p.id === sess.engine)?.efforts ?? [];
   const level = shownEffort(sess, providers) ?? '';
   const picked = pickedWords(models.find((m) => m.id === shown), usage && !usage.unknown ? usage.used : undefined);
   const reviseOn = revise !== undefined && !sess.rows.some((r) => r.type === 'message' && r.seq > revise.after);
-  const sessionEffort = { id: level, label: `${efforts.find((e) => e.id === level)?.label ?? level} (session)` };
+  const sessionEffort = { id: level, label: `${efforts.find((e) => e.id === level)?.label ?? level} (this chat)` };
   const asking = openQuestions(sess).some((r) => (r.data as { kind?: string }).kind === 'switch');
   // every working provider's models, the session's first: `provider:model` here; the Blocks tab keeps the session's own models as plain ids
   const usable = (id: string) => usableProvider(id, sess.installed, providers);
@@ -91,7 +93,15 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     replied: hasReplied(sess.rows),
   });
   const run = useMemo(() => runView(sess), [sess]);
-  const f = useMemo(() => feed(rows, run, new Set(sess.open)), [rows, run, sess.open]);
+  const f = useMemo(() => feed(rows, run, new Set(sess.open), busy), [rows, run, sess.open, busy]);
+  // Send was pressed and nothing has come back yet: the working line shows now. ponytail: a 10 s cap, not a request id; fine while one Send is in flight (Composer `sending`).
+  const [sent, setSent] = useState<{ seq: number; at: number }>();
+  useEffect(() => {
+    if (!sent) return;
+    const t = setTimeout(() => setSent(undefined), 10_000);
+    return () => clearTimeout(t);
+  }, [sent]);
+  const sentAt = sent && sess.lastSeq === sent.seq && !run.live ? sent.at : undefined;
   // only the head of a thinking burst draws; it says "thinking…" while it is the newest engine row of a busy session
   const thinking = useMemo(() => { const now = thinkingNow(sess.rows); return { heads: thinkingHeads(sess.rows), ...(busy && now ? { now: now.seq } : {}) }; }, [sess]);
 
@@ -124,7 +134,33 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     saveChat: (upTo) => { saveChatDraft(sess.cwd, sess.id, upTo).then((r) => onOpenDraft?.(r.draft.id)).catch((e) => onError(e.message)); },
     openPlaybook: (file) => onOpenPlaybook?.(file),
     checkNow: (point) => { runCheckNow(sess.id, point).catch((e) => onError(e.message)); },
+    // Retry posts the newest message before the failed turn again; Resend posts the one it sits on. The same body Composer sends: text, media refs, tags.
+    retry: (seq) => again(sess.rows.filter((r) => r.type === 'message' && r.seq < seq).at(-1)),
+    resend: (seq) => again(sess.rows.find((r) => r.type === 'message' && r.seq === seq)),
+    edit: (text) => { window.dispatchEvent(new CustomEvent<string>(EDIT_MESSAGE, { detail: text })); },
   };
+  function again(row?: LogRow) {
+    if (!row) return;
+    const d = row.data as { text?: string; media?: Array<{ sha: string; name: string }>; tags?: unknown[]; skills?: string[] };
+    setSent({ seq: sess.lastSeq, at: Date.now() });
+    post(`${base}/message`, { text: d.text ?? '', ...(d.media?.length ? { media: d.media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...(d.tags?.length ? { tags: d.tags } : {}), ...(d.skills?.length ? { skills: d.skills } : {}) }).catch((e) => onError(e.message));
+  }
+
+  // Esc stops a busy chat. Capture phase and a target check, because the other Escape handlers (rename box, pickers, popups) do not call preventDefault;
+  // and React closes a popup in a microtask, so a check after the fact would miss it.
+  useEffect(() => {
+    if (!busy || tab !== 'chat') return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      const t = e.target as Element | null;
+      if (!(t === document.body || t?.id === 'chat-input' || t?.closest?.('.sx-feed'))) return;
+      if (t !== document.body && t?.id !== 'chat-input' && t?.closest?.('input, textarea, select, [contenteditable]')) return;   // typing an answer in the log
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], dialog[open], .composer .dd-menu')) return;
+      void stopSession(sess, onError);
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [busy, tab, sess]);
 
   // Blocks ↗ on a knot: the Blocks tab shows that step of that run (TextTab checks the run is still the newest and the file still matches)
   const toBlock = (runId: string, step: string) => {
@@ -190,12 +226,11 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   return (
     <main className="chat">
       <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} run={runFile} compress={cb} onRename={onRename}
-        onCompress={() => { post(`${base}/compress`).catch((e) => onError(e.message)); }}
-        onClose={() => { if (window.confirm('Close this session?')) post(`${base}/close`).catch((e) => onError(e.message)); }} />
+        onCompress={() => { post(`${base}/compress`).catch((e) => onError(e.message)); }} />
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed runLine={run.live || run.open.length > 0} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <Feed runLine={run.live || run.open.length > 0} {...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;
@@ -211,6 +246,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
           {untouched && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
           <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0} {...(goalOf(sess) ? { goal: goalOf(sess)! } : {})}
             {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
+            onSend={() => setSent({ seq: sess.lastSeq, at: Date.now() })}
             {...(reviseOn ? { placeholder: 'What should change?' } : noMessage && !busy && !(run.live || run.open.length > 0) ? { placeholder: 'Describe the job, for example: the discount in cart.js is wrong, fix it so the tests pass.' } : {})}
             bar={<>
               <span className="cchip pick">

@@ -63,7 +63,7 @@ import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, ty
 import { contextSize, detachedRuns, mergeWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
-import { previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
+import { deleteWorkflow, previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
 import { detectCheck, movedPins, pinsFor, runCheck } from './check.js';
 import { createRestore } from './restore.js';
 import { apply as applyRestore, preview as previewRestore } from './restore-flow.js';
@@ -325,7 +325,9 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
   compress: (s) => fromAck(s.compress()),
   run: (s, b) => (str(b.path) && b.path ? fromAck(s.runFile(b.path)) : fail(400, 'path must be a non-empty string.')),
   resume: (s, b) => (str(b.runId) && b.runId ? fromAck(s.resume(b.runId)) : fail(400, 'runId must be a non-empty string.')),
-  close: async (s) => { await s.close(); return ok(); },
+  // W42: Close archives. The engine stops as before; the chat is hidden under Archived until a message or Unarchive.
+  close: async (s, _b, { store }) => { await s.close(); store.setArchived(s.id, Date.now()); return ok(); },
+  unarchive: (s, _b, { store }) => { store.setArchived(s.id, null); return ok(); },
   learned: async (s, b, ctx) => {
     if (b.code !== undefined && !str(b.code)) return fail(400, 'code must be a string.');
     await ctx.learned(s, (b.code ?? '').trim());
@@ -806,6 +808,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const r = runOfSession(o.store, row.sessionId);
     if (r?.job?.runBranch) wave.kick(r.id);
   });
+  // A message the person sent brings an archived chat back, whatever way it came in (the app, a channel, the CLI). A refused send writes no row.
+  subs.add((row) => {
+    const d = row.data as { role?: unknown; by?: unknown } | null | undefined;
+    if (row.type === 'message' && d?.role === 'user' && !d.by && o.store.getSession(row.sessionId)?.archivedAt !== undefined) o.store.setArchived(row.sessionId, null);
+  });
   const busyWords = BUSY_WORDS;
   const CHECK_WORDS = 'A merge check is still running.';
   let engines: Array<{ id: string } & EngineProbe> = [];
@@ -830,6 +837,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return {
       id: r.id, cwd: r.cwd, engine: r.engine, model: r.model, effort: r.effort, title: r.title,
       createdAt: r.createdAt, updatedAt: r.updatedAt, status: s.status(), open: s.open(),
+      ...(o.store.getSession(r.id)?.archivedAt !== undefined ? { archived: true as const } : {}),
     };
   };
   // The picker's view of one session (spec 9.1, 9.3, 9.4): its provider's status, `provider:model`, and where it may switch.
@@ -1832,6 +1840,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         }
       }
     }
+    const del = req.method === 'DELETE' ? /^\/api\/sessions\/([^/]+)$/.exec(p) : null;
+    if (del) {
+      const s = sessions.get(del[1]!);
+      if (!s) return fail(404, 'No such chat.');
+      if (s.status() === 'running' || s.status() === 'waiting') return fail(409, 'Stop the chat first.');
+      if (o.store.listParallel().some((r) => r.tasks.some((t) => t.sessionId === s.id))) return fail(409, 'This chat is part of a parallel run. Use Forget run on the Agents board.');
+      await s.close();
+      o.store.deleteSession(s.id); // the database first: if it throws, the chat is still in the app
+      sessions.delete(s.id);
+      return ok({ ok: true });
+    }
     const m = /^\/api\/sessions\/([^/]+)\/([a-z]+)$/.exec(p);
     if (m) {
       const s = sessions.get(m[1]!);
@@ -1908,6 +1927,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (req.method === 'GET' && m[2] === 'workflow') {
         const p = url.searchParams.get('path');
         return p ? readWorkflow(cwd, o.dir, p, skillPlaybooks(cwd).map((s) => s.playbook!)) : fail(400, 'path must be a non-empty string.');
+      }
+      if (req.method === 'DELETE' && m[2] === 'workflow') {
+        const p = url.searchParams.get('path');
+        return p ? deleteWorkflow(cwd, o.dir, p, skillPlaybooks(cwd).map((s) => s.playbook!)) : fail(400, 'path must be a non-empty string.');
       }
       if (req.method === 'PUT' && m[2] === 'workflow') {
         const r = await parse(req);

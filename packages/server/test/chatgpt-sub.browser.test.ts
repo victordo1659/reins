@@ -61,7 +61,7 @@ describe.skipIf(skip)('chatgpt-sub in the browser', () => {
     await page.locator('details.tool').first().waitFor();
     await page.locator('.statusbar [data-status="idle"]').waitFor();
     // two replies at $2 in and $10 out per million: 2 x (10,000 x 2 + 1,000 x 10) / 1e6 = $0.06
-    await expect.poll(async () => Number((await page.getByLabel('Session cost').innerText()).replace('$', '')), { timeout: W }).toBeCloseTo(0.06, 3);
+    await expect.poll(async () => Number((await page.getByLabel('Chat cost').innerText()).replace('$', '')), { timeout: W }).toBeCloseTo(0.06, 3);
     const calls = sent(w);
     expect(calls).toHaveLength(2);
     expect(calls[0]!.body.model).toBe(MODEL);

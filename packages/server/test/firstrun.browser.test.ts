@@ -276,8 +276,8 @@ describe.skipIf(skip)('first run, the Marketplace and import (spec 7.3, 7.7, W22
     // the button is next to Settings in the activity bar
     const views = page.getByRole('navigation', { name: 'Views' });
     await views.getByRole('button', { name: 'Settings', exact: true }).waitFor();
-    await views.getByRole('button', { name: 'Marketplace', exact: true }).click();
-    const market = page.getByRole('dialog', { name: 'Marketplace' });
+    await views.getByRole('button', { name: 'Mods', exact: true }).click();
+    const market = page.getByRole('dialog', { name: 'Mods' });
     await market.waitFor();
     const row = (id: string) => market.locator(`li.mrow[data-id="${id}"]`);
     const detail = market.locator('aside.mdetail');

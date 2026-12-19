@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { byKind, cardsOf, grouped, inTab, isLogo, kindNav, matches, needsLine, pillOf, requiresLine, resultLine, sourceLine, type ChooserEntry } from '../src/store.js';
+import { GROUPS, byKind, cardsOf, grouped, inTab, isLogo, kindNav, matches, needsLine, pillOf, requiresLine, resultLine, sourceLine, type ChooserEntry } from '../src/store.js';
 import type { ModRow } from '../src/providersStatus.js';
 
 const entry = (id: string, over: Partial<ChooserEntry> = {}): ChooserEntry => ({
@@ -7,7 +7,7 @@ const entry = (id: string, over: Partial<ChooserEntry> = {}): ChooserEntry => ({
   kind: 'provider', version: '1.0.0', requires: ['openai-chat'], installed: false, source: 'catalog', ...over,
 });
 const row = (id: string, over: Partial<ModRow> = {}): ModRow => ({ id, kind: 'provider', label: id.toUpperCase(), enabled: true, bundled: true, source: 'bundled', problems: [], description: `Row ${id}`, version: '2.0.0', requires: [], ...over });
-const kinds = [{ id: 'protocol', label: 'Protocols' }, { id: 'provider', label: 'Providers' }, { id: 'block', label: 'Blocks' }];
+const kinds = [{ id: 'protocol', label: 'Protocols', group: 'models' }, { id: 'provider', label: 'Providers', group: 'models' }, { id: 'block', label: 'Blocks', group: 'playbooks' }, { id: 'tool', label: 'Agent tools', group: 'tools' }];
 
 describe('the store list', () => {
   it('cardsOf merges the rows and the catalog entries into one list, a row installed when it is enabled', () => {
@@ -68,20 +68,29 @@ describe('the Marketplace tabs, kind list and status pill (D1)', () => {
     expect(cards.filter((c) => inTab(c, 'browse')).map((c) => c.id)).toEqual(['gone', 'alpha', 'beta']);
   });
 
-  it('kindNav lists only the kinds the cards hold, providers first, then the server order, with counts and the server labels', () => {
-    expect(kindNav(cards, kinds)).toEqual([
-      { id: 'provider', label: 'Providers', count: 5 }, { id: 'protocol', label: 'Protocols', count: 1 }, { id: 'block', label: 'Blocks', count: 1 },
-    ]);
-    expect(kindNav(cards.filter((c) => c.kind === 'block'), kinds)).toEqual([{ id: 'block', label: 'Blocks', count: 1 }]);
-    expect(kindNav(cardsOf([row('x', { kind: 'zzz' })], []), kinds)).toEqual([{ id: 'zzz', label: 'zzz', count: 1 }]);
+  it('kindNav lists the five groups in order with counts, and leaves out a group with no card', () => {
+    expect(GROUPS.map((g) => g.label)).toEqual(['Models', 'Tools', 'Skills', 'Playbooks', 'Reins itself']);
+    expect(kindNav(cards, kinds)).toEqual([{ id: 'models', label: 'Models', count: 6 }, { id: 'playbooks', label: 'Playbooks', count: 1 }]);
+    expect(kindNav(cards.filter((c) => c.kind === 'block'), kinds)).toEqual([{ id: 'playbooks', label: 'Playbooks', count: 1 }]);
+    expect(kindNav(cardsOf([row('t', { kind: 'tool' })], []), kinds)).toEqual([{ id: 'tools', label: 'Tools', count: 1 }]);
   });
 
-  it('grouped makes one section per kind in that order and keeps the cards of a kind in order', () => {
-    expect(grouped(cards, kinds).map((g) => [g.label, g.cards.map((c) => c.id)])).toEqual([
-      ['Providers', ['one', 'gone', 'keyed', 'alpha', 'beta']], ['Protocols', ['pr1']], ['Blocks', ['b1']],
-    ]);
+  it('a kind the server did not list goes in the last group, so nothing is hidden', () => {
+    expect(kindNav(cardsOf([row('x', { kind: 'zzz' })], []), kinds)).toEqual([{ id: 'reins', label: 'Reins itself', count: 1 }]);
   });
 
+  it('grouped gives the picked group its kinds as sections, providers first then the server order, and keeps the cards of a kind in order', () => {
+    expect(grouped(cards, kinds, 'models').map((g) => [g.label, g.cards.map((c) => c.id)])).toEqual([
+      ['Providers', ['one', 'gone', 'keyed', 'alpha', 'beta']], ['Protocols', ['pr1']],
+    ]);
+    expect(grouped(cards, kinds, 'playbooks').map((g) => [g.label, g.cards.map((c) => c.id)])).toEqual([['Blocks', ['b1']]]);
+  });
+
+  it('with no group named, grouped shows every group, as a search does', () => {
+    expect(grouped(cards, kinds).map((g) => g.label)).toEqual(['Providers', 'Protocols', 'Blocks']);
+    const hit = cards.filter((c) => matches(c, 'b1') || matches(c, 'pr1'));
+    expect(grouped(hit, kinds).map((g) => [g.label, g.cards.map((c) => c.id)])).toEqual([['Protocols', ['pr1']], ['Blocks', ['b1']]]);
+  });
   it('pillOf: Logged in, Key set, Needs key, Needs trust, Not tested, or nothing', () => {
     const one = (r: ModRow, served?: { ready: boolean; words: string }) => pillOf(cardsOf([r], [])[0]!, served);
     const login = { manifest: { auth: { style: 'bearer', login: { authorize: 'https://x.test' } } } };

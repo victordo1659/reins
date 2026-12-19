@@ -299,7 +299,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     expect(page.url()).toContain(`s=${calm}`);
 
     // 11. unsaved Code text: the Agents button asks first; a dismissed question leaves the text where it was
-    await page.getByRole('button', { name: 'Refactor the rail' }).click();
+    await page.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: 'Refactor the rail' }).click();   // the chat list row, not the tab's Close button
     await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^bug-fix$/ }) }).click();
     await page.getByRole('tab', { name: 'Code', exact: true }).click();
@@ -327,7 +327,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await page.keyboard.press('Control+k');
     await find.waitFor();
     expect(await page.evaluate("document.activeElement.getAttribute('role')")).toBe('combobox');
-    expect(await options.filter({ hasText: 'New chat' }).count()).toBe(1);
+    expect(await options.filter({ hasText: /^New chat/ }).count()).toBe(2);   // New chat (Ctrl+T) and New chat in another folder
     expect(await options.filter({ hasText: 'Explain the fence' }).count()).toBe(1);
     await shotOpen('8-ctrlk');
     await page.keyboard.press('Escape');

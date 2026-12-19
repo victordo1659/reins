@@ -146,7 +146,7 @@ describe('the MCP pool', () => {
     const r = await ready(p, folder, live());
     expect(held).toHaveLength(0);
     expect(r.tools).toEqual([]);
-    expect(r.notes).toEqual(['MCP server Fake needs its key MCP_FAKE_KEY, so its tools are not in this chat. Add it in the Marketplace.']);
+    expect(r.notes).toEqual(['MCP server Fake needs its key MCP_FAKE_KEY, so its tools are not in this chat. Add it in Mods.']);
     expect(p.status('fake').state).toBe('needs-key');
     keys['fake:MCP_FAKE_KEY'] = 'sk-fake-123';
     await p.sync([server]);

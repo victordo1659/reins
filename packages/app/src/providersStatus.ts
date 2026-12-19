@@ -28,7 +28,7 @@ export interface ModRow {
 
 /** `secretsPath` is the real file, from the list reply. */
 export const keysLine = (secretsPath: string) => `Keys you type here are saved in ${secretsPath}. The file is not encrypted, so a program you run could read it. Safer: set the key as an environment variable instead and leave the box empty.`;
-export const AGENTS_LINE = 'Sessions on API providers read AGENTS.md, and any other file the provider names.';
+export const AGENTS_LINE = 'Chats on API providers read AGENTS.md, and any other file the provider names.';
 
 export const usesKey = (r: ModRow) => r.manifest?.auth?.style === 'bearer' || r.manifest?.auth?.style === 'header' || (Array.isArray(r.manifest?.keys) && r.manifest.keys.length > 0);
 /** The manifest has a login made in Reins (an entry with uthorize): the row gets a Log in button. */

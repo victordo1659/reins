@@ -53,7 +53,7 @@ export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView
       {extra.length > 0 && <span className="t3 num">{extra.join(' · ')}</span>}
       {run.live && <span className="t3 num">{l.tail}</span>}
       {l.asking && <button className="rlbtn" onClick={goToQuestion}>Go to the question</button>}
-      {showStop(run, sess) && <button className="rlbtn stop" disabled={sending} onClick={stop}><Icon name="stop" />Stop</button>}
+      {showStop(run, sess) && <button className="rlbtn stop" title="Stop (Esc)" disabled={sending} onClick={stop}><Icon name="stop" />Stop</button>}
       {l.progress !== undefined && <span className="prog" style={{ width: `${Math.round(l.progress * 100)}%` }} />}
     </section>
   );

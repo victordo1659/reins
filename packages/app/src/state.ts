@@ -17,10 +17,12 @@ export interface Sess {
   detached: string[]; calls: Record<number, Call>; queue: Array<{ seq: number; tool: string; ts: number }>; refill?: string;
   /** Background items alive now (W33 D7), by id, from `bg_started` until `bg_ended`. */
   bg?: Record<string, { name: string; command?: string; startedAt: number }>;
+  /** The person archived it (Close in More): it sits under Archived in Chats until a message or Unarchive. From /api/state. */
+  archived?: true;
 }
 /** `autoApprove`: the one switch for all of Reins, from /api/state and then from live `settings` rows (never from replayed ones: their order across chats is not the user's last choice). */
 export interface State { sessions: Record<string, Sess>; replayed?: boolean; autoApprove?: boolean }
-export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string;
+export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string; archived?: boolean;
   provider?: { status: 'ok' } | { status: 'missing' | 'gone'; words: string }; switchTo?: Array<{ provider: string }> }
 
 export const initial = (): State => ({ sessions: {} });
@@ -41,12 +43,15 @@ export function loadSessions(state: State, views: SessionView[], autoApprove?: b
   for (const v of views) {
     const known = sessions[v.id];
     if (known) {
-      const { missing: _m, installed: _i, ...rest } = known;
-      if (v.provider || v.switchTo) sessions[v.id] = { ...rest, ...providerFacts(v) };
+      const { missing: _m, installed: _i, archived: _a, ...rest } = known;
+      const kept = { ...rest, ...(v.archived ? { archived: true as const } : {}) };
+      if (v.provider || v.switchTo) sessions[v.id] = { ...kept, ...providerFacts(v) };
+      else if (!!v.archived !== !!known.archived) sessions[v.id] = { ...kept, ...(known.missing ? { missing: known.missing } : {}), ...(known.installed ? { installed: known.installed } : {}) };
       continue;
     }
     sessions[v.id] = { ...blank(v.id), ...(state.replayed ? { replaySeq: 0 } : {}), cwd: v.cwd, status: v.status, ...(v.title ? { explicitTitle: v.title } : {}),
       ...(v.engine ? { engine: v.engine } : {}), ...(v.model ? { model: v.model } : {}), ...(v.effort ? { effort: v.effort } : {}), ...providerFacts(v) };
+    if (v.archived) sessions[v.id] = { ...sessions[v.id]!, archived: true };
   }
   return { ...state, sessions, ...(autoApprove !== undefined ? { autoApprove } : {}) };
 }
@@ -74,7 +79,10 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
       if (typeof x.model === 'string' && x.model) n.model = x.model;
       if (typeof x.effort === 'string' && x.effort) n.effort = x.effort;
       break;
-    case 'status': n.status = x.status; break;
+    case 'status':
+      n.status = x.status;
+      if (x.status !== 'closed' && row.ts >= loadedAt) delete n.archived; // a message woke it (replayed history does not)
+      break;
     case 'settings':
       if (typeof x.title === 'string') n.explicitTitle = x.title;
       if (typeof x.model === 'string') { if (x.model) n.model = x.model; else delete n.model; } // '' is the default
@@ -187,10 +195,12 @@ export const pageTitle = (st: State) => {
 export function railGroups(st: State, grouped: ReadonlySet<string> = new Set()) {
   const all = Object.values(st.sessions);
   const byNew = (a: Sess, b: Sess) => b.lastTs - a.lastTs;
-  const waiting = all.filter((s) => s.status === 'waiting').sort(byNew);
+  const live = all.filter((s) => !s.archived);
+  const waiting = live.filter((s) => s.status === 'waiting').sort(byNew);
+  const archived = all.filter((s) => s.archived && !grouped.has(s.id)).sort(byNew);
   const map = new Map<string, Sess[]>();
-  for (const s of all.filter((s) => s.status !== 'waiting' && !grouped.has(s.id))) map.set(s.cwd, [...(map.get(s.cwd) ?? []), s]);
+  for (const s of live.filter((s) => s.status !== 'waiting' && !grouped.has(s.id))) map.set(s.cwd, [...(map.get(s.cwd) ?? []), s]);
   const groups = [...map].map(([cwd, list]) => ({ cwd, name: folderName(cwd), sessions: list.sort(byNew) }))
     .sort((a, b) => b.sessions[0]!.lastTs - a.sessions[0]!.lastTs);
-  return { waiting, groups };
+  return { waiting, groups, archived };
 }

@@ -1,5 +1,7 @@
+import { say } from './appEvents.js';
 import { BgChip } from './BgChip.js';
 import { downloadChat } from './chat-export.js';
+import { archiveWithUndo } from './ContextMenu.js';
 import type { Tab } from './editorState.js';
 import { Icon } from './icons.js';
 import { Pop } from './Pop.js';
@@ -9,28 +11,30 @@ import { title, type Sess } from './state.js';
 const TABS: Array<[Tab, string]> = [['chat', 'Chat'], ['blocks', 'Playbook']];
 const project = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
 
-/** The session's title bar: where it is, its tabs, and More. `compress` is the words why it can't, if it can't. */
-export function TitleBar({ sess, tab, onTab, run, compress, onCompress, onRename, onClose }: {
-  sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void; onClose: () => void;
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The chat's title bar: where it is, its tabs, and More. `compress` is the words why it can't, if it can't. */
+export function TitleBar({ sess, tab, onTab, run, compress, onCompress, onRename }: {
+  sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void;
 }) {
   return (
     <header className="titlebar">
       <div className="crumb" title={sess.cwd}><span className="p">{project(sess.cwd)}</span><Icon name="chev" /><h2 className="s">{title(sess)}</h2></div>
-      <BgChip sess={sess} />
+      <BgChip sess={sess} onError={(m) => say(m)} />
       <div className="seg" role="tablist">
         {TABS.map(([t, words]) => <button key={t} role="tab" aria-selected={(tab === 'chat') === (t === 'chat')} onClick={() => onTab(t)}>{words}</button>)}
       </div>
       <span className="grow" />
-      {run && <button className="rlbtn" title="Run this playbook in this session" onClick={run.go}><Icon name="play" />Run {run.name}</button>}
+      {run && <button className="rlbtn" title="Run this playbook in this chat" onClick={run.go}><Icon name="play" />Run {run.name}</button>}
       <Pop icon="dots" label="More">
         {(close) => (
           <>
             <button role="menuitem" className="mi" disabled={compress !== undefined} title={compress ?? 'Summarise the conversation so far to free context. It costs one model call.'}
               onClick={() => { close(); onCompress(); }}>Compress context<small>shortens what the AI rereads, 1 call</small></button>
             <button role="menuitem" className="mi" onClick={() => { close(); onRename(); }}>Rename</button>
-            <button role="menuitem" className="mi" onClick={() => { close(); downloadChat(sess.id, title(sess)).catch(() => {}); }}>Export</button>
+            <button role="menuitem" className="mi" onClick={() => { close(); downloadChat(sess.id, title(sess)).catch((e) => say(`Could not export the chat: ${message(e)}`)); }}>Export</button>
             <div className="sepline" role="separator" />
-            <button role="menuitem" className="mi danger" disabled={sess.status === 'closed'} onClick={() => { close(); onClose(); }}>Close</button>
+            <button role="menuitem" className="mi danger" disabled={sess.archived === true} onClick={() => { close(); archiveWithUndo(sess.id); }}>Archive</button>
           </>
         )}
       </Pop>

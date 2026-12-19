@@ -121,7 +121,7 @@ export function ModStore({ mods, welcome = false, title, onClose, customize, onC
   mods: ModsData; welcome?: boolean; title?: string; onClose?: () => void; customize?: (file: string) => void; onChanged?: () => void; /** The id whose detail starts open. */ open?: string;
 }): ReactNode {
   const [tab, setTab] = useState<Tab>('installed');
-  const [kind, setKind] = useState('provider');
+  const [group, setGroup] = useState('');
   const [text, setText] = useState('');
   const [sel, setSel] = useState<string | null>(open ?? null);
   const [busy, setBusy] = useState(false);
@@ -133,13 +133,14 @@ export function ModStore({ mods, welcome = false, title, onClose, customize, onC
   const all = cardsOf(mods.rows, mods.chooser);
   const pool = welcome ? all.filter((c) => c.kind === 'provider') : all.filter((c) => inTab(c, tab));
   const nav = kindNav(pool, mods.kinds);
-  const now = kind === 'all' || nav.some((k) => k.id === kind) ? kind : 'all';
-  // A search looks through every kind of the tab; the kind list narrows only when nothing is typed.
-  const shown = pool.filter((c) => matches(c, text) && (welcome || text.trim() !== '' || now === 'all' || c.kind === now));
-  const sections = grouped(welcome ? [...shown.filter((c) => c.installed), ...shown.filter((c) => !c.installed)] : shown, mods.kinds);
+  const now = nav.some((k) => k.id === group) ? group : nav[0]?.id;   // opens on the first group that has mods
+  const searching = text.trim() !== '';
+  // A search looks through every group of the tab; the group list narrows only when nothing is typed.
+  const shown = pool.filter((c) => matches(c, text));
+  const sections = grouped(welcome ? [...shown.filter((c) => c.installed), ...shown.filter((c) => !c.installed)] : shown, mods.kinds, welcome || searching ? undefined : now);
   const picked = sel === null ? undefined : all.find((c) => c.id === sel);
   const glyphs = Object.fromEntries(mods.kinds.flatMap((k) => (k.glyph ? [[k.id, k.glyph]] : [])));
-  const go = (t: Tab) => { setTab(t); setKind('provider'); setSel(null); };
+  const go = (t: Tab) => { setTab(t); setGroup(''); setSel(null); };
 
   async function add(id: string) {
     setBusy(true);
@@ -182,11 +183,10 @@ export function ModStore({ mods, welcome = false, title, onClose, customize, onC
         <div className={cx('mbody', welcome && 'solo', picked && 'open')}>
           {!welcome && (
             <nav aria-label="Kinds">
-              <button type="button" aria-current={now === 'all'} onClick={() => setKind('all')}>All<span className="c">{pool.length}</span></button>
-              {nav.map((k) => <button key={k.id} type="button" aria-current={now === k.id} onClick={() => setKind(k.id)}><span>{k.label}</span><span className="c">{k.count}</span></button>)}
+              {nav.map((k) => <button key={k.id} type="button" aria-current={now === k.id} onClick={() => setGroup(k.id)}><span>{k.label}</span><span className="c">{k.count}</span></button>)}
             </nav>
           )}
-          {adding ? <div className="mlist"><McpForm onDone={() => { setAdding(false); setTab('installed'); setKind(MCP_KIND); void reload(); }} onCancel={() => setAdding(false)} /></div> : <div className="mlist">
+          {adding ? <div className="mlist"><McpForm onDone={() => { setAdding(false); setTab('installed'); setGroup('tools'); void reload(); }} onCancel={() => setAdding(false)} /></div> : <div className="mlist">
             {!mods.loaded ? <p className="hint">Loading...</p> : sections.length === 0 ? <p className="hint">{pool.length === 0 && !welcome ? (tab === 'installed' ? 'Nothing is installed.' : 'Everything is installed.') : 'No mod matches.'}</p> : sections.map((g) => (
               <section key={g.id} aria-label={g.label}>
                 <h4 className="sec">{g.label}</h4>
@@ -218,7 +218,7 @@ function MarketplaceBody({ title, onClose, onChanged }: { title: string; onClose
 }
 
 /** The Marketplace in a native dialog. Nothing is read from the server until it is open. */
-export function Marketplace({ open, onClose, title = 'Marketplace', onChanged }: { open: boolean; onClose: () => void; title?: string; onChanged?: () => void }): ReactNode {
+export function Marketplace({ open, onClose, title = 'Mods', onChanged }: { open: boolean; onClose: () => void; title?: string; onChanged?: () => void }): ReactNode {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;

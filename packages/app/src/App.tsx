@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import type { StepKind } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
 import { branchJobs, inPool } from './changes.js';
@@ -30,13 +29,23 @@ import { CommandBox } from './CommandBox.js';
 import { MarketplaceDialog, openMarketplace } from './ModStore.js';
 import { NEW_CHAT } from './palette.js';
 import { Welcome } from './Welcome.js';
-import { stepHook, type Cmd } from './commandBar.js';
-import { KINDS } from './canvasKinds.js';
+import { appCommands } from './commandBar.js';
+import { CHAT_GONE, say, SAY, type Say } from './appEvents.js';
+import { matchShortcut, useShortcut } from './shortcuts.js';
+import { ChatTabs } from './ChatTabs.js';
+import { archiveWithUndo } from './ContextMenu.js';
+import { pruneUnsent } from './unsent.js';
+import { close as closeIn, next, nth, open, prune, readTabs, writeTabs } from './tabs.js';
 import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
 import { newEntry, readView, withoutSet, writeView } from './viewHash.js';
 import './folder-wait.css';
-import { title as sessionTitle, afterOf, dropSessions, finishReplay, initial, loadSessions, pageTitle, reduceAll, takeRefill, type SessionView, type State } from './state.js';
+import { afterOf, dropSessions, finishReplay, initial, loadSessions, openQuestions, pageTitle, reduceAll, takeRefill, title as sessionTitle, type SessionView, type State } from './state.js';
+import { KeysDialog } from './KeysDialog.js';
+import { usePanel } from './panels.js';
+import { downloadChat } from './chat-export.js';
+import { stopSession } from './RunLine.js';
+import { compressBlock, compressBusy, hasReplied } from './usage.js';
 
 const loadedAt = Date.now();
 
@@ -55,8 +64,10 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [selected, setSelected] = useState<string | null>(fromHash);
+  const [tabs, setTabs] = useState<string[]>(() => readTabs(localStorage)); // the open chats, in order (reins-tabs)
   const [tab, setTab] = useState<Tab>(() => readView(location.hash).t ?? 'chat');
-  const [notice, setNotice] = useState('');
+  const [toast, setToast] = useState<Say | null>(null); // the red or calm toast say asked for
+  const [hold, setHold] = useState(false); // the pointer or focus is on it: its timer waits
   const [settings, setSettings] = useState<string | null>(() => readView(location.hash).set); // the open Settings section (set=<id> in the address), or null
   const [side, setSide] = useState<Side>(() => readView(location.hash).v ?? (fromHash() ? 'sessions' : 'agents')); // no side in the address: the session's, else the board
   const [agentFilter, setAgentFilter] = useState<AgentFilter>({ show: 'all' });
@@ -75,9 +86,10 @@ export function App() {
   // Asked again on leaving Settings (a block may have been imported, trusted, disabled or removed there); the bump draws the new lists.
   const [kindsReady, setKindsReady] = useState(false);
   const [, drawKinds] = useState(0);
+  const blocksWarned = useRef(false); // a failed read is said once, not on every read after Settings
   const readKinds = () => get<{ kinds: unknown; conds: unknown; cards: unknown; questions: unknown }>('/api/kinds')
     .then((r) => { setKinds(r.kinds); setConds(r.conds); setCards(r.cards); setQuestions(r.questions); drawKinds((n) => n + 1); })
-    .catch(() => {});
+    .catch((e: Error) => { if (!blocksWarned.current) { blocksWarned.current = true; say(`Could not read the blocks: ${e.message}`); } });
   useEffect(() => {
     if (!token) return;
     void readKinds().finally(() => setKindsReady(true));
@@ -109,7 +121,7 @@ export function App() {
   const toggleNotify = async () => {
     if (notifyOn) { localStorage.setItem(NOTIFY_KEY, '0'); setNotifyOn(false); return; }
     const ok = (Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission) === 'granted';
-    if (!ok) return flash('Notifications are blocked in this browser.');
+    if (!ok) return say('Notifications are blocked in this browser.');
     localStorage.setItem(NOTIFY_KEY, '1');
     setNotifyOn(true);
   };
@@ -207,13 +219,13 @@ export function App() {
   useEffect(() => {
     if (!cwd || !kindsReady) return;
     saver.current?.s.flush();
-    const s = makeSaver(cwd, undefined, undefined, (e) => flash(`Could not save the workspace layout: ${e.message}`));
+    const s = makeSaver(cwd, undefined, undefined, (e) => say(`Could not save the workspace layout: ${e.message}`));
     saver.current = { cwd, s };
     const known = editorRef.current[cwd];
     if (known) return s.ready(known);
     const at = view.current;
     let off = false;
-    void loadEditorState(cwd, (n) => flash(`${n} loose block${n === 1 ? '' : 's'} could not be read and ${n === 1 ? 'was' : 'were'} dropped.`)).then((state) => {
+    void loadEditorState(cwd, (n) => say(`${n} loose block${n === 1 ? '' : 's'} could not be read and ${n === 1 ? 'was' : 'were'} dropped.`)).then((state) => {
       if (off) return;
       const same = view.current.selected === at.selected && view.current.tab === at.tab;
       const merged = same ? state : { ...state, tab: view.current.tab };
@@ -234,11 +246,25 @@ export function App() {
     if (saver.current?.cwd === c) saver.current.s.set(patch);
   };
 
-  const flash = (m: string) => { setNotice(m); setTimeout(() => setNotice(''), 4000); };
+  // A chat was archived, unarchived or deleted (the title bar, T9, T10): read the chats again. One that the server no longer has is dropped, and the front door shows if it was open.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      get<{ sessions: SessionView[] }>('/api/state').then((r) => {
+        const gone = Object.keys(stRef.current.sessions).filter((x) => !r.sessions.some((v) => v.id === x));
+        commit(dropSessions(loadSessions(stRef.current, r.sessions), gone));
+        if (gone.includes(id) && view.current.selected === id) { setSelected(null); setDoor(true); }
+      }).catch((e) => say((e as Error).message));
+    };
+    window.addEventListener(CHAT_GONE, on);
+    return () => window.removeEventListener(CHAT_GONE, on);
+  }, []);
+  useEffect(() => { const on = (e: Event) => { setHold(false); setToast((e as CustomEvent<Say>).detail); }; window.addEventListener(SAY, on); return () => window.removeEventListener(SAY, on); }, []);
+  useEffect(() => { if (!toast || hold) return; const t = setTimeout(() => setToast(null), toast.action ? 8000 : 4000); return () => clearTimeout(t); }, [toast, hold]);
   // The parallel runs (spec 5B): read at connect, after each group action, and when the number of sessions changes. A failed read only flashes.
   const [parallel, setParallel] = useState<ParallelView[]>([]);
   const parallelRef = useRef<ParallelView[]>([]);
-  const refreshParallel = () => parallelRuns().then((next) => { const prev = parallelRef.current; parallelRef.current = next; tell(() => failedNotes(prev, next)); setParallel(next); }).catch((e) => flash(`Could not read the parallel runs: ${(e as Error).message}`));
+  const refreshParallel = () => parallelRuns().then((next) => { const prev = parallelRef.current; parallelRef.current = next; tell(() => failedNotes(prev, next)); setParallel(next); }).catch((e) => say(`Could not read the parallel runs: ${(e as Error).message}`));
   const sessionCount = Object.keys(st.sessions).length;
   useEffect(() => { if (ready) void refreshParallel(); }, [sessionCount]);
   const busy = parallel.some(busyPhase);
@@ -255,17 +281,17 @@ export function App() {
     }), 4);
     return () => { on = false; };
   }, [branchKey]);
-  const groupAction = (act: () => Promise<unknown>) => act().catch((e) => flash((e as Error).message)).then(() => refreshParallel());
+  const groupAction = (act: () => Promise<unknown>) => act().catch((e) => say((e as Error).message)).then(() => refreshParallel());
   const resumeAllFlash = (id: string) => groupAction(async () => {
     const r = await resumeAll(id);
     const list = Array.isArray(r.results) ? (r.results as Array<{ name?: string; result?: string; words?: string }>) : [];
-    if (list.length) flash(list.map((t) => `${t.name ?? '?'}: ${t.result ?? '?'}${t.words ? ` (${t.words})` : ''}`).join('; '));
+    if (list.length) say(list.map((t) => `${t.name ?? '?'}: ${t.result ?? '?'}${t.words ? ` (${t.words})` : ''}`).join('; '));
   });
   const cleanGroup = (id: string) => void groupAction(async () => {
     const r = await cleanRun(id);
     // A removed task's session is gone from the server too (loadSessions only adds).
     if (r.forgotten) commit(dropSessions(stRef.current, (parallel.find((p) => p.id === id)?.tasks ?? []).filter((t) => r.removed.includes(t.name)).map((t) => t.sessionId)));
-    if (r.kept.length) flash(`Kept: ${r.kept.map((k) => `${k.name} (${k.why})`).join(', ')}.`);
+    if (r.kept.length) say(`Kept: ${r.kept.map((k) => `${k.name} (${k.why})`).join(', ')}.`);
   });
   const leave = () => !dirty.current || window.confirm('Discard unsaved changes?');
   const select = (id: string): boolean => {
@@ -274,6 +300,7 @@ export function App() {
     setDoor(false);
     setChanged(null);
     setSide('sessions');
+    if (!stRef.current.sessions[id]?.archived) setTabs((t) => open(t, id, selected)); // an archived chat opened from its fold gets no tab
     setSelected(id);
     setTab('chat');
     return true;
@@ -321,7 +348,7 @@ export function App() {
     const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase();
     const live = Object.values(st.sessions).filter((s) => s.status !== 'closed');
     const owner = live.find((s) => norm(file).startsWith(`${norm(s.cwd).replace(/\/$/, '')}/`)) ?? live.find((s) => s.id === selected) ?? live[0];
-    if (!owner) { flash('Open a session first.'); return; }
+    if (!owner) { say('Open a chat first.'); return; }
     select(owner.id);
     setSide('playbooks');
     if (editorRef.current[owner.cwd]) { onState(owner.cwd, { workflow: file, tab: 'text' }); setTab('text'); } else pendingOpen.current = { cwd: owner.cwd, path: file };
@@ -356,7 +383,7 @@ export function App() {
       select(v.id);
       return undefined;
     } catch (e) {
-      if (!inline) flash((e as Error).message);
+      if (!inline) say((e as Error).message);
       return (e as Error).message;
     }
   };
@@ -372,7 +399,7 @@ export function App() {
     } catch (e) {
       setChoosing(null);
       if (e instanceof ApiError && e.status === 501) setPathBox(true);
-      else flash((e as Error).message);
+      else say((e as Error).message);
     }
   };
   // above the early returns: a token-less or loading page keeps the title of the last state, never a hook-order change
@@ -383,28 +410,57 @@ export function App() {
   newRef.current = newSession;
   // Ctrl+K: the command bar. The playbooks of the open session are read when it opens.
   const [bar, setBar] = useState<Array<{ path: string; name: string }> | null>(null);
+  const [keys, setKeys] = useState(false); // the Keyboard shortcuts dialog
+  const [panelOpen, togglePanel] = usePanel('side');
   const openBar = () => {
     setBar((b) => b ?? []);
     const open = view.current.selected ? stRef.current.sessions[view.current.selected] : undefined;
-    if (open) get<{ workflows: Array<{ path: string; name: string }> }>(`/api/workflows?cwd=${encodeURIComponent(open.cwd)}`).then((r) => setBar((b) => (b ? r.workflows : b))).catch(() => {});
+    if (open) get<{ workflows: Array<{ path: string; name: string }> }>(`/api/workflows?cwd=${encodeURIComponent(open.cwd)}`).then((r) => setBar((b) => (b ? r.workflows : b))).catch((e: Error) => say(`Could not read the playbooks: ${e.message}`));
   };
   const barRef = useRef(openBar);
   barRef.current = openBar;
+  // The open chats: kept in storage, and pruned to the live chats once they are known (an archived or deleted chat loses its tab).
+  const liveIds = Object.values(st.sessions).filter((s) => !s.archived).map((s) => s.id).join();
+  useEffect(() => { if (ready) setTabs((t) => { const p = prune(t, liveIds.split(',')); return p.length === t.length ? t : p; }); }, [liveIds, ready]);
+  useEffect(() => { if (ready && selected && st.sessions[selected] && !st.sessions[selected]!.archived) setTabs((t) => open(t, selected)); }, [selected, ready]);
+  useEffect(() => { if (ready) pruneUnsent(Object.keys(stRef.current.sessions)); }, [ready]); // text of chats the server no longer has
+  useEffect(() => writeTabs(localStorage, tabs), [tabs]);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  // Several tabs at once (Close other tabs): one functional update, so none waits for a render. The caller has already shown the tab it keeps.
+  const closeTabs = (ids: string[]) => setTabs((t) => t.filter((x) => !ids.includes(x)));
+  const closeTab = (id: string) => {
+    const r = closeIn(tabs, id);
+    if (id !== selected) return setTabs(r.list);
+    if (r.show) { if (select(r.show)) setTabs(r.list); return; }
+    if (!leave()) return;
+    setTabs(r.list); setSelected(null); setDoor(true);
+  };
+  const closeRef = useRef(closeTab);
+  closeRef.current = closeTab;
+  const go = (id: string | null) => { if (id) selectRef.current(id); };
+  useShortcut('new-other', () => void newRef.current());
+  const newHere = () => { const cur = view.current.selected ? stRef.current.sessions[view.current.selected] : undefined; if (cur) void start(cur.cwd); else void newRef.current(); };
+  useShortcut('new', newHere);
+  useShortcut('help', () => setKeys(true), true, false);
+  useShortcut('tab-next', () => go(next(tabsRef.current, view.current.selected, 1)));
+  useShortcut('tab-prev', () => go(next(tabsRef.current, view.current.selected, -1)));
+  useShortcut('focus-box', () => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus());
   useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
-        e.preventDefault();
-        void newRef.current();
-      }
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        barRef.current();
-      }
+    const h = (e: KeyboardEvent) => {
+      const n = /^tab-([1-9])$/.exec(matchShortcut(e) ?? '')?.[1];
+      if (e.defaultPrevented || !n) return;
+      e.preventDefault();
+      go(nth(tabsRef.current, Number(n)));
     };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
+  useShortcut('bar', () => barRef.current());
+  useEffect(() => {
     const fresh = () => void newRef.current();
-    window.addEventListener('keydown', on);
     window.addEventListener(NEW_CHAT, fresh);
-    return () => { window.removeEventListener('keydown', on); window.removeEventListener(NEW_CHAT, fresh); };
+    return () => window.removeEventListener(NEW_CHAT, fresh);
   }, []);
 
   // A chat row's button opens one draft in the editor on the Playbooks side; `n` makes the same draft open again.
@@ -416,7 +472,7 @@ export function App() {
   const sess = selected ? st.sessions[selected] : undefined;
   // The open chats' folders: the Memory page picks among them, and Settings shows the preferences of one. The selected chat's first.
   const openSessions = Object.values(st.sessions).filter((s) => s.status !== 'closed').map((s) => ({ id: s.id, cwd: s.cwd })).sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
-  const front = door || (!Object.values(st.sessions).some((s) => s.status !== 'closed') && (side === 'agents' || side === 'sessions'));
+  const front = door || (!sess && !Object.values(st.sessions).some((s) => s.status !== 'closed') && (side === 'agents' || side === 'sessions'));
   const board = side === 'agents' ? agentRows(st, parallel, Object.fromEntries(Object.values(st.sessions).filter((s) => folderBranch[s.cwd]).map((s) => [s.id, folderBranch[s.cwd]!]))) : [];
   // The front door is the whole screen while the Agents list would be all zeros: no agents, no parallel runs, no chats.
   const lone = front && !settings && side === 'agents' && board.length === 0 && parallel.length === 0;
@@ -432,17 +488,16 @@ export function App() {
   const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(null); setDoor(false); setChanged(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const onOpenDraft = (id: string) => { goSide('playbooks'); setDraftAsk((a) => ({ id, n: (a?.n ?? 0) + 1 })); };
   const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
-  // What the command bar offers. What does not apply is left out: a playbook needs an idle session, a step needs the Playbook open.
-  const commands = (): Cmd[] => {
-    const list = bar ?? [];
-    const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New chat', hint: 'Ctrl O', run: () => void newSession() }];
-    for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Chats', label: sessionTitle(s), hint: s.cwd.split(/[\\/]/).filter(Boolean).pop(), run: () => select(s.id) });
-    if (sess?.status === 'idle') for (const w of list) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => { post(`/api/sessions/${sess.id}/run`, { path: w.path }).catch((e) => flash(e.message)); } });
-    if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }
-    cmds.push({ id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: flip });
-    for (const [s, label] of [['sessions', 'Chats'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });
-    return cmds;
-  };
+  const commands = () => appCommands({
+    sessions: Object.values(st.sessions), sess, playbooks: bar ?? [], theme, settings: settings !== null, side, desktop: isDesktop(navigator.userAgent), panelOpen, tabs,
+    compressWords: sess ? compressBlock({ busy: compressBusy(sess.status, openQuestions(sess).map((r) => (r.data as { kind?: string }).kind)), replied: hasReplied(sess.rows) }) : undefined,
+    sections: SECTIONS.map(({ id, label }) => ({ id, label })),
+    newChat: () => void newSession(), newHere, open: select, runPlaybook: (p) => { post(`/api/sessions/${sess?.id}/run`, { path: p }).catch((e) => say(e.message)); }, flip, goSide, openMods: openMarketplace, openSettings,
+    stop: () => { if (sess) void stopSession(sess, say); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archiveWithUndo(sess.id); },
+    exportChat: () => { if (sess) downloadChat(sess.id, sessionTitle(sess)).catch((e) => say(`Could not export the chat: ${(e as Error).message}`)); },
+    compress: () => { if (sess) post(`/api/sessions/${sess.id}/compress`).catch((e) => say(e.message)); },
+    togglePanel, closeTab: () => { if (selected) closeTab(selected); }, stepTab: (by) => go(next(tabsRef.current, selected, by)), openShortcuts: () => setKeys(true),
+  });
 
   return (
     <div className={lone ? 'shell lone' : 'shell'}>
@@ -453,11 +508,11 @@ export function App() {
         onMarketplace={openMarketplace}
         onTheme={flip} />
       {lone ? null : settings ? <SettingsSide open={settings} onOpen={setSettings} onClose={() => setSettings(null)} /> : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
-        start={<Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={flash} />}</Pop>}
+        start={<Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>}
       /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a chat first.</p>}</aside> : (
         <Rail
           state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar}
-          onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => flash(e.message)); }}
+          onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => say(e.message)); }}
           renaming={renaming} onRenaming={setRenaming}
           parallel={parallel}
           pathBox={pathBox && (
@@ -476,7 +531,7 @@ export function App() {
           onSettings={() => openSettings()}
           onUse={async (id) => { await put('/api/providers/default', { id }); setDefaultProvider((await get<{ defaultProvider?: string }>('/api/state')).defaultProvider ?? ''); }} />
       ) : side === 'agents' ? (
-        <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => { if (leave()) setDoor(true); }} onError={flash} changes={changed} onChanges={setChanged} onChatChanges={(id) => { if (select(id)) setChanged(changesPick(st.sessions[id]?.rows ?? [])); }}
+        <Agents st={st} rows={board} runs={parallel} filter={agentFilter} panel={panel} onPanel={setPanel} onChat={select} onNew={() => { if (leave()) setDoor(true); }} onError={say} changes={changed} onChanges={setChanged} onChatChanges={(id) => { if (select(id)) setChanged(changesPick(st.sessions[id]?.rows ?? [])); }}
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'schedule' ? (
@@ -484,12 +539,14 @@ export function App() {
       ) : side === 'memory' ? (
         <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? (
+        <div className="chatcol">
+        <ChatTabs list={tabs} sessions={st.sessions} selected={selected} onSelect={select} onClose={closeTab} onCloseOthers={(keep) => { if (keep === selected || select(keep)) closeTabs(tabs.filter((x) => x !== keep)); }} />
         <Chat
           key={sess.id} sess={sess} autoApprove={st.autoApprove === true} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
           onTab={toTab} slot={slot} problems={probSlot} changes={changed} onChanges={setChanged}
           start={(o) => <StartPanel cwd={sess.cwd} sessionId={sess.id} pick={o.pick} />}
           restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
-          onDirty={(d) => { dirty.current = d; }} onError={flash}
+          onDirty={(d) => { dirty.current = d; }} onError={say}
           onOpenDraft={onOpenDraft} onOpenPlaybook={openPlaybook} {...(draftAsk ? { draft: draftAsk } : {})}
           takeRefill={(input) => {
             const r = takeRefill(stRef.current, sess.id, input);
@@ -497,13 +554,15 @@ export function App() {
             return r.text;
           }}
         />
+        </div>
       ) : (
         <main className="chat empty"><p className="hint">Select a chat.</p></main>
       )}
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
       {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
+      {keys && <KeysDialog onClose={() => setKeys(false)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
-      {notice && <div className="toast" role="alert">{notice}</div>}
+      {toast && <div className={toast.calm ? 'toast calm' : 'toast'} role={toast.calm ? 'status' : 'alert'} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.action && <button type="button" onClick={() => { toast.action!.run(); setToast(null); }}>{toast.action.label}</button>}</div>}
       <MarketplaceDialog onChanged={marketChanged} />
       {welcome && <Welcome onDone={welcomed} onChanged={marketChanged} />}
       <JobPrompt />

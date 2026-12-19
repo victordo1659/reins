@@ -104,6 +104,8 @@ async function start() {
   win.webContents.on('will-navigate', (e, url) => {
     if (new URL(url).origin !== new URL(win.webContents.getURL() || url).origin) { e.preventDefault(); external(url); }
   });
+  // Electron's default menu (hidden, accelerators live) closes the window on Ctrl+W; the page uses it to close a chat tab. Ignore the menu for that key only.
+  win.webContents.on('before-input-event', (_e, i) => { win?.webContents.setIgnoreMenuShortcuts((i.control || i.meta) && !i.alt && !i.shift && i.key.toLowerCase() === 'w'); });
   if (smoke) win.webContents.once('did-finish-load', async () => {
     const ok = await win.webContents.executeJavaScript(
       `new Promise((r) => { let n = 0; const t = setInterval(() => { if (document.querySelector('#root')?.children.length || ++n > 100) { clearInterval(t); r(n <= 100); } }, 200); })`);
@@ -125,8 +127,19 @@ async function start() {
       web = ran.status === 0;
       if (!web) console.log(`the web deps did not load: ${((ran.stderr || String(ran.error)).split(String.fromCharCode(10)).find((l) => /Error/.test(l)) ?? 'no answer').trim()}`);
     }
-    console.log(!ok ? 'SMOKE FAIL: the UI did not render' : !memory ? 'SMOKE FAIL: memory' : web ? 'SMOKE OK' : 'SMOKE FAIL: web deps');
-    app.exit(ok && memory && web ? 0 : 1);
+    // The keys reach the page: Ctrl+K opens the command bar, and Ctrl+W leaves the window open.
+    let keys = web;
+    if (web) {
+      const send = (keyCode, modifiers = []) => { for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode, modifiers }); };
+      send('K', ['control']);
+      keys = await win.webContents.executeJavaScript(`new Promise((r) => setTimeout(() => r(!!document.querySelector('[role="dialog"][aria-label="Command bar"]')), 500))`);
+      send('Escape');
+      send('W', ['control']);
+      await new Promise((r) => setTimeout(r, 500));
+      keys = keys && !!win && !win.isDestroyed();
+    }
+    console.log(!ok ? 'SMOKE FAIL: the UI did not render' : !memory ? 'SMOKE FAIL: memory' : !web ? 'SMOKE FAIL: web deps' : keys ? 'SMOKE OK' : 'SMOKE FAIL: keys');
+    app.exit(ok && memory && web && keys ? 0 : 1);
   });
   // Not the smoke run: it exits by itself. The close button hides the window to the tray when the setting says so.
   if (!smoke) win.on('close', (e) => {

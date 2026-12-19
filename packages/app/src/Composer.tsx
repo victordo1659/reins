@@ -5,6 +5,8 @@ import { ApiError, get, post, sendCard, setGoal, uploadMedia } from './api.js';
 import { dictate, hasMic, micControl } from './voice.js';
 import { Icon } from './icons.js';
 import { ATTACH, attachOf, Thumb } from './Media.js';
+import { EDIT_MESSAGE } from './appEvents.js';
+import { clearUnsent, flushUnsent, readUnsent, writeUnsent } from './unsent.js';
 import { openMarketplace } from './ModStore.js';
 import './chips.css';
 import { NEW_CHAT, chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, pushRecent, readRecent, recentKey, rowsOf, walkable, writeRecent, type Chip, type Row } from './palette.js';
@@ -44,12 +46,14 @@ function Rows({ rows, cur, pick, busy, more, fold }: { rows: Row[]; cur?: number
 }
 
 /** Chips (model, reasoning, auto-approve) come in as `bar`. `runLine`: the run line shows, so it has the Stop and the words say the run. */
-export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal }: { id: string; cwd: string; busy: boolean; locked?: boolean; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
+export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal, onSend }: {
+  /** Called just before a message is posted (not a template, a card or a command). */
+  onSend?: () => void; id: string; cwd: string; busy: boolean; locked?: boolean; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
   /** The chat's goal (the newest `goal` row): a chip "Goal: <text>" with a clear button. */
   goal?: string;
   /** A chip "Template: <label> [x]"; Send posts /template instead of /message. `focusAsk`: a new value focuses the box. */
   template?: { id: string; label: string }; onTemplate?: (t: undefined) => void; placeholder?: string; focusAsk?: number }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(() => readUnsent(id));
   const [chips, setChips] = useState<Chip[]>([]);
   const [caret, setCaret] = useState(0);
   const [idx, setIdx] = useState(0);
@@ -62,7 +66,9 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   const [folded, setFolded] = useState<Set<string>>(new Set());   // groups folded to their head
   const [sending, setSending] = useState(false); // one request at a time: Enter twice is one card
   const [media, setMedia] = useState<Media[]>([]);   // stored at once when picked; Send names them by sha
-  const [uploading, setUploading] = useState(0);
+  const [files, setFiles] = useState<Array<{ key: number; name: string }>>([]);   // uploads in flight
+  const uploading = files.length;
+  const fileKey = useRef(0);
   // Send pressed while a file still uploads: it goes when the last upload ends, not never.
   const [sendAfter, setSendAfter] = useState(false);
   const pickFile = useRef<HTMLInputElement>(null);
@@ -84,6 +90,20 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); };
   }, []);
   useEffect(() => { if (focusAsk) box.current?.focus(); }, [focusAsk]);
+  // unsent text: every change is kept for this chat; the pending write goes out when the box goes away
+  useEffect(() => { if (text) writeUnsent(id, text); else clearUnsent(id); }, [text, id]);
+  useEffect(() => () => flushUnsent(id), [id]);
+  // Edit on a sent message: its text replaces what is in the box
+  useEffect(() => {
+    const on = (ev: Event) => {
+      const t = (ev as CustomEvent<string>).detail;
+      setText(t);
+      setCaret(t.length);
+      requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(t.length, t.length); });
+    };
+    window.addEventListener(EDIT_MESSAGE, on);
+    return () => window.removeEventListener(EDIT_MESSAGE, on);
+  }, []);
   useEffect(() => { if (sendAfter && !uploading) { setSendAfter(false); void send(); } }, [sendAfter, uploading]);
   useEffect(() => {
     const t = takeRefill(text);
@@ -125,8 +145,9 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   const attach = (files: FileList | File[] | null | undefined) => {
     if (noAttach || !files?.length) return;
     for (const f of Array.from(files)) {
-      setUploading((n) => n + 1);
-      uploadMedia(f).then((m) => setMedia((all) => [...all, m]), fail).finally(() => setUploading((n) => n - 1));
+      const key = ++fileKey.current;
+      setFiles((all) => [...all, { key, name: f.name }]);
+      uploadMedia(f).then((m) => setMedia((all) => [...all, m]), fail).finally(() => setFiles((all) => all.filter((x) => x.key !== key)));
     }
   };
 
@@ -185,14 +206,17 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         setText('');
         return;
       }
-      if (chips.some((c) => c.kind === 'tags') && busy) return flash('Tags start a new run; wait until the session is idle.');
+      if (chips.some((c) => c.kind === 'tags') && busy) return flash('Tags start a new run; wait until the chat is idle.');
       const missing = missingArg(chips, items);
       if (missing) return flash(`#${missing} needs an argument`);
       if (sendTarget(template) === 'template') {
         if (!body) return;
         await post(`/api/sessions/${id}/template`, { template: template!.id, task: body });
         onTemplate?.(undefined);
-      } else await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips) });
+      } else {
+        onSend?.();
+        await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips) });
+      }
       sent(body);
       setChips([]);
       setMedia([]);
@@ -242,7 +266,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
       )}
       {picker && (
         <div className="dd-menu pal" role="listbox" aria-label="Commands and skills">
-          {busy && picker.matches.some((i) => i.chip === 'tags') && <div className="dd-opt off hint" role="presentation">Tags start a new run; wait until the session is idle.</div>}
+          {busy && picker.matches.some((i) => i.chip === 'tags') && <div className="dd-opt off hint" role="presentation">Tags start a new run; wait until the chat is idle.</div>}
           <Rows rows={rows} cur={nav.length ? idx % nav.length : -1} pick={pick} busy={busy} more={expand} fold={fold} />
         </div>
       )}
@@ -266,7 +290,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
             const mark = c.kind === 'tags' ? '#' : '/';
             return (
               <span className="chip tag" key={i}>
-                {mark}{c.name} <span className="faint">{c.kind === 'skills' ? 'skill' : t?.tag?.enforced ? 'enforced' : 'advised'}</span>
+                {mark}{c.name} <span className="faint">{c.kind === 'skills' ? 'skill' : t?.tag?.enforced ? 'always' : 'suggested'}</span>
                 {c.kind === 'tags' && t?.arg && (
                   <input aria-label={`Argument of #${c.name}`} placeholder={t.arg === 'until' ? 'condition, e.g. tests pass' : t.arg} value={c.arg ?? ''}
                     onChange={(e) => setChips(chips.map((x, j) => (j === i ? { ...x, arg: e.target.value } : x)))} />
@@ -277,12 +301,18 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
           })}
         </div>
       )}
-      {media.length > 0 && (
+      {(media.length > 0 || files.length > 0) && (
         <div className="chips mchips">
           {media.map((m, i) => (
             <span className="chip mchip" key={`${m.sha}${i}`} title={`about ${m.tokens.toLocaleString('en-US')} tokens`}>
               <Thumb media={m} />
               <button aria-label={`Remove ${m.name}`} onClick={() => setMedia(media.filter((_, j) => j !== i))}>x</button>
+            </span>
+          ))}
+          {files.map((f) => (
+            <span className="chip mchip uploading" key={`u${f.key}`} role="img" aria-busy="true" aria-label={`Uploading ${f.name}`}>
+              <span className="spin" aria-hidden="true" />
+              <span className="mname">{f.name}</span>
             </span>
           ))}
         </div>
@@ -304,7 +334,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         <span className="grow" />
         {busy && <span className="t3 cnote">Goes to the AI at its next step</span>}
         {busy && text.trim() && <button className="cchip" disabled={sending} onClick={() => void card('now')}>Now</button>}
-        {busy && !runLine && <button className="cchip stop" disabled={sending} onClick={() => void card('stop')}><Icon name="stop" />Stop</button>}
+        {busy && !runLine && <button className="cchip stop" title="Stop (Esc)" disabled={sending} onClick={() => void card('stop')}><Icon name="stop" />Stop</button>}
         {typeof navigator !== 'undefined' && hasMic(navigator) && (
           <button className={`cchip mic${rec !== undefined ? ' rec' : ''}`} aria-label={rec !== undefined ? 'Stop recording' : 'Record a voice message'} title={rec !== undefined ? 'Stop recording' : 'Voice input'} disabled={locked || transcribing} onClick={() => void toggleMic()}>
             {rec !== undefined ? `● ${rec}s` : transcribing ? '…' : '🎤'}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isTyping, KEYS, matchKey } from '../src/keys.js';
+import { isTyping, KEYS, keyWords, matchKey } from '../src/keys.js';
 
 const ev = (key: string, m: { ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) => ({ key, ctrl: !!m.ctrl, shift: !!m.shift, alt: !!m.alt });
 
@@ -99,5 +99,18 @@ describe('keys', () => {
   it('isTyping is true for input, textarea and select only', () => {
     for (const t of ['INPUT', 'TEXTAREA', 'SELECT']) expect(isTyping(t)).toBe(true);
     for (const t of ['DIV', 'BUTTON']) expect(isTyping(t)).toBe(false);
+  });
+});
+
+describe('keyWords', () => {
+  it('reads the words of a key from the same table the keys use', () => {
+    expect(keyWords('duplicate')).toBe('Ctrl D');
+    expect(keyWords('moveUp')).toBe('Alt Up');
+    expect(keyWords('redo')).toBe('Ctrl Shift Z, Ctrl Y');
+    expect(keyWords('fit')).toBe('Shift 1');
+    expect(keyWords('escape')).toBe('Esc');
+  });
+  it('every act the table has gives some words', () => {
+    for (const r of KEYS) expect(keyWords(r.act)).not.toBe('');
   });
 });

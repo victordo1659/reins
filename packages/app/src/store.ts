@@ -53,8 +53,14 @@ export const needsLine = (c: Pick<ChooserEntry, 'keyEnv'>): string => (c.keyEnv.
 
 export const resultLine = (r: InstallResult): string => (r.ok ? `${r.id}: installed.` : `${r.id}: ${r.error ?? 'could not be installed.'}`);
 
-/** A kind as the server lists it: its label, and the line icon (`glyph`, the `d` of one path) a mod of that kind with no logo wears. */
-export interface ServedKind { id: string; label: string; glyph?: string }
+/** A kind as the server lists it: its label, its group, and the line icon (glyph, the d of one path) a mod of that kind with no logo wears. */
+export interface ServedKind { id: string; label: string; group?: string; glyph?: string }
+
+/** The five groups of the Mods page, in this order. The words are the app's; the server says only which group a kind is in. */
+export const GROUPS = [{ id: 'models', label: 'Models' }, { id: 'tools', label: 'Tools' }, { id: 'skills', label: 'Skills' }, { id: 'playbooks', label: 'Playbooks' }, { id: 'reins', label: 'Reins itself' }];
+/** A kind the server did not list, or listed with no group, goes in the last group, so nothing is hidden. */
+const LAST = GROUPS[GROUPS.length - 1]!.id;
+const groupOf = (kind: string, kinds: ServedKind[]): string => kinds.find((k) => k.id === kind)?.group ?? LAST;
 export type Tab = 'installed' | 'browse';
 
 /** A mod's `icon` that names a logo file in its folder (the server serves it at `/api/mods/<id>/icon`); anything else is a code point. */
@@ -63,15 +69,17 @@ export const isLogo = (icon: string | undefined): icon is string => icon !== und
 /** Installed is the first tab, Browse the second. */
 export const inTab = (c: Pick<Card, 'installed'>, tab: Tab): boolean => c.installed === (tab === 'installed');
 
-/** The kinds the cards hold, providers first then the server's order, each with its label and how many cards it has. */
+/** The groups the cards hold, in the order of GROUPS, each with its label and how many cards it has. A group with no card is left out. */
 export function kindNav(pool: Card[], kinds: ServedKind[]): Array<{ id: string; label: string; count: number }> {
-  const ids = [...new Set(byKind(pool, kinds).map((c) => c.kind))];
-  return ids.map((id) => ({ id, label: kinds.find((k) => k.id === id)?.label ?? id, count: pool.filter((c) => c.kind === id).length }));
+  return GROUPS.map((g) => ({ ...g, count: pool.filter((c) => groupOf(c.kind, kinds) === g.id).length })).filter((g) => g.count > 0);
 }
 
-/** The cards in sections by kind, in the order of `kindNav`. */
-export const grouped = <C extends Card>(cards: C[], kinds: ServedKind[]): Array<{ id: string; label: string; cards: C[] }> =>
-  kindNav(cards, kinds).map((k) => ({ id: k.id, label: k.label, cards: cards.filter((c) => c.kind === k.id) }));
+/** The cards in sections by kind (providers first, then the server's order), each headed by its kind's label. With group, only the kinds of that group. */
+export function grouped<C extends Card>(cards: C[], kinds: ServedKind[], group?: string): Array<{ id: string; label: string; cards: C[] }> {
+  const pool = group === undefined ? cards : cards.filter((c) => groupOf(c.kind, kinds) === group);
+  const ids = [...new Set(byKind(pool, kinds).map((c) => c.kind))];
+  return ids.map((id) => ({ id, label: kinds.find((k) => k.id === id)?.label ?? id, cards: pool.filter((c) => c.kind === id) }));
+}
 
 export interface Pill { text: string; tone: 'ok' | 'warn' }
 /** The one status word of a row, or none when there is nothing to say: Logged in, Key set, Needs key, Needs trust, Not tested. */

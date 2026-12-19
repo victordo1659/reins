@@ -4,6 +4,7 @@ import type { LogRow } from '@reins/server/store.js';
 import { generic, short } from '../generic.js';
 import { Icon, type IconName } from '../icons.js';
 import { Horse } from '../Horse.js';
+import { CopyButton } from '../copy.js';
 import { Md } from '../Md.js';
 import { MediaList } from '../Media.js';
 import type { Ctx } from '../rows.js';
@@ -13,7 +14,7 @@ import { readAloud, stopReading } from '../voice.js';
 
 type Render = (e: any, row: LogRow, ctx: Ctx) => ReactNode;
 
-export const chip = (e: { channel: string }) => <div className="row"><span className="chip">card delivered ({e.channel})</span></div>;
+export const chip = (e: { channel: string }) => <div className="row"><span className="chip">Your note reached the agent {e.channel === 'next-turn' ? 'at the next reply' : 'while it worked'}</span></div>;
 const pretty = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 const summary = (i: any) => short(i?.command ?? i?.file_path ?? i?.path ?? i?.pattern ?? i?.description ?? i ?? '', 100);
 
@@ -33,11 +34,11 @@ function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   const { out, inside } = splitMedia(call);
   return (
     <><details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
-      <summary><Icon name={toolIcon(e.tool, e.input)} /><b>{e.tool}</b> {typeof e.plain === 'string' && <span className="sx-plain">{e.plain}</span>} {typeof e.plain !== 'string' && <span className="arg">{summary(e.input)}</span>}<span className="sx-took">
+      <summary {...(typeof e.plain === 'string' ? { title: e.tool } : {})}><Icon name={toolIcon(e.tool, e.input)} />{typeof e.plain === 'string' ? <span className="sx-plain">{e.plain}</span> : <><b>{e.tool}</b> <span className="arg">{summary(e.input)}</span></>}<span className="sx-took">
         {call?.refused !== undefined ? '✗ blocked' : call && 'result' in call ? `✓ ${((call.ms ?? 0) / 1000).toFixed(1)} s`
           : ctx.running ? <span className="sx-spin" role="img" aria-label="running" /> : null}
       </span></summary>
-      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{call && 'result' in call && <pre className="result">{pretty(call.result)}</pre>}{inside.length > 0 && <MediaList media={inside} />}
+      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{call && 'result' in call && <><pre className="result">{pretty(call.result)}</pre><CopyButton text={pretty(call.result)} name="Copy output" /></>}{inside.length > 0 && <MediaList media={inside} />}
         {call?.refused !== undefined && <div className="bad">blocked: {call.refused}</div>}</>}
     </details>
     {out.length > 0 && <MediaList media={out} actions />}</>
@@ -78,7 +79,7 @@ function Reasoning({ e, live }: { e: { tokens?: number; text: string }; live: bo
 }
 
 export const engineEvents = new Map<EngineEvent['type'], Render>([
-  ['text', (e, _row, ctx) => <div className="msg agent txt"><Md text={e.text} />{typeof e.text === 'string' && e.text.trim() && <Speaker id={ctx.sess.id} text={e.text} />}</div>],
+  ['text', (e, _row, ctx) => <div className="msg agent txt"><Md text={e.text} />{typeof e.text === 'string' && e.text.trim() && <><Speaker id={ctx.sess.id} text={e.text} /><CopyButton text={e.text} name="Copy reply" /></>}</div>],
   ['tool_call', (e, row, ctx) => <ToolBead e={e} row={row} ctx={ctx} />],
   ['refusal', (e) => <div className="row bad">refused: {e.reason}</div>],
   ['card_delivered', (e) => chip(e)],
@@ -108,5 +109,5 @@ export const type = 'engine';
 export const render = (row: LogRow, ctx: Ctx) => {
   const e = row.data as { type: string };
   const r = engineEvents.get(e.type as EngineEvent['type']);
-  return r ? r(e, row, ctx) : generic(`engine ${e.type}`, e);
+  return r ? r(e, row, ctx) : generic('Something the agent did that Reins cannot show yet', e);
 };

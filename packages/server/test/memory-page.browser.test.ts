@@ -294,7 +294,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await choose(folder, folderB);
     await choose(folder, folderA);
     await open('Alpha renamed');
-    await press(page.getByRole('button', { name: 'Open session', exact: true }));
+    await press(page.getByRole('button', { name: 'Open chat', exact: true }));
     await page.getByRole('textbox', { name: 'Message' }).waitFor();
     await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     expect(await page.getByRole('heading', { name: 'What Reins remembers' }).count()).toBe(0);

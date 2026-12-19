@@ -49,9 +49,10 @@ describe('receipt: Save as playbook', () => {
 
 describe('message row', () => {
   const msg = (data: Record<string, unknown>) => row('message', { text: 'x', ...data });
-  it('a user message row has no button and no data-grow', () => {
-    const h = html(renderMessage(msg({ text: 'Use vitest' }), { ...ctxOf(), memoryOn: true } as Ctx));
-    expect(h).not.toContain('<button');
+  it('a user message row has only its Copy, Edit and Resend actions, and no data-grow', () => {
+    const h = html(renderMessage(msg({ text: 'Use vitest' }), { ...ctxOf({}, { ...plain, edit: () => undefined, resend: () => undefined }), memoryOn: true } as Ctx));
+    const names = [...h.matchAll(/<button[^>]*>([^<]*)<\/button>|<button[^>]*aria-label="([^"]+)"/g)].map((m) => m[1] || m[2]);
+    expect(names).toEqual(['Copy message', 'Edit', 'Resend']);
     expect(h).not.toContain('data-grow');
   });
   it('the message text and chips still show', () => {

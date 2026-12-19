@@ -84,6 +84,29 @@ describe('feed: plain thread', () => {
   });
 });
 
+describe('feed: pending (sent, no answer yet)', () => {
+  const go = (rows: LogRow[], busy = true) => {
+    const s = reduceAll(initial(), rows, 0).sessions.s1!;
+    return feed(mergeOutput(s.rows), runView(s), new Set(s.open), busy);
+  };
+  it('a user message then running, busy: pending', () => {
+    reset();
+    expect(go([plain('message', { role: 'user', text: 'hi' }), plain('status', { status: 'running' })]).pending).toBe(true);
+  });
+  it('not busy: not pending', () => {
+    reset();
+    expect(go([plain('message', { role: 'user', text: 'hi' })], false).pending).toBeUndefined();
+  });
+  it('an engine row opens the knot, which draws its own line', () => {
+    reset();
+    expect(go([plain('message', { role: 'user', text: 'hi' }), plain('status', { status: 'running' }), eng({ type: 'text', text: 'yo' })]).pending).toBeUndefined();
+  });
+  it('a live playbook run: not pending', () => {
+    reset();
+    expect(go([started(), plain('message', { role: 'user', text: 'hi' }), plain('status', { status: 'running' })]).pending).toBeUndefined();
+  });
+});
+
 describe('feed: strands and knots', () => {
   it('opens knots in seq order; a failed command, a second pass and nesting', () => {
     reset();
@@ -393,5 +416,12 @@ describe('toolRuns', () => {
     const rows = [tool(), tool(), say(), tool(), say(), tool(), tool()];
     expect(shape(rows)).toEqual([2, 'row', 'row', 'row', 2]);
     expect(toolRuns(rows).flatMap((g) => ('tools' in g ? g.tools : [g.row]))).toEqual(rows);
+  });
+  it('a note between two tools (the slow restore point) does not split them; it shows after the group, and a note after the last tool stays where it is', () => {
+    reset();
+    const note = () => row('note', { text: 'Taking a restore point of the folder first.' });
+    const rows = [tool(), note(), tool(), note()];
+    expect(shape(rows)).toEqual([2, 'row', 'row']);
+    expect(toolRuns(rows).flatMap((g) => ('tools' in g ? g.tools : [g.row]))).toEqual([rows[0], rows[2], rows[1], rows[3]]);
   });
 });

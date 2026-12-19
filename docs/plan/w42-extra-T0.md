@@ -1,0 +1,1 @@
+Note: the lead already copied the W41 harness to E:/bench/w42-shots/zz-shots.browser.test.ts and into your worktree. If you change the harness, edit the copy in your worktree and say so in the report; the lead copies it back to E:/bench/w42-shots.

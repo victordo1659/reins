@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type MouseEvent, type ReactNode } from 'react';
+import { chatItems, useRowMenu } from './ContextMenu.js';
 import { Icon } from './icons.js';
 import { groupedIds, type ParallelView } from './parallel.js';
 import { railGroups, title, type Sess, type State } from './state.js';
@@ -15,14 +16,14 @@ function RenameForm({ s, onRename, onDone }: { s: Sess; onRename: (t: string) =>
   const [draft, setDraft] = useState(title(s));
   return (
     <form className="rename" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(draft.trim()); onDone(); }}>
-      <input aria-label="Session title" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={onDone} onKeyDown={(e) => e.key === 'Escape' && onDone()} />
+      <input aria-label="Chat title" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={onDone} onKeyDown={(e) => e.key === 'Escape' && onDone()} />
     </form>
   );
 }
 
-function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming }: { s: Sess; selected: boolean; badge: boolean; renaming: boolean; onSelect: () => void; onRename: (t: string) => void; onRenaming: (on: boolean) => void }) {
+function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, onMenu }: { s: Sess; selected: boolean; badge: boolean; renaming: boolean; onSelect: () => void; onRename: (t: string) => void; onRenaming: (on: boolean) => void; onMenu: (e: MouseEvent<HTMLElement>) => void }) {
   return (
-    <li className={s.status === 'closed' || s.missing ? 'dim' : ''} title={s.missing}>
+    <li className={s.status === 'closed' || s.missing ? 'dim' : ''} title={s.missing} onContextMenu={onMenu}>
       {renaming ? <RenameForm s={s} onRename={onRename} onDone={() => onRenaming(false)} /> : (
         <button className="item" aria-current={selected ? 'true' : undefined} onClick={onSelect} onDoubleClick={() => onRenaming(true)}>
           <span className={`dot ${s.status}`} title={s.status} role="img" aria-label={s.status} />
@@ -41,14 +42,22 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
   onRename: (id: string, title: string) => void; renaming?: string | null; onRenaming?: (id: string | null) => void; pathBox: ReactNode;
   parallel?: ParallelView[];
 }) {
-  const { waiting, groups } = railGroups(state, groupedIds(parallel));
-  const item = (s: Sess) => <Item key={s.id} s={s} selected={s.id === selected} badge={s.status === 'waiting'} renaming={renaming === s.id} onSelect={() => onSelect(s.id)} onRename={(t) => onRename(s.id, t)} onRenaming={(on) => onRenaming(on ? s.id : null)} />;
+  const { waiting, groups, archived } = railGroups(state, groupedIds(parallel));
+  const menu = useRowMenu();
+  // Right-click, Shift+F10 or the menu key on a row. After a delete the focus goes to the next visible row, else the one before, else New chat.
+  const onMenu = (s: Sess) => (e: MouseEvent<HTMLElement>) => {
+    const nav = e.currentTarget.closest('nav')!, mine = e.currentTarget.querySelector('.item');
+    const after = () => { const rows = [...nav.querySelectorAll<HTMLElement>('.item')].filter((b) => b.offsetParent), i = rows.findIndex((b) => b === mine); return rows[i + 1] ?? rows[i - 1] ?? nav.querySelector<HTMLElement>('button[aria-label="New chat"]'); };
+    menu.open(e, chatItems(s, [{ label: 'Rename', go: () => onRenaming(s.id) }], after));
+  };
+  const item = (s: Sess) => <Item key={s.id} s={s} selected={s.id === selected} badge={s.status === 'waiting'} renaming={renaming === s.id} onSelect={() => onSelect(s.id)} onRename={(t) => onRename(s.id, t)} onRenaming={(on) => onRenaming(on ? s.id : null)} onMenu={onMenu(s)} />;
   return (
     <nav className="rail" aria-label="Chats">
+      {menu.node}
       <div className="sidehead"><b>Chats</b><span className="grow" /><button className="ibtn" aria-label="New chat" title="New chat (Ctrl+O)" onClick={onNew}><Icon name="plus" /></button></div>
       {onSearch && <button className="search" onClick={onSearch}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>}
       {pathBox}
-      {waiting.length === 0 && groups.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}
+      {waiting.length === 0 && groups.length === 0 && archived.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}
       {waiting.length > 0 && <ul className="waiting" aria-label="Waiting for you">{waiting.map(item)}</ul>}
       {groups.map((g) => (
         <section key={g.cwd} className="group">
@@ -57,7 +66,7 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
           {g.sessions.some(isScheduled) && <details className="sched"><summary>Scheduled ({g.sessions.filter(isScheduled).length})</summary><ul>{g.sessions.filter(isScheduled).map(item)}</ul></details>}
         </section>
       ))}
-
+      {archived.length > 0 && <section className="group"><details className="sched"><summary>Archived ({archived.length})</summary><ul>{archived.map(item)}</ul></details></section>}
     </nav>
   );
 }

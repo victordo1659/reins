@@ -1,10 +1,14 @@
 import { Fragment, memo } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { CopyButton } from './copy.js';
 
 // No raw HTML (react-markdown drops it) and the default urlTransform drops javascript: links; links open in a new tab.
 const plugins = [remarkGfm];
-const components = { a: ({ node: _n, ...p }: any) => <a {...p} target="_blank" rel="noreferrer noopener" /> };
+const textOf = (n: any): string => (n?.type === 'text' ? n.value : (n?.children ?? []).map(textOf).join(''));
+// a fenced block gets its own Copy code button, shown on hover and focus of the block (chat.css)
+const components = { a: ({ node: _n, ...p }: any) => <a {...p} target="_blank" rel="noreferrer noopener" />,
+  pre: ({ node, ...p }: any) => <div className="codewrap"><pre {...p} /><CopyButton text={textOf(node).replace(/\n$/, '')} name="Copy code" /></div> };
 
 /**
  * Cut the text at blank lines outside code fences, so a streaming reply re-renders only its last block: every finished block is the same string as

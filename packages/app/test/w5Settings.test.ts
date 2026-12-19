@@ -23,7 +23,7 @@ describe('ModStore (the Marketplace list)', () => {
     { id: 'beep', kind: 'block', label: 'Beep', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'A block.', requires: [], icon: '\u{1F514}' },
     { id: 'plain', kind: 'check', label: 'Plain', enabled: true, bundled: true, source: 'bundled', problems: [], description: 'A check.', requires: [] },
   ];
-  const kinds = [{ id: 'provider', label: 'Providers', glyph: 'M1 1h2' }, { id: 'block', label: 'Blocks', glyph: 'M2 2h3' }, { id: 'check' as string, label: 'Checks' }];
+  const kinds = [{ id: 'provider', label: 'Providers', glyph: 'M1 1h2', group: 'models' }, { id: 'block', label: 'Blocks', glyph: 'M2 2h3', group: 'playbooks' }, { id: 'check' as string, label: 'Checks', group: 'playbooks' }];
   const mods = (over: Partial<ModsData> = {}): ModsData => ({ rows, kinds, secretsPath: '', chooser: [card('a')], served: {}, defaultProvider: 'one', loaded: true, reload: async () => undefined, ...over });
   const store = (m: ModsData, p: Partial<ComponentProps<typeof ModStore>> = {}) => html(createElement(ModStore, { mods: m, ...p }));
 
@@ -81,7 +81,7 @@ describe('ModStore (the Marketplace list)', () => {
   });
   it('the Marketplace dialog carries its title and words', () => {
     const out = html(createElement(Marketplace, { open: true, onClose: () => undefined }));
-    expect(out).toMatch(/<dialog[^>]*aria-label="Marketplace"/);
+    expect(out).toMatch(/<dialog[^>]*aria-label="Mods"/);
     expect(html(createElement(Marketplace, { open: true, title: 'Welcome to Reins', onClose: () => undefined }))).toMatch(/aria-label="Welcome to Reins"/);
     expect(html(createElement(Marketplace, { open: false, onClose: () => undefined }))).not.toContain('<section');
   });

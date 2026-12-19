@@ -130,7 +130,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await tool.getByRole('textbox').fill('no way');
     await tool.getByRole('button', { name: 'Deny' }).click();
     await page.getByText('you said no: no way').waitFor();
-    const edit = page.locator('details.tool', { has: page.locator('summary b', { hasText: /^Edit$/ }) });
+    const edit = page.locator('details.tool', { has: page.locator('summary[title="Edit"]') });
     const fold = page.locator('details.toolrun', { has: edit }); // two tools in a row are one fold
     if (await fold.count()) await fold.locator('> summary').click();
     await edit.locator('summary').click();
@@ -150,7 +150,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await idle();
 
     // 6. a steer card typed while busy is delivered mid-turn
-    const reads = page.locator('details.tool summary b', { hasText: /^Read$/ });
+    const reads = page.locator('details.tool summary[title="Read"]');
     const readsBefore = await reads.count();
     await sendText('read three files');
     await expect.poll(() => reads.count(), { timeout: W }).toBeGreaterThan(readsBefore);
@@ -221,7 +221,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     expect(await textTab.getAttribute('aria-selected')).toBe('true');
 
     // 8c.0. the tabs are Chat and Playbook, with Visual and Code inside; unsaved text survives Code <-> Visual
-    expect(await page.getByRole('tab').allInnerTexts()).toEqual(['Chat', 'Playbook', 'Visual', 'Code']);
+    expect(await page.locator('[role="tab"]:not([aria-label="Open chats"] *)').allInnerTexts()).toEqual(['Chat', 'Playbook', 'Visual', 'Code']);
     const row = (id: string) => page.locator(`.blk[data-id="${id}"]`);
     const start = page.locator('.cv-start');
     // the first point on a 24 px grid where the pointer is over the bare surface: not a node, a wire, the toolbar or a menu
@@ -437,7 +437,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await pickNode('subagent-1');
     await panel.locator('h3', { hasText: 'subagent-1' }).waitFor();
     const subPick = panel.getByRole('combobox', { name: 'Model', exact: true });
-    expect((await optionTexts(subPick))[0]).toBe('Sonnet 5.5 (session)');
+    expect((await optionTexts(subPick))[0]).toBe('Sonnet 5.5 (this chat)');
     await chooseOption(subPick, 'claude-haiku-5-5');
     const subTitle = panel.getByRole('textbox', { name: 'Title' });
     await subTitle.fill('research');
@@ -451,7 +451,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await expect.poll(() => row('subagent-1').innerText(), { timeout: W }).toContain('research');
     // reasoning: the panel's Reasoning select starts on the session's level, and a level lands as a `reasoning:` line
     const levelPick = panel.getByRole('combobox', { name: 'Reasoning', exact: true });
-    expect((await optionTexts(levelPick))[0]).toBe('Medium (session)');
+    expect((await optionTexts(levelPick))[0]).toBe('Medium (this chat)');
     await chooseOption(levelPick, 'high');
     await textTab.click();
     await expect.poll(() => editor.inputValue(), { timeout: W }).toContain('reasoning: high');
@@ -562,7 +562,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await page.keyboard.press('ControlOrMeta+S');
     await page.getByRole('button', { name: 'Save', exact: true }).and(page.locator(':disabled')).waitFor();
 
-    await page.getByRole('tab', { name: 'Chat' }).click();
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
 
     // 9. a reload brings the same session and its history back
     const before = page.url();

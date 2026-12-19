@@ -30,7 +30,7 @@ const REGISTRY: Command[] = [
   { name: 'run', line: 'Run a playbook file', category: 'Chat', arg: 'path', argRequired: true, playbook: true },
   { name: 'model', line: 'Switch', category: 'Chat', arg: 'model', argRequired: true },
   { name: 'new', line: 'New chat', category: 'App', open: 'new-chat' },
-  { name: 'mods', line: 'Marketplace', category: 'App', open: 'marketplace' },
+  { name: 'mods', line: 'Open Mods', category: 'App', open: 'marketplace' },
   { name: 'help', line: 'Help', category: 'App', open: 'help' },
 ];
 

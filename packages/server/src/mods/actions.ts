@@ -14,6 +14,7 @@ import { classify, WORDS } from '../loop/retry.js';
 import { findSkills, SKILL_NAME, type Skill, type SkillSource } from '../skills.js';
 import { modelIdsFrom } from '../loop/wire-util.js';
 import { cleanIds } from '../live-models.js';
+import { rolesOf } from '../roles.js';
 import { cap, kindOf, kindsInOrder, runsOf, show } from './kinds.js';
 import { canonMain, caseAlias, hashFiles, ICON_FILE, isModId, parseManifest, readFolder, REQUIRED_TAIL, validateMod } from './loader.js';
 import type { LoadedMod, LoginSpec, Mods, Protocol, ProviderManifest, SendWithKey } from './types.js';
@@ -586,7 +587,8 @@ export function listMods(env: ModEnv, cwd?: string | null): Reply {
     status: 200,
     body: {
       mods: [...env.mods.mods.map((m) => summary(env, m)), ...skills.mods], firstRun, chooser: [...chooser(env), ...skills.chooser, ...mcpRows(env)], problems: env.mods.problems, secretsPath: secretsFile(env.home),
-      kinds: [...kindsInOrder().map((k) => ({ id: k.id, label: k.label, ...(k.glyph ? { glyph: k.glyph } : {}) })), { id: 'skill', label: 'Skills', glyph: SKILL_GLYPH }],
+      roles: rolesOf(env.mods.registry).map(({ id, label, for: f }) => ({ id, label, for: f })),
+      kinds: [...kindsInOrder().map((k) => ({ id: k.id, label: k.label, group: k.group, ...(k.glyph ? { glyph: k.glyph } : {}) })), { id: 'skill', label: 'Skills', group: 'skills', glyph: SKILL_GLYPH }],
     },
   };
 }

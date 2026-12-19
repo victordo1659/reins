@@ -3,7 +3,7 @@
     "reason": "the answer word 'approve' to a gate question, and the permission decision values of the CLI hooks. Not the approve condition.",
     "files": {
       "packages/app/src/ParallelGroup.tsx": [
-        "{g.run.approve === 'fence' && <p className=\"approve\">auto-approve: fence</p>}"
+        "{g.run.approve === 'fence' && <p className=\"approve\">Approves edits inside the folder</p>}"
       ],
       "packages/app/src/parallel.ts": [
         "id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: Array<{ name: string; sessionId: string }>;"
@@ -167,6 +167,9 @@
   "done": {
     "reason": "a status word: run, step or receipt state 'done', a `done?:` flag, an API stop reason. Not the done condition. Also the parallel task state 'done' in the rail.",
     "files": {
+      "packages/app/src/ContextMenu.tsx": [
+        "export function archiveWithUndo(id: string, done?: () => void) {"
+      ],
       "packages/app/src/AgentBoard.tsx": [
         "const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };",
         "{runs.length > 0 && <section className=\"group\"><header><span>Parallel runs</span></header>{runs.map((r) => { const own = top.filter((t) => t.runGroup === r.id); return item({ group: r.id }, `${r.title} · ${own.filter((t) => t.word === 'done').length} of ${own.length} done`); })}</section>}"
@@ -518,7 +521,7 @@
       "packages/app/src/state.ts": [
         "explicitTitle?: string; firstMessage?: string; engine?: string; model?: string; effort?: string;",
         "...(v.engine ? { engine: v.engine } : {}), ...(v.model ? { model: v.model } : {}), ...(v.effort ? { effort: v.effort } : {}), ...providerFacts(v) };",
-        "export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string;"
+        "export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string; archived?: boolean;"
       ],
       "packages/app/src/StatusBar.tsx": [
         "{right.filter((i) => i.key !== 'model').map((i) => item(i))}",
@@ -855,7 +858,7 @@
         "{busy && text.trim() && <button className=\"cchip\" disabled={sending} onClick={() => void card('now')}>Now</button>}"
       ],
       "packages/app/src/feed.ts": [
-        "export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState> }",
+        "export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState>; pending?: boolean }",
         "if ((x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto') {"
       ],
       "packages/app/src/panelEdit.ts": [
@@ -1192,20 +1195,18 @@
   "run": {
     "reason": "the word run: the feed piece type 'run', a `run:` thunk or tool field, the run command. Not the run block. Also a variable holding a parallel run record.",
     "files": {
-      "packages/app/src/App.tsx": [
-        "const cmds: Cmd[] = [{ id: 'new', group: 'Actions', label: 'New chat', hint: 'Ctrl O', run: () => void newSession() }];",
-        "for (const s of Object.values(st.sessions)) cmds.push({ id: `s:${s.id}`, group: 'Chats', label: sessionTitle(s), hint: s.cwd.split(/[\\\\/]/).filter(Boolean).pop(), run: () => select(s.id) });",
-        "if (sess?.status === 'idle') for (const w of list) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => { post(`/api/sessions/${sess.id}/run`, { path: w.path }).catch((e) => flash(e.message)); } });",
-        "if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }",
-        "cmds.push({ id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: flip });",
-        "for (const [s, label] of [['sessions', 'Chats'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (settings || side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => goSide(s) });"
-      ],
       "packages/app/src/Chat.tsx": [
         "const strand = f.pieces.find((p) => p.type === 'run' && p.newest);",
         "const k = step === undefined || strand?.type !== 'run' ? undefined : strand.items.flatMap((i) => ('knot' in i ? [i.knot] : [])).filter((x) => x.step === step).at(-1);"
       ],
       "packages/app/src/commandBar.ts": [
-        "export interface Cmd { id: string; group: string; label: string; hint?: string; run: () => void }"
+        "export interface Cmd { id: string; group: string; label: string; hint?: string; run: () => void }",
+        "for (const s of c.sessions) cmds.push({ id: `s:${s.id}`, group: 'Chats', label: sessionTitle(s), hint: s.cwd.split(/[\\\\/]/).filter(Boolean).pop(), run: () => c.open(s.id) });",
+        "if (c.sess?.status === 'idle') for (const w of c.playbooks) cmds.push({ id: `p:${w.path}`, group: 'Playbooks', label: `Run ${w.name}`, run: () => c.runPlaybook(w.path) });",
+        "if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }",
+        "cmds.push({ id: 'theme', group: 'Actions', label: c.theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: c.flip });",
+        "for (const [s, label] of [['sessions', 'Chats'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (c.settings || c.side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => c.goSide(s) });",
+        "const add = (id: string, group: string, label: string, hint: string | undefined, go: () => void) => cmds.push({ id, group, label, hint, run: go });"
       ],
       "packages/app/src/feed.ts": [
         "| { type: 'run'; runId: string; workflow: string; newest: boolean; state: KnotState | 'live';",
@@ -1241,7 +1242,7 @@
         "sess: Sess; models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string }; run: RunView; act: Actions; restore?: EditorState; onState: (patch: Partial<EditorState>) => void; onDirty: (dirty: boolean) => void;"
       ],
       "packages/app/src/TitleBar.tsx": [
-        "sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void; onClose: () => void;"
+        "sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void;"
       ],
       "packages/server/src/approve-fence.ts": [
         "{ words: ['node', 'node_modules/vitest/vitest.mjs', 'run'], paths: true, min: 1, flags: [] },",
@@ -1307,8 +1308,9 @@
       ],
       "packages/app/src/SchedulePage.tsx": [
         "export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);",
-        "function JobRow({ j, onOpen, onAct, onEdit, onRemove }: { j: CronJob; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {",
-        "<button type=\"button\" onClick={() => onAct('run')}>Run now</button>"
+        "<button type=\"button\" onClick={() => onAct('run')}>Run now</button>",
+        "{ label: 'Run now', go: () => void run(act(j.id, 'run')) },",
+        "function JobRow({ j, onOpen, onAct, onEdit, onRemove, onMenu }: { j: CronJob; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {"
       ],
       "packages/server/src/cli/cron.ts": [
         "const ACTS = ['pause', 'resume', 'remove', 'run'];"
@@ -1358,6 +1360,9 @@
       "packages/server/src/mods/discord/tools.ts": [
         "function target(run: TargetAction, channelOnly = false): Action {",
         "function register(name: string, description: string, properties: Input, required: string[], run: Action, readOnly = false) {"
+      ],
+      "packages/app/src/appEvents.ts": [
+        "export interface Say { text: string; calm?: boolean; action?: { label: string; run: () => void } }"
       ]
     }
   },
@@ -1434,7 +1439,7 @@
       "packages/app/src/Composer.tsx": [
         "const card = (kind: 'now' | 'stop') => {",
         "const body = kind === 'stop' ? '' : text.trim();",
-        "{busy && !runLine && <button className=\"cchip stop\" disabled={sending} onClick={() => void card('stop')}><Icon name=\"stop\" />Stop</button>}"
+        "{busy && !runLine && <button className=\"cchip stop\" title=\"Stop (Esc)\" disabled={sending} onClick={() => void card('stop')}><Icon name=\"stop\" />Stop</button>}"
       ],
       "packages/app/src/icons.tsx": [
         "stop: <rect x=\"7\" y=\"7\" width=\"10\" height=\"10\" rx=\"2\" />,"
@@ -1447,7 +1452,7 @@
       ],
       "packages/app/src/RunLine.tsx": [
         "export const stopSession = (sess: Sess, fail: (message: string) => void): Promise<void> => sendCard(sess.id, 'stop').then(() => undefined, (e: Error) => fail(e.message));",
-        "{showStop(run, sess) && <button className=\"rlbtn stop\" disabled={sending} onClick={stop}><Icon name=\"stop\" />Stop</button>}"
+        "{showStop(run, sess) && <button className=\"rlbtn stop\" title=\"Stop (Esc)\" disabled={sending} onClick={stop}><Icon name=\"stop\" />Stop</button>}"
       ],
       "packages/core/src/cards/index.ts": [
         "delivery?: 'now' | 'stop';"
@@ -1622,6 +1627,13 @@
       ],
       "packages/server/src/learn-words.ts": [
         ": c.signal === 'stop' ? `you stopped it and said \"${c.quote ?? ''}\"`"
+      ],
+      "packages/app/src/commandBar.ts": [
+        "stop: () => void; rename: () => void; archive: () => void; exportChat: () => void; compress: () => void;",
+        "if (cur && (cur.status === 'running' || cur.status === 'waiting')) add('stop', 'Actions', 'Stop', 'Esc', c.stop);"
+      ],
+      "packages/app/src/App.tsx": [
+        "stop: () => { if (sess) void stopSession(sess, say); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archiveWithUndo(sess.id); },"
       ]
     }
   },

@@ -146,7 +146,7 @@ export function ImportPanel({ onDone, onCancel, shown, initial }: { onDone: (sai
       {plan.tracksLine && <p className="pconfirm">{showText(plan.tracksLine)}</p>}
       {pending && (
         <div className="pconfirm" role="dialog" aria-label="Replace the built-in provider">
-          <p>This mod replaces the built-in {summary?.id}. Your sessions on it will use this mod instead.</p>
+          <p>This mod replaces the built-in {summary?.id}. Your chats on it will use this mod instead.</p>
           <button className="danger" onClick={() => void apply(pending.trust, true)}>Replace the built-in {summary?.id}</button>
           <button onClick={() => setPending(undefined)}>Keep the built-in</button>
         </div>

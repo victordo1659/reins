@@ -12,7 +12,8 @@ import { fill } from './template.js';
 
 export interface Actions { answer(questionId: string, answer: string): Promise<void>; resume(runId: string): void; saveRun?(runId: string): void; openDraft?(draftId: string): void; openPlaybook?(file: string): void;
   choose?(point: string, to: 'kept' | 'revised'): void; restore?(point: string, to: 'before' | 'undo'): void; changesOf?(point: string): void;
-  saveChat?(upTo: number): void; checkNow?(point: string): void }
+  saveChat?(upTo: number): void; checkNow?(point: string): void;
+  retry?(seq: number): void; resend?(seq: number): void; edit?(text: string): void }
 export interface Ctx {
   sess: Sess; act: Actions; card?: Map<number, CardState>;
   thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number;
