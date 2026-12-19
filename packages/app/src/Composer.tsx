@@ -46,7 +46,15 @@ function Rows({ rows, cur, pick, busy, more, fold }: { rows: Row[]; cur?: number
 }
 
 /** Chips (model, reasoning, auto-approve) come in as `bar`. `runLine`: the run line shows, so it has the Stop and the words say the run. */
-export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal, onSend }: {
+/** The text of an Edit event when it is for chat `id`, else undefined. */
+export function editText(ev: Event, id: string): string | undefined {
+  const d = (ev as CustomEvent<{ id: string; text: string }>).detail;
+  return d.id === id ? d.text : undefined;
+}
+
+export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal, onSend, focused = true }: {
+  /** The focused pane's box takes the focus on mount and owns id="chat-input". */
+  focused?: boolean;
   /** Called just before a message is posted (not a template, a card or a command). */
   onSend?: () => void; id: string; cwd: string; busy: boolean; locked?: boolean; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
   /** The chat's goal (the newest `goal` row): a chip "Goal: <text>" with a clear button. */
@@ -81,7 +89,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     return reading.current;
   };
 
-  useEffect(() => { box.current?.focus(); }, [id]);
+  useEffect(() => { if (focused) box.current?.focus(); }, [id]);
   // a drop that misses the composer would open the file in the tab
   useEffect(() => {
     const stop = (e: Event) => e.preventDefault();
@@ -96,14 +104,15 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   // Edit on a sent message: its text replaces what is in the box
   useEffect(() => {
     const on = (ev: Event) => {
-      const t = (ev as CustomEvent<string>).detail;
+      const t = editText(ev, id);
+      if (t === undefined) return;
       setText(t);
       setCaret(t.length);
       requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(t.length, t.length); });
     };
     window.addEventListener(EDIT_MESSAGE, on);
     return () => window.removeEventListener(EDIT_MESSAGE, on);
-  }, []);
+  }, [id]);
   useEffect(() => { if (sendAfter && !uploading) { setSendAfter(false); void send(); } }, [sendAfter, uploading]);
   useEffect(() => {
     const t = takeRefill(text);
@@ -318,7 +327,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         </div>
       )}
       <textarea
-        ref={box} id="chat-input" aria-label="Message" rows={2} value={text} disabled={locked}
+        ref={box} id={focused ? 'chat-input' : undefined} aria-label="Message" rows={2} value={text} disabled={locked}
         placeholder={hint ?? (runLine ? 'Steer the run…' : busy ? 'Steer the agent…' : 'Message, or / for commands and skills')}
         {...(placeholder === undefined ? {} : { placeholder })}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(false); setHelp(false); }}

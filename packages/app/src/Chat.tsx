@@ -28,7 +28,12 @@ export function pickedWords(m: Provider['models'][number] | undefined, used?: nu
   return used === undefined ? `${tokens(m.window)} context` : `${tokens(used)} / ${tokens(m.window)} context`;
 }
 
-export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges }: {
+/** The Edit event: the text goes to the box of chat `id` only. */
+export const editEvent = (id: string, text: string) => new CustomEvent<{ id: string; text: string }>(EDIT_MESSAGE, { detail: { id, text } });
+
+export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, focused = true }: {
+  /** Only the focused pane's chat stops on Esc and takes the focus. */
+  focused?: boolean;
   slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; autoApprove?: boolean; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
@@ -137,7 +142,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     // Retry posts the newest message before the failed turn again; Resend posts the one it sits on. The same body Composer sends: text, media refs, tags.
     retry: (seq) => again(sess.rows.filter((r) => r.type === 'message' && r.seq < seq).at(-1)),
     resend: (seq) => again(sess.rows.find((r) => r.type === 'message' && r.seq === seq)),
-    edit: (text) => { window.dispatchEvent(new CustomEvent<string>(EDIT_MESSAGE, { detail: text })); },
+    edit: (text) => { window.dispatchEvent(editEvent(sess.id, text)); },
   };
   function again(row?: LogRow) {
     if (!row) return;
@@ -149,18 +154,18 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   // Esc stops a busy chat. Capture phase and a target check, because the other Escape handlers (rename box, pickers, popups) do not call preventDefault;
   // and React closes a popup in a microtask, so a check after the fact would miss it.
   useEffect(() => {
-    if (!busy || tab !== 'chat') return;
+    if (!busy || tab !== 'chat' || !focused) return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
       const t = e.target as Element | null;
       if (!(t === document.body || t?.id === 'chat-input' || t?.closest?.('.sx-feed'))) return;
       if (t !== document.body && t?.id !== 'chat-input' && t?.closest?.('input, textarea, select, [contenteditable]')) return;   // typing an answer in the log
-      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], dialog[open], .composer .dd-menu')) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], dialog[open], .composer .dd-menu, .pane-drag')) return;
       void stopSession(sess, onError);
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
-  }, [busy, tab, sess]);
+  }, [busy, tab, sess, focused]);
 
   // Blocks ↗ on a knot: the Blocks tab shows that step of that run (TextTab checks the run is still the newest and the file still matches)
   const toBlock = (runId: string, step: string) => {
@@ -244,7 +249,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
           {restoring && <div className="rp-dock"><RestorePreview key={`${restoring.point}:${restoring.to}`} sessionId={sess.id} point={restoring.point} to={restoring.to} onClose={() => setRestoring(undefined)} /></div>}
           {untouched && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
-          <Composer key={sess.id} id={sess.id} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0} {...(goalOf(sess) ? { goal: goalOf(sess)! } : {})}
+          <Composer key={sess.id} id={sess.id} focused={focused} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0} {...(goalOf(sess) ? { goal: goalOf(sess)! } : {})}
             {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
             onSend={() => setSent({ seq: sess.lastSeq, at: Date.now() })}
             {...(reviseOn ? { placeholder: 'What should change?' } : noMessage && !busy && !(run.live || run.open.length > 0) ? { placeholder: 'Describe the job, for example: the discount in cart.js is wrong, fix it so the tests pass.' } : {})}
