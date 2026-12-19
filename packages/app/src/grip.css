@@ -1,0 +1,14 @@
+/* A bar you drag or step with the arrow keys. Its hit area is wider than the line it draws. */
+.grip { position: absolute; z-index: 3; box-sizing: border-box; touch-action: none; user-select: none; background: transparent; }
+.grip.x { top: 0; width: var(--s2); margin-left: calc(var(--s1) * -1); cursor: col-resize; }
+.grip.y { left: 0; height: var(--s2); margin-top: calc(var(--s1) * -1); cursor: row-resize; }
+.grip:hover, .grip:active { background: var(--line2); }
+.grip:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.sgrip { bottom: var(--h-status); left: calc(var(--w-bar) + var(--w-side)); }
+.shell.lone > .sgrip, [data-side='hidden'] .sgrip { display: none; }
+
+.igrip { bottom: 0; right: var(--w-pb); margin-left: 0; margin-right: calc(var(--s1) * -1); }
+.canvaswrap > .igrip { display: none; }
+.canvaswrap > .bpanel ~ .igrip { display: block; }
+[data-inspector='hidden'] .canvaswrap > .igrip { display: none; }

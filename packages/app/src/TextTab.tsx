@@ -20,6 +20,7 @@ import type { Actions } from './rows.js';
 import { Dropdown } from './Dropdown.js';
 import { Inspector } from './Inspector.js';
 import { usePanel } from './panels.js';
+import { InspectorGrip } from './Grip.js';
 import { blocked, newErrors, newWarnings } from './safety.js';
 import { flatSteps } from './canvas.js';
 import { Canvas } from './CanvasView.js';
@@ -525,6 +526,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                   turn={prev.turn} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} sess={sess} onStop={() => { stopSession(sess, setMsg); }} onEdit={edit} onShowInChat={ran(sel.id) ? () => onChat(sel.id) : undefined} onDelete={() => del([stepKey(sel.id)], toWorkspace)} onEditInText={() => { pendingLine.current = sel.pos?.line ?? 1; onView('text'); }} />
                   : [...sels].some((k) => k.startsWith('l:')) ? <aside className="bpanel" aria-label="Loose block"><p className="hint">Not connected: this block is not part of the playbook and never runs. Ctrl+Z puts it back; Delete removes it.</p></aside>
                   : titleSel ? <Inspector w={prev.workflow} rev={prev} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} onEdit={edit} onNote={setMsg} modelPicker={modelPicker} onEditInText={() => { pendingLine.current = 1; onView('text'); }} /> : null}
+                <InspectorGrip />
                 <InspectorToggle />
               </div>
             )}
