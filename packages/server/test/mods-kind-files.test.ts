@@ -12,7 +12,7 @@ const dir = path.join(src, 'mod-kinds');
 const OWN: Record<string, string[]> = {
   provider: ['provider'],
   test: ['test'],
-  step: ['card', 'block'],
+  step: ['step'],
   skills: ['skills'],
   'mcp-server': ['mcp-server'],
   runner: ['runner'], memory: ['memory'], tool: ['tool'], scheduler: ['scheduler'], template: ['template'], command: ['command'], hook: ['hook'],
@@ -35,10 +35,10 @@ describe('one file per kind', () => {
     for (const file of ['registry', 'shared']) expect(fs.readFileSync(path.join(dir, `${file}.ts`), 'utf8')).not.toMatch(/registerKind\(\{/);
   });
 
-  it('the kinds registered now (T7 pins the final 18)', () => {
+  it('the final 18 kinds are registered', () => {
     expect(kindIds().slice().sort()).toEqual([
-      'block', 'card', 'channel', 'command', 'delivery', 'goal', 'hook', 'mcp-server',
-      'media', 'memory', 'provider', 'roles', 'runner', 'scheduler', 'search', 'skills', 'template', 'test', 'tool',
+      'channel', 'command', 'delivery', 'goal', 'hook', 'mcp-server',
+      'media', 'memory', 'provider', 'roles', 'runner', 'scheduler', 'search', 'skills', 'step', 'template', 'test', 'tool',
     ]);
   });
 });
