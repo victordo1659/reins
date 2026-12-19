@@ -49,7 +49,7 @@ describe('M3: the hosts feed RunOptions.kinds', () => {
     expect(find(mods, 'untrusted-beep').problems.length).toBeGreaterThan(0);
     expect(kindVersions(mods)).toEqual({ 'toy-beep': '1.0.0' });
     expect(kindVersions({ mods: [{ ...find(mods, 'toy-beep'), enabled: false }] })).toEqual({});
-    expect(kindVersions({ mods: [{ ...find(mods, 'toy-beep'), kind: 'provider' }] })).toEqual({});
+    expect(kindVersions({ mods: [{ ...find(mods, 'toy-beep'), manifest: { ...(find(mods, 'toy-beep').manifest as object), provides: undefined } }] })).toEqual({});   // picked by what it brings, not by kind name
   });
 
   it('runOptions passes kinds on, and leaves the key out when the host gave none', () => {
