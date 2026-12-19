@@ -46,7 +46,20 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .sidehead > .anchor > button .ico { width: 13px; height: 13px; }
 .titlebar { height: var(--h-title); flex: none; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 var(--s5); }
 .crumb { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; font-size: var(--fs-ui); line-height: var(--lh-ui); }
-.crumb .p { color: var(--t3); }
+.crumb .p { color: var(--t3); flex-shrink: 4; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.titlebar > button { white-space: nowrap; }
+.mi.rl-in { display: none; }
+/* a narrow pane: the folder goes first, then Run is only its icon, then Run moves into More */
+.pane { container-type: inline-size; }
+@container (max-width: 640px) {
+  .crumb .p, .crumb .ico { display: none; }
+  .rlbtn .rltx { display: none; }
+  .seg { margin-left: 0; }
+}
+@container (max-width: 440px) {
+  .rlbtn { display: none; }
+  .mi.rl-in { display: flex; }
+}
 .crumb .s { font-size: var(--fs-ui); line-height: var(--lh-ui); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .crumb .ico { width: 12px; height: 12px; color: var(--t3); }
 .seg { display: inline-flex; padding: 2px; border-radius: var(--r-ctl); background: var(--hover); margin-left: 10px; }

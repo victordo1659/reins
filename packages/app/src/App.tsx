@@ -269,6 +269,7 @@ export function App() {
           const r = p ? closeIn(l, p, id) : undefined;
           if (r) setLayout(() => r.layout);
           if (r?.show) showRef.current(r.show); else { setSelected(null); setDoor(true); }
+          if (r && order(r.layout).length < order(l).length) refocus(r.layout.panes[r.layout.focus]?.active); // its pane went with it
         }
       }).catch((e) => say((e as Error).message));
     };
@@ -332,11 +333,13 @@ export function App() {
     return !!a && (p === layoutRef.current.focus || select(a));
   };
   // A drop gave a new layout: the chat it focuses is shown, and a refused "Discard unsaved changes?" cancels the drop.
+  const refocus = (id: string | null | undefined) => { if (id) setTimeout(() => document.getElementById(`ctab-${id}`)?.focus(), 0); };
   const dropLayout = (n: Layout) => {
     const a = n.panes[n.focus]?.active;
     if (!a || !leave()) return;
     setLayout(() => n);
     show(a);
+    refocus(a); // the pressed tab was redrawn elsewhere: the keyboard follows it
   };
 
   // The address follows the side and the session. A new side is a new history entry (Back returns to the one before); the first write, a change of session and Settings alone only replace. Leaving Settings by a new entry first cleans set out of the entry it leaves, so Back never reopens it.
@@ -461,6 +464,7 @@ export function App() {
     const l = prune(before, live);
     if (l === before) return;
     setLayout(() => l);
+    if (order(l).length < order(before).length) refocus(l.panes[l.focus]?.active); // a pane went: the keyboard goes to a tab
     // the chat on show lost its tab because its pane went or the chat is gone: the focused pane's chat takes its place (or the front door, with none left).
     // An archived chat in a pane that stays remains on show without a tab, as one opened from the fold does.
     const was = view.current.selected;
@@ -482,12 +486,19 @@ export function App() {
     const p = paneOf(l, id);
     if (!p) return;
     const r = closeIn(l, p, id);
-    if (p !== l.focus || id !== selected) return setLayout(() => r.layout);
+    const went = order(r.layout).length < order(l).length;
+    if (p !== l.focus || id !== selected) {
+      setLayout(() => r.layout);
+      // the pane went: the keyboard goes to the focused pane's tab; a focus that moved takes its chat with it (the chat on show had no tab)
+      if (r.layout.focus !== l.focus && r.show) show(r.show);
+      if (went) refocus(r.layout.panes[r.layout.focus]?.active);
+      return;
+    }
     if (!leave()) return;
     setLayout(() => r.layout);
     if (r.show) {
       show(r.show);
-      if (order(r.layout).length < order(l).length) setTimeout(() => document.getElementById(`ctab-${r.show}`)?.focus(), 0); // the pane went: focus lands on its neighbour's tab
+      if (went) refocus(r.show); // the pane went: focus lands on its neighbour's tab
     } else { setSelected(null); setDoor(true); }
   };
   const closeRef = useRef(closeTab);
@@ -508,7 +519,6 @@ export function App() {
   };
   useShortcut('pane-next', nextPane);
   // The menu and the bar split or move a chat without dragging. The layout goes through dropLayout (focus, the shown chat, a refused leave); the chat's tab gets the keyboard focus after.
-  const refocus = (id: string) => setTimeout(() => document.getElementById(`ctab-${id}`)?.focus(), 0);
   const splitChat = (id: string, side: 'right' | 'bottom') => {
     const l = layoutRef.current;
     const p = paneOf(l, id);
@@ -518,14 +528,12 @@ export function App() {
     const n = splitAt(l, p, side, id);
     if (n === l) return;
     dropLayout(n);
-    refocus(id);
   };
   const moveChat = (id: string, n: number) => {
     const l = layoutRef.current;
     const to = order(l)[n - 1];
     if (!to) return;
     dropLayout(moveTo(l, id, to));
-    refocus(id);
   };
   const joinAll = () => { const l = layoutRef.current; if (order(l).length > 1) { dropLayout(joinPanes(l)); if (selected) refocus(selected); } };
   const othersOf = (p: string) => order(layoutRef.current).flatMap((q, i) => (q === p ? [] : [i + 1]));
@@ -645,7 +653,8 @@ export function App() {
             // Only the focused pane has the Playbook views, the Changes view and the editor state; the others show Chat.
             const pane = layout.panes[p]!;
             const on = p === layout.focus;
-            const cur = on ? sess : st.sessions[pane.active ?? ''];
+            // the chat the address names may sit in another pane for a frame (Back, a load): only its own pane draws it
+            const cur = on && (!selected || (paneOf(layout, selected) ?? p) === p) ? sess : st.sessions[pane.active ?? ''];
             return (
               <>
                 <ChatTabs name={order(layout).length > 1 ? `Open chats, pane ${n}` : 'Open chats'} list={pane.tabs} sessions={st.sessions} selected={on ? selected : pane.active}
