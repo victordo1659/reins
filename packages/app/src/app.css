@@ -19,7 +19,7 @@ h3 { font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: 500; color
 ul, ol { list-style: none; margin: 0; padding: 0; }
 
 .app { height: 100%; display: flex; flex-direction: column; background: var(--main); }
-.shell { height: 100%; display: grid; grid-template-columns: var(--w-bar) var(--w-side) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--h-status); background: var(--bg); }
+.shell { position: relative; height: 100%; display: grid; grid-template-columns: var(--w-bar) var(--w-side) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--h-status); background: var(--bg); }
 .num, .ago, .badge, .counts, .cost, .statusbar { font-variant-numeric: tabular-nums; }
 .ico { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .grow { flex: 1; }
@@ -121,7 +121,7 @@ ul.waiting { border-radius: var(--r-ctl); padding: 2px; }
 .parallelstart .preview dd.cmd { grid-column: 1 / -1; white-space: pre-wrap; }
 
 @media (max-width: 1360px) {
-  .shell { grid-template-columns: var(--w-bar) 200px minmax(0, 1fr); }
+  :root:not([data-side-w]) { --w-side: 200px; }
 }
 .shell.lone { grid-template-columns: var(--w-bar) minmax(0, 1fr); }
 [data-side='hidden'] .shell { grid-template-columns: var(--w-bar) minmax(0, 1fr); }

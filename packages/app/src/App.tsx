@@ -44,6 +44,7 @@ import './folder-wait.css';
 import { afterOf, dropSessions, finishReplay, initial, loadSessions, openQuestions, pageTitle, reduceAll, takeRefill, title as sessionTitle, type SessionView, type State } from './state.js';
 import { KeysDialog } from './KeysDialog.js';
 import { usePanel } from './panels.js';
+import { SideGrip } from './Grip.js';
 import { downloadChat } from './chat-export.js';
 import { stopSession } from './RunLine.js';
 import { compressBlock, compressBusy, hasReplied } from './usage.js';
@@ -508,6 +509,7 @@ export function App() {
         onSettings={() => openSettings()}
         onMarketplace={openMarketplace}
         onTheme={flip} />
+      <SideGrip />
       {lone ? null : settings ? <SettingsSide open={settings} onOpen={setSettings} onClose={() => setSettings(null)} /> : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>}
       /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a chat first.</p>}</aside> : (
