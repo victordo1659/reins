@@ -4,7 +4,7 @@ import type { Theme } from './theme.js';
 import { usePanel } from './panels.js';
 import { useShortcut } from './shortcuts.js';
 
-export type Side = 'sessions' | 'playbooks' | 'agents' | 'memory' | 'schedule';
+export type Side = 'sessions' | 'playbooks' | 'agents' | 'memory' | 'schedule' | 'running';
 
 const VIEWS: Array<{ side: Side; label: string; icon: IconName }> = [
   { side: 'sessions', label: 'Chats', icon: 'chat' },
@@ -12,6 +12,7 @@ const VIEWS: Array<{ side: Side; label: string; icon: IconName }> = [
   { side: 'agents', label: 'Agents', icon: 'agents' },
   { side: 'memory', label: 'Memory', icon: 'mem' },
   { side: 'schedule', label: 'Schedule', icon: 'clock' },
+  { side: 'running', label: 'Running', icon: 'cycle' },
 ];
 
 /** The activity bar: the views at the top, the theme and Settings at the bottom. `side` is undefined while Settings is showing. */

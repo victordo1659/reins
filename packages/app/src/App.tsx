@@ -15,6 +15,7 @@ import { StartPanel } from './StartPanel.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
 import { MemoryPage } from './MemoryPage.js';
 import { SchedulePage } from './SchedulePage.js';
+import { RunningPage } from './RunningPage.js';
 import { Settings, SettingsSide } from './settings/Settings.js';
 import { SECTIONS } from './settings/index.js';
 import { changesPick } from './JobChanges.js';
@@ -536,6 +537,8 @@ export function App() {
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'schedule' ? (
         <SchedulePage folders={[...new Set(openSessions.map((s) => s.cwd))]} providers={providers} onOpen={select} />
+      ) : side === 'running' ? (
+        <RunningPage onOpen={select} onAgents={(id) => { goSide('agents'); setAgentFilter({ group: id }); }} known={new Set(Object.keys(st.sessions))} />
       ) : side === 'memory' ? (
         <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? (

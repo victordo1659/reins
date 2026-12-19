@@ -1,5 +1,6 @@
 import type { Media } from '@reins/core';
 import type { JobState } from '@reins/server/job-queue.js';
+import type { RunningBody } from './runningRows.js';
 import type { PointChoice, RestorePreview } from '@reins/server/safety-types.js';
 import type { Changes } from './changes.js';
 import type { ParallelView, RunSpec } from './parallel.js';
@@ -102,6 +103,10 @@ export const forgetRun = (id: string) => post(`/api/parallel/${encodeURIComponen
 export const backgroundItems =(session?: string) => get<{ items: BgView[] }>(`/api/background${session ? `?session=${encodeURIComponent(session)}` : ''}`).then((r) => r.items.filter((i) => i.state === 'running'));
 export const backgroundHolds = () => get<{ holds: Array<{ name: string; sessionId: string; words: string }> }>('/api/background/count').then((r) => r.holds);
 export const stopBackground = (id: string) => post(`/api/background/${id}/stop`);
+/** The Running page's one body, the tail of a background job's log, and a hold's stop (Take back control). */
+export const runningState = () => get<RunningBody>('/api/running');
+export const backgroundLog = (id: string) => get<{ text: string; cut?: true }>(`/api/background/${id}/log`);
+export const takeBack = (name: string) => post(`/api/holds/${name}/stop`);
 export const choosePoint = (id: string, point: string, to: 'kept' | 'revised') => post(`/api/sessions/${id}/choose`, { point, to });
 export const previewRestore = (id: string, point: string, to: 'before' | 'undo') => get<RestorePreview>(`/api/sessions/${id}/restore?point=${encodeURIComponent(point)}&to=${to}`);
 /** One file of a preview, as it changed since the target (Restore reverses it). */

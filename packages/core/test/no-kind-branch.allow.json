@@ -983,6 +983,10 @@
       ],
       "packages/server/src/running.ts": [
         "export function rollUp(i: RunningInput, now: number) {"
+      ],
+      "packages/app/src/runningRows.ts": [
+        "return { now: rows.sort(newest), finished: finished.sort(newest) };",
+        "export function runningRows(b: RunningBody): { now: Row[]; finished: Row[] } {"
       ]
     }
   },
@@ -990,8 +994,8 @@
     "reason": "RunPhase and the ended-phase of the app's run state (live / ended). Not the phase block.",
     "files": {
       "packages/server/src/running.ts": [
-        "parallel: Array\u003c{ id: string; title: string; phase?: string; tasks: Array\u003c{ name: string; sessionId: string }\u003e }\u003e;",
-        "parallel: i.parallel.map((r) =\u003e ({ id: r.id, title: r.title, ...(r.phase ? { phase: r.phase } : {}), tasks: r.tasks.map((t) =\u003e ({ name: t.name, sessionId: t.sessionId })) })),"
+        "parallel: Array<{ id: string; title: string; phase?: string; tasks: Array<{ name: string; sessionId: string }> }>;",
+        "parallel: i.parallel.map((r) => ({ id: r.id, title: r.title, ...(r.phase ? { phase: r.phase } : {}), tasks: r.tasks.map((t) => ({ name: t.name, sessionId: t.sessionId })) })),"
       ],
       "packages/app/src/api.ts": [
         "export const mergeRun = (id: string) => post<{ phase: 'merging' }>(`/api/parallel/${id}/merge`, {});"
@@ -1137,6 +1141,11 @@
       ],
       "packages/server/src/server.ts": [
         "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; autoApprove?: unknown };"
+      ],
+      "packages/app/src/runningRows.ts": [
+        "export type Kind = 'chat' | 'playbook' | 'scheduled' | 'parallel' | 'queued' | 'background' | 'finished' | 'hold';",
+        "chat: ['open', 'stop'], playbook: ['open', 'stop'], scheduled: ['open', 'stop'], parallel: ['agents', 'stopAll'],",
+        "const kind: Kind = c.job ? 'scheduled' : c.playbook ? 'playbook' : 'chat';"
       ]
     }
   },
@@ -1214,7 +1223,7 @@
     "reason": "the word run: the feed piece type 'run', a `run:` thunk or tool field, the run command. Not the run block. Also a variable holding a parallel run record.",
     "files": {
       "packages/server/src/running.ts": [
-        "...(run ? { task: { run: run.id, name: run.tasks.find((t) =\u003e t.sessionId === c.id)!.name } } : {}),"
+        "...(run ? { task: { run: run.id, name: run.tasks.find((t) => t.sessionId === c.id)!.name } } : {}),"
       ],
       "packages/app/src/Chat.tsx": [
         "const strand = f.pieces.find((p) => p.type === 'run' && p.newest);",
@@ -1658,6 +1667,16 @@
       ],
       "packages/app/src/App.tsx": [
         "stop: () => { if (sess) void stopSession(sess, say); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archiveWithUndo(sess.id); },"
+      ],
+      "packages/app/src/runningRows.ts": [
+        "export type Act = 'open' | 'stop' | 'agents' | 'stopAll' | 'log' | 'takeBack';",
+        "export const LABEL: Record<Act, string> = { open: 'Open as tab', stop: 'Stop', agents: 'Open in Agents', stopAll: 'Stop all…', log: 'Open log', takeBack: 'Take back control' };",
+        "chat: ['open', 'stop'], playbook: ['open', 'stop'], scheduled: ['open', 'stop'], parallel: ['agents', 'stopAll'],",
+        "background: ['log', 'open', 'stop'], finished: ['log', 'open'], hold: ['takeBack', 'open'], queued: [],"
+      ],
+      "packages/app/src/RunningPage.tsx": [
+        "stop: () => act(r.kind === 'background' ? stopBackground(r.id!) : sendCard(r.chat!, 'stop')),",
+        ": { label: LABEL[a], ...(a === 'stop' ? { danger: true } : {}), go: go[a] };"
       ]
     }
   },
