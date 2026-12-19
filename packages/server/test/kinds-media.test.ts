@@ -87,14 +87,14 @@ describe('provider: nativeImage', () => {
   });
 });
 
-describe('skill-source: @mod/ paths', () => {
-  const skills = (path: unknown, source: 'bundled' | 'user', kind = 'skill-source') =>
+describe('skills: @mod/ paths', () => {
+  const skills = (path: unknown, source: 'bundled' | 'user', kind = 'skills') =>
     kindOf(kind)!.validate({ kind, order: 1, read: true, paths: [{ path }] }, { id: 'x', registry: new Registry(), source }).join(' ');
-  it('only a bundled skill-source may name a folder of its own mod', () => {
+  it('only a bundled skills mod may name a folder of its own mod', () => {
     expect(skills('@mod/skills', 'bundled')).toBe('');
     expect(skills('@mod/skills/media', 'bundled')).toBe('');
     expect(skills('@mod/skills', 'user')).toContain('`path` must be a folder in the project');
-    expect(skills('@mod/skills', 'bundled', 'mcp-source')).toContain('`path` must be');
+    expect(skills('@mod/skills', 'bundled', 'mcp-server')).toContain('`path` must be'); // a finder: no folder of its own
     expect(skills('@mod/../x', 'bundled')).toContain('`path` must be');
     expect(skills('@mod/a\\b', 'bundled')).toContain('`path` must be');
     expect(skills('@mod/', 'bundled')).toContain('`path` must be');

@@ -15,7 +15,7 @@ const DESC_MAX = 250;
 const DEPTH = 3; // ponytail: depth 3 below a source folder (Hermes nests groups); raise it if a real source nests deeper
 const FILES_MAX = 200; // ponytail: the first 200 files then a count; a tree view if a skill ever holds more
 
-/** One `skill-source` mod, as its `mod.json` says: `read` true means the agent reads it; a relative path is in the project, any other is the login path form. */
+/** One `skills` mod with `paths`, as its `mod.json` says: `read` true means the agent reads it; a relative path is in the project, any other is the login path form. */
 export interface SkillSource {
   id: string;
   label?: string;

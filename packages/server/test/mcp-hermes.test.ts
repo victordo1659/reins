@@ -49,7 +49,7 @@ describe('found servers from a YAML file under a named key', () => {
     const mods = await startMods({ dir, env: {} });
     try {
       const m = mods.mods.find((x) => x.id === 'mcp-hermes');
-      expect(m).toMatchObject({ kind: 'mcp-source', problems: [] });
+      expect(m).toMatchObject({ kind: 'mcp-server', problems: [] });
     } finally { mods.dispose(); }
   });
 });

@@ -1,10 +1,10 @@
 {
   "reins": 1,
   "id": "guidance-work",
-  "kind": "guidance",
+  "kind": "skills",
   "version": "1.0.0",
   "label": "How the agent works",
   "description": "The work rules for every chat: edit with the edit tools, keep going, stay in the project",
   "order": 10,
-  "part": "work"
+  "guidance": { "part": "work" }
 }

@@ -24,7 +24,7 @@ describe('skills-media', () => {
   it('loads clean and lists ffmpeg and subtitles from itself', async () => {
     const { mods, dispose, home, cwd, sources } = await setup();
     try {
-      expect(mods.find((m) => m.id === 'skills-media')).toMatchObject({ kind: 'skill-source', problems: [] });
+      expect(mods.find((m) => m.id === 'skills-media')).toMatchObject({ kind: 'skills', problems: [] });
       const own = findSkills({ home, cwd, sources }).filter((s) => s.source === 'skills-media');
       expect(own.map((s) => s.name).sort()).toEqual(['ffmpeg', 'subtitles']);
       for (const s of own) {

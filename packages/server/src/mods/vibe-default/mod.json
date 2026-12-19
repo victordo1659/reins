@@ -1,4 +1,4 @@
-{ "reins": 1, "id": "vibe-default", "kind": "vibe", "version": "1.0.0", "label": "Working words", "pack": "default", "order": 100,
+{ "reins": 1, "id": "vibe-default", "kind": "skills", "version": "1.0.0", "label": "Working words", "pack": "default", "order": 100,
   "description": "The words on the working line while Reins is busy",
   "everyMs": 4000,
   "phrases": {

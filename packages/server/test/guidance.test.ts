@@ -1,4 +1,4 @@
-// W13 T1: the `guidance` mod kind, `guidanceOf`, the shipped guidance mod, and the add-feature template.
+// W13 T1: the `guidance` part of a skills mod, `guidanceOf`, the shipped guidance mod, and the add-feature template.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,9 +11,11 @@ import { guidanceOf, listTemplates, templateText } from '../src/templates.js';
 import { tempHome } from './mods-harness.js';
 
 const PROTOCOL = 'anthropic-messages';
-const gd = (id: string, over: Record<string, unknown> = {}) => ({
-  reins: 1, id, kind: 'guidance', version: '1.0.0', label: id, description: `The ${id} mod`, order: 20, protocol: PROTOCOL, ...over,
-});
+// The part and protocol go in guidance; every other key stays at the top.
+const gd = (id: string, over: Record<string, unknown> = {}) => {
+  const { protocol, part, ...top } = { protocol: PROTOCOL, ...over } as { protocol?: unknown; part?: unknown } & Record<string, unknown>;
+  return { reins: 1, id, kind: 'skills', version: '1.0.0', label: id, description: `The ${id} mod`, order: 20, guidance: { ...(protocol !== undefined ? { protocol } : {}), ...(part !== undefined ? { part } : {}) }, ...top };
+};
 const homes: Array<ReturnType<typeof tempHome>> = [];
 const opened: Mods[] = [];
 afterAll(() => { for (const m of opened) m.dispose(); for (const h of homes) h.cleanup(); });
@@ -29,12 +31,12 @@ async function open(user: Record<string, [unknown, Record<string, string>?]> = {
   return m;
 }
 const check = (raw: Record<string, unknown>) => {
-  const k = kindOf('guidance');
-  expect(k, 'kind guidance').toBeDefined();
+  const k = kindOf('skills');
+  expect(k, 'kind skills').toBeDefined();
   return k ? k.validate(raw, { id: String(raw.id), registry: undefined as never, source: 'user' }) : ['no such kind'];
 };
 
-describe('the guidance mod kind', () => {
+describe('the guidance part of a skills mod', () => {
   it('accepts a good manifest and refuses code, a bad order and a bad protocol', () => {
     expect(check(gd('mine'))).toEqual([]);
     expect(check(gd('mine', { main: 'x.js' }))).toHaveLength(1);
@@ -114,7 +116,7 @@ describe('the shipped work rules', () => {
 
   it('load as part work for every protocol, hold the ten rules and name no provider', async () => {
     const m = await open();
-    expect(m.mods.find((x) => x.id === 'guidance-work')).toMatchObject({ kind: 'guidance', source: 'bundled', problems: [] });
+    expect(m.mods.find((x) => x.id === 'guidance-work')).toMatchObject({ kind: 'skills', source: 'bundled', problems: [] });
     expect(m.problems).toEqual([]);
     for (const proto of [PROTOCOL, 'openai-chat']) expect(guidanceOf(m, proto, 'work'), proto).toBeDefined();
     const text = guidanceOf(m, 'anthropic-messages', 'work') ?? '';
@@ -139,7 +141,7 @@ describe('the shipped work rules', () => {
 
   it('the guidance mod names no protocol, so loop chats get it too', async () => {
     const man = JSON.parse(fs.readFileSync(path.join(dir, 'guidance-claude-code', 'mod.json'), 'utf8')) as Record<string, unknown>;
-    expect(man.protocol).toBeUndefined();
+    expect((man.guidance as Record<string, unknown>).protocol).toBeUndefined();
     const m = await open();
     expect(guidanceOf(m, 'anthropic-messages')).toContain('reins_find');
   });
@@ -148,7 +150,7 @@ describe('the shipped work rules', () => {
 describe('the shipped guidance mod', () => {
   it('loads and says the rules in plain words', async () => {
     const m = await open();
-    expect(m.mods.find((x) => x.id === 'guidance-claude-code')).toMatchObject({ kind: 'guidance', source: 'bundled', problems: [] });
+    expect(m.mods.find((x) => x.id === 'guidance-claude-code')).toMatchObject({ kind: 'skills', source: 'bundled', problems: [] });
     expect(m.problems).toEqual([]);
     const text = guidanceOf(m, PROTOCOL) ?? '';
     expect(text).not.toBe('');

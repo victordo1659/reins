@@ -21,10 +21,10 @@ const STEPS = [{ id: 'work', kind: 'phase', title: 'work' }];
 const BUNDLED = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../src/mods/vibe-default/mod.json', import.meta.url)), 'utf8')) as { phrases: Record<string, string[]> };
 
 describe('the served phrase pack (W33 V2)', () => {
-  const mod = (id: string, source: 'bundled' | 'user', phrases: unknown) => ({ id, kind: 'vibe', source, enabled: true, manifest: { phrases } }) as never;
+  const mod = (id: string, source: 'bundled' | 'user', phrases: unknown) => ({ id, kind: 'skills', source, enabled: true, manifest: { phrases } }) as never;
   const serve = (mods: unknown[], pack = '') => {
     const registry = new Registry();
-    for (const m of mods as Array<{ id: string }>) registry.register('vibe', m.id, m);
+    for (const m of mods as Array<{ id: string }>) registry.register('skills', m.id, m);
     return servedKinds({ registry, mods: mods as never } as never, pack);
   };
   const good = { running: ['Cranking'] };
