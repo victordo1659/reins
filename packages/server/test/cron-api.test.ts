@@ -25,7 +25,7 @@ function setup(settings: Record<string, unknown> = {}, extra: CronChecks = {}) {
     ...extra,
   };
   const book = { read: () => readJobs(dir).jobs, write: (j: Job[]) => writeJobs(dir, j) };
-  const api: CronHandler = cronApi(host, book, async (id) => { ran.push(id); return id === 'busy' ? 'The last run is still going.' : undefined; });
+  const api: CronHandler = cronApi(host, book, async (id) => { ran.push(id); return id === 'busy' ? { error: 'The last run is still going.' } : { sessionId: 'chat-1' }; });
   const call = async (method: string, sub: string, body: Record<string, unknown> = {}, by?: 'agent') => (await api({ method, sub, body, ...(by ? { by } : {}) })) as { status: number; body: any };
   return { dir, cwd, call, ran, book };
 }
@@ -45,7 +45,9 @@ describe('cron api', () => {
     expect(up.body.job).toMatchObject({ id, name: 'renamed', prompt: 'hello', nextAt: T0 + 60 * 60_000 });
     expect((await t.call('POST', `${id}/pause`)).body.job.paused).toBe(true);
     expect((await t.call('POST', `${id}/resume`)).body.job.paused).toBe(false);
-    expect((await t.call('POST', `${id}/run`)).status).toBe(200);
+    const ran = await t.call('POST', `${id}/run`);
+    expect(ran.status).toBe(200);
+    expect(ran.body).toEqual({ ok: true, sessionId: 'chat-1' });
     expect(t.ran).toEqual([id]);
     expect((await t.call('DELETE', id)).status).toBe(200);
     expect((await t.call('GET', '')).body.jobs).toEqual([]);
@@ -67,6 +69,20 @@ describe('cron api', () => {
     const tried = await t.call('PUT', mine.id, { capUsd: null }, 'agent');
     expect(tried.status).toBe(400);
     expect(readJobs(t.dir).jobs.find((j) => j.id === mine.id)!.capUsd).toBe(1);
+  });
+
+  it('a job\'s own autoApprove: the agent cannot change it, a user null clears it', async () => {
+    const t = setup();
+    const id = (await t.call('POST', '', good(t.cwd, { autoApprove: true }))).body.job.id as string;
+    expect(readJobs(t.dir).jobs[0]!.autoApprove).toBe(true);
+    const tried = await t.call('PUT', id, { autoApprove: false }, 'agent');
+    expect(tried.status).toBe(400);
+    expect(readJobs(t.dir).jobs[0]!.autoApprove).toBe(true);
+    expect((await t.call('PUT', id, { name: 'again' })).body.job.autoApprove).toBe(true);
+    const cleared = await t.call('PUT', id, { autoApprove: null });
+    expect(cleared.status).toBe(200);
+    expect(readJobs(t.dir).jobs[0]).not.toHaveProperty('autoApprove');
+    expect((await t.call('POST', '', good(t.cwd, { autoApprove: true }), 'agent')).status).toBe(400);
   });
 
   it('GET has the two lines the page needs, off by default', async () => {
@@ -104,6 +120,19 @@ describe('cron api', () => {
     expect(r.body.job).toMatchObject({ by: 'user', model: 'x' });
     const u = await t.call('PUT', r.body.job.id, { by: 'agent' });
     expect(u.body.job.by).toBe('user');
+  });
+
+  it('an agent job a person set to approve everything: the agent can no longer change, run or resume it', async () => {
+    const t = setup();
+    const id = (await t.call('POST', '', good(t.cwd), 'agent')).body.job.id as string;
+    expect((await t.call('PUT', id, { autoApprove: true })).status).toBe(200);
+    const edit = await t.call('PUT', id, { prompt: 'new words' }, 'agent');
+    expect(edit.status).toBe(400);
+    expect(edit.body.error).toBe('Not saved: that job approves everything. Only a person can change it.');
+    expect((await t.call('POST', `${id}/pause`, {})).status).toBe(200);
+    expect((await t.call('POST', `${id}/resume`, {}, 'agent')).body.error).toBe('Not done: that job approves everything. A person must start it.');
+    expect((await t.call('POST', `${id}/run`, {}, 'agent')).status).toBe(400);
+    expect((await t.call('POST', `${id}/resume`, {})).status).toBe(200);   // a person can
   });
 
   it('an agent job: scanned prompt, no model fields, cap clamped to cron.capUsd, model of a user job kept', async () => {

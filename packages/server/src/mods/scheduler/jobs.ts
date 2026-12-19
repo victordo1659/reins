@@ -6,7 +6,7 @@ export type RunStatus = 'running' | 'done' | 'failed' | 'stopped' | 'needs-you' 
 export interface Run { at: number; endedAt?: number; sessionId?: string; status: RunStatus; costUsd?: number; why?: string; count?: number; delivered?: string[] }
 export interface Job {
   id: string; name: string; schedule: string; prompt?: string; playbook?: string; cwd: string;
-  provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; deliver: string[];
+  provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; autoApprove?: boolean; deliver: string[];
   catchUp?: boolean; graceMinutes?: number; repeat?: number; paused: boolean; ended?: boolean;
   by: 'user' | 'agent'; nextAt: number; lastFire?: string; runs: Run[];
 }
@@ -38,14 +38,14 @@ export function writeJobs(dir: string, jobs: Job[]): void {
   renameSync(tmp, f); // one writer per home, and the rename leaves no half file
 }
 
-const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);
+const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'autoApprove', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);
 const DELIVER = /^[\w.-]+(:[^\r\n]{1,200})?$/;
 
 // The shape rules that need no server. The schedule text and the folder are the caller's to check.
 export function checkJob(raw: Record<string, unknown>, o: { has(s: string): boolean; capMax: number }): { job: JobInput } | { error: string } {
   const no = (why: string) => ({ error: `Not saved: ${why}` });
   for (const k of Object.keys(raw)) {
-    if (k === 'approve') return no('a job has no approve field. Runs follow Auto-approve.');
+    if (k === 'approve') return no('a job has no approve field. Use autoApprove.');
     if (!KEYS.has(k)) return no(`\`${k}\` is not a job field.`);
   }
   const text = (k: string): string | undefined => (typeof raw[k] === 'string' ? (raw[k] as string) : undefined);
@@ -56,6 +56,7 @@ export function checkJob(raw: Record<string, unknown>, o: { has(s: string): bool
   if (!cwd || !isAbsolute(cwd)) return no('the folder must be a full path.');
   const by = raw.by === 'agent' ? 'agent' : 'user';
   if (by === 'agent') for (const k of ['model', 'effort', 'provider']) if (raw[k] !== undefined) return no(`a job made by the agent cannot set ${k}.`);
+  if (by === 'agent' && raw.autoApprove !== undefined) return no('a job made by the agent cannot set autoApprove.');
   // A role is a kind of work, not a model: an agent may name one (the map stays the user's). An unknown id falls through to the default at run time.
   if (raw.role !== undefined && !(typeof raw.role === 'string' && /^[a-z0-9-]{1,30}$/.test(raw.role))) return no('role is a role id: lowercase letters, digits and dashes.');
   let capUsd: number | undefined;
@@ -71,11 +72,11 @@ export function checkJob(raw: Record<string, unknown>, o: { has(s: string): bool
   for (const [k, v] of [['name', name], ['prompt', prompt], ['playbook', playbook], ['folder', cwd], ...(deliver ?? []).map((d) => ['delivery', d])]) {
     if (v && o.has(v)) return no(`the ${k} holds a saved key.`);
   }
-  for (const k of ['catchUp', 'paused'] as const) if (raw[k] !== undefined && typeof raw[k] !== 'boolean') return no(`${k} is true or false.`);
+  for (const k of ['catchUp', 'paused', 'autoApprove'] as const) if (raw[k] !== undefined && typeof raw[k] !== 'boolean') return no(`${k} is true or false.`);
   if (raw.graceMinutes !== undefined && !(typeof raw.graceMinutes === 'number' && raw.graceMinutes >= 0)) return no('graceMinutes is a number, 0 or more.');
   if (raw.repeat !== undefined && !(Number.isInteger(raw.repeat) && (raw.repeat as number) >= 1)) return no('repeat is a whole number, 1 or more.');
   const str = (k: string): string | undefined => (typeof raw[k] === 'string' && raw[k] ? (raw[k] as string) : undefined);
-  const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), role: str('role'), capUsd, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;
+  const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), role: str('role'), capUsd, autoApprove: raw.autoApprove as boolean | undefined, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;
   return { job: Object.fromEntries(Object.entries(job).filter(([, v]) => v !== undefined)) as unknown as JobInput };
 }
 

@@ -1,6 +1,6 @@
 import type { Side } from './Activity.js';
 
-const SIDES: readonly string[] = ['sessions', 'playbooks', 'agents', 'memory'];
+const SIDES: readonly string[] = ['sessions', 'playbooks', 'agents', 'memory', 'running'];
 /** The editor tabs of the playbook side, as the app's own `Tab` ids; the address `t` holds one of them (never the word the pack uses for a kind). */
 const TABS = ['blocks', 'text'] as const;
 type EditorTab = (typeof TABS)[number];

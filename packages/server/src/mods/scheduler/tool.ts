@@ -47,6 +47,7 @@ export function cronTools(call: CronHandler): ToolDef[] {
       if (all.some((j) => j.runs.some((r) => r.sessionId === ctx.sessionId))) return 'Not done: A scheduled run can only list jobs.';
       const id = typeof input.id === 'string' ? input.id : '';
       if (NEEDS_ID.has(action) && !id) return `Not done: ${action} needs the job id. Use list to see them.`;
+      if (action === 'run' && all.find((j) => j.id === id)?.autoApprove === true) return 'Not done: that job approves everything. A person must press Run now.';
       const body: Record<string, unknown> = {};
       for (const k of ['name', 'schedule', 'prompt', 'playbook', 'deliver'] as const) if (input[k] !== undefined) body[k] = input[k];
       if (typeof input.folder === 'string') body.cwd = path.resolve(ctx.cwd, input.folder);

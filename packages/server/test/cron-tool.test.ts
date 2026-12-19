@@ -73,7 +73,7 @@ async function setup(o: Opts = {}) {
   if (o.auto) store.putSetting('autoApprove', true);
   const s = openSession(deps, row, true);
   const questions = () => store.readLog('s1').filter((r) => r.type === 'question').map((r) => r.data as { id: string });
-  const w = { s, store, made, opens, sent, questions, cwd, home, jobs: () => readJobs(home).jobs };
+  const w = { s, store, made, opens, sent, questions, cwd, home, deps, jobs: () => readJobs(home).jobs };
   return w;
 }
 type World = Awaited<ReturnType<typeof setup>>;
@@ -129,6 +129,31 @@ describe('reins_cron in a chat', () => {
     expect(await cron(w, { ...make, model: 'x', approve: 'fence' })).toMatch(/^Saved /);
     expect(w.jobs()[0]!.model).toBeUndefined();
     expect(w.jobs()[0]).not.toHaveProperty('approve');
+  });
+
+  it('a chat\'s own rule is read again when the chat is opened again, and a null ends it', async () => {
+    const decided: string[] = [];
+    const w = await setup({ turn: async (x) => { decided.push((await x.made[0]!.onApprove({ tool: 'reins_cron', input: make, agent: 'reins_cron' })).behavior); } });
+    expect(w.s.settings({ chatAuto: true })).toEqual({ ok: true });
+    expect(w.store.getSetting('autoApprove')).not.toBe(true);   // the rule never reaches the global setting
+    const again = openSession(w.deps, w.store.getSession('s1')!, true);
+    expect(again.message('go')).toEqual({ ok: true });
+    await again.idle();
+    expect(decided).toEqual(['allow']);
+    expect(w.questions()).toHaveLength(0);
+    expect(again.settings({ chatAuto: null })).toEqual({ ok: true });
+    expect(w.store.readLog('s1').filter((r) => r.type === 'settings').map((r) => (r.data as { chatAuto?: unknown }).chatAuto)).toEqual([true, null]);
+  });
+
+  it('has no autoApprove field; one sent anyway is not forwarded; the agent cannot run a job that approves everything', async () => {
+    const t = mods.registry.list<RegisteredTool>('tool-impl').find((x) => x.spec.name === 'reins_cron')!;
+    expect((t.spec.schema as { properties: Record<string, unknown> }).properties).not.toHaveProperty('autoApprove');
+    const user: Job = { id: 'u1', name: 'mine', schedule: 'every 1d', prompt: 'x', cwd: '', deliver: [], paused: false, by: 'user', autoApprove: true, nextAt: Date.now() + 1e6, runs: [] };
+    const w = await setup({ auto: true, seed: (cwd) => [{ ...user, cwd }] });
+    await first(w);
+    expect(await cron(w, { ...make, autoApprove: true })).toMatch(/^Saved /);
+    expect(w.jobs().find((j) => j.by === 'agent')).not.toHaveProperty('autoApprove');
+    expect(await cron(w, { action: 'run', id: 'u1' })).toBe('Not done: that job approves everything. A person must press Run now.');
   });
 
   it('a cap of 9 is saved as 9 with cron.capUsd 0 and as 1 with it at 1', async () => {

@@ -24,7 +24,7 @@ export interface CronChecks {
 
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const bad = (error: string, status = 400): CronReply => ({ status, body: { error } });
-const MODEL_KEYS = ['provider', 'model', 'effort'] as const;
+const MODEL_KEYS = ['provider', 'model', 'effort', 'autoApprove'] as const; // the user's alone: an agent never sees, sets or clears them
 
 function folderWords(cwd: string, dir: string): string | undefined {
   const root = rootFolderWords(cwd);
@@ -44,8 +44,8 @@ function firstAt(text: string, now: number): { at: number } | { error: string } 
   return at === undefined ? { error: 'That schedule never runs.' } : { at };
 }
 
-/** `runNow(id)`: fires a job now, outside its schedule; the words why not, or undefined. */
-export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string) => Promise<string | undefined>): CronHandler {
+/** `runNow(id)`: fires a job now, outside its schedule; the chat id, or the words why not. */
+export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string) => Promise<{ sessionId: string } | { error: string }>): CronHandler {
   const { has = () => false, checkModel } = host as SchedulerHost & CronChecks;
   const num = (k: string): number => (typeof host.setting(k) === 'number' ? (host.setting(k) as number) : 0);
 
@@ -53,6 +53,7 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
   function save(req: CronReq, old?: Job): CronReply {
     const by = req.by ?? 'user';
     if (by === 'agent' && old && old.by !== 'agent') return bad('Not saved: the agent can change only jobs it made.');
+    if (by === 'agent' && old?.autoApprove === true) return bad('Not saved: that job approves everything. Only a person can change it.');
     // An update starts from what the job has; a new prompt drops the playbook and the other way round. An agent never sees or sets the model fields.
     const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'role', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};
     if (req.body.prompt !== undefined) delete base.playbook;
@@ -87,7 +88,9 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     const jobs = book.read();
     const old = jobs.find((j) => j.id === id);
     if (!id) {
-      if (req.method === 'GET') return { status: 200, body: { jobs: jobs.map((j) => ({ ...j, last: j.runs.at(-1) })), tray: host.setting('desktop.tray') !== false, autoApprove: host.setting('autoApprove') === true } };
+      // `gone`: the run's chat was deleted (the page then says so instead of offering Open or Watch).
+      const seen = (r: Job['runs'][number]) => (r.sessionId && !(host.hasChat ? host.hasChat(r.sessionId) : host.chatState(r.sessionId)) ? { ...r, gone: true } : r);
+      if (req.method === 'GET') return { status: 200, body: { jobs: jobs.map((j) => { const runs = j.runs.map(seen); return { ...j, runs, last: runs.at(-1) }; }), tray: host.setting('desktop.tray') !== false, autoApprove: host.setting('autoApprove') === true } };
       return req.method === 'POST' ? save(req) : bad('Not found.', 404);
     }
     if (more.length) return bad('Not found.', 404);
@@ -98,9 +101,11 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
       return bad('Not found.', 404);
     }
     if (req.method !== 'POST') return bad('Not found.', 404);
+    // A job that approves everything starts only when a person says so (Run now or Resume), never the agent.
+    if (req.by === 'agent' && old.autoApprove === true && (act === 'run' || act === 'resume')) return bad('Not done: that job approves everything. A person must start it.');
     if (act === 'run') {
-      const why = await runNow(id);
-      return why ? bad(why) : { status: 200, body: { ok: true } };
+      const made = await runNow(id);
+      return 'error' in made ? bad(made.error) : { status: 200, body: { ok: true, sessionId: made.sessionId } };
     }
     if (act === 'pause' || act === 'resume') {
       if (act === 'resume' && old.ended) return bad('This job has ended. Make a new one.');

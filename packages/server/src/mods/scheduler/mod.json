@@ -4,7 +4,7 @@
   "kind": "scheduler",
   "version": "1.0.0",
   "label": "Scheduler",
-  "description": "Runs saved jobs on a schedule, in the server: cron lines, every 30m, one-shots",
+  "description": "Runs saved jobs on a schedule, in the server: cron lines, every 30m, one-shots, per-job approval",
   "main": "index.js",
   "order": 100,
   "provides": { "tools": ["reins_cron"] },

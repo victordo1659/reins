@@ -180,3 +180,6 @@ button:not(:disabled):active { transform: scale(.97); }
 .qcard { animation: rise var(--slow) var(--ease) both; }
 .mviewer[open] { animation: fade-in var(--slow) var(--ease) both; }
 .mviewer[open]::backdrop { animation: fade-in var(--slow) var(--ease) both; }
+.runp-log { margin-top: var(--s2); }
+.runp-log pre { margin: 0 0 var(--s2); padding: var(--s2) var(--s3); max-height: 40vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--t2); background: var(--main); border: 1px solid var(--line); border-radius: var(--r-card); }
+.runp-row .schp-main button { margin-left: auto; }
