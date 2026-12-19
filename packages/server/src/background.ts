@@ -66,6 +66,8 @@ export function createBackground(o: BackgroundOptions) {
   const now = o.now ?? Date.now;
   const items = new Map<string, Live>();
   let n = 0;
+  let old: BgItem[] = [];
+  const num = (id: string) => Number(/^b(\d+)$/.exec(id)?.[1] ?? 0);
 
   const start = (sessionId: string, a: Parameters<BgChat['start']>[0]): { id: string; log: string } => {
     const id = `b${++n}`;
@@ -165,7 +167,10 @@ export function createBackground(o: BackgroundOptions) {
       };
     },
     /** Every item, or one chat's. */
-    list: (sessionId?: string): BgItem[] => [...items.values()].filter((l) => sessionId === undefined || l.item.sessionId === sessionId).map((l) => ({ ...l.item })),
+    list: (sessionId?: string): BgItem[] => [...items.values()].filter((l) => sessionId === undefined || l.item.sessionId === sessionId).map((l) => ({ ...l.item })).sort((a, b) => num(a.id) - num(b.id)),
+    /** Ended items from before the last restart (from `recover`). They are history only: never in `list`, never stoppable, and ids may repeat across restarts. */
+    restore(older: BgItem[]) { old = older.map((i) => ({ ...i })); },
+    past: (): BgItem[] => old.map((i) => ({ ...i })),
     stop: (id: string, by: 'agent' | 'person' | 'close') => stop(id, by),
     stopAll(why: string) { for (const id of items.keys()) stop(id, 'close', why); },
     /** Items running now. */
