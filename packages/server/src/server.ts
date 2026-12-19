@@ -468,7 +468,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const mcpServers = (): McpServer[] => mods.registry.ids('mcp-server').flatMap((id) => {
     const m = mods.registry.get<LoadedMod>('mcp-server', id);
     const raw = isObject(m?.manifest) ? m.manifest : undefined;
-    if (!m || !raw || (typeof raw.command !== 'string' && typeof raw.url !== 'string')) return [];
+    if (!m || !raw || raw.paths !== undefined || (typeof raw.command !== 'string' && typeof raw.url !== 'string')) return [];   // a finder never runs
     return [{
       id, label: labelOf(m, raw),
       ...(typeof raw.command === 'string' ? { command: raw.command } : {}),

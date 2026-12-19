@@ -123,11 +123,11 @@ describe('apiProtocols', () => {
 });
 
 describe('nextDefault', () => {
-  const p = (id: string, over: Partial<ModRow> = {}) => row({ id, label: id.toUpperCase(), ...over });
+  const p = (id: string, over: Partial<ModRow> = {}) => row({ id, label: id.toUpperCase(), ...over, manifest: { models: [], ...over.manifest } });
   it('names the provider new chats use after the default is removed: the manifest default, else the first installed one', () => {
     expect(nextDefault([p('a'), p('b'), p('c', { manifest: { default: true } })], 'a', 'a')).toBe('C');
     expect(nextDefault([p('a'), p('b'), p('c')], 'a', 'a')).toBe('B');
-    expect(nextDefault([p('a'), p('b', { enabled: false }), p('c', { kind: 'provider', manifest: WIRE }), p('d')], 'a', 'a')).toBe('D');
+    expect(nextDefault([p('a'), p('b', { enabled: false }), row({ id: 'c', label: 'C', manifest: WIRE }), p('d')], 'a', 'a')).toBe('D');
   });
   it('says nothing when the row is not the default, or nothing is left', () => {
     expect(nextDefault([p('a'), p('b')], 'b', 'a')).toBeUndefined();
@@ -166,5 +166,10 @@ describe('a wire is not a model provider (W43)', () => {
     expect([isWire(wire), isProvider(wire)]).toEqual([true, false]);
     expect([isWire(row({ manifest })), isProvider(row({ manifest }))]).toEqual([false, true]);
     expect(rowInfo(wire)).toMatchObject({ canEdit: false, canSetKey: false });
+  });
+
+  it('an old data-only protocol (no main) is a wire too, as the server says', () => {
+    const old = row({ kind: 'provider', manifest: { label: 'Old wire' } });
+    expect([isWire(old), isProvider(old)]).toEqual([true, false]);
   });
 });

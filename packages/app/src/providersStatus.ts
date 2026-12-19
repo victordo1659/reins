@@ -37,8 +37,8 @@ export const canLogIn = (r: ModRow) => [r.manifest?.auth?.login].flat().some((l)
 /** What the server says of a provider: ready or not, and the words. The same fields the front door and the pickers read. */
 export interface Served { ready: boolean; words: string }
 
-/** A wire: a provider mod with code of its own that names no models, no address and no wire. It says how to talk to an API; it is not a model provider. (The server's rule, plus main.) */
-export const isWire = (r: ModRow): boolean => r.kind === 'provider' && r.manifest?.main !== undefined && r.manifest?.models === undefined && r.manifest?.baseUrl === undefined && r.manifest?.protocol === undefined;
+/** A wire: a provider mod that names no models, no address and no wire. It says how to talk to an API; it is not a model provider. (The server's rule, mod-kinds/provider.ts.) */
+export const isWire = (r: ModRow): boolean => r.kind === 'provider' && r.manifest?.auth === undefined && r.manifest?.models === undefined && r.manifest?.baseUrl === undefined && r.manifest?.protocol === undefined;
 /** A model provider: a provider mod that is not a wire. */
 export const isProvider = (r: ModRow): boolean => r.kind === 'provider' && !isWire(r);
 

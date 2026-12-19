@@ -72,7 +72,7 @@ function checkAccepts(where: string, v: unknown): string | undefined {
  * A provider manifest that is a wire: it names no models, no address and no wire of its own (it has `main`, or is an old data-only protocol).
  * It is never offered as a model provider.
  */
-export const isWire = (m: { models?: unknown; baseUrl?: unknown; protocol?: unknown }): boolean => m.models === undefined && m.baseUrl === undefined && m.protocol === undefined;
+export const isWire = (m: { models?: unknown; baseUrl?: unknown; protocol?: unknown; auth?: unknown }): boolean => m.models === undefined && m.baseUrl === undefined && m.protocol === undefined && m.auth === undefined;   // a mod with `auth` is a provider (a typo in `models` gets its problem, and its key stays hidden)
 
 // One kind, two shapes: a wire (`main`; no `models`, `baseUrl` or `protocol`; see `isWire`) registers how to talk to an API; a provider has `models` and names its wire in
 // `protocol`, or has its own `main` and is its own wire. Wires load first (rank 0), so a provider's `protocol` check finds them.

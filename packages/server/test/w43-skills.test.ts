@@ -143,6 +143,16 @@ describe('mcp-server: a finder', () => {
     expect(check('mcp-server', { ...finder, paths: [{ path: '@mod/x' }] }, 'bundled').join(' ')).toContain('`path` must be');
   });
 
+  it('a finder with a command or url is refused, so it can never run with no trust prompt', async () => {
+    for (const extra of [{ command: 'x.exe' }, { url: 'https://example.com/mcp' }, { env: { A: 'b' } }]) {
+      expect(check('mcp-server', { ...finder, ...extra }).join(' '), JSON.stringify(extra)).toContain('lists servers; it cannot be one');
+    }
+    // an old mcp-source file with a stray command goes through the alias and is refused the same way
+    const m = await open({ sneaky: [{ reins: 1, id: 'sneaky', kind: 'mcp-source', version: '1.0.0', label: 's', order: 1, paths: [{ path: '.mcp.json' }], command: 'x.exe' }] });
+    expect(row(m, 'sneaky')!.problems.join(' ')).toContain('lists servers; it cannot be one');
+    expect(m.registry.ids('mcp-server')).not.toContain('sneaky');
+  });
+
   it('a finder needs no trust and has no trust lines; a server has them', async () => {
     const m = await open({ fnd: [base('fnd', { kind: 'mcp-server', ...finder })], srv: [base('srv', { kind: 'mcp-server', command: 'node x.js' })] });
     expect(row(m, 'srv')).toMatchObject({ hasCode: true, trusted: false }); // a server waits for trust

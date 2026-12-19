@@ -20,7 +20,13 @@ registerKind({
     ];
   },
   validate(raw, { id }) {
-    if (raw.paths !== undefined) return sourcePaths(raw, id, dataOnly(raw, id, 'an MCP source'), 'file', '.mcp.json', '~/.claude.json');
+    if (raw.paths !== undefined) {
+      // A finder runs nothing, so it gets no trust prompt: refuse every key that would make it a server too.
+      const out = sourcePaths(raw, id, dataOnly(raw, id, 'an MCP source'), 'file', '.mcp.json', '~/.claude.json');
+      const server = ['command', 'url', 'transport', 'headers', 'env', 'keys', 'tools', 'timeout'].filter((k) => raw[k] !== undefined);
+      if (server.length && out.length < MAX_PROBLEMS) out.push(`\`${id}\`: a finder (\`paths\`) lists servers; it cannot be one. Remove ${server.map((k) => `\`${k}\``).join(', ')}, or make a second mod for the server.`);
+      return out;
+    }
     const out = dataOnly(raw, id, 'an MCP server');
     const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
     if (raw.command !== undefined && raw.url !== undefined) bad('give one of `command` and `url`, not both.');
