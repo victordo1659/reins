@@ -193,11 +193,11 @@ describe('guidance: protocol is optional, part is one line', () => {
   it('a guidance mod with no protocol is valid; with one, it must be a line', async () => {
     expect(await problemsOf({})).toEqual([]);
     expect(await problemsOf({ protocol: 'p', part: 'work' })).toEqual([]);
-    expect(await problemsOf({ protocol: '' })).toEqual(['`g`: `protocol` must be one line of 1 to 100 characters.']);
+    expect(await problemsOf({ protocol: '' })).toEqual(['`g`: `guidance.protocol` must be one line of 1 to 100 characters.']);
   });
 
   it('a bad part', async () => {
-    for (const part of ['', 'a\nb', 'x'.repeat(41), 3]) expect(await problemsOf({ part })).toEqual(['`g`: `part` must be one line of 1 to 40 characters.']);
+    for (const part of ['', 'a\nb', 'x'.repeat(41), 3]) expect(await problemsOf({ part })).toEqual(['`g`: `guidance.part` must be one line of 1 to 40 characters.']);
   });
 });
 
@@ -592,7 +592,7 @@ describe('fix round', () => {
     it('an unknown kind is listed with its words', async () => {
       h.writeMod('acme', provider('acme', { kind: 'gadget' }));
       const { mods } = await load();
-      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, channel, check, command, condition, delivery, goal, guidance, hook, mcp-server, mcp-source, media, memory, provider, roles, runner, scheduler, search, skill-source, template, tool, vibe.']);
+      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: block, card, channel, check, command, condition, delivery, goal, hook, mcp-server, media, memory, provider, roles, runner, scheduler, search, skills, template, tool.']);
     });
   });
 
@@ -1213,7 +1213,7 @@ describe('W24: mcp-server, hook and mcp-source kinds', () => {
     const real = fileURLToPath(new URL('../src/mods/', import.meta.url));
     const { mods, dispose } = await loadMods({ bundledDir: real, userDir: h.modsDir, home: h.home, disabled: new Set(), trusted: () => false, env: {} });
     try {
-      expect(find(mods, 'mcp-claude-code')).toMatchObject({ kind: 'mcp-source', trusted: true, problems: [] });
+      expect(find(mods, 'mcp-claude-code')).toMatchObject({ kind: 'mcp-server', trusted: true, problems: [] });
     } finally {
       dispose();
     }
@@ -1277,7 +1277,7 @@ describe('W23: command and skill-source kinds', () => {
     const real = fileURLToPath(new URL('../src/mods/', import.meta.url));
     const { mods, dispose } = await loadMods({ bundledDir: real, userDir: h.modsDir, home: h.home, disabled: new Set(), trusted: () => false, env: {} });
     try {
-      for (const [id, kind] of [['commands-core', 'command'], ['skills-project', 'skill-source'], ['skills-claude-code', 'skill-source'], ['skills-codex', 'skill-source'], ['skills-hermes', 'skill-source']] as const) {
+      for (const [id, kind] of [['commands-core', 'command'], ['skills-project', 'skills'], ['skills-claude-code', 'skills'], ['skills-codex', 'skills'], ['skills-hermes', 'skills']] as const) {
         expect(find(mods, id), id).toMatchObject({ kind, problems: [] });
       }
     } finally {

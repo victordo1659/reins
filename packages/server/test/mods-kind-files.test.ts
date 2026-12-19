@@ -35,10 +35,10 @@ describe('one file per kind', () => {
     for (const file of ['registry', 'shared']) expect(fs.readFileSync(path.join(dir, `${file}.ts`), 'utf8')).not.toMatch(/registerKind\(\{/);
   });
 
-  it('the same 25 kinds are registered as before', () => {
+  it('the kinds registered now (T7 pins the final 18)', () => {
     expect(kindIds().slice().sort()).toEqual([
-      'agent-style', 'block', 'card', 'channel', 'check', 'command', 'condition', 'delivery', 'goal', 'guidance', 'hook', 'mcp-server', 'mcp-source',
-      'media', 'memory', 'provider', 'roles', 'runner', 'scheduler', 'search', 'skill-source', 'template', 'tool', 'vibe',
+      'block', 'card', 'channel', 'check', 'command', 'condition', 'delivery', 'goal', 'hook', 'mcp-server',
+      'media', 'memory', 'provider', 'roles', 'runner', 'scheduler', 'search', 'skills', 'template', 'tool',
     ]);
   });
 });
