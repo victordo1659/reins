@@ -103,6 +103,7 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, render
   const r = rects(layout);
   const o = order(layout);
   const many = o.length > 1;
+  const small = many && (size.w < 640 || size.h < 440);   // one pane at a time; the others stay mounted, only hidden
   const over = drag?.over;
   const px = (dir: 'row' | 'col', path: string) => {
     const e = under(nodeAt(layout.root, path)).map((p) => r.panes[p]!);
@@ -110,7 +111,7 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, render
     return 10000 / (a * (dir === 'row' ? size.w : size.h));   // percent of the split per pixel
   };
   return (
-    <div ref={root} className={many ? 'panes many' : 'panes'}>
+    <div ref={root} className={small ? 'panes many one' : many ? 'panes many' : 'panes'}>
       {Object.keys(layout.panes).map((p) => {
         const n = o.indexOf(p) + 1;
         const on = p === layout.focus;
@@ -119,6 +120,7 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, render
             aria-label={`Pane ${n}: ${title(p)}${many && on ? ', focused' : ''}`}
             onPointerDown={() => { if (p !== lay.current.focus) onFocus(p); }} onFocus={() => { if (p !== lay.current.focus) onFocus(p); }}>
             {render(p, n, start)}
+            {small && on && <p className="pane-one" role="status">Showing this pane only. Make the window bigger to see all {o.length}.</p>}
           </section>
         );
       })}
