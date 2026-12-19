@@ -9,7 +9,7 @@ import { setCards, setKinds } from './canvasKinds.js';
 import { setConds } from './condKinds.js';
 import { setQuestions } from './questions.js';
 import { Chat, type Provider } from './Chat.js';
-import { FrontDoor, recentFolders } from './FrontDoor.js';
+import { FrontDoor, PickFolder, newestChatIn, recentFolders } from './FrontDoor.js';
 import { isLoginRow, LOGIN_EVENT } from './LogIn.js';
 import { StartPanel } from './StartPanel.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
@@ -438,6 +438,13 @@ export function App() {
       else say((e as Error).message);
     }
   };
+  // A folder pick with no chat open: select the folder's newest chat, else start one. `after` runs once a chat is selected.
+  const recentList = recentFolders(Object.values(st.sessions), Date.now());
+  const pickFolder = async (cwd: string, liveOnly: boolean, after?: () => void) => {
+    const c = newestChatIn(Object.values(st.sessions), cwd, liveOnly);
+    if (c) select(c.id); else if (await start(cwd) !== undefined) return;
+    after?.();
+  };
   // above the early returns: a token-less or loading page keeps the title of the last state, never a hook-order change
   const title = pageTitle(st);
   useEffect(() => { document.title = title; }, [title]);
@@ -614,9 +621,9 @@ export function App() {
       <SideGrip />
       {lone ? null : settings ? <SettingsSide open={settings} onOpen={setSettings} onClose={() => setSettings(null)} /> : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>}
-      /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a chat first.</p>}</aside> : (
+      /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <PickFolder recent={recentList} lead="Pick a folder to see its playbooks." onPick={(c) => void pickFolder(c, false, () => { setSide('playbooks'); setTab('blocks'); })} onOpen={() => void newSession()} />}</aside> : (
         <Rail
-          state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar}
+          state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar} recent={recentList}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => say(e.message)); }}
           renaming={renaming} onRenaming={setRenaming}
           parallel={parallel}
@@ -644,7 +651,9 @@ export function App() {
       ) : side === 'running' ? (
         <RunningPage onOpen={select} onAgents={(id) => { goSide('agents'); setAgentFilter({ group: id }); }} known={new Set(Object.keys(st.sessions))} />
       ) : side === 'memory' ? (
-        <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
+        openSessions.length === 0
+          ? <main className="chat" aria-label="Memory"><PickFolder recent={recentList} lead="Pick a folder to see what Reins remembers there." onPick={(c) => void pickFolder(c, true, () => setSide('memory'))} onOpen={() => void newSession()} /></main>
+          : <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? (
         <Panes layout={layout} title={(p) => { const a = st.sessions[layout.panes[p]!.active ?? '']; return a ? sessionTitle(a) : ''; }}
           nameOf={(id) => { const s = st.sessions[id]; return s ? sessionTitle(s) : ''; }}
