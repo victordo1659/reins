@@ -8,6 +8,9 @@
       "packages/app/src/parallel.ts": [
         "id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: Array<{ name: string; sessionId: string }>;"
       ],
+      "packages/app/src/SchedulePage.tsx": [
+        "export function optionFields(editing: boolean, f: { provider: string; model: string; effort: string; cap: string; approve?: string }): Partial<FormBody> {"
+      ],
       "packages/server/src/cli/ask.ts": [
         "const set = await host.call<{ error?: string }>('POST', `/api/sessions/${sid}/settings`, { ...(cap !== undefined ? { capUsd: cap } : {}), ...(c.flags.yes === true ? { approve: 'fence' } : {}) });"
       ],
@@ -762,10 +765,10 @@
         "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'autoApprove', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);"
       ],
       "packages/app/src/SchedulePage.tsx": [
-        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; deliver?: string[] };",
-        "export function optionFields(editing: boolean, f: { provider: string; model: string; effort: string; cap: string }): Partial<FormBody> {",
+        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; autoApprove?: boolean | null; deliver?: string[] };",
+        "export function optionFields(editing: boolean, f: { provider: string; model: string; effort: string; cap: string; approve?: string }): Partial<FormBody> {",
         "...(f.model ? { provider: f.provider, model: f.model } : { provider: clear, model: clear }),",
-        "...optionFields(!!job, { provider, model: model ? model.slice(cut + 1) : '', effort, cap }),"
+        "...optionFields(!!job, { provider, model: model ? model.slice(cut + 1) : '', effort, cap, approve }),"
       ],
       "packages/server/src/mods/fetch/reader.ts": [
         "let got: { text: string; model: string };"
@@ -1122,7 +1125,7 @@
         "for (const k of ['name', 'schedule', 'prompt', 'playbook', 'deliver'] as const) if (input[k] !== undefined) body[k] = input[k];"
       ],
       "packages/app/src/SchedulePage.tsx": [
-        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; deliver?: string[] };"
+        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; autoApprove?: boolean | null; deliver?: string[] };"
       ],
       "packages/server/src/learn-pass.ts": [
         "| { do: 'create'; kind: 'skill' | 'playbook'; name: string; description: string; text: string }",
@@ -1328,8 +1331,9 @@
       "packages/app/src/SchedulePage.tsx": [
         "export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);",
         "<button type=\"button\" onClick={() => onAct('run')}>Run now</button>",
-        "{ label: 'Run now', go: () => void run(act(j.id, 'run')) },",
-        "function JobRow({ j, onOpen, onAct, onEdit, onRemove, onMenu }: { j: CronJob; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {"
+        "function JobRow({ j, started, onOpen, onAct, onEdit, onRemove, onMenu }: { j: CronJob; started?: string; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {",
+        "const doAct = (id: string, what: 'run' | 'pause' | 'resume') => void run(act(id, what).then((r) => { if (what === 'run') { const sid = (r as { sessionId?: string } | undefined)?.sessionId; if (sid) setStarted((s) => ({ ...s, [id]: sid })); } }));",
+        "{ label: 'Run now', go: () => doAct(j.id, 'run') },"
       ],
       "packages/server/src/cli/cron.ts": [
         "const ACTS = ['pause', 'resume', 'remove', 'run'];"

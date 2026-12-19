@@ -87,7 +87,9 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     const jobs = book.read();
     const old = jobs.find((j) => j.id === id);
     if (!id) {
-      if (req.method === 'GET') return { status: 200, body: { jobs: jobs.map((j) => ({ ...j, last: j.runs.at(-1) })), tray: host.setting('desktop.tray') !== false, autoApprove: host.setting('autoApprove') === true } };
+      // `gone`: the run's chat was deleted (the page then says so instead of offering Open or Watch).
+      const seen = (r: Job['runs'][number]) => (r.sessionId && !host.chatState(r.sessionId) ? { ...r, gone: true } : r);
+      if (req.method === 'GET') return { status: 200, body: { jobs: jobs.map((j) => { const runs = j.runs.map(seen); return { ...j, runs, last: runs.at(-1) }; }), tray: host.setting('desktop.tray') !== false, autoApprove: host.setting('autoApprove') === true } };
       return req.method === 'POST' ? save(req) : bad('Not found.', 404);
     }
     if (more.length) return bad('Not found.', 404);

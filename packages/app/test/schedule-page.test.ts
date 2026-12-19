@@ -10,7 +10,7 @@ vi.mock('../src/api.js', () => {
   return { ApiError, get: go('GET'), post: go('POST'), put: go('PUT'), del: go('DELETE') };
 });
 
-import { act, autoLine, createJob, lastWords, modeLine, optionFields, ScheduleForm, scheduleWords, updateJob, type CronJob } from '../src/SchedulePage.js';
+import { act, approvalWords, autoLine, createJob, lastWords, modeLine, optionFields, RunsFold, ScheduleForm, scheduleWords, updateJob, type CronJob, type CronRun } from '../src/SchedulePage.js';
 import { isScheduled, Rail } from '../src/Rail.js';
 import type { Sess, State } from '../src/state.js';
 
@@ -22,11 +22,11 @@ const form = (o: Record<string, unknown> = {}) => renderToStaticMarkup(createEle
 describe('the edit form clears a field', () => {
   const empty = { provider: '', model: '', effort: '', cap: ' ' };
   it('an edit with cleared fields sends null for each; a new job sends none', () => {
-    expect(optionFields(true, empty)).toEqual({ provider: null, model: null, effort: null, capUsd: null });
+    expect(optionFields(true, empty)).toEqual({ autoApprove: null, provider: null, model: null, effort: null, capUsd: null });
     expect(JSON.parse(JSON.stringify(optionFields(false, empty)))).toEqual({});
   });
   it('a set field is sent as it is', () => {
-    expect(optionFields(true, { provider: 'p', model: 'm', effort: 'high', cap: '0.5' })).toEqual({ provider: 'p', model: 'm', effort: 'high', capUsd: 0.5 });
+    expect(optionFields(true, { provider: 'p', model: 'm', effort: 'high', cap: '0.5' })).toEqual({ autoApprove: null, provider: 'p', model: 'm', effort: 'high', capUsd: 0.5 });
   });
 });
 
@@ -47,16 +47,59 @@ describe('the schedule page words', () => {
     expect(modeLine(false, true)).toBe('Jobs run only while Reins is open.');
     expect(modeLine(false, false)).toBe('Jobs run while this Reins server runs.');
   });
-  it('the auto line follows the route', () => {
-    expect(autoLine(true)).toBe('Runs follow Auto-approve: now on.');
-    expect(autoLine(false)).toContain('now off: a run waits for you at its first question.');
+  it('the auto line follows the route and says a job can choose its own', () => {
+    expect(autoLine(true)).toContain('Jobs that follow Auto-approve: now on.');
+    expect(autoLine(false)).toContain('now off, so a run waits for you at its first question.');
+    for (const on of [true, false]) expect(autoLine(on)).toContain('in its chat only');
+  });
+  it('the approval rule of a save', () => {
+    const f = { provider: '', model: '', effort: '', cap: '' };
+    expect(optionFields(true, { ...f, approve: 'ask' }).autoApprove).toBe(false);
+    expect(optionFields(true, { ...f, approve: 'all' }).autoApprove).toBe(true);
+    expect(optionFields(true, { ...f, approve: 'follow' }).autoApprove).toBeNull();
+    expect(optionFields(false, { ...f, approve: 'follow' }).autoApprove).toBeUndefined();
+  });
+  it('the row says asks or approves all, and nothing for a job that follows', () => {
+    expect(approvalWords(job({ autoApprove: false }))).toBe('asks');
+    expect(approvalWords(job({ autoApprove: true }))).toBe('approves all');
+    expect(approvalWords(job())).toBeUndefined();
+  });
+});
+
+describe('the runs fold', () => {
+  // the server keeps them oldest first
+  const runs: CronRun[] = [
+    { at: 1, status: 'failed', why: 'The folder is gone.' },
+    { at: 2, status: 'done', sessionId: 'c2', endedAt: 2 + 125_000, costUsd: 0.05, gone: true },
+    { at: 3, status: 'stopped', sessionId: 'c3', endedAt: 4 },
+    { at: 4, status: 'running', sessionId: 'c4' },
+  ];
+  const html = renderToStaticMarkup(createElement(RunsFold, { runs, onOpen: () => {} }));
+  it('lists newest first with a count', () => {
+    expect(html).toContain('Runs (4)');
+    expect(html.indexOf('running')).toBeLessThan(html.indexOf('done'));
+    expect(html).toContain('$0.05');
+    expect(html).toContain('2 min');
+    expect(html).toContain('The folder is gone.');
+  });
+  it('a running run has Watch, a finished one Open the chat, a deleted one says so', () => {
+    expect(html).toContain('>Watch<');
+    expect(html).toContain('>Open the chat<');
+    expect(html).toContain('chat deleted');
+    expect(html.match(/>Watch</g)).toHaveLength(1);
+    expect(html.match(/>Open the chat</g)).toHaveLength(1);
+  });
+  it('has no em dash and no "session"', () => {
+    expect(html).not.toMatch(/—|session/i);
   });
 });
 
 describe('the form and its calls', () => {
-  it('has no approve picker and the cap may stay empty', () => {
+  it('has an Approvals picker that starts on following the setting, and the cap may stay empty', () => {
     const h = form();
-    expect(h).not.toMatch(/approve/i);
+    expect(h).toContain('Approvals');
+    expect(h).toContain('Follow Auto-approve');
+    expect(form({ job: job({ autoApprove: false }) })).toContain('Ask me');
     expect(h).toMatch(/optional/);
     expect(h).not.toMatch(/<input[^>]*required/);
   });
