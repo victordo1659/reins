@@ -48,6 +48,18 @@ describe('migrateMods', () => {
     expect(out.at(-1)).toBe(`1 rewritten, 0 skipped. The old files are in ~/.reins/mods-backup/${stamp}.`);
   });
 
+  it('a trusted old block code mod becomes a step with provides.steps, and stays trusted', async () => {
+    const old = { ...base, id: 'blk', kind: 'block', main: 'index.mjs', order: 150, provides: { kinds: ['ping'] }, view: { kind: 'ping', fields: [], line: ['ping'] } };
+    h.writeMod('blk', old, { 'index.mjs': 'export default function activate(api) { api.registerBlock({ kind: "ping", attrs: [], ops: {}, count: {}, print: {} }); }\n' });
+    setTrust(h.home, 'blk', hashOf('blk'));
+    expect((await lines())[0]).toBe('blk: block -> step, trust kept');
+    const now = JSON.parse(fs.readFileSync(fileOf('blk'), 'utf8'));
+    expect(now.kind).toBe('step');
+    expect(now.provides).toEqual({ steps: ['ping'] });
+    expect(modTrusted(h.home, 'blk', hashOf('blk'))).toBe(true);
+    expect((await load()).mods.find((m) => m.id === 'blk')).toMatchObject({ kind: 'step', trusted: true, problems: [] });
+  });
+
   it('a wire that was never trusted is rewritten and still needs trust', async () => {
     wire('w');
     expect((await lines())[0]).toBe('w: protocol -> provider');

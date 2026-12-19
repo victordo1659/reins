@@ -25,12 +25,12 @@ const NAMES = new Set(QUESTIONS.map((q) => q.kind));
 
 /**
  * The words for a `provides` entry that names a question card, or undefined. A block kind of the same name is the block (`gate`), not the
- * question, so a `kinds` entry of a built-in mod (`builtin`: the default pack's, or a copy of one) is left to the rules for blocks, which refuse a second
+ * question, so a `steps` entry of a built-in mod (`builtin`: the default pack's, or a copy of one) is left to the rules for blocks, which refuse a second
  * block of the same kind.
  */
 export function questionRefusal(key: string, name: unknown, builtin = false): string | undefined {
   if (typeof name !== 'string' || !NAMES.has(name)) return undefined;
-  if (key !== 'kinds' && key !== 'conditions' && key !== 'cards') return undefined;
-  if (key === 'kinds' && builtin) return undefined;
+  if (key !== 'steps' && key !== 'conditions' && key !== 'cards') return undefined;
+  if (key === 'steps' && builtin) return undefined;
   return `\`provides.${key}\` names \`${name}\`, which is a question card. Question cards belong to Reins: a mod cannot add, replace or change one.`;
 }

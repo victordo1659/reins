@@ -83,8 +83,8 @@ describe('the tool kind: manifest and api', () => {
   });
 
   it('`provides.tools` on a block mod is refused', () => {
-    const why = kindOf('block')!.validate({ reins: 1, id: 'toy-blk', kind: 'block', main: 'index.js', order: 1, provides: { kinds: ['k'], tools: ['t'] } }, { id: 'toy-blk', registry: new Registry() });
-    expect(why.join(' ')).toContain('`provides.tools` is not something a block mod can add');
+    const why = kindOf('step')!.validate({ reins: 1, id: 'toy-blk', kind: 'step', main: 'index.js', order: 1, provides: { steps: ['k'], tools: ['t'] } }, { id: 'toy-blk', registry: new Registry() });
+    expect(why.join(' ')).toContain('`provides.tools` is not something a step mod can add');
   });
 
   it('registerTool from a mod of another kind is refused', async () => {

@@ -1,14 +1,14 @@
 {
   "reins": 1,
   "id": "gate",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Gate",
   "description": "Holds the run until a condition passes or you approve",
   "main": "index.js",
   "order": 40,
   "pack": "default",
-  "provides": { "kinds": ["gate"], "ops": ["GATE"], "events": ["gate_paused"] },
+  "provides": { "steps": ["gate"], "ops": ["GATE"], "events": ["gate_paused"] },
   "view": {
     "kind": "gate",
     "node": { "family": "gate", "menu": { "label": "Check", "hint": "Go on only when something is true" }, "ports": { "yes": "yes", "no": "pauses for you" } },

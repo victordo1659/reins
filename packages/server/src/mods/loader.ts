@@ -354,7 +354,7 @@ type May = (what: string, name: string) => boolean;
 const NEVER: May = () => false;
 
 /** The registry entries that hold a name from the built-in's `provides`, and the list that name must be in. */
-const OWN_LIST = new Map<string, keyof Provides>([['block-view', 'kinds'], ['cond-view', 'conditions'], ['card-view', 'cards'], ['tool-impl', 'tools']]);
+const OWN_LIST = new Map<string, keyof Provides>([['block-view', 'steps'], ['cond-view', 'conditions'], ['card-view', 'cards'], ['tool-impl', 'tools']]);
 
 /**
  * A mod that replaces a built-in covers only what the built-in itself brought: the names its `provides` lists (kinds, conditions, cards), its
@@ -433,10 +433,10 @@ function holding(key: string, id: string, off: () => void): () => void {
 }
 const DOORS: { [M in 'registerBlock' | 'registerCondition' | 'registerCard']: Door<Parameters<ModApi[M]>[0]> } = {
   registerBlock: {
-    kind: 'block',
+    kind: 'step',
     copy: nodeCopy,
     check(n, has) {
-      has('kinds', n.kind, 'the kind');
+      has('steps', n.kind, 'the kind');
       if (!Array.isArray(n.attrs) || n.attrs.some((a) => typeof a !== 'string')) throw new Error('`attrs` must be a list of names.');
       for (const a of n.attrs) has('attrs', a, 'the attribute');
       for (const a of n.heading?.owns ?? []) has('attrs', a, 'the heading key');
@@ -455,7 +455,7 @@ const DOORS: { [M in 'registerBlock' | 'registerCondition' | 'registerCard']: Do
     put: (c, order, may, pack, id) => holding(`conditions:${c.t}`, id, registerCondition(c, order, { shadow: may('cond-view', c.t), pack: pack || may('cond-view', c.t) })),
   },
   registerCard: {
-    kind: 'card',
+    kind: 'step',
     copy: (c) => viewless(copyOf('registerCard', c)),
     check: (c, has) => has('cards', c.kind, 'the card'),
     put: (c, order, may, _pack, id) => holding(`cards:${c.kind}`, id, registerCard(c, order, { shadow: may('card-view', c.kind) })),
@@ -472,7 +472,7 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
   const order = typeof raw.order === 'number' ? raw.order : NaN;
   const has = (key: keyof Provides, name: unknown, what: string) => {
     if (typeof name !== 'string' || !provides[key]?.includes(name)) throw new Error(`\`provides.${key}\` does not list ${what} ${show(name)}.`);
-    const q = questionRefusal(key, name, raw.pack === 'default' || (key === 'kinds' && typeof name === 'string' && may('block-view', name))); // the manifest check refuses it too; this is the api's own
+    const q = questionRefusal(key, name, raw.pack === 'default' || (key === 'steps' && typeof name === 'string' && may('block-view', name))); // the manifest check refuses it too; this is the api's own
     if (q) throw new Error(q);
   };
   const live = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A): R => {
@@ -807,10 +807,10 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
   // Only a mod with a real id is named (a broken manifest leaves the folder name as the id), and "waiting for your trust" only for a mod trust would load.
   const absent = new Map<string, string>();
   for (const m of mods) {
-    if (m.kind !== 'block' || (m.enabled && !m.problems.length) || !isModId(m.id)) continue;
-    const p = (m.manifest as { provides?: { kinds?: unknown } } | undefined)?.provides;
+    if (m.kind !== 'step' || (m.enabled && !m.problems.length) || !isModId(m.id)) continue;
+    const p = (m.manifest as { provides?: { steps?: unknown } } | undefined)?.provides;
     const why = !m.enabled ? 'removed (add it back in Settings > Mods)' : waiting.has(m) ? 'waiting for your trust in Settings' : 'not loaded (Settings says why)';
-    for (const k of Array.isArray(p?.kinds) ? p.kinds : []) {
+    for (const k of Array.isArray(p?.steps) ? p.steps : []) {
       if (typeof k === 'string' && KIND_NAME.test(k) && !NODES.has(k) && !absent.has(k)) absent.set(k, `it comes with the mod ${m.id}, which is ${why}`);
     }
   }

@@ -39,7 +39,7 @@ const coreNow = () => JSON.stringify({ n: [...NODES.keys()], ask: NODES.has('ask
 const untouched = (m: Mods, before: string) => {
   expect(coreNow()).toBe(before);
   expect(NODES.has('ask')).toBe(false);
-  expect(m.registry.has('block', 'toy-ask')).toBe(false);
+  expect(m.registry.has('step', 'toy-ask')).toBe(false);
   expect(m.registry.has('block-view', 'ask')).toBe(false);
 };
 /** The fixture with some keys changed (a key set to undefined is removed), written as the home's one mod. */
@@ -58,7 +58,7 @@ describe('a data block loads with no code and is validated like any block', () =
     installAsk();
     const before = [...NODES.keys()];
     const mods = await load(false); // trust says no; a data block has no code to trust
-    expect(find(mods, 'toy-ask')).toMatchObject({ kind: 'block', problems: [], hasCode: false });
+    expect(find(mods, 'toy-ask')).toMatchObject({ kind: 'step', problems: [], hasCode: false });
     expect([...NODES.keys()]).toEqual([...before, 'ask']); // order 150: after end (130)
     expect(mods.registry.get('block-view', 'ask')).toEqual(askManifest().view);
     expect(fs.existsSync(path.join(h.home, 'mod-cache'))).toBe(false); // nothing was copied or imported
@@ -137,13 +137,13 @@ describe('a data block refuses what could change its policy or run code', () => 
   it('refuses a block with both `main` and `turn`', async () => {
     installAsk((m) => { m.main = 'index.js'; });
     const mods = await load();
-    expect(find(mods, 'toy-ask').problems).toEqual(['`toy-ask`: a block has code (`main`) or a `turn`, not both.']);
+    expect(find(mods, 'toy-ask').problems).toEqual(['`toy-ask`: a step has code (`main`) or a `turn`, not both.']);
   });
 
   it('refuses a block with neither `main` nor `turn`, in words that name both', async () => {
     installAsk((m) => { delete m.turn; });
     const mods = await load();
-    expect(find(mods, 'toy-ask').problems).toEqual(['`toy-ask`: a block mod needs code (`main`). A block with no code needs a `turn` instead.']);
+    expect(find(mods, 'toy-ask').problems).toEqual(['`toy-ask`: a step mod needs code (`main`). A step with no code needs a `turn` instead.']);
   });
 
   it('refuses `ops` on a data block, since it has no code', async () => {
@@ -224,6 +224,6 @@ describe('a condition mod and a card mod still need code (their words did not ch
     h.writeMod('zap', { reins: 1, id: 'zap', kind: 'card', version: '1.0.0', label: 'Zap', order: 15, provides: { cards: ['zap'] } });
     const mods = await load();
     expect(find(mods, 'ping').problems).toEqual(['`ping`: a test needs code (`main` with `provides.conditions`) or `detect` rules.']);
-    expect(find(mods, 'zap').problems).toEqual(['`zap`: a card mod needs code (`main`).']);
+    expect(find(mods, 'zap').problems).toEqual(['`zap`: a step mod needs code (`main`).']);
   });
 });

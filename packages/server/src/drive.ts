@@ -230,7 +230,7 @@ export async function askJudge(io: DriveIo, cond: Cond, ev: { lastText: string }
 }
 
 /** The mod brings steps, tests or cards (whatever its kind is called): a data mod (a detect test, a skill) is not a step, test or card in force. */
-const BRINGS = ['kinds', 'steps', 'conditions', 'cards'] as const;
+const BRINGS = ['steps', 'conditions', 'cards'] as const;
 
 /**
  * The version of every block, condition and card mod that is loaded, enabled and without a problem (so: in force), by mod id.

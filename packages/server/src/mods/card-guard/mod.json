@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "card-guard",
-  "kind": "card",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Card: guard",
   "description": "A path the agent may not touch",

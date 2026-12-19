@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "subagent",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Subagent",
   "description": "A step that runs in its own session, on its own model and USD budget",
@@ -9,7 +9,7 @@
   "order": 120,
   "pack": "default",
   "tracks": true,
-  "provides": { "kinds": ["subagent"], "attrs": ["model", "role", "why", "reasoning", "usd", "mode", "skills", "rules"] },
+  "provides": { "steps": ["subagent"], "attrs": ["model", "role", "why", "reasoning", "usd", "mode", "skills", "rules"] },
   "view": {
     "kind": "subagent",
     "node": { "family": "phase", "variant": "Another model" },

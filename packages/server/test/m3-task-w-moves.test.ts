@@ -1,5 +1,5 @@
 // M3 Task 8 (group W): the 11 conditions and the 3 cards are pack mods (packages/server/src/mods/cond-* and card-*), one folder each. What the generic
-// `pack-mods.test.ts` cannot see (it reads `provides.kinds`) is pinned here: each is loaded, in core in its manifest order, and served from its manifest; switched off it
+// `pack-mods.test.ts` cannot see (it reads `provides.steps`) is pinned here: each is loaded, in core in its manifest order, and served from its manifest; switched off it
 // is gone after a restart; the parser answers a pack atom's complaint at once while a user atom still waits; a Customize copy edits the words and the editor data;
 // a name the pack holds is not a user mod's, and is free once the pack mod is off; and `api.core` holds exactly the helpers the mods need.
 import fs from 'node:fs';
@@ -18,9 +18,9 @@ import type { Mods } from '../src/mods/types.js';
 import { PACK_DIR, packMods } from '../../core/test/pack.js';
 import { tempHome } from './mods-harness.js';
 
-const mine = packMods(PACK_DIR).filter((p) => ['test', 'card'].includes((p.manifest as { kind?: string }).kind ?? '')) as unknown as Array<{ id: string; dir: string; manifest: Record<string, any> }>;
+const mine = packMods(PACK_DIR).filter((p) => (p.manifest as { kind?: string }).kind === 'test' || (p.manifest as { provides?: { cards?: unknown } }).provides?.cards !== undefined) as unknown as Array<{ id: string; dir: string; manifest: Record<string, any> }>;
 const conds = mine.filter((p) => p.manifest.kind === 'test');
-const cards = mine.filter((p) => p.manifest.kind === 'card');
+const cards = mine.filter((p) => p.manifest.provides.cards !== undefined);
 const SAMPLE: Record<string, string> = {
   approve: 'you approve', tests: 'tests pass', cmd: '`x` passes', llm: 'llm says "q"', review: 'reviewer approves', done: 'agent says done', diff: 'diff > 3 lines',
   touches: 'touches a/**', attempts: 'attempts > 2', same: 'same error twice', drift: 'drift',

@@ -90,9 +90,9 @@ describe('registerPack', () => {
     expect(fs.existsSync(PACK_DIR)).toBe(true);
     const ids = packMods(PACK_DIR).map((p) => p.id);
     expect(ids).not.toContain('claude-sub'); // a bundled mod that is not in the pack
-    for (const p of packMods(PACK_DIR)) {
-      for (const k of (p.manifest as { provides?: { kinds?: string[] } }).provides?.kinds ?? []) expect(NODES.has(k)).toBe(true);
-    }
+    const steps = packMods(PACK_DIR).flatMap((p) => (p.manifest as { provides?: { steps?: string[] } }).provides?.steps ?? []);
+    expect(steps.length).toBeGreaterThan(0);
+    for (const k of steps) expect(NODES.has(k)).toBe(true);
   });
 
   it('registers each pack mod at its manifest order, among the built-ins, and takes them out again', async () => {

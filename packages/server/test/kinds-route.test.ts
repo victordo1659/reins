@@ -48,7 +48,7 @@ describe('GET /api/kinds: the built-in views', () => {
     expect(r.json.problems).toEqual([]);
     expect(r.json.kinds.map((k: { kind: string }) => k.kind)).toEqual(SERVED_ORDER);
     // M3 Task 3: say, phase and end are pack mods now; their views are the `view` of their mod.json.
-    const pack = packMods(PACK_DIR).filter((p) => (p.manifest as unknown as { kind?: string }).kind === 'block').map((p) => (p.manifest as unknown as { view: { order: number } }).view);
+    const pack = packMods(PACK_DIR).filter((p) => (p.manifest as unknown as { provides?: { steps?: unknown } }).provides?.steps !== undefined).map((p) => (p.manifest as unknown as { view: { order: number } }).view);
     expect(r.json.kinds).toEqual(JSON.parse(JSON.stringify([...BUILTIN_VIEWS, ...pack].sort((a, b) => a.order - b.order))));
     expect(BUILTIN_VIEWS.length + pack.length).toBe(13);   // each kind moved to the pack leaves core's list and joins the pack's: the sum stays
   });
@@ -234,6 +234,6 @@ describe('the builder refuses what it must not send', () => {
   });
 
   it('with no mods it is the 10 built-ins that stay in core (say, phase and end come with the default pack)', () => {
-    expect(servedKinds().kinds.map((k) => k.kind)).toEqual(BUILT_IN_ORDER.filter((k) => !packMods(PACK_DIR).some((p) => (p.manifest as unknown as { provides?: { kinds?: string[] } }).provides?.kinds?.includes(k))));
+    expect(servedKinds().kinds.map((k) => k.kind)).toEqual(BUILT_IN_ORDER.filter((k) => !packMods(PACK_DIR).some((p) => (p.manifest as unknown as { provides?: { steps?: string[] } }).provides?.steps?.includes(k))));
   });
 });

@@ -120,7 +120,7 @@ const cache = (w: World) => (fs.existsSync(path.join(w.dir, 'mod-cache')) ? fs.r
 const coreNow = () => JSON.stringify({ n: [...NODES.keys()], c: [...CONDS.keys()], k: [...CARDS.keys()], op: opOf('BEEP') !== undefined });
 
 const ADDS = [
-  'adds the block `beep`',
+  'adds the step `beep`',
   'its operations: BEEP',
   'may log the events: beeped',
   'may use the attributes: times',
@@ -143,7 +143,7 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     const before = coreNow();
     const p = await preview(a, beep());
     expect(p.status, p.text).toBe(200);
-    expect(p.json.summary).toMatchObject({ id: 'toy-beep', kind: 'block', protocol: null, hasCode: true, trusted: false, codePrompt: CODE_PROMPT, adds: ADDS, warnings: [] });
+    expect(p.json.summary).toMatchObject({ id: 'toy-beep', kind: 'step', protocol: null, hasCode: true, trusted: false, codePrompt: CODE_PROMPT, adds: ADDS, warnings: [] });
     expect(typeof p.json.summary.hash).toBe('string');
     hash = p.json.summary.hash;
     expect(NODES.has('beep')).toBe(false);
@@ -161,14 +161,14 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     const c = await preview(a, asFile({ 'mod.json': JSON.stringify(man('condition', { conditions: ['ping'] })), 'index.js': code }));
     expect(c.json.summary).toMatchObject({ kind: 'test', hasCode: true, codePrompt: CODE_PROMPT, adds: ['adds the condition `ping`'] });
     const k = await preview(a, asFile({ 'mod.json': JSON.stringify(man('card', { cards: ['zap'] })), 'index.js': code }));
-    expect(k.json.summary).toMatchObject({ kind: 'card', hasCode: true, codePrompt: CODE_PROMPT, adds: ['adds the card `zap`'] });
+    expect(k.json.summary).toMatchObject({ kind: 'step', hasCode: true, codePrompt: CODE_PROMPT, adds: ['adds the card `zap`'] });
     expect(CONDS.has('ping') || CARDS.has('zap')).toBe(false);
   });
 
   it('a kind core already has is shown as a warning in the preview; importing it with trust leaves core as it was', async () => {
     const say = beep((m) => { m.id = 'toy-say'; m.provides.kinds = ['say']; m.view.kind = 'say'; }, () => "export default function activate(api) { api.registerBlock({ kind: 'say', attrs: [], compile() {}, ops: {} }); }\n");
     const p = await preview(a, say);
-    expect(p.json.summary.warnings).toEqual(['the block `say` already exists in Reins, so the code of this mod would be refused.']);
+    expect(p.json.summary.warnings).toEqual(['the step `say` already exists in Reins, so the code of this mod would be refused.']);
     const before = coreNow();
     const r = await importMod(a, say, true);
     expect(r.status, r.text).toBe(200);
@@ -200,7 +200,7 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     expect(cache(a)).toEqual(cached); // no code was copied to where it runs from
     expect(a.mods.registry.get('block-view', 'beep')).toEqual(JSON.parse(beepFiles()['mod.json']!).view);
     const row = await modOf(a, 'toy-beep');
-    expect(row).toMatchObject({ kind: 'block', id: 'toy-beep', label: 'Toy beep', trust: 'needs-trust', enabled: true, hash, codePrompt: CODE_PROMPT, adds: ADDS });
+    expect(row).toMatchObject({ kind: 'step', id: 'toy-beep', label: 'Toy beep', trust: 'needs-trust', enabled: true, hash, codePrompt: CODE_PROMPT, adds: ADDS });
     expect(row!.problems.join(' ')).toContain('needs trust');
     expect(row!.notices).toBeUndefined();
     // another reload (removed, added back) does not run it either
@@ -219,7 +219,7 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     expect([ok.status, ok.json.trust]).toEqual([200, 'trusted']);
     expect(marked()).toEqual(['toy-beep loaded']);
     expect(NODES.has('beep')).toBe(true);
-    expect(await modOf(a, 'toy-beep')).toMatchObject({ kind: 'block', trust: 'trusted', problems: [], adds: ADDS });
+    expect(await modOf(a, 'toy-beep')).toMatchObject({ kind: 'step', trust: 'trusted', problems: [], adds: ADDS });
 
     const p = parseWorkflow(text);
     expect(p.diagnostics).toEqual([]);
@@ -239,7 +239,7 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     a = await restart(a);
     expect(NODES.has('beep')).toBe(true);
     expect(NODES.get('beep')).not.toBe(node); // the old one was taken out with the old mods, the new start registered its own
-    expect(await modOf(a, 'toy-beep')).toMatchObject({ kind: 'block', trust: 'trusted', problems: [], enabled: true });
+    expect(await modOf(a, 'toy-beep')).toMatchObject({ kind: 'step', trust: 'trusted', problems: [], enabled: true });
     expect((await modOf(a, 'toy-beep'))!.notices).toBeUndefined();
   });
 
@@ -297,7 +297,7 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     const before = coreNow();
     await markOff(a, 'toy-beep');
     const off = await modOf(a, 'toy-beep');
-    expect(off).toMatchObject({ enabled: false, kind: 'block' });
+    expect(off).toMatchObject({ enabled: false, kind: 'step' });
     expect(off!.notices).toEqual([NOTICE]);
     expect(off!.problems).toEqual([]);
     expect(NODES.get('beep')).toBe(node);
@@ -317,7 +317,7 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     expect(NODES.get('beep')).toBe(node);
     expect(coreNow()).toBe(before);
     const row = await modOf(a, 'toy-beep');
-    expect(row).toMatchObject({ kind: 'block', id: 'toy-beep' });
+    expect(row).toMatchObject({ kind: 'step', id: 'toy-beep' });
     expect(row!.notices).toEqual([NOTICE]);
     expect(a.mods.registry.get('block-view', 'beep')).toBeDefined();
     // a restart forgets it
@@ -357,12 +357,12 @@ describe('a hostile mod file is refused in words and writes nothing', () => {
     ['a hidden character in a view key', beep((m) => { m.view.fresh = { [`a${hidden}b`]: 1 }; }), /a text in `view` holds a control/],
     ['a view of 100 kB', beep((m) => { m.view.fields[0].label = 'x'.repeat(100_000); }), /`view` is larger than 32 KB/],
     ['a view that is not an object', beep((m) => { m.view = 'beep'; }), /`view` must be an object/],
-    ['a view of another kind', beep((m) => { m.view.kind = 'other'; }), /`view.kind` must be one of `provides.kinds`/],
-    ['a provides name with a path', beep((m) => { m.provides.kinds = ['../beep']; }), /`provides.kinds` must be a list of at most 50 names/],
+    ['a view of another kind', beep((m) => { m.view.kind = 'other'; }), /`view.kind` must be one of `provides.steps`/],
+    ['a provides name with a path', beep((m) => { m.provides.kinds = ['../beep']; }), /`provides.steps` must be a list of at most 50 names/],
     ['a provides op with a slash and a dot', beep((m) => { m.provides.ops = ['a/b', 'c.d']; }), /`provides.ops` must be a list/],
-    ['a provides key a block cannot add', beep((m) => { m.provides.conditions = ['x']; }), /`provides.conditions` is not something a block mod can add/],
+    ['a provides key a block cannot add', beep((m) => { m.provides.conditions = ['x']; }), /`provides.conditions` is not something a step mod can add/],
     ['a name twice', beep((m) => { m.provides.kinds = ['beep', 'beep']; }), /lists a name twice/],
-    ['no kinds', beep((m) => { m.provides.kinds = []; m.view.kind = 'beep'; }), /`provides.kinds` lists nothing/],
+    ['no kinds', beep((m) => { m.provides.kinds = []; m.view.kind = 'beep'; }), /`provides.steps` lists nothing/],
     ['no order', beep((m) => { delete m.order; }), /`order` must be a number/],
     ['no code', beep((m) => { delete m.main; }), /needs code/],
     ['a main that is not in the file', beep((m) => { m.main = 'other.js'; }), /which is not one of the files in this mod file/],
@@ -386,7 +386,7 @@ describe('a hostile mod file is refused in words and writes nothing', () => {
     expect(r.json.problems.join(' ')).toMatch(words);
     expect(state()).toBe(before);
     expect(fs.existsSync(path.join(w.dir, 'mod-trust.json'))).toBe(false);
-    expect((await list(w)).filter((m) => m.kind === 'block' && !m.pack)).toEqual([]); // M3 Task 3: the default pack's blocks are always there
+    expect((await list(w)).filter((m) => m.kind === 'step' && !m.pack)).toEqual([]); // M3 Task 3: the default pack's blocks are always there
     expect(marked()).toEqual([]);
   });
 
@@ -407,7 +407,7 @@ describe('a hostile mod file is refused in words and writes nothing', () => {
     expect((await modOf(b, 'other'))!.adds).toBeUndefined(); // only a mod that brings a block, condition or card says what it adds
     const row = await modOf(b, 'evil');
     expect(row!.problems.length).toBeGreaterThan(0);
-    expect(row!.adds).toEqual(['adds the block `good`', 'its operations: OP', `may use the attributes: ${Array.from({ length: 50 }, (_, i) => `a${i}`).join(', ')}`]);
+    expect(row!.adds).toEqual(['adds the step `good`', 'its operations: OP', `may use the attributes: ${Array.from({ length: 50 }, (_, i) => `a${i}`).join(', ')}`]);
     expect(NODES.has('good')).toBe(false);
   });
 

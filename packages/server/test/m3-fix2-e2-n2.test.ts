@@ -31,7 +31,7 @@ const copy = (id: string, edit: (m: Record<string, any>) => void = () => {}) => 
   delete m.required;
   edit(m);
   // The shipped code is TypeScript with imports from the repo; a copy here gets a small block of its own (the manifest is what is under test).
-  const code: Record<string, string> = m.main === undefined ? {} : { 'index.js': `export default function activate(api) { api.registerBlock({ kind: ${JSON.stringify(m.provides.kinds[0])}, attrs: ${JSON.stringify(m.provides.attrs ?? [])}, compile() {}, ops: {} }); }\n` };
+  const code: Record<string, string> = m.main === undefined ? {} : { 'index.js': `export default function activate(api) { api.registerBlock({ kind: ${JSON.stringify(m.provides.steps[0])}, attrs: ${JSON.stringify(m.provides.attrs ?? [])}, compile() {}, ops: {} }); }\n` };
   h.writeMod(id, m, code);
 };
 const CORE = ['refusal', 'run_paused', 'judge', 'link_budget_exceeded'];

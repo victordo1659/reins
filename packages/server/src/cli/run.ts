@@ -80,7 +80,7 @@ export const command: CliCommand = {
       makeEngine: (cb) => engineOf({ provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}), settings, ...cb }),
       subagentEngine: (s, cb) => {
         // W34 (D8): the step's own `model`, else its `role` (or its kind's default role) when the map has a model for it now, else the CLI's model.
-        const kindRole = s.kind ? (mods.registry.list('block') as Array<{ manifest?: { provides?: { kinds?: string[] }; defaultRole?: string } }>).find((m) => m.manifest?.provides?.kinds?.includes(s.kind!))?.manifest?.defaultRole : undefined;
+        const kindRole = s.kind ? (mods.registry.list('step') as Array<{ manifest?: { provides?: { steps?: string[] }; defaultRole?: string } }>).find((m) => m.manifest?.provides?.steps?.includes(s.kind!))?.manifest?.defaultRole : undefined;
         const roleId = s.role ?? kindRole;
         const roles = rolesOf(mods.registry);
         const byRole = s.model || !roleId ? undefined : roleModel(roleId, {

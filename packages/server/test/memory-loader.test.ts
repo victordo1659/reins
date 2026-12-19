@@ -51,7 +51,7 @@ describe('memory mods', () => {
   it('registerMemory from a block mod is refused with words', async () => {
     h.writeMod('bad', { reins: 1, id: 'bad', kind: 'block', version: '1.0.0', label: 'bad', main: 'index.js', order: 140, provides: { kinds: ['zz'], ops: ['ZZ'], attrs: [], events: [] }, view: { kind: 'zz', order: 140, colour: 'soft', fields: [], line: ['zz'], card: { label: 'zz', section: 'Flow' } } }, { 'index.js': code('api.registerMemory(() => ({}));') });
     const mods = await load();
-    expect(find(mods, 'bad').problems).toEqual(['`bad`: `registerMemory` is for memory mods; this is a block mod.']);
+    expect(find(mods, 'bad').problems).toEqual(['`bad`: `registerMemory` is for memory mods; this is a step mod.']);
     expect(mods.registry.has('memory-impl', 'bad')).toBe(false);
   });
 
