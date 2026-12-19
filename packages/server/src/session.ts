@@ -464,14 +464,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     for (const [qid, p] of [...pending]) if ((!kind || p.q.kind === kind) && (owner === undefined ? !bgCard(p.q) : (p.q.owner ?? '') === owner)) settle(qid, null, why);
   };
 
-  /** Auto-approve is one setting for all of Reins (W32), not a field of the chat. */
-  const autoOn = () => readSetting(store, 'autoApprove');
+  /** A scheduled job's own rule for this chat (W44): read once from the newest row that has one, then kept here. A person's message ends it (`null`). It is never the global setting. */
+  let chatAuto: boolean | undefined = (store.readLog(id).filter((r) => r.type === 'settings' && 'chatAuto' in (r.data as object)).at(-1)?.data as { chatAuto?: boolean | null } | undefined)?.chatAuto ?? undefined;
+  /** What auto-approve is for tools, shell, switch and resume: the chat's own rule, else the one setting for all of Reins (W32). */
+  const autoOn = () => chatAuto ?? readSetting(store, 'autoApprove');
+  /** Trust questions (a playbook's commands, a provider's address) follow only the global setting: a yes there is saved beyond this chat. */
+  const globalAuto = () => readSetting(store, 'autoApprove');
   const fenceOn = () => deps.parallel?.approve?.(id) === 'fence' || ownFence;
   /** The owner's rule: what auto-approve or a fence answers. Tool is not here: its fence table and session rule stand. Budget, usd, gate and judge are never answered. Consent is answered (W17): auto-approve means no card and no prompt; the question row still names the host, the yes is logged `by: 'auto'`, and the grant shows in Settings. */
   const autoAnswer = (q: Question): string | undefined => {
     if (q.human || !(autoOn() || fenceOn())) return undefined;
     // The chat's own fence leaves a trust question (folder hooks) to the user.
-    if (q.kind === 'trust') return autoOn() || deps.parallel?.approve?.(id) === 'fence' ? 'y' : undefined;
+    if (q.kind === 'trust') return globalAuto() || deps.parallel?.approve?.(id) === 'fence' ? 'y' : undefined;
     if (q.kind === 'switch') return 'switch';
     if (q.kind !== 'resume') return undefined;
     const used = store.readLog(id).filter((r) => r.type === 'answer' && r.runId === runId && (r.data as { by?: string; answer?: string }).by === 'auto' && (r.data as { answer?: string }).answer === 'resume').length;
@@ -2948,7 +2952,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    * `estimate` and `label` describe the target model (the server knows the provider's prices; the session does not).
    * A model switch retires the process; the next reply opens `--resume <same id>` on the new model (F1).
    */
-  function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence' }): Ack {
+  function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence'; chatAuto?: boolean | null }): Ack {
     const from = store.getSession(id)!.model;
     // `provider`: the provider the model is on, when it is not the session's own. A model of the same name on another provider is still a switch.
     const moving = p.provider !== undefined && p.provider !== store.getSession(id)!.engine;
@@ -2980,7 +2984,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (p.autoApprove !== undefined) store.putSetting('autoApprove', p.autoApprove);
     if (p.title !== undefined) store.updateSession(id, { title: p.title });
     // The chat's own limit has no column: the row is the record (the newest one wins, `chatCap`).
-    const logged = { ...patch, ...(p.capUsd !== undefined ? { capUsd: p.capUsd } : {}) };
+    // This chat's own approval rule is a row, never `putSetting`. Ending a rule that is not there writes nothing.
+    const ruled = p.chatAuto !== undefined && (p.chatAuto !== null || chatAuto !== undefined);
+    if (p.chatAuto !== undefined) chatAuto = p.chatAuto ?? undefined;
+    const logged = { ...patch, ...(p.capUsd !== undefined ? { capUsd: p.capUsd } : {}), ...(ruled ? { chatAuto: p.chatAuto } : {}) };
     if (Object.keys(logged).length) log('settings', logged);
     if (p.approve === 'fence') ownFence = true;
     if (leveling) applyEffort(p.effort!, p.effortLabel ?? p.effort!);

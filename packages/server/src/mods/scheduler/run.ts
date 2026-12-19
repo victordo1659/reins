@@ -39,6 +39,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
   const end = (job: Job, run: Run, change: Partial<Run>) => {
     const row = { ...run, ...change, endedAt: host.now() };
     const j = patchRun(job.id, run.at, { ...change, endedAt: row.endedAt });
+    if (run.sessionId) host.release?.(run.sessionId); // the job's own approval rule holds for its run only
     if (j) send(j, row);
   };
   // A row for a run that never got a chat (a skip, a miss, a failure before the start).
@@ -82,22 +83,22 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
   }
 
   // The run row goes to the file before the chat starts: a crash during a fire never fires it twice.
-  async function launch(job: Job, move: Partial<Job>): Promise<string | undefined> {
+  async function launch(job: Job, move: Partial<Job>): Promise<{ sessionId: string } | { error: string }> {
     const now = host.now();
     if (!fs.statSync(job.cwd, { throwIfNoEntry: false })?.isDirectory()) {
       const why = 'The folder is gone.';
       book1(job, move, { at: now, endedAt: now, status: 'failed', why });
-      return why;
+      return { error: why };
     }
     const row: Run = { at: now, status: 'running' };
     const saved = patch(job.id, (x) => addRun({ ...x, ...move }, row));
-    if (!saved) return 'No such job.';
+    if (!saved) return { error: 'No such job.' };
     let made: { sessionId: string } | { error: string };
     try { made = await host.startChat(saved as unknown as Record<string, unknown>); } catch (e) { made = { error: e instanceof Error ? e.message : String(e) }; }
-    if ('error' in made) { end(saved, row, { status: 'failed', why: made.error }); return made.error; }
+    if ('error' in made) { end(saved, row, { status: 'failed', why: made.error }); return made; }
     clock.set(made.sessionId, { at: now, waited: 0 });
     patchRun(job.id, now, { sessionId: made.sessionId });
-    return undefined;
+    return made;
   }
 
   async function fire(): Promise<void> {
@@ -135,11 +136,11 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
         if (!st || st.status === 'idle') end(job, run, { status: 'failed', why: CLOSED });
       }
     },
-    /** Fires one job now, outside its schedule (its next time stays). The words why not, or undefined. */
-    async runNow(id: string): Promise<string | undefined> {
+    /** Fires one job now, outside its schedule (its next time stays). The chat id, or the words why not. */
+    async runNow(id: string): Promise<{ sessionId: string } | { error: string }> {
       const job = book.read().find((j) => j.id === id);
-      if (!job) return 'No such job.';
-      if (job.runs.some(live)) return 'The last run is still going.';
+      if (!job) return { error: 'No such job.' };
+      if (job.runs.some(live)) return { error: 'The last run is still going.' };
       return launch(job, {});
     },
   };

@@ -668,7 +668,7 @@ export default function activate(api) {
 }
 ```
 
-The host has `startChat(job)` (a new chat, answers `{ sessionId }` or `{ error }`), `chatState(id)` (running, idle or waiting, the open question, the last answer text, the cost), `stop(id)`, `note(id, text)`, `dir` (the home), `now()`, `every(ms, fn)`, `setting(key)`, and `mods` and `redact`. A run is a normal chat, so it follows the one auto-approve setting. The bundled `scheduler` is the one that comes with Reins: see "Schedule a job" in the main README.
+The host has `startChat(job)` (a new chat, answers `{ sessionId }` or `{ error }`), `chatState(id)` (running, idle or waiting, the open question, the last answer text, the cost), `stop(id)`, `note(id, text)`, `dir` (the home), `now()`, `every(ms, fn)`, `setting(key)`, and `mods` and `redact`. A run is a normal chat, so it follows the one auto-approve setting, unless the job carries its own `autoApprove` (true or false). That rule holds in that chat only, never changes the setting, and ends when a person acts in the chat or the run ends. The host may also have `release(id)`, called when a run ends. The bundled `scheduler` is the one that comes with Reins: see "Schedule a job" in the main README.
 
 A `delivery` mod says where the end of a scheduled run goes. A job lists `deliver` entries: `"<id>"` or `"<id>:<target>"`. The id is the text before the first colon, and the target is passed on as written, so one delivery can serve many channels. Two forms:
 

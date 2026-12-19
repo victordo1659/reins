@@ -2000,10 +2000,16 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if ('fail' in r) return r.fail;
         const closed = new AbortController();
         res.on('close', () => { if (!res.writableEnded) closed.abort(); });
+        takeOver(s, m[2]!);
         return actions[m[2]!]!(s, r.b, ctxFor(closed.signal));
       }
     }
     return fail(404, 'Not found.');
+  }
+
+  /** A person (the app or a channel) acting in a chat ends the scheduler's rule for it (W44): only the scheduler's own first message runs under a job's `autoApprove`. */
+  function takeOver(s: Session, action: string) {
+    if (['message', 'answer', 'card', 'run', 'resume', 'template', 'goal'].includes(action)) s.settings({ chatAuto: null });
   }
 
   /** What a message warms before it is read. */
@@ -2088,7 +2094,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
   }
 
-  // W32: the scheduler's host. A scheduled chat is made as `reins ask` makes one (cli/ask.ts), inside this server. No fence and no autoApprove of its own: it follows the global setting.
+  // W32: the scheduler's host. A scheduled chat is made as `reins ask` makes one (cli/ask.ts), inside this server. No fence. It follows the global auto-approve setting unless the job has its own `autoApprove`, which holds in that chat only (a row, never the setting) until a person acts there or the run ends.
   let scheduler: Scheduler | undefined;
   const schedulerHost: SchedulerHost = {
     dir: o.dir,
@@ -2108,7 +2114,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return undefined;
     },
     startChat: async (j) => {
-      const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number };
+      const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; autoApprove?: unknown };
       let file: string | undefined;
       if (job.prompt === undefined) {
         const named = job.playbook ?? '';
@@ -2130,6 +2136,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (byRole && 'words' in byRole) noteOnce(id, byRole.words);
       const s = sessions.get(id)!;
       s.reviewOff();
+      if (typeof job.autoApprove === 'boolean') s.settings({ chatAuto: job.autoApprove });
       const cap = job.capUsd ?? (readSetting(o.store, 'cron.capUsd') || undefined);
       if (cap) {
         const set = s.settings({ capUsd: cap });
@@ -2155,6 +2162,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       };
     },
     stop: (id) => { sessions.get(id)?.card('', 'stop'); },
+    release: (id) => { sessions.get(id)?.settings({ chatAuto: null }); },
     note: (id, text) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type: 'note', data: { text: redact(text) } })); },
   };
 
@@ -2245,6 +2253,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       };
       let r: Reply;
       subs.add(watch);
+      takeOver(s, action);
       try { r = await actions[action]!(s, body as Body, ctx); } finally { subs.delete(watch); }
       return r.status === 200 ? { ok: true, seqs } : no(r);
     } catch (e) {

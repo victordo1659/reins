@@ -137,6 +137,14 @@ describe('checkJob', () => {
     expect(err({ ...base, approve: 'fence' })).toContain('no approve field');
     expect(err({ ...base, colour: 'red' })).toContain('not a job field');
   });
+  it('autoApprove is true or false, never the agent\'s, and a user job keeps it', () => {
+    expect(err({ ...base, autoApprove: 'yes' })).toContain('autoApprove is true or false');
+    expect(err({ ...base, by: 'agent', autoApprove: true })).toContain('cannot set autoApprove');
+    expect(good({ ...base, autoApprove: true }).autoApprove).toBe(true);
+    expect(good({ ...base, autoApprove: false }).autoApprove).toBe(false);
+    expect(good(base)).not.toHaveProperty('autoApprove');
+    expect(err({ ...base, approve: 'fence' })).toContain('Use autoApprove');
+  });
   it('checks deliveries', () => {
     expect(good({ ...base, deliver: ['delivery-app', 'toy:#general'] }).deliver).toEqual(['delivery-app', 'toy:#general']);
     expect(err({ ...base, deliver: ['bad id'] })).toContain('<id>:<target>');

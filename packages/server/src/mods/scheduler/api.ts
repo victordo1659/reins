@@ -24,7 +24,7 @@ export interface CronChecks {
 
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const bad = (error: string, status = 400): CronReply => ({ status, body: { error } });
-const MODEL_KEYS = ['provider', 'model', 'effort'] as const;
+const MODEL_KEYS = ['provider', 'model', 'effort', 'autoApprove'] as const; // the user's alone: an agent never sees, sets or clears them
 
 function folderWords(cwd: string, dir: string): string | undefined {
   const root = rootFolderWords(cwd);
@@ -44,8 +44,8 @@ function firstAt(text: string, now: number): { at: number } | { error: string } 
   return at === undefined ? { error: 'That schedule never runs.' } : { at };
 }
 
-/** `runNow(id)`: fires a job now, outside its schedule; the words why not, or undefined. */
-export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string) => Promise<string | undefined>): CronHandler {
+/** `runNow(id)`: fires a job now, outside its schedule; the chat id, or the words why not. */
+export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string) => Promise<{ sessionId: string } | { error: string }>): CronHandler {
   const { has = () => false, checkModel } = host as SchedulerHost & CronChecks;
   const num = (k: string): number => (typeof host.setting(k) === 'number' ? (host.setting(k) as number) : 0);
 
@@ -99,8 +99,8 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     }
     if (req.method !== 'POST') return bad('Not found.', 404);
     if (act === 'run') {
-      const why = await runNow(id);
-      return why ? bad(why) : { status: 200, body: { ok: true } };
+      const made = await runNow(id);
+      return 'error' in made ? bad(made.error) : { status: 200, body: { ok: true, sessionId: made.sessionId } };
     }
     if (act === 'pause' || act === 'resume') {
       if (act === 'resume' && old.ended) return bad('This job has ended. Make a new one.');

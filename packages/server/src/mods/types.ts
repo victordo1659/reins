@@ -320,6 +320,8 @@ export interface SchedulerHost {
   /** The chat's state now: undefined when it is gone. `question` is the open question's kind and first line. */
   chatState(id: string): { status: 'running' | 'idle' | 'waiting'; question?: { kind: string; line: string }; text?: string; costUsd?: number; failed?: boolean } | undefined;
   stop(id: string): void;
+  /** A run ended: the chat's own approval rule (the job's `autoApprove`) ends with it. */
+  release?(id: string): void;
   note(id: string, text: string): void;
   /** The Reins home (`<REINS_HOME>/.reins`). */
   dir: string;

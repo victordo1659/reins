@@ -18,7 +18,8 @@ import type { SchedulerHost } from '../src/scheduler-host.js';
 import { startFakeProvider } from './fake-provider.js';
 import { cleanupAll, fakeHome } from './cli-fake.js';
 import { FAKE_PROVIDER, repliesOf, until, type LoopTurn } from './helpers.js';
-import { askedQuestion, cleanup, idleMachine, openQuestions, PROBE, tmpDir } from './http-helpers.js';
+import { readSetting } from '../src/settings.js';
+import { askedQuestion, cleanup, idleMachine, openQuestions, PROBE, request, tmpDir } from './http-helpers.js';
 
 vi.mock('../src/mods/scheduler/deliver.js', () => ({ deliver: vi.fn(async () => undefined) }));
 vi.setConfig({ testTimeout: 30_000 });
@@ -119,7 +120,7 @@ describe('the tick, against a scripted host', () => {
     await x.runner.tick();
     expect(x.h.started).toHaveLength(1);
     expect(x.jobs()[0]!.runs.map((r) => r.status)).toEqual(['running', 'skipped', 'skipped']);
-    expect(await x.runner.runNow('j1')).toBe('The last run is still going.');
+    expect(await x.runner.runNow('j1')).toEqual({ error: 'The last run is still going.' });
     expect(x.h.started).toHaveLength(1);
   });
 
@@ -295,7 +296,7 @@ describe('the tick, against a scripted host', () => {
 });
 
 /** A real server (real loop, fake Messages server) with the scheduler's clock and timer in the test's hands. */
-async function boot(turns: LoopTurn[]) {
+async function boot(turns: LoopTurn[], o: { consent?: boolean } = {}) {
   const dir = tmpDir();
   const cwd = tmpDir();
   const store = openStore(':memory:');
@@ -309,21 +310,24 @@ async function boot(turns: LoopTurn[]) {
     auth: { style: 'header', header: 'x-api-key', keyEnv: ['FAKE_API_KEY'] }, defaultModel: 'fake-model', models: [{ id: 'fake-model', context: 200_000, maxOutput: 8_000, price }],
   }));
   setKey(dir, FAKE_PROVIDER, 'sk-test-0123456789abcdef');
-  store.grantConsent(FAKE_PROVIDER, new URL(fake.url).origin);
+  if (o.consent !== false) store.grantConsent(FAKE_PROVIDER, new URL(fake.url).origin);
   store.putSetting('defaultProvider', FAKE_PROVIDER);
   const env = { ...process.env, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_OAUTH_TOKEN: '' };
   const mods = await startMods({ dir, env: {} });
   const clock = { t: T0, timers: [] as Array<{ ms: number; fn: () => unknown }> };
-  const srv = await startServer({
+  const start = () => startServer({
     store, dir, mods, env, probe: async () => PROBE, makeEngine: makeEngineFrom(mods, { env, home: dir }, (id, origin) => store.hasConsent(id, origin)), machine: idleMachine,
     schedulerClock: {
       now: () => clock.t,
       every: (ms, fn) => { const e = { ms, fn }; clock.timers.push(e); return () => { clock.timers = clock.timers.filter((x) => x !== e); }; },
     },
   });
-  closers.push(async () => { await srv.close(); await mods.dispose(); await fake.close(); store.close(); });
+  const w = { srv: await start() };
+  closers.push(async () => { await w.srv.close(); await mods.dispose(); await fake.close(); store.close(); });
   return {
-    store, dir, cwd, clock, srv,
+    store, dir, cwd, clock, get srv() { return w.srv; },
+    // A restart: the server is closed and made again on the same store and home.
+    restart: async () => { await w.srv.close(); w.srv = await start(); },
     tick: async () => { await clock.timers.find((x) => x.ms === 30_000)!.fn(); },
     jobs: () => readJobs(dir).jobs,
     chats: () => store.listSessions().filter((s) => s.title?.startsWith('Scheduled:')),
@@ -380,6 +384,108 @@ describe('scheduled chats in a real server', () => {
     expect(fs.existsSync(path.join(on.cwd, 'ran.txt'))).toBe(true);   // the shell call ran: no fence
     await on.tick();
     expect(on.jobs()[0]!.runs[0]!.status).toBe('done');
+  });
+
+  describe('a job\'s own approval rule', () => {
+    const say = (w: Awaited<ReturnType<typeof boot>>, id: string, text: string) => request(w.srv, 'POST', `/api/sessions/${id}/message`, { body: { text } });
+    const chatAuto = (w: Awaited<ReturnType<typeof boot>>, id: string) => w.store.readLog(id).filter((r) => r.type === 'settings' && 'chatAuto' in (r.data as object)).map((r) => (r.data as { chatAuto: unknown }).chatAuto);
+
+    it('true with the global setting off: its shell call runs with no card, a plain chat still asks, and nothing global or logged as autoApprove moves', async () => {
+      const w = await boot([{ tools: [SHELL] }, { tools: [SHELL] }]);
+      writeJobs(w.dir, [job(w.cwd, { autoApprove: true })]);
+      await w.tick();
+      const id = w.chats()[0]!.id;
+      await w.idle(id);
+      expect(openQuestions(w.store.readLog(id))).toEqual([]);
+      expect(fs.existsSync(path.join(w.cwd, 'ran.txt'))).toBe(true);
+      const plain = (await request(w.srv, 'POST', '/api/sessions', { body: { cwd: tmpDir() } })).json.id as string;
+      expect((await say(w, plain, 'go')).status).toBe(200);
+      await askedQuestion(w.store, plain, 'tool');
+      expect(readSetting(w.store, 'autoApprove')).toBe(false);
+      expect((await request(w.srv, 'GET', '/api/state')).json.autoApprove).toBe(false);
+      expect(w.store.readLog(id).some((r) => r.data && typeof r.data === 'object' && 'autoApprove' in r.data)).toBe(false);
+      expect(chatAuto(w, id)).toEqual([true]);
+    });
+
+    it('false with the global setting on: its shell call opens a card and the run becomes needs-you', async () => {
+      const w = await boot([{ tools: [SHELL] }]);
+      w.store.putSetting('autoApprove', true);
+      writeJobs(w.dir, [job(w.cwd, { autoApprove: false })]);
+      await w.tick();
+      await askedQuestion(w.store, w.chats()[0]!.id, 'tool');
+      await w.tick();
+      expect(w.jobs()[0]!.runs[0]).toMatchObject({ status: 'needs-you' });
+    });
+
+    it('a person taking over (a message) ends the rule: the next tool call asks, also after a restart', async () => {
+      const w = await boot([{ tools: [SHELL] }, { text: 'REINS: ok' }, { tools: [SHELL] }]);
+      writeJobs(w.dir, [job(w.cwd, { autoApprove: true })]);
+      await w.tick();
+      const id = w.chats()[0]!.id;
+      await w.idle(id);
+      expect((await say(w, id, 'hi')).status).toBe(200);   // Watch, Take back control and a channel all send ordinary messages
+      await until(() => w.store.readLog(id).filter((r) => r.type === 'turn_ended').length >= 2, 20_000);
+      expect(chatAuto(w, id)).toEqual([true, null]);
+      await w.restart();
+      expect((await say(w, id, 'again')).status).toBe(200);
+      await askedQuestion(w.store, id, 'tool');
+    });
+
+    it('the run ending ends the rule', async () => {
+      const w = await boot([{ tools: [SHELL] }]);
+      writeJobs(w.dir, [job(w.cwd, { autoApprove: true })]);
+      await w.tick();
+      const id = w.chats()[0]!.id;
+      await w.idle(id);
+      await w.tick();
+      expect(w.jobs()[0]!.runs[0]!.status).toBe('done');
+      expect(chatAuto(w, id)).toEqual([true, null]);
+    });
+
+    it('a restart ends the run it cut, so it ends the rule too (an open rule is read again by the session: cron-tool)', async () => {
+      const w = await boot([{ tools: [SHELL] }]);
+      writeJobs(w.dir, [job(w.cwd, { autoApprove: true })]);
+      await w.tick();
+      const id = w.chats()[0]!.id;
+      await w.idle(id);
+      await w.restart();
+      expect(chatAuto(w, id)).toEqual([true, null]);
+      expect(openQuestions(w.store.readLog(id))).toEqual([]);
+    });
+
+    it('a chatAuto sent over HTTP to a plain chat changes nothing', async () => {
+      const w = await boot([{ tools: [SHELL] }]);
+      const plain = (await request(w.srv, 'POST', '/api/sessions', { body: { cwd: tmpDir() } })).json.id as string;
+      await request(w.srv, 'POST', `/api/sessions/${plain}/settings`, { body: { chatAuto: true } });
+      expect(chatAuto(w, plain)).toEqual([]);
+      await say(w, plain, 'go');
+      await askedQuestion(w.store, plain, 'tool');
+    });
+
+    it('a playbook job with true and the global setting off still asks to trust the commands, and trusts nothing', async () => {
+      const w = await boot([{ text: 'REINS: done' }]);
+      const trust = vi.spyOn(w.store, 'trust');
+      const file = path.join(w.cwd, 'nightly.reins.md');
+      fs.writeFileSync(file, '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n## phase go\n> do it\n');
+      writeJobs(w.dir, [job(w.cwd, { prompt: undefined, playbook: file, autoApprove: true })]);
+      await w.tick();
+      const id = w.chats()[0]!.id;
+      await askedQuestion(w.store, id, 'trust');
+      await w.tick();
+      expect(w.jobs()[0]!.runs[0]).toMatchObject({ status: 'needs-you' });
+      expect(trust).not.toHaveBeenCalled();
+    });
+
+    it('a provider consent question is not answered by the job\'s rule either', async () => {
+      const w = await boot([{ text: 'REINS: done' }], { consent: false });
+      const grant = vi.spyOn(w.store, 'grantConsent');
+      writeJobs(w.dir, [job(w.cwd, { autoApprove: true })]);
+      await w.tick();
+      await askedQuestion(w.store, w.chats()[0]!.id, 'trust');
+      await w.tick();
+      expect(w.jobs()[0]!.runs[0]).toMatchObject({ status: 'needs-you' });
+      expect(grant).not.toHaveBeenCalled();
+    });
   });
 
   it('a playbook job runs the file in a chat (runFile), by its path', async () => {
