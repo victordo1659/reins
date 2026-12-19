@@ -82,7 +82,7 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     await chat.waitFor();
     await quiet('openai-chat');
     await pick('openai-chat');
-    await detail.getByText(/^Protocols · .*Ships with Reins$/).waitFor();
+    await detail.getByText(/^Providers · .*Ships with Reins$/).waitFor();
     await detail.getByText('needed by Shown', { exact: true }).waitFor();
     expect(await detail.getByRole('button', { name: /^(Remove|Edit|Trust|Test connection)/ }).count()).toBe(0);
 
@@ -121,7 +121,7 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     const wirey = other('wirey');
     await wirey.getByText('Needs trust', { exact: true }).waitFor();
     await pick('wirey');
-    await detail.getByText(/^Protocols · .*Yours$/).waitFor();
+    await detail.getByText(/^Providers · .*Yours$/).waitFor();
     expect(ran()).toEqual([]);
 
     // 4. Trust shows the code prompt first; Cancel runs nothing; the confirm trusts exactly these bytes and runs the code once

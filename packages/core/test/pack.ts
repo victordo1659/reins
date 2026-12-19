@@ -61,7 +61,7 @@ export async function registerPack(dir: string): Promise<() => void> {
   try {
     for (const mod of packMods(dir)) {
       const { main, order } = mod.manifest;
-      if (main === undefined) continue; // data only (working words, the goal judge, the roles): no code to activate
+      if (main === undefined && mod.manifest.provides === undefined) continue; // data only (working words, the goal judge, the roles): no code to activate; a mod that brings steps or tests needs `main`
       // A tool mod registers through the server loader (`registerTool`), which this api does not have; and it imports the server's own files, so it cannot be a Customize copy either.
       if (mod.manifest.kind === 'tool') throw new Error(`pack mod ${mod.id}: a tool mod cannot say "pack": "default" (it needs the server loader and the server's own files; the pack is blocks, conditions, cards and data)`);
       if (typeof main !== 'string' || typeof order !== 'number') throw new Error(`pack mod ${mod.id}: needs "main" and a numeric "order"`);

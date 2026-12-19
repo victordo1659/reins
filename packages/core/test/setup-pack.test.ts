@@ -133,7 +133,7 @@ describe('registerPack', () => {
   });
 
   it('a pack mod with no numeric order, no main, or code that is not a function throws, and nothing earlier stays registered', async () => {
-    for (const [name, patch] of [['order', { order: 'x' }], ['main', { main: undefined }]] as Array<[string, Record<string, unknown>]>) {
+    for (const [name, patch] of [['order', { order: 'x' }], ['main', { main: undefined, provides: { kinds: ['tblock'] } }]] as Array<[string, Record<string, unknown>]>) {
       const root = makePack();
       put(root, 'zbad', { reins: 1, id: 'zbad', kind: 'block', version: '1.0.0', label: 'B', main: 'index.js', order: 40, pack: 'default', ...patch }, { 'index.js': 'export default function () {}\n' });
       const before = [...NODES.keys()];
