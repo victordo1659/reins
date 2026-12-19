@@ -67,8 +67,8 @@ describe('roles kind', () => {
   });
 });
 
-describe('block defaultRole', () => {
-  const block = (over: Record<string, unknown>) => problems('block', { id: 'b', order: 10, main: 'x.js', provides: { kinds: ['b'] }, view: { kind: 'b', fields: [], line: [] }, ...over });
+describe('step defaultRole', () => {
+  const block = (over: Record<string, unknown>) => problems('step', { id: 'b', order: 10, main: 'x.js', provides: { steps: ['b'] }, view: { kind: 'b', fields: [], line: [] }, ...over });
   it('a role id passes; anything else is refused', () => {
     expect(block({ defaultRole: 'build' })).not.toContain('defaultRole');
     for (const v of ['Build', '', 7, 'a b']) expect(block({ defaultRole: v }), String(v)).toContain('`defaultRole` must be a role id');
