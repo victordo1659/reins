@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "card-stop",
-  "kind": "card",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Card: stop",
   "description": "Pauses the run and shows you the text",

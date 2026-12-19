@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "skills-media",
-  "kind": "skill-source",
+  "kind": "skills",
   "version": "1.0.0",
   "label": "Media",
   "description": "Two skills for sound and video: ffmpeg recipes, and subtitles (transcribe, save an .srt, burn it in)",

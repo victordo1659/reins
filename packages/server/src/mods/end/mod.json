@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "end",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "End",
   "description": "Stops the playbook",
@@ -9,7 +9,7 @@
   "order": 130,
   "pack": "default",
   "required": true,
-  "provides": { "kinds": ["end"] },
+  "provides": { "steps": ["end"] },
   "view": {
     "kind": "end",
     "order": 120,

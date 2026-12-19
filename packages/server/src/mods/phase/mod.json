@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "phase",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Phase",
   "description": "A titled turn: the step every playbook is built from",
@@ -9,7 +9,7 @@
   "order": 10,
   "pack": "default",
   "required": true,
-  "provides": { "kinds": ["phase"], "attrs": ["mode", "skills"] },
+  "provides": { "steps": ["phase"], "attrs": ["mode", "skills"] },
   "view": {
     "kind": "phase",
     "node": { "family": "phase", "menu": { "label": "Ask AI", "hint": "Tell an AI what to do" }, "variant": "Main model", "disc": true },

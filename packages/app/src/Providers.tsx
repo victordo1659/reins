@@ -4,7 +4,7 @@ import { cx } from './generic.js';
 import { editBody, emptyModel, errorsByField, formToManifest, type AuthStyle, type ProviderForm } from './providerForm.js';
 import { LogIn } from './LogIn.js';
 import { Pop } from './Pop.js';
-import { otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
+import { isProvider, otherMeta, rowInfo, stopsLine, type ModRow, type Served } from './providersStatus.js';
 import { isLogo } from './store.js';
 
 const url = (id: string, tail = '') => `/api/mods/${encodeURIComponent(id)}${tail}`;
@@ -178,7 +178,7 @@ const removeWords = (row: KindRow) => `Remove ${row.label}? ${!row.bundled && ro
  */
 export function Row({ row, used, reload, edit, customize, served, pane, next }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit?: (r: ModRow) => void; customize?: (file: string) => void; served?: Served; pane?: boolean; next?: string }) {
   const info = rowInfo(row, served, used);
-  const provider = row.kind === 'provider';
+  const provider = isProvider(row);
   const [msg, setMsg] = useState('');
   const [bad, setBad] = useState(false);
   // What the dialog is about: the host it shows and the exact origin the server asked about, which the Allow button sends back.

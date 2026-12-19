@@ -1,14 +1,14 @@
 {
   "reins": 1,
   "id": "run",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Run",
   "description": "Runs a shell command and follows its result",
   "main": "index.js",
   "order": 30,
   "pack": "default",
-  "provides": { "kinds": ["run"], "ops": ["RUN"], "attrs": ["cmd"] },
+  "provides": { "steps": ["run"], "ops": ["RUN"], "attrs": ["cmd"] },
   "view": {
     "kind": "run",
     "node": { "family": "run", "menu": { "label": "Run command", "hint": "Tests, a build, any command" }, "ports": { "fail": "If it fails" }, "leavesLoop": true },

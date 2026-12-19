@@ -4,7 +4,7 @@ import { cx } from './generic.js';
 import { OptionPicker } from './OptionPicker.js';
 import { McpForm } from './McpFormView.js';
 import { GlyphContext, ModIcon, Row, type KindRow } from './Providers.js';
-import { nextDefault, usedBy, type Served } from './providersStatus.js';
+import { isWire, nextDefault, usedBy, type Served } from './providersStatus.js';
 import type { ModsData } from './settings/index.js';
 import { cardsOf, grouped, inTab, kindNav, matches, pillOf, resultLine, sourceLine, type Card, type InstallResult, type Tab } from './store.js';
 import './modstore.css';
@@ -131,7 +131,7 @@ export function ModStore({ mods, welcome = false, title, onClose, customize, onC
   const reload = async () => { await mods.reload(); onChanged?.(); };
 
   const all = cardsOf(mods.rows, mods.chooser);
-  const pool = welcome ? all.filter((c) => c.kind === 'provider') : all.filter((c) => inTab(c, tab));
+  const pool = welcome ? all.filter((c) => c.kind === 'provider' && !(c.row && isWire(c.row))) : all.filter((c) => inTab(c, tab));
   const nav = kindNav(pool, mods.kinds);
   const now = nav.some((k) => k.id === group) ? group : nav[0]?.id;   // opens on the first group that has mods
   const searching = text.trim() !== '';

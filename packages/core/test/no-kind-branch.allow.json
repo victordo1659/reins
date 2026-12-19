@@ -767,12 +767,9 @@
       "packages/server/src/mods/fetch/reader.ts": [
         "let got: { text: string; model: string };"
       ],
-      "packages/server/src/mods/kinds.ts": [
+      "packages/server/src/mod-kinds/provider.ts": [
         "const named = Object.keys(n).find((k) => !['tool', 'model', 'usdPerCall'].includes(k));",
-        "if (!isObj(n) || !isObj(n.tool)) bad(`\\`${field}\\` must be { \"tool\": the provider's ${noun} tool object, \"model\" (optional), \"usdPerCall\" (optional) }.`);",
-        "image: ['prompt', 'size', 'model', 'images'],",
-        "speech: ['text', 'textFile', 'voice', 'speed', 'percent', 'model', 'out'],",
-        "transcribe: ['file', 'input', 'lang', 'model', 'out'],"
+        "if (!isObj(n) || !isObj(n.tool)) bad(`\\`${field}\\` must be { \"tool\": the provider's ${noun} tool object, \"model\" (optional), \"usdPerCall\" (optional) }.`);"
       ],
       "packages/app/src/DraftPlaybook.tsx": [
         "type RoleStep = { role?: string; why?: string; model?: { model: string; label: string; inputPrice?: number } };"
@@ -833,6 +830,11 @@
       ],
       "packages/server/src/learn-pass.ts": [
         "export function pickModel<R>(o: { roleModel?: R | undefined; small?: string | undefined; catalog: CatalogModel[]; chat?: Price | undefined }): { role: R } | { small: string } | { model: string } | { chat: true } | { skip: string } {"
+      ],
+      "packages/server/src/mod-kinds/media.ts": [
+        "speech: ['text', 'textFile', 'voice', 'speed', 'percent', 'model', 'out'],",
+        "transcribe: ['file', 'input', 'lang', 'model', 'out'],",
+        "image: ['prompt', 'size', 'model', 'images'],"
       ]
     }
   },

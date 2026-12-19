@@ -9,7 +9,9 @@ import { hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, type EngineProb
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
+import { isWire } from './mod-kinds/provider.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
+import { migrateMods } from './mods/migrate.js';
 import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills, type Skill } from './skills.js';
@@ -466,7 +468,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const mcpServers = (): McpServer[] => mods.registry.ids('mcp-server').flatMap((id) => {
     const m = mods.registry.get<LoadedMod>('mcp-server', id);
     const raw = isObject(m?.manifest) ? m.manifest : undefined;
-    if (!m || !raw || (typeof raw.command !== 'string' && typeof raw.url !== 'string')) return [];
+    if (!m || !raw || raw.paths !== undefined || (typeof raw.command !== 'string' && typeof raw.url !== 'string')) return [];   // a finder never runs
     return [{
       id, label: labelOf(m, raw),
       ...(typeof raw.command === 'string' ? { command: raw.command } : {}),
@@ -485,7 +487,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
   function modStatus(m: LoadedMod): { text: string; tone: string; tools?: string[] } | undefined {
     if (m.kind === 'hook') { const h = isObject(m.manifest) ? m.manifest.hooks : undefined; return Array.isArray(h) ? { text: plural(h.length, 'hook'), tone: 'ok' } : undefined; }
-    if (m.kind !== 'mcp-server') return undefined;
+    if (m.kind !== 'mcp-server' || (isObject(m.manifest) && m.manifest.paths !== undefined)) return undefined; // a finder (`paths`) is never started
     // A refused manifest (a bad id, no trust yet) never reaches the pool: its row must not say it will start (bench: `davinci_resolve` said "Starts with a chat" and never ran).
     if (m.problems.length) return { text: 'Will not start: see the problem', tone: 'warn' };
     const s = mcpPool.status(m.id);
@@ -763,13 +765,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // What the chat's model takes in a tool result: the model's own list, else the provider's, else the protocol's (as the loop engine reads it).
     resultAccepts: (provider, model) => {
       const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
-      if (!man) return [];
-      const proto = mods.registry.get<LoadedMod>('protocol', man.protocol)?.manifest as ProtocolManifest | undefined;
+      if (!man || isWire(man)) return [];
+      const proto = mods.registry.get<LoadedMod>('provider', man.protocol)?.manifest as ProtocolManifest | undefined;
       const info = man.models.find((m) => m.id === (model ?? man.defaultModel));
       return (info?.accepts ?? man.accepts ?? proto?.accepts ?? {}).result ?? [];
     },
     // The enabled block mods (data, so a custom block mod appears); the loader's block items and the counts line read them. Condition mods are not listed.
-    blocks: () => mods.registry.list<LoadedMod>('block').map((m) => { const mf = m.manifest as { label?: string; description?: string; view?: { kind?: string } }; return { id: mf.view?.kind ?? m.id, label: mf.label ?? m.id, description: mf.description ?? '' }; }),
+    blocks: () => mods.registry.list<LoadedMod>('step').filter((m) => (m.manifest as { provides?: { steps?: string[] } } | undefined)?.provides?.steps !== undefined).map((m) => { const mf = m.manifest as { label?: string; description?: string; view?: { kind?: string } }; return { id: mf.view?.kind ?? m.id, label: mf.label ?? m.id, description: mf.description ?? '' }; }),
     templates: () => listTemplates(mods).map((t): Playbook => {
       const text = templateText(mods, t.id);
       const usd = 'text' in text ? usdIn(text.text) : undefined;
@@ -1390,6 +1392,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);
     else
     if (req.method === 'POST' && id === 'install' && !action) reply = (await given((b) => installMods(env, b.ids))) as Reply;
+    else if (req.method === 'POST' && id === 'migrate' && !action) reply = await migrateMods(env);
     else if (req.method === 'POST' && id === 'custom' && !action) reply = (await given((b) => addCustom(env, b))) as Reply;
     else if (req.method === 'POST' && id === 'mcp' && !action) reply = (await given((b) => addMcp(env, b))) as Reply;
     else if (req.method === 'POST' && id === 'hook' && !action) reply = (await given((b) => addHook(env, b))) as Reply;

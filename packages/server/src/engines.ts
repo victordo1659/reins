@@ -5,6 +5,7 @@ import type { EngineProbe } from '@reins/core';
 import { modTrusted, readDisabled, sweepScratch } from './mods/actions.js';
 import { dropCarried, loadMods } from './mods/loader.js';
 import { loopEngine } from './loop/engine.js';
+import { isWire } from './mod-kinds/provider.js';
 import { childEnv, envGet, freshenFor, keyStatus, readSecrets, Redactor, redactCut, StreamRedactor } from './secrets.js';
 import { makeSend } from './send.js';
 import type { Carried, EngineHost, LoadedMod, LoginSpec, Mods, Protocol, ProtocolManifest, ProviderManifest, SendWithKey } from './mods/types.js';
@@ -63,7 +64,11 @@ export async function startMods(o: { dir: string; env: NodeJS.ProcessEnv; /** Te
   return live;
 }
 
-const manifestOf = (mods: Mods, provider: string) => mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
+/** The manifest of a model provider. A wire (isWire) is not one: it has no models, so it gets none here. */
+const manifestOf = (mods: Mods, provider: string) => {
+  const m = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
+  return m && !isWire(m) ? m : undefined;
+};
 
 /** The same JSON with the keys of every object in order, so the order a file happens to list them in is not a change. */
 const canon = (v: unknown): unknown =>
@@ -224,7 +229,7 @@ export function makeEngineFrom(mods: Mods, base: Pick<EngineHost, 'env' | 'home'
     const host = { ...sent, ...base, shellEnv: children, ...rest };
     // A protocol is a wire: Reins owns the conversation and runs it in the API agent loop.
     // What the wire can carry is data in the protocol's manifest (`accepts`); the engine reads it last, after the model's and the provider's.
-    const protocolAccepts = (mods.registry.get<LoadedMod>('protocol', found.manifest.protocol)?.manifest as ProtocolManifest | undefined)?.accepts;
+    const protocolAccepts = (mods.registry.get<LoadedMod>('provider', found.manifest.protocol)?.manifest as ProtocolManifest | undefined)?.accepts;
     return loopEngine(found.manifest, found.protocol.wire, host, { protocolAccepts });
   };
 }

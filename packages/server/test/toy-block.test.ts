@@ -49,7 +49,7 @@ const installBeep = () => h.writeMod('toy-beep', beepManifest(), { 'index.js': b
 const coreNow = () => JSON.stringify({ n: [...NODES.keys()], c: [...CONDS.keys()], k: [...CARDS.keys()], beep: opOf('BEEP') !== undefined, evil: opOf('EVIL') !== undefined });
 const untouched = (m: Mods, before: string, id = 'bad') => {
   expect(coreNow()).toBe(before);
-  expect(m.registry.has('block', id)).toBe(false);
+  expect(m.registry.has('step', id)).toBe(false);
   expect(m.registry.has('block-view', 'beep')).toBe(false);
 };
 
@@ -61,7 +61,7 @@ describe('toy-beep: a block mod, from one folder to `reins run`', () => {
     installBeep();
     const before = [...NODES.keys()];
     const mods = await load();
-    expect(find(mods, 'toy-beep')).toMatchObject({ kind: 'block', problems: [], trusted: true, hasCode: true });
+    expect(find(mods, 'toy-beep')).toMatchObject({ kind: 'step', problems: [], trusted: true, hasCode: true });
     expect(marked()).toEqual(['toy-beep loaded']);
     expect([...NODES.keys()]).toEqual([...before, 'beep']); // order 140: after `end` (130)
     expect(mods.registry.get('block-view', 'beep')).toEqual(beepManifest().view);
@@ -116,7 +116,7 @@ describe('toy-beep: a block mod, from one folder to `reins run`', () => {
     expect(marked()).toEqual([]); // the code was not imported
     expect(fs.existsSync(path.join(h.home, 'mod-cache'))).toBe(false);
     expect(coreNow()).toBe(before);
-    expect(mods.registry.has('block', 'toy-beep')).toBe(false);
+    expect(mods.registry.has('step', 'toy-beep')).toBe(false);
     expect(mods.registry.get('block-view', 'beep')).toEqual(beepManifest().view); // served before trust, from mod.json
     mods.dispose();
     expect(mods.registry.has('block-view', 'beep')).toBe(false);
@@ -154,7 +154,7 @@ describe('the api registers only what `provides` lists, and a refusal leaves not
   });
 
   const cases: Array<[string, string, Record<string, unknown>, string]> = [
-    ['a kind that is not listed', withExtra("kind: 'other'"), {}, '`provides.kinds` does not list the kind "other".'],
+    ['a kind that is not listed', withExtra("kind: 'other'"), {}, '`provides.steps` does not list the kind "other".'],
     ['an op that is not listed', withExtra('ops: { BEEP: { async exec() {} }, EVIL: { async exec() {} } }'), {}, '`provides.ops` does not list the op "EVIL".'],
     ['an attribute that is not listed', withExtra("attrs: ['times', 'mode']"), {}, '`provides.attrs` does not list the attribute "mode".'],
     ['a heading.owns key that is not listed', withExtra("heading: { parse: () => false, print: () => ({ text: '', condInHeading: false }), owns: ['zzz'] }"), {}, '`provides.attrs` does not list the heading key "zzz".'],
@@ -182,7 +182,7 @@ describe('the api registers only what `provides` lists, and a refusal leaves not
     h.writeMod('bad', blockManifest(), { 'index.js': code(`api.registerBlock(${BASE}); api.registerBlock(${withExtra("kind: 'two'")});`) });
     const before = coreNow();
     const mods = await load();
-    expect(find(mods, 'bad').problems).toEqual(['`bad`: `provides.kinds` does not list the kind "two".']);
+    expect(find(mods, 'bad').problems).toEqual(['`bad`: `provides.steps` does not list the kind "two".']);
     untouched(mods, before);
   });
 
@@ -219,9 +219,9 @@ describe('the api registers only what `provides` lists, and a refusal leaves not
     h.writeMod('bad2', blockManifest({ id: 'bad2' }), { 'index.js': code("api.registerCard({ kind: 'zap' });") });
     const before = coreNow();
     const mods = await load();
-    expect(find(mods, 'ping').problems).toEqual(['`ping`: `registerBlock` is for block mods; this is a condition mod.']);
-    expect(find(mods, 'bad').problems).toEqual(['`bad`: `registerCondition` is for condition mods; this is a block mod.']);
-    expect(find(mods, 'bad2').problems).toEqual(['`bad2`: `registerCard` is for card mods; this is a block mod.']);
+    expect(find(mods, 'ping').problems).toEqual(['`ping`: `registerBlock` is for step mods; this is a test mod.']);
+    expect(find(mods, 'bad').problems).toEqual(['`bad`: `registerCondition` is for test mods; this is a step mod.']);
+    expect(find(mods, 'bad2').problems).toEqual(['`bad2`: `provides.cards` does not list the card "zap".']);
     expect(coreNow()).toBe(before);
   });
 
@@ -272,18 +272,18 @@ describe('the api registers only what `provides` lists, and a refusal leaves not
 
 describe('a block manifest is checked before any code runs', () => {
   const cases: Array<[string, (m: Record<string, any>) => void, string]> = [
-    ['no code', (m) => { delete m.main; }, 'a block mod needs code (`main`).'],
+    ['no code', (m) => { delete m.main; }, 'a step mod needs code (`main`).'],
     ['no order', (m) => { delete m.order; }, '`order` must be a number (got undefined).'],
     ['an order that is not a number', (m) => { m.order = '20'; }, '`order` must be a number (got "20").'],
     ['no provides', (m) => { delete m.provides; }, '`provides` must be an object listing what the mod adds.'],
-    ['a provides key the kind cannot add', (m) => { m.provides.conditions = ['x']; }, '`provides.conditions` is not something a block mod can add. It can add: kinds, ops, attrs, events.'],
+    ['a provides key the kind cannot add', (m) => { m.provides.conditions = ['x']; }, '`provides.conditions` is not something a step mod can add. It can add: steps, ops, attrs, events, cards.'],
     ['a provides list that is not names', (m) => { m.provides.ops = ['not a name']; }, '`provides.ops` must be a list of at most 50 names'],
     ['a provides list that is not a list', (m) => { m.provides.attrs = 'times'; }, '`provides.attrs` must be a list of at most 50 names'],
-    ['a name twice', (m) => { m.provides.kinds = ['beep', 'beep']; }, '`provides.kinds` lists a name twice.'],
+    ['a name twice', (m) => { m.provides.kinds = ['beep', 'beep']; }, '`provides.steps` lists a name twice.'],
     ['more than 50 names', (m) => { m.provides.ops = Array.from({ length: 51 }, (_, i) => `OP${i}`); }, '`provides.ops` must be a list of at most 50 names'],
-    ['no kinds', (m) => { m.provides.kinds = []; }, '`provides.kinds` lists nothing.'],
+    ['no kinds', (m) => { m.provides.kinds = []; }, '`provides.steps` lists nothing.'],
     ['no view', (m) => { delete m.view; }, '`view` must be an object.'],
-    ['a view whose kind is not provided', (m) => { m.view.kind = 'other'; }, '`view.kind` must be one of `provides.kinds`.'],
+    ['a view whose kind is not provided', (m) => { m.view.kind = 'other'; }, '`view.kind` must be one of `provides.steps`.'],
     ['a view without fields', (m) => { delete m.view.fields; }, '`view` needs `fields` and `line`.'],
     ['a view without line', (m) => { delete m.view.line; }, '`view` needs `fields` and `line`.'],
     ['a view whose fresh is not an object', (m) => { m.view.fresh = 'x'; }, '`view.fresh` must be an object.'],
@@ -348,14 +348,13 @@ describe('a condition mod and a card mod, one each', () => {
 
 describe('the kinds', () => {
   it('block, condition and card are startOnly; protocol and provider are not', () => {
-    for (const id of ['block', 'condition', 'card']) expect(kindOf(id)?.startOnly, id).toBe(true);
+    for (const id of ['step', 'test']) expect(kindOf(id)?.startOnly, id).toBe(true);
     for (const id of ['protocol', 'provider']) expect(kindOf(id)?.startOnly, id).toBeUndefined();
   });
 
-  it('block loads after condition and card', () => {
+  it('step loads after test', () => {
     const ids = kindsInOrder().map((k) => k.id);
-    expect(ids.indexOf('block')).toBeGreaterThan(ids.indexOf('condition'));
-    expect(ids.indexOf('block')).toBeGreaterThan(ids.indexOf('card'));
+    expect(ids.indexOf('step')).toBeGreaterThan(ids.indexOf('test'));
   });
 
   it('mods load in that order: condition, card, then block', async () => {
@@ -402,7 +401,7 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
       expect(acts()).toBe(1); // the code's activate was not called again
       expect(mods.registry).not.toBe(first); // a new registry was built ...
       expect(mods.registry.get('block-view', 'beep')).toEqual({ kind: 'beep', fields: [], line: ['Cnt'] }); // ... and holds the view
-      expect(mods.registry.has('block', 'cnt')).toBe(true);
+      expect(mods.registry.has('step', 'cnt')).toBe(true);
       expect(first.has('block-view', 'beep')).toBe(false); // the old one was disposed
       expect(find(mods, 'cnt')).toMatchObject({ problems: [], trusted: true, enabled: true });
     }
@@ -423,7 +422,7 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
     countedCondition();
     trust('bad', 'bad2', 'ping');
     expect(await mods.reload!()).toEqual([]);
-    expect(find(mods, 'bad2').problems).toEqual(['`bad2`: `provides.kinds` does not list the kind "two".']);
+    expect(find(mods, 'bad2').problems).toEqual(['`bad2`: `provides.steps` does not list the kind "two".']);
     expect(NODES.size).toBe(size);
     expect(NODES.has('beep')).toBe(false);
     expect(opOf('BEEP')).toBeUndefined();
@@ -471,7 +470,7 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
     expect(NODES.get('beep')).toBe(node);
     expect(acts()).toBe(1);
     expect(mods.registry.get('block-view', 'beep')).toEqual({ kind: 'beep', fields: [], line: ['Cnt'] }); // what is running, not what the file now says
-    expect(mods.registry.has('block', 'cnt')).toBe(true);
+    expect(mods.registry.has('step', 'cnt')).toBe(true);
   });
 
   it('a carried mod whose manifest or code changed says so even when trust says yes (the loader alone, one carry map)', async () => {
@@ -588,7 +587,7 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
     expect(CARDS.get('zap')).toBe(card);
     expect([[...CONDS.keys()], [...CARDS.keys()]]).toEqual(keys);
     expect(acts()).toBe(2);
-    expect(mods.registry.has('condition', 'ping') && mods.registry.has('card', 'zap')).toBe(true);
+    expect(mods.registry.has('test', 'ping') && mods.registry.has('step', 'zap')).toBe(true);
     expect(mods.mods.filter((m) => m.problems.length)).toEqual([]);
   });
 
@@ -599,13 +598,13 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
     const first = await loadMods(opts);
     loaded.push(first);
     const cond = CONDS.get('ping');
-    expect([...carry.keys()]).toEqual(['condition:ping']);
+    expect([...carry.keys()]).toEqual(['test:ping']);
     h.writeMod('ping', blockManifest({ id: 'ping' }), { 'index.js': code(`globalThis.__acts = (globalThis.__acts ?? 0) + 1; api.registerBlock(${BASE});`) });
     loaded.push(await loadMods(opts));
     expect(NODES.has('beep')).toBe(true); // the block was activated, not skipped as "carried"
     expect(acts()).toBe(2);
     expect(CONDS.get('ping')).toBe(cond); // and the condition was not unregistered
-    expect([...carry.keys()].sort()).toEqual(['block:ping', 'condition:ping']);
+    expect([...carry.keys()].sort()).toEqual(['step:ping', 'test:ping']);
     dropCarried(carry);
   });
 
@@ -626,8 +625,8 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
     countedBlock();
     const carry = new Map<string, Carried>();
     loaded.push(await loadMods({ bundledDir: path.join(h.home, 'no-bundled'), userDir: h.modsDir, home: h.home, disabled: new Set(), trusted: () => true, env: {}, carry }));
-    expect([...carry.keys()]).toEqual(['block:cnt']);
-    expect(carry.get('block:cnt')!.undo).toHaveLength(1); // the node, and nothing else: the view and the mod record belong to the load
+    expect([...carry.keys()]).toEqual(['step:cnt']);
+    expect(carry.get('step:cnt')!.undo).toHaveLength(1); // the node, and nothing else: the view and the mod record belong to the load
     dropCarried(carry);
   });
 });

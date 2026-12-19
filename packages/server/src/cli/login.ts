@@ -1,6 +1,7 @@
 import type { CliCommand } from '../cli-command.js';
 import { askLine } from '../cli-terminal.js';
 import { beginLogin, endLogin } from '../login.js';
+import { isWire } from '../mod-kinds/provider.js';
 import type { LoadedMod, ProviderManifest } from '../mods/types.js';
 
 export const command: CliCommand = {
@@ -15,6 +16,7 @@ export const command: CliCommand = {
     // The providers whose manifest says how to log in from Reins (one entry with `authorize`).
     const can = c.mods.registry.ids('provider')
       .map((id) => ({ id, m: c.mods.registry.get<LoadedMod>('provider', id)?.manifest as ProviderManifest | undefined }))
+      .filter(({ m }) => !m || !isWire(m))
       .flatMap(({ id, m }) => [m?.auth?.login ?? []].flat().filter((l) => l.authorize).map((spec) => ({ id, spec, label: m?.label || id })));
     if (!can.length) {
       c.err('No provider here can log in from Reins.');

@@ -1,13 +1,13 @@
 # Providers are mods
 
-> Writing a block, a condition, a card or a playbook, the default pack, Customize, the `fork` block and the Share file are in [`PACK.md`](PACK.md). This file covers providers, protocols, and the rules every mod follows.
+> Writing a step, a test, a card or a playbook, the default pack, Customize, the `fork` step and the Share file are in [`PACK.md`](PACK.md). This file covers providers, protocols, and the rules every mod follows.
 
 A provider is one folder in `<home>/mods/<id>/` with a `mod.json`. The home is `~/.reins` unless `REINS_HOME` says otherwise. Reins reads the folder when it starts and again after every change in Settings. A mod that has a mistake is listed with the reason, and nothing else stops.
 
 There are two kinds you need here:
 
 - A **provider** is data. It names a protocol, an address, a key variable and the models. It runs no code.
-- A **protocol** is code. It turns Reins' neutral request into one API's request and the stream back into events. Two ship with Reins, for the two common chat styles. Write your own only when your API speaks neither.
+- A **protocol** (a wire) is a provider mod with code and no `models`. It turns Reins' neutral request into one API's request and the stream back into events. Two ship with Reins, for the two common chat styles. Write your own only when your API speaks neither.
 
 ## A data provider in 10 lines
 
@@ -38,12 +38,12 @@ There are two kinds you need here:
 4. Save. Reins writes the same `mod.json` as above. A mistake is shown next to the field.
 5. Set the key (or set the variable in your environment), then press **Test connection**. Reins asks first: "Allow Reins to send your key, and your prompts and files in sessions on this provider, to <host>?" The yes is for that address and for sessions as well as the test, so a session on this provider does not ask again. Say yes only for an address you trust.
 
-## A custom wire (a protocol mod)
+## A custom wire (a provider mod with code)
 
-A protocol mod is a folder with a `mod.json` and one file of code:
+A wire is a provider mod (`"kind": "provider"`) with `main` and no `models`. It is a folder with a `mod.json` and one file of code:
 
 ```json
-{ "reins": 1, "id": "toy-echo", "kind": "protocol", "version": "1.0.0", "label": "Toy echo wire", "main": "index.js" }
+{ "reins": 1, "id": "toy-echo", "kind": "provider", "version": "1.0.0", "label": "Toy echo wire", "main": "index.js" }
 ```
 
 `main` must default-export a function. Reins calls it once with `{ env, registerProtocol }`. It registers a protocol: an `id` and a `wire`. Reins keeps the history and runs the agent loop; the wire only makes one model call.
@@ -189,17 +189,17 @@ A 401 or 403 from the `refresh` address, or a 400 that says the grant is gone, e
 
 When a login has ended, or the provider answers 401, the chat says so with a Log in button and the status bar shows it. Reins never moves to another provider because of it. A user provider mod cannot carry `auth.login`.
 
-## Block, condition and card mods
+## Step and test mods
 
-A mod can add a **block** (a kind of step), a **condition** (a test that a `gate`, `if` or `repeat` can make, such as `tests pass`) or a **card** (a card kind). It is one folder, `<home>/mods/<id>/`, with a `mod.json`. The folder name and the `id` must be the same: lowercase letters, digits and dashes, starting with a letter or a digit, at most 40 characters.
+A step mod (`"kind": "step"`) adds a **step** (`provides.steps`) or a **card** (`provides.cards`). A test mod (`"kind": "test"`) adds a **test** that a `gate`, `if` or `repeat` can make, such as `tests pass` (`provides.conditions`). It is one folder, `<home>/mods/<id>/`, with a `mod.json`. The folder name and the `id` must be the same: lowercase letters, digits and dashes, starting with a letter or a digit, at most 40 characters.
 
-A block has code (`main`) or no code at all (`turn`, see Data blocks). A condition and a card always need code.
+A step has code (`main`) or no code at all (`turn`, see Data steps). A test and a card always need code.
 
 ### The manifest
 
 | Field | Rule |
 |---|---|
-| `reins`, `id`, `kind`, `version`, `label` | Required, as for every mod. `kind` is `block`, `condition` or `card`. |
+| `reins`, `id`, `kind`, `version`, `label` | Required, as for every mod. `kind` is `step` or `test`. |
 | `description` | Optional text. |
 | `main` | The code file, inside the folder. A block has `main` or `turn`, never both. |
 | `turn`, `statusLine` | Data blocks only (see below). |
@@ -211,13 +211,13 @@ A block has code (`main`) or no code at all (`turn`, see Data blocks). A conditi
 
 `provides` takes these keys:
 
-- A block: `kinds`, `ops`, `attrs` and `events`. A data block lists exactly one kind and no ops.
-- A condition: `conditions`.
+- A step: `steps`, `ops`, `attrs` and `events`. A data step lists exactly one step and no ops.
+- A test: `conditions`.
 - A card: `cards`. A tool or scheduler mod: `tools` (see Tool mods).
 
 Each list holds at most **50 names**. A name starts with a letter, and holds only letters, digits, `-` and `_`. It is at most 40 characters. A name may not repeat. Any other key in `provides` is refused.
 
-`view` is an object of at most **32 KB** of JSON text. Its `kind` must be one of `provides.kinds`. Its `fields` and `line` lists are required, with at most 50 entries each. `fresh` (an object) and `order` (a number) are optional. No text in the view may hold a control, line-break or direction-changing character. A zero-width one counts too. Keys count as text.
+`view` is an object of at most **32 KB** of JSON text. Its `kind` must be one of `provides.steps`. Its `fields` and `line` lists are required, with at most 50 entries each. `fresh` (an object) and `order` (a number) are optional. No text in the view may hold a control, line-break or direction-changing character. A zero-width one counts too. Keys count as text.
 
 A view may also carry `status` (what an event of the block does to the run's marks, one rule for each event in `provides.events`: `state`, `why`, `attempts`, `cursor`, `gate`, `opens`, `label`, `when`; the types are `StatusRule` in `packages/core/src/nodes/fields.ts`) and `hidden` (a list of the block's events that draw no row). Both are plain data, checked by the same shared check as the rest of the view, and an event core logs itself cannot be named in either. An event with a `status` rule draws no row of its own (the feed takes it as part of the step's knot); an event you want drawn gets a `rows` entry and no `status` rule.
 The server checks the fields above. It does not check the other view keys (`colour`, `card`, `sub`, `rows`). Those are the `KindView` type in `packages/core/src/nodes/fields.ts`.
@@ -272,9 +272,9 @@ Two places use a template. Both use `{...}` placeholders. Neither runs code.
 - A data block's `turn`, in the manifest. `{attr}` is replaced by the step's attribute of that name. `{a|b}` uses `a` if the step sets it, and `b` if not. Each name must be in `provides.attrs`. A filled value is one line of at most 1000 characters, and the whole prompt is at most 16 KB. A turn has no formats.
 - A view's `sub` (the small text on the face) and `rows` (feed rows). `{path}` reads a value by dots, such as `{attrs.playbook}`. `{a|b|c}` takes the first one that has text. `{path:usd}` shows dollars, such as `$0.0123`. `{path:count}` shows a number with separators, such as `1,234`. A template that does not parse is shown as its own text. The filler reads only the object's own values, never a getter.
 
-### Data blocks
+### Data steps
 
-A block with `turn` and no `main` runs no code. Its step compiles to one prompt turn, filled from the template. The turn runs under the step's own mode, so `mode: read-only` in the playbook makes it read-only. The manifest cannot set `policy`, `mode`, `allowShell` or `tools`. The block has no ops and no heading. A data block needs no trust, because it runs nothing. Its `statusLine` is optional: one line, at most 200 characters, with no hidden character.
+A step with `turn` and no `main` runs no code. Its step compiles to one prompt turn, filled from the template. The turn runs under the step's own mode, so `mode: read-only` in the playbook makes it read-only. The manifest cannot set `policy`, `mode`, `allowShell` or `tools`. The block has no ops and no heading. A data block needs no trust, because it runs nothing. Its `statusLine` is optional: one line, at most 200 characters, with no hidden character.
 
 This is the whole `toy-ask` mod (`packages/server/test/fixtures/mods/toy-ask/mod.json`):
 
@@ -282,12 +282,12 @@ This is the whole `toy-ask` mod (`packages/server/test/fixtures/mods/toy-ask/mod
 {
   "reins": 1,
   "id": "toy-ask",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Toy ask",
-  "description": "A data block for tests: no code, one prompt about `topic` (and `mode`, if given).",
+  "description": "A data step for tests: no code, one prompt about `topic` (and `mode`, if given).",
   "order": 150,
-  "provides": { "kinds": ["ask"], "attrs": ["topic", "mode"] },
+  "provides": { "steps": ["ask"], "attrs": ["topic", "mode"] },
   "turn": "Answer about {topic} in one line. Mode: {mode|topic}.",
   "statusLine": "REINS: done | blocked: <reason>",
   "view": {
@@ -409,14 +409,14 @@ This walks through `packages/server/test/fixtures/mods/toy-beep`, from install t
 6. **Export.** In Settings > Add-ons, press Export on the toy-beep row. You get one JSON file with `mod.json` and `index.js`. It holds no key and nothing from the home.
 7. **Import elsewhere.** On another machine, or with another `REINS_HOME`, open Settings > Add-ons and choose Import. The preview shows the same lines and the same hash, and nothing is registered yet. Press "Import without running its code" to install it as "needs trust", or "Trust and import" to run it at once.
 
-A data block needs the same steps, except the trust. `toy-ask` runs no code, so it has no prompt.
+A data step needs the same steps, except the trust. `toy-ask` runs no code, so it has no prompt.
 
-## Agent look (agent-style mods)
+## Agent look (skills mods with `style`)
 
-An `agent-style` mod is data only (no `main`; a manifest with code is refused). It says how agents are named and drawn:
+A skills mod with a `style` is data only (no `main`; a manifest with code is refused). It says how agents are named and drawn:
 
 ```json
-{ "reins": 1, "id": "my-look", "kind": "agent-style", "version": "1.0.0", "label": "My look",
+{ "reins": 1, "id": "my-look", "kind": "skills", "version": "1.0.0", "label": "My look",
   "style": { "name": "{slug}-{n}", "palette": ["#5b8def", "#e0795a"], "cursor": { "shape": "M3 2L3 19L8 14Z", "label": "{name}" } } }
 ```
 
@@ -425,17 +425,17 @@ An `agent-style` mod is data only (no `main`; a manifest with code is refused). 
 - `cursor.shape` is SVG path data in a 24 by 24 box; `cursor.label` may use `{name}`.
 - One style is in force. A mod you installed beats a bundled one; with two of the same source the lowest id wins. A mod with the id `agent-style-default` replaces the bundled look.
 
-## Chat commands and skill folders (command and skill-source mods)
+## Chat commands and skill folders (command and skills mods)
 
-Both kinds are data only (no `main`).
+Both are data only (no `main`).
 
 A `command` mod lists the `/` commands of the chat box. Each is one of two things: a `call`, the session action it runs with a body (`{ "action": "compress" }`, or `{ "action": "settings", "body": { "model": "{arg}" } }`), or an `open`, the name of a view the app opens. Give `arg` (and `argRequired`) when the command takes text; `{arg}` in a body string is filled with it, and no other `{...}` is allowed. At most one command per mod may be marked `"playbook": true`: the saved playbooks copy its call. `commands-core` is the shipped list; add another mod to add commands. Which actions and views exist is checked when the list is built, so a command that names a missing one is left out and shown as a problem by `/help`.
 
-A `skill-source` mod says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). `@mod/<folder>` is a folder inside the mod's own folder (no `..`, no backslash, no links); only a bundled `skill-source` may use it (`skills-media` ships its two skills this way), and a user mod with it is refused. No other forms. Remove a source mod to stop looking there. A skill folder that also holds a plain file playbook.reins.md is a playbook as well: Reins runs those steps, the agent sees it as one playbook: item, and other agents read SKILL.md as usual. Hermes' folder also follows `HERMES_HOME`. `reins import hermes` turns on reading it in place by adding your own copy of `skills-hermes`; your copy does not get later changes to the built-in one.
+A skills mod with `paths` says where skills (folders with a `SKILL.md`) are found: `"read": true` means the agent reads them (`skills-project`: `.agents/skills` and `.claude/skills` in the project), `false` means they are only offered on Browse and Add copies one into `<home>/skills`. A relative path is in the project. `~/...` is under the home folder, and `dirEnv` names a variable that moves it (as in a login path). `@mod/<folder>` is a folder inside the mod's own folder (no `..`, no backslash, no links); only a bundled skills mod may use it (`skills-media` ships its two skills this way), and a user mod with it is refused. No other forms. Remove a source mod to stop looking there. A skill folder that also holds a plain file playbook.reins.md is a playbook as well: Reins runs those steps, the agent sees it as one playbook: item, and other agents read SKILL.md as usual. Hermes' folder also follows `HERMES_HOME`. `reins import hermes` turns on reading it in place by adding your own copy of `skills-hermes`; your copy does not get later changes to the built-in one.
 
 The agent finds skills, playbooks, MCP tools and blocks with `reins_find`, and Reins suggests the ones that fit each message you send. `triggers` helps it: a list of 1 to 20 short words or phrases, each one line of at most 40 characters. When a trigger stands in your message as whole words, in order, that item is suggested. A `SKILL.md` lists them in its front matter (`triggers: [pdf, acrobat]`). A `template` mod and an `mcp-server` mod list them in the manifest (`"triggers": ["pdf"]`); a server's triggers go to each of its tools. A bad list is dropped from a skill (the skill still loads) and refused in a mod manifest. With none, only the name and description words count.
 
-## MCP servers and hooks (mcp-server, hook and mcp-source mods)
+## MCP servers and hooks (mcp-server and hook mods)
 
 These kinds are data (no `main`), but they run a command, so they need trust like a code mod. Reins hashes the whole mod folder, shows the command lines and variable names (never values), and runs nothing until you trust that hash. A changed file asks again. The folder is copied to `<home>/mod-cache/<hash>`; `{dir}` in a hook command is that copy. Reins ships none of them.
 
@@ -469,7 +469,7 @@ A `hook` mod lists `hooks`, each with an `event` (`PreToolUse`, `PostToolUse`, `
   "hooks": [{ "event": "PreToolUse", "matcher": "Bash|PowerShell", "command": "node {dir}/check.js" }] }
 ```
 
-An `mcp-source` mod says which files of other tools list MCP servers (`mcp-claude-code`: `~/.claude.json`). They are offered on Browse and Add copies one into `<home>/mods`. The path rules are those of `skill-source`.
+An `mcp-server` mod with `paths` is a finder: it says which files of other tools list MCP servers (`mcp-claude-code`: `~/.claude.json`). It is data and runs nothing. They are offered on Browse and Add copies one into `<home>/mods`. The path rules are those of a skills mod with `paths`.
 
 ### Finding MCP tools: wait, cache, bare names
 
@@ -589,10 +589,10 @@ A `media` mod is data only: one way to make an image, speak text or turn sound i
 
 ## Vibe mods
 
-A `vibe` mod is data only: the words on the working line while Reins is busy ("Reading", "Waiting on a command"). Several packs can be installed; `vibe.pack` (a setting) names the one to use. With none named, an enabled user pack wins over the bundled `vibe-default`.
+A skills mod with `phrases` is data only: the words on the working line while Reins is busy ("Reading", "Waiting on a command"). Several packs can be installed; `vibe.pack` (a setting) names the one to use. With none named, an enabled user pack wins over the bundled `vibe-default`.
 
 ```json
-{ "reins": 1, "id": "vibe-calm", "kind": "vibe", "version": "1.0.0", "label": "Calm", "pack": "calm", "order": 100,
+{ "reins": 1, "id": "vibe-calm", "kind": "skills", "version": "1.0.0", "label": "Calm", "pack": "calm", "order": 100,
   "everyMs": 4000, "phrases": { "thinking": ["Thinking", "Mulling it over"], "reading": ["Reading"] } }
 ```
 
@@ -750,3 +750,22 @@ With the bot connected, use `reins_find` to find the Discord tools. They work in
 - `discord_react` adds a single Unicode emoji. The bot needs Add Reactions to start a new reaction.
 
 Reading and listing are read-only. Sending, starting a thread and reacting use the standard tool approval flow and respect the global auto-approve setting. Reins redacts message text and suppresses all mentions in its posts.
+
+## Old kind names
+
+Older mod files use ten kind names that are now folded into others. Reins still reads them, in memory, and trust is kept (the hash is over the file bytes, which do not change). Files written by Reins from now on use the new names. A new export does not load in an older Reins.
+
+| Old kind | New kind | What changes in `mod.json` |
+|---|---|---|
+| `condition` | `test` | `kind` only (`provides.conditions` stays) |
+| `check` | `test` | `kind` only |
+| `block` | `step` | `kind`; `provides.kinds` becomes `provides.steps` |
+| `card` | `step` | `kind` only (`provides.cards` stays) |
+| `protocol` | `provider` | `kind` only. A provider with `main` and no `models` is a wire |
+| `skill-source` | `skills` | `kind` only |
+| `agent-style` | `skills` | `kind` only |
+| `vibe` | `skills` | `kind` only |
+| `guidance` | `skills` | `kind`; `part` and `protocol` move into `guidance: { part?, protocol? }` |
+| `mcp-source` | `mcp-server` | `kind` only. A server mod with `paths` is a finder |
+
+To tidy your own mods, run `reins mods migrate`. It rewrites each old file in the new form and keeps a backup. A mod you had trusted stays trusted.

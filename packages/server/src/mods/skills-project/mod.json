@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "skills-project",
-  "kind": "skill-source",
+  "kind": "skills",
   "version": "1.0.0",
   "label": "This project",
   "description": "Skills the project keeps in .agents/skills and .claude/skills; the agent reads them like AGENTS.md",

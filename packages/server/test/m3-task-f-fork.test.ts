@@ -216,7 +216,7 @@ describe('spec 4.3: the words', () => {
 describe('the manifest', () => {
   const mod = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/mods/fork/mod.json'), 'utf8')) as Record<string, any>;
   it('is a pack mod at order 135 that brings the FORK op and its two events', () => {
-    expect(mod).toMatchObject({ id: 'fork', kind: 'block', pack: 'default', order: 135, provides: { kinds: ['fork'], ops: ['FORK'], events: ['fork_started', 'fork_done'] } });
+    expect(mod).toMatchObject({ id: 'fork', kind: 'step', pack: 'default', order: 135, provides: { steps: ['fork'], ops: ['FORK'], events: ['fork_started', 'fork_done'] } });
     expect(mod.required).toBeUndefined();
     expect(mod.provides.attrs).toBeUndefined();
     expect(mod.view).toMatchObject({ kind: 'fork', order: 135, colour: 'loop', manyNext: true, sub: 'runs {links.length} at once', card: { label: 'fork', section: 'Flow' } });

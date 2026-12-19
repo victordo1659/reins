@@ -83,13 +83,13 @@ describe('the tool kind: manifest and api', () => {
   });
 
   it('`provides.tools` on a block mod is refused', () => {
-    const why = kindOf('block')!.validate({ reins: 1, id: 'toy-blk', kind: 'block', main: 'index.js', order: 1, provides: { kinds: ['k'], tools: ['t'] } }, { id: 'toy-blk', registry: new Registry() });
-    expect(why.join(' ')).toContain('`provides.tools` is not something a block mod can add');
+    const why = kindOf('step')!.validate({ reins: 1, id: 'toy-blk', kind: 'step', main: 'index.js', order: 1, provides: { steps: ['k'], tools: ['t'] } }, { id: 'toy-blk', registry: new Registry() });
+    expect(why.join(' ')).toContain('`provides.tools` is not something a step mod can add');
   });
 
   it('registerTool from a mod of another kind is refused', async () => {
     h.writeMod('toy-cond', { reins: 1, id: 'toy-cond', kind: 'condition', version: '1.0.0', label: 'c', main: 'index.js', order: 1, provides: { conditions: ['toyc'] } }, { 'index.js': code(reg('toyc')) });
-    expect(modOf(await load(), 'toy-cond').problems.join(' ')).toContain('`registerTool` is for tool, scheduler and channel mods; this is a condition mod');
+    expect(modOf(await load(), 'toy-cond').problems.join(' ')).toContain('`registerTool` is for tool, scheduler and channel mods; this is a test mod');
   });
 
   it('a second mod that registers a taken tool name is refused, naming both mods', async () => {

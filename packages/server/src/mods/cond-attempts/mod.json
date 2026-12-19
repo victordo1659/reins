@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "cond-attempts",
-  "kind": "condition",
+  "kind": "test",
   "version": "1.0.0",
   "label": "Condition: attempts > N",
   "description": "True when the loops have gone round more than N times",

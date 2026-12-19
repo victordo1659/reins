@@ -158,7 +158,7 @@ describe('the delivery kind', () => {
     h.writeMod('toy-cond', manifest('toy-cond', 'condition', { main: 'index.js', order: 1, provides: { conditions: ['toyc'] } }), { 'index.js': code('api.registerDelivery(() => {});') });
     h.writeMod('toy-both', manifest('toy-both', 'delivery', { main: 'index.js', via: 'app' }), { 'index.js': code('api.registerDelivery(() => {});') });
     const mods = await load();
-    expect(modOf(mods, 'toy-cond').problems.join(' ')).toContain('`registerDelivery` is for delivery mods with code; this is a condition mod');
+    expect(modOf(mods, 'toy-cond').problems.join(' ')).toContain('`registerDelivery` is for delivery mods with code; this is a test mod');
     expect(modOf(mods, 'toy-both').problems.join(' ')).toContain('not both');
     expect(mods.registry.get('delivery-impl', 'toy-both')).toBeUndefined();
   });

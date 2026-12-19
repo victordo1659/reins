@@ -1,4 +1,4 @@
-﻿// W42 T8: `GET /api/mods` says which of the five groups each kind is in. A real server over HTTP on a temp Reins folder. No network.
+// W42 T8: `GET /api/mods` says which of the five groups each kind is in. A real server over HTTP on a temp Reins folder. No network.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -13,10 +13,10 @@ import type { Mods } from '../src/mods/types.js';
 import { PROBE } from './http-helpers.js';
 
 const TABLE: Record<string, string> = {
-  provider: 'models', protocol: 'models',
-  tool: 'tools', 'mcp-source': 'tools', search: 'tools', media: 'tools', channel: 'tools', delivery: 'tools', command: 'tools', 'mcp-server': 'tools', hook: 'tools',
-  'skill-source': 'skills', guidance: 'skills', 'agent-style': 'skills', vibe: 'skills', skill: 'skills',
-  template: 'playbooks', block: 'playbooks', condition: 'playbooks', check: 'playbooks', card: 'playbooks', goal: 'playbooks',
+  provider: 'models',
+  tool: 'tools', search: 'tools', media: 'tools', channel: 'tools', delivery: 'tools', command: 'tools', 'mcp-server': 'tools', hook: 'tools',
+  skills: 'skills', skill: 'skills',
+  template: 'playbooks', test: 'playbooks', step: 'playbooks', goal: 'playbooks',
   memory: 'reins', scheduler: 'reins', roles: 'reins', runner: 'reins',
 };
 const rm = (d: string) => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ } };
@@ -52,12 +52,13 @@ async function kinds(): Promise<Array<{ id: string; group: string }>> {
 describe('the kind groups', () => {
   it('every kind says one of the five groups', async () => {
     const list = await kinds();
-    expect(list.length).toBeGreaterThan(20);
+    expect(list.length).toBeGreaterThan(15);
     for (const k of list) expect(['models', 'tools', 'skills', 'playbooks', 'reins'], k.id).toContain(k.group);
   });
 
   it('each kind is in the group the table gives it', async () => {
     const got = Object.fromEntries((await kinds()).map((k) => [k.id, k.group]));
+    expect(Object.keys(got).length).toBe(19);
     expect(got).toEqual(TABLE);
   });
 });

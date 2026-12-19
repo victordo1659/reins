@@ -437,8 +437,8 @@ export interface ModApi {
 
 /** What a mod says it brings. The api refuses anything not listed here. Each list is names. */
 export interface Provides {
-  /** Block mods: the kinds of step. */
-  kinds?: string[];
+  /** Step mods: the kinds of step. (Was `kinds`; an old file is upgraded on load.) */
+  steps?: string[];
   /** Block mods: the instruction names the kinds compile to. */
   ops?: string[];
   /** Block mods: the attributes a kind's body accepts, and the keys its heading owns. */
@@ -501,6 +501,7 @@ export interface ProviderModel {
 
 export interface ProviderManifest extends Manifest {
   kind: 'provider';
+  /** The wire this provider talks through. A provider with its own `main` may leave it out; the registry copy then names the provider itself. */
   protocol: string;
   baseUrl: string;
   /** The provider new sessions use when the user has not chosen one (`defaultProvider` setting). */
@@ -535,7 +536,7 @@ export interface ProviderManifest extends Manifest {
 }
 
 export interface ProtocolManifest extends Manifest {
-  kind: 'protocol';
+  kind: 'provider';
   /** The mimes this wire can carry. None: text only, media goes as notes. */
   accepts?: Accepts;
 }
@@ -584,6 +585,8 @@ export interface ModKind {
   data?(raw: Record<string, unknown>): ((api: ModApi) => void) | undefined;
   /** Kinds whose mods load before this kind's (a provider after protocol). */
   after?: string[];
+  /** Order inside the kind: lower loads first, no `rank` is 0, a tie keeps folder order (a provider after the wires it names). */
+  rank?(raw: Record<string, unknown>): number;
   /** The ids of other mods this manifest cannot work without (a provider: its protocol), read from data the manifest already holds. */
   requires?(raw: Record<string, unknown>): string[];
   /** The mod's registrations in core take effect when the server starts, not live (block, condition, card). */

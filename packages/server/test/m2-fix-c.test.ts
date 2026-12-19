@@ -49,7 +49,7 @@ describe('M3: the hosts feed RunOptions.kinds', () => {
     expect(find(mods, 'untrusted-beep').problems.length).toBeGreaterThan(0);
     expect(kindVersions(mods)).toEqual({ 'toy-beep': '1.0.0' });
     expect(kindVersions({ mods: [{ ...find(mods, 'toy-beep'), enabled: false }] })).toEqual({});
-    expect(kindVersions({ mods: [{ ...find(mods, 'toy-beep'), kind: 'provider' }] })).toEqual({});
+    expect(kindVersions({ mods: [{ ...find(mods, 'toy-beep'), manifest: { ...(find(mods, 'toy-beep').manifest as object), provides: undefined } }] })).toEqual({});   // picked by what it brings, not by kind name
   });
 
   it('runOptions passes kinds on, and leaves the key out when the host gave none', () => {
@@ -90,7 +90,7 @@ describe('MINOR 3: an untrusted preview cannot knock a trusted block out of bloc
     h.writeMod('toy-beep', beepManifest(), { 'index.js': beepCode() });
     const mods = await load((id) => id === 'toy-beep');
     expect(find(mods, 'toy-beep').problems).toEqual([]);
-    expect(mods.registry.get('block', 'toy-beep')).toBeDefined();
+    expect(mods.registry.get('step', 'toy-beep')).toBeDefined();
     expect(mods.registry.get('block-view', 'beep')).toEqual(beepManifest().view);
     // The squatter says why its view is not shown, and does not run.
     expect(find(mods, 'a-squat').problems.join('\n')).toMatch(/needs trust/);
@@ -121,7 +121,7 @@ describe('MINOR 11: an activate that never settles', () => {
     expect(Date.now() - started).toBeLessThan(5000);
     const stuck = find(mods, 'stuck');
     expect(stuck.problems.join('\n')).toMatch(/did not finish starting within/);
-    expect(mods.registry.get('block', 'stuck')).toBeUndefined();
+    expect(mods.registry.get('step', 'stuck')).toBeUndefined();
     expect(mods.registry.get('block-view', 'beep')).toBeUndefined();
     // The next mod still loads.
     expect(find(mods, 'ok-beep')).toBeDefined();

@@ -87,7 +87,7 @@ function readTrust(home: string): Map<string, string> {
   }
 }
 export const modTrusted = (home: string, id: string, hash: string) => readTrust(home).get(id) === hash;
-function setTrust(home: string, id: string, hash: string | undefined) {
+export function setTrust(home: string, id: string, hash: string | undefined) {
   const all = readTrust(home);
   if (hash === undefined ? !all.delete(id) : all.get(id) === hash) return;
   if (hash !== undefined) all.set(id, hash);
@@ -96,7 +96,7 @@ function setTrust(home: string, id: string, hash: string | undefined) {
 
 // One change at a time per home: two edits of the same file, or a remove during an install, never interleave.
 const tails = new Map<string, Promise<unknown>>();
-function serial<T>(home: string, fn: () => Promise<T> | T): Promise<T> {
+export function serial<T>(home: string, fn: () => Promise<T> | T): Promise<T> {
   const run = (tails.get(home) ?? Promise.resolve()).catch(() => {}).then(fn);
   tails.set(home, run);
   return run;
@@ -250,7 +250,7 @@ function holdsDeep(env: Pick<ModEnv, 'holdsSecret'>, v: unknown, depth = 0): boo
 }
 
 /** Asks the loader to read again. A read that fails as a whole keeps what ran before; the words say so. */
-async function reloaded(env: ModEnv, extra: Record<string, unknown> = {}): Promise<Reply> {
+export async function reloaded(env: ModEnv, extra: Record<string, unknown> = {}): Promise<Reply> {
   let problems: string[];
   try {
     problems = (await env.mods.reload?.()) ?? [];
@@ -329,7 +329,7 @@ const isNotice = (p: string) => p.endsWith(': applies after a restart.') || p.in
 // What a block, condition or card mod brings, read from its manifest alone (nothing of its code has run). `key` is the `provides` list, `core` is where
 // Reins keeps that thing. A new mod kind that brings something to core is one more row here.
 const BRINGS = [
-  { key: 'kinds', noun: 'block', core: NODES },
+  { key: 'steps', noun: 'step', core: NODES },
   { key: 'conditions', noun: 'condition', core: CONDS },
   { key: 'cards', noun: 'card', core: CARDS },
 ] as const;
@@ -353,7 +353,7 @@ function addsOf(raw: Record<string, unknown>): string[] {
   const card = isObj(raw.view) && isObj(raw.view.card) ? raw.view.card : undefined;
   if (clean(card?.label)) out.push(`shown in the block list as ${show(card.label)}${clean(card.section) ? ` under ${show(card.section)}` : ''}`);
   // A block with no code (a data block) says so: there is nothing to run, so nothing to trust.
-  if (raw.kind === 'block' && raw.main === undefined) {
+  if (raw.kind === 'step' && raw.main === undefined) {
     out.push('has no code, so there is nothing to trust');
     // The prompt it sends, cut. Not yet checked (this is the preview): a hidden character is named, never passed on.
     const turn = raw.turn;
@@ -443,9 +443,9 @@ function chooser(env: ModEnv) {
 const SKILL_GLYPH = 'M4 5a2 2 0 0 1 2-2h12v15H6a2 2 0 0 0-2 2zM4 20a2 2 0 0 0 2 2h12';
 const PROJECT_WORDS = 'Part of this project. Delete its folder in the project to remove it.';
 
-/** The `skill-source` mods that are on, as `findSkills` reads them. */
+/** The `skills` mods with `paths` that are on, as `findSkills` reads them. */
 export function skillSourcesOf(mods: Mods): SkillSource[] {
-  return mods.mods.filter((m) => m.kind === 'skill-source' && m.enabled && isObj(m.manifest)).map((m) => {
+  return mods.mods.filter((m) => m.kind === 'skills' && m.enabled && isObj(m.manifest) && m.manifest.paths !== undefined).map((m) => {
     const man = m.manifest as { label?: unknown; read?: unknown; paths?: unknown };
     const paths = (Array.isArray(man.paths) ? man.paths : []).filter(isObj).map((p) => ({ path: String(p.path), ...(typeof p.dirEnv === 'string' ? { dirEnv: p.dirEnv } : {}) }));
     return { id: m.id, ...(typeof man.label === 'string' ? { label: man.label } : {}), read: man.read === true, paths, dir: m.dir };
@@ -509,10 +509,10 @@ function removeSkill(env: ModEnv, name: string, cwd?: string | null): Promise<Re
 
 // ---- MCP servers found on this machine (W24 2.6): `mcp:<id>` ids on Browse, copied into `<home>/mods/<id>` on Add
 
-/** What the `mcp-source` mods that are on list, with the words of where each came from. Only files under the home folder: a project's own file is a clone's to carry, so it is not read. */
+/** What the `mcp-server` finders (mods with `paths`) that are on list, with the words of where each came from. Only files under the home folder: a project's own file is a clone's to carry, so it is not read. */
 function foundServers(env: ModEnv): Array<Found & { from: string }> {
   const seen = new Set<string>();
-  return env.mods.mods.filter((m) => m.kind === 'mcp-source' && m.enabled && isObj(m.manifest)).flatMap((m) => {
+  return env.mods.mods.filter((m) => m.kind === 'mcp-server' && m.enabled && isObj(m.manifest) && m.manifest.paths !== undefined).flatMap((m) => {
     const man = m.manifest as { label?: unknown; paths?: unknown };
     const from = `From ${typeof man.label === 'string' ? man.label : m.id}`;
     return (Array.isArray(man.paths) ? man.paths : []).filter(isObj).filter((p) => String(p.path).startsWith('~/')).flatMap((p) => {
@@ -1218,7 +1218,7 @@ export const MEMORY_LINE = 'It will see the text of every reply Reins sends.';
  * Whether a block mod says its ops start tracks (`tracks: true` in the manifest), or its code text calls `tracks.start`. The code is read as text, never run.
  * ponytail: a mod that hides the call (a computed name) and leaves the manifest silent gets no line; the fence at run time is what stops it, not this.
  */
-const startsTracks = (raw: Record<string, unknown>, files: FileBytes[]) => raw.kind === 'block' && raw.main !== undefined
+const startsTracks = (raw: Record<string, unknown>, files: FileBytes[]) => raw.kind === 'step' && raw.main !== undefined
   && (raw.tracks === true || files.some((f) => /\.[cm]?js$/.test(f.rel) && /\btracks\s*\.\s*start\b/.test(f.bytes.toString('utf8'))));
 /** Files Reins keeps in its home; no export ever reads or holds them. */
 const HOME_FILES = new Set(['secrets.json', 'disabled-mods.json', 'mod-trust.json', 'mod-cache']);
@@ -1716,10 +1716,11 @@ function openEnvelope(env: ModEnv, input: unknown): Opened | { reply: Reply } {
       return { reply: { status: got.reply.status, body: { error: `The mod ${id$(key)} was refused, so nothing was installed.`, problems: (body.problems ?? [String(body.error)]).map((p) => `mod ${id$(key)}: ${p}`) } } };
     }
     if (got.ok.id !== key) return noReply(`The file lists a mod as ${id$(key)}, but its mod.json says ${id$(got.ok.id)}.`);
-    let raw: unknown;
-    try { raw = JSON.parse(got.ok.files.find((f) => f.rel === 'mod.json')!.bytes.toString('utf8')); } catch { raw = undefined; }
+    // Read through the same upgrade as the loader, so an old share file (`provides.kinds`) still names what it brings.
+    const parsed = parseManifest(got.ok.files.find((f) => f.rel === 'mod.json')!.bytes, 'mod.json');
+    const raw = 'raw' in parsed ? parsed.raw : undefined;
     for (const b of BRINGS) {
-      for (const n of namesOf(isObj(raw) ? raw.provides : undefined, b.key)) {
+      for (const n of namesOf(raw?.provides, b.key)) {
         const other = brings.get(`${b.noun} ${n}`);
         if (other) return noReply(`Two mods in the file bring the ${b.noun} \`${n}\`: ${id$(other)} and ${id$(key)}.`);
         brings.set(`${b.noun} ${n}`, key);
@@ -1740,7 +1741,7 @@ function unknownKinds(text: string, brings: Map<string, string>): string[] {
   const out = new Set<string>();
   for (const d of parseWorkflow(text).diagnostics) {
     const m = /^Unknown step kind "([^"]*)"/.exec(d.message);
-    if (m) out.add(cap(brings.has(`block ${m[1]}`) ? `Unknown step kind "${m[1]}": the mod ${brings.get(`block ${m[1]}`)} brings it` : d.message, 200));
+    if (m) out.add(cap(brings.has(`step ${m[1]}`) ? `Unknown step kind "${m[1]}": the mod ${brings.get(`step ${m[1]}`)} brings it` : d.message, 200));
   }
   return [...out];
 }
@@ -1859,7 +1860,7 @@ function usesOf(env: ModEnv, text: string): Uses {
       out.kinds.add(s.kind);
       atoms(s.cond);
       for (const c of s.cards ?? []) out.cards.add(c.kind);
-      const reads = readsOf(holder(env, 'kinds', s.kind));
+      const reads = readsOf(holder(env, 'steps', s.kind));
       const file = reads?.name.map((k) => (k === 'title' ? s.title : s.attrs?.[k])).find((v) => typeof v === 'string' && v.trim() !== '');
       if (reads && file) out.reads.set(`${reads.noun} ${file}`, `The ${reads.noun} ${cap(file, 80)} is a file in your ${reads.folder} folder and is not in this file. Whoever imports the file needs a ${reads.noun} with that name.`);
       walk(s.kids ?? []);
@@ -1895,7 +1896,7 @@ export function exportBundle(env: ModEnv, b: Record<string, unknown>): Reply {
   if (w) {
     const used = usesOf(env, w.text);
     for (const kind of used.kinds) {
-      const m = holder(env, 'kinds', kind);
+      const m = holder(env, 'steps', kind);
       if (m?.source === 'user') want.add(m.id);
       else if (!m && !NODES.has(kind) && !missing.includes(kind)) {
         missing.push(kind);

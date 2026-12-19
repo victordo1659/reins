@@ -28,7 +28,7 @@ const nodesDir = new URL('../../core/src/nodes/', import.meta.url);
 const viewFiles = () => readdirSync(nodesDir).filter((f) => f.endsWith('.view.ts'));
 // M3: a kind of the default pack has its view in its mod.json, not in a core file; every other kind keeps its <kind>.view.ts in core.
 // A bundled block outside the default pack (job-rules) also keeps its view in its mod.json.
-const packKinds = new Set([...packMods(PACK_DIR).flatMap((p) => (p.manifest as { provides?: { kinds?: string[] } }).provides?.kinds ?? []), 'job-rules']);
+const packKinds = new Set([...packMods(PACK_DIR).flatMap((p) => (p.manifest as { provides?: { steps?: string[] } }).provides?.steps ?? []), 'job-rules']);
 const inCore = () => [...NODES.keys()].filter((k) => !packKinds.has(k));
 const css = () => ['app.css', 'menu.css'].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')).join('\n');
 
@@ -36,7 +36,7 @@ describe('view files', () => {
   it('(a) every node kind has <kind>.view.ts and the folder holds exactly those', () => {
     for (const k of inCore()) expect(existsSync(new URL(`${k}.view.ts`, nodesDir)), k).toBe(true);
     for (const k of packKinds) expect(existsSync(new URL(`${k}.view.ts`, nodesDir)), `pack kind ${k} has no core view file`).toBe(false);
-    expect(packKinds.size).toBeGreaterThan(0);
+    expect(packKinds.size).toBeGreaterThan(1); // more than job-rules: the pack's provides.steps were read
     expect(viewFiles()).toHaveLength(inCore().length);
   });
   it('(b) each default export names the kind of its file', async () => {

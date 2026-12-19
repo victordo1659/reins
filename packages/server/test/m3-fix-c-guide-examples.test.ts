@@ -19,13 +19,13 @@ import { tempHome } from './mods-harness.js';
 export const PING_MOD = `{
   "reins": 1,
   "id": "ping",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Ping",
   "description": "A turn whose prompt starts with Ping:",
   "main": "index.js",
   "order": 200,
-  "provides": { "kinds": ["ping"], "attrs": ["mode"] },
+  "provides": { "steps": ["ping"], "attrs": ["mode"] },
   "view": {
     "kind": "ping",
     "order": 200,
@@ -57,7 +57,7 @@ export const PING_USE = `## ping
 export const EXISTS_MOD = `{
   "reins": 1,
   "id": "cond-exists",
-  "kind": "condition",
+  "kind": "test",
   "version": "1.0.0",
   "label": "Condition: file exists",
   "description": "True when a file exists in the project folder",
@@ -97,7 +97,7 @@ export const EXISTS_USE = `## if exists ready.txt
 export const NOSHELL_MOD = `{
   "reins": 1,
   "id": "card-noshell",
-  "kind": "card",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Card: no shell",
   "description": "A step with this card may not run shell commands",
@@ -220,7 +220,7 @@ describe('guide: a block as a mod (ping)', () => {
     const w = await world();
     await install(w, three());
     const mod = w.mods.mods.find((m) => m.id === 'ping')!;
-    expect(mod).toMatchObject({ kind: 'block', problems: [], trusted: true, hasCode: true });
+    expect(mod).toMatchObject({ kind: 'step', problems: [], trusted: true, hasCode: true });
     const wf = parse(PING_USE);
     expect(wf.steps[0]).toMatchObject({ kind: 'ping', id: 'ping-1', prompt: 'look at the logs' });
     expect(errorsOf(wf)).toEqual([]);
@@ -575,13 +575,13 @@ describe('README.md and the guides name what the code has', () => {
   });
   it('PACK.md counts the pack as the folders have it: 13 blocks, 11 conditions, 3 cards and 1 vibe data mod, all "pack": "default"; only phase and end are required', () => {
     const dirs = fs.readdirSync(new URL('../src/mods/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(new URL(`../src/mods/${d.name}/mod.json`, import.meta.url)));
-    const man = dirs.map((d) => ({ id: d.name, ...JSON.parse(read(`../src/mods/${d.name}/mod.json`)) as { kind: string; pack?: string; required?: boolean } })).filter((m) => m.pack === 'default');
-    expect(man.filter((m) => m.kind === 'block')).toHaveLength(13);
-    expect(man.filter((m) => m.kind === 'condition')).toHaveLength(11);
-    expect(man.filter((m) => m.kind === 'card')).toHaveLength(3);
+    const man = dirs.map((d) => ({ id: d.name, ...JSON.parse(read(`../src/mods/${d.name}/mod.json`)) as { kind: string; pack?: string; required?: boolean; provides?: { steps?: string[]; cards?: string[] } } })).filter((m) => m.pack === 'default');
+    expect(man.filter((m) => m.kind === 'step' && m.provides?.steps)).toHaveLength(13);
+    expect(man.filter((m) => m.kind === 'test' && m.id.startsWith('cond-'))).toHaveLength(11);
+    expect(man.filter((m) => m.kind === 'step' && m.provides?.cards)).toHaveLength(3);
     expect(man.filter((m) => m.required).map((m) => m.id).sort()).toEqual(['end', 'phase']);
     const guide = read('../src/mods/PACK.md');
-    expect(man.filter((m) => m.kind === 'vibe')).toHaveLength(1);   // W33: the working words, data only
+    expect(man.filter((m) => m.kind === 'skills' && 'phrases' in m)).toHaveLength(1);   // W33: the working words, data only
     expect(man).toHaveLength(30);   // 13 + 11 + 3 blocks, conditions, cards, and vibe, goal and roles data. The media mods are not in the pack: they import the server's own files (Customize copies one flat folder)
     expect(guide).toContain('29 of them say');
     for (const m of man) expect(guide.includes(`\`${m.id}\``), m.id).toBe(true);

@@ -37,6 +37,11 @@ export const canLogIn = (r: ModRow) => [r.manifest?.auth?.login].flat().some((l)
 /** What the server says of a provider: ready or not, and the words. The same fields the front door and the pickers read. */
 export interface Served { ready: boolean; words: string }
 
+/** A wire: a provider mod that names no models, no address and no wire. It says how to talk to an API; it is not a model provider. (The server's rule, mod-kinds/provider.ts.) */
+export const isWire = (r: ModRow): boolean => r.kind === 'provider' && r.manifest !== undefined && r.manifest.auth === undefined && r.manifest.models === undefined && r.manifest?.baseUrl === undefined && r.manifest?.protocol === undefined;
+/** A model provider: a provider mod that is not a wire. */
+export const isProvider = (r: ModRow): boolean => r.kind === 'provider' && !isWire(r);
+
 /** The status words of spec 7.4. The first that applies wins; a provider that is on and well is as the server served it (its key, its program), so nothing here decides it. */
 export function statusOf(r: ModRow, served?: Served): string {
   if (r.trust === 'restart') return 'restart to run the new code';
@@ -44,7 +49,7 @@ export function statusOf(r: ModRow, served?: Served): string {
   const proto = r.problems.some((p) => /`protocol` is `[^`]*`, which is not installed/.test(p)) ? r.manifest?.protocol : undefined;
   if (typeof proto === 'string') return `needs protocol ${proto}`;
   if (r.problems.length) return `invalid: ${r.problems.join(' ')}`;
-  if (r.kind === 'provider') return served?.words ?? '';
+  if (isProvider(r)) return served?.words ?? '';
   return 'ready';
 }
 
@@ -73,7 +78,7 @@ export function rowInfo(r: ModRow, served?: Served, used: string[] = []) {
     canClearKey: key && r.key?.state === 'set' && r.key.source === 'Reins',
     // Only a provider Reins sends to has a host from the server, and only a working one can be asked.
     canTest: r.host !== undefined && r.enabled && r.problems.length === 0,
-    canEdit: !r.bundled && r.kind === 'provider',
+    canEdit: !r.bundled && isProvider(r),
     // An installed copy of a built-in can always go (the built-in comes back); anything else unless it is required or still needed.
     canRemove: r.enabled && (r.replaces === 'bundled' || (r.required !== true && used.length === 0)),
     /** A required mod says so instead of offering Remove. */
@@ -90,23 +95,23 @@ export function rowInfo(r: ModRow, served?: Served, used: string[] = []) {
 export const needsYou = (r: ModRow & { notices?: string[] }) => r.enabled && (r.trust === 'needs-trust' || r.trust === 'restart' || r.problems.length > 0 || (r.notices?.length ?? 0) > 0);
 
 /** The labels of the installed providers that use the protocol `id` (from their manifests). A removed provider does not count. */
-export const usedBy = (rows: ModRow[], id: string): string[] => rows.filter((r) => r.enabled && r.kind === 'provider' && r.manifest?.protocol === id).map((r) => r.label);
+export const usedBy = (rows: ModRow[], id: string): string[] => rows.filter((r) => r.enabled && isProvider(r) && r.manifest?.protocol === id).map((r) => r.label);
 
 /** The provider new chats use once `id` is removed, when `id` is the one they use now: the manifest's default, else the first installed one. The words of the Remove confirm. */
 export const nextDefault = (rows: ModRow[], id: string, current: string): string | undefined =>
-  id !== current ? undefined : (rows.find((r) => r.id !== id && r.enabled && r.kind === 'provider' && r.manifest?.default) ?? rows.find((r) => r.id !== id && r.enabled && r.kind === 'provider'))?.label;
+  id !== current ? undefined : (rows.find((r) => r.id !== id && r.enabled && isProvider(r) && r.manifest?.default) ?? rows.find((r) => r.id !== id && r.enabled && isProvider(r)))?.label;
 
 /** The confirm line for switching off or removing something providers use (spec: disabled protocols are not silent). */
 export const stopsLine = (labels: string[]) => `Providers that use it will stop working: ${labels.join(', ')}`;
 
 /** The second line of a row in "Protocols and other mods": kind, bundled or user, and who uses it. */
 export const otherMeta = (r: ModRow, users: string[]) => [
-  r.kind, r.bundled ? 'bundled' : 'user', r.pack ? 'default pack' : '', r.required ? 'required' : '',
+  isWire(r) ? 'wire' : r.kind, r.bundled ? 'bundled' : 'user', r.pack ? 'default pack' : '', r.required ? 'required' : '',
   r.replaces === 'bundled' ? `replaces the built-in ${r.id}` : '', newerLine(r) ?? '', users.length ? `used by ${users.join(', ')}` : '',
 ].filter(Boolean).join(' · ');
 
 /** The providers a custom endpoint can use: protocols that are on and well, except those a built-in provider uses (they run a program, not an API). */
 export function apiProtocols(rows: ModRow[]): Array<{ id: string; label: string }> {
-  const cli = new Set(rows.flatMap((r) => (r.enabled && r.kind === 'provider' && r.bundled && typeof r.manifest?.protocol === 'string' ? [r.manifest.protocol] : [])));
-  return rows.filter((r) => r.kind === 'protocol' && r.enabled && !r.problems.length && !cli.has(r.id)).map((r) => ({ id: r.id, label: r.label }));
+  const cli = new Set(rows.flatMap((r) => (r.enabled && isProvider(r) && r.bundled && typeof r.manifest?.protocol === 'string' ? [r.manifest.protocol] : [])));
+  return rows.filter((r) => isWire(r) && r.enabled && !r.problems.length && !cli.has(r.id)).map((r) => ({ id: r.id, label: r.label }));
 }

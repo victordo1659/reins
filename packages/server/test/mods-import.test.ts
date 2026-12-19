@@ -239,7 +239,7 @@ describe('preview', () => {
     expect((await preview(w, provFile('acme', { auth: { style: 'none', keyEnv: [] } }))).json.summary.keys).toEqual([]);
 
     const code = (await preview(w, file(codeFiles(w, 'wire', '1', { 'helper.mjs': 'export const x = 1;\n' })))).json.summary;
-    expect(code).toMatchObject({ id: 'wire', kind: 'protocol', hasCode: true, codePrompt: CODE_PROMPT, trusted: false });
+    expect(code).toMatchObject({ id: 'wire', kind: 'provider', hasCode: true, codePrompt: CODE_PROMPT, trusted: false });
     expect(CODE_PROMPT).toBe('This mod runs its own code inside Reins, with your rights: it can read your files and your keys, and use the network. Reins cannot limit what it does. Trust it only if you trust its author.');
     expect(code.hash).toBe(hashOf(codeFiles(w, 'wire', '1', { 'helper.mjs': 'export const x = 1;\n' })));
     expect(code.files.map((f: { name: string }) => f.name)).toEqual(['helper.mjs', 'index.js', 'mod.json']);

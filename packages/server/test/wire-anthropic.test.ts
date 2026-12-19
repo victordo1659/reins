@@ -88,9 +88,9 @@ const reply = (...frames: string[]) => raw(start(), ...frames, fin(), stopFrame(
 
 describe('the protocol is registered', () => {
   it('anthropic-messages is a bundled protocol of the reins kind after loadMods, with no problem', () => {
-    expect(mods.registry.ids('protocol')).toContain('anthropic-messages');
+    expect(mods.registry.ids('provider')).toContain('anthropic-messages');
     const m = mods.mods.find((x) => x.id === 'anthropic-messages')!;
-    expect(m).toMatchObject({ kind: 'protocol', source: 'bundled', problems: [], hasCode: true });
+    expect(m).toMatchObject({ kind: 'provider', source: 'bundled', problems: [], hasCode: true });
     const p = mods.registry.get<Protocol>('protocol-impl', 'anthropic-messages')!;
     expect(typeof (p as { wire: Wire }).wire.call).toBe('function');
     expect(typeof (p as { wire: Wire }).wire.listModels).toBe('function');

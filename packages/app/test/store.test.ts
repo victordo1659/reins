@@ -6,7 +6,8 @@ const entry = (id: string, over: Partial<ChooserEntry> = {}): ChooserEntry => ({
   id, label: id.toUpperCase(), description: `The ${id} provider`, protocol: 'openai-chat', host: `api.${id}.test`, keyEnv: [`${id.toUpperCase()}_KEY`], untested: true,
   kind: 'provider', version: '1.0.0', requires: ['openai-chat'], installed: false, source: 'catalog', ...over,
 });
-const row = (id: string, over: Partial<ModRow> = {}): ModRow => ({ id, kind: 'provider', label: id.toUpperCase(), enabled: true, bundled: true, source: 'bundled', problems: [], description: `Row ${id}`, version: '2.0.0', requires: [], ...over });
+// a provider row names models, so it is not a wire (W43 isWire)
+const row = (id: string, over: Partial<ModRow> = {}): ModRow => ({ id, kind: 'provider', label: id.toUpperCase(), enabled: true, bundled: true, source: 'bundled', problems: [], description: `Row ${id}`, version: '2.0.0', requires: [], ...over, manifest: { models: [], ...over.manifest } });
 const kinds = [{ id: 'protocol', label: 'Protocols', group: 'models' }, { id: 'provider', label: 'Providers', group: 'models' }, { id: 'block', label: 'Blocks', group: 'playbooks' }, { id: 'tool', label: 'Agent tools', group: 'tools' }];
 
 describe('the store list', () => {

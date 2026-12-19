@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "job-rules",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Job rules",
   "description": "One preview you approve for an exact revision of the rules and inputs, then one protected action that starts only if nothing changed",
@@ -9,7 +9,7 @@
   "order": 138,
   "pack": "default",
   "provides": {
-    "kinds": ["job-rules"],
+    "steps": ["job-rules"],
     "ops": ["JOBRULES_ASK", "JOBRULES_RUN"],
     "attrs": ["rules", "inputs", "preview", "check", "action"],
     "events": ["jobrules_pinned", "jobrules_refused", "jobrules_started", "jobrules_finished"]

@@ -389,7 +389,7 @@ describe('a user copy of a bundled startOnly mod: live reload, restart, reload',
     fs.rmSync(path.join(bundled, 'pbeep'), { recursive: true });
     const m = await load({ carry });
     expect(m.mods.filter((x) => x.id === 'pbeep')).toHaveLength(1);
-    expect(find(m, 'pbeep')).toMatchObject({ id: 'pbeep', kind: 'block', source: 'bundled', problems: ['`pbeep`: applies after a restart.'] });
+    expect(find(m, 'pbeep')).toMatchObject({ id: 'pbeep', kind: 'step', source: 'bundled', problems: ['`pbeep`: applies after a restart.'] });
     expect(m.registry.has('block-view', 'pbeep')).toBe(true);
     expect(compiled('pbeep').by).toBe('bundled');
   });

@@ -14,6 +14,8 @@ const FIXED = ['claude', 'anthropic', 'codex', 'openai', 'gemini', 'deepseek', '
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const MODS = join(root, 'packages', 'server', 'src', 'mods');
+// W43: the kind files (they were in mods/ as kinds.ts; they cannot live there, every folder under mods/ is scanned as a bundled mod).
+const MOD_KINDS = join(root, 'packages', 'server', 'src', 'mod-kinds');
 
 function walk(dir: string, ext: RegExp, out: string[] = []): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -91,7 +93,7 @@ describe('no provider name outside packages/server/src/mods', () => {
     const used = new Set<number>();
     const bad: string[] = [];
     for (const f of files) {
-      if (f.startsWith(MODS)) continue;
+      if (f.startsWith(MODS) || f.startsWith(MOD_KINDS)) continue;
       const rel = relative(root, f).replace(/\\/g, '/');
       readFileSync(f, 'utf8').split('\n').forEach((raw, i) => {
         const line = raw.trim();

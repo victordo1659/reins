@@ -75,7 +75,7 @@ describe('runsOf', () => {
 
 describe('provider: nativeImage', () => {
   const registry = new Registry();
-  registry.register('protocol', 'anthropic-messages', {});
+  registry.register('provider', 'anthropic-messages', {});
   const provider = (over: Record<string, unknown> = {}) =>
     kindOf('provider')!.validate({ kind: 'provider', protocol: 'anthropic-messages', baseUrl: 'https://api.test', defaultModel: 'a', models: [{ id: 'a' }, { id: 'b' }], ...over }, { id: 'x', registry, source: 'bundled' }).join(' ');
   it('is checked like nativeSearch', () => {
@@ -87,14 +87,14 @@ describe('provider: nativeImage', () => {
   });
 });
 
-describe('skill-source: @mod/ paths', () => {
-  const skills = (path: unknown, source: 'bundled' | 'user', kind = 'skill-source') =>
+describe('skills: @mod/ paths', () => {
+  const skills = (path: unknown, source: 'bundled' | 'user', kind = 'skills') =>
     kindOf(kind)!.validate({ kind, order: 1, read: true, paths: [{ path }] }, { id: 'x', registry: new Registry(), source }).join(' ');
-  it('only a bundled skill-source may name a folder of its own mod', () => {
+  it('only a bundled skills mod may name a folder of its own mod', () => {
     expect(skills('@mod/skills', 'bundled')).toBe('');
     expect(skills('@mod/skills/media', 'bundled')).toBe('');
     expect(skills('@mod/skills', 'user')).toContain('`path` must be a folder in the project');
-    expect(skills('@mod/skills', 'bundled', 'mcp-source')).toContain('`path` must be');
+    expect(skills('@mod/skills', 'bundled', 'mcp-server')).toContain('`path` must be'); // a finder: no folder of its own
     expect(skills('@mod/../x', 'bundled')).toContain('`path` must be');
     expect(skills('@mod/a\\b', 'bundled')).toContain('`path` must be');
     expect(skills('@mod/', 'bundled')).toContain('`path` must be');

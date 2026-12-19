@@ -156,7 +156,7 @@ describe('GET /api/mods', () => {
     expect(alpha.manifest.models).toHaveLength(1);
     expect(alpha.key).toEqual({ state: 'set', source: 'Reins' });
     expect(r.json.mods.find((m: { id: string }) => m.id === 'beta').manifest.auth).toEqual({ style: 'none', keyEnv: [] });
-    expect(r.json.mods.find((m: { kind: string }) => m.kind === 'protocol')).not.toHaveProperty('manifest');
+    expect(r.json.mods.find((m: { kind: string }) => m.kind !== 'provider')).not.toHaveProperty('manifest');
     expect(r.text).not.toContain(KEY);
   });
 
@@ -464,10 +464,10 @@ describe('Remove and Add of an installed or shipped mod', () => {
     expect((await w.call('DELETE', '/api/mods/chatgpt-sub')).status).toBe(200);
     expect((await w.call('DELETE', '/api/mods/openai-responses')).status).toBe(200);
     expect(ids(w.mods)).toContain('openai-responses'); // still listed, as available
-    expect(w.mods.registry.ids('protocol')).not.toContain('openai-responses');
+    expect(w.mods.registry.ids('provider')).not.toContain('openai-responses');
     const add = await w.call('POST', '/api/mods/install', { body: { ids: ['chatgpt-sub'] } });
     expect([add.status, add.json.results, add.json.reloaded]).toEqual([200, [{ id: 'openai-responses', ok: true }, { id: 'chatgpt-sub', ok: true }], true]);
-    expect(w.mods.registry.ids('protocol')).toContain('openai-responses');
+    expect(w.mods.registry.ids('provider')).toContain('openai-responses');
     expect(await providerIds(w)).toEqual(['chatgpt-sub', 'claude-sub']);
   });
 
@@ -568,7 +568,7 @@ describe('DELETE /api/mods/:id', () => {
     // claude-sub needs anthropic-messages: refused while claude-sub is installed
     const need = await w.call('DELETE', '/api/mods/anthropic-messages');
     expect([need.status, need.json.error]).toEqual([409, '`anthropic-messages` is needed by Claude. Remove that first.']);
-    expect(w.mods.registry.ids('protocol')).toContain('anthropic-messages');
+    expect(w.mods.registry.ids('provider')).toContain('anthropic-messages');
   });
 
   it('an id with path characters is refused before any file is touched, on every route that takes an id', async () => {
@@ -838,9 +838,9 @@ describe('no kind label map in the app', () => {
   const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : []));
 
   it('the matcher bites on a planted map, and ignores a comment', () => {
-    expect(quoted(labels, "const L = { x: 'Blocks' };")).toEqual(['Blocks']);
-    expect(quoted(labels, '// the "Blocks" link')).toEqual([]);
-    expect(quoted(labels, "const a = 1; // the 'Blocks' link")).toEqual([]);
+    expect(quoted(labels, "const L = { x: 'Playbook steps' };")).toEqual(['Playbook steps']);
+    expect(quoted(labels, '// the "Playbook steps" link')).toEqual([]);
+    expect(quoted(labels, "const a = 1; // the 'Playbook steps' link")).toEqual([]);
   });
 
   it('no file under packages/app/src holds a kind label as a quoted literal', () => {

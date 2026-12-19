@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "mcp-hermes",
-  "kind": "mcp-source",
+  "kind": "mcp-server",
   "version": "1.0.0",
   "label": "Hermes",
   "description": "MCP servers from Hermes's config.yaml, offered on Browse; Add copies one into Reins",
