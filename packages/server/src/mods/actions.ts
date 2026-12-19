@@ -87,7 +87,7 @@ function readTrust(home: string): Map<string, string> {
   }
 }
 export const modTrusted = (home: string, id: string, hash: string) => readTrust(home).get(id) === hash;
-function setTrust(home: string, id: string, hash: string | undefined) {
+export function setTrust(home: string, id: string, hash: string | undefined) {
   const all = readTrust(home);
   if (hash === undefined ? !all.delete(id) : all.get(id) === hash) return;
   if (hash !== undefined) all.set(id, hash);
@@ -96,7 +96,7 @@ function setTrust(home: string, id: string, hash: string | undefined) {
 
 // One change at a time per home: two edits of the same file, or a remove during an install, never interleave.
 const tails = new Map<string, Promise<unknown>>();
-function serial<T>(home: string, fn: () => Promise<T> | T): Promise<T> {
+export function serial<T>(home: string, fn: () => Promise<T> | T): Promise<T> {
   const run = (tails.get(home) ?? Promise.resolve()).catch(() => {}).then(fn);
   tails.set(home, run);
   return run;
@@ -250,7 +250,7 @@ function holdsDeep(env: Pick<ModEnv, 'holdsSecret'>, v: unknown, depth = 0): boo
 }
 
 /** Asks the loader to read again. A read that fails as a whole keeps what ran before; the words say so. */
-async function reloaded(env: ModEnv, extra: Record<string, unknown> = {}): Promise<Reply> {
+export async function reloaded(env: ModEnv, extra: Record<string, unknown> = {}): Promise<Reply> {
   let problems: string[];
   try {
     problems = (await env.mods.reload?.()) ?? [];

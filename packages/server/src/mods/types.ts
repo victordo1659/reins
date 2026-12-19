@@ -584,6 +584,8 @@ export interface ModKind {
   data?(raw: Record<string, unknown>): ((api: ModApi) => void) | undefined;
   /** Kinds whose mods load before this kind's (a provider after protocol). */
   after?: string[];
+  /** Order inside the kind: lower loads first, no `rank` is 0, a tie keeps folder order (a provider after the wires it names). */
+  rank?(raw: Record<string, unknown>): number;
   /** The ids of other mods this manifest cannot work without (a provider: its protocol), read from data the manifest already holds. */
   requires?(raw: Record<string, unknown>): string[];
   /** The mod's registrations in core take effect when the server starts, not live (block, condition, card). */

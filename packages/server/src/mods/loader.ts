@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { questionRefusal } from '../questions/index.js';
 import { ABSENT_KINDS, NODES, RETIRED_KINDS, checkMode, checkSkills, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, relPath, turnInstr } from '@reins/core';
 import type { NodeType } from '@reins/core';
+import { upgradeManifest } from './aliases.js';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, runsOf, show } from './kinds.js';
 import { Registry } from './registry.js';
 import { retiredKinds } from './retired.js';
@@ -93,14 +94,16 @@ function depthOf(text: string): number {
 }
 
 /** Size and depth are checked before the JSON is parsed, and so before any validator sees it. */
-export function parseManifest(buf: Buffer, file: string): { raw: Record<string, unknown> } | { error: string } {
+export function parseManifest(buf: Buffer, file: string, o: { upgrade?: boolean } = {}): { raw: Record<string, unknown> } | { error: string } {
   if (buf.length > MAX_MANIFEST) return { error: `${file}: is larger than 256 KB; a manifest this big is refused.` };
   const text = buf.toString('utf8');
   if (depthOf(text) > MAX_DEPTH) return { error: `${file}: is nested more than ${MAX_DEPTH} levels deep; a manifest this deep is refused.` };
   try {
     const raw: unknown = JSON.parse(text);
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { error: `${file}: the file must hold one JSON object.` };
-    return { raw: raw as Record<string, unknown> };
+    if (o.upgrade === false) return { raw: raw as Record<string, unknown> };
+    const up = upgradeManifest(raw as Record<string, unknown>);
+    return 'skip' in up ? { error: `${file}: ${up.skip}` } : { raw: up.raw };
   } catch (e) {
     const message = errorText(e);
     const plain = /^(Unexpected token '.')/.exec(message)?.[1].replace(/'/g, '') ?? message.split('\n')[0];
@@ -758,9 +761,14 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
     }
   };
   for (const kind of kindsInOrder()) {
-    for (const f of all) {
-      if (f.raw && f.raw.kind === kind.id) await load(f, kind.id);
-    }
+    const rank = (f: Found) => {
+      try {
+        return kind.rank?.(f.raw!) ?? 0;
+      } catch {
+        return 0;
+      }
+    };
+    for (const f of all.filter((x) => x.raw && x.raw.kind === kind.id).sort((a, b) => rank(a) - rank(b))) await load(f, kind.id);
   }
   for (const record of previews) record();
   // Whatever no kind took (a kind that is not text, or not known) still gets its words.
