@@ -127,11 +127,22 @@ export const recordWith = (what: 'cond-view' | 'card-view') => (mod: LoadedMod, 
   return undoMod;
 };
 
-/** The `provides.tools` names and `triggers` of a tool, scheduler or channel mod. */
-export function toolProblems(raw: Record<string, unknown>, id: string): Problem[] {
-  const out = providesProblems(raw, id, ['tools'], 'tools');
-  if (out.length) return out;
-  const names = (raw.provides as Provides).tools!;
+/** Every first segment of /api that core serves (server.ts). A mod route never covers one; mod-routes.test.ts keeps the list exact. */
+export const CORE_ROUTES = ['background', 'check', 'cron', 'drafts', 'editor-state', 'holds', 'jobs', 'kinds', 'learned', 'media', 'memory', 'mods', 'palette', 'parallel', 'pick-folder', 'providers', 'restore', 'running', 'sessions', 'state', 'stream', 'templates', 'workflows'];
+/** What the URL of a mod route can hold (the server reads `/api/<name>` with this pattern). */
+export const ROUTE_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+
+/** The `provides.tools` names and `triggers` of a tool, scheduler or channel mod. Only a tool mod passes `routes` in `keys`; it may list routes and no tools. */
+export function toolProblems(raw: Record<string, unknown>, id: string, keys: Array<'tools' | 'routes'> = ['tools']): Problem[] {
+  const given = isObj(raw.provides) ? raw.provides : {};
+  const out = providesProblems(raw, id, keys, keys.includes('routes') && !(Array.isArray(given.tools) && given.tools.length) && Array.isArray(given.routes) && given.routes.length ? 'routes' : 'tools');
+  const routes = isObj(raw.provides) && Array.isArray(raw.provides.routes) ? (raw.provides.routes as unknown[]) : [];
+  for (const n of routes) {
+    if (typeof n === 'string' && CORE_ROUTES.includes(n)) out.push(`\`${id}\`: \`provides.routes\` lists \`${n}\`, a path Reins already has. Choose another.`);
+    else if (typeof n === 'string' && !ROUTE_NAME.test(n)) out.push(`\`${id}\`: \`provides.routes\` lists \`${plain(n)}\`, which the address cannot hold. Use small letters, digits and dashes, starting with a letter.`);
+  }
+  if (out.length) return out.slice(0, MAX_PROBLEMS);
+  const names = (raw.provides as Provides).tools ?? [];
   const taken = new Set([...TOOLS.map((t) => t.name), ...AGENT_TOOL_SPECS.map((t) => t.name)]);
   for (const n of names) {
     if (taken.has(n) || n.startsWith('mcp__')) out.push(`\`${id}\`: \`provides.tools\` lists \`${n}\`, a name ${n.startsWith('mcp__') ? 'only an MCP server may use' : 'Reins already has'}. Choose another.`);

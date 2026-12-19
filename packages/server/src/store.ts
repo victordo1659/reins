@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { RunEventRecord, RunSnapshot } from '@reins/core';
 import type { AutoCall, Draft, DraftBody, DraftBy, DraftState, LedgerBy, LedgerRow, Preference, StoreKey, UsageRow } from './growth-types.js';
+import type { TextHit } from './mods/types.js';
 import type { Redactor } from './secrets.js';
 
 export const defaultStorePath = () => path.join(os.homedir(), '.reins', 'reins.db');
@@ -179,6 +180,8 @@ export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJso
     },
     appendLog: (sessionId, row) => { refuse(sessionId, row.runId); return store.appendLog(sessionId, { ...row, type: r(row.type), ...(row.data !== undefined ? { data: r(row.data) } : {}) }); },
     readLog: (sessionId, after) => r(store.readLog(sessionId, after)),
+    // A hit whose redacted text no longer holds `q` matched a key's own letters: it goes.
+    findText: (q, limit) => store.findText(q, limit).map((h) => ({ ...h, text: r(h.text) })).filter((h) => h.text.toLowerCase().includes(q.toLowerCase())),
     sessionOfRun: (runId) => r(store.sessionOfRun(runId)),
     isTrusted: (cwd, p, hash) => store.isTrusted(cwd, p, hash),
     trust: (cwd, p, hash) => { refuse(cwd, p, hash); store.trust(cwd, p, hash); },
@@ -318,6 +321,10 @@ export function openStore(file: string) {
   const maxSeq = db.prepare('select max(seq) as m from session_log where session_id = ?');
   const insLog = db.prepare('insert into session_log (session_id, seq, ts, run_id, type, data) values (?, ?, ?, ?, ?, ?)');
   const getLog = db.prepare('select * from session_log where session_id = ? and seq > ? order by seq');
+  const findRows = db.prepare(`select session_id, seq, ts, type, json_extract(data, '$.text') as text from session_log
+    where (type = 'message' or (type = 'engine' and json_extract(data, '$.type') = 'text'))
+      and instr(lower(json_extract(data, '$.text')), lower(?)) > 0
+    order by ts desc, seq desc limit ?`);
   const runOwner = db.prepare('select session_id from session_log where run_id = ? limit 1');
   const getTrust = db.prepare('select 1 as ok from trust where cwd = ? and path = ? and hash = ?');
   const putTrust = db.prepare('insert or replace into trust (cwd, path, hash, ts) values (?, ?, ?, ?)');
@@ -456,6 +463,10 @@ export function openStore(file: string) {
     droppedLogs: () => dropped,
     readLog(sessionId: string, after = 0): LogRow[] {
       return getLog.all(sessionId, after).map(toLog);
+    },
+    /** Chat lines (what a person wrote, what the AI answered) that hold `q`, newest first. ponytail: a full scan; add an FTS5 table when one search takes over 300 ms on a real home. */
+    findText(q: string, limit: number): TextHit[] {
+      return (findRows.all(q, limit) as Array<{ session_id: string; seq: number; ts: number; type: string; text: string }>).map((x) => ({ sessionId: x.session_id, seq: x.seq, ts: x.ts, who: x.type === 'message' ? 'you' : 'ai', text: x.text }));
     },
     sessionOfRun(runId: string): string | undefined {
       return (runOwner.get(runId) as any)?.session_id;

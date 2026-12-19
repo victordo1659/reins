@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "toy-route",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Toy route",
+  "description": "A tool mod for tests: answers /api/toy.",
+  "main": "index.js",
+  "order": 150,
+  "provides": { "routes": ["toy"] }
+}

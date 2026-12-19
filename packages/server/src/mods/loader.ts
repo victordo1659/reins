@@ -9,7 +9,7 @@ import { upgradeManifest } from './aliases.js';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, runsOf, show } from './kinds.js';
 import { Registry } from './registry.js';
 import { retiredKinds } from './retired.js';
-import type { Carried, ChannelFactory, DeliveryFn, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredTool, Runner, SchedulerFactory, ToolDef } from './types.js';
+import type { Carried, ChannelFactory, DeliveryFn, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredRoute, RegisteredTool, RouteFactory, Runner, SchedulerFactory, ToolDef } from './types.js';
 
 for (const [k, w] of Object.entries(retiredKinds)) RETIRED_KINDS.set(k, w);
 
@@ -354,7 +354,7 @@ type May = (what: string, name: string) => boolean;
 const NEVER: May = () => false;
 
 /** The registry entries that hold a name from the built-in's `provides`, and the list that name must be in. */
-const OWN_LIST = new Map<string, keyof Provides>([['block-view', 'steps'], ['cond-view', 'conditions'], ['card-view', 'cards'], ['tool-impl', 'tools']]);
+const OWN_LIST = new Map<string, keyof Provides>([['block-view', 'steps'], ['cond-view', 'conditions'], ['card-view', 'cards'], ['tool-impl', 'tools'], ['route-impl', 'routes']]);
 
 /**
  * A mod that replaces a built-in covers only what the built-in itself brought: the names its `provides` lists (kinds, conditions, cards), its
@@ -531,6 +531,15 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
       const manifestTriggers = (raw.triggers as Record<string, string[]> | undefined)?.[name];
       const triggers = t.triggers ?? manifestTriggers;
       return registry.register('tool-impl', name, Object.freeze({ ...t, spec: Object.freeze({ ...t.spec }), ...(triggers ? { triggers: Object.freeze([...triggers]) as string[] } : {}), mod: id }));
+    }),
+    registerRoute: live((name: string, f: RouteFactory) => {
+      if (kindId !== 'tool') throw new Error(`\`registerRoute\` is for tool mods; this is a ${kindId} mod.`);
+      has('routes', name, 'the route');
+      if (typeof f !== 'function') throw new Error('registerRoute needs a function.');
+      const id = String(raw.id);
+      const held = registry.get<RegisteredRoute>('route-impl', name);
+      if (held && !may('route-impl', name)) throw new Error(`\`${id}\` cannot add the route \`/api/${name}\`: the mod \`${held.mod}\` already has it.`);
+      return registry.register('route-impl', name, Object.freeze({ mod: id, factory: f }));
     }),
     ...doors,
     core: Object.freeze({ checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr }),
