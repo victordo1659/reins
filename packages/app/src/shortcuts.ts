@@ -15,6 +15,8 @@ export const SHORTCUTS: ReadonlyArray<Shortcut> = [
   { id: 'tab-prev', alt: true, code: 'BracketLeft', words: 'Previous tab' },
   { id: 'focus-box', ctrl: true, key: 'l', words: 'Focus the message box' },
   { id: 'focus-box', alt: true, code: 'KeyL', words: 'Focus the message box' },
+  { id: 'pane-next', ctrl: true, key: '\\', words: 'Next pane' },
+  { id: 'pane-next', alt: true, code: 'Backslash', words: 'Next pane' },
   { id: 'help', key: '?', words: 'Keyboard shortcuts' },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n): Shortcut[] => [
     { id: `tab-${n}`, ctrl: true, key: String(n), words: n === 9 ? 'Last tab' : `Tab ${n}` },
@@ -31,7 +33,7 @@ const hit = (e: Keys, r: Shortcut) =>
 /** The id of the first row the key matches. Pure; not `matchKey`, which is the canvas's. */
 export const matchShortcut = (e: Keys, rows: ReadonlyArray<Shortcut> = SHORTCUTS): string | undefined => rows.find((r) => hit(e, r))?.id;
 
-const CODES: Record<string, string> = { BracketRight: ']', BracketLeft: '[' };
+const CODES: Record<string, string> = { BracketRight: ']', BracketLeft: '[', Backslash: '\\' };
 const label = (r: Shortcut) => [r.ctrl ? 'Ctrl' : '', r.alt ? 'Alt' : '', r.shift ? 'Shift' : '', r.code ? (CODES[r.code] ?? r.code.replace(/^(Key|Digit)/, '')) : r.key!.length > 1 ? r.key![0]!.toUpperCase() + r.key!.slice(1) : r.key!.toUpperCase()].filter(Boolean).join(' ');
 
 /** The key as a hint: the Ctrl form in the desktop app, the Alt form in a browser when the id has one. */

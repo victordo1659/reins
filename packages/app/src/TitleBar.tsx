@@ -25,10 +25,11 @@ export function TitleBar({ sess, tab, onTab, run, compress, onCompress, onRename
         {TABS.map(([t, words]) => <button key={t} role="tab" aria-selected={(tab === 'chat') === (t === 'chat')} onClick={() => onTab(t)}>{words}</button>)}
       </div>
       <span className="grow" />
-      {run && <button className="rlbtn" title="Run this playbook in this chat" onClick={run.go}><Icon name="play" />Run {run.name}</button>}
+      {run && <button className="rlbtn" title="Run this playbook in this chat" aria-label={`Run ${run.name}`} onClick={run.go}><Icon name="play" /><span className="rltx">Run {run.name}</span></button>}
       <Pop icon="dots" label="More">
         {(close) => (
           <>
+            {run && <button role="menuitem" className="mi rl-in" onClick={() => { close(); run.go(); }}>Run {run.name}</button>}
             <button role="menuitem" className="mi" disabled={compress !== undefined} title={compress ?? 'Summarise the conversation so far to free context. It costs one model call.'}
               onClick={() => { close(); onCompress(); }}>Compress context<small>shortens what the AI rereads, 1 call</small></button>
             <button role="menuitem" className="mi" onClick={() => { close(); onRename(); }}>Rename</button>

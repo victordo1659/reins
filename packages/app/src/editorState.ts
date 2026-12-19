@@ -131,8 +131,8 @@ export function makeSaver(cwd: string, send: Put = realPut, delayMs = 500, onErr
     set(patch: Partial<EditorState>) {
       if (!on) return;
       state = { ...state, ...patch };
-      clearTimeout(timer);
-      timer = setTimeout(fire, delayMs);
+      // The first unsent change sets the clock; later ones ride along. Re-arming on each set let a steady trickle (tab, step, camera) hold a change back until the page went.
+      timer ??= setTimeout(fire, delayMs);
     },
     flush() {
       if (timer === undefined) return;

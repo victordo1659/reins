@@ -157,6 +157,19 @@ describe('makeSaver', () => {
     expect(put).toHaveBeenCalledWith('/proj', { workflow: '/w.reins.md', tab: 'text', stepId: 'b' });
   });
 
+  it('a steady trickle of sets still saves 500 ms after the first one (W45 F2: the camera was lost at a reload)', () => {
+    const { put, saver } = make();
+    saver.ready({});
+    saver.set({ canvas: { '/w.reins.md': { cam: { x: 24, y: 0, zoom: 1 } } } });
+    vi.advanceTimersByTime(300);
+    saver.set({ tab: 'text' });
+    vi.advanceTimersByTime(199);
+    expect(put).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledWith('/proj', { canvas: { '/w.reins.md': { cam: { x: 24, y: 0, zoom: 1 } } }, tab: 'text' });
+  });
+
   it('flush PUTs a pending save at once, then nothing is pending', () => {
     const { put, saver } = make();
     saver.ready({});

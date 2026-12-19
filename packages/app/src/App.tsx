@@ -34,9 +34,11 @@ import { appCommands } from './commandBar.js';
 import { CHAT_GONE, say, SAY, type Say } from './appEvents.js';
 import { matchShortcut, useShortcut } from './shortcuts.js';
 import { ChatTabs } from './ChatTabs.js';
-import { archiveWithUndo } from './ContextMenu.js';
+import { archiveWithUndo, type MenuItem } from './ContextMenu.js';
 import { pruneUnsent } from './unsent.js';
-import { close as closeIn, next, nth, open, prune, readTabs, writeTabs } from './tabs.js';
+import { next, nth } from './tabs.js';
+import { closeIn, join as joinPanes, MAX_PANES, move as moveTo, openIn, order, paneOf, prune, readLayout, resize, split as splitAt, writeLayout, type Layout } from './layout.js';
+import { Panes } from './Panes.js';
 import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
 import { newEntry, readView, withoutSet, writeView } from './viewHash.js';
@@ -44,6 +46,7 @@ import './folder-wait.css';
 import { afterOf, dropSessions, finishReplay, initial, loadSessions, openQuestions, pageTitle, reduceAll, takeRefill, title as sessionTitle, type SessionView, type State } from './state.js';
 import { KeysDialog } from './KeysDialog.js';
 import { usePanel } from './panels.js';
+import { SideGrip } from './Grip.js';
 import { downloadChat } from './chat-export.js';
 import { stopSession } from './RunLine.js';
 import { compressBlock, compressBusy, hasReplied } from './usage.js';
@@ -65,7 +68,11 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [selected, setSelected] = useState<string | null>(fromHash);
-  const [tabs, setTabs] = useState<string[]>(() => readTabs(localStorage)); // the open chats, in order (reins-tabs)
+  // The panes and the open chats in each (reins-layout). Changed through setLayout, which keeps layoutRef current at once, so a handler never reads a stale layout.
+  const [layout, setLayoutState] = useState(() => readLayout(localStorage));
+  const layoutRef = useRef(layout);
+  const setLayout = (f: (l: Layout) => Layout) => { const n = f(layoutRef.current); if (n !== layoutRef.current) { layoutRef.current = n; setLayoutState(n); } };
+  const tabs = layout.panes[layout.focus]!.tabs; // the focused pane's open chats, in order
   const [tab, setTab] = useState<Tab>(() => readView(location.hash).t ?? 'chat');
   const [toast, setToast] = useState<Say | null>(null); // the red or calm toast say asked for
   const [hold, setHold] = useState(false); // the pointer or focus is on it: its timer waits
@@ -105,6 +112,7 @@ export function App() {
   const notifyRef = useRef(notifyOn);
   notifyRef.current = notifyOn;
   const selectRef = useRef<(id: string) => void>(() => {});   // the latest select, for a click on a notification
+  const showRef = useRef<(id: string) => void>(() => {});     // the latest show, for the effects that were set up once
   const tell = (notes: () => Note[]) => {
     if (!shouldNotify({ enabled: notifyRef.current, supported: canNotify, granted: canNotify && Notification.permission === 'granted', focused: document.hasFocus() })) return;
     for (const n of notes()) {
@@ -254,7 +262,15 @@ export function App() {
       get<{ sessions: SessionView[] }>('/api/state').then((r) => {
         const gone = Object.keys(stRef.current.sessions).filter((x) => !r.sessions.some((v) => v.id === x));
         commit(dropSessions(loadSessions(stRef.current, r.sessions), gone));
-        if (gone.includes(id) && view.current.selected === id) { setSelected(null); setDoor(true); }
+        if (gone.includes(id) && view.current.selected === id) {
+          // its tab goes; the focused pane shows its next chat, or the front door when none is left
+          const l = layoutRef.current;
+          const p = paneOf(l, id);
+          const r = p ? closeIn(l, p, id) : undefined;
+          if (r) setLayout(() => r.layout);
+          if (r?.show) showRef.current(r.show); else { setSelected(null); setDoor(true); }
+          if (r && order(r.layout).length < order(l).length) refocus(r.layout.panes[r.layout.focus]?.active); // its pane went with it
+        }
       }).catch((e) => say((e as Error).message));
     };
     window.addEventListener(CHAT_GONE, on);
@@ -295,16 +311,35 @@ export function App() {
     if (r.kept.length) say(`Kept: ${r.kept.map((k) => `${k.name} (${k.why})`).join(', ')}.`);
   });
   const leave = () => !dirty.current || window.confirm('Discard unsaved changes?');
-  const select = (id: string): boolean => {
-    if (id !== selected && !leave()) return false;
+  // Shows chat `id` in its pane (the focused one, or the one that already holds it), once the caller has asked leave().
+  const show = (id: string) => {
     setSettings(null);
     setDoor(false);
     setChanged(null);
     setSide('sessions');
-    if (!stRef.current.sessions[id]?.archived) setTabs((t) => open(t, id, selected)); // an archived chat opened from its fold gets no tab
+    if (!stRef.current.sessions[id]?.archived) setLayout((l) => openIn(l, id, view.current.selected)); // an archived chat opened from its fold gets no tab
     setSelected(id);
     setTab('chat');
+  };
+  showRef.current = show;
+  const select = (id: string): boolean => {
+    if (id !== selected && !leave()) return false;
+    show(id);
     return true;
+  };
+  // Focus pane `p`: its active chat becomes the selected one (so the address, the status bar and the keys follow).
+  const focusPane = (p: string): boolean => {
+    const a = layoutRef.current.panes[p]?.active;
+    return !!a && (p === layoutRef.current.focus || select(a));
+  };
+  // A drop gave a new layout: the chat it focuses is shown, and a refused "Discard unsaved changes?" cancels the drop.
+  const refocus = (id: string | null | undefined) => { if (id) setTimeout(() => document.getElementById(`ctab-${id}`)?.focus(), 0); };
+  const dropLayout = (n: Layout) => {
+    const a = n.panes[n.focus]?.active;
+    if (!a || !leave()) return;
+    setLayout(() => n);
+    show(a);
+    refocus(a); // the pressed tab was redrawn elsewhere: the keyboard follows it
   };
 
   // The address follows the side and the session. A new side is a new history entry (Back returns to the one before); the first write, a change of session and Settings alone only replace. Leaving Settings by a new entry first cleans set out of the entry it leaves, so Back never reopens it.
@@ -422,20 +457,49 @@ export function App() {
   barRef.current = openBar;
   // The open chats: kept in storage, and pruned to the live chats once they are known (an archived or deleted chat loses its tab).
   const liveIds = Object.values(st.sessions).filter((s) => !s.archived).map((s) => s.id).join();
-  useEffect(() => { if (ready) setTabs((t) => { const p = prune(t, liveIds.split(',')); return p.length === t.length ? t : p; }); }, [liveIds, ready]);
-  useEffect(() => { if (ready && selected && st.sessions[selected] && !st.sessions[selected]!.archived) setTabs((t) => open(t, selected)); }, [selected, ready]);
+  useEffect(() => {
+    if (!ready) return;
+    const before = layoutRef.current;
+    const live = liveIds.split(',');
+    const l = prune(before, live);
+    if (l === before) return;
+    setLayout(() => l);
+    if (order(l).length < order(before).length) refocus(l.panes[l.focus]?.active); // a pane went: the keyboard goes to a tab
+    // the chat on show lost its tab because its pane went or the chat is gone: the focused pane's chat takes its place (or the front door, with none left).
+    // An archived chat in a pane that stays remains on show without a tab, as one opened from the fold does.
+    const was = view.current.selected;
+    if (was && paneOf(before, was) && !live.includes(was) && (l.focus !== before.focus || !st.sessions[was])) { const a = l.panes[l.focus]!.active; if (a) showRef.current(a); else { setSelected(null); setDoor(true); } }
+  }, [liveIds, ready]);
+  useEffect(() => { if (ready && selected && st.sessions[selected] && !st.sessions[selected]!.archived) setLayout((l) => openIn(l, selected)); }, [selected, ready]);
   useEffect(() => { if (ready) pruneUnsent(Object.keys(stRef.current.sessions)); }, [ready]); // text of chats the server no longer has
-  useEffect(() => writeTabs(localStorage, tabs), [tabs]);
+  const saidLayout = useRef(false);
+  useEffect(() => {
+    const e = writeLayout(localStorage, layout);
+    if (e && !saidLayout.current) { saidLayout.current = true; say(`Could not keep the panes: ${e.message}`); }
+  }, [layout]);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
-  // Several tabs at once (Close other tabs): one functional update, so none waits for a render. The caller has already shown the tab it keeps.
-  const closeTabs = (ids: string[]) => setTabs((t) => t.filter((x) => !ids.includes(x)));
+  // Close other tabs: in the tab's own pane only. The caller has already shown the tab it keeps.
+  const keepOnly = (keep: string) => setLayout((l) => { const p = paneOf(l, keep); return p ? { ...l, panes: { ...l.panes, [p]: { tabs: [keep], active: keep } } } : l; });
   const closeTab = (id: string) => {
-    const r = closeIn(tabs, id);
-    if (id !== selected) return setTabs(r.list);
-    if (r.show) { if (select(r.show)) setTabs(r.list); return; }
+    const l = layoutRef.current;
+    const p = paneOf(l, id);
+    if (!p) return;
+    const r = closeIn(l, p, id);
+    const went = order(r.layout).length < order(l).length;
+    if (p !== l.focus || id !== selected) {
+      setLayout(() => r.layout);
+      // the pane went: the keyboard goes to the focused pane's tab; a focus that moved takes its chat with it (the chat on show had no tab)
+      if (r.layout.focus !== l.focus && r.show) show(r.show);
+      if (went) refocus(r.layout.panes[r.layout.focus]?.active);
+      return;
+    }
     if (!leave()) return;
-    setTabs(r.list); setSelected(null); setDoor(true);
+    setLayout(() => r.layout);
+    if (r.show) {
+      show(r.show);
+      if (went) refocus(r.show); // the pane went: focus lands on its neighbour's tab
+    } else { setSelected(null); setDoor(true); }
   };
   const closeRef = useRef(closeTab);
   closeRef.current = closeTab;
@@ -446,7 +510,44 @@ export function App() {
   useShortcut('help', () => setKeys(true), true, false);
   useShortcut('tab-next', () => go(next(tabsRef.current, view.current.selected, 1)));
   useShortcut('tab-prev', () => go(next(tabsRef.current, view.current.selected, -1)));
-  useShortcut('focus-box', () => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus());
+  useShortcut('focus-box', () => document.getElementById('chat-input')?.focus());
+  const nextPane = () => {
+    const l = layoutRef.current;
+    const o = order(l);
+    const to = o[(o.indexOf(l.focus) + 1) % o.length]!;
+    if (o.length > 1 && focusPane(to)) document.getElementById(`ctab-${layoutRef.current.panes[to]!.active}`)?.focus();
+  };
+  useShortcut('pane-next', nextPane);
+  // The menu and the bar split or move a chat without dragging. The layout goes through dropLayout (focus, the shown chat, a refused leave); the chat's tab gets the keyboard focus after.
+  const splitChat = (id: string, side: 'right' | 'bottom') => {
+    const l = layoutRef.current;
+    const p = paneOf(l, id);
+    const box = p && document.querySelector<HTMLElement>(`.pane[data-pane="${p}"]`)?.getBoundingClientRect();
+    if (!p || !box) return;
+    if (side === 'right' ? box.width < 560 : box.height < 400) return say('No room for another pane here.', { calm: true });
+    const n = splitAt(l, p, side, id);
+    if (n === l) return;
+    dropLayout(n);
+  };
+  const moveChat = (id: string, n: number) => {
+    const l = layoutRef.current;
+    const to = order(l)[n - 1];
+    if (!to) return;
+    dropLayout(moveTo(l, id, to));
+  };
+  const joinAll = () => { const l = layoutRef.current; if (order(l).length > 1) { dropLayout(joinPanes(l)); if (selected) refocus(selected); } };
+  const othersOf = (p: string) => order(layoutRef.current).flatMap((q, i) => (q === p ? [] : [i + 1]));
+  const more = (p: string, id: string): MenuItem[] => {
+    const l = layoutRef.current;
+    const o = othersOf(p);
+    const stuck = l.panes[p]!.tabs.length < 2 || order(l).length >= MAX_PANES;
+    return [
+      { label: 'Split right', go: () => splitChat(id, 'right'), disabled: stuck },
+      { label: 'Split down', go: () => splitChat(id, 'bottom'), disabled: stuck },
+      ...o.map((n): MenuItem => ({ label: o.length === 1 ? 'Move to other pane' : `Move to pane ${n}`, go: () => moveChat(id, n) })),
+      '-',
+    ];
+  };
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const n = /^tab-([1-9])$/.exec(matchShortcut(e) ?? '')?.[1];
@@ -498,6 +599,8 @@ export function App() {
     exportChat: () => { if (sess) downloadChat(sess.id, sessionTitle(sess)).catch((e) => say(`Could not export the chat: ${(e as Error).message}`)); },
     compress: () => { if (sess) post(`/api/sessions/${sess.id}/compress`).catch((e) => say(e.message)); },
     togglePanel, closeTab: () => { if (selected) closeTab(selected); }, stepTab: (by) => go(next(tabsRef.current, selected, by)), openShortcuts: () => setKeys(true),
+    panes: order(layout).length, paneTabs: tabs.length, others: othersOf(layout.focus),
+    split: (side) => { if (selected) splitChat(selected, side); }, moveTo: (n) => { if (selected) moveChat(selected, n); }, nextPane, join: joinAll,
   });
 
   return (
@@ -508,6 +611,7 @@ export function App() {
         onSettings={() => openSettings()}
         onMarketplace={openMarketplace}
         onTheme={flip} />
+      <SideGrip />
       {lone ? null : settings ? <SettingsSide open={settings} onOpen={setSettings} onClose={() => setSettings(null)} /> : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>}
       /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a chat first.</p>}</aside> : (
@@ -542,22 +646,37 @@ export function App() {
       ) : side === 'memory' ? (
         <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? (
-        <div className="chatcol">
-        <ChatTabs list={tabs} sessions={st.sessions} selected={selected} onSelect={select} onClose={closeTab} onCloseOthers={(keep) => { if (keep === selected || select(keep)) closeTabs(tabs.filter((x) => x !== keep)); }} />
-        <Chat
-          key={sess.id} sess={sess} autoApprove={st.autoApprove === true} providers={providers} tab={tab} onRename={() => { setSide('sessions'); setRenaming(sess.id); }}
-          onTab={toTab} slot={slot} problems={probSlot} changes={changed} onChanges={setChanged}
-          start={(o) => <StartPanel cwd={sess.cwd} sessionId={sess.id} pick={o.pick} />}
-          restore={editor[sess.cwd]} onState={(p) => onState(sess.cwd, p)}
-          onDirty={(d) => { dirty.current = d; }} onError={say}
-          onOpenDraft={onOpenDraft} onOpenPlaybook={openPlaybook} {...(draftAsk ? { draft: draftAsk } : {})}
-          takeRefill={(input) => {
-            const r = takeRefill(stRef.current, sess.id, input);
-            if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));
-            return r.text;
-          }}
-        />
-        </div>
+        <Panes layout={layout} title={(p) => { const a = st.sessions[layout.panes[p]!.active ?? '']; return a ? sessionTitle(a) : ''; }}
+          nameOf={(id) => { const s = st.sessions[id]; return s ? sessionTitle(s) : ''; }}
+          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onDrop={dropLayout}
+          render={(p, n, drag) => {
+            // Only the focused pane has the Playbook views, the Changes view and the editor state; the others show Chat.
+            const pane = layout.panes[p]!;
+            const on = p === layout.focus;
+            // the chat the address names may sit in another pane for a frame (Back, a load): only its own pane draws it
+            const cur = on && (!selected || (paneOf(layout, selected) ?? p) === p) ? sess : st.sessions[pane.active ?? ''];
+            return (
+              <>
+                <ChatTabs name={order(layout).length > 1 ? `Open chats, pane ${n}` : 'Open chats'} list={pane.tabs} sessions={st.sessions} selected={on ? selected : pane.active}
+                  onSelect={select} onClose={closeTab} onDrag={drag} more={(id) => more(p, id)} onCloseOthers={(keep) => { if (keep === selected || select(keep)) keepOnly(keep); }} />
+                {cur ? (
+                  <Chat
+                    key={cur.id} sess={cur} focused={on} autoApprove={st.autoApprove === true} providers={providers} tab={on ? tab : 'chat'} onRename={() => { setSide('sessions'); setRenaming(cur.id); }}
+                    onTab={toTab} slot={on ? slot : null} problems={on ? probSlot : null} changes={on ? changed : null} onChanges={setChanged}
+                    start={(o) => <StartPanel cwd={cur.cwd} sessionId={cur.id} pick={o.pick} />}
+                    restore={on ? editor[cur.cwd] : undefined} onState={(patch) => { if (on) onState(cur.cwd, patch); }}
+                    onDirty={(d) => { if (on) dirty.current = d; }} onError={say}
+                    onOpenDraft={onOpenDraft} onOpenPlaybook={openPlaybook} {...(on && draftAsk ? { draft: draftAsk } : {})}
+                    takeRefill={(input) => {
+                      const r = takeRefill(stRef.current, cur.id, input);
+                      if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));
+                      return r.text;
+                    }}
+                  />
+                ) : <main className="chat empty"><p className="hint">Select a chat.</p></main>}
+              </>
+            );
+          }} />
       ) : (
         <main className="chat empty"><p className="hint">Select a chat.</p></main>
       )}
