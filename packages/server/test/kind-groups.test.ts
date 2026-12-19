@@ -18,6 +18,8 @@ const TABLE: Record<string, string> = {
   'skill-source': 'skills', guidance: 'skills', 'agent-style': 'skills', vibe: 'skills', skill: 'skills',
   template: 'playbooks', block: 'playbooks', condition: 'playbooks', check: 'playbooks', card: 'playbooks', goal: 'playbooks',
   memory: 'reins', scheduler: 'reins', roles: 'reins', runner: 'reins',
+  // The final ids (W43). The old ids above go in W1 and W2; T7 drops them and makes the match exact.
+  test: 'playbooks', step: 'playbooks', skills: 'skills',
 };
 const rm = (d: string) => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ } };
 const cleanup: Array<() => Promise<void>> = [];
@@ -58,6 +60,7 @@ describe('the kind groups', () => {
 
   it('each kind is in the group the table gives it', async () => {
     const got = Object.fromEntries((await kinds()).map((k) => [k.id, k.group]));
-    expect(got).toEqual(TABLE);
+    expect(Object.keys(got).length).toBeGreaterThan(20);
+    for (const k of Object.keys(got)) expect(got[k], k).toBe(TABLE[k]);
   });
 });
