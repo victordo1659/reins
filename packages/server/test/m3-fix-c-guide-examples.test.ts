@@ -577,7 +577,7 @@ describe('README.md and the guides name what the code has', () => {
     const dirs = fs.readdirSync(new URL('../src/mods/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(new URL(`../src/mods/${d.name}/mod.json`, import.meta.url)));
     const man = dirs.map((d) => ({ id: d.name, ...JSON.parse(read(`../src/mods/${d.name}/mod.json`)) as { kind: string; pack?: string; required?: boolean } })).filter((m) => m.pack === 'default');
     expect(man.filter((m) => m.kind === 'block')).toHaveLength(13);
-    expect(man.filter((m) => m.kind === 'condition')).toHaveLength(11);
+    expect(man.filter((m) => m.kind === 'test' && m.id.startsWith('cond-'))).toHaveLength(11);
     expect(man.filter((m) => m.kind === 'card')).toHaveLength(3);
     expect(man.filter((m) => m.required).map((m) => m.id).sort()).toEqual(['end', 'phase']);
     const guide = read('../src/mods/PACK.md');

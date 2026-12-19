@@ -159,7 +159,7 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     const man = (kind: string, provides: unknown) => ({ reins: 1, id: `toy-${kind}`, kind, version: '1.0.0', label: `Toy ${kind}`, main: 'index.js', order: 150, provides });
     const code = 'export default function activate() {}\n';
     const c = await preview(a, asFile({ 'mod.json': JSON.stringify(man('condition', { conditions: ['ping'] })), 'index.js': code }));
-    expect(c.json.summary).toMatchObject({ kind: 'condition', hasCode: true, codePrompt: CODE_PROMPT, adds: ['adds the condition `ping`'] });
+    expect(c.json.summary).toMatchObject({ kind: 'test', hasCode: true, codePrompt: CODE_PROMPT, adds: ['adds the condition `ping`'] });
     const k = await preview(a, asFile({ 'mod.json': JSON.stringify(man('card', { cards: ['zap'] })), 'index.js': code }));
     expect(k.json.summary).toMatchObject({ kind: 'card', hasCode: true, codePrompt: CODE_PROMPT, adds: ['adds the card `zap`'] });
     expect(CONDS.has('ping') || CARDS.has('zap')).toBe(false);
@@ -333,10 +333,10 @@ describe('toy-beep: a block mod through preview, trust, restart, run, export, im
     });
     expect((await importMod(a, c)).json.trust).toBe('needs-trust');
     expect(CONDS.has('ping')).toBe(false);
-    expect(await modOf(a, 'toy-ping')).toMatchObject({ kind: 'condition', trust: 'needs-trust', adds: ['adds the condition `ping`'] });
+    expect(await modOf(a, 'toy-ping')).toMatchObject({ kind: 'test', trust: 'needs-trust', adds: ['adds the condition `ping`'] });
     expect((await importMod(a, c, true)).json.trust).toBe('trusted');
     expect(CONDS.has('ping')).toBe(true);
-    expect(await modOf(a, 'toy-ping')).toMatchObject({ kind: 'condition', trust: 'trusted', problems: [] });
+    expect(await modOf(a, 'toy-ping')).toMatchObject({ kind: 'test', trust: 'trusted', problems: [] });
     a.mods.dispose();
     expect(CONDS.has('ping')).toBe(false);
   });

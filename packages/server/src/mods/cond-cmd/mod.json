@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "cond-cmd",
-  "kind": "condition",
+  "kind": "test",
   "version": "1.0.0",
   "label": "Condition: command passes",
   "description": "True when a command you name exits 0",

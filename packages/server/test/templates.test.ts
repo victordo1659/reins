@@ -132,22 +132,22 @@ describe('the check mods', () => {
 describe('kind validation', () => {
   const rule = { file: 'a.json', command: 'run a', why: 'a.json exists' };
   it('a clean check and template mod have no problem (pair)', () => {
-    expect(validate('check', chk())).toEqual([]);
+    expect(validate('test', chk())).toEqual([]);
     expect(validate('template', tpl('mine-ok'))).toEqual([]);
   });
 
   it('a check mod: code, rule count, path, one-line texts, order', () => {
-    expect(validate('check', chk({ main: 'x.js' }))).toEqual(['`mine-check`: a check mod is data only; it cannot have code (`main`).']);
-    expect(validate('check', chk({ detect: [] }))).toEqual(['`mine-check`: `detect` must be a list of 1 to 20 rules.']);
-    expect(validate('check', chk({ detect: Array.from({ length: 21 }, () => rule) }))).toEqual(['`mine-check`: `detect` must be a list of 1 to 20 rules.']);
-    expect(validate('check', chk({ detect: Array.from({ length: 20 }, () => rule) }))).toEqual([]);
-    expect(validate('check', chk({ detect: [{ ...rule, file: '../x' }] }))).toEqual(['`mine-check`: rule 1: `file` must be a path inside the project, with no `..`.']);
-    expect(validate('check', chk({ detect: [{ ...rule, file: 'C:/x' }] }))).toHaveLength(1);
-    expect(validate('check', chk({ detect: [{ ...rule, why: 'two\nlines' }] }))).toEqual(['`mine-check`: rule 1: `why` must be one line of 1 to 200 characters.']);
-    expect(validate('check', chk({ detect: [{ ...rule, command: '' }] }))).toEqual(['`mine-check`: rule 1: `command` must be one line of 1 to 200 characters.']);
-    expect(validate('check', chk({ detect: [{ ...rule, json: 'a..b' }] }))).toEqual(['`mine-check`: rule 1: `json` must be a dot path such as scripts.test.']);
-    expect(validate('check', chk({ detect: [{ ...rule, has: 'x'.repeat(201) }] }))).toEqual(['`mine-check`: rule 1: `has` must be 1 to 200 characters.']);
-    expect(validate('check', chk({ order: 'x' }))).toEqual(['`mine-check`: `order` must be a number.']);
+    expect(validate('test', chk({ main: 'x.js' }))).toEqual(['`mine-check`: a test is code (`main` with `provides.conditions`) or data (`detect`), not both.']);
+    expect(validate('test', chk({ detect: [] }))).toEqual(['`mine-check`: `detect` must be a list of 1 to 20 rules.']);
+    expect(validate('test', chk({ detect: Array.from({ length: 21 }, () => rule) }))).toEqual(['`mine-check`: `detect` must be a list of 1 to 20 rules.']);
+    expect(validate('test', chk({ detect: Array.from({ length: 20 }, () => rule) }))).toEqual([]);
+    expect(validate('test', chk({ detect: [{ ...rule, file: '../x' }] }))).toEqual(['`mine-check`: rule 1: `file` must be a path inside the project, with no `..`.']);
+    expect(validate('test', chk({ detect: [{ ...rule, file: 'C:/x' }] }))).toHaveLength(1);
+    expect(validate('test', chk({ detect: [{ ...rule, why: 'two\nlines' }] }))).toEqual(['`mine-check`: rule 1: `why` must be one line of 1 to 200 characters.']);
+    expect(validate('test', chk({ detect: [{ ...rule, command: '' }] }))).toEqual(['`mine-check`: rule 1: `command` must be one line of 1 to 200 characters.']);
+    expect(validate('test', chk({ detect: [{ ...rule, json: 'a..b' }] }))).toEqual(['`mine-check`: rule 1: `json` must be a dot path such as scripts.test.']);
+    expect(validate('test', chk({ detect: [{ ...rule, has: 'x'.repeat(201) }] }))).toEqual(['`mine-check`: rule 1: `has` must be 1 to 200 characters.']);
+    expect(validate('test', chk({ order: 'x' }))).toEqual(['`mine-check`: `order` must be a number.']);
   });
 
   it('a template mod: file name, label, description, needs, code', () => {

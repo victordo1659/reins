@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "cond-touches",
-  "kind": "condition",
+  "kind": "test",
   "version": "1.0.0",
   "label": "Condition: touches files",
   "description": "True when a tool call touched a file the glob matches",

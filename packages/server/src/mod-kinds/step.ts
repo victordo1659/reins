@@ -108,7 +108,7 @@ function shareProblems(raw: Record<string, unknown>, id: string): Problem[] {
 registerKind({
   id: 'block', group: 'playbooks',
   label: 'Blocks', glyph: 'M5.5 4h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 4 9.5v-4A1.5 1.5 0 0 1 5.5 4zM14.5 13h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5zM11 7.5h3.5a2 2 0 0 1 2 2V13',
-  after: ['condition', 'card'],
+  after: ['test', 'card'],
   startOnly: true,
   validate(raw, { id, builtin }) {
     const shape = shapeProblems(raw, id);

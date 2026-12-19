@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "cond-approve",
-  "kind": "condition",
+  "kind": "test",
   "version": "1.0.0",
   "label": "Condition: you approve",
   "description": "True when you approve at a pause",

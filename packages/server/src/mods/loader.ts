@@ -448,7 +448,7 @@ const DOORS: { [M in 'registerBlock' | 'registerCondition' | 'registerCard']: Do
     put: (n, order, may, pack) => registerNode(n.chatTurn === true && !pack && !may('block-view', n.kind) ? Object.freeze({ ...n, chatTurn: undefined }) : n, order, { shadow: may('block-view', n.kind) }),
   },
   registerCondition: {
-    kind: 'condition',
+    kind: 'test',
     copy: (c) => viewless(copyOf('registerCondition', c)),
     check: (c, has) => has('conditions', c.t, 'the condition'),
     // The default pack's atom, or a Customize copy of one, is answered like core's own: its complaint is the answer (`isModCond`).

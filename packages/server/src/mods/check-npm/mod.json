@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "check-npm",
-  "kind": "check",
+  "kind": "test",
   "version": "1.0.0",
   "label": "npm test script",
   "description": "Finds the test script in package.json",

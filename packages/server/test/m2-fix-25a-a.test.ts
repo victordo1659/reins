@@ -131,16 +131,16 @@ describe('MINOR 4: trusted is false only for a mod that has code', () => {
 });
 
 describe('MINOR 2 and 10: names', () => {
-  const cmod = (kind: 'condition' | 'card', provides: Record<string, string[]>) => ({ reins: 1, id: 'm', kind, version: '1', label: 'M', main: 'i.js', order: 5, provides });
+  const cmod = (kind: 'test' | 'card', provides: Record<string, string[]>) => ({ reins: 1, id: 'm', kind, version: '1', label: 'M', main: 'i.js', order: 5, provides });
   const run = (raw: Record<string, unknown>) => kindOf(raw.kind as string)!.validate(raw, { id: 'm', registry: new Registry() }).map(String).join('\n');
 
   it('refuses a name core holds (the pack\'s condition or card) in provides', async () => {
     const h = tempHome();
     const mods = await startMods({ dir: h.home, env: {} });
     try {
-      expect(run(cmod('condition', { conditions: ['mine', 'cmd'] }))).toMatch(/`cmd`, which Reins already has/);
+      expect(run(cmod('test', { conditions: ['mine', 'cmd'] }))).toMatch(/`cmd`, which Reins already has/);
       expect(run(cmod('card', { cards: ['guard'] }))).toMatch(/`guard`, which Reins already has/);
-      expect(run(cmod('condition', { conditions: ['mine'] }))).toBe('');
+      expect(run(cmod('test', { conditions: ['mine'] }))).toBe('');
     } finally {
       mods.dispose();
       h.cleanup();

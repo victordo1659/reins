@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "check-cargo",
-  "kind": "check",
+  "kind": "test",
   "version": "1.0.0",
   "label": "cargo test",
   "description": "Finds a Rust project",
