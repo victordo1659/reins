@@ -218,8 +218,8 @@ describe('3. collisions', () => {
     const { mods, registry } = await load();
     const user = mods.find((m) => m.id === 'openai-chat' && m.source === 'user');
     expect(user?.problems).toEqual(['`openai-chat` is the id of a built-in protocol; pick another id.']);
-    expect(registry.has('provider', 'openai-chat')).toBe(false);
-    expect(registry.has('protocol', 'openai-chat')).toBe(true);
+    expect(registry.get<{ source: string }>('provider', 'openai-chat')?.source).toBe('bundled');
+    expect(registry.has('provider', 'openai-chat')).toBe(true);
   });
 });
 
@@ -258,7 +258,7 @@ describe('5. code', () => {
     expect(ran()).toBeUndefined();
     expect(find(mods, 'acme-wire')).toMatchObject({ hasCode: true, trusted: false });
     expect(find(mods, 'acme-wire')?.problems[0]).toMatch(/needs trust/);
-    expect(registry.has('protocol', 'acme-wire')).toBe(false);
+    expect(registry.has('provider', 'acme-wire')).toBe(false);
   });
 
   it('trusted with the right hash runs from mod-cache, and a changed byte needs trust again', async () => {
@@ -267,7 +267,7 @@ describe('5. code', () => {
     const trusted = (id: string, got: string) => id === 'acme-wire' && got === hash;
     const ok = await load({ trusted });
     expect(find(ok.mods, 'acme-wire')).toMatchObject({ trusted: true, problems: [] });
-    expect(ok.registry.has('protocol', 'acme-wire')).toBe(true);
+    expect(ok.registry.has('provider', 'acme-wire')).toBe(true);
     expect(ok.registry.has('protocol-impl', 'acme-wire')).toBe(true);
     const got = ran();
     expect(got.version).toBe('v1');
@@ -387,7 +387,7 @@ describe('fix round', () => {
       }
       const { mods, registry } = await load();
       expect(find(mods, 'acme-wire')?.problems).toEqual(['`acme-wire`: a link inside the mod folder is not allowed: mod.json.']);
-      expect(registry.has('protocol', 'acme-wire')).toBe(false);
+      expect(registry.has('provider', 'acme-wire')).toBe(false);
     });
   });
 
@@ -480,7 +480,7 @@ describe('fix round', () => {
       baseProtocols();
       codeMod('openai-chat', 'export default function () { throw new Error("boom"); }\n');
       const { mods, registry } = await loadTrusted();
-      expect(registry.get<LoadedMod>('protocol', 'openai-chat')?.source).toBe('bundled');
+      expect(registry.get<LoadedMod>('provider', 'openai-chat')?.source).toBe('bundled');
       const user = mods.find((m) => m.id === 'openai-chat' && m.source === 'user')!;
       expect(user.replaces).toBeUndefined();
       expect(user.problems).toEqual(['`openai-chat`: could not replace the built-in `openai-chat`; the built-in stays: boom']);
@@ -492,7 +492,7 @@ describe('fix round', () => {
       codeMod('openai-chat', marked('replacer'));
       const { mods, registry } = await load();
       expect(mods.find((m) => m.source === 'user')?.problems[0]).toMatch(/needs trust/);
-      expect(registry.get<LoadedMod>('protocol', 'openai-chat')?.source).toBe('bundled');
+      expect(registry.get<LoadedMod>('provider', 'openai-chat')?.source).toBe('bundled');
       expect(ran('replacer')).toBe(false);
     });
   });
@@ -502,7 +502,7 @@ describe('fix round', () => {
       codeMod('acme-wire', `export default async function (api) { api.registerProtocol({ id: 'acme-wire' }); await null; throw new Error('late'); }\n`);
       const { mods, registry } = await loadTrusted();
       expect(find(mods, 'acme-wire')?.problems).toEqual(['`acme-wire`: late']);
-      expect(registry.has('protocol', 'acme-wire')).toBe(false);
+      expect(registry.has('provider', 'acme-wire')).toBe(false);
       expect(registry.has('protocol-impl', 'acme-wire')).toBe(false);
     });
 
@@ -592,7 +592,7 @@ describe('fix round', () => {
     it('an unknown kind is listed with its words', async () => {
       h.writeMod('acme', provider('acme', { kind: 'gadget' }));
       const { mods } = await load();
-      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, channel, check, command, condition, delivery, goal, guidance, hook, mcp-server, mcp-source, media, memory, protocol, provider, roles, runner, scheduler, search, skill-source, template, tool, vibe.']);
+      expect(find(mods, 'acme')?.problems).toEqual(['`acme`: `kind` is "gadget", which Reins does not know. Known: agent-style, block, card, channel, check, command, condition, delivery, goal, guidance, hook, mcp-server, mcp-source, media, memory, provider, roles, runner, scheduler, search, skill-source, template, tool, vibe.']);
     });
   });
 
@@ -621,7 +621,7 @@ describe('fix round', () => {
       expect(registry.ids('protocol-impl')).toEqual(['acme-two', 'acme-wire']);
       dispose();
       expect(registry.ids('protocol-impl')).toEqual([]);
-      expect(registry.ids('protocol')).toEqual([]);
+      expect(registry.ids('provider')).toEqual([]);
     });
 
     it('G2 version and label are required', async () => {
@@ -1071,10 +1071,10 @@ describe('W22 card data: icon, requires, a shipped mod removed', () => {
     expect(await problemsOf({ description: `first line\nsecond line ${'x'.repeat(400)}` })).toEqual([]);
   });
 
-  it('the provider kind requires the protocol it names, and a protocol requires nothing', () => {
+  it('the provider kind requires the wire it names, and there is no protocol kind', () => {
     expect(kindOf('provider')!.requires!({ protocol: 'openai-chat' })).toEqual(['openai-chat']);
     expect(kindOf('provider')!.requires!({})).toEqual([]);
-    expect(kindOf('protocol')!.requires).toBeUndefined();
+    expect(kindOf('protocol')).toBeUndefined();
   });
 
   it('every shipped mod that is not required, in the off list at once: no problem, phase and end on, no provider', async () => {

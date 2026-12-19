@@ -1,7 +1,7 @@
 import { hasHiddenChars, SNIFF } from '@reins/core';
 import { FAR_PATH } from '../login.js';
 import { RESERVED_BODY } from '../loop/wire-util.js';
-import type { Problem } from '../mods/types.js';
+import type { LoadedMod, Problem } from '../mods/types.js';
 import { registerKind } from './registry.js';
 import { record, isObj, isStr, cap, MAX_PROBLEMS, show, word, HEADER_TOKEN, plain, LOOKS_LIKE_KEY, ENV_NAME, oneLine } from './shared.js';
 
@@ -68,22 +68,24 @@ function checkAccepts(where: string, v: unknown): string | undefined {
   return undefined;
 }
 
-registerKind({
-  id: 'protocol', group: 'models',
-  label: 'Protocols', glyph: 'M4 8h12l-3-3M20 16H8l3 3',
-  validate: (raw, { id }) => {
-    const p = checkAccepts('accepts', raw.accepts);
-    return p ? [`\`${id}\`: ${p}`] : [];
-  },
-  activate: record,
-});
+/**
+ * A provider manifest that is a wire: it names no models, no address and no wire of its own (it has `main`, or is an old data-only protocol).
+ * It is never offered as a model provider.
+ */
+export const isWire = (m: { models?: unknown; baseUrl?: unknown; protocol?: unknown }): boolean => m.models === undefined && m.baseUrl === undefined && m.protocol === undefined;
 
+// One kind, two shapes: a wire (`main`; no `models`, `baseUrl` or `protocol`; see `isWire`) registers how to talk to an API; a provider has `models` and names its wire in
+// `protocol`, or has its own `main` and is its own wire. Wires load first (rank 0), so a provider's `protocol` check finds them.
 registerKind({
   id: 'provider', group: 'models',
   label: 'Providers', glyph: 'M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5',
-  after: ['protocol'],
+  rank: (raw) => (isWire(raw) ? 0 : 1),
   requires: (raw) => (isStr(raw.protocol) ? [raw.protocol] : []),
-  activate: record,
+  // A provider with its own wire and no `protocol` is registered naming itself, so every reader of `manifest.protocol` finds the wire.
+  activate: (mod, host) => {
+    const man = (mod.manifest ?? {}) as { protocol?: unknown; main?: unknown; models?: unknown };
+    return record(isStr(man.protocol) || man.main === undefined || isWire(man) ? mod : { ...mod, manifest: { ...man, protocol: mod.id } as LoadedMod['manifest'] }, host);
+  },
   validate(raw, { id, registry, source }) {
     const out: Problem[] = [];
     const bad = (msg: string) => {
@@ -91,9 +93,22 @@ registerKind({
     };
     const full = () => out.length >= MAX_PROBLEMS; // the loops below stop here, so a wide manifest costs nothing more
 
-    const protocols = registry.ids('protocol');
-    if (!isStr(raw.protocol)) bad('`protocol` is missing.');
-    else if (!protocols.includes(raw.protocol)) {
+    // A user mod may replace a built-in of its own shape, but a provider may not take the id of a built-in wire (nor a wire that of a provider).
+    const shipped = registry.get<LoadedMod>('provider', id);
+    if (source === 'user' && shipped?.source === 'bundled' && isWire(shipped.manifest ?? {}) !== isWire(raw)) {
+      return [`\`${id}\` is the id of a built-in ${isWire(shipped.manifest ?? {}) ? 'protocol' : 'provider'}; pick another id.`];
+    }
+
+    if (isWire(raw)) {
+      const p = checkAccepts('accepts', raw.accepts);
+      return p ? [`\`${id}\`: ${p}`] : [];
+    }
+
+    // The wires: `ids` (not `list`) so a shipped wire that Add would bring back counts; an id with no entry is such a one.
+    const protocols = registry.ids('provider').filter((p) => { const l = registry.get<LoadedMod>('provider', p); return !l || isWire(l.manifest ?? {}); });
+    if (!isStr(raw.protocol)) {
+      if (raw.main === undefined) bad('`protocol` is missing.');
+    } else if (!protocols.includes(raw.protocol)) {
       bad(`\`protocol\` is \`${word(raw.protocol)}\`, which is not installed. Installed: ${protocols.join(', ') || 'none'}.`);
     }
 

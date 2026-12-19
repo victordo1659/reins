@@ -44,7 +44,7 @@ describe('the agent-style kind', () => {
         if (!e.isDirectory() || !fs.existsSync(file)) continue;
         const m = read(file);
         if (m.kind !== 'provider') continue;
-        for (const x of m.models as Array<{ id: string; label?: string }>) {
+        for (const x of (m.models ?? []) as Array<{ id: string; label?: string }>) { // a wire has no models
           const slug = slugOf(x.id, x.label);
           count++;
           expect(slug, `${m.id}/${x.id}`).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);

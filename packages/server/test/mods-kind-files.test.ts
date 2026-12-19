@@ -10,7 +10,7 @@ const dir = path.join(src, 'mod-kinds');
 
 // The kinds each file may register (old kinds sit in the file of the kind they merge into).
 const OWN: Record<string, string[]> = {
-  provider: ['protocol', 'provider'],
+  provider: ['provider'],
   test: ['condition', 'check'],
   step: ['card', 'block'],
   skills: ['agent-style', 'guidance', 'skill-source', 'vibe'],
@@ -38,7 +38,7 @@ describe('one file per kind', () => {
   it('the same 25 kinds are registered as before', () => {
     expect(kindIds().slice().sort()).toEqual([
       'agent-style', 'block', 'card', 'channel', 'check', 'command', 'condition', 'delivery', 'goal', 'guidance', 'hook', 'mcp-server', 'mcp-source',
-      'media', 'memory', 'protocol', 'provider', 'roles', 'runner', 'scheduler', 'search', 'skill-source', 'template', 'tool', 'vibe',
+      'media', 'memory', 'provider', 'roles', 'runner', 'scheduler', 'search', 'skill-source', 'template', 'tool', 'vibe',
     ]);
   });
 });

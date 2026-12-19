@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "openai-responses",
-  "kind": "protocol",
+  "kind": "provider",
   "version": "1.0.0",
   "label": "Responses",
   "description": "The Responses wire: Reins keeps the conversation and streams each reply",

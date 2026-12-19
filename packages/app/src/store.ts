@@ -1,5 +1,5 @@
 // What the Marketplace shows (spec 4.1), from `GET /api/mods`. Pure: no network, no React.
-import { rowInfo, type ModRow, type Served } from './providersStatus.js';
+import { isProvider, rowInfo, type ModRow, type Served } from './providersStatus.js';
 
 /** A catalog provider that is not installed yet, as the server sends it in `chooser`. */
 export interface ChooserEntry {
@@ -91,7 +91,7 @@ export function pillOf(c: Card, served?: Served): Pill | undefined {
   if (r.problems.length) return { text: 'Has a problem', tone: 'warn' };
   const status = (r as ModRow & { status?: { text: string; tone: string } }).status;   // a mod that runs says its own state: "Running · 6 tools"
   if (status) return { text: status.text, tone: status.tone === 'warn' ? 'warn' : 'ok' };
-  if (r.kind !== 'provider') return undefined;
+  if (!isProvider(r)) return undefined;
   const shown = rowInfo(r, served).keyShown;
   if (shown === 'logged in') return { text: 'Logged in', tone: 'ok' };
   if (shown === 'not logged in') return { text: 'Needs log in', tone: 'warn' };

@@ -68,7 +68,7 @@ const completed = (usage: object = { input_tokens: 10, output_tokens: 5 }) => ss
 describe('the protocol is registered', () => {
   it('openai-responses is a bundled protocol with no problem, and its folder holds the file main names', () => {
     const m = mods.mods.find((x) => x.id === 'openai-responses')!;
-    expect(m).toMatchObject({ kind: 'protocol', source: 'bundled', problems: [], hasCode: true });
+    expect(m).toMatchObject({ kind: 'provider', source: 'bundled', problems: [], hasCode: true });
     const dir = path.join(BUNDLED_MODS, 'openai-responses');
     const mj = JSON.parse(fs.readFileSync(path.join(dir, 'mod.json'), 'utf8')) as { main: string };
     expect(fs.existsSync(path.join(dir, mj.main.replace(/\.js$/, '.ts')))).toBe(true);

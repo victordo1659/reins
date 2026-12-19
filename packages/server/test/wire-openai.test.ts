@@ -74,9 +74,9 @@ const usageFrame = (usage: object) => data({ choices: [], usage });
 
 describe('the protocol is registered', () => {
   it('openai-chat is a bundled protocol of the reins kind after loadMods, with no problem', () => {
-    expect(mods.registry.ids('protocol')).toContain('openai-chat');
+    expect(mods.registry.ids('provider')).toContain('openai-chat');
     const m = mods.mods.find((x) => x.id === 'openai-chat')!;
-    expect(m).toMatchObject({ kind: 'protocol', source: 'bundled', problems: [], hasCode: true });
+    expect(m).toMatchObject({ kind: 'provider', source: 'bundled', problems: [], hasCode: true });
     const p = mods.registry.get<Protocol>('protocol-impl', 'openai-chat')!;
     expect(typeof (p as { wire: Wire }).wire.call).toBe('function');
     expect(typeof (p as { wire: Wire }).wire.listModels).toBe('function');

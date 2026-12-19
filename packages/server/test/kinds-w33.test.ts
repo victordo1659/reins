@@ -9,7 +9,7 @@ usePack();
 const problems = (kind: string, raw: Record<string, unknown>) => kindOf(kind)!.validate({ ...raw, kind }, { id: String(raw.id ?? 'x'), registry: new Registry() }).join(' ');
 
 const registry = new Registry();
-registry.register('protocol', 'anthropic-messages', {});
+registry.register('provider', 'anthropic-messages', {});
 const provider = (over: Record<string, unknown> = {}) =>
   kindOf('provider')!.validate({ kind: 'provider', protocol: 'anthropic-messages', baseUrl: 'https://api.test', defaultModel: 'a', models: [{ id: 'a' }, { id: 'b' }], ...over }, { id: 'x', registry, source: 'bundled' }).join(' ');
 

@@ -122,7 +122,7 @@ describe('a provider is one folder: a toy wire and a toy provider go through eve
     const wire = fixture('toy-echo', portOf(a));
     const p = await preview(a, wire);
     expect(p.status, p.text).toBe(200);
-    expect(p.json.summary).toMatchObject({ id: 'toy-echo', kind: 'protocol', hasCode: true, trusted: false, codePrompt: CODE_PROMPT });
+    expect(p.json.summary).toMatchObject({ id: 'toy-echo', kind: 'provider', hasCode: true, trusted: false, codePrompt: CODE_PROMPT });
 
     const first = await importMod(a, wire);
     expect([first.status, first.json.trust]).toEqual([200, 'needs-trust']);
@@ -279,7 +279,7 @@ describe('a provider is one folder: a toy wire and a toy provider go through eve
     expect((await a.call('DELETE', '/api/mods/toy-echo')).status).toBe(200);
     expect(await modOf(a, 'toy-echo')).toBeUndefined();
     expect(a.mods.registry.has('protocol-impl', 'toy-echo')).toBe(false);
-    expect(a.mods.registry.has('protocol', 'toy-echo')).toBe(false);
+    expect(a.mods.registry.has('provider', 'toy-echo')).toBe(false);
     expect(wireBefore.has('protocol-impl', 'toy-echo')).toBe(false); // disposed
     const trustFile = path.join(a.dir, 'mod-trust.json');
     expect(fs.existsSync(trustFile) ? fs.readFileSync(trustFile, 'utf8') : '').not.toContain('toy-echo'); // the trust goes with the mod

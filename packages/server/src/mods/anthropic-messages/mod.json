@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "anthropic-messages",
-  "kind": "protocol",
+  "kind": "provider",
   "version": "1.0.0",
   "label": "Messages",
   "description": "The Messages wire: Reins keeps the conversation and streams each reply",
