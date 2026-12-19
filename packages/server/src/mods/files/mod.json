@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "files",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Files",
+  "description": "Lists a chat's folder and reads one file at a time for the Files side",
+  "main": "index.js",
+  "order": 121,
+  "provides": { "routes": ["files"] }
+}
