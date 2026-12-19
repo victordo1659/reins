@@ -73,7 +73,7 @@ export function servedKinds(mods?: Pick<Mods, 'mods' | 'registry'>, vibePack = '
       problems.push(`${plain(kind)}: a mod cannot give a view to a built-in block, so it is not served.`);
       continue;
     }
-    const mod = mods!.mods.find((m: LoadedMod) => m.kind === 'block' && (m.manifest as { view?: { kind?: unknown } } | undefined)?.view?.kind === kind);
+    const mod = mods!.mods.find((m: LoadedMod) => m.kind === 'step' && (m.manifest as { view?: { kind?: unknown } } | undefined)?.view?.kind === kind);
     // `trusted: false` is for a block with code that has not been trusted; a data block has no code to trust, so it is not marked.
     const manifest = mod?.manifest as { order?: number; provides?: Provides } | undefined;
     take(mods!.registry.get('block-view', kind), kind, manifest?.order, mod === undefined ? false : mod.trusted === true || !mod.hasCode, manifest && (manifest.provides ?? {}), mod?.pack === 'default' || mod?.replaces === 'bundled', mod?.replaces === 'bundled' ? mod : undefined);

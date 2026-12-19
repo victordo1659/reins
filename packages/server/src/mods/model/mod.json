@@ -1,14 +1,14 @@
 {
   "reins": 1,
   "id": "model",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Model",
   "description": "Switches the model and opens a USD budget for the steps after it",
   "main": "index.js",
   "order": 110,
   "pack": "default",
-  "provides": { "kinds": ["model"], "attrs": ["model", "reasoning", "usd"], "events": ["model_switched"] },
+  "provides": { "steps": ["model"], "attrs": ["model", "reasoning", "usd"], "events": ["model_switched"] },
   "view": {
     "kind": "model",
     "order": 100,

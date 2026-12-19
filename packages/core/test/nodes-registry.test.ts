@@ -21,19 +21,19 @@ describe('every nodes/*.ts file is in NODES', () => {
 
 // M3: the kinds that moved to the default pack are read from the pack's manifests (core's setup registered them with the manifest order).
 describe('every default pack block is in NODES at its manifest order', () => {
-  const blocks = packMods(PACK_DIR).filter((p) => (p.manifest as { kind?: string }).kind === 'block');
+  const blocks = packMods(PACK_DIR).filter((p) => (p.manifest as { provides?: { steps?: unknown } }).provides?.steps !== undefined);
   it('finds the pack blocks', () => {
     expect(blocks.map((b) => b.id)).toEqual(expect.arrayContaining(['say', 'phase', 'end']));
   });
   const ordered = [...NODES.keys()];
   for (const b of blocks) {
     it(b.id, () => {
-      const kinds = (b.manifest as { provides: { kinds: string[] } }).provides.kinds;
+      const kinds = (b.manifest as { provides: { steps: string[] } }).provides.steps;
       for (const k of kinds) expect(NODES.get(k)?.kind, k).toBe(k);
       // against every other pack block: the kinds stand in the order of the manifests
       for (const o of blocks) {
         const a = (b.manifest as { order: number }).order, z = (o.manifest as { order: number }).order;
-        if (a < z) expect(ordered.indexOf(kinds[0]!), `${b.id} before ${o.id}`).toBeLessThan(ordered.indexOf((o.manifest as { provides: { kinds: string[] } }).provides.kinds[0]!));
+        if (a < z) expect(ordered.indexOf(kinds[0]!), `${b.id} before ${o.id}`).toBeLessThan(ordered.indexOf((o.manifest as { provides: { steps: string[] } }).provides.steps[0]!));
       }
     });
   }

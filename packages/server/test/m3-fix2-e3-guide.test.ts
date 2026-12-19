@@ -55,7 +55,7 @@ describe('the view keys stops and coreRows', () => {
       delete m.pack;
       delete m.required;
       edit(m);
-      const code: Record<string, string> = m.main === undefined ? {} : { 'index.js': `export default function activate(api) { api.registerBlock({ kind: ${JSON.stringify(m.provides.kinds[0])}, attrs: ${JSON.stringify(m.provides.attrs ?? [])}, compile() {}, ops: {} }); }\n` };
+      const code: Record<string, string> = m.main === undefined ? {} : { 'index.js': `export default function activate(api) { api.registerBlock({ kind: ${JSON.stringify(m.provides.steps[0])}, attrs: ${JSON.stringify(m.provides.attrs ?? [])}, compile() {}, ops: {} }); }\n` };
       h.writeMod(id, m, code);
     };
     const mine = (id: string, view: Record<string, unknown>) => h.writeMod(id, { reins: 1, id, kind: 'block', version: '1.0.0', label: 'Mine', order: 30, turn: 'x', provides: { kinds: [id] }, view: { kind: id, fields: [], line: [id], ...view } });

@@ -15,12 +15,12 @@ import { WF, drive, stopDuring, type Opts } from './m3-task-y-drive.js';
 const MODS_DIR = path.resolve(import.meta.dirname, '../src/mods');
 const PIN = JSON.parse(fs.readFileSync(new URL('./m3-task-y-pin.expected.json', import.meta.url), 'utf8')) as { runs: Record<string, unknown>; stops: Record<string, unknown> };
 // What the pin's workflows use: these blocks and these condition atoms. The pack mods are picked by what their manifest provides, not by folder name.
-const NEED = { kinds: ['phase', 'say', 'end', 'run', 'repeat', 'verify'], conditions: ['tests', 'cmd', 'done'] };
+const NEED = { steps: ['phase', 'say', 'end', 'run', 'repeat', 'verify'], conditions: ['tests', 'cmd', 'done'] };
 const needed = (): string[] => fs.readdirSync(MODS_DIR, { withFileTypes: true }).filter((d) => {
   const file = path.join(MODS_DIR, d.name, 'mod.json');
   if (!d.isDirectory() || !fs.existsSync(file)) return false;
-  const m = JSON.parse(fs.readFileSync(file, 'utf8')) as { pack?: string; provides?: { kinds?: string[]; conditions?: string[] } };
-  return m.pack === 'default' && (NEED.kinds.some((k) => m.provides?.kinds?.includes(k)) || NEED.conditions.some((c) => m.provides?.conditions?.includes(c)));
+  const m = JSON.parse(fs.readFileSync(file, 'utf8')) as { pack?: string; provides?: { steps?: string[]; conditions?: string[] } };
+  return m.pack === 'default' && (NEED.steps.some((k) => m.provides?.steps?.includes(k)) || NEED.conditions.some((c) => m.provides?.conditions?.includes(c)));
 }).map((d) => d.name);
 
 const cleanups: Array<() => void> = [];

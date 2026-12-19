@@ -123,7 +123,7 @@ describe('hostile envelopes are refused whole', () => {
     const w = await world();
     const a = codeMod(1);
     const b = codeMod(2, { provides: { kinds: ['ebk1'], ops: ['OP_B2'], attrs: ['times'], events: ['b2ran'] }, view: view('ebk1', 162) });
-    await refused(w, env1({ eb1: a, eb2: b }), /Two mods in the file bring the block `ebk1`/);
+    await refused(w, env1({ eb1: a, eb2: b }), /Two mods in the file bring the step `ebk1`/);
   });
   it('a mod that takes the id of a built-in pack mod needs the built-in confirm, by id; no other choice stands in for it', async () => {
     const w = await world();
@@ -305,8 +305,8 @@ describe('one trust choice per code mod', () => {
     expect(s.mods.filter((m: any) => m.hasCode).map((m: any) => [m.id, typeof m.hash, typeof m.codePrompt, m.trusted])).toEqual([['eb1', 'string', 'string', false], ['eb2', 'string', 'string', false]]);
     expect(s.mods[2]).not.toHaveProperty('codePrompt');
     expect(s.mods[2]).not.toHaveProperty('hash');
-    expect(s.adds).toContain('eb1: adds the block `ebk1`');
-    expect(s.adds).toContain('eb2: adds the block `ebk2`');
+    expect(s.adds).toContain('eb1: adds the step `ebk1`');
+    expect(s.adds).toContain('eb2: adds the step `ebk2`');
     expect(s.adds).toContain('eb2: its operations: OP_EBK2');
     expect(new Set(s.mods.map((m: any) => m.hash).filter(Boolean)).size).toBe(2);
     expect(NODES.has('ebk1')).toBe(false); // a preview runs nothing

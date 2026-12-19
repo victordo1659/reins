@@ -58,7 +58,7 @@ const unknownLines = (kind: string): string[] => {
   return [...p.diagnostics, ...(p.workflow ? validate(p.workflow) : [])].map((d) => d.message).filter((m) => m === `Unknown step kind "${kind}"` || m.startsWith(`Unknown step kind "${kind}": `));
 };
 const unknownKind = (kind: string): boolean => unknownLines(kind).length > 0;
-const kindsOf = (m: { manifest: Record<string, any> }): string[] => m.manifest.provides?.kinds ?? [];
+const kindsOf = (m: { manifest: Record<string, any> }): string[] => m.manifest.provides?.steps ?? [];
 
 describe('the default pack: what every pack mod must be', () => {
   it('the pack is found by "pack": "default" in mod.json, not by a list, and holds say, phase and end', () => {
@@ -80,12 +80,12 @@ describe('the default pack: what every pack mod must be', () => {
 
       it('has the manifest the machinery needs', () => {
         expect(m).toMatchObject({ reins: 1, id: p.id, main: 'index.js', pack: 'default' });
-        expect(['block', 'test', 'card']).toContain(m.kind);
+        expect(['step', 'test']).toContain(m.kind);
         expect(typeof m.version).toBe('string');
         expect(typeof m.label).toBe('string');
         expect(Number.isFinite(m.order)).toBe(true);
         expect(Object.keys(m.provides ?? {}).length).toBeGreaterThan(0);
-        if (m.kind === 'block') expect(m.view?.kind).toBe(m.provides.kinds[0]);
+        if (m.provides.steps) expect(m.view?.kind).toBe(m.provides.steps[0]);
         expect(fs.existsSync(path.join(p.dir, 'index.ts'))).toBe(true);
       });
 
@@ -134,7 +134,8 @@ describe('the default pack, started by the real loader in a temp home', () => {
     }
     expect(fs.existsSync(path.join(h.home, 'mod-cache')) ? fs.readdirSync(path.join(h.home, 'mod-cache')) : []).toEqual([]);
     // the kinds of the pack stand in core in the order of their manifests
-    const blocks = packs.filter((p) => (p.manifest as { kind?: string }).kind === 'block');
+    const blocks = packs.filter((p) => (p.manifest as { provides?: { steps?: unknown } }).provides?.steps !== undefined);
+    expect(blocks.length).toBeGreaterThan(0);
     const wanted = blocks.map((p) => ({ order: (p.manifest as { order: number }).order, kinds: kindsOf(p as never) })).sort((a, b) => a.order - b.order).flatMap((x) => x.kinds);
     expect([...NODES.keys()].filter((k) => wanted.includes(k))).toEqual(wanted);
   });

@@ -61,7 +61,7 @@ describe('a data block says it has no code', () => {
     const p = await call('POST', '/api/mods/import/preview', { file: { reinsMod: 1, files: files(ASK) } });
     expect(p.status).toBe(200);
     const s = p.json.summary;
-    expect(s).toMatchObject({ id: 'toy-ask', kind: 'block', hasCode: false });
+    expect(s).toMatchObject({ id: 'toy-ask', kind: 'step', hasCode: false });
     expect(s.adds).toContain(NONE);
     expect(s.codePrompt).toBeUndefined();
     expect(s.hash).toBeUndefined();

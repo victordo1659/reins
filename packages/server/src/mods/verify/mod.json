@@ -1,14 +1,14 @@
 {
   "reins": 1,
   "id": "verify",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Verify",
   "description": "Compares the work against an earlier step",
   "main": "index.js",
   "order": 70,
   "pack": "default",
-  "provides": { "kinds": ["verify"], "ops": ["VERIFY"], "attrs": ["against"], "events": ["verify_result"] },
+  "provides": { "steps": ["verify"], "ops": ["VERIFY"], "attrs": ["against"], "events": ["verify_result"] },
   "view": {
     "kind": "verify",
     "order": 70,

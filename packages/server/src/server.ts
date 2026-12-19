@@ -771,7 +771,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return (info?.accepts ?? man.accepts ?? proto?.accepts ?? {}).result ?? [];
     },
     // The enabled block mods (data, so a custom block mod appears); the loader's block items and the counts line read them. Condition mods are not listed.
-    blocks: () => mods.registry.list<LoadedMod>('block').map((m) => { const mf = m.manifest as { label?: string; description?: string; view?: { kind?: string } }; return { id: mf.view?.kind ?? m.id, label: mf.label ?? m.id, description: mf.description ?? '' }; }),
+    blocks: () => mods.registry.list<LoadedMod>('step').filter((m) => (m.manifest as { provides?: { steps?: string[] } } | undefined)?.provides?.steps !== undefined).map((m) => { const mf = m.manifest as { label?: string; description?: string; view?: { kind?: string } }; return { id: mf.view?.kind ?? m.id, label: mf.label ?? m.id, description: mf.description ?? '' }; }),
     templates: () => listTemplates(mods).map((t): Playbook => {
       const text = templateText(mods, t.id);
       const usd = 'text' in text ? usdIn(text.text) : undefined;

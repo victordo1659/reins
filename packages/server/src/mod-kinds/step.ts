@@ -11,8 +11,8 @@ function viewProblems(raw: Record<string, unknown>, id: string, builtin = false)
   const v = raw.view;
   if (!isObj(v)) return bad('`view` must be an object.');
   if (JSON.stringify(v).length > MAX_VIEW) return bad(`\`view\` is larger than ${MAX_VIEW / 1024} KB.`);
-  const kinds = (raw.provides as { kinds?: string[] }).kinds ?? [];
-  if (typeof v.kind !== 'string' || !kinds.includes(v.kind)) return bad('`view.kind` must be one of `provides.kinds`.');
+  const kinds = (raw.provides as { steps?: string[] }).steps ?? [];
+  if (typeof v.kind !== 'string' || !kinds.includes(v.kind)) return bad('`view.kind` must be one of `provides.steps`.');
   if (!Array.isArray(v.fields) || !Array.isArray(v.line)) return bad('`view` needs `fields` and `line`.');
   if (v.fields.length > MAX_VIEW_LIST || v.line.length > MAX_VIEW_LIST) return bad(`\`view.fields\` and \`view.line\` hold at most ${MAX_VIEW_LIST} entries.`);
   if (v.fresh !== undefined && !isObj(v.fresh)) return bad('`view.fresh` must be an object.');
@@ -37,25 +37,22 @@ const cardEntry = (_name: string, e: Record<string, unknown>): string | undefine
   return words(e.section, MAX_WORDS) && words(e.add, MAX_WORDS) ? undefined : `needs a \`section\` and an \`add\` text of at most ${MAX_WORDS} characters.`;
 };
 
-registerKind({
-  id: 'card', group: 'playbooks',
-  label: 'Cards', glyph: 'M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM3 10h18',
-  startOnly: true,
-  validate: (raw, { id, registry }) => {
-    const out = [...codeProblems(raw, id), ...providesProblems(raw, id, ['cards'], 'cards', false, registry.get('card', id) !== undefined)];
-    return out.length ? out : namedViewProblems(raw, id, 'cards', cardEntry);
-  },
-  activate: recordWith('card-view'),
-});
+/** A card mod brings cards (`provides.cards`, card words in `view`); anything else is a step mod. */
+const isCards = (raw: Record<string, unknown>) => typeof raw.provides === 'object' && raw.provides !== null && 'cards' in raw.provides;
 
-const BLOCK_KEYS = ['kinds', 'ops', 'attrs', 'events'];
+function cardProblems(raw: Record<string, unknown>, id: string, replaces: boolean): Problem[] {
+  const out = [...codeProblems(raw, id), ...providesProblems(raw, id, ['cards'], 'cards', false, replaces)];
+  return out.length ? out : namedViewProblems(raw, id, 'cards', cardEntry);
+}
+
+const BLOCK_KEYS = ['steps', 'ops', 'attrs', 'events', 'cards'];
 const MAX_TURN = 4 * 1024; // bytes
 const MAX_STATUS = 200;
 
 /** A block is code (`main`) or a data block (`turn`, no code): one of the two, never both. */
 function shapeProblems(raw: Record<string, unknown>, id: string): Problem[] {
-  if (raw.main !== undefined && raw.turn !== undefined) return [`\`${id}\`: a block has code (\`main\`) or a \`turn\`, not both.`];
-  if (raw.main === undefined && raw.turn === undefined) return [`\`${id}\`: a block mod needs code (\`main\`). A block with no code needs a \`turn\` instead.`];
+  if (raw.main !== undefined && raw.turn !== undefined) return [`\`${id}\`: a step has code (\`main\`) or a \`turn\`, not both.`];
+  if (raw.main === undefined && raw.turn === undefined) return [`\`${id}\`: a step mod needs code (\`main\`). A step with no code needs a \`turn\` instead.`];
   return [];
 }
 
@@ -65,10 +62,10 @@ function shapeProblems(raw: Record<string, unknown>, id: string): Problem[] {
  */
 function dataProblems(raw: Record<string, unknown>, id: string): Problem[] {
   const bad = (msg: string): Problem[] => [`\`${id}\`: ${msg}`];
-  const out = providesProblems(raw, id, BLOCK_KEYS, 'kinds');
+  const out = providesProblems(raw, id, BLOCK_KEYS, 'steps');
   if (out.length) return out;
   const p = raw.provides as Provides;
-  if (p.kinds!.length !== 1) return bad('a data block adds one kind: `provides.kinds` lists exactly one.');
+  if (p.steps!.length !== 1) return bad('a data block adds one kind: `provides.steps` lists exactly one.');
   if (p.ops?.length) return bad('a data block has no code, so it adds no ops: `provides.ops` must be empty.');
   const set = ['policy', 'mode', 'allowShell', 'tools'].filter((k) => raw[k] !== undefined);
   if (set.length) return bad(`a data block cannot set ${set.map((k) => `\`${k}\``).join(', ')}: its policy is the step's (\`mode: read-only\` in the playbook), never the manifest.`);
@@ -106,25 +103,30 @@ function shareProblems(raw: Record<string, unknown>, id: string): Problem[] {
 }
 
 registerKind({
-  id: 'block', group: 'playbooks',
-  label: 'Blocks', glyph: 'M5.5 4h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 4 9.5v-4A1.5 1.5 0 0 1 5.5 4zM14.5 13h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5zM11 7.5h3.5a2 2 0 0 1 2 2V13',
-  after: ['test', 'card'],
+  id: 'step', group: 'playbooks',
+  label: 'Playbook steps', glyph: 'M5.5 4h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 4 9.5v-4A1.5 1.5 0 0 1 5.5 4zM14.5 13h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5zM11 7.5h3.5a2 2 0 0 1 2 2V13',
+  after: ['test'],
+  rank: (raw) => (isCards(raw) ? 0 : 1),
   startOnly: true,
-  validate(raw, { id, builtin }) {
+  validate(raw, { id, builtin, registry }) {
+    const p = raw.provides;
+    if (typeof p === 'object' && p !== null && 'cards' in p && 'steps' in p) return [`\`${id}\`: a step mod brings steps (\`provides.steps\`) or cards (\`provides.cards\`), not both.`];
+    if (isCards(raw)) return cardProblems(raw, id, registry.get('step', id) !== undefined);
     const shape = shapeProblems(raw, id);
     if (shape.length) return shape;
-    const out = [...(raw.turn === undefined ? providesProblems(raw, id, BLOCK_KEYS, 'kinds', builtin) : dataProblems(raw, id)), ...shareProblems(raw, id)];
+    const out = [...(raw.turn === undefined ? providesProblems(raw, id, BLOCK_KEYS, 'steps', builtin) : dataProblems(raw, id)), ...shareProblems(raw, id)];
     return out.length ? out : viewProblems(raw, id, builtin);
   },
   // The view is known before the code runs and before trust, so the server can show it and the import summary can list it.
-  preview: recordView,
+  preview: (mod, host) => (isCards(mod.manifest as Record<string, unknown>) ? undefined : recordView(mod, host)),
   // A data block has no code: its node is built from the manifest here, and registered through the api a code mod's activate gets (so it is checked and guarded the same way).
   data(raw) {
     const p = raw.provides as Provides;
-    const node = dataBlock({ kind: p.kinds![0]!, attrs: p.attrs ?? [], turn: raw.turn as string, statusLine: raw.statusLine as string | undefined });
+    const node = dataBlock({ kind: p.steps![0]!, attrs: p.attrs ?? [], turn: raw.turn as string, statusLine: raw.statusLine as string | undefined });
     return (api) => { api.registerBlock(node); };
   },
   activate(mod, host) {
+    if (isCards(mod.manifest as Record<string, unknown>)) return recordWith('card-view')(mod, host);
     const undoMod = record(mod, host);
     let undoView: () => void;
     try {

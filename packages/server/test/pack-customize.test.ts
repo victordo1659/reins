@@ -191,7 +191,7 @@ describe('Customize', () => {
     expect(Object.keys(file.files).sort()).toEqual(['index.js', 'mod.json']);
     expect(file.files['index.js']).toBe(fs.readFileSync(path.join(w.bundled, 'pend', 'index.js'), 'utf8'));
     const manifest = JSON.parse(file.files['mod.json']);
-    expect(manifest).toMatchObject({ id: 'pend', kind: 'block', version: '1.0.0', order: 150 });
+    expect(manifest).toMatchObject({ id: 'pend', kind: 'step', version: '1.0.0', order: 150 });
     expect('pack' in manifest || 'required' in manifest).toBe(false);
     expect(fs.readFileSync(path.join(w.bundled, 'pend', 'mod.json'), 'utf8')).toContain('"required": true'); // the built-in itself is not touched
     for (const bad of ['..', '../x', 'a/b', 'a\\b', '', 'PBEEP', 'con', '.', 'x'.repeat(41), 5, null, undefined, {}]) {
@@ -416,7 +416,8 @@ describe('the real bundled folder', () => {
         expect(mods.problems).toEqual([]);
         expect(mods.mods.map((m) => m.id)).toContain('anthropic-messages');
         const pack = packMods(BUNDLED_MODS);
-        const kinds = pack.flatMap((p) => ((p.manifest as { provides?: { kinds?: string[] } }).provides?.kinds ?? []));
+        const kinds = pack.flatMap((p) => ((p.manifest as { provides?: { steps?: string[] } }).provides?.steps ?? []));
+        expect(kinds.length).toBeGreaterThan(0);
         for (const k of kinds) expect(NODES.has(k)).toBe(true);
         expect(mods.mods.filter((m) => m.pack).map((m) => m.id).sort()).toEqual(pack.map((p) => p.id).sort());
         for (const m of mods.mods) expect(m.problems).toEqual([]);

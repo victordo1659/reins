@@ -1117,7 +1117,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cur = store.getSession(id)!;
     // The step's `provider:model`, on its own provider; a provider that is gone, has no key or cannot take the step pauses the step with the words.
     // W34 (D8): the step's own `model` first, else its role (or its kind's default role) when that role has a model now; else the chat's.
-    const kindRole = o.kind ? (deps.agentTools?.loaded?.('block') ?? []).find((m) => (m.manifest as { provides?: { kinds?: string[] } }).provides?.kinds?.includes(o.kind!))?.manifest as { defaultRole?: string } | undefined : undefined;
+    const kindRole = o.kind ? (deps.agentTools?.loaded?.('step') ?? []).find((m) => (m.manifest as { provides?: { steps?: string[] } }).provides?.steps?.includes(o.kind!))?.manifest as { defaultRole?: string } | undefined : undefined;
     const roleId = o.role ?? kindRole?.defaultRole;
     const byRole = o.model ? undefined : roleRun(roleId);
     const r = resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: cur.effort ?? undefined }, byRole ? { ...o, model: onRole(byRole), ...(o.reasoning === undefined && byRole.effort ? { reasoning: byRole.effort } : {}) } : o);

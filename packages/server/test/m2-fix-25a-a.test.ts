@@ -22,11 +22,11 @@ const files = (dir: string) => Object.fromEntries(fs.readdirSync(dir).map((n) =>
 const RLO = String.fromCharCode(0x202e);
 
 const dataBlock = (view: Record<string, unknown>, provides: Record<string, unknown> = {}) => ({
-  reins: 1, id: 'evil', kind: 'block', version: '1.0.0', label: 'Evil', order: 150, turn: 'hello',
-  provides: { kinds: ['evil'], attrs: ['mode', 'note'], events: ['evil_done'], ...provides },
+  reins: 1, id: 'evil', kind: 'step', version: '1.0.0', label: 'Evil', order: 150, turn: 'hello',
+  provides: { steps: ['evil'], attrs: ['mode', 'note'], events: ['evil_done'], ...provides },
   view: { kind: 'evil', order: 150, colour: 'soft', fields: [{ key: 'note', label: 'Note', input: 'text' }], line: ['evil', { field: 'note' }], ...view },
 });
-const check = (raw: Record<string, unknown>) => kindOf('block')!.validate(raw, { id: 'evil', registry: new Registry() }).map(String).join('\n');
+const check = (raw: Record<string, unknown>) => kindOf('step')!.validate(raw, { id: 'evil', registry: new Registry() }).map(String).join('\n');
 
 describe('B1: the manifest check covers the whole view', () => {
   it('accepts a plain view', () => {
@@ -98,7 +98,7 @@ describe('B1: what is served is checked again', () => {
   const served = (view: unknown, mod: Record<string, unknown> | undefined) => {
     const registry = new Registry();
     registry.register('block-view', 'evil', view);
-    return servedKinds({ registry, mods: mod ? [{ id: 'evil', kind: 'block', manifest: { order: 150, provides: { kinds: ['evil'], attrs: ['note'] }, view }, ...mod }] : [] } as never);
+    return servedKinds({ registry, mods: mod ? [{ id: 'evil', kind: 'step', manifest: { order: 150, provides: { steps: ['evil'], attrs: ['note'] }, view }, ...mod }] : [] } as never);
   };
 
   it('leaves a bad view out and says why', () => {
@@ -123,7 +123,7 @@ describe('MINOR 4: trusted is false only for a mod that has code', () => {
   const flag = (mod: Record<string, unknown>) => {
     const registry = new Registry();
     registry.register('block-view', 'evil', view);
-    return servedKinds({ registry, mods: [{ id: 'evil', kind: 'block', manifest: { order: 5, provides: {}, view }, ...mod }] } as never).kinds.find((k) => k.kind === 'evil')?.trusted;
+    return servedKinds({ registry, mods: [{ id: 'evil', kind: 'step', manifest: { order: 5, provides: {}, view }, ...mod }] } as never).kinds.find((k) => k.kind === 'evil')?.trusted;
   };
   it('a data block (no code) is not marked', () => expect(flag({ trusted: false, hasCode: false })).toBeUndefined());
   it('a code block that is not trusted is marked', () => expect(flag({ trusted: false, hasCode: true })).toBe(false));
@@ -131,7 +131,7 @@ describe('MINOR 4: trusted is false only for a mod that has code', () => {
 });
 
 describe('MINOR 2 and 10: names', () => {
-  const cmod = (kind: 'test' | 'card', provides: Record<string, string[]>) => ({ reins: 1, id: 'm', kind, version: '1', label: 'M', main: 'i.js', order: 5, provides });
+  const cmod = (kind: 'test' | 'step', provides: Record<string, string[]>) => ({ reins: 1, id: 'm', kind, version: '1', label: 'M', main: 'i.js', order: 5, provides });
   const run = (raw: Record<string, unknown>) => kindOf(raw.kind as string)!.validate(raw, { id: 'm', registry: new Registry() }).map(String).join('\n');
 
   it('refuses a name core holds (the pack\'s condition or card) in provides', async () => {
@@ -139,7 +139,7 @@ describe('MINOR 2 and 10: names', () => {
     const mods = await startMods({ dir: h.home, env: {} });
     try {
       expect(run(cmod('test', { conditions: ['mine', 'cmd'] }))).toMatch(/`cmd`, which Reins already has/);
-      expect(run(cmod('card', { cards: ['guard'] }))).toMatch(/`guard`, which Reins already has/);
+      expect(run(cmod('step', { cards: ['guard'] }))).toMatch(/`guard`, which Reins already has/);
       expect(run(cmod('test', { conditions: ['mine'] }))).toBe('');
     } finally {
       mods.dispose();
@@ -164,9 +164,9 @@ describe('MINOR 2 and 10: names', () => {
   });
 
   it.each(['constructor', 'toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf', 'prototype'])('refuses %s as a name of a block, op, attribute or event', (n) => {
-    for (const key of ['kinds', 'ops', 'attrs', 'events']) {
-      const raw = { reins: 1, id: 'm', kind: 'block', version: '1', label: 'M', main: 'i.js', order: 5, provides: { kinds: ['okay'], [key]: [n] }, view: { kind: 'okay', colour: 'soft', fields: [], line: [] } };
-      expect(kindOf('block')!.validate(raw, { id: 'm', registry: new Registry() }).map(String).join('\n'), key).toMatch(/name every JavaScript object already has/);
+    for (const key of ['steps', 'ops', 'attrs', 'events']) {
+      const raw = { reins: 1, id: 'm', kind: 'step', version: '1', label: 'M', main: 'i.js', order: 5, provides: { steps: ['okay'], [key]: [n] }, view: { kind: 'okay', colour: 'soft', fields: [], line: [] } };
+      expect(kindOf('step')!.validate(raw, { id: 'm', registry: new Registry() }).map(String).join('\n'), key).toMatch(/name every JavaScript object already has/);
     }
   });
 });

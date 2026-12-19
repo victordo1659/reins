@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "playbook",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Playbook",
   "description": "Runs another playbook file from the blocks folder as one block, with inputs and outputs",
@@ -11,7 +11,7 @@
   "tracks": true,
   "reads": { "noun": "playbook", "folder": "blocks", "name": ["title", "playbook"] },
   "provides": {
-    "kinds": ["playbook"],
+    "steps": ["playbook"],
     "ops": ["PLAYBOOK", "PLAYBOOK_END"],
     "attrs": ["input", "output", "session", "usd", "playbook"],
     "events": ["playbook_started", "playbook_done"]

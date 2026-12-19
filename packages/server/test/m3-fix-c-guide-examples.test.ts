@@ -220,7 +220,7 @@ describe('guide: a block as a mod (ping)', () => {
     const w = await world();
     await install(w, three());
     const mod = w.mods.mods.find((m) => m.id === 'ping')!;
-    expect(mod).toMatchObject({ kind: 'block', problems: [], trusted: true, hasCode: true });
+    expect(mod).toMatchObject({ kind: 'step', problems: [], trusted: true, hasCode: true });
     const wf = parse(PING_USE);
     expect(wf.steps[0]).toMatchObject({ kind: 'ping', id: 'ping-1', prompt: 'look at the logs' });
     expect(errorsOf(wf)).toEqual([]);
@@ -575,10 +575,10 @@ describe('README.md and the guides name what the code has', () => {
   });
   it('PACK.md counts the pack as the folders have it: 13 blocks, 11 conditions, 3 cards and 1 vibe data mod, all "pack": "default"; only phase and end are required', () => {
     const dirs = fs.readdirSync(new URL('../src/mods/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(new URL(`../src/mods/${d.name}/mod.json`, import.meta.url)));
-    const man = dirs.map((d) => ({ id: d.name, ...JSON.parse(read(`../src/mods/${d.name}/mod.json`)) as { kind: string; pack?: string; required?: boolean } })).filter((m) => m.pack === 'default');
-    expect(man.filter((m) => m.kind === 'block')).toHaveLength(13);
+    const man = dirs.map((d) => ({ id: d.name, ...JSON.parse(read(`../src/mods/${d.name}/mod.json`)) as { kind: string; pack?: string; required?: boolean; provides?: { steps?: string[]; cards?: string[] } } })).filter((m) => m.pack === 'default');
+    expect(man.filter((m) => m.kind === 'step' && m.provides?.steps)).toHaveLength(13);
     expect(man.filter((m) => m.kind === 'test' && m.id.startsWith('cond-'))).toHaveLength(11);
-    expect(man.filter((m) => m.kind === 'card')).toHaveLength(3);
+    expect(man.filter((m) => m.kind === 'step' && m.provides?.cards)).toHaveLength(3);
     expect(man.filter((m) => m.required).map((m) => m.id).sort()).toEqual(['end', 'phase']);
     const guide = read('../src/mods/PACK.md');
     expect(man.filter((m) => m.kind === 'skills' && 'phrases' in m)).toHaveLength(1);   // W33: the working words, data only

@@ -838,9 +838,9 @@ describe('no kind label map in the app', () => {
   const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : []));
 
   it('the matcher bites on a planted map, and ignores a comment', () => {
-    expect(quoted(labels, "const L = { x: 'Blocks' };")).toEqual(['Blocks']);
-    expect(quoted(labels, '// the "Blocks" link')).toEqual([]);
-    expect(quoted(labels, "const a = 1; // the 'Blocks' link")).toEqual([]);
+    expect(quoted(labels, "const L = { x: 'Playbook steps' };")).toEqual(['Playbook steps']);
+    expect(quoted(labels, '// the "Playbook steps" link')).toEqual([]);
+    expect(quoted(labels, "const a = 1; // the 'Playbook steps' link")).toEqual([]);
   });
 
   it('no file under packages/app/src holds a kind label as a quoted literal', () => {

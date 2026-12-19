@@ -1,14 +1,14 @@
 {
   "reins": 1,
   "id": "repeat",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Repeat",
   "description": "Repeats its steps until a condition passes",
   "main": "index.js",
   "order": 50,
   "pack": "default",
-  "provides": { "kinds": ["repeat"], "ops": ["LOOP_IN", "LOOP_BK"], "attrs": ["max"], "events": ["loop_iteration", "loop_budget_exceeded"] },
+  "provides": { "steps": ["repeat"], "ops": ["LOOP_IN", "LOOP_BK"], "attrs": ["max"], "events": ["loop_iteration", "loop_budget_exceeded"] },
   "view": {
     "kind": "repeat",
     "node": { "family": "gate", "ports": { "yes": "yes", "back": "not yet: try again" } },

@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "fork",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Fork",
   "description": "Runs several branches at the same time, then hands their results to the block under it",
@@ -9,7 +9,7 @@
   "order": 135,
   "pack": "default",
   "tracks": true,
-  "provides": { "kinds": ["fork"], "ops": ["FORK"], "events": ["fork_started", "fork_done"] },
+  "provides": { "steps": ["fork"], "ops": ["FORK"], "events": ["fork_started", "fork_done"] },
   "view": {
     "kind": "fork",
     "node": { "family": "fork", "menu": { "label": "At the same time", "hint": "Run steps side by side, then meet" } },

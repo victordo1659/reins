@@ -78,9 +78,9 @@ describe('upgradeManifest', () => {
     expect(upgradeManifest(raw, () => true).raw).toBe(raw);
   });
 
-  it('T0 is a no-op on the real registry: every old kind is still live', () => {
+  it('on the real registry block and card are gone, so an old block is upgraded', () => {
     const raw = { ...base, kind: 'block', provides: { kinds: [] } };
-    expect(upgradeManifest(raw).raw).toBe(raw);
+    expect(upgradeManifest(raw)).toEqual({ raw: { ...base, kind: 'step', provides: { steps: [] } }, from: 'block' });
   });
 });
 

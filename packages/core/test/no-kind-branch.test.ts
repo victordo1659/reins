@@ -17,11 +17,11 @@ import { fileURLToPath } from 'node:url';
 // Limits: a computed lookup (KINDS[x]) and a name put together at run time ('en' + 'd') are not seen; a block comment that goes on over lines is read line by line.
 
 const modsDir = fileURLToPath(new URL('../../server/src/mods', import.meta.url));
-interface Manifest { pack?: unknown; provides?: { kinds?: string[]; conditions?: string[]; cards?: string[]; ops?: string[]; events?: string[] } }
+interface Manifest { pack?: unknown; provides?: { steps?: string[]; conditions?: string[]; cards?: string[]; ops?: string[]; events?: string[] } }
 const manifestOf = (d: string): Manifest => JSON.parse(readFileSync(join(modsDir, d, 'mod.json'), 'utf8')) as Manifest;
 const packDirs = (): string[] => readdirSync(modsDir, { withFileTypes: true }).filter((e) => e.isDirectory() && existsSync(join(modsDir, e.name, 'mod.json')) && manifestOf(e.name).pack !== undefined).map((e) => e.name);
 const PACK_DIRS = packDirs();
-const provided = (key: 'kinds' | 'conditions' | 'cards' | 'ops' | 'events'): string[] => [...new Set(packDirs().flatMap((d) => manifestOf(d).provides?.[key] ?? []))];
+const provided = (key: 'steps' | 'conditions' | 'cards' | 'ops' | 'events'): string[] => [...new Set(packDirs().flatMap((d) => manifestOf(d).provides?.[key] ?? []))];
 
 interface Rule { name: string; re: RegExp }
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -55,9 +55,9 @@ const hardRules = (kinds: string[], conds: string[], ops: string[]): Rule[] => [
   ...ops.map((o) => ({ name: o, re: new RegExp(`\\bcase\\s+${Q}${esc(o)}\\1`) })),
 ];
 const KIND_EVENTS = ['gate_paused', 'loop_iteration', 'loop_budget_exceeded', 'verify_result'];
-const NAME_RULES = [...nameRules([...provided('kinds'), ...provided('conditions'), ...provided('cards'), ...provided('ops')]), ...lookupRules(provided('kinds'))];
+const NAME_RULES = [...nameRules([...provided('steps'), ...provided('conditions'), ...provided('cards'), ...provided('ops')]), ...lookupRules(provided('steps'))];
 const EVENT_RULES = eventRules([...new Set([...KIND_EVENTS, ...provided('events')])]);
-const HARD_RULES = hardRules(provided('kinds'), provided('conditions'), provided('ops'));
+const HARD_RULES = hardRules(provided('steps'), provided('conditions'), provided('ops'));
 const CSS = /\[data-kind=/;
 
 /** The code of a line: a comment that starts it (`//`, `*`, leading block comments), the end of a block comment begun above (unless a `/*` or quote stands before it), an inline block comment (read as a space) and a trailing ` // ...` are cut off. */
@@ -133,7 +133,7 @@ const clean = { hard: [], bad: [], stale: [], noReason: [] };
 
 describe('no pack names outside the pack folders', () => {
   it('the lists come from the manifests', () => {
-    expect(provided('kinds')).toEqual(expect.arrayContaining(['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'fork', 'playbook']));
+    expect(provided('steps')).toEqual(expect.arrayContaining(['phase', 'say', 'run', 'gate', 'repeat', 'if', 'verify', 'model', 'subagent', 'end', 'fork', 'playbook']));
     expect(provided('conditions')).toEqual(expect.arrayContaining(['attempts', 'approve', 'done', 'same', 'cmd', 'diff', 'review', 'llm', 'tests']));
     expect(provided('cards')).toEqual(expect.arrayContaining(['now', 'guard', 'stop']));
     expect(provided('ops')).toContain('LOOP_IN');

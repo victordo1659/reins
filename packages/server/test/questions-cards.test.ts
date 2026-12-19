@@ -110,12 +110,12 @@ describe('the eight question cards are core data', () => {
 describe('no mod can load a question card', () => {
   it('questionRefusal: a question name in kinds (unless it is a built-in mod\'s: the pack\'s gate block), conditions or cards; nothing else', () => {
     for (const q of ['budget', 'usd', 'tool', 'trust', 'judge', 'resume', 'switch']) {
-      for (const key of ['kinds', 'conditions', 'cards']) expect(questionRefusal(key, q), `${key} ${q}`).toContain('is a question card');
+      for (const key of ['steps', 'conditions', 'cards']) expect(questionRefusal(key, q), `${key} ${q}`).toContain('is a question card');
     }
     expect(questionRefusal('cards', 'gate')).toContain('is a question card');
     expect(questionRefusal('conditions', 'gate')).toContain('is a question card');
-    expect(questionRefusal('kinds', 'gate', true)).toBeUndefined(); // the gate BLOCK is the default pack's kind; the rules for blocks apply
-    expect(questionRefusal('kinds', 'gate')).toContain('is a question card'); // a mod of the user's cannot bring it (M3 Task 4)
+    expect(questionRefusal('steps', 'gate', true)).toBeUndefined(); // the gate BLOCK is the default pack's kind; the rules for blocks apply
+    expect(questionRefusal('steps', 'gate')).toContain('is a question card'); // a mod of the user's cannot bring it (M3 Task 4)
     for (const key of ['attrs', 'ops', 'events']) expect(questionRefusal(key, 'budget'), key).toBeUndefined();
     for (const n of ['guard', 'ping', '', 'Budget', 'constructor']) expect(questionRefusal('cards', n), n).toBeUndefined();
     for (const n of [undefined, null, 3, {}, ['usd']]) expect(questionRefusal('cards', n), String(n)).toBeUndefined();

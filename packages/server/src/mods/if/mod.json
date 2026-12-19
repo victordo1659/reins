@@ -1,14 +1,14 @@
 {
   "reins": 1,
   "id": "if",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "If",
   "description": "Runs its steps when a condition holds, its else steps when it does not",
   "main": "index.js",
   "order": 60,
   "pack": "default",
-  "provides": { "kinds": ["if"], "ops": ["IF"] },
+  "provides": { "steps": ["if"], "ops": ["IF"] },
   "view": {
     "kind": "if",
     "node": { "family": "gate", "ports": { "yes": "yes", "no": "not yet" } },

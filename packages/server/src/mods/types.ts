@@ -437,8 +437,8 @@ export interface ModApi {
 
 /** What a mod says it brings. The api refuses anything not listed here. Each list is names. */
 export interface Provides {
-  /** Block mods: the kinds of step. */
-  kinds?: string[];
+  /** Step mods: the kinds of step. (Was `kinds`; an old file is upgraded on load.) */
+  steps?: string[];
   /** Block mods: the instruction names the kinds compile to. */
   ops?: string[];
   /** Block mods: the attributes a kind's body accepts, and the keys its heading owns. */
