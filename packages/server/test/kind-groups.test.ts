@@ -1,4 +1,4 @@
-﻿// W42 T8: `GET /api/mods` says which of the five groups each kind is in. A real server over HTTP on a temp Reins folder. No network.
+// W42 T8: `GET /api/mods` says which of the five groups each kind is in. A real server over HTTP on a temp Reins folder. No network.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -54,13 +54,13 @@ async function kinds(): Promise<Array<{ id: string; group: string }>> {
 describe('the kind groups', () => {
   it('every kind says one of the five groups', async () => {
     const list = await kinds();
-    expect(list.length).toBeGreaterThan(20);
+    expect(list.length).toBeGreaterThan(15);
     for (const k of list) expect(['models', 'tools', 'skills', 'playbooks', 'reins'], k.id).toContain(k.group);
   });
 
   it('each kind is in the group the table gives it', async () => {
     const got = Object.fromEntries((await kinds()).map((k) => [k.id, k.group]));
-    expect(Object.keys(got).length).toBeGreaterThan(20);
+    expect(Object.keys(got).length).toBeGreaterThan(15);
     for (const k of Object.keys(got)) expect(got[k], k).toBe(TABLE[k]);
   });
 });

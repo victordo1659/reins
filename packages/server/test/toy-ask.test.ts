@@ -223,7 +223,7 @@ describe('a condition mod and a card mod still need code (their words did not ch
     h.writeMod('ping', { reins: 1, id: 'ping', kind: 'condition', version: '1.0.0', label: 'Ping', order: 25, provides: { conditions: ['ping'] } });
     h.writeMod('zap', { reins: 1, id: 'zap', kind: 'card', version: '1.0.0', label: 'Zap', order: 15, provides: { cards: ['zap'] } });
     const mods = await load();
-    expect(find(mods, 'ping').problems).toEqual(['`ping`: a condition mod needs code (`main`).']);
+    expect(find(mods, 'ping').problems).toEqual(['`ping`: a test needs code (`main` with `provides.conditions`) or `detect` rules.']);
     expect(find(mods, 'zap').problems).toEqual(['`zap`: a card mod needs code (`main`).']);
   });
 });

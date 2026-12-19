@@ -229,7 +229,8 @@ export async function askJudge(io: DriveIo, cond: Cond, ev: { lastText: string }
   return a !== null && /^(y|yes)$/i.test(a);
 }
 
-const MOD_KINDS = new Set(['block', 'condition', 'card']);
+/** The mod brings steps, tests or cards (whatever its kind is called): a data mod (a detect test, a skill) is not a step, test or card in force. */
+const BRINGS = ['kinds', 'steps', 'conditions', 'cards'] as const;
 
 /**
  * The version of every block, condition and card mod that is loaded, enabled and without a problem (so: in force), by mod id.
@@ -239,7 +240,7 @@ export function kindVersions(mods: Pick<Mods, 'mods'>): Record<string, string> {
   const out: Record<string, string> = Object.create(null);
   for (const m of mods.mods) {
     const v = (m.manifest as { version?: unknown } | undefined)?.version;
-    if (MOD_KINDS.has(m.kind) && m.enabled && m.problems.length === 0 && typeof v === 'string') out[m.id] = v;
+    if (BRINGS.some((k) => (m.manifest as { provides?: Record<string, unknown> } | undefined)?.provides?.[k] !== undefined) && m.enabled && m.problems.length === 0 && typeof v === 'string') out[m.id] = v;
   }
   return { ...out };
 }

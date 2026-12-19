@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "check-go",
-  "kind": "check",
+  "kind": "test",
   "version": "1.0.0",
   "label": "go test",
   "description": "Finds a Go module",

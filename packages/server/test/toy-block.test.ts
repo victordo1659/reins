@@ -219,8 +219,8 @@ describe('the api registers only what `provides` lists, and a refusal leaves not
     h.writeMod('bad2', blockManifest({ id: 'bad2' }), { 'index.js': code("api.registerCard({ kind: 'zap' });") });
     const before = coreNow();
     const mods = await load();
-    expect(find(mods, 'ping').problems).toEqual(['`ping`: `registerBlock` is for block mods; this is a condition mod.']);
-    expect(find(mods, 'bad').problems).toEqual(['`bad`: `registerCondition` is for condition mods; this is a block mod.']);
+    expect(find(mods, 'ping').problems).toEqual(['`ping`: `registerBlock` is for block mods; this is a test mod.']);
+    expect(find(mods, 'bad').problems).toEqual(['`bad`: `registerCondition` is for test mods; this is a block mod.']);
     expect(find(mods, 'bad2').problems).toEqual(['`bad2`: `registerCard` is for card mods; this is a block mod.']);
     expect(coreNow()).toBe(before);
   });
@@ -348,13 +348,13 @@ describe('a condition mod and a card mod, one each', () => {
 
 describe('the kinds', () => {
   it('block, condition and card are startOnly; protocol and provider are not', () => {
-    for (const id of ['block', 'condition', 'card']) expect(kindOf(id)?.startOnly, id).toBe(true);
+    for (const id of ['block', 'test', 'card']) expect(kindOf(id)?.startOnly, id).toBe(true);
     for (const id of ['protocol', 'provider']) expect(kindOf(id)?.startOnly, id).toBeUndefined();
   });
 
   it('block loads after condition and card', () => {
     const ids = kindsInOrder().map((k) => k.id);
-    expect(ids.indexOf('block')).toBeGreaterThan(ids.indexOf('condition'));
+    expect(ids.indexOf('block')).toBeGreaterThan(ids.indexOf('test'));
     expect(ids.indexOf('block')).toBeGreaterThan(ids.indexOf('card'));
   });
 
@@ -588,7 +588,7 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
     expect(CARDS.get('zap')).toBe(card);
     expect([[...CONDS.keys()], [...CARDS.keys()]]).toEqual(keys);
     expect(acts()).toBe(2);
-    expect(mods.registry.has('condition', 'ping') && mods.registry.has('card', 'zap')).toBe(true);
+    expect(mods.registry.has('test', 'ping') && mods.registry.has('card', 'zap')).toBe(true);
     expect(mods.mods.filter((m) => m.problems.length)).toEqual([]);
   });
 
@@ -599,13 +599,13 @@ describe('start-time carry: a reload keeps what block, condition and card mods p
     const first = await loadMods(opts);
     loaded.push(first);
     const cond = CONDS.get('ping');
-    expect([...carry.keys()]).toEqual(['condition:ping']);
+    expect([...carry.keys()]).toEqual(['test:ping']);
     h.writeMod('ping', blockManifest({ id: 'ping' }), { 'index.js': code(`globalThis.__acts = (globalThis.__acts ?? 0) + 1; api.registerBlock(${BASE});`) });
     loaded.push(await loadMods(opts));
     expect(NODES.has('beep')).toBe(true); // the block was activated, not skipped as "carried"
     expect(acts()).toBe(2);
     expect(CONDS.get('ping')).toBe(cond); // and the condition was not unregistered
-    expect([...carry.keys()].sort()).toEqual(['block:ping', 'condition:ping']);
+    expect([...carry.keys()].sort()).toEqual(['block:ping', 'test:ping']);
     dropCarried(carry);
   });
 

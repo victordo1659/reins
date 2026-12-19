@@ -18,8 +18,8 @@ import type { Mods } from '../src/mods/types.js';
 import { PACK_DIR, packMods } from '../../core/test/pack.js';
 import { tempHome } from './mods-harness.js';
 
-const mine = packMods(PACK_DIR).filter((p) => ['condition', 'card'].includes((p.manifest as { kind?: string }).kind ?? '')) as unknown as Array<{ id: string; dir: string; manifest: Record<string, any> }>;
-const conds = mine.filter((p) => p.manifest.kind === 'condition');
+const mine = packMods(PACK_DIR).filter((p) => ['test', 'card'].includes((p.manifest as { kind?: string }).kind ?? '')) as unknown as Array<{ id: string; dir: string; manifest: Record<string, any> }>;
+const conds = mine.filter((p) => p.manifest.kind === 'test');
 const cards = mine.filter((p) => p.manifest.kind === 'card');
 const SAMPLE: Record<string, string> = {
   approve: 'you approve', tests: 'tests pass', cmd: '`x` passes', llm: 'llm says "q"', review: 'reviewer approves', done: 'agent says done', diff: 'diff > 3 lines',
@@ -60,7 +60,7 @@ describe('the 11 conditions and 3 cards are pack mods', () => {
     expect(conds.map((p) => p.manifest.provides.conditions)).toEqual([['approve'], ['attempts'], ['cmd'], ['diff'], ['done'], ['drift'], ['llm'], ['review'], ['same'], ['tests'], ['touches']]);
     expect(Object.fromEntries(conds.map((p) => [p.manifest.provides.conditions[0], p.manifest.order]))).toEqual({ approve: 10, tests: 20, cmd: 30, llm: 40, review: 50, done: 60, diff: 70, touches: 80, attempts: 90, same: 100, drift: 110 });
     expect(Object.fromEntries(cards.map((p) => [p.manifest.provides.cards[0], p.manifest.order]))).toEqual({ guard: 10, now: 20, stop: 30 });
-    expect(mine.map((p) => p.id)).toEqual(mine.map((p) => `${p.manifest.kind === 'condition' ? 'cond' : 'card'}-${p.manifest.provides[p.manifest.kind === 'condition' ? 'conditions' : 'cards'][0]}`));
+    expect(mine.map((p) => p.id)).toEqual(mine.map((p) => `${p.manifest.kind === 'test' ? 'cond' : 'card'}-${p.manifest.provides[p.manifest.kind === 'test' ? 'conditions' : 'cards'][0]}`));
   });
 
   it('none is required (a user may switch each one off); each is bundled, trusted and quiet; core holds them in manifest order; the editor data is the manifest\'s', async () => {
@@ -99,8 +99,8 @@ describe('switched off, each is gone after a restart', () => {
       const h = tempHome();
       cleanups.push(() => h.cleanup());
       let mods = await start(h.home);
-      const name = p.manifest.kind === 'condition' ? p.manifest.provides.conditions[0] : p.manifest.provides.cards[0];
-      const core = p.manifest.kind === 'condition' ? CONDS : CARDS;
+      const name = p.manifest.kind === 'test' ? p.manifest.provides.conditions[0] : p.manifest.provides.cards[0];
+      const core = p.manifest.kind === 'test' ? CONDS : CARDS;
       expect(core.has(name)).toBe(true);
       const r = await removeMod(envOf(h.home, () => mods), p.id);
       expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -109,7 +109,7 @@ describe('switched off, each is gone after a restart', () => {
       expect(core.has(name)).toBe(false);
       const served = servedKinds(mods);
       expect(served.conds.some((c) => c.t === name) || served.cards.some((c) => c.kind === name)).toBe(false);
-      if (p.manifest.kind === 'condition') expect(parseCond(SAMPLE[name]!).diag?.message).toMatch(/^Unexpected condition token|^Expected|^Unterminated/);
+      if (p.manifest.kind === 'test') expect(parseCond(SAMPLE[name]!).diag?.message).toMatch(/^Unexpected condition token|^Expected|^Unterminated/);
       else {
         const text = `---\nreins: 1\nname: t\nbudget: { turns: 5, minutes: 5 }\nalways: []\n---\n\n## phase one\n${name}: some/**\n> go\n`;
         expect(parseWorkflow(text).workflow?.steps[0]?.cards.map((c) => c.kind)).toEqual([]);

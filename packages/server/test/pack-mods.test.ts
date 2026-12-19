@@ -80,7 +80,7 @@ describe('the default pack: what every pack mod must be', () => {
 
       it('has the manifest the machinery needs', () => {
         expect(m).toMatchObject({ reins: 1, id: p.id, main: 'index.js', pack: 'default' });
-        expect(['block', 'condition', 'card']).toContain(m.kind);
+        expect(['block', 'test', 'card']).toContain(m.kind);
         expect(typeof m.version).toBe('string');
         expect(typeof m.label).toBe('string');
         expect(Number.isFinite(m.order)).toBe(true);

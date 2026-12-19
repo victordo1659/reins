@@ -89,7 +89,7 @@ describe('the tool kind: manifest and api', () => {
 
   it('registerTool from a mod of another kind is refused', async () => {
     h.writeMod('toy-cond', { reins: 1, id: 'toy-cond', kind: 'condition', version: '1.0.0', label: 'c', main: 'index.js', order: 1, provides: { conditions: ['toyc'] } }, { 'index.js': code(reg('toyc')) });
-    expect(modOf(await load(), 'toy-cond').problems.join(' ')).toContain('`registerTool` is for tool, scheduler and channel mods; this is a condition mod');
+    expect(modOf(await load(), 'toy-cond').problems.join(' ')).toContain('`registerTool` is for tool, scheduler and channel mods; this is a test mod');
   });
 
   it('a second mod that registers a taken tool name is refused, naming both mods', async () => {

@@ -1,6 +1,7 @@
 import { COND_PARAM_KEYS, COND_PARAM_LOOKS, menuProblem } from '@reins/core';
+import type { Problem } from '../mods/types.js';
 import { registerKind } from './registry.js';
-import { record, codeProblems, providesProblems, isObj, MAX_PROBLEMS, show, plain, MAX_WORDS, entryKeys, namedViewProblems, words, recordWith, oneLine, DOT_PATH, insidePath, dataOnly } from './shared.js';
+import { record, providesProblems, isObj, MAX_PROBLEMS, show, plain, MAX_WORDS, entryKeys, namedViewProblems, words, recordWith, oneLine, DOT_PATH, insidePath, dataOnly } from './shared.js';
 
 /** The editor data of a condition: `{ label, fresh, param? }`. `param.key` is one of the four fields the editor knows how to set. */
 const condEntry = (name: string, e: Record<string, unknown>): string | undefined => {
@@ -22,35 +23,35 @@ const condEntry = (name: string, e: Record<string, unknown>): string | undefined
   return undefined;
 };
 
+/** The rules of a data test: `detect` is how `reins check` finds the test command of a project. */
+function detectProblems(raw: Record<string, unknown>, id: string): Problem[] {
+  const out = dataOnly(raw, id, 'a test with `detect`');
+  const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
+  const rules = raw.detect;
+  if (!Array.isArray(rules) || rules.length < 1 || rules.length > 20) return [...out, `\`${id}\`: \`detect\` must be a list of 1 to 20 rules.`];
+  rules.forEach((r, i) => {
+    const at = `rule ${i + 1}:`;
+    if (!isObj(r)) return bad(`${at} a rule must be an object.`);
+    if (!insidePath(r.file)) bad(`${at} \`file\` must be a path inside the project, with no \`..\`.`);
+    for (const k of ['command', 'why'] as const) if (!oneLine(r[k], 200)) bad(`${at} \`${k}\` must be one line of 1 to 200 characters.`);
+    if (r.json !== undefined && !(typeof r.json === 'string' && r.json.length <= 200 && DOT_PATH.test(r.json))) bad(`${at} \`json\` must be a dot path such as scripts.test.`);
+    for (const k of ['has', 'not'] as const) if (r[k] !== undefined && !(typeof r[k] === 'string' && r[k].length >= 1 && r[k].length <= 200)) bad(`${at} \`${k}\` must be 1 to 200 characters.`);
+  });
+  return out;
+}
+
+// A test is code (`main`, `provides.conditions`: a test for playbooks) or data (`detect`: how to find the test command), never both.
 registerKind({
-  id: 'condition', group: 'playbooks',
-  label: 'Conditions', glyph: 'M12 3l8 9-8 9-8-9z',
+  id: 'test', group: 'playbooks',
+  label: 'Playbook tests', glyph: 'M12 3l8 9-8 9-8-9z',
   startOnly: true,
   validate: (raw, { id, registry }) => {
+    if (raw.detect !== undefined && raw.main !== undefined) return [`\`${id}\`: a test is code (\`main\` with \`provides.conditions\`) or data (\`detect\`), not both.`];
+    if (raw.main === undefined && raw.detect === undefined) return [`\`${id}\`: a test needs code (\`main\` with \`provides.conditions\`) or \`detect\` rules.`];
+    if (raw.detect !== undefined) return detectProblems(raw, id);
     // A mod whose id is already recorded replaces that mod (a Customize copy): the loader lets it cover only the names the original provides.
-    const out = [...codeProblems(raw, id), ...providesProblems(raw, id, ['conditions'], 'conditions', false, registry.get('condition', id) !== undefined)];
+    const out = providesProblems(raw, id, ['conditions'], 'conditions', false, registry.get('test', id) !== undefined);
     return out.length ? out : namedViewProblems(raw, id, 'conditions', condEntry);
   },
-  activate: recordWith('cond-view'),
-});
-
-registerKind({
-  id: 'check', group: 'playbooks',
-  label: 'Checks', glyph: 'M5 12.5l4.5 4.5L19 7.5',
-  activate: record,
-  validate(raw, { id }) {
-    const out = dataOnly(raw, id, 'a check');
-    const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
-    const rules = raw.detect;
-    if (!Array.isArray(rules) || rules.length < 1 || rules.length > 20) return [...out, `\`${id}\`: \`detect\` must be a list of 1 to 20 rules.`];
-    rules.forEach((r, i) => {
-      const at = `rule ${i + 1}:`;
-      if (!isObj(r)) return bad(`${at} a rule must be an object.`);
-      if (!insidePath(r.file)) bad(`${at} \`file\` must be a path inside the project, with no \`..\`.`);
-      for (const k of ['command', 'why'] as const) if (!oneLine(r[k], 200)) bad(`${at} \`${k}\` must be one line of 1 to 200 characters.`);
-      if (r.json !== undefined && !(typeof r.json === 'string' && r.json.length <= 200 && DOT_PATH.test(r.json))) bad(`${at} \`json\` must be a dot path such as scripts.test.`);
-      for (const k of ['has', 'not'] as const) if (r[k] !== undefined && !(typeof r[k] === 'string' && r[k].length >= 1 && r[k].length <= 200)) bad(`${at} \`${k}\` must be 1 to 200 characters.`);
-    });
-    return out;
-  },
+  activate: (mod, host) => (mod.hasCode ? recordWith('cond-view') : record)(mod, host),
 });

@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "cond-review",
-  "kind": "condition",
+  "kind": "test",
   "version": "1.0.0",
   "label": "Condition: reviewer approves",
   "description": "True when a reviewer subagent approves",

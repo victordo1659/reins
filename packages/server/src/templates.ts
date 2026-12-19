@@ -102,7 +102,7 @@ export function guidanceOf(mods: Mods, protocol: string, part?: string): string 
   }
 }
 
-/** The registry's `check` entries, by `order` then id: what `detectCheck` and `pinsFor` take. */
+/** The registry's `test` entries that have `detect` rules, by `order` then id: what `detectCheck` and `pinsFor` take. */
 export function checkModsOf(mods: Mods): Array<{ id: string; order: number; rules: CheckRule[] }> {
-  return mods.registry.list<LoadedMod>('check').map((m) => ({ id: m.id, order: fields(m).order ?? 0, rules: fields(m).detect ?? [] })).sort(byOrder);
+  return mods.registry.list<LoadedMod>('test').filter((m) => fields(m).detect).map((m) => ({ id: m.id, order: fields(m).order ?? 0, rules: fields(m).detect ?? [] })).sort(byOrder);
 }
