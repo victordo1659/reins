@@ -13,8 +13,8 @@ const OWN: Record<string, string[]> = {
   provider: ['protocol', 'provider'],
   test: ['condition', 'check'],
   step: ['card', 'block'],
-  skills: ['agent-style', 'guidance', 'skill-source', 'vibe'],
-  'mcp-server': ['mcp-source', 'mcp-server'],
+  skills: ['skills'],
+  'mcp-server': ['mcp-server'],
   runner: ['runner'], memory: ['memory'], tool: ['tool'], scheduler: ['scheduler'], template: ['template'], command: ['command'], hook: ['hook'],
   search: ['search'], media: ['media'], delivery: ['delivery'], goal: ['goal'], roles: ['roles'], channel: ['channel'],
 };

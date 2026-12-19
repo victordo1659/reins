@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "agent-style-default",
-  "kind": "agent-style",
+  "kind": "skills",
   "version": "1.0.0",
   "label": "Agent look",
   "description": "How agents are named and drawn: the model and a number, a colour from the palette, a pointer with the name",

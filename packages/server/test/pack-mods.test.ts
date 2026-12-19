@@ -23,7 +23,7 @@ const MODS_DIR = fileURLToPath(new URL('../src/mods/', import.meta.url));
 const packs = packMods(PACK_DIR);
 /** The pack mods that bring code. The vibe pack is data only (phrases): no code to build, no kinds to register. */
 // data-only pack mods (vibe words, goal judge words, role names) have no index.ts, so no code to build
-const codeMods = packs.filter((p) => !['vibe', 'goal', 'roles'].includes((p.manifest as { kind?: string }).kind ?? ''));
+const codeMods = packs.filter((p) => (p.manifest as { main?: string }).main !== undefined);
 const REQUIRED = ['end', 'phase'];
 const MAX_FILES = 50;
 const MAX_BYTES = 1024 * 1024;

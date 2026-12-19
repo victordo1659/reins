@@ -48,7 +48,7 @@ export function styleProblems(style: unknown): string[] {
 
 /** The style in force: a `user` mod beats a `bundled` one; within a source the lowest id (`ids` is sorted). */
 export function activeStyle(registry: Registry): AgentStyleData | undefined {
-  const mods = registry.ids('agent-style').map((id) => registry.get<LoadedMod>('agent-style', id)!);
+  const mods = registry.ids('skills').map((id) => registry.get<LoadedMod>('skills', id)!).filter((m) => (m.manifest as { style?: unknown } | undefined)?.style !== undefined);
   const mod = mods.find((m) => m.source === 'user') ?? mods[0];
   return (mod?.manifest as { style?: AgentStyleData } | undefined)?.style;
 }

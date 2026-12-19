@@ -443,9 +443,9 @@ function chooser(env: ModEnv) {
 const SKILL_GLYPH = 'M4 5a2 2 0 0 1 2-2h12v15H6a2 2 0 0 0-2 2zM4 20a2 2 0 0 0 2 2h12';
 const PROJECT_WORDS = 'Part of this project. Delete its folder in the project to remove it.';
 
-/** The `skill-source` mods that are on, as `findSkills` reads them. */
+/** The `skills` mods with `paths` that are on, as `findSkills` reads them. */
 export function skillSourcesOf(mods: Mods): SkillSource[] {
-  return mods.mods.filter((m) => m.kind === 'skill-source' && m.enabled && isObj(m.manifest)).map((m) => {
+  return mods.mods.filter((m) => m.kind === 'skills' && m.enabled && isObj(m.manifest) && m.manifest.paths !== undefined).map((m) => {
     const man = m.manifest as { label?: unknown; read?: unknown; paths?: unknown };
     const paths = (Array.isArray(man.paths) ? man.paths : []).filter(isObj).map((p) => ({ path: String(p.path), ...(typeof p.dirEnv === 'string' ? { dirEnv: p.dirEnv } : {}) }));
     return { id: m.id, ...(typeof man.label === 'string' ? { label: man.label } : {}), read: man.read === true, paths, dir: m.dir };
@@ -509,10 +509,10 @@ function removeSkill(env: ModEnv, name: string, cwd?: string | null): Promise<Re
 
 // ---- MCP servers found on this machine (W24 2.6): `mcp:<id>` ids on Browse, copied into `<home>/mods/<id>` on Add
 
-/** What the `mcp-source` mods that are on list, with the words of where each came from. Only files under the home folder: a project's own file is a clone's to carry, so it is not read. */
+/** What the `mcp-server` finders (mods with `paths`) that are on list, with the words of where each came from. Only files under the home folder: a project's own file is a clone's to carry, so it is not read. */
 function foundServers(env: ModEnv): Array<Found & { from: string }> {
   const seen = new Set<string>();
-  return env.mods.mods.filter((m) => m.kind === 'mcp-source' && m.enabled && isObj(m.manifest)).flatMap((m) => {
+  return env.mods.mods.filter((m) => m.kind === 'mcp-server' && m.enabled && isObj(m.manifest) && m.manifest.paths !== undefined).flatMap((m) => {
     const man = m.manifest as { label?: unknown; paths?: unknown };
     const from = `From ${typeof man.label === 'string' ? man.label : m.id}`;
     return (Array.isArray(man.paths) ? man.paths : []).filter(isObj).filter((p) => String(p.path).startsWith('~/')).flatMap((p) => {

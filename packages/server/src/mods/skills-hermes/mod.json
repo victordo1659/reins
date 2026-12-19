@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "skills-hermes",
-  "kind": "skill-source",
+  "kind": "skills",
   "version": "1.0.0",
   "label": "Hermes",
   "description": "Skills from Hermes' folder, offered on Browse; Add copies one into Reins",

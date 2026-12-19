@@ -96,7 +96,7 @@ export function servedKinds(mods?: Pick<Mods, 'mods' | 'registry'>, vibePack = '
 
   // The working-line words: the pack `vibe.pack` names, else an enabled user pack, else the bundled one. A pack with a hidden character is left out and the next is tried.
   let vibe: ServedVibe | undefined;
-  const packs = (mods?.registry.ids('vibe') ?? []).flatMap((id) => mods!.registry.get<LoadedMod>('vibe', id) ?? []);
+  const packs = (mods?.registry.ids('skills') ?? []).flatMap((id) => mods!.registry.get<LoadedMod>('skills', id) ?? []).filter((m) => (m.manifest as { phrases?: unknown } | undefined)?.phrases !== undefined);
   const rank = (m: LoadedMod) => (m.id === vibePack ? 0 : m.source === 'user' ? 1 : 2);
   for (const m of packs.sort((a, b) => rank(a) - rank(b))) {
     const { phrases, everyMs } = (m.manifest ?? {}) as Omit<ServedVibe, 'id'>;

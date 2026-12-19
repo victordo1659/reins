@@ -82,14 +82,14 @@ describe('search: extract', () => {
   });
 });
 
-describe('the vibe kind', () => {
-  const vibe = (over: Record<string, unknown> = {}) => problems('vibe', { order: 1, phrases: { working: ['Thinking', 'Reading'], idle: ['Ready'] }, ...over });
+describe('the working words (a skills part)', () => {
+  const vibe = (over: Record<string, unknown> = {}) => problems('skills', { order: 1, phrases: { working: ['Thinking', 'Reading'], idle: ['Ready'] }, ...over });
   it('a good pack passes, with and without everyMs', () => {
     expect(vibe()).toBe('');
     expect(vibe({ everyMs: 4000 })).toBe('');
   });
   it('phrases must be an object of 1 to 30 one-line strings of at most 80 characters', () => {
-    expect(vibe({ phrases: undefined })).toContain('`phrases` must be an object');
+    expect(vibe({ phrases: undefined })).toContain('at least one');
     expect(vibe({ phrases: {} })).toContain('`phrases` must be an object');
     expect(vibe({ phrases: { working: [] } })).toContain('`phrases.working` must be a list of 1 to 30');
     expect(vibe({ phrases: { working: Array(31).fill('x') } })).toContain('1 to 30');

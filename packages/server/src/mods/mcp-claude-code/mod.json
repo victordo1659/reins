@@ -1,7 +1,7 @@
 {
   "reins": 1,
   "id": "mcp-claude-code",
-  "kind": "mcp-source",
+  "kind": "mcp-server",
   "version": "1.0.0",
   "label": "Claude Code",
   "description": "MCP servers from Claude Code's file, offered on Browse; Add copies one into Reins",

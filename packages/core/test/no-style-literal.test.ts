@@ -28,7 +28,7 @@ interface Lists {
   models: Array<{ dir: string; id: string }>;
 }
 const listsFrom = (all: Array<{ m: Manifest; dir: string }>): Lists => ({
-  styles: all.filter(({ m }) => m.kind === 'agent-style').map(({ m, dir }) => ({ dir, id: m.id, palette: m.style?.palette ?? [], shape: m.style?.cursor?.shape ?? '' })),
+  styles: all.filter(({ m }) => m.kind === 'skills' && m.style !== undefined).map(({ m, dir }) => ({ dir, id: m.id, palette: m.style?.palette ?? [], shape: m.style?.cursor?.shape ?? '' })),
   models: all.filter(({ m }) => m.kind === 'provider').flatMap(({ m, dir }) => (m.models ?? []).map((x) => ({ dir, id: x.id }))),
 });
 const LISTS = listsFrom(manifests());

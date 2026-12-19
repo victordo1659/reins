@@ -20,13 +20,15 @@ const start = async () => {
   return m;
 };
 const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, any>;
+/** The ids of the skills mods that hold a look. */
+const looks = (m: { registry: { ids(k: string): string[]; get<T>(k: string, id: string): T | undefined } }) => m.registry.ids('skills').filter((id) => (m.registry.get<{ manifest?: { style?: unknown } }>('skills', id)?.manifest)?.style !== undefined);
 const bundled = read(path.join(BUNDLED_MODS, 'agent-style-default', 'mod.json')).style as AgentStyleData;
-const mine = (extra: Record<string, unknown> = {}) => ({ reins: 1, id: 'my-look', kind: 'agent-style', version: '1.0.0', label: 'Mine', style: { name: 'bot-{n}', palette: ['#112233', '#445566'], cursor: { shape: 'M0 0L5 5Z', label: '{name}' } }, ...extra });
+const mine = (extra: Record<string, unknown> = {}) => ({ reins: 1, id: 'my-look', kind: 'skills', version: '1.0.0', label: 'Mine', style: { name: 'bot-{n}', palette: ['#112233', '#445566'], cursor: { shape: 'M0 0L5 5Z', label: '{name}' } }, ...extra });
 
-describe('the agent-style kind', () => {
+describe('the look part of a skills mod', () => {
   it('the bundled mod loads and gives the look', async () => {
     const mods = await start();
-    expect(mods.mods.filter((m) => m.kind === 'agent-style').map((m) => [m.id, m.kind, m.source, m.problems])).toEqual([['agent-style-default', 'agent-style', 'bundled', []]]);
+    expect(mods.mods.filter((m) => m.kind === 'skills' && (m.manifest as { style?: unknown }).style !== undefined).map((m) => [m.id, m.kind, m.source, m.problems])).toEqual([['agent-style-default', 'skills', 'bundled', []]]);
     const style = activeStyle(mods.registry)!;
     expect(style).toEqual(bundled);
     expect(lookOf(style, 'sonnet-5-5', 1, 1)).toEqual({ name: 'sonnet-5-5-1', colour: bundled.palette[0], cursor: { shape: bundled.cursor.shape, label: 'sonnet-5-5-1' } });
@@ -80,24 +82,24 @@ describe('the agent-style kind', () => {
     h.writeMod('agent-style-default', mine({ id: 'agent-style-default' }));
     const mods = await start();
     expect(mods.mods.find((m) => m.id === 'agent-style-default' && m.source === 'user')).toMatchObject({ replaces: 'bundled', problems: [] });
-    expect(mods.registry.ids('agent-style')).toEqual(['agent-style-default']);
+    expect(looks(mods)).toEqual(['agent-style-default']);
     expect(activeStyle(mods.registry)?.name).toBe('bot-{n}');
   });
 
-  it('a code agent-style mod and a manifest without style are refused with words', async () => {
+  it('a code skills mod and a manifest with no part are refused with words', async () => {
     h.writeMod('coded', mine({ id: 'coded', main: 'index.js' }), { 'index.js': 'export default function activate() {}\n' });
     h.writeMod('bare', mine({ id: 'bare', style: undefined }));
     const mods = await start();
     expect(mods.mods.find((m) => m.id === 'coded')?.problems.join('\n')).toContain('data only');
-    expect(mods.mods.find((m) => m.id === 'bare')?.problems.join('\n')).toContain('`style`');
-    expect(mods.registry.ids('agent-style')).toEqual(['agent-style-default']);
+    expect(mods.mods.find((m) => m.id === 'bare')?.problems.join('\n')).toContain('at least one');
+    expect(looks(mods)).toEqual(['agent-style-default']);
   });
 
   it('a disposed load takes the entry out', async () => {
     const mods = await start();
-    expect(mods.registry.ids('agent-style')).toEqual(['agent-style-default']);
+    expect(looks(mods)).toEqual(['agent-style-default']);
     mods.dispose();
-    expect(mods.registry.ids('agent-style')).toEqual([]);
+    expect(looks(mods)).toEqual([]);
   });
 
   it('styleProblems names each fault on its own line', () => {

@@ -2,20 +2,14 @@ import { hasHiddenChars } from '@reins/core';
 import { registerKind } from './registry.js';
 import { record, isObj, cap, MAX_PROBLEMS, HEADER_TOKEN, plain, LOOKS_LIKE_KEY, ENV_NAME, oneLine, triggersProblem, dataOnly, sourcePaths, MAX_COMMAND, MAX_LISTED, secondsProblem } from './shared.js';
 
-// Where MCP servers are found: the files of other tools that list them, offered on Browse. Same path rules as skill folders.
-registerKind({
-  id: 'mcp-source', group: 'tools',
-  label: 'MCP server files', glyph: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6',
-  activate: record,
-  validate: (raw, { id }) => sourcePaths(raw, id, dataOnly(raw, id, 'an MCP source'), 'file', '.mcp.json', '~/.claude.json'),
-});
-
+// An MCP server. With `paths` it is a finder instead: the files of other tools that list servers, offered on Browse (same path rules as skill folders). A finder is data and runs nothing.
 registerKind({
   id: 'mcp-server', group: 'tools',
   label: 'MCP servers', glyph: 'M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01',
-  runs: true,
+  runs: (m) => m.paths === undefined,
   activate: record,
   trustLines(m) {
+    if (m.paths !== undefined) return [];
     const names = (v: unknown) => (isObj(v) ? Object.keys(v) : []);
     const keys = Array.isArray(m.keys) ? m.keys.flatMap((k) => (isObj(k) && typeof k.env === 'string' ? [k.env] : [])) : [];
     return [
@@ -26,6 +20,7 @@ registerKind({
     ];
   },
   validate(raw, { id }) {
+    if (raw.paths !== undefined) return sourcePaths(raw, id, dataOnly(raw, id, 'an MCP source'), 'file', '.mcp.json', '~/.claude.json');
     const out = dataOnly(raw, id, 'an MCP server');
     const bad = (msg: string) => { if (out.length < MAX_PROBLEMS) out.push(`\`${id}\`: ${msg}`); };
     if (raw.command !== undefined && raw.url !== undefined) bad('give one of `command` and `url`, not both.');
