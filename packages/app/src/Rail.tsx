@@ -1,5 +1,6 @@
 import { useState, type MouseEvent, type ReactNode } from 'react';
 import { chatItems, useRowMenu } from './ContextMenu.js';
+import type { Recent } from './FrontDoor.js';
 import { Icon } from './icons.js';
 import { groupedIds, type ParallelView } from './parallel.js';
 import { railGroups, title, type Sess, type State } from './state.js';
@@ -37,10 +38,10 @@ function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, on
   );
 }
 
-export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRename, renaming = null, onRenaming = () => {}, pathBox, parallel = [] }: {
+export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRename, renaming = null, onRenaming = () => {}, pathBox, parallel = [], recent = [] }: {
   state: State; selected: string | null; onSelect: (id: string) => void; onNew: () => void; onPlus: (cwd: string) => void; onSearch?: () => void;
   onRename: (id: string, title: string) => void; renaming?: string | null; onRenaming?: (id: string | null) => void; pathBox: ReactNode;
-  parallel?: ParallelView[];
+  parallel?: ParallelView[]; recent?: Recent[];
 }) {
   const { waiting, groups, archived } = railGroups(state, groupedIds(parallel));
   const menu = useRowMenu();
@@ -54,7 +55,7 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
   return (
     <nav className="rail" aria-label="Chats">
       {menu.node}
-      <div className="sidehead"><b>Chats</b><span className="grow" /><button className="ibtn" aria-label="New chat" title="New chat (Ctrl+O)" onClick={onNew}><Icon name="plus" /></button></div>
+      <div className="sidehead"><b>Chats</b><span className="grow" /><button className="ibtn" aria-label="New chat" title="New chat (Ctrl+O)" onClick={onNew}><Icon name="plus" /></button><button className="ibtn" aria-label="Recent folders" aria-haspopup="menu" title="Recent folders" onClick={(e) => menu.open(e, [...recent.map((r) => ({ label: r.name, hint: r.words, go: () => onPlus(r.cwd) })), ...(recent.length ? ['-' as const] : []), { label: 'Choose another folder', hint: 'Ctrl+O', go: onNew }])}><Icon name="down" /></button></div>
       {onSearch && <button className="search" onClick={onSearch}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>}
       {pathBox}
       {waiting.length === 0 && groups.length === 0 && archived.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}

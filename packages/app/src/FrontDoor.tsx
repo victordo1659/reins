@@ -30,6 +30,21 @@ export function recentFolders(sessions: Array<{ cwd: string; lastTs: number }>, 
   return [...by].sort((a, b) => b[1].last - a[1].last).slice(0, 5).map(([cwd, v]) => ({ cwd, name: folderName(cwd), chats: v.chats, words: `${v.chats} chat${v.chats === 1 ? '' : 's'} . ${ageWords(v.last, at)}` }));
 }
 
+/** The chat to select for a folder: its newest chat that is not archived, else the newest archived one. `liveOnly`: only chats that are not archived or closed. */
+export function newestChatIn<T extends { id: string; cwd: string; lastTs: number; archived?: boolean; status?: string }>(sessions: T[], cwd: string, liveOnly = false): T | undefined {
+  const mine = sessions.filter((s) => s.cwd === cwd).sort((a, b) => b.lastTs - a.lastTs);
+  return liveOnly ? mine.find((s) => !s.archived && s.status !== 'closed') : mine.find((s) => !s.archived) ?? mine[0];
+}
+
+/** The side with no chat open (Playbooks, Memory): the recent folders to pick from, or a way to open one. */
+export function PickFolder({ recent, lead, onPick, onOpen }: { recent: Recent[]; lead: string; onPick(cwd: string): void; onOpen(): void }) {
+  return recent.length === 0 ? (
+    <><p className="hint">No folders yet.</p><button className="primary" onClick={onOpen}>Open a project folder</button></>
+  ) : (
+    <><p className="hint">{lead}</p><ul>{recent.map((r) => <li key={r.cwd}><button className="fd-recent" onClick={() => onPick(r.cwd)}><b>{r.name}</b><span>{r.words}</span></button></li>)}</ul></>
+  );
+}
+
 /** "No AI ready": the default is the one the server names, and it is ready or not as the server says; its words, and another provider the server calls ready. */
 export function aiLine(defaultProvider: string, providers: ProviderLabel[]): AiLine | undefined {
   const def = providers.find((p) => p.id === defaultProvider);
