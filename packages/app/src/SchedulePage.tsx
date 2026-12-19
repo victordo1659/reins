@@ -9,7 +9,9 @@ import type { Provider } from './Chat.js';
 import { modelGroups } from './usage.js';
 import './schedule-page.css';
 
-export type CronJob = Job & { last?: Run };
+/** `gone`: the server says the run's chat was deleted. */
+export type CronRun = Run & { gone?: boolean };
+export type CronJob = Job & { runs: CronRun[]; last?: CronRun };
 export type CronList = { jobs: CronJob[]; tray: boolean; autoApprove: boolean };
 type Delivery = { id: string; label: string };
 
@@ -22,9 +24,21 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export const modeLine = (tray: boolean, desktop: boolean): string =>
   !desktop ? 'Jobs run while this Reins server runs.' : tray ? 'Reins keeps running in the tray, so jobs run when the window is closed.' : 'Jobs run only while Reins is open.';
 
-/** The one line about approval: runs follow the global switch. */
+/** The one line about approval: a job follows the global switch unless it has its own rule, and that holds in its chat only. */
 export const autoLine = (on: boolean): string =>
-  on ? 'Runs follow Auto-approve: now on.' : 'Runs follow Auto-approve: now off: a run waits for you at its first question.';
+  `Jobs that follow Auto-approve: now ${on ? 'on.' : 'off, so a run waits for you at its first question.'} A job can ask or approve all instead, in its chat only.`;
+
+/** The row's label for a job with its own rule; nothing for one that follows the setting. */
+export const approvalWords = (j: { autoApprove?: boolean }): string | undefined => (j.autoApprove === undefined ? undefined : j.autoApprove ? 'approves all' : 'asks');
+
+const APPROVALS = [{ value: 'follow', label: 'Follow Auto-approve' }, { value: 'ask', label: 'Ask me' }, { value: 'all', label: 'Approve all' }];
+const approveOf = (j?: { autoApprove?: boolean }) => (j?.autoApprove === undefined ? 'follow' : j.autoApprove ? 'all' : 'ask');
+
+const took = (r: Run): string => {
+  if (r.endedAt === undefined) return '';
+  const s = Math.max(0, Math.round((r.endedAt - r.at) / 1000));
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+};
 
 const DAYS: Record<string, string> = { '*': '', '1-5': ' on weekdays', '0,6': ' on weekends', '6,0': ' on weekends', '0': ' on Sundays', '7': ' on Sundays', '1': ' on Mondays', '2': ' on Tuesdays', '3': ' on Wednesdays', '4': ' on Thursdays', '5': ' on Fridays', '6': ' on Saturdays' };
 
@@ -52,7 +66,7 @@ export function lastWords(j: CronJob): string {
 export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);
 export const remove = (id: string) => del(`/api/cron/${encodeURIComponent(id)}`);
 
-export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; deliver?: string[] };
+export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; autoApprove?: boolean | null; deliver?: string[] };
 /** Saves a new job; the words of a refusal come back (the server's, as they are), nothing when it saved. */
 export async function createJob(body: FormBody): Promise<string | undefined> {
   try { await post('/api/cron', body); return undefined; } catch (e) { return say(e); }
@@ -63,18 +77,45 @@ export async function updateJob(id: string, body: FormBody): Promise<string | un
 }
 
 
-function JobRow({ j, onOpen, onAct, onEdit, onRemove, onMenu }: { j: CronJob; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {
+/** The past runs, newest first. A run that goes can be watched; a finished one opens; a deleted chat says so. */
+export function RunsFold({ runs, onOpen }: { runs: CronRun[]; onOpen: (id: string) => void }) {
+  if (runs.length === 0) return null;
+  return (
+    <details className="schp-runs">
+      <summary>Runs ({runs.length})</summary>
+      <ul>
+        {[...runs].reverse().map((r) => (
+          <li key={r.at}>
+            <span className="schp-when">{when(r.at)}</span>
+            <span className={`schp-last ${r.status}`}>{r.status}</span>
+            {r.costUsd !== undefined && <span>${r.costUsd.toFixed(2)}</span>}
+            {took(r) && <span>{took(r)}</span>}
+            {r.why && <span className="schp-why">{r.why}</span>}
+            {r.sessionId && (r.gone ? <span className="hint">chat deleted</span>
+              : <button type="button" className="link" onClick={() => onOpen(r.sessionId!)}>{r.status === 'running' ? 'Watch' : 'Open the chat'}</button>)}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function JobRow({ j, started, onOpen, onAct, onEdit, onRemove, onMenu }: { j: CronJob; started?: string; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {
   const state = j.ended ? 'ended' : j.paused ? 'paused' : undefined;
+  const rule = approvalWords(j);
   return (
     <li className="schp-job" onContextMenu={onMenu}>
       <div className="schp-main">
         <b>{j.name}</b>
         <span className="schp-when">{scheduleWords(j.schedule)}</span>
         <span className="schp-next">{state ?? `next ${when(j.nextAt)}`}</span>
+        {rule && <span className="schp-next">{rule}</span>}
         <span className={`schp-last ${j.last?.status ?? ''}`}>{lastWords(j)}</span>
-        {j.last?.sessionId && <button type="button" className="link" onClick={() => onOpen(j.last!.sessionId!)}>Open the chat</button>}
+        {j.last?.sessionId && !j.last.gone && <button type="button" className="link" onClick={() => onOpen(j.last!.sessionId!)}>Open the chat</button>}
       </div>
       {j.last?.why && <p className="schp-why">{j.last.why}</p>}
+      {started && <p className="schp-why" role="status">Started. <button type="button" className="link" onClick={() => onOpen(started)}>Open the chat</button></p>}
+      <RunsFold runs={j.runs} onOpen={onOpen} />
       <div className="schp-btns">
         <button type="button" onClick={() => onAct('run')}>Run now</button>
         {!j.ended && <button type="button" onClick={() => onAct(j.paused ? 'resume' : 'pause')}>{j.paused ? 'Resume' : 'Pause'}</button>}
@@ -86,9 +127,10 @@ function JobRow({ j, onOpen, onAct, onEdit, onRemove, onMenu }: { j: CronJob; on
 }
 
 /** Model, reasoning and cap for a save. An edit sends null for a cleared field, so the server clears it; a new job leaves it out. */
-export function optionFields(editing: boolean, f: { provider: string; model: string; effort: string; cap: string }): Partial<FormBody> {
+export function optionFields(editing: boolean, f: { provider: string; model: string; effort: string; cap: string; approve?: string }): Partial<FormBody> {
   const clear = editing ? null : undefined;
   return {
+    autoApprove: f.approve === 'ask' ? false : f.approve === 'all' ? true : clear,
     ...(f.model ? { provider: f.provider, model: f.model } : { provider: clear, model: clear }),
     effort: f.effort || clear,
     capUsd: f.cap.trim() ? Number(f.cap) : clear,
@@ -109,6 +151,7 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
   const [model, setModel] = useState(job?.model ? `${job.provider ?? ''}:${job.model}` : '');
   const [effort, setEffort] = useState(job?.effort ?? '');
   const [cap, setCap] = useState(job?.capUsd !== undefined ? String(job.capUsd) : '');
+  const [approve, setApprove] = useState(approveOf(job));
   const [deliver, setDeliver] = useState<string[] | undefined>(job?.deliver);
   const cut = model.indexOf(':');
   const provider = cut > 0 ? model.slice(0, cut) : '';
@@ -118,7 +161,7 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
   const submit = () => onSave({
     name: name.trim(), schedule: schedule.trim(), cwd: cwd.trim(),
     ...(playbook ? { playbook } : { prompt }),
-    ...optionFields(!!job, { provider, model: model ? model.slice(cut + 1) : '', effort, cap }),
+    ...optionFields(!!job, { provider, model: model ? model.slice(cut + 1) : '', effort, cap, approve }),
     ...(deliver ? { deliver } : {}),
   });
   return (
@@ -135,6 +178,9 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
         <OptionPicker label="Model" options={models} value={model} blank="Chat default" onChange={(v) => { setModel(v); setEffort(''); }} />
         <OptionPicker label="Reasoning" options={efforts} value={effort} blank="Default" onChange={setEffort} />
       </div>
+      <div className="schp-field">Approvals
+        <Dropdown label="Approvals" value={approve} onChange={setApprove} options={APPROVALS} />
+        <span className="hint">Holds in this job's chat only.</span></div>
       <label>Most to spend per run, in dollars (optional)<input inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} /></label>
       {deliveries.length > 0 && (
         <fieldset><legend>Tell me when a run ends</legend>
@@ -156,6 +202,7 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
   const [workflows, setWorkflows] = useState<Array<{ path: string; name: string }>>([]);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [saved, setSaved] = useState(false);
   const [deliveryError, setDeliveryError] = useState('');
   const [editing, setEditing] = useState<CronJob | undefined>();
   const reload = () => get<CronList>('/api/cron').then(setList).catch((e) => setNote(say(e)));
@@ -169,12 +216,15 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
     return () => clearInterval(t);
   }, []);
   const run = (p: Promise<unknown>) => p.then(() => { setNote(''); return reload(); }).catch((e) => setNote(say(e)));
+  const [started, setStarted] = useState<Record<string, string>>({});
+  // Run now reads the new chat's id, so the row can say "Started." and open it.
+  const doAct = (id: string, what: 'run' | 'pause' | 'resume') => void run(act(id, what).then((r) => { if (what === 'run') { const sid = (r as { sessionId?: string } | undefined)?.sessionId; if (sid) setStarted((s) => ({ ...s, [id]: sid })); } }));
   const menu = useRowMenu();
   const edit = (j: CronJob) => { setError(''); setEditing(j); folder(j.cwd); };
   // Right-click, Shift+F10 or the menu key on a job. It does what the row's buttons do (so the two never differ); the Remove button stays for the mouse.
   const items = (j: CronJob): MenuItem[] => [
-    { label: 'Run now', go: () => void run(act(j.id, 'run')) },
-    ...(j.ended ? [] : [{ label: j.paused ? 'Resume' : 'Pause', go: () => void run(act(j.id, j.paused ? 'resume' : 'pause')) }]),
+    { label: 'Run now', go: () => doAct(j.id, 'run') },
+    ...(j.ended ? [] : [{ label: j.paused ? 'Resume' : 'Pause', go: () => doAct(j.id, j.paused ? 'resume' : 'pause') }]),
     { label: 'Edit', go: () => edit(j) },
     '-',
     { label: 'Delete…', danger: true, confirm: { words: `Delete the job "${j.name}"? Its past chats stay.`, yes: 'Delete', go: () => void run(remove(j.id)) } },
@@ -186,15 +236,16 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
       <p className="hint">{autoLine(list.autoApprove)}</p>
       {menu.node}
       {note && <p className="schp-error" role="alert">{note}</p>}
+      {saved && <p className="hint" role="status">Saved.</p>}
       {list.jobs.length === 0 ? <p className="hint">No scheduled jobs yet.</p> : (
         <ul className="schp-jobs">
-          {list.jobs.map((j) => <JobRow key={j.id} j={j} onOpen={onOpen} onAct={(w) => void run(act(j.id, w))} onEdit={() => edit(j)} onRemove={() => { if (confirm(`Remove ${j.name}? Its past chats stay.`)) void run(remove(j.id)); }} onMenu={(e) => menu.open(e, items(j))} />)}
+          {list.jobs.map((j) => <JobRow key={j.id} j={j} started={started[j.id]} onOpen={onOpen} onAct={(w) => doAct(j.id, w)} onEdit={() => edit(j)} onRemove={() => { if (confirm(`Remove ${j.name}? Its past chats stay.`)) void run(remove(j.id)); }} onMenu={(e) => menu.open(e, items(j))} />)}
         </ul>
       )}
       <h3>{editing ? `Edit ${editing.name}` : 'New job'}</h3>
       <ScheduleForm key={editing?.id ?? 'new'} job={editing} folders={folders} providers={providers} deliveries={deliveries} workflows={workflows} error={error} deliveryError={deliveryError} onFolder={folder}
         onCancel={editing ? () => { setError(''); setEditing(undefined); } : undefined}
-        onSave={(b) => { setError(''); void (editing ? updateJob(editing.id, b) : createJob(b)).then((words) => { if (words) setError(words); else { setEditing(undefined); void reload(); } }); }} />
+        onSave={(b) => { setError(''); setSaved(false); void (editing ? updateJob(editing.id, b) : createJob(b)).then((words) => { if (words) setError(words); else { setEditing(undefined); setSaved(true); void reload(); } }); }} />
     </main>
   );
 }

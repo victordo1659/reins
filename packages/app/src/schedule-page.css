@@ -28,3 +28,8 @@
 .schp-form > button { align-self: flex-start; }
 .schp-pick { display: flex; gap: var(--s2); }
 .schp-error { color: var(--bad); margin: 0; }
+.schp-runs { margin-top: var(--s2); color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.schp-runs summary { cursor: pointer; }
+.schp-runs ul { list-style: none; margin: var(--s1) 0 0; padding: 0; display: grid; gap: var(--s1); }
+.schp-runs li { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: baseline; }
+.schp-runs .schp-why { margin: 0; }
