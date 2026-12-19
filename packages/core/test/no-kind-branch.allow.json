@@ -977,12 +977,19 @@
       ],
       "packages/server/src/learn-words.ts": [
         "export function learnedList(rows: ListRow[], now: number): string {"
+      ],
+      "packages/server/src/running.ts": [
+        "export function rollUp(i: RunningInput, now: number) {"
       ]
     }
   },
   "phase": {
     "reason": "RunPhase and the ended-phase of the app's run state (live / ended). Not the phase block.",
     "files": {
+      "packages/server/src/running.ts": [
+        "parallel: Array\u003c{ id: string; title: string; phase?: string; tasks: Array\u003c{ name: string; sessionId: string }\u003e }\u003e;",
+        "parallel: i.parallel.map((r) =\u003e ({ id: r.id, title: r.title, ...(r.phase ? { phase: r.phase } : {}), tasks: r.tasks.map((t) =\u003e ({ name: t.name, sessionId: t.sessionId })) })),"
+      ],
       "packages/app/src/api.ts": [
         "export const mergeRun = (id: string) => post<{ phase: 'merging' }>(`/api/parallel/${id}/merge`, {});"
       ],
@@ -1049,6 +1056,9 @@
   "playbook": {
     "reason": "M8: the field of a parallel run task that holds the path of its playbook file (a data field of the run row and the tasks file), not a lookup of the playbook block kind. W26: the loader's item kind for saved playbooks and templates, not the playbook block. W31: the playbook action of the reins_skill tool, not the playbook block",
     "files": {
+      "packages/server/src/running.ts": [
+        "return { id: c.id, title: c.title, cwd: c.cwd, status: c.status, ...(since !== undefined ? { since } : {}), cost: spentOf(rows), playbook: open !== undefined };"
+      ],
       "packages/app/src/agents.ts": [
         "name: string; project: string; branch?: string; playbook?: string; state: AgentState;",
         "function rowOf(s: Sess, f: { role: 'session' | 'task'; name: string; runGroup?: string; branch?: string; playbook?: string }, branches: Record<string, string>): AgentRow[] {",
@@ -1200,6 +1210,9 @@
   "run": {
     "reason": "the word run: the feed piece type 'run', a `run:` thunk or tool field, the run command. Not the run block. Also a variable holding a parallel run record.",
     "files": {
+      "packages/server/src/running.ts": [
+        "...(run ? { task: { run: run.id, name: run.tasks.find((t) =\u003e t.sessionId === c.id)!.name } } : {}),"
+      ],
       "packages/app/src/Chat.tsx": [
         "const strand = f.pieces.find((p) => p.type === 'run' && p.newest);",
         "const k = step === undefined || strand?.type !== 'run' ? undefined : strand.items.flatMap((i) => ('knot' in i ? [i.knot] : [])).filter((x) => x.step === step).at(-1);"

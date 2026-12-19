@@ -53,7 +53,7 @@ import { createSampler, realCpus } from './job-machine.js';
 import { listRunning } from './job-apps.js';
 import type { MachineSample } from './job-limits.js';
 import { ENDED, recover } from './recover.js';
-import { loadWorkflow } from './run-cli.js';
+import { rollUp } from './running.js';import { loadWorkflow } from './run-cli.js';
 import { kindVersions } from './drive.js';
 import { projectRules } from './mods/job-rules/project.js';
 import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
@@ -1733,7 +1733,36 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok(hide({ items, waking: sid !== undefined && ((pendingWakes.get(sid)?.length ?? 0) > 0 || (!!s && s.status() !== 'idle' && s.status() !== 'closed')) }));
     }
     if (req.method === 'GET' && p === '/api/background/count') return ok(hide({ bg: background.count(), holds: holds.list().map((h) => ({ name: h.name, sessionId: h.sessionId, words: h.words })) }));
-    const bgStop = req.method === 'POST' ? /^\/api\/background\/(b\d+)\/stop$/.exec(p) : null;
+    // W44: the Running page's one body, and the tail of one background item's own log (the path comes from the item, never the request).
+    if (req.method === 'GET' && p === '/api/running') {
+      const ended = [...background.list().filter((i) => i.endedAt !== undefined), ...background.past()].sort((a, b) => a.endedAt! - b.endedAt!).slice(-50);
+      const cron = scheduler?.api ? ((await (scheduler.api as (r: { method: string; sub: string; body: Record<string, unknown> }) => Promise<Reply> | Reply)({ method: 'GET', sub: '', body: {} })).body as { jobs?: Array<{ id: string; name: string; runs: Array<{ at: number; status: string; sessionId?: string }> }> }).jobs ?? [] : [];
+      const live = [...sessions.values()].filter((s) => s.status() === 'running' || s.status() === 'waiting');
+      return ok(hide(rollUp({
+        chats: live.map((s) => { const v = view(s); return { id: v.id, title: v.title ?? '', cwd: v.cwd, status: v.status, rows: o.store.readLog(v.id) }; }),
+        parallel: o.store.listParallel().filter((r) => r.phase === undefined || ['setup', 'running', 'merging', 'gating'].includes(r.phase)),
+        queue: queue.state(),
+        background: [...background.list().filter((i) => i.endedAt === undefined), ...ended],
+        holds: holds.list().map((h) => ({ name: h.name, sessionId: h.sessionId, title: h.title, words: h.words, since: h.since })),
+        scheduled: cron.map((j) => ({ id: j.id, name: j.name, runs: j.runs })),
+      }, Date.now())));
+    }
+    const bgLog = req.method === 'GET' ? /^\/api\/background\/(b\d+)\/log$/.exec(p) : null;
+    if (bgLog) {
+      const item = background.list().find((i) => i.id === bgLog[1]) ?? background.past().filter((i) => i.id === bgLog[1]).at(-1); // ponytail: an id reused across restarts shows the newest one's log
+      if (!item) return fail(404, 'No such background job.');
+      try {
+        const fd = fs.openSync(item.log, 'r');
+        try {
+          const size = fs.fstatSync(fd).size;
+          const n = Math.min(size, 64 * 1024);
+          const buf = Buffer.alloc(n);
+          fs.readSync(fd, buf, 0, n, size - n);
+          return ok(hide({ text: buf.toString('utf8'), ...(size > n ? { cut: true } : {}) }));
+        } finally { fs.closeSync(fd); }
+      } catch { return fail(404, 'The log is gone.'); }
+    }
+    const bgStop = req.method === 'POST' ?/^\/api\/background\/(b\d+)\/stop$/.exec(p) : null;
     if (bgStop) return background.stop(bgStop[1]!, 'person') ? ok() : fail(404, 'No such background job running.');
     const holdStop = req.method === 'POST' ? /^\/api\/holds\/([a-z]+)\/stop$/.exec(p) : null;
     if (holdStop) return holds.stop(holdStop[1]!) ? ok() : fail(404, 'Nothing holds that now.');
@@ -2396,7 +2425,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     locked = true;
   }
   try {
-    background.seed(recover(o.store));
+    const past: BgItem[] = [];
+    background.seed(recover(o.store, past));
+    background.restore(past);
     for (const row of o.store.listSessions()) sessions.set(row.id, openSession(deps, row));
     dropGone();
     for (const r of o.store.listParallel()) if (r.job?.runBranch) wave.kick(r.id); // a task that ended before the kill has no other trigger
