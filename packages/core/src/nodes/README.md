@@ -2,8 +2,8 @@
 
 A block is a kind of step in a playbook, like `run` or `gate`. **A block is a mod.** The default pack is the only source of kinds: core registers none. The 12 blocks you see in the palette (`phase`, `say`, `run`, `gate`, `repeat`, `if`, `verify`, `model`, `subagent`, `end`, `fork`, `playbook`) are mod folders in `packages/server/src/mods/<id>/`, each with a `mod.json` that says `"pack": "default"`, and the loader registers them when the server starts. A block of yours is the same thing, in `<home>/mods/<id>/`.
 
-- Walkthrough with a block you can run: `packages/server/src/mods/PACK.md`, "Write a block".
-- The manifest, `provides`, `api`, trust and what is contained: `packages/server/src/mods/README.md`, "Block, condition and card mods".
+- Walkthrough with a block you can run: `packages/server/src/mods/PACK.md`, "Write a step".
+- The manifest, `provides`, `api`, trust and what is contained: `packages/server/src/mods/README.md`, "Step and test mods".
 - This file: the `NodeType` a block hands to `api.registerBlock`, what an op can do with the run, and the `KindView` data in a block's `mod.json`.
 
 ## What still lives in core
@@ -215,7 +215,7 @@ Several blocks share these, so no block owns them.
 
 ## Checklist
 
-- A new block: a folder `<home>/mods/<id>/` with a `mod.json` (`kind: "block"`, `provides`, `order`, `view`) and an `index.js` that calls `api.registerBlock(node)`. No core file, no server file, no app file. List everything the code registers in `provides`. Walkthrough: `packages/server/src/mods/PACK.md`.
-- A block with no code: `mod.json` alone, with a `turn` template (a data block). See the mod guide.
-- A block for the default pack itself (a change to Reins, not a user mod): the same folder in `packages/server/src/mods/<id>/`, with `"pack": "default"`, an `index.ts` and its `declare module '@reins/core'` lines. The guard test, the palette and the served list read the manifest, so nothing else needs the name. The tests that list the pack's kinds by name (for example `packages/core/test/kind-order.test.ts`) need the new one.
+- A new step: a folder `<home>/mods/<id>/` with a `mod.json` (`kind: "step"`, `provides.steps`, `order`, `view`) and an `index.js` that calls `api.registerBlock(node)`. No core file, no server file, no app file. List everything the code registers in `provides`. Walkthrough: `packages/server/src/mods/PACK.md`.
+- A step with no code: `mod.json` alone, with a `turn` template (a data step). See the mod guide.
+- A step for the default pack itself (a change to Reins, not a user mod): the same folder in `packages/server/src/mods/<id>/`, with `"pack": "default"`, an `index.ts` and its `declare module '@reins/core'` lines. The guard test, the palette and the served list read the manifest, so nothing else needs the name. The tests that list the pack's kinds by name (for example `packages/core/test/kind-order.test.ts`) need the new one.
 - Tests for a core-only toy kind: copy `packages/core/test/fixtures/beep.ts` and `register` it in the test.

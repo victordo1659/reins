@@ -1,17 +1,17 @@
-# The default pack, and how to write a block, a condition, a card, a playbook
+# The default pack, and how to write a step, a test, a card, a playbook
 
-This guide is for people who want to remove a built-in block, change one, or write their own. The general rules of mods (the manifest, `provides`, trust, what is contained) are in `README.md` next to this file, under "Block, condition and card mods". Read that first; this guide does not repeat it.
+This guide is for people who want to remove a built-in step, change one, or write their own. The general rules of mods (the manifest, `provides`, trust, what is contained) are in `README.md` next to this file, under "Step and test mods". A step mod has `"kind": "step"` and brings steps (`provides.steps`) or cards (`provides.cards`). A test mod has `"kind": "test"`. Read that first; this guide does not repeat it.
 
 Every example below was run: `packages/server/test/m3-fix-c-guide-examples.test.ts` installs each one through the import path, and a last test in that file checks that the text in this guide is the text that ran.
 
 ## The default pack
 
-Reins core registers no block, no condition and no card. Everything you see in the palette comes from mods that ship with Reins. 29 of them say `"pack": "default"` in their `mod.json`; together they are the **default pack**:
+Reins core registers no step, no test and no card. Everything you see in the palette comes from mods that ship with Reins. 29 of them say `"pack": "default"` in their `mod.json`; together they are the **default pack**:
 
-- 13 blocks: `phase`, `say`, `run`, `gate`, `repeat`, `if`, `verify`, `model`, `subagent`, `end`, `fork`, `playbook`, `job-rules`.
-- 11 conditions, one folder each: `cond-approve`, `cond-attempts`, `cond-cmd`, `cond-diff`, `cond-done`, `cond-drift`, `cond-llm`, `cond-review`, `cond-same`, `cond-tests`, `cond-touches`.
-- 3 cards, one folder each: `card-guard`, `card-now`, `card-stop`.
-- 1 data mod with no code, `vibe-default`: the words on the working line.
+- 13 steps (step mods): `phase`, `say`, `run`, `gate`, `repeat`, `if`, `verify`, `model`, `subagent`, `end`, `fork`, `playbook`, `job-rules`.
+- 11 tests (test mods), one folder each: `cond-approve`, `cond-attempts`, `cond-cmd`, `cond-diff`, `cond-done`, `cond-drift`, `cond-llm`, `cond-review`, `cond-same`, `cond-tests`, `cond-touches`.
+- 3 cards (step mods that bring cards), one folder each: `card-guard`, `card-now`, `card-stop`.
+- 1 data mod with no code, `vibe-default` (a skills mod): the words on the working line.
 - 2 more data mods with no code: `goal-default` (the words the goal judge is told and the message that sends the turn on) and `roles-default` (the names of the kinds of work a model role can have; it holds no model).
 
 They live in `packages/server/src/mods/<id>/` and ship in the `reins-ai` package as `mods/<id>/`. They are ordinary mods: a `mod.json`, and an `index.js` that calls `activate(api)`. The only difference is two words that a built-in `mod.json` may say and yours may not (Reins refuses a user mod that says either):
@@ -58,9 +58,9 @@ Change the copy's `mod.json` or `index.js` by hand, then restart. Keep the `vers
 
 A copy remembers the version it was made from. When a later Reins ships a built-in whose `version` is higher than your copy's `version` (dotted numbers, compared left to right), the row says `the built-in is newer (1.1.0)`. Reins does not merge anything. If you want the new built-in, remove your copy and Customize again; if you want to keep yours, ignore the line.
 
-## Write a block
+## Write a step
 
-A block is a kind of step. The model is the smallest block of the pack, `say` (`packages/server/src/mods/say/`): a `mod.json` and an `index.js` of about ten lines. Here is a block of your own, `ping`, which is a `say` whose prompt always starts with `Ping:`.
+A step mod adds a kind of step to the palette. The model is the smallest step of the pack, `say` (`packages/server/src/mods/say/`): a `mod.json` and an `index.js` of about ten lines. Here is a step of your own, `ping`, which is a `say` whose prompt always starts with `Ping:`.
 
 `<home>/mods/ping/mod.json`:
 
@@ -68,13 +68,13 @@ A block is a kind of step. The model is the smallest block of the pack, `say` (`
 {
   "reins": 1,
   "id": "ping",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Ping",
   "description": "A turn whose prompt starts with Ping:",
   "main": "index.js",
   "order": 200,
-  "provides": { "kinds": ["ping"], "attrs": ["mode"] },
+  "provides": { "steps": ["ping"], "attrs": ["mode"] },
   "view": {
     "kind": "ping",
     "order": 200,
@@ -131,9 +131,9 @@ Notes:
 - A block whose ops start tracks (as `fork` does, with `vm.tracks.start`) should say `"tracks": true` in its `mod.json`. The trust prompt then carries the line "This mod may run several sessions at once and spend money on them." (Reins also adds the line when it finds `tracks.start` in the code text.) A block that reads files from a folder of this computer, as `playbook` reads `blocks/`, says `reads` (see `README.md`), so the Share file can tell the importer that those files are not in it.
 - Do not copy the `"pack"` or `"required"` words into your `mod.json`. Reins refuses the mod.
 
-## Write a condition
+## Write a test
 
-A condition is a test that `gate`, `if`, `repeat` and `whenever` can make, such as `` `npm run lint` passes `` or `touches src/core/**`. The model is `cond-cmd` (`packages/server/src/mods/cond-cmd/`); `cond-touches` is the model for one that needs a glob. Here is `exists`: true when a file exists in the project folder.
+A test mod (`"kind": "test"`, with `provides.conditions`) adds a test that `gate`, `if`, `repeat` and `whenever` can make, such as `` `npm run lint` passes `` or `touches src/core/**`. The model is `cond-cmd` (`packages/server/src/mods/cond-cmd/`); `cond-touches` is the model for one that needs a glob. Here is `exists`: true when a file exists in the project folder.
 
 `<home>/mods/cond-exists/mod.json`:
 
@@ -141,7 +141,7 @@ A condition is a test that `gate`, `if`, `repeat` and `whenever` can make, such 
 {
   "reins": 1,
   "id": "cond-exists",
-  "kind": "condition",
+  "kind": "test",
   "version": "1.0.0",
   "label": "Condition: file exists",
   "description": "True when a file exists in the project folder",
@@ -204,7 +204,7 @@ The parts:
 
 ## Write a card
 
-A card is a line in a block that says something to the agent or to Reins, such as `guard: migrations/**`. The pack has three: `guard` (a path the agent may not touch), `now` and `stop` (delivered by a `whenever` block). The model for a card that does something small is `card-now` (`packages/server/src/mods/card-now/`, six lines of code); `card-guard` is the model for one with a policy and a check. Here is `noshell`: a step with this card may not run shell commands.
+A card is a line in a step that says something to the agent or to Reins, such as `guard: migrations/**`. The pack has three: `guard` (a path the agent may not touch), `now` and `stop` (delivered by a `whenever` block). The model for a card that does something small is `card-now` (`packages/server/src/mods/card-now/`, six lines of code); `card-guard` is the model for one with a policy and a check. Here is `noshell`: a step with this card may not run shell commands.
 
 `<home>/mods/card-noshell/mod.json`:
 
@@ -212,7 +212,7 @@ A card is a line in a block that says something to the agent or to Reins, such a
 {
   "reins": 1,
   "id": "card-noshell",
-  "kind": "card",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Card: no shell",
   "description": "A step with this card may not run shell commands",

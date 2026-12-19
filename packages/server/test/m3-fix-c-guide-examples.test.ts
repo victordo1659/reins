@@ -19,13 +19,13 @@ import { tempHome } from './mods-harness.js';
 export const PING_MOD = `{
   "reins": 1,
   "id": "ping",
-  "kind": "block",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Ping",
   "description": "A turn whose prompt starts with Ping:",
   "main": "index.js",
   "order": 200,
-  "provides": { "kinds": ["ping"], "attrs": ["mode"] },
+  "provides": { "steps": ["ping"], "attrs": ["mode"] },
   "view": {
     "kind": "ping",
     "order": 200,
@@ -57,7 +57,7 @@ export const PING_USE = `## ping
 export const EXISTS_MOD = `{
   "reins": 1,
   "id": "cond-exists",
-  "kind": "condition",
+  "kind": "test",
   "version": "1.0.0",
   "label": "Condition: file exists",
   "description": "True when a file exists in the project folder",
@@ -97,7 +97,7 @@ export const EXISTS_USE = `## if exists ready.txt
 export const NOSHELL_MOD = `{
   "reins": 1,
   "id": "card-noshell",
-  "kind": "card",
+  "kind": "step",
   "version": "1.0.0",
   "label": "Card: no shell",
   "description": "A step with this card may not run shell commands",

@@ -13,13 +13,11 @@ import type { Mods } from '../src/mods/types.js';
 import { PROBE } from './http-helpers.js';
 
 const TABLE: Record<string, string> = {
-  provider: 'models', protocol: 'models',
-  tool: 'tools', 'mcp-source': 'tools', search: 'tools', media: 'tools', channel: 'tools', delivery: 'tools', command: 'tools', 'mcp-server': 'tools', hook: 'tools',
-  'skill-source': 'skills', guidance: 'skills', 'agent-style': 'skills', vibe: 'skills', skill: 'skills',
-  template: 'playbooks', block: 'playbooks', condition: 'playbooks', check: 'playbooks', card: 'playbooks', goal: 'playbooks',
+  provider: 'models',
+  tool: 'tools', search: 'tools', media: 'tools', channel: 'tools', delivery: 'tools', command: 'tools', 'mcp-server': 'tools', hook: 'tools',
+  skills: 'skills', skill: 'skills',
+  template: 'playbooks', test: 'playbooks', step: 'playbooks', goal: 'playbooks',
   memory: 'reins', scheduler: 'reins', roles: 'reins', runner: 'reins',
-  // The final ids (W43). The old ids above go in W1 and W2; T7 drops them and makes the match exact.
-  test: 'playbooks', step: 'playbooks', skills: 'skills',
 };
 const rm = (d: string) => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ } };
 const cleanup: Array<() => Promise<void>> = [];
@@ -60,7 +58,7 @@ describe('the kind groups', () => {
 
   it('each kind is in the group the table gives it', async () => {
     const got = Object.fromEntries((await kinds()).map((k) => [k.id, k.group]));
-    expect(Object.keys(got).length).toBeGreaterThan(15);
-    for (const k of Object.keys(got)) expect(got[k], k).toBe(TABLE[k]);
+    expect(Object.keys(got).length).toBe(19);
+    expect(got).toEqual(TABLE);
   });
 });
