@@ -75,7 +75,7 @@ describe('runsOf', () => {
 
 describe('provider: nativeImage', () => {
   const registry = new Registry();
-  registry.register('protocol', 'anthropic-messages', {});
+  registry.register('provider', 'anthropic-messages', {});
   const provider = (over: Record<string, unknown> = {}) =>
     kindOf('provider')!.validate({ kind: 'provider', protocol: 'anthropic-messages', baseUrl: 'https://api.test', defaultModel: 'a', models: [{ id: 'a' }, { id: 'b' }], ...over }, { id: 'x', registry, source: 'bundled' }).join(' ');
   it('is checked like nativeSearch', () => {

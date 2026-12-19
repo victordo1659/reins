@@ -9,6 +9,7 @@ import { hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, type EngineProb
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
+import { isWire } from './mod-kinds/provider.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
 import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
@@ -485,7 +486,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
   function modStatus(m: LoadedMod): { text: string; tone: string; tools?: string[] } | undefined {
     if (m.kind === 'hook') { const h = isObject(m.manifest) ? m.manifest.hooks : undefined; return Array.isArray(h) ? { text: plural(h.length, 'hook'), tone: 'ok' } : undefined; }
-    if (m.kind !== 'mcp-server') return undefined;
+    if (m.kind !== 'mcp-server' || (isObject(m.manifest) && m.manifest.paths !== undefined)) return undefined; // a finder (`paths`) is never started
     // A refused manifest (a bad id, no trust yet) never reaches the pool: its row must not say it will start (bench: `davinci_resolve` said "Starts with a chat" and never ran).
     if (m.problems.length) return { text: 'Will not start: see the problem', tone: 'warn' };
     const s = mcpPool.status(m.id);
@@ -763,8 +764,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // What the chat's model takes in a tool result: the model's own list, else the provider's, else the protocol's (as the loop engine reads it).
     resultAccepts: (provider, model) => {
       const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
-      if (!man) return [];
-      const proto = mods.registry.get<LoadedMod>('protocol', man.protocol)?.manifest as ProtocolManifest | undefined;
+      if (!man || isWire(man)) return [];
+      const proto = mods.registry.get<LoadedMod>('provider', man.protocol)?.manifest as ProtocolManifest | undefined;
       const info = man.models.find((m) => m.id === (model ?? man.defaultModel));
       return (info?.accepts ?? man.accepts ?? proto?.accepts ?? {}).result ?? [];
     },

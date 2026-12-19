@@ -4,7 +4,7 @@ import { Dropdown, type DropOption } from '../Dropdown.js';
 import type { Provider } from '../Chat.js';
 import { FormView, Row } from '../Providers.js';
 import { emptyForm, manifestToForm, type ProviderForm } from '../providerForm.js';
-import { AGENTS_LINE, apiProtocols, keysLine, nextDefault } from '../providersStatus.js';
+import { AGENTS_LINE, apiProtocols, isProvider, keysLine, nextDefault } from '../providersStatus.js';
 import { Section, useSaved } from './Section.js';
 import type { SectionProps } from './index.js';
 
@@ -23,7 +23,7 @@ export function ProvidersBody({ mods }: SectionProps) {
       )}
       {!mods.loaded ? <p className="hint">Loading...</p> : (
         <ul className="plist pcard" aria-label="Providers">
-          {mods.rows.filter((r) => r.kind === 'provider' && r.enabled).map((r) => (
+          {mods.rows.filter((r) => isProvider(r) && r.enabled).map((r) => (
             <Row key={r.id} row={r} used={[]} next={nextDefault(mods.rows, r.id, mods.defaultProvider)} served={mods.served[r.id]} reload={mods.reload} edit={(x) => setForm({ initial: manifestToForm(x.manifest), editing: true, original: x.manifest })} />
           ))}
         </ul>

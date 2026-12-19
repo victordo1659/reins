@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isWire } from './mod-kinds/provider.js';
 import { probeFrom, providerViews, shellEnvFrom } from './engines.js';
 import { activeMemory, memoryHost, openBackend } from './memory.js';
 import { findBrowser } from './mods/fetch/browser.js';
@@ -57,7 +58,7 @@ export async function doctor(say: (s: string) => void, mods: Mods, host: Pick<En
   const key = (m: { id: string }, name: string) => readSecrets(host.home).get(`${m.id}:${name}`) || host.env[name] || undefined;
   const search = backendsOf(searchMods(mods.registry.list<LoadedMod>('search')), { key })[0];
   const exe = findBrowser('', process.platform, fs.existsSync);
-  for (const line of mediaLines(mods.registry.list<LoadedMod>('media'), mods.registry.list<LoadedMod>('provider'), { key, which: (p) => onPath(p) })) say(line);
+  for (const line of mediaLines(mods.registry.list<LoadedMod>('media'), mods.registry.list<LoadedMod>('provider').filter((l) => !isWire(l.manifest ?? {})), { key, which: (p) => onPath(p) })) say(line);
   say(`Web: search by ${search ? search.label : 'none found'}; browser for JavaScript pages: ${exe ?? 'none found, set fetch.browser'}.`);
   return ok;
 }

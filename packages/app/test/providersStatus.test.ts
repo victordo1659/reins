@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { AGENTS_LINE, apiProtocols, keysLine, needsYou, nextDefault, otherMeta, rowInfo, statusOf, stopsLine, usedBy, type ModRow } from '../src/providersStatus.js';
+import { AGENTS_LINE, apiProtocols, isProvider, isWire, keysLine, needsYou, nextDefault, otherMeta, rowInfo, statusOf, stopsLine, usedBy, type ModRow } from '../src/providersStatus.js';
 
+const WIRE = { main: 'index.js' }; // a wire: a provider mod with code and no models
 const manifest = { id: 'deep', protocol: 'chat-wire', baseUrl: 'https://api.deep.test/v1', auth: { style: 'bearer', keyEnv: ['DEEP_API_KEY'] }, models: [{ id: 'a' }, { id: 'b' }] };
 const row = (over: Partial<ModRow> = {}): ModRow => ({
   id: 'deep', kind: 'provider', label: 'Deep', enabled: true, bundled: false, source: 'installed', problems: [], host: 'api.deep.test',
@@ -29,7 +30,7 @@ describe('statusOf (spec 7.4 words)', () => {
   });
 
   it('a row that is not a provider has no served words: ready when nothing is wrong with the mod', () => {
-    expect(statusOf(row({ kind: 'protocol' }))).toBe('ready');
+    expect(statusOf(row({ kind: 'provider', manifest: WIRE }))).toBe('ready');
   });
 });
 describe('rowInfo', () => {
@@ -62,7 +63,7 @@ describe('rowInfo', () => {
 });
 
 describe('Protocols and other mods (S5)', () => {
-  const proto = (id: string, over: Partial<ModRow> = {}): ModRow => ({ id, kind: 'protocol', label: id.toUpperCase(), enabled: true, bundled: false, source: 'custom', problems: [], ...over });
+  const proto = (id: string, over: Partial<ModRow> = {}): ModRow => ({ id, kind: 'provider', manifest: WIRE, label: id.toUpperCase(), enabled: true, bundled: false, source: 'custom', problems: [], ...over });
   const code = { hash: 'h'.repeat(64), codePrompt: 'prompt' };
 
   it('maps a protocol row to the status words: ready, needs trust, restart, invalid', () => {
@@ -100,8 +101,8 @@ describe('Protocols and other mods (S5)', () => {
     const rows = [proto('chat-wire'), row({ id: 'a', label: 'Alpha', manifest: { protocol: 'chat-wire' } }), row({ id: 'b', label: 'Beta', manifest: { protocol: 'other' } }), row({ id: 'c', label: 'Gamma', manifest: { protocol: 'chat-wire' } })];
     expect(usedBy(rows, 'chat-wire')).toEqual(['Alpha', 'Gamma']);
     expect(usedBy(rows, 'nobody')).toEqual([]);
-    expect(otherMeta(rows[0]!, ['Alpha', 'Gamma'])).toBe('protocol · user · used by Alpha, Gamma');
-    expect(otherMeta(proto('x', { bundled: true }), [])).toBe('protocol · bundled');
+    expect(otherMeta(rows[0]!, ['Alpha', 'Gamma'])).toBe('wire · user · used by Alpha, Gamma');
+    expect(otherMeta(proto('x', { bundled: true }), [])).toBe('wire · bundled');
   });
   it('the confirm line names the providers that will stop working', () => {
     expect(stopsLine(['Alpha', 'Gamma'])).toBe('Providers that use it will stop working: Alpha, Gamma');
@@ -110,12 +111,12 @@ describe('Protocols and other mods (S5)', () => {
 
 describe('apiProtocols', () => {
   it('lists the working protocols a built-in provider does not use', () => {
-    const proto = (id: string, over: Partial<ModRow> = {}): ModRow => ({ id, kind: 'protocol', label: id, enabled: true, bundled: true, source: 'bundled', problems: [], ...over });
+    const proto = (id: string, over: Partial<ModRow> = {}): ModRow => ({ id, kind: 'provider', manifest: WIRE, label: id, enabled: true, bundled: true, source: 'bundled', problems: [], ...over });
     const cc: ModRow = { ...row({ id: 'built-in', bundled: true, source: 'bundled' }), manifest: { protocol: 'cli-wire' } };
     expect(apiProtocols([proto('chat-wire'), proto('cli-wire'), proto('off', { enabled: false }), proto('bad', { problems: ['x'] }), cc]).map((p) => p.id)).toEqual(['chat-wire']);
   });
   it('a removed built-in provider no longer holds its protocol back', () => {
-    const proto = (id: string): ModRow => ({ id, kind: 'protocol', label: id, enabled: true, bundled: true, source: 'bundled', problems: [] });
+    const proto = (id: string): ModRow => ({ id, kind: 'provider', manifest: WIRE, label: id, enabled: true, bundled: true, source: 'bundled', problems: [] });
     const gone: ModRow = { ...row({ id: 'built-in', bundled: true, source: 'bundled', enabled: false }), manifest: { protocol: 'cli-wire' } };
     expect(apiProtocols([proto('chat-wire'), proto('cli-wire'), gone]).map((p) => p.id)).toEqual(['chat-wire', 'cli-wire']);
   });
@@ -126,7 +127,7 @@ describe('nextDefault', () => {
   it('names the provider new chats use after the default is removed: the manifest default, else the first installed one', () => {
     expect(nextDefault([p('a'), p('b'), p('c', { manifest: { default: true } })], 'a', 'a')).toBe('C');
     expect(nextDefault([p('a'), p('b'), p('c')], 'a', 'a')).toBe('B');
-    expect(nextDefault([p('a'), p('b', { enabled: false }), p('c', { kind: 'protocol' }), p('d')], 'a', 'a')).toBe('D');
+    expect(nextDefault([p('a'), p('b', { enabled: false }), p('c', { kind: 'provider', manifest: WIRE }), p('d')], 'a', 'a')).toBe('D');
   });
   it('says nothing when the row is not the default, or nothing is left', () => {
     expect(nextDefault([p('a'), p('b')], 'b', 'a')).toBeUndefined();
@@ -156,5 +157,14 @@ describe('needsYou', () => {
   });
   it('a disabled needs-trust row does not need you', () => {
     expect(needsYou(mk({ enabled: false, trust: 'needs-trust', problems: ['x'] }))).toBe(false);
+  });
+});
+
+describe('a wire is not a model provider (W43)', () => {
+  it('isWire and isProvider tell them apart; a wire has no key pill and cannot be edited', () => {
+    const wire = row({ kind: 'provider', manifest: WIRE });
+    expect([isWire(wire), isProvider(wire)]).toEqual([true, false]);
+    expect([isWire(row({ manifest })), isProvider(row({ manifest }))]).toEqual([false, true]);
+    expect(rowInfo(wire)).toMatchObject({ canEdit: false, canSetKey: false });
   });
 });

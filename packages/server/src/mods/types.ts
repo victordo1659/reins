@@ -501,6 +501,7 @@ export interface ProviderModel {
 
 export interface ProviderManifest extends Manifest {
   kind: 'provider';
+  /** The wire this provider talks through. A provider with its own `main` may leave it out; the registry copy then names the provider itself. */
   protocol: string;
   baseUrl: string;
   /** The provider new sessions use when the user has not chosen one (`defaultProvider` setting). */
@@ -535,7 +536,7 @@ export interface ProviderManifest extends Manifest {
 }
 
 export interface ProtocolManifest extends Manifest {
-  kind: 'protocol';
+  kind: 'provider';
   /** The mimes this wire can carry. None: text only, media goes as notes. */
   accepts?: Accepts;
 }
